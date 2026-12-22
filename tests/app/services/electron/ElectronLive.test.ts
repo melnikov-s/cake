@@ -614,6 +614,55 @@ describe("ElectronLive client state", () => {
         ).toEqual(result);
       }),
   );
+  it.effect.each(["project", "session"] as const)(
+    "native %s menu offers Remove from Recents only for a recent rail item",
+    (kind) =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(live);
+        const electron = Context.get(context, Electron);
+        const connectionId = Context.get(context, ClientConnections).desktop(42);
+        native.fromId.mockReturnValue({ id: 42, isDestroyed: () => false });
+        native.fromWebContents.mockReturnValue({ id: 1 });
+        const labels: string[][] = [];
+        native.popup.mockImplementation(({ callback }) => {
+          labels.push(native.template.flatMap((entry) => (entry.label ? [entry.label] : [])));
+          const item = native.template.find((entry) => entry.label === "Remove from Recents");
+          if (item?.click) Reflect.apply(item.click, undefined, []);
+          callback?.();
+        });
+        const show = (recent: object) =>
+          kind === "project"
+            ? electron.showProjectContextMenu(connectionId, {
+                path: "/project",
+                x: 24,
+                y: 48,
+                sessionSort: "date",
+                resolvedWorktreeCount: 0,
+                ...recent,
+              })
+            : electron.showSessionContextMenu(connectionId, {
+                sessionId: "session-id",
+                x: 24,
+                y: 48,
+                resolved: false,
+                draft: false,
+                ...recent,
+              });
+        expect((yield* show({})).action).toBeUndefined();
+        const result = yield* show({ recent: true });
+        expect(result).toEqual({ action: "remove-from-recents" });
+        // Projects keep their existing actions; a session tile had none to keep.
+        expect(labels[1]).toEqual([
+          "Remove from Recents",
+          ...(kind === "project" ? labels[0]! : []),
+        ]);
+        expect(
+          yield* Schema.decodeUnknownEffect(cakeRpcSuccessSchemas[`show-${kind}-context-menu`])(
+            result,
+          ),
+        ).toEqual(result);
+      }),
+  );
   it.effect.each([
     {
       resolved: false,

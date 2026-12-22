@@ -61,6 +61,17 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   // carry membership and activity but no titles until the session list is opened.
   @snapshot readonly recentVisits: { sessionId: string; title?: string }[] = observable([]);
 
+  /** Removed while open: only leaving and opening it again may make it recent. */
+  private removedRecent: { sessionId: string; left: boolean } | undefined;
+
+  /** Forgets the visit alone; the conversation, its selection and history are untouched. */
+  removeRecent(sessionId: string) {
+    const index = this.recentVisits.findIndex((visit) => visit.sessionId === sessionId);
+    if (index >= 0) this.recentVisits.splice(index, 1);
+    if (this.activeConversation?.sessionId === sessionId)
+      this.removedRecent = { sessionId, left: false };
+  }
+
   updateRecentTitle(sessionId: string, title: string) {
     const index = this.recentVisits.findIndex((visit) => visit.sessionId === sessionId);
     if (index >= 0) this.recentVisits[index] = { sessionId, title };
@@ -89,7 +100,11 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
 
   recordConversationInteraction(target: WindowConversationSelection) {
-    if (this.activeConversation?.sessionId === target.sessionId) this.rememberVisit(target);
+    if (
+      this.activeConversation?.sessionId === target.sessionId &&
+      this.removedRecent?.sessionId !== target.sessionId
+    )
+      this.rememberVisit(target);
     if (target.kind !== "automation-session") this.lastInteractedConversation = { ...target };
   }
 
@@ -176,6 +191,15 @@ export class AppShellStore extends Store<AppShellStoreProps> {
       (current, previous) => {
         this.projectVisitVersion++;
         this.props.onProjectSessionSelectionChanged(current, previous);
+      },
+    );
+    this.reaction(
+      () => this.activeConversation?.sessionId,
+      (active) => {
+        const removed = this.removedRecent;
+        if (!removed || active === removed.sessionId) return;
+        // Returning from an application view uncovers the conversation without opening it.
+        this.removedRecent = active ? undefined : { ...removed, left: true };
       },
     );
     this.reaction(
@@ -382,7 +406,10 @@ export class AppShellStore extends Store<AppShellStoreProps> {
       this.props.automationSessionResolved?.(entry.sessionId)
     )
       return;
-    this.rememberVisit(entry);
+    if (this.removedRecent?.sessionId !== entry.sessionId || this.removedRecent.left) {
+      this.removedRecent = undefined;
+      this.rememberVisit(entry);
+    }
     this.recordSessionVisit(entry);
   }
 

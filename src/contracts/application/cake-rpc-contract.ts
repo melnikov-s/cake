@@ -551,6 +551,7 @@ export const cakeRpcPayloadSchemas = {
     delegated: Schema.optionalKey(Schema.Boolean),
     permanent: Schema.optional(Schema.Boolean),
     canReview: Schema.optionalKey(Schema.Boolean),
+    recent: Schema.optionalKey(Schema.Boolean),
   }),
   "show-project-context-menu": Schema.Struct({
     path: bounded(1, 4_096),
@@ -559,6 +560,7 @@ export const cakeRpcPayloadSchemas = {
     resolvedWorktreeCount: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 })),
     sessionSort: Schema.Literals(["date", "label"]),
     canAttachSession: Schema.optionalKey(Schema.Boolean),
+    recent: Schema.optionalKey(Schema.Boolean),
   }),
   "open-terminal": Schema.Struct({
     ...requestBase,
@@ -887,6 +889,7 @@ const cakeRpcResultSchemas = {
         "move-to-user",
         "move-to-delegated",
         "review-branch",
+        "remove-from-recents",
       ]),
     ),
   }),
@@ -900,6 +903,7 @@ const cakeRpcResultSchemas = {
         "sort-by-label",
         "remove-project",
         "delete-resolved-worktrees",
+        "remove-from-recents",
       ]),
     ),
   }),

@@ -111,12 +111,22 @@ const RecentSessionButton = observer(function RecentSessionButton({
   sessionId,
   path,
   title,
+  onMenuOpenChange,
 }: {
   sessionId: string;
   path: string;
   title: string;
+  onMenuOpenChange(open: boolean): void;
 }) {
   const root = useStore(RootStore);
+  const showMenu = async (x: number, y: number) => {
+    onMenuOpenChange(true);
+    try {
+      await root.projectRailStore.showRecentSessionMenu(sessionId, x, y);
+    } finally {
+      onMenuOpenChange(false);
+    }
+  };
   const project = root.projectCatalogStore.nameForPath(path);
   const active = root.appShellStore.activeConversation?.sessionId === sessionId;
   const activity = root.sessionMetadataStore.sessionActivity(sessionId);
@@ -133,9 +143,21 @@ const RecentSessionButton = observer(function RecentSessionButton({
         active &&
           "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
       )}
+      aria-keyshortcuts="Shift+F10"
       onClick={() => {
         root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
         void root.navigationStore.openSession(sessionId);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        void showMenu(event.clientX, event.clientY);
+      }}
+      onKeyDown={(event) => {
+        if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          void showMenu(rect.right, rect.top);
+        }
       }}
     >
       <span className="relative grid size-8 place-items-center">
@@ -180,15 +202,22 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
   const [action, setAction] = useState<{ path: string; kind: ProjectAction }>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
-  const projectMenu = async (path: string, x: number, y: number) => {
+  const projectMenu = async (path: string, x: number, y: number, recentSessionId?: string) => {
     setNativeMenuOpen(true);
     let selected;
     try {
-      selected = await root.sidebarStore.showProjectContextMenu(path, x, y);
+      selected = await root.sidebarStore.showProjectContextMenu(
+        path,
+        x,
+        y,
+        recentSessionId !== undefined,
+      );
     } finally {
       setNativeMenuOpen(false);
     }
     if (selected === "settings") root.projectSettingsStore.open(path);
+    else if (selected === "remove-from-recents" && recentSessionId)
+      root.appShellStore.removeRecent(recentSessionId);
     else if (selected === "remove-project" || selected === "delete-resolved-worktrees") {
       setActionError(undefined);
       setAction({ path, kind: selected });
@@ -223,7 +252,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
     (revealed: boolean) => root.projectRailStore.setRevealed(revealed),
     [root],
   );
-  const projectRow = (path: string) => (
+  const projectRow = (path: string, recentSessionId?: string) => (
     <SortableItem
       key={path}
       id={path}
@@ -255,13 +284,13 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
           }}
           onContextMenu={(event) => {
             event.preventDefault();
-            void projectMenu(path, event.clientX, event.clientY);
+            void projectMenu(path, event.clientX, event.clientY, recentSessionId);
           }}
           onKeyDown={(event) => {
             if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
               event.preventDefault();
               const rect = event.currentTarget.getBoundingClientRect();
-              void projectMenu(path, rect.right, rect.top);
+              void projectMenu(path, rect.right, rect.top, recentSessionId);
             }
           }}
         >
@@ -344,9 +373,13 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                 <div className="flex min-w-0 flex-col gap-0.5 px-1">
                   {recents.map((row) =>
                     row.kind === "project" ? (
-                      projectRow(row.path)
+                      projectRow(row.path, row.sessionId)
                     ) : (
-                      <RecentSessionButton key={row.sessionId} {...row} />
+                      <RecentSessionButton
+                        key={row.sessionId}
+                        {...row}
+                        onMenuOpenChange={setNativeMenuOpen}
+                      />
                     ),
                   )}
                 </div>
@@ -408,7 +441,9 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         }
       >
         <div className="flex w-full min-w-0 flex-col gap-0.5">
-          {projects.orderedProjectPaths.filter((path) => !recentProjects.has(path)).map(projectRow)}
+          {projects.orderedProjectPaths
+            .filter((path) => !recentProjects.has(path))
+            .map((path) => projectRow(path))}
         </div>
       </NavigationRail>
       <ProjectSettingsDialog store={root.projectSettingsStore} />

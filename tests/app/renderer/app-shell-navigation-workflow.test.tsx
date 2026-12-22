@@ -211,6 +211,162 @@ describe("App shell navigation workflow", () => {
     expect(cakeChatButton()).toBe(chat);
   });
 
+  const removalMenus = () => ({
+    showSessionContextMenu: vi.fn<Client["electron"]["showSessionContextMenu"]>(async (input) =>
+      input.recent ? { action: "remove-from-recents" } : undefined,
+    ),
+    showProjectContextMenu: vi.fn<Client["electron"]["showProjectContextMenu"]>(async (input) =>
+      input.recent ? "remove-from-recents" : undefined,
+    ),
+  });
+  const rightClick = (user: ReturnType<typeof renderAppShellNavigation>["user"], target: Element) =>
+    user.pointer({ keys: "[MouseRight]", target });
+
+  it("removes only the visit of a recent session, across background activity and reload", async () => {
+    const electron = removalMenus();
+    const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async () => undefined);
+    let snapshot: StoreSnapshot;
+    {
+      using fixture = renderAppShellNavigation({ electron, projectSessions: { resolve } });
+      const { root, models, user } = fixture;
+      const ids = () => root.projectRailStore.recents.map((row) => row.sessionId);
+      await selectProjectSession(fixture, "alpha");
+      await selectProjectSession(fixture, "beta");
+      const before = toSnapshot(models.sessionCatalog);
+      await rightClick(
+        user,
+        screen.getByRole("button", { name: "Open alpha conversation in alpha" }),
+      );
+      await waitFor(() => expect(ids()).toEqual(["beta"]));
+      expect(electron.showSessionContextMenu.mock.calls[0]![0]).toMatchObject({
+        sessionId: "alpha",
+        recent: true,
+      });
+      expect(toSnapshot(models.sessionCatalog)).toEqual(before);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(root.appShellStore.activeConversation?.sessionId).toBe("beta");
+      act(() => {
+        const alpha = models.sessionCatalog.find("alpha")!;
+        alpha.running = true;
+        alpha.unread = true;
+        alpha.title = "Finished in the background";
+      });
+      expect(ids()).toEqual(["beta"]);
+      snapshot = toSnapshot(root)!;
+    }
+    using restored = renderAppShellNavigation({}, { snapshot });
+    const ids = () => restored.root.projectRailStore.recents.map((row) => row.sessionId);
+    expect(ids()).toEqual(["beta"]);
+    await selectProjectSession(restored, "alpha");
+    expect(ids()).toEqual(["alpha", "beta"]);
+  });
+
+  it("keeps a removed open session out of Recents until it is left and reopened", async () => {
+    using fixture = renderAppShellNavigation({ electron: removalMenus() });
+    const { root, user } = fixture;
+    const ids = () => root.projectRailStore.recents.map((row) => row.sessionId);
+    await selectProjectSession(fixture, "beta");
+    await selectProjectSession(fixture, "alpha");
+    await rightClick(
+      user,
+      screen.getByRole("button", { name: "Open alpha conversation in alpha" }),
+    );
+    await waitFor(() => expect(ids()).toEqual(["beta"]));
+    const expectOpen = () =>
+      expect(root.appShellStore.activeConversation).toEqual({
+        kind: "project-session",
+        sessionId: "alpha",
+      });
+    const interact = () => user.click(screen.getByRole("combobox", { name: "Message" }));
+    expectOpen();
+    await interact();
+    expect(root.appShellStore.lastInteractedConversation?.sessionId).toBe("alpha");
+    expect(ids()).toEqual(["beta"]);
+    // Selecting it where it already is, or uncovering it from Settings, is not a reopen.
+    await selectProjectSession(fixture, "alpha");
+    expect(ids()).toEqual(["beta"]);
+    await user.click(settings());
+    await user.click(screen.getByRole("button", { name: "Back to chat" }));
+    await interact();
+    expectOpen();
+    expect(ids()).toEqual(["beta"]);
+    // Removing another entry does not release the open one.
+    await rightClick(user, screen.getByRole("button", { name: "Open beta conversation in beta" }));
+    await waitFor(() => expect(ids()).toEqual([]));
+    await interact();
+    expect(ids()).toEqual([]);
+
+    await selectProjectSession(fixture, "beta");
+    expect(ids()).toEqual(["beta"]);
+    await selectProjectSession(fixture, "alpha");
+    expect(ids()).toEqual(["alpha", "beta"]);
+  });
+
+  it("returns a removed recent project to its place in Projects, across background activity and reload", async () => {
+    const electron = removalMenus();
+    const name = "Open Project Chat for beta";
+    const projects = () => within(screen.getByRole("region", { name: "Projects" }));
+    const labels = () =>
+      projects()
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"));
+    let snapshot: StoreSnapshot;
+    let chatId: string;
+    {
+      using fixture = renderAppShellNavigation({ electron });
+      const { root, models, user } = fixture;
+      chatId = registerLocalChats(fixture);
+      const initial = labels();
+      // A project outside Recents keeps its ordinary menu.
+      await rightClick(user, projects().getByRole("button", { name }));
+      await waitFor(() => expect(electron.showProjectContextMenu).toHaveBeenCalledTimes(1));
+      expect(electron.showProjectContextMenu.mock.calls[0]![0].recent).toBeUndefined();
+      await user.click(projects().getByRole("button", { name }));
+      await waitFor(() => expect(root.appShellStore.activeConversation?.sessionId).toBe(chatId));
+      expect(labels()).not.toContain(name);
+
+      await rightClick(user, screen.getByRole("button", { name }));
+      await waitFor(() => expect(labels()).toEqual(initial));
+      expect(electron.showProjectContextMenu.mock.calls[1]![0]).toMatchObject({
+        path: "/beta",
+        recent: true,
+      });
+      expect(screen.queryByRole("region", { name: "Recents" })).toBeNull();
+      expect(root.projectCatalogStore.find("/beta")).toBeDefined();
+      // The open Project Chat stays open and selected, in the ordinary list.
+      expect(root.appShellStore.activeConversation?.sessionId).toBe(chatId);
+      expect(projects().getByRole("button", { name }).getAttribute("aria-current")).toBe("page");
+      await user.click(projects().getByRole("button", { name }));
+      act(() => {
+        models.sessionCatalog.find("beta")!.running = true;
+        models.cakeChatCatalog.find(chatId)!.unread = true;
+      });
+      expect(labels()).toEqual(initial);
+      snapshot = toSnapshot(root)!;
+    }
+    using restored = renderAppShellNavigation({}, { snapshot });
+    registerLocalChats(restored);
+    expect(labels()).toContain(name);
+    await restored.user.click(projects().getByRole("button", { name }));
+    await waitFor(() => expect(labels()).not.toContain(name));
+  });
+
+  it("makes a removed open project recent when it is reopened from the artifact library", async () => {
+    using fixture = renderAppShellNavigation({ electron: removalMenus() });
+    const { root, user } = fixture;
+    const chatId = registerLocalChats(fixture);
+    const project = () => screen.getByRole("button", { name: "Open Project Chat for beta" });
+    const ids = () => root.projectRailStore.recents.map((row) => row.sessionId);
+    await user.click(project());
+    await waitFor(() => expect(ids()).toEqual([chatId]));
+    await rightClick(user, project());
+    await waitFor(() => expect(ids()).toEqual([]));
+    await openLibrary(user);
+    expect(ids()).toEqual([]);
+    await user.click(project());
+    await waitFor(() => expect(ids()).toEqual([chatId]));
+  });
+
   it("keeps Global Cake Chat as the sidebar library link target and honors an explicit caller", async () => {
     using fixture = renderAppShellNavigation();
     await fixture.user.click(cakeChatButton());

@@ -142,7 +142,8 @@ type SessionContextMenuAction = {
     | "delete"
     | "move-to-user"
     | "move-to-delegated"
-    | "review-branch";
+    | "review-branch"
+    | "remove-from-recents";
 };
 
 interface ElectronCommands {
@@ -216,6 +217,8 @@ interface ElectronCommands {
       delegated?: boolean;
       permanent?: boolean;
       canReview?: boolean;
+      /** A Recents tile: offers only its removal, not the session's own actions. */
+      recent?: boolean;
     },
     options?: ClientCommandOptions,
   ): Promise<SessionContextMenuAction | undefined>;
@@ -227,6 +230,7 @@ interface ElectronCommands {
       resolvedWorktreeCount: number;
       sessionSort: "date" | "label";
       canAttachSession?: boolean;
+      recent?: boolean;
     },
     options?: ClientCommandOptions,
   ): Promise<
@@ -237,6 +241,7 @@ interface ElectronCommands {
     | "sort-by-label"
     | "remove-project"
     | "delete-resolved-worktrees"
+    | "remove-from-recents"
     | undefined
   >;
   setFullscreenSurfaceOpen(

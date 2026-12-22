@@ -39,8 +39,8 @@ export const browserVisualScenarios = [
   {
     name: "browser-shared-chat",
     description:
-      "Chromium shared rail, project transcript and composer; session-menu opens a My sessions row's actions",
-    states: ["default", "session-menu"],
+      "Chromium shared rail, project transcript and composer; session-menu opens a My sessions row's actions, recent-*-menu a Recents item's",
+    states: ["default", "session-menu", "recent-session-menu", "recent-project-menu"],
   },
   {
     name: "browser-phone-navigation",
@@ -384,6 +384,23 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
         .click();
       await expect(page.getByRole("dialog")).toBeVisible();
     }
+  }
+  if (state === "recent-session-menu" || state === "recent-project-menu") {
+    const project = state === "recent-project-menu";
+    await rail(page)
+      .getByRole("button", { name: "Open Project Chat for Browser experience", exact: true })
+      .click();
+    await rail(page)
+      .getByRole("region", { name: "Recents", exact: true })
+      .getByRole("button", {
+        name: project ? /^Open Project Chat for / : / in Browser experience$/,
+      })
+      .click({ button: "right" });
+    await expect(
+      page
+        .getByRole("dialog", { name: project ? "Project actions" : "Session actions" })
+        .getByRole("button", { name: "Remove from Recents", exact: true }),
+    ).toBeVisible();
   }
   await page.waitForFunction(() => document.fonts.status === "loaded");
   await page.mouse.move(1, 1);

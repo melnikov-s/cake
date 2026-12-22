@@ -449,6 +449,40 @@ describe("Client transport and device integration", () => {
     },
   );
 
+  it("offers Remove from Recents only for recent browser rail items", async () => {
+    using devices = browserDevices();
+    const menus = browserMenus(devices.menus);
+    const project = {
+      path: "/cake",
+      x: 0,
+      y: 0,
+      resolvedWorktreeCount: 0,
+      sessionSort: "date" as const,
+    };
+    void menus.showProjectContextMenu(project);
+    const ordinary = devices.menus.items.map((item) => item.label);
+    expect(ordinary).not.toContain("Remove from Recents");
+    const recentProject = menus.showProjectContextMenu({ ...project, recent: true });
+    expect(devices.menus.items.map((item) => item.label)).toEqual([
+      "Remove from Recents",
+      ...ordinary,
+    ]);
+    await devices.menus.choose(devices.menus.items[0]!);
+    expect(await recentProject).toBe("remove-from-recents");
+
+    const session = menus.showSessionContextMenu({
+      sessionId: "session",
+      x: 0,
+      y: 0,
+      resolved: false,
+      draft: false,
+      recent: true,
+    });
+    expect(devices.menus.items.map((item) => item.label)).toEqual(["Remove from Recents"]);
+    await devices.menus.choose(devices.menus.items[0]!);
+    expect(await session).toEqual({ action: "remove-from-recents" });
+  });
+
   it("offers only branch review in the browser Project Session menu", async () => {
     using devices = browserDevices();
     const showing = browserMenus(devices.menus).showSessionContextMenu({

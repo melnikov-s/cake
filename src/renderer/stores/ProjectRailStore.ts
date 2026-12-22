@@ -4,6 +4,7 @@ import {
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { defaultRecentCount } from "../../utils/left-toolbar-preferences";
+import { ClientContext } from "./context/ClientContext";
 import type { AppShellStore } from "./AppShellStore";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { ProjectCatalogStore } from "./ProjectCatalogStore";
@@ -51,6 +52,15 @@ export class ProjectRailStore extends Store<{
       }
     }
     return rows;
+  }
+
+  /** Session tiles have no other rail action; the session list owns the session's own menu. */
+  async showRecentSessionMenu(sessionId: string, x: number, y: number) {
+    const result = await ClientContext.consume(this)!.electron.showSessionContextMenu(
+      { sessionId, x, y, resolved: false, draft: false, recent: true },
+      { signal: this.signal },
+    );
+    if (result?.action === "remove-from-recents") this.props.shell.removeRecent(sessionId);
   }
 
   overlayRight = 0;

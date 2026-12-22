@@ -117,6 +117,12 @@ export function browserMenus(
         : undefined;
     },
     showSessionContextMenu: async (input) => {
+      if (input.recent) {
+        const action = await store.show("Session actions", [
+          { label: "Remove from Recents", action: "remove-from-recents" },
+        ]);
+        return action === "remove-from-recents" ? { action } : undefined;
+      }
       const copyId = copy("Copy Session ID", input.sessionId);
       const items: BrowserMenuItem[] = input.permanent
         ? [
@@ -170,6 +176,7 @@ export function browserMenus(
     },
     showProjectContextMenu: async (input) => {
       const action = await store.show("Project actions", [
+        ...(input.recent ? [{ label: "Remove from Recents", action: "remove-from-recents" }] : []),
         { label: "New Automation…", action: "new-automation" },
         ...(input.canAttachSession ? [{ label: "Attach Session…", action: "attach-session" }] : []),
         { label: "Project Settings…", action: "settings" },
@@ -195,7 +202,8 @@ export function browserMenus(
         action === "sort-by-date" ||
         action === "sort-by-label" ||
         action === "delete-resolved-worktrees" ||
-        action === "remove-project"
+        action === "remove-project" ||
+        action === "remove-from-recents"
         ? action
         : undefined;
     },

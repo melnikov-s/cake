@@ -232,7 +232,7 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                   : request.delegated
                     ? [{ label: "Move to My sessions", click: () => finish("move-to-user") }]
                     : [{ label: "Move to Delegated", click: () => finish("move-to-delegated") }];
-              const menu = Menu.buildFromTemplate([
+              const sessionItems: MenuItemConstructorOptions[] = [
                 ...movePurpose,
                 ...(request.permanent
                   ? [
@@ -279,7 +279,12 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                           ...activeItems,
                           { label: "Resolve", click: () => finish("resolve") },
                         ]),
-              ]);
+              ];
+              const menu = Menu.buildFromTemplate(
+                request.recent
+                  ? [{ label: "Remove from Recents", click: () => finish("remove-from-recents") }]
+                  : sessionItems,
+              );
               openSessionContextMenus.add(menu);
               menu.popup({
                 window: owner,
@@ -313,6 +318,15 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                 resolve({ action });
               };
               Menu.buildFromTemplate([
+                ...(request.recent
+                  ? [
+                      {
+                        label: "Remove from Recents",
+                        click: () => finish("remove-from-recents"),
+                      },
+                      { type: "separator" as const },
+                    ]
+                  : []),
                 { label: "New Automation…", click: () => finish("new-automation") },
                 ...(request.canAttachSession
                   ? [{ label: "Attach Session…", click: () => finish("attach-session") }]

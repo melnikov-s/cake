@@ -134,7 +134,7 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     if (canReview) await this.props.openReview(sessionId).catch(() => undefined);
   }
 
-  async showProjectContextMenu(path: string, x: number, y: number) {
+  async showProjectContextMenu(path: string, x: number, y: number, recent = false) {
     const action = await this.electron.showProjectContextMenu({
       path,
       x,
@@ -142,6 +142,7 @@ export class SidebarStore extends Store<SidebarStoreProps> {
       resolvedWorktreeCount: this.props.catalog.resolvedWorktrees(path).length,
       sessionSort: this.sessionListStore.projectSessionSort(path),
       canAttachSession: (await this.props.canAttachSession?.()) ?? false,
+      ...(recent ? { recent } : null),
     });
     if (action === "new-automation") this.props.createAutomation?.(path);
     if (action === "attach-session") this.props.attachSession?.(path);
