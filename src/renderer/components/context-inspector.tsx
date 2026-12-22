@@ -12,6 +12,8 @@ import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
 import { summaryReasonText } from "../lib/memory-status-text";
 import { ContextMemoryStatus } from "./context-memory-status";
+import { ContextTopicBrowser } from "./context-topic-browser";
+import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 
 export const ContextInspector = observer(function ContextInspector({
   store,
@@ -26,6 +28,7 @@ export const ContextInspector = observer(function ContextInspector({
   const headerTokens = activeTokens ?? store.estimatedTokens;
   const summary = status?.lastSummary;
   const topicMemory = store.usesTopicMemory;
+  const showOutline = !topicMemory || store.view === "context";
   const resetLabel = topicMemory ? "Reset context" : "Compact now";
   const statistics: [string, string][] = status
     ? [
@@ -132,9 +135,15 @@ export const ContextInspector = observer(function ContextInspector({
                   </Button>
                 )}
                 <IconButton
-                  tooltip="Refresh context"
-                  disabled={store.loading}
-                  onClick={() => void store.refresh()}
+                  tooltip={
+                    showOutline
+                      ? "Refresh context"
+                      : store.topicBrowser.selected
+                        ? "Refresh topic history"
+                        : "Refresh topics"
+                  }
+                  disabled={showOutline ? store.loading : Boolean(store.topicBrowser.loading)}
+                  onClick={() => void store.refreshView()}
                 >
                   <ReloadIcon />
                 </IconButton>
@@ -143,9 +152,29 @@ export const ContextInspector = observer(function ContextInspector({
                 </IconButton>
               </div>
             </header>
+            {topicMemory && (
+              <div className="px-4 pt-3">
+                <SegmentedControlGroup size="sm" aria-label="Context view">
+                  <SegmentedControlButton
+                    size="sm"
+                    active={!showOutline}
+                    onClick={() => store.showView("topics")}
+                  >
+                    Topic memory
+                  </SegmentedControlButton>
+                  <SegmentedControlButton
+                    size="sm"
+                    active={showOutline}
+                    onClick={() => store.showView("context")}
+                  >
+                    Model context
+                  </SegmentedControlButton>
+                </SegmentedControlGroup>
+              </div>
+            )}
             <div
               className="min-h-0 space-y-3 overflow-auto px-4 py-3"
-              key={store.loading ? "loading" : "content"}
+              key={showOutline ? (store.loading ? "loading" : "context") : "topics"}
             >
               {store.compacting && (
                 <LoadingSpinner label={topicMemory ? "Resetting context" : "Compacting memory"} />
@@ -160,7 +189,8 @@ export const ContextInspector = observer(function ContextInspector({
                   {topicMemory ? "Context reset." : "Compaction complete."}
                 </p>
               )}
-              {status && (
+              {!showOutline && <ContextTopicBrowser store={store.topicBrowser} />}
+              {showOutline && status && (
                 <div className="rounded-lg border border-border/75 bg-card/50 p-2">
                   <table
                     role="table"
@@ -210,8 +240,8 @@ export const ContextInspector = observer(function ContextInspector({
                 !store.sources.some((node) => node.id === "memory") && (
                   <ContextMemoryStatus store={store} />
                 )}
-              {store.loading && <LoadingSpinner label="Loading context" />}
-              {store.error && (
+              {showOutline && store.loading && <LoadingSpinner label="Loading context" />}
+              {showOutline && store.error && (
                 <Callout variant="error" role="alert">
                   <span>{store.error}</span>
                   <Button
@@ -224,12 +254,12 @@ export const ContextInspector = observer(function ContextInspector({
                   </Button>
                 </Callout>
               )}
-              {!store.loading && !store.error && store.sources.length === 0 && (
+              {showOutline && !store.loading && !store.error && store.sources.length === 0 && (
                 <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
                   No assembled context yet.
                 </p>
               )}
-              {store.sources.length > 0 && (
+              {showOutline && store.sources.length > 0 && (
                 <div className="space-y-1">
                   {store.sources.map((node) => (
                     <ContextInspectorNode key={node.id} node={node} store={store} />

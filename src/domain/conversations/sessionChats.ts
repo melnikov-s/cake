@@ -702,6 +702,11 @@ export const readAttachment = Effect.fn("SessionChats.readAttachment")(function*
 export const inspect = Effect.fn("SessionChats.inspect")(function* (
   input: SessionChatTarget & SessionInspectionQuery,
 ) {
+  if (input.kind === "topic-memory" && !isProjectChatSessionId(input.sessionId))
+    return yield* new SessionChatError({
+      operation: "inspect",
+      message: "Topic memory is only available in its owning Project Chat.",
+    });
   // Exact source views must also work for a producer that has never been opened
   // in this process. The message-reference domain owns catalog lookup/acquisition.
   if (input.kind === "messages-read")

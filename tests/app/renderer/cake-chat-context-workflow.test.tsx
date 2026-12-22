@@ -13,6 +13,7 @@ import type { ConversationSnapshot } from "../../../src/contracts/conversations/
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { routeMemoryStatus } from "./fixtures/memory-status-fixtures";
+import { toJsonValue } from "../../../src/utils/to-json-value";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { CakeChatContextStatus } from "../../../src/contracts/cake-chats/context-policy";
 import { Chat } from "../../../src/renderer/components/chat";
@@ -55,23 +56,27 @@ function fixture(
   parts: ConversationSnapshot["parts"] = [],
   { embedded = true }: { embedded?: boolean } = {},
 ) {
-  const inspect = vi.fn(async () => ({
-    sources: [
-      {
-        id: "memory",
-        title: "Memory",
-        children: [
-          {
-            id: "summary",
-            title: "Worktree preference",
-            kind: "summary",
-            summaryDepth: 1,
-            detail: { memoryId: 0, memoryCount: 1 },
-          },
-        ],
-      },
-    ],
-  }));
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async (input) => {
+    if (input.kind === "topic-memory")
+      return { _tag: "List", current: null, topics: [], nextBefore: null };
+    return toJsonValue({
+      sources: [
+        {
+          id: "memory",
+          title: "Memory",
+          children: [
+            {
+              id: "summary",
+              title: "Worktree preference",
+              kind: "summary",
+              summaryDepth: 1,
+              detail: { memoryId: 0, memoryCount: 1 },
+            },
+          ],
+        },
+      ],
+    });
+  });
   const compact = vi.fn<Client["sessionChats"]["compactMemory"]>().mockResolvedValue(undefined);
   const retry = vi.fn<Client["sessionChats"]["retryMemory"]>().mockResolvedValue(undefined);
   const trim = vi.fn<Client["sessionChats"]["trimMemoryContext"]>().mockResolvedValue(undefined);
@@ -200,6 +205,7 @@ it.each(["global", "project-chat"] as const)(
     });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Browse context" }));
+    if (topicChat) await user.click(screen.getByRole("button", { name: "Model context" }));
     await screen.findByRole("button", { name: "Worktree preference" });
     await user.click(screen.getByRole("button", { name: reset }));
     const busy = screen.getByRole("button", { name: topicChat ? "Resetting…" : "Compacting…" });
@@ -212,11 +218,11 @@ it.each(["global", "project-chat"] as const)(
       { sessionId: scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project") },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(f.inspect).toHaveBeenCalledTimes(1);
+    expect(f.inspect).toHaveBeenCalledTimes(topicChat ? 2 : 1);
     expect(screen.queryByText(completed)).toBeNull();
     await act(async () => done.resolve());
     await screen.findByText(completed);
-    await waitFor(() => expect(f.inspect).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(f.inspect).toHaveBeenCalledTimes(topicChat ? 3 : 2));
     expect(screen.getByText("Manual")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Browse context" }).textContent).toContain(
       "≈8k/300k",
@@ -585,6 +591,8 @@ it.each(["global", "project-chat"] as const)(
     fireEvent.click(button);
     expect(screen.queryByRole("tooltip")).toBeNull();
     expect(await screen.findByRole("dialog", { name: "Context" })).toBeTruthy();
+    if (scope === "project-chat")
+      fireEvent.click(screen.getByRole("button", { name: "Model context" }));
     for (const [label, tokens] of [
       ["System", "5,000"],
       ["Memory", "10,000"],
@@ -602,7 +610,10 @@ it.each(["global", "project-chat"] as const)(
     expect(screen.getByRole("button", { name: "Refresh context" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Worktree preference" })).toBeTruthy();
     expect(screen.getByRole("table", { name: "Context statistics" })).toBeTruthy();
-    expect(f.inspect).toHaveBeenCalledExactlyOnceWith(
+    expect(f.inspect.mock.calls.map(([input]) => input.kind)).toEqual(
+      scope === "project-chat" ? ["topic-memory", "context-outline"] : ["context-outline"],
+    );
+    expect(f.inspect).toHaveBeenLastCalledWith(
       {
         sessionId: scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project"),
         kind: "context-outline",

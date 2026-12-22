@@ -27,6 +27,8 @@ Named scenarios define their own fixture, readiness checks, allowed states, inte
 message/attachment links in prose. Its `default`/`hover` states show link presentation;
 `message` reveals and marks an exact visible message, `original` opens a previous-branch
 Pi original, and `attachment` opens authorized vault text without adding it to agent context.
+`context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
+scripted turns. It shows the active directory (`default`), linked originals (`opened`), and resolved topics (`resolved`).
 
 Useful deterministic controls include:
 

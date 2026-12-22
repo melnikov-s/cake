@@ -24,6 +24,8 @@ import {
   type TopicSource,
 } from "./project-topic-index";
 import { TaskAttributionDoc } from "./durable-task-attribution";
+import { browseProjectTopics, topicEntryId as numericId } from "./durable-project-topic-browser";
+import type { ProjectTopicBrowseRequest } from "../../contracts/cake-chats/project-topic-browse";
 
 export const projectTopicInstructions = `## Project Chat topic recall
 The directory lists active topics and changes. Add revealedActive entries to the list; they are previously omitted topics, not new subjects. If topics remain omitted, use topics_list {state:"active"}.
@@ -35,12 +37,6 @@ topic_set_state {topicId, state} resolves or reopens a topic at the user's direc
 const entryId = (number: number) => {
   // SAFETY: bounds come from positive SDK entry IDs, their successors, or validated exact refs.
   return number as EntryId;
-};
-const numericId = (value: string) => {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 && String(number) === value
-    ? entryId(number)
-    : undefined;
 };
 const sourceOf = (ref: string) => {
   const target = parseSessionLink(ref);
@@ -110,11 +106,9 @@ export function createDurableProjectTopics(options: {
 }) {
   // Lazy acquisition: the directory and original archive do not depend on the FTS index.
   let open: ReturnType<typeof openProjectTopicIndex> | undefined;
-  const index = () =>
-    (open ??= openProjectTopicIndex(
-      join(options.directory, "project-topics.sqlite"),
-      options.sessionId,
-    ));
+  const indexPath = join(options.directory, "project-topics.sqlite");
+  const index = () => (open ??= openProjectTopicIndex(indexPath, options.sessionId));
+  type OriginalAttribution = { readonly generations?: Readonly<Record<string, readonly string[]>> };
   type Attribution = NonNullable<Awaited<ReturnType<typeof facts>>>;
   const facts = (root: Conversation, signal: AbortSignal, directoryOnly = false) =>
     root.commit(
@@ -149,7 +143,7 @@ export function createDurableProjectTopics(options: {
     );
   function rootOriginal(
     entry: EntryRecord,
-    attribution: Attribution["attribution"],
+    attribution: OriginalAttribution,
   ): TopicOriginal | undefined {
     if (entry.conversationId !== ROOT_CONVERSATION_ID) return;
     const message = entry.model?.[0];
@@ -189,7 +183,7 @@ export function createDurableProjectTopics(options: {
   async function visibleRootOriginal(
     root: Conversation,
     entry: EntryRecord,
-    attribution: Attribution["attribution"],
+    attribution: OriginalAttribution,
     signal: AbortSignal,
   ) {
     const original = rootOriginal(entry, attribution);
@@ -266,7 +260,7 @@ export function createDurableProjectTopics(options: {
   };
   async function read(
     root: Conversation,
-    snapshot: Attribution,
+    snapshot: { attribution: OriginalAttribution },
     source: TopicSource,
     offset: number,
     maxChars: number,
@@ -562,6 +556,24 @@ export function createDurableProjectTopics(options: {
   ];
   return {
     tools,
+    browse(
+      request: ProjectTopicBrowseRequest,
+      attribution: Parameters<typeof browseProjectTopics>[0]["attribution"],
+      signal: AbortSignal,
+    ) {
+      const root = options.root();
+      return browseProjectTopics({
+        request,
+        attribution,
+        root,
+        indexPath,
+        sessionId: options.sessionId,
+        signal,
+        accessible: (ids) => allowed(ids, signal),
+        read: (source, offset, maxChars) =>
+          read(root, { attribution }, source, offset, maxChars, signal),
+      });
+    },
     close() {
       const store = open;
       open = undefined;

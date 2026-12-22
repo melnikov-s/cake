@@ -6,7 +6,7 @@ import {
 import { toDraft07JsonSchema } from "../../contracts/serialization/json-contract";
 import { emptyProjectTodos, projectTodoBaseline } from "../../contracts/projects/project-todos";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS } from "../../contracts/cake-chats/cake-chat-preferences";
 import { createPiModelRuntime } from "../pi/runtime/create-pi-model-runtime";
 import { refreshPiModelRuntime } from "../pi/runtime/refresh-pi-model-runtime";
@@ -72,6 +72,7 @@ import type { RequestInspection } from "./request-inspection";
 import { openDurableChatEngine } from "./durable-chat-engine";
 import {
   convertProjectChatTopic,
+  TaskAttributionDoc,
   TASK_ATTRIBUTION_INSTRUCTIONS,
   PROJECT_WORK_INSTRUCTIONS,
   PROJECT_VOICE_INSTRUCTIONS,
@@ -1211,7 +1212,20 @@ export async function createDurableCakeChatRuntime(
     async queueCommand() {
       throw new Error("Queued Pi slash commands are available only in Project Sessions");
     },
-    async inspectSession(query) {
+    async inspectSession(query, signal = engine.signal) {
+      if (query.kind === "topic-memory") {
+        if (!projectTopics || !query.topicMemory)
+          throw new Error("Topic memory is only available in its owning Project Chat.");
+        const readSignal = AbortSignal.any([signal, engine.signal]);
+        const attribution = await engine.harness.snapshot(
+          TaskAttributionDoc,
+          engine.root.id,
+          withAbortSignal(readSignal, BACKGROUND_CONTEXT),
+        );
+        return toJsonValue(
+          await projectTopics.browse(query.topicMemory, attribution ?? { inputs: {} }, readSignal),
+        );
+      }
       if (query.kind === "context-outline") {
         return toJsonValue(await engine.contextInspection(options.cwd));
       }

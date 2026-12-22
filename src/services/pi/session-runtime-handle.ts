@@ -1091,7 +1091,10 @@ export function createSessionRuntimeHandle(input: {
           throw new Error("This conversation cannot import side-chat history");
         return runtime.importSideChatHistory(input);
       }),
-    inspectSession: (query) => call("inspectSession", (runtime) => runtime.inspectSession(query)),
+    inspectSession: (query) =>
+      cancellableRuntimeOperation("inspectSession", (signal) =>
+        shared.runtime.inspectSession(query, signal),
+      ),
     projectChatSections: () =>
       call("projectChatSections", (runtime) => {
         if (!runtime.projectChatSections) throw new Error("Not a Project Chat");

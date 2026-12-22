@@ -1,4 +1,5 @@
-import { batch, Store } from "r-state-tree";
+import { batch, child, createStore, Store } from "r-state-tree";
+import { ContextTopicBrowserStore } from "./ContextTopicBrowserStore";
 import type {
   ProjectChatPausedTurn,
   ProjectChatRecoveryRequest,
@@ -507,14 +508,36 @@ export class ContextInspectorStore extends Store<{
   }
 
   get estimatedTokens(): number | undefined {
-    if (!this.open || this.loading || this.error) return undefined;
+    if (!this.open || this.loading || this.error || (this.usesTopicMemory && !this.controller))
+      return undefined;
     return estimateContextTokens(this.sources);
+  }
+
+  view: "topics" | "context" = "topics";
+
+  @child
+  get topicBrowser(): ContextTopicBrowserStore {
+    return createStore(ContextTopicBrowserStore, {
+      sessionId: this.props.sessionId,
+      isPending: this.props.isPending,
+    });
+  }
+
+  showView(view: ContextInspectorStore["view"]) {
+    this.view = view;
+    if (view === "context" && !this.controller) void this.refresh();
+  }
+
+  refreshView() {
+    return this.usesTopicMemory && this.view === "topics"
+      ? this.topicBrowser.refresh()
+      : this.refresh();
   }
 
   show() {
     if (this.open || this.signal.aborted) return;
     this.open = true;
-    void this.refresh();
+    void this.refreshView();
   }
 
   close() {
@@ -523,6 +546,8 @@ export class ContextInspectorStore extends Store<{
     this.controller = undefined;
     batch(() => {
       this.open = false;
+      this.view = "topics";
+      if (!this.signal.aborted && this.usesTopicMemory) this.topicBrowser.close();
       this.loading = false;
       this.error = undefined;
       this.sources = [];

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { messageReference } from "../../contracts/conversations/message-reference";
 
@@ -34,6 +35,35 @@ export interface ProjectTopicSources {
     maxChars: number,
     signal: AbortSignal,
   ): Promise<TopicPage | undefined>;
+}
+
+/** Existing links only. The inspector must never initialize, synchronize or repair the FTS index. */
+export function readIndexedTopicLinks(path: string, topicId: string, exact?: TopicSource) {
+  if (!existsSync(path)) return [];
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const hasOrder = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'source_order'").get();
+    const query = db.prepare(`
+      SELECT s.session_id AS sessionId, s.entry_id AS entryId,
+        ${hasOrder ? "o.position" : "NULL"} AS position
+      FROM topic_links l JOIN sources s ON s.id = l.source_id
+      ${hasOrder ? "LEFT JOIN source_order o ON o.source_id = s.id" : ""}
+      WHERE l.topic_id = ? ${exact ? "AND s.session_id = ? AND s.entry_id = ?" : ""}
+    `);
+    return query.all(topicId, ...(exact ? [exact.sessionId, exact.entryId] : [])).flatMap((row) =>
+      typeof row.sessionId === "string" && typeof row.entryId === "string"
+        ? [
+            {
+              sessionId: row.sessionId,
+              entryId: row.entryId,
+              position: typeof row.position === "number" ? row.position : null,
+            },
+          ]
+        : [],
+    );
+  } finally {
+    db.close();
+  }
 }
 
 export const topicIndexChars = 32_000;

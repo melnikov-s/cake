@@ -130,12 +130,18 @@ it("routes selection changes to the new conversation and ignores the previous la
   const topics = {
     sources: [{ id: "topics", title: "Project topic recall", text: '{"active":[]}' }],
   };
-  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async ({ sessionId, kind }) =>
-    sessionId === nextId ? topics : kind === "context-outline" ? pending.promise : { sources: [] },
-  );
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async ({ sessionId, kind }) => {
+    if (kind === "topic-memory")
+      return { _tag: "List", current: null, topics: [], nextBefore: null };
+    return sessionId === nextId
+      ? topics
+      : kind === "context-outline"
+        ? pending.promise
+        : { sources: [] };
+  });
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
-    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
   });
   const global =
     fixture.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID)
@@ -150,10 +156,14 @@ it("routes selection changes to the new conversation and ignores the previous la
     view.rerender(<ContextInspector store={project} />);
     expect(inspect.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     await user.click(screen.getByRole("button", { name: "Browse context" }));
+    await screen.findByText("No active topics yet.");
+    await user.click(screen.getByRole("button", { name: "Model context" }));
     await screen.findByRole("button", { name: "Project topic recall" });
-    expect(
-      inspect.mock.calls.map(([input]) => input).filter(({ sessionId }) => sessionId === nextId),
-    ).toEqual([{ sessionId: nextId, kind: "context-outline" }]);
+    expect(inspect.mock.calls.map(([input]) => input.kind)).toEqual([
+      "context-outline",
+      "topic-memory",
+      "context-outline",
+    ]);
     expect(screen.getByRole("button", { name: "Reset context" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Compact now" })).toBeNull();
     await act(async () => pending.resolve({ sources: [] }));
@@ -162,6 +172,124 @@ it("routes selection changes to the new conversation and ignores the previous la
   } finally {
     view.unmount();
   }
+});
+
+it("pages available topics and dialogue on demand, reads originals, and keeps model context separate", async () => {
+  const sessionId = projectChatSessionId("/project");
+  const current = { id: "topic-14", title: "Database cutover", state: "active" };
+  const resolved = { id: "topic-2", title: "Legacy API retirement", state: "resolved" };
+  const first = {
+    sessionId,
+    entryId: "14",
+    ref: `cake://session/${encodeURIComponent(sessionId)}?message=14`,
+    role: "user",
+    timestamp: "2026-05-08T10:03:00.000Z",
+    text: "Confirm the cutoff",
+    offset: 0,
+    totalChars: 35,
+    nextOffset: 18,
+  };
+  const cursor = { sessionId, entryId: "14", position: 14 };
+  const delayed = Promise.withResolvers<JsonValue>();
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async (request): Promise<JsonValue> => {
+    if (request.kind === "context-outline")
+      return {
+        sources: [{ id: "model-entry", title: "Committed prompt", text: "Live context only" }],
+      };
+    const query = request.topicMemory;
+    switch (query?._tag) {
+      case "List":
+        return query.state === "resolved"
+          ? { _tag: "List", current: null, topics: [resolved], nextBefore: null }
+          : {
+              _tag: "List",
+              current,
+              topics: query.before
+                ? [{ id: "topic-3", title: "Rate limits", state: "active" }]
+                : [],
+              nextBefore: query.before ? null : 10,
+            };
+      case "History":
+        if (query.topicId === resolved.id) return delayed.promise;
+        return {
+          _tag: "History",
+          passages: query.after
+            ? [
+                {
+                  ...first,
+                  role: "assistant",
+                  ref: first.ref.replace("=14", "=15"),
+                  entryId: "15",
+                  text: "Cutover begins Friday at 17:00 UTC.",
+                  nextOffset: null,
+                },
+              ]
+            : [first],
+          nextAfter: query.after ? null : cursor,
+        };
+      case "Original":
+        return {
+          _tag: "Original",
+          passage:
+            query.ref === first.ref
+              ? { ...first, text: "Confirm the cutoff before signing off.", nextOffset: null }
+              : null,
+        };
+      default:
+        throw new Error("Unexpected inspection request");
+    }
+  });
+  using fixture = createRendererStoreFixture({
+    projects: [projectRecord({ path: "/project" })],
+    client: { sessionChats: { inspect }, cakeChats: startedCakeChat },
+  });
+  const store =
+    fixture.root.cakeChatCollectionStore.registry.load(sessionId).conversationSessionStore
+      .contextInspectorStore;
+  const user = userEvent.setup();
+  render(<ContextInspector store={store} usage />);
+  expect(inspect).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Browse context" }));
+  await screen.findByRole("button", { name: "Database cutover Current" });
+  expect(inspect.mock.calls.map(([request]) => request.topicMemory?._tag)).toEqual(["List"]);
+  expect(screen.queryByText("Live context only")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Load more topics" }));
+  await screen.findByRole("button", { name: "Rate limits" });
+  await user.click(screen.getByRole("button", { name: "Database cutover Current" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Database cutover" }));
+  await screen.findByText("Confirm the cutoff…");
+  expect(screen.getByRole("heading", { name: "Project Chat" })).toBeTruthy();
+  expect(screen.getByText("User")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Read original" }));
+  await screen.findByText("Confirm the cutoff before signing off.");
+  await user.click(screen.getByRole("button", { name: "Load more dialogue" }));
+  await screen.findByText("Cutover begins Friday at 17:00 UTC.");
+  await user.click(screen.getByRole("button", { name: "Read original" }));
+  await screen.findByText("Original message is no longer available.");
+  expect(inspect.mock.calls.map(([request]) => request.topicMemory?._tag)).toEqual([
+    "List",
+    "List",
+    "History",
+    "Original",
+    "History",
+    "Original",
+  ]);
+  await user.click(screen.getByRole("button", { name: "All topics" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Database cutover Current" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Resolved" }));
+  await user.click(await screen.findByRole("button", { name: "Legacy API retirement" }));
+  const historySignal = inspect.mock.calls.at(-1)?.[1]?.signal;
+  await user.click(screen.getByRole("button", { name: "All topics" }));
+  expect(historySignal?.aborted).toBe(true);
+  await act(async () => delayed.resolve({ _tag: "History", passages: [first], nextAfter: null }));
+  expect(screen.queryByRole("region", { name: "Topic history" })).toBeNull();
+  expect(screen.queryByText("Confirm the cutoff…")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Model context" }));
+  await user.click(await screen.findByRole("button", { name: "Committed prompt" }));
+  expect(screen.getByText("Live context only")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Legacy API retirement" })).toBeNull();
 });
 
 const context: ContextInspection = {
@@ -237,95 +365,92 @@ const originals: ContextInspection = {
   ],
 };
 
-it.each(["project-chat", "global"])(
-  "browses %s sources and nested memory depths as literal, read-only detail",
-  async (scope) => {
-    const currentDetail = { memoryId: 0, memoryCount: 4 };
-    const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async (input) => {
-      if (input.kind === "context-outline") return toJsonValue(context);
-      if (input.kind === "memory-detail")
-        return toJsonValue(
-          input.memoryCount === 4 ? older : input.memoryCount === 2 ? baseline : originals,
-        );
-      throw new Error("The context reader must not run agent commands");
-    });
-    using fixture = createRendererStoreFixture({
-      projects: [projectRecord({ path: "/project" })],
-      client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
-    });
-    const sessionId = scope === "global" ? CAKE_CHAT_SESSION_ID : projectChatSessionId("/project");
-    const owner = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
-    const store = owner.conversationSessionStore.contextInspectorStore;
-    const user = userEvent.setup();
-    const view = render(
-      <StoreProvider store={fixture.root}>
-        <Chat store={owner.conversationSessionStore.chatStore} />
-      </StoreProvider>,
+it("browses global sources and nested OptMem depths as literal, read-only detail", async () => {
+  const currentDetail = { memoryId: 0, memoryCount: 4 };
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async (input) => {
+    if (input.kind === "context-outline") return toJsonValue(context);
+    if (input.kind === "memory-detail")
+      return toJsonValue(
+        input.memoryCount === 4 ? older : input.memoryCount === 2 ? baseline : originals,
+      );
+    throw new Error("The context reader must not run agent commands");
+  });
+  using fixture = createRendererStoreFixture({
+    projects: [projectRecord({ path: "/project" })],
+    client: { sessionChats: { inspect: routeMemoryStatus(inspect) }, cakeChats: startedCakeChat },
+  });
+  const sessionId = CAKE_CHAT_SESSION_ID;
+  const owner = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
+  const store = owner.conversationSessionStore.contextInspectorStore;
+  const user = userEvent.setup();
+  const view = render(
+    <StoreProvider store={fixture.root}>
+      <Chat store={owner.conversationSessionStore.chatStore} />
+    </StoreProvider>,
+  );
+  try {
+    await user.click(screen.getByRole("button", { name: "Browse context" }));
+    await screen.findByRole("button", { name: "The current compressed summary" });
+    expect(screen.getByText("Depth 3")).toBeTruthy();
+    expect(screen.getByText("≈27 tokens · current text").getAttribute("title")).toContain(
+      "Includes active summaries; excludes earlier detail",
     );
-    try {
-      await user.click(screen.getByRole("button", { name: "Browse context" }));
-      await screen.findByRole("button", { name: "The current compressed summary" });
-      expect(screen.getByText("Depth 3")).toBeTruthy();
-      expect(screen.getByText("≈27 tokens · current text").getAttribute("title")).toContain(
-        "Includes active summaries; excludes earlier detail",
-      );
-      expect(inspect).toHaveBeenCalledTimes(1);
-      expect(inspect.mock.calls[0]?.[0]).toEqual({ sessionId, kind: "context-outline" });
-      await user.click(screen.getByRole("button", { name: "System prompt" }));
-      expect(screen.getByText("Literal **instructions** and <tags>.").textContent).toBe(
-        "Literal **instructions** and <tags>.",
-      );
-      expect(document.querySelector("strong")).toBeNull();
-      await user.click(screen.getByRole("button", { name: "AGENTS.md" }));
-      expect(screen.getByText("Included file contents")).toBeTruthy();
-      expect(inspect).toHaveBeenCalledTimes(1);
-      await user.click(screen.getByRole("button", { name: "The current compressed summary" }));
-      await screen.findByRole("button", { name: "Earlier summary A" });
-      expect(screen.getAllByText("Depth 2")).toHaveLength(2);
-      await user.click(screen.getByRole("button", { name: "Earlier summary A" }));
-      await screen.findByRole("button", { name: "Summary of one original" });
-      expect(screen.getAllByText("Depth 1")).toHaveLength(2);
-      await user.click(screen.getByRole("button", { name: "Summary of one original" }));
-      await screen.findByText("Keep it quiet and simple.");
-      expect(screen.getAllByText("Original")).toHaveLength(2);
-      expect(screen.getByText("I will use disclosure triangles.")).toBeTruthy();
-      expect(inspect.mock.calls.map(([input]) => input.kind)).toEqual([
-        "context-outline",
-        "memory-detail",
-        "memory-detail",
-        "memory-detail",
-      ]);
-      expect(inspect.mock.calls[1]?.[0]).toEqual({
-        sessionId,
-        kind: "memory-detail",
-        ...currentDetail,
-      });
-      const earlierDetail = { memoryId: 0, memoryCount: 2 };
-      expect(inspect.mock.calls[2]?.[0]).toEqual({
-        sessionId,
-        kind: "memory-detail",
-        ...earlierDetail,
-      });
-      await user.click(screen.getByRole("button", { name: "The current compressed summary" }));
-      await user.click(screen.getByRole("button", { name: "The current compressed summary" }));
-      expect(inspect.mock.calls[3]?.[0]).toEqual({
-        sessionId,
-        kind: "memory-detail",
-        memoryId: 0,
-        memoryCount: 1,
-      });
-      expect(inspect).toHaveBeenCalledTimes(4);
-      expect(screen.getByText("≈27 tokens · current text")).toBeTruthy();
-      await user.click(screen.getByRole("button", { name: "Close context" }));
-      expect(screen.queryByText(/tokens · current text/)).toBeNull();
-      expect(store.sources).toEqual([]);
-      expect(store.details).toEqual({});
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Browse context" }));
-    } finally {
-      view.unmount();
-    }
-  },
-);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(inspect.mock.calls[0]?.[0]).toEqual({ sessionId, kind: "context-outline" });
+    await user.click(screen.getByRole("button", { name: "System prompt" }));
+    expect(screen.getByText("Literal **instructions** and <tags>.").textContent).toBe(
+      "Literal **instructions** and <tags>.",
+    );
+    expect(document.querySelector("strong")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "AGENTS.md" }));
+    expect(screen.getByText("Included file contents")).toBeTruthy();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "The current compressed summary" }));
+    await screen.findByRole("button", { name: "Earlier summary A" });
+    expect(screen.getAllByText("Depth 2")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Earlier summary A" }));
+    await screen.findByRole("button", { name: "Summary of one original" });
+    expect(screen.getAllByText("Depth 1")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Summary of one original" }));
+    await screen.findByText("Keep it quiet and simple.");
+    expect(screen.getAllByText("Original")).toHaveLength(2);
+    expect(screen.getByText("I will use disclosure triangles.")).toBeTruthy();
+    expect(inspect.mock.calls.map(([input]) => input.kind)).toEqual([
+      "context-outline",
+      "memory-detail",
+      "memory-detail",
+      "memory-detail",
+    ]);
+    expect(inspect.mock.calls[1]?.[0]).toEqual({
+      sessionId,
+      kind: "memory-detail",
+      ...currentDetail,
+    });
+    const earlierDetail = { memoryId: 0, memoryCount: 2 };
+    expect(inspect.mock.calls[2]?.[0]).toEqual({
+      sessionId,
+      kind: "memory-detail",
+      ...earlierDetail,
+    });
+    await user.click(screen.getByRole("button", { name: "The current compressed summary" }));
+    await user.click(screen.getByRole("button", { name: "The current compressed summary" }));
+    expect(inspect.mock.calls[3]?.[0]).toEqual({
+      sessionId,
+      kind: "memory-detail",
+      memoryId: 0,
+      memoryCount: 1,
+    });
+    expect(inspect).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("≈27 tokens · current text")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close context" }));
+    expect(screen.queryByText(/tokens · current text/)).toBeNull();
+    expect(store.sources).toEqual([]);
+    expect(store.details).toEqual({});
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Browse context" }));
+  } finally {
+    view.unmount();
+  }
+});
 
 it("offers retry for failed history without losing the current summary", async () => {
   let failed = false;

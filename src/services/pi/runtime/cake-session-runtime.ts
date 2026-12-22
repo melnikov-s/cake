@@ -395,7 +395,7 @@ export interface CakeSessionRuntime {
   compactIfIdle?(instructions?: string): Promise<IdleCompactionResult>;
   toolPruneIfIdle?(): Promise<IdleCompactionResult>;
   queueCommand(command: string, onSettled?: () => void): Promise<QueuedSessionCommandReceipt>;
-  inspectSession(query: SessionInspectionQuery): Promise<JsonValue>;
+  inspectSession(query: SessionInspectionQuery, signal?: AbortSignal): Promise<JsonValue>;
   /** `stop` attributes a deliberate stop; omitted, the abort reads as an interruption. */
   abort(stop?: TurnStop): Promise<void>;
   /** Join the cleanup initiated by abort; rejection fences runtime reuse. */

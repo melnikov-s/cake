@@ -51,6 +51,7 @@ import {
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
 import { createContextMemoryStatusScenarios } from "./context-memory-status.ts";
+import { createContextTopicBrowserScenario } from "./context-topic-browser.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
   encodeCrossSessionMessage,
@@ -8665,8 +8666,10 @@ const contextOutlineScenario: VisualCaptureScenario = {
     }
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "Context", exact: true });
-    await expect(dialog.getByRole("button", { name: "System prompt", exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
+    if (state === "project-chat")
+      await dialog.getByRole("button", { name: "Model context" }).click();
+    await expect(dialog.getByRole("button", { name: "System prompt", exact: true })).toBeVisible();
     if (state === "system")
       await dialog.getByRole("button", { name: "System prompt", exact: true }).click();
     if (state === "project-chat") {
@@ -11041,6 +11044,14 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   incomingTaskSectionsScenario,
   cakeChatArtifactScenario,
   contextOutlineScenario,
+  createContextTopicBrowserScenario(assistantMarkdownCode.seed, async (page) => {
+    await assistantMarkdownCode.prepare(page, "default");
+    await page
+      .getByRole("button", { name: /^Open Project Chat for / })
+      .first()
+      .click();
+    await leaveRail(page);
+  }),
   ...createContextMemoryStatusScenarios(cakeChatScenario.seed, async (page) => {
     await assistantMarkdownCode.prepare(page, "default");
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();

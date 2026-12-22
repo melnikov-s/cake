@@ -16,6 +16,12 @@ import type { CakeSessionRuntimeSetup } from "../../src/services/integrations/Ca
 import { ContextInspection } from "../../src/contracts/conversations/context-inspection";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  decodeProjectTopicBrowse,
+  topicOriginalPageChars,
+  type ProjectTopicBrowseRequest,
+} from "../../src/contracts/cake-chats/project-topic-browse";
+import { openProjectTopicIndex } from "../../src/services/pi-durable/project-topic-index";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -3681,6 +3687,144 @@ const fixtureCakeTurnId = (messages: Context["messages"]) => {
   if (!id) throw new Error("Provider did not receive the exact Cake turn ID");
   return id;
 };
+
+it("browses attributed and explicitly linked topic originals without requests, index writes or transcript changes", async () => {
+  const f = await fixture();
+  f.warmCache();
+  const sessionId = projectChatSessionId(f.directory);
+  const sessionDir = join(f.directory, "project-chat");
+  const indexPath = join(sessionDir, "project-topics.sqlite");
+  const externalSession = "fixture-native-session";
+  const external = {
+    sessionId: externalSession,
+    role: "assistant" as const,
+    timestamp: new Date(1).toISOString(),
+  };
+  const originals = [
+    { ...external, entryId: "z", position: 2, text: "Earlier external decision." },
+    { ...external, entryId: "a", position: 9, text: "Later external correction." },
+    { ...external, entryId: "missing", position: 5, text: "Deleted text must not leak." },
+  ];
+  let allowed = true;
+  const externalRead = vi.fn(
+    async ({ entryId }: { entryId: string }, offset: number, limit: number) => {
+      const original = originals.find((item) => item.entryId === entryId && entryId !== "missing");
+      if (!original) return;
+      const text = original.text.slice(offset, offset + limit);
+      return {
+        ...original,
+        text,
+        offset,
+        totalChars: original.text.length,
+        nextOffset: offset + text.length < original.text.length ? offset + text.length : null,
+      };
+    },
+  );
+  const { runtime } = await f.open(undefined, undefined, {
+    sessionId,
+    sessionDir,
+    projectTopicSources: {
+      accessible: async (ids) => ids.filter((id) => allowed && id === externalSession),
+      read: externalRead,
+    },
+  });
+  const first = `Check the cutover. ${"Keep this exact detail. ".repeat(360).trimEnd()}`;
+  async function send(text: string, title?: string) {
+    f.answer(() =>
+      durableAnswer(
+        `<cake-todo>${JSON.stringify({ turnId: fixtureCakeTurnId(f.requests.at(-1)!.messages), todoId: null, ...(title ? { newTopic: true, topicTitle: title } : {}) })}</cake-todo>Reply: ${title ?? text.slice(0, 12)}`,
+      ),
+    );
+    await runtime.prompt(text, "prompt", [], false, crypto.randomUUID());
+  }
+  await send(first, "Database cutover");
+  for (let index = 2; index <= 5; index++) await send(`Follow-up ${index}`);
+  await send("Investigate audit retention separately.", "Audit retention");
+  const before = await runtime.snapshot();
+  const outline = await runtime.inspectSession({ kind: "context-outline" });
+  const providerRequests = f.requests.length;
+  const firstId = entryOf(before, first);
+  const topicId = `topic-${firstId}`;
+  const ref = messageReference(sessionId, firstId);
+  const browse = async (topicMemory: ProjectTopicBrowseRequest) =>
+    decodeProjectTopicBrowse(await runtime.inspectSession({ kind: "topic-memory", topicMemory }));
+  expect(await browse({ _tag: "List", state: "active" })).toMatchObject({
+    current: { title: "Audit retention" },
+    topics: [{ id: topicId, title: "Database cutover" }],
+  });
+  const history = await browse({ _tag: "History", topicId });
+  if (history._tag !== "History" || !history.nextAfter) throw new Error("Expected paged dialogue");
+  expect(history.passages.map((item) => item.role)).toEqual([
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+  ]);
+  expect(history.passages[0]).toMatchObject({ ref, text: first.slice(0, 640) });
+  expect(await browse({ _tag: "History", topicId, after: history.nextAfter })).toMatchObject({
+    passages: [{ text: "Follow-up 5" }, { text: "Reply: Follow-up 5" }],
+    nextAfter: null,
+  });
+  expect(await browse({ _tag: "Original", topicId, ref })).toMatchObject({
+    passage: { text: first.slice(0, topicOriginalPageChars), nextOffset: topicOriginalPageChars },
+  });
+  expect(
+    await browse({ _tag: "Original", topicId, ref, offset: topicOriginalPageChars }),
+  ).toMatchObject({
+    passage: { text: first.slice(topicOriginalPageChars), nextOffset: null },
+  });
+  const unlinked = messageReference(
+    sessionId,
+    entryOf(before, "Investigate audit retention separately."),
+  );
+  expect(await browse({ _tag: "Original", topicId, ref: unlinked })).toEqual({
+    _tag: "Original",
+    passage: null,
+  });
+  await expect(readFile(indexPath)).rejects.toMatchObject({ code: "ENOENT" });
+
+  // Seed the same links topic_link owns, in reverse order, including a vanished original.
+  const index = openProjectTopicIndex(indexPath, sessionId);
+  index.sync(
+    [topicId],
+    [...originals].reverse().map((original) => ({ topicId, original })),
+    0,
+  );
+  index.close();
+  const indexed = await readFile(indexPath);
+  const next = await browse({ _tag: "History", topicId, after: history.nextAfter });
+  if (next._tag !== "History") throw new Error("Expected linked dialogue");
+  expect(next.passages.map((item) => item.text)).toEqual([
+    "Follow-up 5",
+    "Reply: Follow-up 5",
+    "Earlier external decision.",
+    "Later external correction.",
+  ]);
+  const externalRef = messageReference(externalSession, "z");
+  expect(await browse({ _tag: "Original", topicId, ref: externalRef })).toMatchObject({
+    passage: { text: "Earlier external decision." },
+  });
+  expect(
+    await browse({ _tag: "Original", topicId, ref: messageReference(externalSession, "missing") }),
+  ).toMatchObject({ passage: null });
+  allowed = false;
+  externalRead.mockClear();
+  const denied = await browse({ _tag: "History", topicId, after: history.nextAfter });
+  if (denied._tag !== "History") throw new Error("Expected scoped dialogue");
+  expect(denied.passages.map((item) => item.sessionId)).toEqual([sessionId, sessionId]);
+  expect(await browse({ _tag: "Original", topicId, ref: externalRef })).toMatchObject({
+    passage: null,
+  });
+  expect(externalRead).not.toHaveBeenCalled();
+  expect(await readFile(indexPath)).toEqual(indexed);
+  expect(f.requests).toHaveLength(providerRequests);
+  expect((await runtime.snapshot()).parts).toEqual(before.parts);
+  expect(await runtime.inspectSession({ kind: "context-outline" })).toEqual(outline);
+});
 
 it("keeps the Project Chat topic directory append-only between resets and recalls linked Pi originals after reopen", async () => {
   const f = await fixture();
