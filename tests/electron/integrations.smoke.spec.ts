@@ -443,7 +443,8 @@ for (const owner of ["pi", "rich"] as const) {
         ).toHaveCount(1);
         if (owner === "rich") {
           const pane = page.locator('[data-slot="session-pane"]');
-          await expect(pane.getByText(/^rich[ -]fixture$/i)).toBeVisible();
+          await expect(pane.locator("form").getByText(/^rich[ -]fixture$/i)).toBeVisible();
+          await expect(pane.getByTestId("integration-badge")).toHaveText(/^rich[ -]fixture$/i);
           await expect(pane.getByRole("button", { name: "Model configuration" })).toHaveCount(0);
           await capture(page, "rich-bound");
         }

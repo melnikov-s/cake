@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { transform } from "esbuild";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
@@ -65,6 +65,9 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     await page.getByRole("button", { name: /^Integrations\b/ }).click();
     return page.getByRole("switch", { name: builtin.name, exact: true });
   };
+  const icon = (within: Locator) => within.locator('[data-slot="integration-icon"]');
+  const chooseIcon = (page: Page) =>
+    page.getByRole("button", { name: `Choose icon for ${builtin.name}`, exact: true });
   const back = (page: Page) =>
     page.getByRole("button", { name: "Back to chat", exact: true }).click();
   try {
@@ -124,6 +127,10 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await capture(page, "builtin-on");
     expect((await calls())[0]).toEqual({ operation: "import" });
+    await chooseIcon(page).click();
+    await page.getByRole("button", { name: "Lake", exact: true }).click();
+    await expect(icon(chooseIcon(page))).toHaveAttribute("data-icon", "lake");
+    await page.keyboard.press("Escape");
     await back(page);
     await configuration.click();
     await picker.getByRole("combobox", { name: "Integration" }).selectOption(builtin.id);
@@ -142,10 +149,18 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     if (!sessionId) throw new Error("Session not promoted");
 
     page = await restart();
+    // The restored rail marks the session before its project's list has been read.
+    await expect(
+      icon(page.getByRole("region", { name: "Recents", exact: true })).first(),
+    ).toHaveAttribute("data-icon", "lake");
     toggle = await integrations(page);
     await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(icon(chooseIcon(page))).toHaveAttribute("data-icon", "lake");
     await back(page);
     await openSessionById(page, sessionId);
+    await expect(
+      icon(page.locator('[data-slot="session-pane"][data-focused="true"]')).first(),
+    ).toHaveAttribute("data-icon", "lake");
     await expect(page.getByText("Scripted answer: Hello", { exact: true })).toBeVisible();
 
     toggle = await integrations(page);
