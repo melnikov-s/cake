@@ -8,9 +8,37 @@ export type Json =
   | { readonly [key: string]: Json };
 export type Options = Readonly<Record<string, Json>>;
 
+/** Icons Cake draws itself. */
+export type IntegrationIconName =
+  | "lake"
+  | "river"
+  | "waves"
+  | "water"
+  | "cloud"
+  | "spark"
+  | "robot"
+  | "terminal"
+  | "bolt"
+  | "leaf"
+  | "flask"
+  | "globe";
+/** A Cake icon by name, or a small image. SVG, HTML and URLs are not accepted. */
+export type IntegrationIcon =
+  | IntegrationIconName
+  | {
+      readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+      /** Base64 without a data URL prefix. At most 750 KB before encoding; 64 × 64 is plenty. */
+      readonly data: string;
+    };
+
 export interface IntegrationDescriptor {
   readonly id: string;
   readonly name: string;
+  /**
+   * Marks your sessions in lists, the left rail and above the composer. The user can choose
+   * another in Settings, and that choice wins. Cake ignores an icon it can't use.
+   */
+  readonly icon?: IntegrationIcon;
   /** Static declarations only. Reading descriptors must not connect or load a catalog. */
   readonly capabilities?: IntegrationCapabilities;
 }

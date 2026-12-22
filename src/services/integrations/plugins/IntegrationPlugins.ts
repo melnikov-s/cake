@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema, Semaphore } from "effect";
+import type { IntegrationIcon } from "../../../contracts/integrations/icons";
 import type {
   IntegrationPluginError,
   IntegrationPluginInfo,
@@ -11,7 +12,14 @@ import { atomicWriteFile } from "../../storage/internal/atomicFile";
 import { makeBuiltinChoices } from "../builtin/builtinChoices";
 import { builtinIntegrations, type BuiltinIntegration } from "../builtin/builtinIntegrations";
 import { IntegrationRegistry } from "../IntegrationRegistry";
-import { failure, loadBuiltin, loadIntegration, pluginId } from "./loadIntegration";
+import { makeIconChoices, unusableIcon, usableIcon } from "./integrationIcons";
+import {
+  failure,
+  loadBuiltin,
+  loadIntegration,
+  pluginId,
+  type LoadedIntegration,
+} from "./loadIntegration";
 
 type Confirm = (title: string, message: string) => Effect.Effect<boolean, IntegrationPluginError>;
 type Change<Input> = (
@@ -30,6 +38,11 @@ export class IntegrationPlugins extends Context.Service<
     readonly remove: Change<string>;
     /** Turn a built-in integration on or off. Asks first only if open sessions would close. */
     readonly setEnabled: Change<SetIntegrationEnabled>;
+    /** Choose the icon of a listed integration, on or off. `null` returns to its own. */
+    readonly setIcon: (
+      id: string,
+      icon: IntegrationIcon | null,
+    ) => Effect.Effect<void, IntegrationPluginError>;
   }
 >()("cake/services/integrations/plugins/IntegrationPlugins") {}
 
@@ -53,15 +66,17 @@ const withDataDir = (integration: CakeIntegration, dataDir: string): CakeIntegra
     ...(create ? { create: (request) => create({ ...request, dataDir }) } : null),
   };
 };
-const info = (integration: CakeIntegration, path: string): IntegrationPluginInfo => ({
+const info = (integration: LoadedIntegration, path: string): IntegrationPluginInfo => ({
   id: integration.id,
   name: integration.name,
+  ...(integration.icon ? { icon: integration.icon } : null),
+  ...(integration.iconError ? { iconError: integration.iconError } : null),
   ...(integration.capabilities ? { capabilities: integration.capabilities } : null),
   builtin: false,
   path,
 });
 
-/** `stateDirectory` holds approved snapshots and which built-ins are on; `dataDirectory` holds
+/** `stateDirectory` holds approved snapshots, which built-ins are on and chosen icons; `dataDirectory` holds
  * each integration's private writable `<id>` directory, which update, removal and turning a
  * built-in off never delete. */
 export const IntegrationPluginsLive = (
@@ -88,6 +103,15 @@ export const IntegrationPluginsLive = (
         path,
         path.join(stateDirectory, "builtin-integrations.json"),
       );
+      const icons = yield* makeIconChoices(
+        fs,
+        path,
+        path.join(stateDirectory, "integration-icons.json"),
+      );
+      const withChosenIcon = (entry: IntegrationPluginInfo): IntegrationPluginInfo => {
+        const icon = icons.get(entry.id);
+        return icon ? { ...entry, icon, iconChosen: true } : entry;
+      };
       /** Built-ins that are on. While an ID is absent, none of that built-in's code has run. */
       const on = new Map<string, Pick<IntegrationPluginInfo, "capabilities" | "error">>();
       const builtin = (id: string) => builtins.find((entry) => entry.id === id);
@@ -241,19 +265,22 @@ export const IntegrationPluginsLive = (
           })),
           ...builtins
             .filter(({ id }) => !installed.has(id))
-            .map(({ id, name, agentName, description, readHistory }) => ({
-              id,
-              name,
-              ...(agentName ? { agentName } : null),
-              description,
-              builtin: true,
-              ...(readHistory ? { readable: true } : null),
-              enabled: on.has(id),
-              ...(on.get(id) ?? unreadable),
-            })),
+            .map(({ id, name, agentName, description, icon, readHistory }) =>
+              withChosenIcon({
+                id,
+                name,
+                ...(agentName ? { agentName } : null),
+                description,
+                ...(icon ? { icon } : null),
+                builtin: true,
+                ...(readHistory ? { readable: true } : null),
+                enabled: on.has(id),
+                ...(on.get(id) ?? unreadable),
+              }),
+            ),
           ...Array.from(installed.values(), (entry) => {
             const replaced = builtin(entry.id);
-            return replaced ? { ...entry, replacesBuiltin: replaced.name } : entry;
+            return withChosenIcon(replaced ? { ...entry, replacesBuiltin: replaced.name } : entry);
           }),
         ];
       }, changes.withPermit);
@@ -469,6 +496,18 @@ export const IntegrationPluginsLive = (
           }),
         );
       });
-      return IntegrationPlugins.of({ list, install, update, remove, setEnabled });
+      const setIcon = Effect.fn("IntegrationPlugins.setIcon")(function* (
+        id: string,
+        icon: IntegrationIcon | null,
+      ) {
+        if (!installed.has(id) && !builtin(id))
+          return yield* failure(
+            id === "pi" ? "Pi sessions show no icon." : `Integration ${id} is not installed.`,
+          );
+        const usable = icon && usableIcon(icon);
+        if (usable === undefined) return yield* failure(`Can’t use this icon. ${unusableIcon}`);
+        yield* icons.set(id, usable);
+      }, changes.withPermit);
+      return IntegrationPlugins.of({ list, install, update, remove, setEnabled, setIcon });
     }),
   );

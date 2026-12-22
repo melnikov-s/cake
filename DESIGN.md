@@ -79,7 +79,9 @@ selected applicable tab widget, never alongside one another. Project Sessions sh
 the focused project with fixed My Sessions and Delegated section labels. Without
 a focused project, All Sessions retains the grouped list of registered projects.
 My Sessions lists unresolved families containing a User Session across registered
-projects, with each row's project icon beside its title. Parents start collapsed;
+projects, with each row's project icon beside its title. Everywhere a session is listed, and
+in the bar above the composer, a small colored tile marks one that runs on an integration;
+Pi sessions stay unmarked. Parents start collapsed;
 search reveals matching descendants and their ancestors. Unread settled roots come
 first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;

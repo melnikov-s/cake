@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { IntegrationIcon, IntegrationIconName } from "./icons";
 
 export const IntegrationCapabilities = Schema.Struct({
   tools: Schema.optionalKey(Schema.Boolean),
@@ -24,6 +25,12 @@ export const IntegrationPluginInfo = Schema.Struct({
   agentName: Schema.optionalKey(Schema.NonEmptyString),
   /** Built-in integrations only. */
   description: Schema.optionalKey(Schema.String),
+  /** The user's choice, otherwise the integration's own. Pi has none. */
+  icon: Schema.optionalKey(IntegrationIcon),
+  /** `icon` is the user's choice. */
+  iconChosen: Schema.optionalKey(Schema.Boolean),
+  /** Why the integration's own icon is not used. Its sessions are unaffected. */
+  iconError: Schema.optionalKey(Schema.String),
   capabilities: Schema.optionalKey(IntegrationCapabilities),
   builtin: Schema.Boolean,
   /** Present only on built-in integrations the user can turn on or off. Others are always on. */
@@ -53,6 +60,29 @@ export const SetIntegrationEnabled = Schema.Struct({
 });
 export interface SetIntegrationEnabled extends Schema.Schema.Type<typeof SetIntegrationEnabled> {}
 export const IntegrationPluginsList = Schema.Array(IntegrationPluginInfo);
+
+/** The same list for agents, who see an image's type and size but never its bytes. */
+export const IntegrationPluginsSummary = Schema.Array(
+  Schema.Struct({
+    ...IntegrationPluginInfo.fields,
+    icon: Schema.optionalKey(
+      Schema.Union([
+        IntegrationIconName,
+        Schema.Struct({ mimeType: Schema.String, sizeBytes: Schema.Int }),
+      ]),
+    ),
+  }),
+);
+export const summarizeIntegrationPlugins = (
+  entries: readonly IntegrationPluginInfo[],
+): typeof IntegrationPluginsSummary.Type =>
+  entries.map(({ icon, ...entry }) => {
+    if (icon === undefined) return entry;
+    if (Schema.is(IntegrationIconName)(icon)) return { ...entry, icon };
+    const { mimeType, data } = icon;
+    const sizeBytes = Math.floor((data.replace(/=+$/, "").length * 3) / 4);
+    return { ...entry, icon: { mimeType, sizeBytes } };
+  });
 
 export class IntegrationPluginError extends Schema.TaggedError<IntegrationPluginError>()(
   "IntegrationPluginError",

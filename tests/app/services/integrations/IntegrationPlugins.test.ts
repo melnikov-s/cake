@@ -315,14 +315,18 @@ it.effect(
 
 it("routes settings tools through the window, rejects self-approval and blocks widget mutations", () => {
   const decode = Schema.decodeUnknownSync(AgentSettingsInvocation, { onExcessProperty: "error" });
-  for (const action of ["list", "install", "update", "remove", "set-enabled"]) {
+  for (const action of ["list", "install", "update", "remove", "set-enabled", "set-icon"]) {
     const name = `settings.integrations.${action}`;
     const args =
       action === "list"
         ? {}
         : action === "install"
           ? { path: "/demo.ts" }
-          : { id: "demo", ...(action === "set-enabled" ? { enabled: true } : null) };
+          : {
+              id: "demo",
+              ...(action === "set-enabled" ? { enabled: true } : null),
+              ...(action === "set-icon" ? { icon: "lake" } : null),
+            };
     expect(isBackendAgentSetting(name)).toBe(false);
     expect(decode({ name, arguments: args }).name).toBe(name);
     expect(() => decode({ name, arguments: { ...args, userApproved: true } })).toThrow();

@@ -1,9 +1,11 @@
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import {
   IntegrationPluginError,
   type SetIntegrationEnabled,
   type UpdateIntegration,
 } from "../../contracts/integrations/plugins";
+import type { SetIntegrationIcon } from "../../contracts/integrations/icons";
+import { readProjectIconFile } from "../../domain/projects/projectIconFile";
 import { ClientConnections } from "../../services/clients/ClientConnections";
 import { ClientEvents } from "../../services/clients/ClientEvents";
 import { IntegrationPlugins } from "../../services/integrations/plugins/IntegrationPlugins";
@@ -14,7 +16,8 @@ import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 type Action =
   | { readonly action: "install" | "remove"; readonly value: string }
   | { readonly action: "update"; readonly value: UpdateIntegration }
-  | { readonly action: "setEnabled"; readonly value: SetIntegrationEnabled };
+  | { readonly action: "setEnabled"; readonly value: SetIntegrationEnabled }
+  | { readonly action: "setIcon"; readonly value: SetIntegrationIcon };
 
 const change = Effect.fn("IntegrationPlugins.change")(function* (request: Action) {
   const { connectionId } = yield* RendererConnection;
@@ -38,6 +41,17 @@ const change = Effect.fn("IntegrationPlugins.change")(function* (request: Action
         Effect.mapError((error) => new IntegrationPluginError({ message: error.message })),
         Effect.map((answer) => answer === "true"),
       );
+  if (request.action === "setIcon") {
+    const { id, icon } = request.value;
+    const chosen = Predicate.hasProperty(icon, "path")
+      ? yield* readProjectIconFile(icon.path).pipe(
+          Effect.mapError((message) => new IntegrationPluginError({ message })),
+        )
+      : icon;
+    yield* plugins.setIcon(id, chosen);
+    events.broadcast({ type: "integration-plugins-changed", iconsOnly: true });
+    return yield* plugins.list();
+  }
   const changed = () => events.broadcast({ type: "integration-plugins-changed" });
   yield* request.action === "update"
     ? plugins.update(request.value, confirm, changed)
@@ -53,4 +67,5 @@ export const integrationPluginsHandlers = IntegrationPluginsRpc.of({
   "integrationPlugins.update": (value) => change({ action: "update", value }),
   "integrationPlugins.remove": ({ id }) => change({ action: "remove", value: id }),
   "integrationPlugins.setEnabled": (value) => change({ action: "setEnabled", value }),
+  "integrationPlugins.setIcon": (value) => change({ action: "setIcon", value }),
 });

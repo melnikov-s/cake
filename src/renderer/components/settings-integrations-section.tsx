@@ -5,6 +5,8 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { ErrorNotice } from "./error-notice";
+import { IntegrationIconPicker } from "./integration-icon-picker";
+import { IntegrationIcon } from "./ui/integration-icon";
 
 export const SettingsIntegrationsSection = observer(function SettingsIntegrationsSection({
   catalog,
@@ -30,11 +32,17 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
       </h2>
       <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
         {integrations.entries.map((entry) => (
-          <article
-            key={entry.id}
-            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
-          >
-            <div className="min-w-0">
+          <article key={entry.id} className="flex items-center gap-3 px-3.5 py-2.5 text-xs">
+            {/* Pi is the default, so its sessions carry no icon. */}
+            <div className="grid size-7 shrink-0 place-items-center">
+              {entry.id !== "pi" &&
+                (browserMode ? (
+                  <IntegrationIcon integration={entry} decorative className="size-6 rounded-md" />
+                ) : (
+                  <IntegrationIconPicker integrations={integrations} entry={entry} />
+                ))}
+            </div>
+            <div className="min-w-0 flex-1">
               <strong className="font-medium">{entry.name}</strong>
               {!entry.builtin && (
                 <span className="ml-2 font-mono text-muted-foreground">{entry.id}</span>
@@ -53,6 +61,11 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
               )}
               {entry.error && (
                 <p className="break-words text-destructive">Unavailable: {entry.error}</p>
+              )}
+              {entry.iconError && !entry.iconChosen && (
+                <p className="break-words text-muted-foreground">
+                  Its own icon can’t be shown. {entry.iconError}
+                </p>
               )}
               {running(entry) && catalog.account(entry.id) && (
                 <p className="break-words text-muted-foreground">

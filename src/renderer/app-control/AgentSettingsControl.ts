@@ -7,6 +7,7 @@ import type { Client } from "../client/Client";
 import type { SettingsStore } from "../stores/SettingsStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { submitNativeMcpAction } from "../lib/native-mcp-action";
+import { summarizeIntegrationPlugins } from "../../contracts/integrations/plugins";
 import { settingsDestinations } from "../../contracts/application/settings-navigation";
 
 export interface AgentSettingsControlHost {
@@ -87,15 +88,27 @@ async function executeAgentSettings(
       };
     }
     case "settings.integrations.list":
-      return client.integrationPlugins.list({}, options);
+      return summarizeIntegrationPlugins(await client.integrationPlugins.list({}, options));
     case "settings.integrations.install":
-      return client.integrationPlugins.install(invocation.arguments, options);
+      return summarizeIntegrationPlugins(
+        await client.integrationPlugins.install(invocation.arguments, options),
+      );
     case "settings.integrations.update":
-      return client.integrationPlugins.update(invocation.arguments, options);
+      return summarizeIntegrationPlugins(
+        await client.integrationPlugins.update(invocation.arguments, options),
+      );
     case "settings.integrations.remove":
-      return client.integrationPlugins.remove(invocation.arguments, options);
+      return summarizeIntegrationPlugins(
+        await client.integrationPlugins.remove(invocation.arguments, options),
+      );
     case "settings.integrations.set-enabled":
-      return client.integrationPlugins.setEnabled(invocation.arguments, options);
+      return summarizeIntegrationPlugins(
+        await client.integrationPlugins.setEnabled(invocation.arguments, options),
+      );
+    case "settings.integrations.set-icon":
+      return summarizeIntegrationPlugins(
+        await client.integrationPlugins.setIcon(invocation.arguments, options),
+      );
     case "settings.providers.login": {
       await client.models.login(invocation.arguments, options);
       return { provider: invocation.arguments.provider, authorized: true };

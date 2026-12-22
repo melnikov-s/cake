@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { SetIntegrationIcon } from "../../contracts/integrations/icons";
 import {
   InstallIntegration,
   IntegrationPluginError,
@@ -16,4 +17,5 @@ export const IntegrationPluginsRpc = RpcGroup.make(
   Rpc.make("integrationPlugins.update", { payload: UpdateIntegration, ...result }),
   Rpc.make("integrationPlugins.remove", { payload: RemoveIntegration, ...result }),
   Rpc.make("integrationPlugins.setEnabled", { payload: SetIntegrationEnabled, ...result }),
+  Rpc.make("integrationPlugins.setIcon", { payload: SetIntegrationIcon, ...result }),
 );

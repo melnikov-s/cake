@@ -1,10 +1,10 @@
-import { useEffect } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { WorktreePill } from "@/components/worktree-pill";
 import { SavedDraftRecovery } from "@/components/saved-draft-recovery";
 import { ExtensionCompanionSlot } from "@/components/extension-companion-slot";
 import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
+import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import { ConversationActivity } from "./conversation-activity";
 import { DefaultModelNotice } from "./default-model-notice";
 import { ReadOnlyIntegrationNotice } from "./read-only-integration-notice";
@@ -25,11 +25,11 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
   const sessionIsDraft = pendingSessions.isDraft(session.sessionId);
   const configuration = session.conversationSessionStore.configurationStore;
   const remote = session.remoteWorkspace;
-  // The cloud badge names the integration; descriptors alone are read, never a model catalog.
-  useEffect(() => {
-    if (remote && !configuration.catalog.integrations.loaded)
-      void configuration.catalog.integrations.load();
-  }, [remote, configuration]);
+  // Descriptors alone are read, never a model catalog.
+  const integration = useIntegrationIdentity(
+    configuration.catalog.integrations,
+    configuration.integration,
+  );
   // Pi's own keys come from separately named extensions, so only integrations repeat themselves.
   const integrationNames =
     configuration.integration === "pi"
@@ -107,6 +107,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
             session.sessionId
         }
         configurationMode={worktreeConfigurationMode}
+        integration={integration}
         cloudWorkspace={remote ? configuration.integrationName : undefined}
         onConfigured={() =>
           session.conversationSessionStore.composerStore.draftStore.requestFocus()

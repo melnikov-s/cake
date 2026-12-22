@@ -30,10 +30,15 @@ const session = (sessionId: string): CaptureSessionOption => ({
 const routing = {
   projects: [
     { path: "/a", name: "Project A", sessions: [session("a1")], chatSessionId: "chat-a" },
-    { path: "/b", name: "Project B", sessions: [session("b1"), session("b2")] },
+    {
+      path: "/b",
+      name: "Project B",
+      sessions: [session("b1"), { ...session("b2"), integration: "aquifer" }],
+    },
     { path: "/c", name: "Project C", sessions: [session("c1")] },
   ],
   cakeChats: [session("global"), session("chat-a")],
+  integrations: { aquifer: { name: "Aquifer", icon: "lake" } },
   appearance: {
     theme: "light",
     projectAvatarsEnabled: false,
@@ -93,6 +98,14 @@ describe("capture destination picker project disclosure", () => {
         row.getAttribute("data-session-id"),
       ),
     ).toEqual(["b1", "b2"]);
+  });
+
+  it("marks the sessions that run on an integration", async () => {
+    const menu = await renderPicker({ kind: "project-session", sessionId: "b2" }).open();
+    const icons = [...menu.querySelectorAll("[data-session-id]")].map((row) =>
+      row.querySelector('[data-slot="integration-icon"]')?.getAttribute("data-icon"),
+    );
+    expect(icons).toEqual([undefined, "lake"]);
   });
 
   it("expands only the project whose Project Chat is selected", async () => {

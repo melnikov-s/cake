@@ -1,9 +1,9 @@
 import { Store } from "r-state-tree";
 import type { ProjectIcon } from "../../contracts/application/application-data";
-import { PROJECT_ICON_DATA_MAX_LENGTH } from "../../contracts/application/application-data";
 import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import type { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
 import { projectIconArtworkUrl, rasterizeProjectIcon } from "../lib/project-icon-artwork";
+import { chooseIconImage } from "../lib/choose-icon-image";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
@@ -94,27 +94,9 @@ export class ProjectIdentityStore extends Store {
     this.choosingIcon = true;
     this.error = undefined;
     try {
-      const selected = await this.client.filesystem.chooseAttachments({ signal: this.signal });
-      if (this.signal.aborted || revision !== this.revision || selected.length === 0) return;
-      const image = selected.find(
-        (item): item is Extract<(typeof selected)[number], { kind: "image" }> =>
-          item.kind === "image",
-      );
-      if (
-        !image ||
-        (image.mimeType !== "image/png" &&
-          image.mimeType !== "image/jpeg" &&
-          image.mimeType !== "image/gif" &&
-          image.mimeType !== "image/webp")
-      ) {
-        this.error = "Choose a PNG, JPEG, GIF, or WebP image";
-        return;
-      }
-      if (image.data.length > PROJECT_ICON_DATA_MAX_LENGTH) {
-        this.error = "Project icons must be smaller than 750 KB";
-        return;
-      }
-      this.icon = { mimeType: image.mimeType, data: image.data };
+      const icon = await chooseIconImage(this.client.filesystem, this.signal);
+      if (this.signal.aborted || revision !== this.revision || !icon) return;
+      this.icon = icon;
       this.preview = undefined;
     } catch (error) {
       if (!this.signal.aborted && revision === this.revision)

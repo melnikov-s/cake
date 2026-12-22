@@ -5,6 +5,7 @@ import {
   TextProcessingMode,
 } from "../dictation/dictation-data";
 import { ProjectIcon, SessionLabel } from "../application/application-data";
+import { IntegrationIdentity } from "../integrations/icons";
 import { WorktreeRecord, WorktreeCatalogEntry } from "../worktrees/managed-worktree-data";
 import { ImportedColorTheme } from "../themes/color-theme";
 
@@ -40,6 +41,8 @@ export const CaptureSessionOption = Schema.Struct({
   ),
   draft: Schema.optionalKey(Schema.Boolean),
   worktreeName: Schema.optionalKey(Schema.String),
+  /** A key of `integrations`, when the session does not run on Pi. */
+  integration: Schema.optionalKey(Schema.String),
   familyParentSessionId: Schema.optionalKey(Schema.String),
   familyChildSessionIds: Schema.optionalKey(Schema.Array(Schema.String)),
   familyDepth: Schema.optionalKey(Schema.Int),
@@ -66,6 +69,8 @@ export const CapturePreferences = Schema.Struct({
     }),
   ),
   cakeChats: Schema.Array(CaptureSessionOption),
+  /** Listed once each, because an icon can be a large image. */
+  integrations: Schema.optionalKey(Schema.Record(Schema.String, IntegrationIdentity)),
   appearance: Schema.Struct({
     theme: Schema.Literals(["system", "light", "dark"]),
     importedTheme: Schema.optional(ImportedColorTheme),

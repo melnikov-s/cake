@@ -1,11 +1,12 @@
 import { Schema } from "effect";
 import {
   InstallIntegration,
-  IntegrationPluginsList,
+  IntegrationPluginsSummary,
   RemoveIntegration,
   SetIntegrationEnabled,
   UpdateIntegration,
 } from "../integrations/plugins";
+import { AgentSetIntegrationIcon, integrationIconNames } from "../integrations/icons";
 import {
   WidgetPackageInstall,
   WidgetPackageRemove,
@@ -219,16 +220,16 @@ export const agentSettingsOperations = [
   setting(
     "settings.integrations.list",
     empty.check(Schema.isMaxProperties(0)),
-    "List built-in and installed integrations, on/off state, capabilities, source paths and load errors.",
+    "List built-in and installed integrations, on/off state, icons, capabilities, source paths and load errors.",
     {},
-    IntegrationPluginsList,
+    IntegrationPluginsSummary,
   ),
   setting(
     "settings.integrations.install",
     InstallIntegration,
     "Ask the user to trust and install a TypeScript integration on the backend.",
     { path: "/absolute/path/to/integration.ts" },
-    IntegrationPluginsList,
+    IntegrationPluginsSummary,
     [
       "Pass an absolute path to a standalone .ts file default-exporting a CakeIntegration (type-only imports from cake/integration-sdk and node: builtins).",
       "Requires interactive user confirmation. Code runs with full backend privileges. Cake saves the approved source; use settings.integrations.update after editing it.",
@@ -239,7 +240,7 @@ export const agentSettingsOperations = [
     UpdateIntegration,
     "Ask the user to trust and swap in a new version of an installed integration, in place.",
     { id: "example" },
-    IntegrationPluginsList,
+    IntegrationPluginsSummary,
     [
       "Re-reads path, default: the recorded install source. The default export must keep the same id. Requires interactive user confirmation of the path and SHA-256.",
       "Live sessions reconnect to the new instance; bound sessions stay available. The integration's data directory is kept.",
@@ -250,7 +251,7 @@ export const agentSettingsOperations = [
     RemoveIntegration,
     "Ask the user to remove an installed integration. Its sessions stay unavailable until reinstalled.",
     { id: "example" },
-    IntegrationPluginsList,
+    IntegrationPluginsSummary,
     [
       "Requires interactive user confirmation. Built-in integrations cannot be removed; use settings.integrations.set-enabled.",
     ],
@@ -260,10 +261,21 @@ export const agentSettingsOperations = [
     SetIntegrationEnabled,
     "Turn a built-in integration on or off. The choice survives restarts and app updates.",
     { id: "cake.example", enabled: true },
-    IntegrationPluginsList,
+    IntegrationPluginsSummary,
     [
       "Only when the user asks. Applies to settings.integrations.list entries that have enabled; Pi is always on.",
       "While off, its code does not run and its models are not offered. Turning it off keeps sessions and history, but asks the user first if open sessions would close.",
+    ],
+  ),
+  setting(
+    "settings.integrations.set-icon",
+    AgentSetIntegrationIcon,
+    "Choose the icon that marks an integration's sessions, or return to its own with null.",
+    { id: "example", icon: "lake" },
+    IntegrationPluginsSummary,
+    [
+      `Only when the user asks. icon is one of ${integrationIconNames.join(", ")}, or {path} with an absolute or ~/ path to a local PNG, JPEG, GIF or WebP file of at most 750 KB. Never send image bytes.`,
+      "Applies to every entry except Pi, on or off. The choice wins over the integration's own icon and survives restarts, updates and removal. iconChosen marks it.",
     ],
   ),
   setting(

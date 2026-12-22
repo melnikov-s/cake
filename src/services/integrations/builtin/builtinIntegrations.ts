@@ -1,3 +1,4 @@
+import type { IntegrationIcon } from "../../../contracts/integrations/icons";
 import type { CakeIntegration, IntegrationHistory } from "../../../integration-sdk";
 
 /** An official integration that ships inside Cake. Everything except `load` is static, so
@@ -10,6 +11,8 @@ export interface BuiltinIntegration {
   readonly agentName?: string;
   /** One line under the name in Settings. */
   readonly description: string;
+  /** Listed here, not in the adapter, so sessions keep it while the integration is off. */
+  readonly icon?: IntegrationIcon;
   /** Called only once the user turns it on, and on later starts while it stays on. Use a dynamic
    * `import()` of the adapter; a static import would load it for everyone. The adapter exports a
    * factory because Node caches modules: turning it off and on again needs a fresh instance. */
@@ -28,6 +31,7 @@ export const builtinIntegrations: readonly BuiltinIntegration[] = [
     name: "Claude",
     agentName: "Claude Code",
     description: "Runs sessions on your installed Claude Code, with your own sign-in and settings.",
+    icon: "spark",
     load: () => import("./claude/adapter"),
     readHistory: async (dataDir) => {
       const { claudeHistory } = await import("./claude/history");

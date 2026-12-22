@@ -4,6 +4,7 @@ import type { SessionMetadataStore } from "../stores/SessionMetadataStore";
 import type { ProjectCatalogStore } from "../stores/ProjectCatalogStore";
 import type { AppearanceSettingsStore } from "../stores/AppearanceSettingsStore";
 import type { SessionSearchStore } from "../stores/SessionSearchStore";
+import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import type { SearchableChoiceOptionProps } from "./ui/searchable-choice-dialog";
 import { SessionListItem } from "./ui/session-list-item";
 
@@ -26,9 +27,14 @@ export const SessionSearchResult = observer(function SessionSearchResult({
   onSelect(): void;
 }) {
   const projectName = projects.nameForPath(session.projectPath);
+  const integration = useIntegrationIdentity(
+    sidebar.integrations,
+    sidebar.integrationOf(session.sessionId),
+  );
   return (
     <SessionListItem
       session={{ ...session, title: label }}
+      integration={integration}
       selected={optionProps["aria-selected"]}
       actionProps={optionProps}
       resolved={session.resolved}

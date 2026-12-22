@@ -14,7 +14,10 @@ import { SessionCoordinationStorageError } from "../../../src/contracts/storage/
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import { encodeCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
-import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import {
+  SessionBindingError,
+  SessionBindingStorage,
+} from "../../../src/services/storage/SessionBindingStorage";
 import { IntegrationSessionsLive } from "../../../src/layers/IntegrationSessions";
 import type { CakeIntegration, IntegrationSession } from "../../../src/integration-sdk";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
@@ -1081,6 +1084,10 @@ describe("Project Sessions domain", () => {
         assert.equal(initial.sessions[0]?.latestTurnOutcome, "failed");
         assert.equal(initial.sessions[0]?.unread, true);
         assert.equal("title" in initial.sessions[0]!, false);
+        assert.deepEqual(
+          initial.sessions.map((session) => session.integration),
+          [undefined, "aquifer"],
+        );
         assert.equal(membershipReads, 1);
         assert.equal(catalogRead.mock.calls.length, 0);
         assert.equal(titleRead.mock.calls.length, 0);
@@ -1118,6 +1125,21 @@ describe("Project Sessions domain", () => {
         });
         assert.equal(titleRead.mock.calls.length, 0);
       }).pipe(
+        Effect.provide(
+          Layer.mock(SessionBindingStorage, {
+            get: (sessionId) =>
+              sessionId === "idle"
+                ? Effect.succeed({
+                    sessionId,
+                    integration: "aquifer",
+                    nativeRef: "ref",
+                    workingDirectory: "/project",
+                    sessionDirectory: "/sessions",
+                    createdAt: 1,
+                  })
+                : Effect.fail(new SessionBindingError({ operation: "get", message: "damaged" })),
+          }),
+        ),
         Effect.provide(
           makeLayer(
             {

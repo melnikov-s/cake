@@ -230,6 +230,8 @@ const cakeEventSchemas = {
   }),
   "integration-plugins-changed": Schema.Struct({
     type: Schema.Literal("integration-plugins-changed"),
+    /** Nothing that can run changed, so model directories are still current. */
+    iconsOnly: Schema.optionalKey(Schema.Literal(true)),
   }),
   /** The backend's model directory changed; every window re-reads its copy. */
   "models-catalog-changed": Schema.Struct({

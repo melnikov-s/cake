@@ -83,6 +83,7 @@ export function assertWidgetCommand(command: string) {
       "settings.integrations.update",
       "settings.integrations.remove",
       "settings.integrations.set-enabled",
+      "settings.integrations.set-icon",
       "settings.widgets.install",
       "settings.widgets.remove",
       "settings.mcp.update",

@@ -647,3 +647,45 @@ export const MoreIcon = ({ size = 16, className }: { size?: number; className?: 
     <circle cx="18" cy="12" r="1.25" fill="currentColor" stroke="none" />
   </Icon>
 );
+
+/* Marks an integration can use; see lib/integration-icons.ts. Drawn bold to stay clear at 12px. */
+export const LakeIcon = () => (
+  <Icon>
+    <path d="M3.5 12 9 4.5l3.5 5 2.2-2.6 5.8 5.1" />
+    <path d="M3 15.8c1.5-1.3 3-1.3 4.5 0s3 1.3 4.5 0 3-1.3 4.5 0 3 1.3 4.5 0M3 20.3c1.5-1.3 3-1.3 4.5 0s3 1.3 4.5 0 3-1.3 4.5 0 3 1.3 4.5 0" />
+  </Icon>
+);
+export const RiverIcon = () => (
+  <Icon>
+    <path d="M9.5 3c-6 4.5 4.5 6.5 0 11-2.6 2.6-3.6 4.5-3 7M15.5 3c-5 4.5 6 6.5 1.5 11-2.3 2.3-2.8 4.5-1.5 7" />
+  </Icon>
+);
+export const WavesIcon = () => (
+  <Icon>
+    <path d="M3 7c1.5-1.7 3-1.7 4.5 0s3 1.7 4.5 0 3-1.7 4.5 0 3 1.7 4.5 0M3 12.5c1.5-1.7 3-1.7 4.5 0s3 1.7 4.5 0 3-1.7 4.5 0 3 1.7 4.5 0M3 18c1.5-1.7 3-1.7 4.5 0s3 1.7 4.5 0 3-1.7 4.5 0 3 1.7 4.5 0" />
+  </Icon>
+);
+export const WaterIcon = () => (
+  <Icon>
+    <path
+      fill="currentColor"
+      d="M12 3c4 4.3 6.5 7.7 6.5 11.2a6.5 6.5 0 0 1-13 0C5.5 10.7 8 7.3 12 3z"
+    />
+  </Icon>
+);
+export const LeafIcon = () => (
+  <Icon>
+    <path d="M7 17C3.5 9.5 9 4 20 4c.5 11-5 16.5-13 13zM4 20.5 13 11" />
+  </Icon>
+);
+export const FlaskIcon = () => (
+  <Icon>
+    <path d="M8.5 3h7M10 3v6.5L4.8 18.3A1.8 1.8 0 0 0 6.4 21h11.2a1.8 1.8 0 0 0 1.6-2.7L14 9.5V3M7.5 15h9" />
+  </Icon>
+);
+/** Stands in for an integration without an icon of its own. */
+export const PlugIcon = () => (
+  <Icon>
+    <path d="M8.5 3v5M15.5 3v5M5.5 8h13v3.5a6.5 6.5 0 0 1-13 0zM12 18v3" />
+  </Icon>
+);

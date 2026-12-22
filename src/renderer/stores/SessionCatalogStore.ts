@@ -175,21 +175,29 @@ export class SessionCatalogStore extends Store<{
     return this.props.model.signals.loaded;
   }
 
+  get integrations() {
+    return ModelCatalogContext.consume(this)!.integrations;
+  }
+
+  /** What a session runs on, when that is not Pi, even before the Sessions list is opened. */
+  integrationOf(sessionId: string) {
+    return (
+      this.find(sessionId)?.integration ?? this.props.model.signals.find(sessionId)?.integration
+    );
+  }
+
   integrationUnavailable(sessionId: string, liveIntegration?: string) {
     const summary = this.find(sessionId);
     const integration = summary?.integration ?? liveIntegration;
     if (!integration || integration === "pi") return false;
-    return ModelCatalogContext.consume(this)!.integrations.unavailable(
-      integration,
-      summary?.integrationUnavailable,
-    );
+    return this.integrations.unavailable(integration, summary?.integrationUnavailable);
   }
 
   /** The integration of a session that can be read but not continued. */
   readOnlyIntegration(sessionId: string, liveIntegration?: string) {
     if (!this.integrationUnavailable(sessionId, liveIntegration)) return undefined;
     const integration = this.find(sessionId)?.integration ?? liveIntegration;
-    return ModelCatalogContext.consume(this)!.integrations.readable(integration);
+    return this.integrations.readable(integration);
   }
 
   find(sessionId: string) {

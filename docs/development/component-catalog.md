@@ -136,6 +136,8 @@ Project Chat, shared by Project Sessions and Project Chat itself.
 
 [`SessionPurposeIndicator`](../../src/renderer/components/ui/session-purpose-indicator.tsx) identifies User Sessions, Delegated Sessions and private subagents with the shared muted, accessible person/bot/sparkle mapping. Share it across session rows and references, including mixed links in a single to-do; it is not a to-do status.
 
+[`IntegrationIcon`](../../src/renderer/components/ui/integration-icon.tsx) shows which integration a session runs on, from a Cake icon, an image or a plug as the stand-in. Get its name and icon with `useIntegrationIdentity`; Pi has no identity, so render nothing. Pass `decorative` when the name is already said nearby. See [Icons](integrations.md#icons).
+
 [`SessionListItem`](../../src/renderer/components/ui/session-list-item.tsx) is the authoritative
 session row shared by the sidebar, screenshot destination picker, and session search: identity, labels,
 family depth, worktree context, relative time and activity. Its shared

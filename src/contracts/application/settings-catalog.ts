@@ -380,7 +380,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
 
 /** Settings changed through dedicated operations: collections, credentials, window, device. */
 export const settingsElsewhere = [
-  ["Trusted integrations (interactive approval)", "settings.integrations.*"],
+  ["Trusted integrations (interactive approval) and their icons", "settings.integrations.*"],
   ["Model presets", "settings.models.get, settings.presets.*"],
   ["Provider accounts (credentials never exposed)", "settings.providers.*"],
   ["MCP servers (secrets masked)", "settings.mcp.*"],

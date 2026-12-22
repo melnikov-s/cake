@@ -22,13 +22,14 @@ Pi runs sessions by default. Other agents plug in as integrations. There are two
 ### Add a built-in integration
 
 1. **Write the adapter** in its own folder, for example `src/services/integrations/builtin/claude/`. Default-export a function that returns a new `CakeIntegration`. It must be a function: Node loads a module once, so turning the integration off and on again needs a fresh object.
-2. **List it** in [`builtinIntegrations.ts`](../../src/services/integrations/builtin/builtinIntegrations.ts), with a permanent ID, a name and a one-line description:
+2. **List it** in [`builtinIntegrations.ts`](../../src/services/integrations/builtin/builtinIntegrations.ts), with a permanent ID, a name, a one-line description and an [icon](#icons):
 
    ```ts
    {
      id: "cake.claude",
      name: "Claude",
      description: "Runs your installed Claude Code",
+     icon: "spark",
      load: () => import("./claude/adapter"),
    }
    ```
@@ -41,6 +42,24 @@ Pi runs sessions by default. Other agents plug in as integrations. There are two
 6. **Keep loading and `initialize` quick and offline.** They run on every start while the integration is on. Report a missing program or sign-in from `models.catalog` or `open`, not by failing `initialize`.
 
 Add an entry only once its adapter works; users see every entry. Tests supply their own list instead: pass `builtinIntegrations` to `makeBackendLive`, or start Electron with `CAKE_ELECTRON_SMOKE=1` and `CAKE_SMOKE_BUILTIN_INTEGRATIONS='[{"id","name","description","module"}]'`, where `module` is an absolute path to an ES module. `pnpm test:packaged` checks that such a module can use an npm package inside the packaged app, that the choice survives replacing the app, and that no oversized program was shipped.
+
+## Icons
+
+An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It appears before the title in session lists and search, on the session's tile in the left rail, and in the bar above the composer.
+
+**Which icon is shown**, for example for Aquifer:
+
+1. The one the user chose in **Settings → Integrations**, by clicking the icon beside the name. **Reset** removes the choice.
+2. Otherwise the integration's own, such as `icon: "lake"` in its default export. A built-in integration lists it in `builtinIntegrations.ts`, so its sessions keep it while it is off.
+3. Otherwise a plug.
+
+An agent can use `settings.integrations.set-icon` with `{ "id": "aquifer", "icon": "river" }`, `{ "icon": { "path": "~/lake.png" } }`, or `{ "icon": null }` to reset.
+
+**What an icon can be:** one of Cake's names (`integrationIconNames`), or a PNG, JPEG, GIF or WebP of at most 750 KB. Integrations supply these, so Cake never takes SVG, HTML or a URL. It checks that the bytes really are an image, and only an `<img>` with a `data:` URL ever decodes them. If an integration's icon can't be used, the integration still runs, and Settings says why its icon isn't shown.
+
+**The choice is saved** in `state/integration-icons.json` under Cake home, by integration ID. Updating, turning off or removing an integration keeps it. If the file is damaged, integrations show their own icons again.
+
+**To show the icon somewhere new**, get the name and icon with `useIntegrationIdentity(integrations, id)`, which is `undefined` for Pi, and pass it to [`IntegrationIcon`](../../src/renderer/components/ui/integration-icon.tsx). To add an icon to the set, add its name to `integrationIconNames` and `src/integration-sdk.ts`, and its glyph to `src/renderer/lib/integration-icons.ts`; the type checker finds anything you miss.
 
 ## Claude
 
@@ -133,7 +152,7 @@ Titles, labels, worktree names, prompt cleanup and to-do updates use the separat
 Write one standalone `.ts` module that default-exports a `CakeIntegration`. The [public SDK](../../src/integration-sdk.ts) is type-only. Use `import type { CakeIntegration } from "cake/integration-sdk"` where the Cake package is available, or copy that standalone contract into your project for local type checking. The packaged app includes `src/integration-sdk.ts`. Use `node:` specifiers for runtime imports; bundle other dependencies into your file before installing. Cake does not run package installers or resolve project-relative modules.
 
 - Choose a permanent ID matching `[a-z][a-z0-9._-]{0,127}`. `pi` is reserved. Reusing an ID grants access to that integration's existing sessions.
-- Export a static `id`, `name`, optional `capabilities` and an `open` method. Keep module initialization free of side effects: Cake loads descriptors on startup. Connect only on demand; never authenticate, fetch a catalog, read a transcript, or start a session at import time.
+- Export a static `id`, `name`, optional [`icon`](#icons) and `capabilities`, and an `open` method. Keep module initialization free of side effects: Cake loads descriptors on startup. Connect only on demand; never authenticate, fetch a catalog, read a transcript, or start a session at import time.
 - A cloud agent declares `capabilities.remoteWorkspace: true` (implied by implementing `workspace()`). Its sessions stay under their Project but never get a local worktree, host-local paths, or local git, changes, Terminal and VS Code controls; the composer shows a read-only cloud workspace badge instead.
 - Report short live statuses through `extensionUi.statuses` and `extension-ui` status events; omit `text` to clear one. They share one line above the composer. Prefix keys with your ID or name (`acme.env`): Cake shows `env` on the line and the full key and value in its tooltip.
 - Own the native transcript and treat `nativeRef` as the reference to it. Implement only supported optional capabilities. Close session resources in `close` and integration resources in `dispose`. Cake closes a session as soon as its last turn ends and no pane shows it, and opens it again for the next message. It waits up to 10 seconds for `close` to resolve before it reopens the same session, so finish saving there.

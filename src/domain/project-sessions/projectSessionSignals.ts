@@ -1,5 +1,5 @@
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
-import { Effect, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
@@ -21,6 +21,7 @@ import {
 } from "../../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import * as projectSessionLocations from "./projectSessionLocations";
 
@@ -36,8 +37,16 @@ const signalFor = Effect.fn("ProjectSessions.signalFor")(function* (
   const application = yield* ApplicationState;
   const spawn = families.spawnedSessions.find((spawn) => spawn.sessionId === sessionId);
   const status = yield* sessions.currentStatus({ ...location, sessionId });
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const integration = Option.isSome(bindings)
+    ? yield* bindings.value.get(sessionId).pipe(
+        Effect.map((binding) => binding?.integration),
+        Effect.orElseSucceed(() => undefined),
+      )
+    : undefined;
   return {
     sessionId,
+    ...(integration ? { integration } : null),
     purpose: sessionPurpose(families, sessionId),
     projectPath: location.projectPath,
     workingDirectory: location.workingDirectory,

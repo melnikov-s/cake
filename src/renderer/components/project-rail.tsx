@@ -4,8 +4,10 @@ import { RootStore } from "../stores/RootStore";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { cn } from "../lib/utils";
 import { describeError } from "../lib/error-details";
+import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import { Avatar } from "./ui/avatar";
 import { IconButton } from "./ui/icon-button";
+import { IntegrationIcon } from "./ui/integration-icon";
 import {
   ArtifactIcon,
   CakeIcon,
@@ -136,11 +138,15 @@ const RecentSessionButton = observer(function RecentSessionButton({
     sessionId;
   const activity = root.sessionMetadataStore.sessionActivity(sessionId);
   const badge = sessionBadge(title);
+  const integration = useIntegrationIdentity(
+    root.sessionCatalogStore.integrations,
+    root.sessionCatalogStore.integrationOf(sessionId),
+  );
   return (
     <IconButton
       label={title}
-      tooltip={`${title} · ${project}`}
-      ariaLabel={`Open ${title} in ${project}`}
+      tooltip={[title, project, integration?.name].filter(Boolean).join(" · ")}
+      ariaLabel={`Open ${title} in ${project}${integration ? `, on ${integration.name}` : ""}`}
       aria-current={active ? "page" : undefined}
       className={cn(
         "group/rail-session relative",
@@ -185,6 +191,13 @@ const RecentSessionButton = observer(function RecentSessionButton({
           customIcon={root.projectCatalogStore.find(path)?.settings?.icon}
           className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-chassis ring-1 ring-chassis"
         />
+        {integration && (
+          <IntegrationIcon
+            integration={integration}
+            decorative
+            className="absolute -top-0.5 -right-1.5 size-3.5 ring-1 ring-chassis"
+          />
+        )}
         {activity && (
           <span className="absolute top-0 -left-0.5 grid rounded-full bg-chassis p-0.5">
             <SessionActivityIndicator activity={activity} />

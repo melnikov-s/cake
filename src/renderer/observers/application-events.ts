@@ -56,7 +56,7 @@ export const observeApplicationEvents = (
       }
       if (event.type === "integration-plugins-changed") {
         void root.modelCatalogStore.integrations.load();
-        root.modelCatalogStore.invalidate();
+        if (!event.iconsOnly) root.modelCatalogStore.invalidate();
         return;
       }
       if (event.type === "models-catalog-changed") {

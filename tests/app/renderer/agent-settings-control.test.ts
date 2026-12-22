@@ -176,6 +176,17 @@ async function fixture(
       { id, name: "Example", builtin: true, enabled },
     ],
   );
+  const integrationIcon = vi.fn<Client["integrationPlugins"]["setIcon"]>(async ({ id }) => [
+    { id: "pi", name: "Pi", builtin: true },
+    {
+      id,
+      name: "Example",
+      builtin: false,
+      icon: { mimeType: "image/png", data: "aWNvbg==" },
+      iconChosen: true,
+    },
+    { id: "other", name: "Other", builtin: false, icon: "lake" },
+  ]);
   const login = vi.fn<Client["models"]["login"]>(async () => {});
   const logout = vi.fn<Client["models"]["logout"]>(async () => {});
   const nativePrompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
@@ -230,7 +241,11 @@ async function fixture(
         },
       },
       models: { list: async () => [], refresh: async () => {}, login, logout },
-      integrationPlugins: { update: integrationUpdate, setEnabled: integrationEnabled },
+      integrationPlugins: {
+        update: integrationUpdate,
+        setEnabled: integrationEnabled,
+        setIcon: integrationIcon,
+      },
       sessionChats: { prompt: nativePrompt },
       modelPresets: {
         list: (options) => execute(presets.list(), options),
@@ -361,6 +376,7 @@ async function fixture(
     widgetRemove,
     integrationUpdate,
     integrationEnabled,
+    integrationIcon,
     manager,
     saved: () => saved,
     document: () => JSON.parse(document),
@@ -571,6 +587,31 @@ describe("Agent Settings through the real application-control/Client/domain boun
         input,
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
+    } finally {
+      await h.dispose();
+    }
+  });
+  it("chooses an integration's icon by name or file, and never shows an agent image bytes", async () => {
+    const h = await fixture();
+    try {
+      const input = { id: "example", icon: { path: "~/lake.png" } };
+      expect(value(await h.call("settings.integrations.set-icon", input))).toEqual([
+        { id: "pi", name: "Pi", builtin: true },
+        {
+          id: "example",
+          name: "Example",
+          builtin: false,
+          icon: { mimeType: "image/png", sizeBytes: 4 },
+          iconChosen: true,
+        },
+        { id: "other", name: "Other", builtin: false, icon: "lake" },
+      ]);
+      expect(h.integrationIcon).toHaveBeenCalledWith(input, expect.anything());
+      for (const icon of ["volcano", { mimeType: "image/png", data: "aWNvbg==" }])
+        await expect(
+          h.call("settings.integrations.set-icon", { id: "example", icon }),
+        ).rejects.toThrow();
+      expect(h.integrationIcon).toHaveBeenCalledTimes(1);
     } finally {
       await h.dispose();
     }

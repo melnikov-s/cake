@@ -75,6 +75,11 @@ export const CaptureDestinationPicker = observer(function CaptureDestinationPick
         <SessionListItem
           key={session.sessionId}
           session={session}
+          integration={
+            session.integration === undefined
+              ? undefined
+              : routing.integrations?.[session.integration]
+          }
           managedWorktree={session.managedWorktree}
           selected={selected(kind, session.sessionId)}
           resolved={false}

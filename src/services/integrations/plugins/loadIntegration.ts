@@ -1,5 +1,6 @@
 import { transform } from "esbuild";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
+import { IntegrationIcon } from "../../../contracts/integrations/icons";
 import {
   IntegrationCapabilities,
   IntegrationPluginError,
@@ -7,6 +8,7 @@ import {
 import type { CakeIntegration } from "../../../integration-sdk";
 import type { BuiltinIntegration } from "../builtin/builtinIntegrations";
 import { withRemoteWorkspaceDefault } from "../remoteWorkspace";
+import { unusableIcon, usableIcon } from "./integrationIcons";
 
 export const pluginId = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z][a-z0-9._-]{0,127}$/));
 const method = Schema.declare(Predicate.isFunction);
@@ -49,12 +51,33 @@ const integration = Schema.declare<CakeIntegration>(
   { title: "a CakeIntegration default export (id, name, open)" },
 );
 
+/** `icon` is one Cake can show. An unusable one is dropped and explained, never an error. */
+export interface LoadedIntegration extends CakeIntegration {
+  readonly iconError?: string;
+}
+const declaredIcon = (
+  read: () => unknown,
+): Pick<LoadedIntegration, "icon" | "iconError"> | undefined => {
+  try {
+    const declared = read();
+    if (declared === undefined) return undefined;
+    const icon = Schema.decodeUnknownOption(IntegrationIcon)(declared).pipe(
+      Option.map(usableIcon),
+      Option.getOrUndefined,
+    );
+    if (icon) return { icon };
+  } catch {
+    // A getter that throws is as unusable as a wrong value.
+  }
+  return { iconError: unusableIcon };
+};
+
 export const failure = (cause: unknown) =>
   new IntegrationPluginError({ message: cause instanceof Error ? cause.message : String(cause) });
 
 const evaluate = (load: () => Promise<{ readonly default?: unknown }>) =>
   Effect.tryPromise({
-    try: async () => {
+    try: async (): Promise<LoadedIntegration> => {
       const { default: exported } = await load();
       if (!Predicate.isObject(exported))
         throw new Error("Expected a CakeIntegration default export.");
@@ -70,7 +93,10 @@ const evaluate = (load: () => Promise<{ readonly default?: unknown }>) =>
         throw new Error(
           "Expected a CakeIntegration default export with a valid id, name, open and optional capabilities.",
         );
-      return withRemoteWorkspaceDefault(candidate);
+      return {
+        ...withRemoteWorkspaceDefault(candidate),
+        ...declaredIcon(() => exported.icon),
+      };
     },
     catch: failure,
   });

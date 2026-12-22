@@ -47,7 +47,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
           {
             label: "Installed integrations",
             targetId: "installed-integrations",
-            keywords: "add remove install plugin TypeScript built-in enable disable turn on off",
+            keywords:
+              "add remove install plugin TypeScript built-in enable disable turn on off icon image",
           },
         ],
       },

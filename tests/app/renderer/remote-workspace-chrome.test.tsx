@@ -8,7 +8,10 @@ import { ProjectComposerHeader } from "../../../src/renderer/components/project-
 import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectSnapshot } from "../../../src/services/integrations/projection";
-import { WorktreePill } from "../../../src/renderer/components/worktree-pill";
+import {
+  WorktreePill,
+  type WorktreePillProps,
+} from "../../../src/renderer/components/worktree-pill";
 import type { WorktreeCreationStore } from "../../../src/renderer/stores/WorktreeCreationStore";
 import type { WorktreeStore } from "../../../src/renderer/stores/WorktreeStore";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -97,13 +100,14 @@ describe("Remote workspace chrome", () => {
   });
 });
 
-describe("WorktreePill for a cloud workspace", () => {
+describe("WorktreePill", () => {
   const creation = {
     choice: () => ({ kind: "current" }),
     candidates: () => [],
     isPreparing: () => false,
     select: () => undefined,
   } as unknown as WorktreeCreationStore;
+  const aquifer = { name: "Aquifer", icon: "lake" } as const;
   const actions = { status: undefined, isBusy: false, stalled: false } as unknown as WorktreeStore;
   const record = {
     projectPath: "/project",
@@ -113,7 +117,7 @@ describe("WorktreePill for a cloud workspace", () => {
     state: "active" as const,
     createdAt: "2026-01-01",
   };
-  const pill = (props: { resolved?: boolean; configurationMode?: "new-session" }) => (
+  const pill = (props: Partial<WorktreePillProps>) => (
     <WorktreePill
       creation={creation}
       actions={actions}
@@ -126,6 +130,23 @@ describe("WorktreePill for a cloud workspace", () => {
       {...props}
     />
   );
+
+  it("shows once what the session runs on, whatever else the bar offers", () => {
+    const local = { cloudWorkspace: undefined };
+    for (const props of [
+      {},
+      local,
+      { ...local, record: undefined },
+      { ...local, configurationMode: "new-session" },
+      { ...local, resolved: true },
+    ] as const) {
+      using view = unmountOnDispose(render(pill({ ...props, integration: aquifer })));
+      const icons = () => view.container.querySelectorAll('[data-slot="integration-icon"]');
+      expect([...icons()].map((icon) => icon.getAttribute("title"))).toEqual(["Aquifer"]);
+      view.rerender(pill(props));
+      expect(icons()).toHaveLength(0);
+    }
+  });
 
   it("keeps the activity strip and shows only a read-only badge", () => {
     using _view = unmountOnDispose(render(pill({})));

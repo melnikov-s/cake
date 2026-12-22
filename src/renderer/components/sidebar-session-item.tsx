@@ -3,6 +3,7 @@ import { SidebarCapabilities } from "../lib/sidebar-capabilities";
 import { observer } from "r-state-tree/react";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
 import { isActiveSessionActivity } from "../lib/session-activity";
+import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import type { SidebarStore } from "../stores/SidebarStore";
 import type { SessionMetadataStore } from "../stores/SessionMetadataStore";
 import { Input } from "./ui/input";
@@ -10,7 +11,13 @@ import { SessionListItem, type SessionListItemProps } from "./ui/session-list-it
 
 export interface SidebarSessionItemProps extends Omit<
   SessionListItemProps,
-  "activityTime" | "labelIds" | "availableLabels" | "renameInput" | "onContextMenu" | "onResolve"
+  | "integration"
+  | "activityTime"
+  | "labelIds"
+  | "availableLabels"
+  | "renameInput"
+  | "onContextMenu"
+  | "onResolve"
 > {
   store: SidebarStore;
   sessionMetadata?: SessionMetadataStore;
@@ -37,6 +44,10 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
   const ownActivity = sessionMetadata
     ? sessionMetadata.sessionActivity(session.sessionId)
     : activity;
+  const integration = useIntegrationIdentity(
+    store.integrations,
+    store.integrationOf(session.sessionId),
+  );
   const contextMenuUnread =
     onMarkUnread && !isActiveSessionActivity(ownActivity) ? ownActivity === "unread" : undefined;
   const isFamilyChild =
@@ -51,6 +62,7 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
   return (
     <SessionListItem
       {...row}
+      integration={integration}
       integrationUnavailable={store.integrationUnavailable(session.sessionId)}
       activateOnMouseDown={management}
       revealWhenSelected={management}

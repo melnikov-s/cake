@@ -4,6 +4,8 @@ import type {
   SetIntegrationEnabled,
   UpdateIntegration,
 } from "../../contracts/integrations/plugins";
+import type { IntegrationIcon, IntegrationIdentity } from "../../contracts/integrations/icons";
+import { chooseIconImage } from "../lib/choose-icon-image";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 
@@ -18,6 +20,8 @@ export class IntegrationsStore extends Store {
   private get client() {
     return ClientContext.consume(this)!.integrationPlugins;
   }
+
+  private pending: Promise<void> | undefined;
 
   /** An integration besides Pi is in use, so pickers and Settings name owners. Only this
    * directory decides that; stale presets, bound sessions and turned-off built-ins do not. */
@@ -46,6 +50,13 @@ export class IntegrationsStore extends Store {
     return this.entries.find((entry) => entry.id === id)?.name ?? id;
   }
 
+  /** What IntegrationIcon shows for it, or undefined for Pi. Nothing until the first listing, so
+   * a stand-in never flashes; after that, a removed integration still has its ID and a plug. */
+  identity(id: string | undefined): IntegrationIdentity | undefined {
+    if (!id || id === "pi" || !(this.loaded || this.error)) return undefined;
+    return this.entries.find((entry) => entry.id === id) ?? { name: id };
+  }
+
   /** The program its sessions run on, for the model button. */
   agentOf(id: string) {
     return this.entries.find((entry) => entry.id === id)?.agentName ?? this.nameOf(id);
@@ -63,6 +74,14 @@ export class IntegrationsStore extends Store {
 
   unavailable(id: string | undefined, reported = false) {
     return Boolean(id && id !== "pi" && (this.loaded ? !this.available(id) : reported));
+  }
+
+  /** Many rows can ask at once. A failed listing waits for the next change or Settings visit. */
+  ensureLoaded(): Promise<void> {
+    if (this.loaded || this.error) return Promise.resolve();
+    return (this.pending ??= this.load().finally(() => {
+      this.pending = undefined;
+    }));
   }
 
   async load() {
@@ -91,6 +110,24 @@ export class IntegrationsStore extends Store {
   /** Turn a built-in integration on or off. */
   setEnabled(input: SetIntegrationEnabled) {
     return this.mutate((options) => this.client.setEnabled(input, options));
+  }
+
+  /** Mark its sessions with a Cake icon or an image; `null` returns to its own icon. */
+  setIcon(id: string, icon: IntegrationIcon | null) {
+    return this.mutate((options) => this.client.setIcon({ id, icon }, options));
+  }
+
+  /** Ask for an image file. */
+  async chooseIconImage(id: string) {
+    if (this.saving) return false;
+    this.error = undefined;
+    try {
+      const icon = await chooseIconImage(ClientContext.consume(this)!.filesystem, this.signal);
+      return icon !== undefined && !this.signal.aborted && (await this.setIcon(id, icon));
+    } catch (error) {
+      if (!this.signal.aborted) this.error = describeError(error);
+      return false;
+    }
   }
 
   private async mutate(

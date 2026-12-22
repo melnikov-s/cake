@@ -1,6 +1,7 @@
 import { useEffect, useRef, type MouseEvent, type MouseEventHandler, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import type { ProjectIcon, SessionLabel } from "../../../contracts/application/application-data";
+import type { IntegrationIdentity } from "../../../contracts/integrations/icons";
 import type { WorktreeCatalogEntry } from "../../../contracts/worktrees/managed-worktree-data";
 import { isActiveSessionActivity, type SessionActivity } from "../../lib/session-activity";
 import { cn } from "../../lib/utils";
@@ -14,6 +15,7 @@ import { Badge } from "./badge";
 import { DepthRails } from "./depth-rails";
 import { IconButton } from "./icon-button";
 import { CakeIcon, ChevronIcon, ResolveIcon, RestoreIcon, TrashIcon } from "./icons";
+import { IntegrationIcon } from "./integration-icon";
 import { LabelSwatch } from "./label-swatch";
 import { associationHighlightClassName, NavItem, type NavItemProps } from "./nav-item";
 import { SessionActivityTime } from "./session-activity-time";
@@ -42,8 +44,10 @@ export interface SessionListItemProps {
   activateOnMouseDown?: boolean;
   /** Scroll the row into view when it becomes (or mounts) selected; navigation lists opt in. */
   revealWhenSelected?: boolean;
-  /** Advisory to-do association; never replaces actual selection. */
+  /** What the session runs on. Pi sessions have none, so an icon always means an integration. */
+  integration?: IntegrationIdentity;
   integrationUnavailable?: boolean;
+  /** Advisory to-do association; never replaces actual selection. */
   associated?: boolean;
   resolved: boolean;
   activity?: SessionActivity;
@@ -137,6 +141,7 @@ export const SessionListItem = observer(function SessionListItem({
   selected,
   activateOnMouseDown = false,
   revealWhenSelected = false,
+  integration,
   integrationUnavailable,
   associated = false,
   resolved,
@@ -330,7 +335,9 @@ export const SessionListItem = observer(function SessionListItem({
                   />
                 </span>
               )}
+              {integration && <IntegrationIcon integration={integration} decorative />}
               <span className="truncate">{session.title}</span>
+              {integration && <span className="sr-only"> {integration.name}</span>}
               {integrationUnavailable && (
                 <span className="shrink-0 text-xs text-muted-foreground">Unavailable</span>
               )}

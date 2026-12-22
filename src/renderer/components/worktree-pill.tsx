@@ -5,6 +5,7 @@ import type {
   WorktreeCreationStore,
 } from "../stores/WorktreeCreationStore";
 import type { WorktreeStore } from "../stores/WorktreeStore";
+import type { IntegrationIdentity } from "../../contracts/integrations/icons";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import {
   Confirmation,
@@ -31,6 +32,7 @@ import {
   RestoreIcon,
   TrashIcon,
 } from "./ui/icons";
+import { IntegrationIcon } from "./ui/integration-icon";
 import { LoadingState } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
@@ -75,6 +77,8 @@ export interface WorktreePillProps {
   configurationMode?: "new-session" | "activate-draft" | "edit-draft";
   onConfigured(): void;
   header?: ReactNode;
+  /** What the session runs on; absent for Pi. */
+  integration?: IntegrationIdentity;
   /** One-line session statuses, sharing whichever bar this session shows. */
   status?: ReactNode;
   /** Integration name of a cloud/remote workspace session; replaces all local git controls. */
@@ -94,6 +98,7 @@ export const WorktreePill = observer(function WorktreePill({
   configurationMode,
   onConfigured,
   header,
+  integration,
   status: sessionStatus,
   cloudWorkspace,
 }: WorktreePillProps) {
@@ -117,6 +122,10 @@ export const WorktreePill = observer(function WorktreePill({
     void operation.catch(() => undefined);
   };
 
+  const integrationIcon = integration && (
+    <IntegrationIcon integration={integration} className="mx-1 size-[18px]" />
+  );
+
   if (resolved)
     return (
       <ComposerCap
@@ -126,6 +135,7 @@ export const WorktreePill = observer(function WorktreePill({
         role="status"
       >
         {header}
+        {integrationIcon}
         <strong className="font-semibold text-foreground">Resolved session</strong>
         <span className="text-muted-foreground">
           Send a message to restore this session and continue working.
@@ -166,9 +176,13 @@ export const WorktreePill = observer(function WorktreePill({
             data-testid="cloud-workspace-badge"
             className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-foreground"
           >
-            <span className="flex shrink-0 text-muted-foreground">
-              <CloudIcon />
-            </span>
+            {integration ? (
+              <IntegrationIcon integration={integration} decorative className="size-[18px]" />
+            ) : (
+              <span className="flex shrink-0 text-muted-foreground">
+                <CloudIcon />
+              </span>
+            )}
             {/* The narrowest panes shorten the generic words before the integration's name. */}
             <span className="min-w-0 truncate">
               Cloud<span className="@max-[15.5rem]/worktree:sr-only"> workspace</span> ·{" "}
@@ -193,6 +207,7 @@ export const WorktreePill = observer(function WorktreePill({
         className="flex-row flex-wrap items-center gap-1 text-xs"
       >
         {header}
+        {integrationIcon}
         {creation.isPreparing(sessionId) && (
           <div className="mb-1 w-full" data-testid="worktree-creation-progress">
             <LoadingState
@@ -277,11 +292,22 @@ export const WorktreePill = observer(function WorktreePill({
   // older status request temporarily mask its landed state.
   const record = knownRecord ?? status?.record;
   if (!record)
-    return header || sessionStatus ? (
+    return header || integration || sessionStatus ? (
       <ComposerCap>
         {header}
-        {sessionStatus && (
-          <div className="flex h-7.5 min-w-0 items-center px-2">{sessionStatus}</div>
+        {(integration || sessionStatus) && (
+          <div className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-xs">
+            {integration && (
+              <span
+                data-testid="integration-badge"
+                className="flex min-w-0 items-center gap-1.5 text-foreground"
+              >
+                <IntegrationIcon integration={integration} decorative className="size-[18px]" />
+                <span className="min-w-0 truncate">{integration.name}</span>
+              </span>
+            )}
+            {sessionStatus}
+          </div>
         )}
       </ComposerCap>
     ) : null;
@@ -363,6 +389,7 @@ export const WorktreePill = observer(function WorktreePill({
         data-testid="worktree-pill-toolbar"
       >
         <div className="flex h-7.5 min-w-0 flex-[9999_1_6rem] items-center gap-1.5 px-2 text-xs font-normal text-foreground">
+          {integrationIcon}
           <span
             ref={branchRef}
             className="flex h-full min-w-0 items-center gap-1.5"

@@ -6,6 +6,8 @@ import { ProjectSessionSummary } from "./project-session-data";
 export const ProjectSessionSignal = Schema.Struct({
   purpose: ProjectSessionSummary.fields.purpose,
   sessionId: Schema.String,
+  /** What it runs on, when that is not Pi. */
+  integration: ProjectSessionSummary.fields.integration,
   projectPath: Schema.String,
   workingDirectory: Schema.String,
   running: Schema.Boolean,

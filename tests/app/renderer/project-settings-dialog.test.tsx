@@ -269,7 +269,7 @@ describe("Project settings workflow", () => {
           data: "a".repeat(PROJECT_ICON_DATA_MAX_LENGTH + 1),
         },
       ],
-      error: "Project icons must be smaller than 750 KB",
+      error: "Icons must be smaller than 750 KB",
     },
   ] satisfies Array<{
     name: string;

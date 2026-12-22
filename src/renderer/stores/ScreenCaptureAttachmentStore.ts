@@ -18,6 +18,7 @@ import {
   type CapturePreferences,
   type CaptureSessionOption,
 } from "../../contracts/desktop/screen-capture-data";
+import type { IntegrationIdentity } from "../../contracts/integrations/icons";
 import type { Client } from "../client/Client";
 import type { AppShellStore, WindowConversationSelection } from "./AppShellStore";
 import type { AppearanceSettingsStore } from "./AppearanceSettingsStore";
@@ -100,8 +101,10 @@ export class ScreenCaptureAttachmentStore extends Store<{
     const customTheme = settings.activeCustomTheme;
     const dictation = this.props.dictation();
     const speech = dictation.props.preferences.values;
+    const integrations: Record<string, IntegrationIdentity> = {};
     return {
       annotationColor: this.annotationColor,
+      integrations,
       appearance: {
         theme: customTheme?.type ?? settings.theme,
         importedTheme: customTheme,
@@ -152,6 +155,15 @@ export class ScreenCaptureAttachmentStore extends Store<{
             };
             if (activity !== undefined) Object.assign(option, { activity });
             if (worktreeName !== undefined) Object.assign(option, { worktreeName });
+            const integration = this.props.catalog.integrationOf(session.sessionId);
+            const identity = this.props.catalog.integrations.identity(integration);
+            if (integration !== undefined && identity) {
+              Object.assign(option, { integration });
+              integrations[integration] = {
+                name: identity.name,
+                ...(identity.icon ? { icon: identity.icon } : null),
+              };
+            }
             if ("familyParentSessionId" in session && session.familyParentSessionId !== undefined)
               Object.assign(option, { familyParentSessionId: session.familyParentSessionId });
             if ("familyChildSessionIds" in session && session.familyChildSessionIds !== undefined)

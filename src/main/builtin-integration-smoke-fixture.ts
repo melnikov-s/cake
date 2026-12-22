@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { Schema } from "effect";
+import { IntegrationIcon } from "../contracts/integrations/icons";
 import type { BuiltinIntegration } from "../services/integrations/builtin/builtinIntegrations";
 
 const Fixtures = Schema.fromJsonString(
@@ -8,6 +9,7 @@ const Fixtures = Schema.fromJsonString(
       id: Schema.String,
       name: Schema.String,
       description: Schema.String,
+      icon: Schema.optionalKey(IntegrationIcon),
       /** Absolute path of an ES module that default-exports an integration factory. */
       module: Schema.String,
     }),
