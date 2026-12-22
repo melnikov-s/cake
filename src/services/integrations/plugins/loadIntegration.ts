@@ -55,11 +55,12 @@ const integration = Schema.declare<CakeIntegration>(
 export interface LoadedIntegration extends CakeIntegration {
   readonly iconError?: string;
 }
-const declaredIcon = (
-  read: () => unknown,
-): Pick<LoadedIntegration, "icon" | "iconError"> | undefined => {
+const declaredIcon = (exported: {
+  readonly icon?: unknown;
+}): Pick<LoadedIntegration, "icon" | "iconError"> | undefined => {
   try {
-    const declared = read();
+    // Read once: a getter can throw, or answer differently the next time.
+    const declared = exported.icon;
     if (declared === undefined) return undefined;
     const icon = Schema.decodeUnknownOption(IntegrationIcon)(declared).pipe(
       Option.map(usableIcon),
@@ -67,7 +68,7 @@ const declaredIcon = (
     );
     if (icon) return { icon };
   } catch {
-    // A getter that throws is as unusable as a wrong value.
+    // As unusable as a wrong value.
   }
   return { iconError: unusableIcon };
 };
@@ -95,7 +96,7 @@ const evaluate = (load: () => Promise<{ readonly default?: unknown }>) =>
         );
       return {
         ...withRemoteWorkspaceDefault(candidate),
-        ...declaredIcon(() => exported.icon),
+        ...declaredIcon(exported),
       };
     },
     catch: failure,
