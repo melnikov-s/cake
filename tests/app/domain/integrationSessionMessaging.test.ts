@@ -12,6 +12,7 @@ import type { JsonObject } from "../../../src/contracts/serialization/json-contr
 import * as agentControl from "../../../src/domain/application/agentControl";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as projectSessionOperations from "../../../src/domain/project-sessions/projectSessionOperations";
+import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import * as updateBatches from "../../../src/domain/session-families/updateBatches";
@@ -145,6 +146,12 @@ const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
           },
           async remove(turnId) {
             state.queue = state.queue.filter((item) => item.turnId !== turnId);
+          },
+          async move(turnId, beforeTurnId) {
+            const moved = state.queue.filter((item) => item.turnId === turnId);
+            state.queue = state.queue.filter((item) => item.turnId !== turnId);
+            const before = state.queue.findIndex((item) => item.turnId === beforeTurnId);
+            state.queue.splice(before < 0 ? state.queue.length : before, 0, ...moved);
           },
         },
         async close() {
@@ -334,6 +341,112 @@ it.effect("reopens a session whose integration never finishes closing, after 10 
     expect(f.agent.calls.submits).toHaveLength(2);
   }).pipe(Effect.scoped, Effect.provide(platform)),
 );
+
+const other = "00000000-0000-4000-8000-0000000000b2";
+/** `sessions.pending` and `sessions.reorder`, as each kind of caller reaches them. */
+const queueFrom = (
+  f: Effect.Success<ReturnType<typeof fixture>>,
+  target = sessionId,
+): Record<
+  "Cake Chat" | "a Project Session",
+  {
+    readonly pending: Effect.Effect<unknown, unknown>;
+    readonly moveFirst: (itemId: string) => Effect.Effect<unknown, unknown>;
+  }
+> => {
+  const { signal } = new AbortController();
+  const control = Effect.gen(function* () {
+    const { runtime } = yield* acquireOptions({ location, sessionId: other, newSession: false });
+    assert.ok(runtime.currentSessionControl);
+    return runtime.currentSessionControl;
+  });
+  return {
+    "Cake Chat": {
+      pending: f.run(sessionChats.inspect({ sessionId: target, kind: "pending" })),
+      moveFirst: (itemId: string) =>
+        f.run(sessionChats.reorderQueuedMessage({ sessionId: target, itemId, position: 1 })),
+    },
+    "a Project Session": {
+      pending: f.run(
+        Effect.gen(function* () {
+          const { pendingMessages } = yield* control;
+          assert.ok(pendingMessages);
+          return yield* Effect.promise(() => pendingMessages(target, signal));
+        }),
+      ),
+      moveFirst: (itemId: string) =>
+        f.run(
+          Effect.gen(function* () {
+            const { reorderPendingMessage } = yield* control;
+            assert.ok(reorderPendingMessage);
+            return yield* Effect.promise(() =>
+              reorderPendingMessage(target, { itemId, position: 1 }, signal),
+            );
+          }),
+        ),
+    },
+  };
+};
+
+describe("reading the queue of a custom-integration session with no pane open", () => {
+  for (const caller of ["Cake Chat", "a Project Session"] as const) {
+    it.live(`answers ${caller} after a completed turn, and leaves the session closed`, () =>
+      Effect.gen(function* () {
+        const f = yield* fixture(yield* temporaryRoot);
+        yield* f.launch("First question");
+        yield* f.agent.closed;
+        expect(yield* queueFrom(f)[caller].pending).toEqual({ items: [] });
+        yield* eventually(() => f.agent.open() === 0, "the runtime to close");
+        expect(f.agent.calls.submits).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+    );
+
+    it.live(`shows ${caller} the message that a stop left waiting, which keeps it open`, () =>
+      Effect.gen(function* () {
+        const f = yield* fixture(yield* temporaryRoot);
+        yield* f.launch("Hold this");
+        yield* f.fromCakeChat("sessions.send", { text: "Afterwards", delivery: "queue" });
+        yield* f.fromCakeChat("sessions.abort", {});
+        expect(yield* queueFrom(f)[caller].pending).toMatchObject({
+          items: [{ itemId: f.agent.calls.submits.at(-1)?.turnId, lane: "follow-up" }],
+        });
+        expect(f.agent.calls.opens).toBe(1);
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+    );
+
+    it.live(`shows and reorders a closed session's own queue for ${caller}`, () =>
+      Effect.gen(function* () {
+        const f = yield* fixture(yield* temporaryRoot);
+        yield* f.launch("First question");
+        yield* f.agent.closed;
+        const [second, third] = [crypto.randomUUID(), crypto.randomUUID()];
+        f.agent.saved.queue = [second, third].map((turnId) => ({
+          turnId,
+          text: "Written in the agent's own app",
+          delivery: "follow-up",
+        }));
+        const queue = queueFrom(f)[caller];
+        const items = (...ids: string[]) => ({ items: ids.map((itemId) => ({ itemId })) });
+        expect(yield* queue.pending).toMatchObject(items(second, third));
+        yield* queue.moveFirst(third);
+        expect(yield* queue.pending).toMatchObject(items(third, second));
+        yield* eventually(() => f.agent.open() === 0, "the runtime to close");
+        expect(f.agent.mostOpen()).toBe(1);
+        expect(f.agent.calls.submits).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+    );
+
+    it.live(`still tells ${caller} that a Pi session is not open, without opening it`, () =>
+      Effect.gen(function* () {
+        const f = yield* fixture(yield* temporaryRoot);
+        expect(String(yield* Effect.exit(queueFrom(f, other)[caller].pending))).toContain(
+          `Pi Session ${other} has not been assembled`,
+        );
+        expect(f.piCreates).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+    );
+  }
+});
 
 describe("the other ways to reach a custom-integration session that has closed", () => {
   for (const delivery of ["queue", "steer"] as const)

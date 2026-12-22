@@ -765,8 +765,8 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           run(
             Effect.scoped(
               Effect.gen(function* () {
-                const target = yield* sessions
-                  .acquireSession(targetSessionId)
+                const target = yield* sessionChats
+                  .acquireQueueOwner(targetSessionId)
                   .pipe(Effect.mapError((cause) => compositionError("pendingMessages", cause)));
                 if (target.profile !== "ProjectSession")
                   return yield* compositionError(
@@ -784,8 +784,8 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           run(
             Effect.scoped(
               Effect.gen(function* () {
-                const target = yield* sessions
-                  .acquireSession(targetSessionId)
+                const target = yield* sessionChats
+                  .acquireQueueOwner(targetSessionId)
                   .pipe(Effect.mapError((cause) => compositionError("reorderPending", cause)));
                 if (target.profile !== "ProjectSession")
                   return yield* compositionError(

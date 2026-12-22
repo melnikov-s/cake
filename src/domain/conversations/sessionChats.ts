@@ -46,7 +46,10 @@ import {
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { acquireTarget } from "../project-sessions/projectSessionOperations";
+import {
+  acquireMaintenanceTarget,
+  acquireTarget,
+} from "../project-sessions/projectSessionOperations";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import {
   addReferenceNotifications,
@@ -137,6 +140,29 @@ const asError =
 const acquire = Effect.fn("SessionChats.acquire")(function* (sessionId: string) {
   const sessions = yield* CakeSessionRuntimes;
   return yield* sessions.acquireSession(sessionId).pipe(asError("acquire"));
+});
+
+/**
+ * The session that holds a queue to inspect or reorder. A custom integration keeps its queue while
+ * its session is closed, so this opens the session for as long as the caller needs it. A Pi session
+ * must already be open.
+ */
+export const acquireQueueOwner = Effect.fn("SessionChats.acquireQueueOwner")(function* (
+  sessionId: string,
+) {
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const integration = Option.isSome(bindings)
+    ? (yield* bindings.value.resolve(sessionId).pipe(asError("acquire"))).integration
+    : "pi";
+  if (integration === "pi") return yield* acquire(sessionId);
+  return yield* acquire(sessionId).pipe(
+    Effect.catch(() =>
+      findLocation({ sessionId }).pipe(
+        Effect.flatMap((location) => acquireMaintenanceTarget(location, sessionId)),
+        asError("acquire"),
+      ),
+    ),
+  );
 });
 
 /** A Project Session whose runtime could not start (for example, its saved model is no longer
@@ -578,7 +604,7 @@ export const listQueuedMessages = Effect.fn("SessionChats.listQueuedMessages")(f
 export const reorderQueuedMessage = Effect.fn("SessionChats.reorderQueuedMessage")(function* (
   input: SessionChatTarget & { readonly itemId: string; readonly position: number },
 ) {
-  return yield* useConversation(acquire(input.sessionId), (handle) =>
+  return yield* useConversation(acquireQueueOwner(input.sessionId), (handle) =>
     handle
       .reorderPendingMessage({ itemId: input.itemId, position: input.position })
       .pipe(Effect.andThen(() => handle.listQueuedMessages())),
@@ -717,7 +743,9 @@ export const inspect = Effect.fn("SessionChats.inspect")(function* (
         ...(input.presentation ? { presentation: input.presentation } : null),
       }),
     );
-  const handle = yield* acquire(input.sessionId);
+  const handle = yield* input.kind === "pending"
+    ? acquireQueueOwner(input.sessionId)
+    : acquire(input.sessionId);
   return yield* handle.inspectSession(input).pipe(asError("inspect"));
 });
 

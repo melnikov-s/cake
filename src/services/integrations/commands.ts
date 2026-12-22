@@ -249,7 +249,11 @@ export function sessionCommands(
       : null),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
-    inspectSession: (query) => command("inspectSession", Schema.Json, [query]),
+    inspectSession: (query) =>
+      // Every integration's queue is readable; other views need the integration's own support.
+      query.kind === "pending" && !supports("inspectSession")
+        ? list().pipe(Effect.map((items) => toJsonValue(pending(items))))
+        : command("inspectSession", Schema.Json, [query]),
     executeCommand: (...args) => command("executeCommand", Schema.UndefinedOr(Schema.String), args),
     setModel: (provider, modelId) =>
       !supports("setModel") && session.configure
