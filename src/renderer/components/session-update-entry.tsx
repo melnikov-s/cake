@@ -62,6 +62,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
     return (
       <div
         data-slot="session-system-update"
+        data-needs-review={needsReview || undefined}
         className="group/session-update min-w-0 px-2 py-1 text-xs text-muted-foreground"
       >
         <div className="flex w-full min-w-0 items-center gap-3">
@@ -94,7 +95,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
           <div className="flex shrink-0 items-center gap-3">
             <span
               data-slot="session-update-outcome"
-              className={`whitespace-nowrap text-right ${needsReview ? "text-attention" : ""}`}
+              className={`whitespace-nowrap text-right ${needsReview ? "font-medium text-attention-ink" : ""}`}
             >
               {status}
             </span>
@@ -112,7 +113,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
           </div>
         </div>
         {needsReview && (
-          <p className="mt-1 whitespace-pre-wrap break-words text-foreground">
+          <p className="mt-1 whitespace-pre-wrap break-words text-foreground in-[[data-pending-incoming=true]]:text-muted-foreground">
             {outcome?.message ?? entry.text}
           </p>
         )}

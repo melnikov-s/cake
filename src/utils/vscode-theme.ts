@@ -154,6 +154,22 @@ function sidebarSurface(
   return color;
 }
 
+function attentionInk(color: string, canvas: string, composer: string) {
+  const ink = opaqueColorOver(color, canvas);
+  const cap = opaqueColorOver(composer, canvas);
+  const minContrast = (candidate: string) =>
+    Math.min(contrastRatio(candidate, canvas), contrastRatio(candidate, cap));
+  const endpoint = minContrast("#000") >= minContrast("#fff") ? "#000" : "#fff";
+  // Give the translucent strip, hover fill and badge tint headroom without changing the
+  // imported warning swatch used by other indicators.
+  const target = Math.min(6.25, minContrast(endpoint));
+  for (let step = 0; step < 100; step++) {
+    const candidate = mixHex(ink, endpoint, step / 100);
+    if (minContrast(candidate) >= target) return candidate;
+  }
+  return endpoint;
+}
+
 /** Missing roles use the existing light/dark CSS defaults; derived roles follow imported surfaces. */
 type CakeThemeTokens = Record<`--${string}`, string>;
 
@@ -220,6 +236,8 @@ export function cakeThemeTokens(theme: ImportedColorTheme) {
   }
   tokens["--composer"] ??= bg;
   tokens["--composer-foreground"] ??= fg;
+  if (tokens["--attention"])
+    tokens["--attention-ink"] = attentionInk(tokens["--attention"], bg, tokens["--composer"]);
   tokens["--primary"] ??= fg;
   tokens["--primary-foreground"] ??= c["button.background"]
     ? colorLightness(c["button.background"]) > 0.5

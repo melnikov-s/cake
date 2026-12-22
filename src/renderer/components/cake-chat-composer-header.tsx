@@ -63,7 +63,7 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
                   count: attentionCount,
                   preview: session.todos.attentionItems[0]?.title,
                   icon: (
-                    <span className="text-attention">
+                    <span className="text-attention-ink">
                       <AttentionIcon />
                     </span>
                   ),

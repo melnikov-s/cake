@@ -4,17 +4,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+import { contrastRatio } from "../../src/utils/vscode-theme";
 import { rendererFixturePlugin } from "./fixtures/renderer-fixture-build";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import type { InsetFixtureControls } from "./inset-composer-fixture";
 
 const repository = resolve(import.meta.dirname, "../..");
 const output = join(repository, ".visual-captures/inset-composer");
-test("production inset composer: exclusive disclosures, live counts, keyboard, focus and theme/width evidence", async () => {
-  test.setTimeout(90_000);
+async function launchInsetFixture(scenario = "") {
   const directory = await mkdtemp(join(tmpdir(), "cake-inset-composer-"));
-  await mkdir(output, { recursive: true });
   await build({
     entryPoints: [join(import.meta.dirname, "inset-composer-fixture.tsx")],
     outfile: join(directory, "fixture.js"),
@@ -65,7 +64,24 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await expect.poll(() => app.windows().some((page) => page.url() === fixtureUrl)).toBe(true);
     const page = app.windows().find((page) => page.url() === fixtureUrl)!;
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
-    await page.goto(pathToFileURL(html).href);
+    await page.goto(pathToFileURL(html).href + scenario);
+    return { app, page, errors, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+
+  async function close() {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test("production inset composer: exclusive disclosures, live counts, keyboard, focus and theme/width evidence", async () => {
+  test.setTimeout(90_000);
+  await mkdir(output, { recursive: true });
+  const { app, page, errors, close } = await launchInsetFixture();
+  try {
     const activity = page.getByRole("button", { name: /^Activity ·/ });
     const attention = page.getByRole("button", { name: /^Needs attention ·/ });
     const activityPanel = page.getByRole("region", { name: "Conversation activity" });
@@ -296,7 +312,114 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
       ),
     ).toBe(true);
   } finally {
-    await app.close();
-    await rm(directory, { recursive: true, force: true });
+    await close();
+  }
+});
+
+// Probe full-coverage ink and the surface at the same pixel. Chromium paints both samples,
+// so translucent fills, backdrop filters and ancestor opacity are included in the result.
+async function renderedContrast(target: Locator) {
+  const selector = "[data-contrast-probe]";
+  const hideInk = `${selector} { -webkit-text-fill-color: transparent !important; }
+    svg${selector} * { stroke: transparent !important; }`;
+  await target.evaluate((node) => node.setAttribute("data-contrast-probe", ""));
+  try {
+    const surface = await target.screenshot({ style: hideInk, animations: "disabled" });
+    const ink = await target.screenshot({
+      animations: "disabled",
+      style: `${hideInk} ${selector} { background-image: linear-gradient(currentColor, currentColor) !important; }`,
+    });
+    const [fg, bg] = await target.page().evaluate(
+      async (pngs) => {
+        return Promise.all(
+          pngs.map(async (png) => {
+            const bitmap = await createImageBitmap(
+              new Blob([Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0))], {
+                type: "image/png",
+              }),
+            );
+            const ctx = new OffscreenCanvas(1, 1).getContext("2d")!;
+            ctx.drawImage(bitmap, -Math.floor(bitmap.width / 2), -Math.floor(bitmap.height / 2));
+            const channels = ctx.getImageData(0, 0, 1, 1).data.slice(0, 3);
+            bitmap.close();
+            return `#${Array.from(channels, (value) => value.toString(16).padStart(2, "0")).join("")}`;
+          }),
+        );
+      },
+      [ink.toString("base64"), surface.toString("base64")],
+    );
+    return contrastRatio(fg!, bg!);
+  } finally {
+    await target.evaluate((node) => node.removeAttribute("data-contrast-probe"));
+  }
+}
+
+test("warning contrast in the transcript and composer", async () => {
+  test.setTimeout(90_000);
+  const { page, close } = await launchInsetFixture("?warning-contrast");
+  try {
+    await page.locator("#root").evaluate((root) => {
+      root.style.minHeight = "0";
+      root.style.height = "560px";
+    });
+    const attention = page.getByRole("button", { name: "Needs attention · 1 to-dos" });
+    const blocked = page.getByText("Merge blocked", { exact: true });
+    const pending = page.locator('[data-pending-incoming="true"]');
+    const badge = attention.getByText("Needs attention", { exact: true });
+    const icon = attention.locator("svg").first();
+    await expect(blocked).toHaveCount(2);
+    await expect(pending.getByText("Merge blocked")).toBeVisible();
+    await expect(badge).toBeVisible();
+    await page.mouse.move(1, 1);
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    await mkdir(output, { recursive: true });
+    for (const [mode, imported] of [
+      ["light", false],
+      ["dark", false],
+      ["light", true],
+      ["dark", true],
+    ] as const) {
+      await page.evaluate(
+        ([mode, imported]) =>
+          (window as Window & { insetFixture: InsetFixtureControls }).insetFixture.theme(
+            mode,
+            imported,
+          ),
+        [mode, imported] as const,
+      );
+      const theme = `${imported ? "custom-" : ""}${mode}`;
+      await page.locator("#root").screenshot({
+        path: join(output, `warning-${theme}.png`),
+        animations: "disabled",
+      });
+      const samples = {
+        settled: await renderedContrast(blocked.first()),
+        pending: await renderedContrast(pending.getByText("Merge blocked")),
+        pendingDetail: await renderedContrast(pending.getByText(/The landing target/)),
+      };
+      console.log(`${theme} transcript contrast: ${JSON.stringify(samples)}`);
+      for (const [name, ratio] of Object.entries(samples))
+        expect(ratio, `${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
+
+      for (const state of ["resting", "hovered", "expanded"]) {
+        if (state === "hovered") await attention.hover();
+        if (state === "expanded") {
+          await attention.press("Enter");
+          await page.mouse.move(1, 1);
+          await expect(attention).toHaveAttribute("aria-expanded", "true");
+        }
+        const badgeRatio = await renderedContrast(badge);
+        const iconRatio = await renderedContrast(icon);
+        console.log(
+          `${theme} ${state}: badge ${badgeRatio.toFixed(2)}, icon ${iconRatio.toFixed(2)}`,
+        );
+        expect(badgeRatio, `${theme} ${state} badge`).toBeGreaterThanOrEqual(4.5);
+        expect(iconRatio, `${theme} ${state} icon`).toBeGreaterThanOrEqual(3);
+      }
+      await attention.press("Escape");
+      await attention.blur();
+    }
+  } finally {
+    await close();
   }
 });

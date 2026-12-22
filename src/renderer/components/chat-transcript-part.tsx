@@ -530,7 +530,10 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
       }}
     >
       <div
-        className={props.part.pendingIncoming ? "opacity-50" : "contents"}
+        // Pending previews recede, but a system warning must not inherit group opacity.
+        className={
+          props.part.pendingIncoming ? "not-has-[[data-needs-review=true]]:opacity-50" : "contents"
+        }
         data-part-id={props.part.id}
         data-pending-incoming={props.part.pendingIncoming || undefined}
         aria-label={props.part.pendingIncoming ? "Pending incoming update" : undefined}

@@ -233,15 +233,16 @@ export function InsetDisclosures({
                           aria-hidden="true"
                           className="ml-auto flex shrink-0 items-center gap-1.5"
                         >
-                          {section.count > 1 ? (
-                            <span className="rounded bg-attention/14 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-attention">
-                              {section.count}
-                            </span>
-                          ) : (
-                            <span className="rounded bg-attention/14 px-1.5 py-0.5 text-[11px] font-medium text-attention @max-[380px]/inset-strip:hidden">
-                              {section.label}
-                            </span>
-                          )}
+                          <span
+                            className={cn(
+                              "rounded bg-attention-ink/8 px-1.5 py-0.5 text-[11px] font-medium text-attention-ink",
+                              section.count > 1
+                                ? "font-mono tabular-nums"
+                                : "@max-[380px]/inset-strip:hidden",
+                            )}
+                          >
+                            {section.count > 1 ? section.count : section.label}
+                          </span>
                           <ChevronIcon
                             className={cn(
                               "shrink-0 text-muted-foreground transition-transform duration-150",
