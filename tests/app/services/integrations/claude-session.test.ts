@@ -1,7 +1,7 @@
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Effect, Fiber, Stream } from "effect";
+import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
 import { afterEach, expect, vi } from "vitest";
 import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
@@ -890,6 +890,78 @@ it.live("shows a subagent's calls inside the call that started it", () =>
     const live = yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Send a subagent")));
     expect(live.rows).toEqual([nested]);
     expect(yield* cake(Effect.flatMap(openSession, ({ rows }) => rows))).toEqual([nested]);
+  }),
+);
+
+/** Whether the session works, as the project's working dot reads it after each change. */
+const followWork = Effect.gen(function* () {
+  const sessions = yield* CakeSessionRuntimes;
+  const updates = yield* Queue.unbounded<boolean>();
+  yield* sessions.liveSessionChanges().pipe(
+    Stream.mapEffect(() => sessions.liveSessions()),
+    Stream.map((live) => live.find((session) => session.sessionId === sessionId)?.working === true),
+    Stream.changes,
+    Stream.runForEach((working) => Queue.offer(updates, working)),
+    Effect.forkScoped,
+  );
+  return Queue.take(updates).pipe(Effect.timeout("4 seconds"));
+});
+
+it.live("counts as working for a turn, and not while the report of that turn is delivered", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const delivered = yield* Deferred.make<void>();
+        const session = yield* openIntegrationSession({
+          configuration,
+          onTurnSettled: () => Deferred.await(delivered),
+        });
+        const working = yield* followWork;
+        expect(yield* working).toBe(false);
+        yield* session.handle.prompt("Hello");
+        expect(yield* working).toBe(true);
+        expect(yield* working).toBe(false);
+        yield* Deferred.succeed(delivered, undefined);
+        // A stopped turn, and the message that waits behind it, are not work either.
+        yield* until(session.handle.currentTurnIds(), (turns) => turns.length === 0);
+        yield* session.handle.prompt("Keep working");
+        expect(yield* working).toBe(true);
+        yield* runningTool(session);
+        yield* session.handle.followUp("Later");
+        yield* until(queued(session), (waiting) => waiting.length === 1);
+        yield* session.handle.abort();
+        expect(yield* working).toBe(false);
+        expect(yield* queued(session)).toEqual(["Later"]);
+      }),
+    );
+  }),
+);
+
+it.live("counts as working while Claude's background agent goes on, but not for a server", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const working = yield* followWork;
+        expect(yield* working).toBe(false);
+        expect(yield* session.ask("Start a background agent")).toMatchObject({
+          answer: "Started.",
+        });
+        expect(yield* session.handle.snapshot()).toMatchObject({ streaming: false });
+        expect(yield* working).toBe(true);
+        const live = yield* (yield* CakeSessionRuntimes).liveSessions();
+        expect(live).toMatchObject([{ sessionId, working: true }]);
+        yield* session.ask("End the background agent");
+        expect(yield* working).toBe(false);
+        // Claude Code cannot say that its agents ended when it is gone itself.
+        yield* session.ask("Start a background agent");
+        expect(yield* working).toBe(true);
+        yield* kill(fake);
+        expect(yield* working).toBe(false);
+      }),
+    );
   }),
 );
 

@@ -135,6 +135,8 @@ export interface CakeSessionRuntimeAcquireOptions {
     CakeSessionRuntimeSetup,
     "onEvent" | "onTurnResult" | "onInitialTranscriptPersisted"
   >;
+  /** The session this one works for, such as a side chat's parent. Its work also counts as theirs. */
+  readonly ownerSessionId?: string;
   /** Activates this candidate only when constructing the shared runtime, never on a cache hit. */
   readonly onInitialize?: Effect.Effect<void, unknown>;
   /** Finalizes this candidate on construction failure or after the final shared runtime lease. */
@@ -382,6 +384,15 @@ export interface CakeSessionRuntimeStatus {
   readonly persisted: boolean;
 }
 
+/** One session that is open now, whatever kind it is and whoever opened it. */
+export interface LiveSession {
+  readonly sessionId: string;
+  readonly workingDirectory: string;
+  readonly ownerSessionId?: string;
+  /** Running, or about to run an accepted message. Paused and queued messages are not work. */
+  readonly working: boolean;
+}
+
 export class CakeSessionRuntimes extends Context.Service<
   CakeSessionRuntimes,
   {
@@ -463,6 +474,10 @@ export class CakeSessionRuntimes extends Context.Service<
       SessionRuntimeError,
       Scope.Scope
     >;
+    /** Every open session. Does not read history/recovery or acquire runtimes. */
+    readonly liveSessions: () => Effect.Effect<ReadonlyArray<LiveSession>>;
+    /** Emits once subscribed, then whenever `liveSessions` may differ. Bursts are merged. */
+    readonly liveSessionChanges: () => Stream.Stream<void>;
     /** Live activity only; does not read history/recovery or acquire runtimes. */
     readonly activeWorkingDirectories: () => Effect.Effect<ReadonlyArray<string>>;
     /** Last transcript write of an already-acquired runtime: one stat, never a transcript parse. */

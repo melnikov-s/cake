@@ -228,7 +228,11 @@ it("shows unselected-project activity from the project catalog without discoveri
     applyProjectCatalogUpdate(fixture.models.projects, {
       _tag: "Event",
       revision: 1,
-      event: { _tag: "ActivityChanged", runningProjectPaths: ["/other"] },
+      event: {
+        _tag: "ActivityChanged",
+        runningProjectPaths: ["/other"],
+        workingSessionIds: [],
+      },
     }),
   );
   expect(screen.getByRole("img", { name: "Work running in Other" })).toBeTruthy();
@@ -243,10 +247,85 @@ it("shows unselected-project activity from the project catalog without discoveri
     applyProjectCatalogUpdate(fixture.models.projects, {
       _tag: "Event",
       revision: 2,
-      event: { _tag: "ActivityChanged", runningProjectPaths: [] },
+      event: { _tag: "ActivityChanged", runningProjectPaths: [], workingSessionIds: [] },
     }),
   );
   expect(screen.queryByRole("img", { name: "Work running in Other" })).toBeNull();
+});
+
+it("shows a subagent's work on its project and its recent session, until it ends", () => {
+  using fixture = createRendererStoreFixture({
+    projects: [
+      projectRecord({ path: "/cake", name: "Cake" }),
+      projectRecord({ path: "/other", name: "Other" }),
+    ],
+    sessions: [
+      sessionSummary({ sessionId: "owner", title: "Owner", projectPath: "/cake" }),
+      sessionSummary({ sessionId: "read", title: "Read", projectPath: "/cake", unread: true }),
+      sessionSummary({ sessionId: "idle", title: "Idle", projectPath: "/cake" }),
+    ],
+  });
+  const homeId = `project-chat:${"a".repeat(64)}`;
+  fixture.models.cakeChatCatalog.sessions.push(
+    CakeChatSummary.create({ sessionId: homeId, projectPath: "/cake" }),
+  );
+  const { recentVisits } = fixture.root.appShellStore;
+  recentVisits.push({ sessionId: "owner" }, { sessionId: "read" }, { sessionId: "idle" });
+  const committed = vi.fn();
+  render(
+    <StoreProvider store={fixture.root}>
+      <Profiler id="project-rail" onRender={committed}>
+        <ProjectRail />
+      </Profiler>
+    </StoreProvider>,
+  );
+  const badges = (name: string) =>
+    within(screen.getByRole("button", { name }))
+      .queryAllByRole("img")
+      .map((badge) => badge.getAttribute("aria-label"));
+  const all = () => ({
+    cake: badges("Open Project Chat for Cake"),
+    other: badges("Open Project Chat for Other"),
+    owner: badges("Open Owner in Cake"),
+    read: badges("Open Read in Cake"),
+    idle: badges("Open Idle in Cake"),
+  });
+  const idle = {
+    cake: ["Unread sessions in Cake"],
+    other: [],
+    owner: [],
+    read: ["Ready, unread"],
+    idle: [],
+  };
+  const update = (runningProjectPaths: string[], workingSessionIds: string[]) =>
+    act(() =>
+      applyProjectCatalogUpdate(fixture.models.projects, {
+        _tag: "Event",
+        revision: 0,
+        event: { _tag: "ActivityChanged", runningProjectPaths, workingSessionIds },
+      }),
+    );
+  expect(all()).toEqual(idle);
+  // No session runs. Their own unread mark still comes before the work of a subagent.
+  update(["/cake"], ["owner", "read", "worker"]);
+  const working = { ...idle, cake: ["Work running in Cake"], owner: ["Running"] };
+  expect(all()).toEqual(working);
+  // The same dot when the project itself moves up to the recent list.
+  act(() => {
+    recentVisits.unshift({ sessionId: homeId });
+  });
+  expect(
+    within(screen.getByRole("region", { name: "Recents" })).getByRole("img", {
+      name: "Work running in Cake",
+    }),
+  ).toBeTruthy();
+  expect(all()).toEqual(working);
+  committed.mockClear();
+  update(["/cake"], ["owner", "read", "worker"]);
+  expect(committed).not.toHaveBeenCalled();
+  update([], []);
+  expect(all()).toEqual(idle);
+  expect(fixture.models.projectConversations).toHaveLength(0);
 });
 
 it.each([

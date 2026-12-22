@@ -513,6 +513,49 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
           ),
       );
 
+      const queuedMessages = (shared: SharedRuntime) =>
+        runtimeOperation("listQueuedMessages", () => shared.runtime.listQueuedMessages());
+      type QueuedMessages = Effect.Success<ReturnType<typeof queuedMessages>>;
+
+      const isWorking = Effect.fn("CakeSessionRuntimes.isWorking")(function* (
+        shared: SharedRuntime,
+        queued: QueuedMessages,
+      ) {
+        if (shared.runtime.streaming) return true;
+        // A paused prompt or steering input can be queued without ever executing.
+        // Still count accepted prompts during preparation before Pi's first event.
+        const queuedIds =
+          queued.steering.length || queued.followUp.length
+            ? new Set(shared.runtime.pendingRecoveryInputs?.().map((input) => input.turnId))
+            : undefined;
+        return [...(yield* Ref.get(shared.activeTurns))].some(
+          ([id, delivery]) =>
+            delivery !== "follow-up" && !shared.settledInputIds.has(id) && !queuedIds?.has(id),
+        );
+      });
+
+      const liveSessions = Effect.fn("CakeSessionRuntimes.liveSessions")(() =>
+        Effect.forEach([...activeRuntimes], (shared) =>
+          Effect.gen(function* () {
+            const accepted = (yield* Ref.get(shared.activeTurns)).size > 0;
+            const queued: QueuedMessages =
+              accepted && !shared.runtime.streaming
+                ? yield* queuedMessages(shared).pipe(
+                    // The runtime can close while it is asked.
+                    Effect.catch(() => Effect.succeed({ steering: [], followUp: [] })),
+                  )
+                : { steering: [], followUp: [] };
+            const { ownerSessionId } = shared.acquireOptions;
+            return {
+              sessionId: shared.runtime.sessionId,
+              workingDirectory: shared.workingDirectory,
+              ...(ownerSessionId === undefined ? null : { ownerSessionId }),
+              working: yield* isWorking(shared, queued),
+            };
+          }),
+        ),
+      );
+
       const activeWorkingDirectories = Effect.fn("CakeSessionRuntimes.activeWorkingDirectories")(
         function* () {
           const directories = new Set<string>();
@@ -567,21 +610,8 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
                 ...completion,
               }
             : undefined;
-        const queued = yield* runtimeOperation("currentStatus", () =>
-          shared.runtime.listQueuedMessages(),
-        ).pipe(Effect.orDie);
-        // A paused prompt or steering input can be queued without ever executing.
-        // Still count accepted prompts during preparation before Pi's first event.
-        const queuedIds =
-          queued.steering.length || queued.followUp.length
-            ? new Set(shared.runtime.pendingRecoveryInputs?.().map((input) => input.turnId))
-            : undefined;
-        const streaming =
-          shared.runtime.streaming ||
-          [...(yield* Ref.get(shared.activeTurns))].some(
-            ([id, delivery]) =>
-              delivery !== "follow-up" && !shared.settledInputIds.has(id) && !queuedIds?.has(id),
-          );
+        const queued = yield* queuedMessages(shared).pipe(Effect.orDie);
+        const streaming = yield* isWorking(shared, queued);
         return {
           recoveryIssue,
           latestTurnOutcome,
@@ -642,6 +672,8 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         currentStatus,
         prepareResolution: (targets) =>
           prepareSessionResolution(targets, registry, recoveryStorage, recoveryGate),
+        liveSessions,
+        liveSessionChanges: registry.workChanges,
         activeWorkingDirectories,
         currentModifiedAt,
         currentTurnIds,

@@ -25,6 +25,8 @@ const neutralCakeSessionRuntimes = (): Service => ({
   hasCurrent: () => Effect.succeed(false),
   currentStatus: () => Effect.succeed(undefined),
   prepareResolution: () => unstubbed("CakeSessionRuntimes.prepareResolution"),
+  liveSessions: () => Effect.succeed([]),
+  liveSessionChanges: () => Stream.succeed(undefined),
   activeWorkingDirectories: () => Effect.succeed([]),
   currentModifiedAt: () => Effect.succeed(undefined),
   currentTurnIds: () => Effect.succeed([]),

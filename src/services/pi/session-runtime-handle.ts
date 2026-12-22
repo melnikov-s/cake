@@ -105,6 +105,9 @@ export function createSessionRuntimeHandle(input: {
   } = input;
   const call = <A>(operation: string, evaluate: (runtime: CakeSessionRuntime) => Promise<A>) =>
     runtimeOperation(operation, () => evaluate(shared.runtime));
+  /** Upkeep outside a turn. The runtime reports no event when it ends. */
+  const maintain: typeof call = (operation, evaluate) =>
+    call(operation, evaluate).pipe(Effect.ensuring(Effect.sync(shared.workChanged)));
   const checkExecution = (options.checkExecution ?? Effect.void).pipe(
     sessionError("admitExecution"),
   );
@@ -121,7 +124,10 @@ export function createSessionRuntimeHandle(input: {
             try: () => {
               const promise = evaluate(shared.runtime);
               shared.executions.add(promise);
-              const settled = () => shared.executions.delete(promise);
+              const settled = () => {
+                shared.executions.delete(promise);
+                shared.workChanged();
+              };
               void promise.then(settled, settled);
               return { promise };
             },
@@ -376,6 +382,7 @@ export function createSessionRuntimeHandle(input: {
         next.delete(turnId);
         return [true, next] as const;
       });
+      retained.workChanged();
       // Clearing the queue can race Pi persisting the answer just before
       // agent_settled. The transcript wins over withdrawal in that narrow window.
       const resolution = retained.resolution;
@@ -460,6 +467,7 @@ export function createSessionRuntimeHandle(input: {
         next.delete(turnId);
         return next;
       });
+      retained.workChanged();
       retained.turnResults.delete(turnId);
       yield* Effect.logWarning("Runtime closed before its accepted input settled", {
         sessionId: retained.runtime.sessionId,
@@ -566,6 +574,7 @@ export function createSessionRuntimeHandle(input: {
           if (!alreadyWorking) retained.activityTiming.startedAt = clock.currentTimeMillisUnsafe();
         }
         yield* Ref.update(retained.activeTurns, (turns) => new Map(turns).set(turnId, delivery));
+        retained.workChanged();
         yield* publishTurnEvent(retained, {
           type: "turn-accepted",
           sessionId: retained.runtime.sessionId,
@@ -646,6 +655,7 @@ export function createSessionRuntimeHandle(input: {
       for (const turnId of claimed) next.delete(turnId);
       return [claimed, next] as const;
     });
+    shared.workChanged();
     for (const turnId of claimed) rememberOutcome(shared.settledOutcomes, turnId, "aborted");
     return claimed;
   });
@@ -1233,7 +1243,7 @@ export function createSessionRuntimeHandle(input: {
           operation: "compactMemory",
           message: "Wait for this chat to finish before compacting.",
         });
-      yield* call("compactMemory", (runtime) => {
+      yield* maintain("compactMemory", (runtime) => {
         if (!runtime.compactMemory)
           throw new Error("Memory compaction is only available for permanent chats.");
         return runtime.compactMemory();
@@ -1243,7 +1253,7 @@ export function createSessionRuntimeHandle(input: {
       // Accepted work can precede the runtime's asynchronous preparation.
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };
       // Explicit idle maintenance can operate on archived history without Restore.
-      return yield* call("compactIfIdle", (runtime) => {
+      return yield* maintain("compactIfIdle", (runtime) => {
         if (!runtime.compactIfIdle)
           throw new Error("Idle-only compaction is unavailable for this runtime");
         return runtime.compactIfIdle(instructions);
@@ -1251,7 +1261,7 @@ export function createSessionRuntimeHandle(input: {
     }),
     toolPruneIfIdle: Effect.fn("CakeSessionRuntimes.toolPruneIfIdle")(function* () {
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };
-      return yield* call("toolPruneIfIdle", (runtime) => {
+      return yield* maintain("toolPruneIfIdle", (runtime) => {
         if (!runtime.toolPruneIfIdle)
           throw new Error("Idle-only tool pruning is unavailable for this runtime");
         return runtime.toolPruneIfIdle();

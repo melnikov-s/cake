@@ -184,6 +184,7 @@ export class ConversationNavigatorStore extends Store<{
           children.includes(true) ||
           (mine &&
             isActiveSessionActivity(this.props.metadata.sessionActivity(node.target.sessionId))) ||
+          this.homeProjectRunning(node) ||
           (node.target.kind !== "subagent" && this.ownedWorking(node.target.sessionId))
         );
       });
@@ -195,8 +196,10 @@ export class ConversationNavigatorStore extends Store<{
   private ownedWorking(sessionId: string): boolean {
     let working = this.#ownedWorking.get(sessionId);
     if (!working) {
-      working = computed(() =>
-        this.ownedConversations(sessionId).some((child) => this.effectiveWorking(child)),
+      working = computed(
+        () =>
+          this.sessionWorking(sessionId) ||
+          this.ownedConversations(sessionId).some((child) => this.effectiveWorking(child)),
       );
       this.#ownedWorking.set(sessionId, working);
     }
@@ -304,8 +307,19 @@ export class ConversationNavigatorStore extends Store<{
     return targets.value;
   }
 
+  /** The backend's definition of work, which also covers projects and sessions not open here. */
   projectRunning(projectPath: string) {
     return this.props.projection.projects.runningProjectPaths.includes(projectPath);
+  }
+
+  /** The session works, or one of its subagents or side chats does. */
+  sessionWorking(sessionId: string) {
+    return this.props.projection.projects.workingSessionIds.includes(sessionId);
+  }
+
+  private homeProjectRunning(node: ConversationNavigationNode) {
+    const path = node.relationship === "home" ? this.projectHomePaths.get(node.key) : undefined;
+    return path !== undefined && this.projectRunning(path);
   }
 
   projectUnread(projectPath: string) {

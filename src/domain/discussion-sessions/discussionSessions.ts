@@ -234,6 +234,7 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
   };
   const handle = yield* acquireConversation(sessions, {
     profile: { _tag: "DiscussionSession" },
+    ownerSessionId: record.parentSessionId,
     runtime,
     onTurnActivityChanged: catalogChanges.publish({
       _tag: "DiscussionSessionActivityChanged",

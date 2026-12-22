@@ -49,6 +49,8 @@ import { answerClaude, cakeServer } from "./tools";
 /** Cake manages worktrees, and has no plan approval. */
 const unavailableTools = ["EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode"];
 const stopTimeout = 5_000;
+/** Background tasks in which a model works, unlike a shell command or a monitor. */
+const agentTasks = new Set(["local_agent", "remote_agent", "local_workflow"]);
 /** Streaming text is redrawn at most this often. */
 const frame = 50;
 const suggestAfter = 500;
@@ -160,6 +162,8 @@ export class ClaudeSession implements IntegrationSession {
   #sending = false;
   /** Claude is working by itself, for example after a background command finished. */
   #autonomous = false;
+  /** An agent that Claude started in the background is running, with or without a turn. */
+  #backgroundAgents = false;
   #stops = 0;
   #stopping = false;
   /** Ends the Cake tool calls and questions of the turn that is stopped. */
@@ -243,6 +247,7 @@ export class ClaudeSession implements IntegrationSession {
       ...pageOf(this.#conversation.parts),
       streaming: running,
       activeTurnIds: [...this.#active.values()].flatMap(({ turnIds }) => turnIds),
+      backgroundWork: this.#backgroundAgents,
       queuePaused: this.#paused,
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
@@ -489,6 +494,7 @@ export class ClaudeSession implements IntegrationSession {
   #end(live: Live) {
     live.inbox.end();
     live.query.close();
+    this.#backgroundAgents = false;
     if (this.#live === live) this.#live = undefined;
   }
 
@@ -617,6 +623,15 @@ export class ClaudeSession implements IntegrationSession {
       case "commands_changed":
         this.#commands = slashCommands(message);
         return this.#publish();
+      case "background_tasks_changed": {
+        // Always the complete list. A command can run for as long as the session does.
+        const running = message.tasks.some(
+          ({ task_type, ambient }) => !ambient && agentTasks.has(task_type),
+        );
+        if (running === this.#backgroundAgents) return;
+        this.#backgroundAgents = running;
+        return this.#publish();
+      }
       case "local_command_output":
         return this.#show(this.#conversation.addOutput(message.uuid, message.content));
       case "status":

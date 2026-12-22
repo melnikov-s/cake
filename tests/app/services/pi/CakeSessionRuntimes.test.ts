@@ -311,6 +311,58 @@ describe("CakeSessionRuntimes", () => {
     );
   }
 
+  it.live("reports that upkeep ended, although the runtime sends no event for it", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const layer = makeCakeSessionRuntimesLayer({
+        sessionIds: () => Stream.empty,
+        catalog: () => Stream.empty,
+        catalogEntry: () => Effect.succeed(undefined),
+        inspect: () => Effect.succeed(undefined),
+        changelog: () => Effect.succeed(""),
+        createRuntime: (runtimeOptions) => {
+          let compacting = false;
+          return Effect.succeed({
+            ...fakeRuntime(runtimeOptions, () => undefined),
+            get streaming() {
+              return compacting;
+            },
+            compactIfIdle: async () => {
+              compacting = true;
+              runtimeOptions.onEvent({ type: "snapshot", snapshot });
+              await Effect.runPromise(Deferred.await(release));
+              compacting = false;
+              return { status: "compacted" };
+            },
+          });
+        },
+      }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer()));
+      const sessions = Context.get(yield* Layer.build(layer), CakeSessionRuntimes);
+      const handle = yield* sessions.acquire({ ...options(), ownerSessionId: "owner" });
+      const updates = yield* Queue.unbounded<boolean | undefined>();
+      yield* sessions.liveSessionChanges().pipe(
+        Stream.mapEffect(() => sessions.liveSessions()),
+        Stream.map(([session]) => session?.working),
+        Stream.changes,
+        Stream.runForEach((working) => Queue.offer(updates, working)),
+        Effect.forkScoped,
+      );
+      assert.equal(yield* Queue.take(updates), false);
+      assert.deepEqual(yield* sessions.liveSessions(), [
+        {
+          sessionId: "session-1",
+          workingDirectory: "/project",
+          ownerSessionId: "owner",
+          working: false,
+        },
+      ]);
+      yield* handle.compactIfIdle().pipe(Effect.forkScoped);
+      assert.equal(yield* Queue.take(updates), true);
+      yield* Deferred.succeed(release, undefined);
+      assert.equal(yield* Queue.take(updates), false);
+    }),
+  );
+
   it.effect(
     "idle-only compaction rejects accepted work before streaming and fails unsupported runtimes truthfully",
     () =>

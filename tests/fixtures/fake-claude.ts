@@ -562,6 +562,15 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
       controller.signal.addEventListener("abort", () => reject(new Error("interrupted"))),
     );
   },
+  /** The turn ends while an agent and a development server go on. */
+  async "Start a background agent"() {
+    backgroundTasks("local_agent", "local_bash");
+    await say(text("Started."));
+  },
+  async "End the background agent"() {
+    backgroundTasks("local_bash");
+    await say(text("Ended."));
+  },
   /** Exits as soon as another message arrives, before it saves that one. */
   async "Crash when steered"(current) {
     // It listens from the start, because a message can arrive while it is still speaking.
@@ -623,6 +632,16 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     });
   },
 };
+
+function backgroundTasks(...types: string[]) {
+  send({
+    type: "system",
+    subtype: "background_tasks_changed",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    tasks: types.map((task_type) => ({ task_id: task_type, task_type, description: task_type })),
+  });
+}
 
 /** A delegated worktree task: change a file, commit it, and tell Cake it is ready. */
 async function finishTask(current: Turn) {

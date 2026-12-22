@@ -559,6 +559,12 @@ export interface IntegrationSnapshot {
   readonly newerCursor?: string;
   /** Executing work only, including startup or cleanup not reflected by streaming. Exclude queued inputs. */
   readonly activeTurnIds?: readonly string[];
+  /**
+   * Your agent still does work outside a turn, such as a subagent in the background. The session
+   * can be idle and accept a message meanwhile. Leave out commands that simply keep running, such
+   * as a development server. Emit a new snapshot when it changes.
+   */
+  readonly backgroundWork?: boolean;
   /** Include the live pause state when queue.pause is supported. */
   readonly queuePaused?: boolean;
 }

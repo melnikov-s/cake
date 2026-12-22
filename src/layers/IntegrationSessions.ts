@@ -1,4 +1,5 @@
-import { Clock, Deferred, Effect, Equal, Exit, Hash, Layer, RcMap, Scope } from "effect";
+import { Clock, Deferred, Effect, Equal, Exit, Hash, Layer, RcMap, Scope, Stream } from "effect";
+import { makeChangeSignal } from "../services/change-feeds/ChangeSignal";
 import { requireLaunchModel } from "../domain/model-presets/launch-model";
 import {
   IntegrationRegistry,
@@ -64,6 +65,7 @@ export const IntegrationSessionsLive = Layer.effect(
     const history = yield* makeIntegrationHistory(native);
     const context = yield* Effect.context<IntegrationRegistry>();
     const cleanupScope = yield* Scope.Scope;
+    const work = yield* makeChangeSignal();
     const live = new Map<
       string,
       { key: SessionKey; session: OpenSession; scope: Scope.Closeable }
@@ -162,6 +164,7 @@ export const IntegrationSessionsLive = Layer.effect(
           options,
           cleanupScope,
           disconnect: disconnect(key),
+          onWorkChanged: work.notify,
           integration,
           binding: { sessionId, integrationId, nativeRef },
           host,
@@ -214,11 +217,13 @@ export const IntegrationSessionsLive = Layer.effect(
           return yield* runtimeError("open", "Integration removed or updated");
         const record = { key, session, scope };
         live.set(key.sessionId, record);
+        work.notify();
         yield* Scope.addFinalizer(
           scope,
           Effect.sync(() => {
             closing.set(key.sessionId, closed);
             if (live.get(key.sessionId) === record) live.delete(key.sessionId);
+            work.notify();
           }),
         );
         return session;
@@ -457,6 +462,21 @@ export const IntegrationSessionsLive = Layer.effect(
             ? Effect.succeed(state.settlement(id))
             : inactive(target, "unknown" as const, () => native.turnSettlement(target, id));
         }),
+      liveSessions: () =>
+        native.liveSessions().pipe(
+          Effect.map((sessions) => [
+            ...sessions,
+            ...Array.from(live.values(), ({ key: { sessionId, options }, session }) => ({
+              sessionId,
+              workingDirectory: options.runtime.cwd,
+              ...(options.ownerSessionId === undefined
+                ? null
+                : { ownerSessionId: options.ownerSessionId }),
+              working: session.working(),
+            })),
+          ]),
+        ),
+      liveSessionChanges: () => Stream.merge(native.liveSessionChanges(), work.changes()),
       activeWorkingDirectories: () =>
         native
           .activeWorkingDirectories()

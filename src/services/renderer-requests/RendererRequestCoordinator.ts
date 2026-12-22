@@ -74,6 +74,8 @@ export interface RendererRequestCoordinatorService {
       readonly reason: string;
     }>
   >;
+  /** Emits once subscribed, then whenever `pendingUserInputs` may differ. */
+  readonly pendingUserInputChanges: () => Stream.Stream<void>;
   readonly registerProjectSession: (
     sessionId: string,
     workingDirectory: string,
@@ -1042,6 +1044,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         },
       ),
       pendingUserInputs: requests.pendingUserInputs,
+      pendingUserInputChanges: requests.pendingUserInputChanges,
       registerProjectSession,
       bind,
       requestUi,

@@ -4,6 +4,7 @@ import { RootStore } from "../stores/RootStore";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { cn } from "../lib/utils";
 import { describeError } from "../lib/error-details";
+import { sessionActivityWithInheritedWorking } from "../lib/session-activity";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import { Avatar } from "./ui/avatar";
 import { IconButton } from "./ui/icon-button";
@@ -136,7 +137,10 @@ const RecentSessionButton = observer(function RecentSessionButton({
   const active =
     (root.recentNavigationStore.target ?? root.appShellStore.activeConversation?.sessionId) ===
     sessionId;
-  const activity = root.sessionMetadataStore.sessionActivity(sessionId);
+  const activity = sessionActivityWithInheritedWorking(
+    root.sessionMetadataStore.sessionActivity(sessionId),
+    root.conversationNavigatorStore.sessionWorking(sessionId),
+  );
   const badge = sessionBadge(title);
   const integration = useIntegrationIdentity(
     root.sessionCatalogStore.integrations,

@@ -18,6 +18,7 @@ import { ApplicationState } from "../../../src/services/storage/ApplicationState
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 
 let root: string;
 beforeEach(async () => {
@@ -61,7 +62,8 @@ function testLayer(records: () => ReadonlyArray<WorktreeRecord> = () => []) {
   return Layer.mergeAll(
     foundation,
     SessionCatalogChanges.layer,
-    fakeCakeSessionRuntimes({ activeWorkingDirectories: () => Effect.succeed([]) }),
+    fakeCakeSessionRuntimes(),
+    fakeRendererRequestCoordinator(),
     SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
     makeProjectAccessLive({
       projectSessionDirectory: "/sessions",

@@ -1,4 +1,4 @@
-import { observeProjectActivity } from "./projectActivity";
+import { observeRunningWork } from "./projectActivity";
 import { stat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -606,11 +606,15 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
       },
     ),
   );
-  const activity = (yield* observeProjectActivity()).pipe(
-    Stream.map((runningProjectPaths): ProjectCatalogUpdate => ({
+  const activity = (yield* observeRunningWork()).pipe(
+    Stream.map(({ projectPaths, sessionIds }): ProjectCatalogUpdate => ({
       _tag: "Event",
       revision: 0,
-      event: { _tag: "ActivityChanged", runningProjectPaths },
+      event: {
+        _tag: "ActivityChanged",
+        runningProjectPaths: projectPaths,
+        workingSessionIds: sessionIds,
+      },
     })),
   );
   return Stream.merge(registration, activity);

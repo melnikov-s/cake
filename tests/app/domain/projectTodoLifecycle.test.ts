@@ -22,6 +22,7 @@ import { ProjectTodosStore } from "../../../src/renderer/stores/ProjectTodosStor
 import { SideChatStore } from "../../../src/renderer/stores/SideChatStore";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
@@ -72,6 +73,7 @@ function fixture() {
         ).pipe(Stream.flatMap(Stream.fromIterable)),
     }),
     fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
+    fakeRendererRequestCoordinator(),
     Layer.succeed(ProjectSessionConfiguration, {
       agentDirectory: "/agent",
       sessionDirectory: "/sessions",

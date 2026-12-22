@@ -488,7 +488,11 @@ describe("Project Session composition observer", () => {
           Stream.succeed({
             _tag: "Event",
             revision: 1,
-            event: { _tag: "ActivityChanged", runningProjectPaths: ["/other"] },
+            event: {
+              _tag: "ActivityChanged",
+              runningProjectPaths: ["/other"],
+              workingSessionIds: ["session"],
+            },
           } as const).pipe(Stream.concat(Stream.never)),
       },
       managedWorktrees: {
@@ -505,6 +509,7 @@ describe("Project Session composition observer", () => {
       await vi.waitFor(() =>
         expect(fixture.models.projects.runningProjectPaths).toEqual(["/other"]),
       );
+      expect(fixture.models.projects.workingSessionIds).toEqual(["session"]);
       // Only the observed parent's lightweight indicators are demanded, never dormant Sessions.
       expect(metadata.mock.calls.map(([input]) => input)).toEqual([
         { sessionId: CAKE_CHAT_SESSION_ID },

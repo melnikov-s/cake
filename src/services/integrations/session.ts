@@ -120,6 +120,8 @@ interface OpenContext {
   /** Integrations which do not retain their own runtime keep a lease for each accepted turn. */
   readonly cleanupScope: Scope.Scope;
   readonly disconnect?: Effect.Effect<void>;
+  /** Called when `working` changes. */
+  readonly onWorkChanged?: () => void;
   readonly retain?: () => Effect.Effect<unknown, unknown, Scope.Scope>;
   /** Restart journal. Project Sessions of owners that implement recover save full inputs here. */
   readonly recovery?: RuntimeRecoveryStorage["Service"];
@@ -136,6 +138,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   retain,
   cleanupScope,
   disconnect,
+  onWorkChanged,
   recovery,
   cards,
   cardStorage,
@@ -168,12 +171,22 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const receive = (event: IntegrationObservation) => {
     if (closed) return;
     runningTurns.observe(event);
+    noteWork();
     Queue.offerUnsafe(events, event);
   };
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
   let closed = false;
   const active = () => Array.from(turns.keys());
   let executingIds: readonly string[] = [];
+  let backgroundWork = false;
+  /** Doing something now. A turn that only waits for its report to be delivered is over. */
+  const working = () => status.streaming || backgroundWork || runningTurns.current().length > 0;
+  let announced = false;
+  const noteWork = () => {
+    if (working() === announced) return;
+    announced = !announced;
+    onWorkChanged?.();
+  };
   let configuration = runtime.initialConfiguration;
   const project = (
     value: IntegrationSnapshot,
@@ -215,6 +228,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const hydrate = (value: IntegrationSnapshot) => {
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
     status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
+    backgroundWork = value.backgroundWork === true;
+    noteWork();
     return value;
   };
   const changed = options.onSessionChanged ?? Effect.void;
@@ -447,6 +462,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     const queued = await queue?.list();
     queuedIds = (queued ?? []).map((item) => item.turnId);
     runningTurns.queue(queuedIds);
+    noteWork();
     const projected = project(value, queued);
     if (cards?.issue === undefined) return projected;
     warnAfter ??= projected.parts.findLast((part) => !("queuedInput" in part))?.id;
@@ -535,7 +551,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         });
         if (value.type === "streaming" && value.streaming) liveActivity = true;
         if (value.type === "streaming" && status.streaming !== value.streaming) {
-          hydrate({ messages: [], streaming: value.streaming });
+          hydrate({ messages: [], streaming: value.streaming, backgroundWork });
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
             sessionId,
@@ -581,6 +597,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           lastCompletedAt,
           pending: turns.size > 1,
         };
+        noteWork();
         const details = {
           sessionId,
           outcome,
@@ -642,6 +659,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               yield* admissions.withPermit(
                 Effect.gen(function* () {
                   turns.delete(turnId);
+                  noteWork();
                   status = { ...status, pending: turns.size > 0 };
                   outcomes.set(turnId, outcome);
                   yield* savePending().pipe(
@@ -810,6 +828,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.mapError((e) => runtimeError("retain", e)),
       );
       turns.set(turnId, { lease, ...(sender ? { sender } : null) });
+      noteWork();
       yield* journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e)));
       const response = yield* accept.pipe(
         Effect.catch((error) =>
@@ -854,6 +873,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           ? Effect.gen(function* () {
               if (turns.get(turnId)?.lease === lease) {
                 turns.delete(turnId);
+                noteWork();
                 yield* journalSafely(
                   journalSettled(turnId, "rejected"),
                   "Could not remove a rejected input from the restart journal",
@@ -932,6 +952,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             turns.delete(id);
             if (lease) yield* Scope.close(lease, Exit.void);
           }
+          noteWork();
         });
         yield* Effect.gen(function* () {
           for (const input of replay) {
@@ -948,6 +969,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           // The owner reconciles each input against its native receipt before running it.
           yield* run("recover", () => recover.call(session, replay.map(sdkInput), paused));
         }).pipe(Effect.onError(() => rollback));
+        noteWork();
         status = { ...status, pending: true };
         yield* savePending().pipe(
           Effect.catch((error) => Effect.logError("Could not persist recovered turns", error)),
@@ -1218,6 +1240,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     withdrawForResolution,
     status: () => status,
     active,
+    working,
     adopt,
     executing: () => executingIds,
     settlement: (id: string) =>

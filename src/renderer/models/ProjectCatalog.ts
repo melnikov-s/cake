@@ -3,6 +3,7 @@ import { Project } from "./Project";
 
 export class ProjectCatalog extends Model {
   @transient readonly runningProjectPaths: string[] = observable([]);
+  @transient readonly workingSessionIds: string[] = observable([]);
   @child(Project) projects: Project[] = observable([]);
 
   find(path: string) {

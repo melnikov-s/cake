@@ -1,71 +1,127 @@
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
-import { ApplicationState } from "../../services/storage/ApplicationState";
+import {
+  cakeChatSideChatParentId,
+  isCakeChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
-import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
-import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
+import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
+import { ApplicationState } from "../../services/storage/ApplicationState";
+import {
+  SubagentCoordinator,
+  type SubagentHandleState,
+} from "../../services/subagents/SubagentCoordinator";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 
-const samePaths = Schema.toEquivalence(Schema.Array(Schema.String));
+const sameStrings = Schema.toEquivalence(Schema.Array(Schema.String));
 
-/** Project dots follow live work, without discovering every saved session's descendants. */
-export const observeProjectActivity = Effect.fn("Projects.observeActivity")(function* () {
+interface RunningWork {
+  readonly projectPaths: ReadonlyArray<string>;
+  /** Sessions that work, and the sessions whose subagents or side chats do. */
+  readonly sessionIds: ReadonlyArray<string>;
+}
+
+/** A conversation, the directory it runs in, and the conversation it works for. */
+interface Conversation {
+  readonly directory?: string;
+  readonly ownerSessionId?: string;
+  readonly working: boolean;
+}
+
+/** Before a worker has a session, only its handle says that it is about to run. */
+const workerActive = ({ status }: SubagentHandleState) =>
+  status === "queued" || status === "running";
+
+/**
+ * The one definition of work in progress. Every kind of agent work opens a session, so a new kind
+ * counts without being named here. Work belongs to the project it runs in and to the projects of
+ * the conversations it works for: a Project Chat's web researcher runs in no project at all.
+ */
+const runningWork = Effect.fn("Projects.runningWork")(function* () {
+  const { projects } = (yield* ApplicationState).snapshot();
+  const { handles } = yield* SubscriptionRef.get((yield* SubagentCoordinator).state);
+  const live = yield* (yield* CakeSessionRuntimes).liveSessions();
+  const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();
+  const worktrees = yield* (yield* ManagedWorktrees).records();
+
+  const conversations = new Map<string, Conversation>();
+  for (const { sessionId, workingDirectory, ...session } of live)
+    conversations.set(sessionId, { ...session, directory: workingDirectory });
+  for (const handle of handles.values()) {
+    const { privateSessionId, parentProfile } = handle.recovery;
+    conversations.set(privateSessionId, {
+      // Without a project, a chat's worker runs in the home directory, which says nothing.
+      directory:
+        handle.projectPath ??
+        (parentProfile === "CakeChatSession" ? undefined : handle.workingDirectory),
+      ownerSessionId: handle.parentSessionId,
+      working: workerActive(handle) || conversations.get(privateSessionId)?.working === true,
+    });
+  }
+
+  const registered = new Set(projects.map(({ path }) => path));
+  const projectOfWorktree = new Map(
+    worktrees.map(({ worktreePath, projectPath }) => [worktreePath, projectPath]),
+  );
+  const projectOfChat = new Map(projects.map(({ path }) => [projectChatSessionId(path), path]));
+  const projectOf = (sessionId: string) => {
+    // Global Cake Chat runs in the home directory, even if that is also a project.
+    if (isCakeChatSessionId(sessionId)) return projectOfChat.get(sessionId);
+    const directory = conversations.get(sessionId)?.directory;
+    const project = directory && (projectOfWorktree.get(directory) ?? directory);
+    return project && registered.has(project) ? project : undefined;
+  };
+
+  const waiting = new Set(waits.map(({ sessionId }) => sessionId));
+  const projectPaths = new Set<string>();
+  const sessionIds = new Set<string>();
+  for (const [worker, { working }] of conversations) {
+    if (!working || waiting.has(worker)) continue;
+    let sessionId: string | undefined = worker;
+    while (sessionId && !sessionIds.has(sessionId)) {
+      sessionIds.add(sessionId);
+      const project = projectOf(sessionId);
+      if (project) projectPaths.add(project);
+      sessionId =
+        conversations.get(sessionId)?.ownerSessionId ?? cakeChatSideChatParentId(sessionId);
+    }
+  }
+  return {
+    projectPaths: [...projectPaths].sort(),
+    sessionIds: [...sessionIds].sort(),
+  } satisfies RunningWork;
+});
+
+/** Current first, then on every change. Reads only open sessions, never saved ones. */
+export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(function* () {
   const application = yield* ApplicationState;
-  const sessions = yield* CakeSessionRuntimes;
-  const changes = yield* SessionCatalogChanges;
   const workers = yield* SubagentCoordinator;
-  const worktrees = yield* ManagedWorktrees;
   return Stream.mergeAll(
     [
-      changes.initialThenChanges(Stream.empty).pipe(
-        Stream.filter(
-          (event) =>
-            event._tag === "Resync" ||
-            event._tag.endsWith("ActivityChanged") ||
-            event._tag.startsWith("CakeChat"),
-        ),
-        Stream.map(() => undefined),
-      ),
+      (yield* CakeSessionRuntimes).liveSessionChanges(),
+      (yield* RendererRequestCoordinator).pendingUserInputChanges(),
+      // A worker's state also changes with every token.
       SubscriptionRef.changes(workers.state).pipe(
-        Stream.map((state) =>
-          [
-            ...new Set(
-              [...state.handles.values()]
-                .filter((handle) => handle.status === "queued" || handle.status === "running")
-                .map((handle) => handle.projectPath ?? handle.workingDirectory),
-            ),
-          ].sort(),
+        Stream.map(({ handles }) =>
+          [...handles.values()].filter(workerActive).map(({ handleId }) => handleId),
         ),
-        Stream.changesWith(samePaths),
+        Stream.changesWith(sameStrings),
         Stream.map(() => undefined),
       ),
       application.changes().pipe(
-        Stream.map((projection) => projection.state.projects.map((project) => project.path)),
-        Stream.changesWith(samePaths),
+        Stream.map(({ state }) => state.projects.map(({ path }) => path)),
+        Stream.changesWith(sameStrings),
         Stream.map(() => undefined),
       ),
     ],
     { concurrency: "unbounded" },
   ).pipe(
-    Stream.mapEffect(() =>
-      Effect.gen(function* () {
-        const projectPaths = new Set(
-          application.snapshot().projects.map((project) => project.path),
-        );
-        const managed = new Map(
-          (yield* worktrees.records()).map((record) => [record.worktreePath, record.projectPath]),
-        );
-        const active = new Set<string>();
-        const add = (directory: string) => {
-          const project = managed.get(directory) ?? directory;
-          if (projectPaths.has(project)) active.add(project);
-        };
-        for (const directory of yield* sessions.activeWorkingDirectories()) add(directory);
-        for (const handle of (yield* SubscriptionRef.get(workers.state)).handles.values())
-          if (handle.status === "queued" || handle.status === "running")
-            add(handle.projectPath ?? handle.workingDirectory);
-        return [...active].sort();
-      }),
+    Stream.buffer({ capacity: 1, strategy: "sliding" }),
+    Stream.mapEffect(runningWork),
+    Stream.changesWith(
+      (left, right) =>
+        sameStrings(left.projectPaths, right.projectPaths) &&
+        sameStrings(left.sessionIds, right.sessionIds),
     ),
-    Stream.changesWith(samePaths),
   );
 });

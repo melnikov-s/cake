@@ -6,6 +6,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { ConversationNavigatorRow } from "../../../src/renderer/components/conversation-navigator-row";
 import type { ConversationNavigationNode } from "../../../src/renderer/lib/conversation-navigation-tree";
 import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 afterEach(cleanup);
@@ -86,6 +87,40 @@ it.each([
     }
   },
 );
+
+it("shows a project and a session as running for work that no open conversation reports", () => {
+  using fixture = createRendererStoreFixture({
+    projects: [projectRecord({ path: "/cake", name: "Cake" }), projectRecord({ path: "/other" })],
+    sessions: [
+      sessionSummary({ sessionId: "owner", projectPath: "/cake" }),
+      sessionSummary({ sessionId: "idle", projectPath: "/cake" }),
+    ],
+  });
+  for (const [sessionId, projectPath] of [
+    ["cake-home", "/cake"],
+    ["other-home", "/other"],
+  ] as const)
+    fixture.models.cakeChatCatalog.sessions.push(
+      CakeChatSummary.create({ sessionId, projectPath }),
+    );
+  const store = fixture.root.conversationNavigatorStore;
+  const working = () =>
+    ["/cake", "/other"].flatMap((path) =>
+      [...store.tree(path).byKey.values()].flatMap((node) =>
+        store.effectiveWorking(node) ? [node.target.sessionId] : [],
+      ),
+    );
+  const { projects } = fixture.models;
+  expect(working()).toEqual([]);
+  // An automation runs in the project, and belongs to none of its sessions.
+  projects.runningProjectPaths.push("/cake");
+  expect(working()).toEqual(["cake-home"]);
+  projects.workingSessionIds.push("owner", "worker");
+  expect(working()).toEqual(["cake-home", "owner"]);
+  projects.runningProjectPaths.splice(0);
+  projects.workingSessionIds.splice(0);
+  expect(working()).toEqual([]);
+});
 
 it.each([
   ["Cake Chat", "home", "cake-chat", CAKE_CHAT_SESSION_ID],

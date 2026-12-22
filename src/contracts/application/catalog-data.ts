@@ -8,7 +8,11 @@ const ProjectCatalogEvent = Schema.TaggedUnion({
   Replaced: { projects: Schema.Array(ProjectRecord) },
   Upserted: { project: ProjectRecord },
   Removed: { path: ProjectRecord.fields.path },
-  ActivityChanged: { runningProjectPaths: Schema.Array(Schema.String) },
+  ActivityChanged: {
+    runningProjectPaths: Schema.Array(Schema.String),
+    /** Includes sessions that are idle themselves, while their subagents or side chats work. */
+    workingSessionIds: Schema.Array(Schema.String),
+  },
 });
 
 export const ProjectCatalogUpdate = Schema.TaggedUnion({

@@ -3,6 +3,7 @@ import type { InterviewRecord } from "../../contracts/interviews/interview";
 import type { CakeChatControlRequest } from "../../contracts/cake-chats/cake-chat-data";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import type { ClientEvents } from "../clients/ClientEvents";
+import { makeChangeSignal } from "../change-feeds/ChangeSignal";
 import { coordinatorError } from "./RendererRequestError";
 
 export type SessionTarget =
@@ -107,6 +108,9 @@ export const makeRendererPendingRequests = Effect.fn(
   "RendererRequestCoordinator.makePendingRequests",
 )(function* (clientEvents: ClientEvents["Service"]) {
   const pending = new Map<string, PendingRequest>();
+  const userInputs = yield* makeChangeSignal();
+  const waitsForUser = (entry: PendingRequest | undefined) =>
+    entry?._tag === "Interview" || (entry?._tag === "Ui" && entry.targetKind !== "CakeChatSession");
   const cakeChatRequests = yield* SubscriptionRef.make<
     ReadonlyArray<CakeChatControlRequest & { readonly connectionId: number }>
   >([]);
@@ -119,6 +123,7 @@ export const makeRendererPendingRequests = Effect.fn(
       const request = pending.get(requestId);
       if (!request) return undefined;
       pending.delete(requestId);
+      if (waitsForUser(request)) userInputs.notify();
       if (request._tag === "Ui")
         clientEvents.sendTo(request.connectionId, {
           type: "ui-request-settled",
@@ -234,9 +239,12 @@ export const makeRendererPendingRequests = Effect.fn(
   return {
     add: (requestId: string, entry: PendingRequest) => {
       pending.set(requestId, entry);
+      if (waitsForUser(entry)) userInputs.notify();
     },
     discard: (requestId: string) => {
+      const waited = waitsForUser(pending.get(requestId));
       pending.delete(requestId);
+      if (waited) userInputs.notify();
     },
     get: (requestId: string) => pending.get(requestId),
     runTransition,
@@ -248,6 +256,7 @@ export const makeRendererPendingRequests = Effect.fn(
     awaitPending,
     validateResponse,
     registerCakeChatControl,
+    pendingUserInputChanges: userInputs.changes,
     pendingUserInputs: Effect.fn("RendererRequestCoordinator.pendingUserInputs")(() =>
       Effect.sync(() =>
         [...pending.values()].flatMap((entry) =>

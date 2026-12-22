@@ -37,11 +37,10 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
   }
   const event = change;
   if (event._tag === "ActivityChanged") {
-    model.runningProjectPaths.splice(
-      0,
-      model.runningProjectPaths.length,
-      ...event.runningProjectPaths,
-    );
+    batch(() => {
+      replaceStrings(model.runningProjectPaths, event.runningProjectPaths);
+      replaceStrings(model.workingSessionIds, event.workingSessionIds);
+    });
     return;
   }
   batch(() => {
@@ -57,6 +56,12 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
       if (index >= 0) model.projects.splice(index, 1);
     }
   });
+}
+
+/** A list that stays the same must not redraw its readers. */
+function replaceStrings(target: string[], next: readonly string[]) {
+  if (target.length === next.length && next.every((item, index) => item === target[index])) return;
+  target.splice(0, target.length, ...next);
 }
 
 function projectSnapshot(project: ProjectRecord) {

@@ -14,6 +14,7 @@ import {
   Scope,
   Stream,
 } from "effect";
+import { makeChangeSignal } from "../change-feeds/ChangeSignal";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
 import { startupDiagnostics } from "../diagnostics/startup-diagnostics";
 import type { RuntimeRecoveryStorage } from "../storage/RuntimeRecoveryStorage";
@@ -65,6 +66,8 @@ export interface SharedRuntime {
   readonly startingInputs: Set<string>;
   /** Native calls may outlive an interrupted IPC waiter. */
   readonly executions: Set<Promise<unknown>>;
+  /** Call after anything that can start or end this session's work. */
+  readonly workChanged: () => void;
   readonly turnAdmissions: Semaphore.Semaphore;
 }
 
@@ -169,6 +172,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
     // to fan explicit refresh intents to currently acquired runtimes; it never acquires or
     // retains a runtime.
     const activeRuntimes = new Set<SharedRuntime>();
+    const { notify: workChanged, changes: workChanges } = yield* makeChangeSignal();
     let catalogRevision = 0;
     const catalogRefreshGate = yield* Semaphore.make(1);
     const refreshRuntimeModels = (runtime: CakeSessionRuntime) => {
@@ -270,6 +274,8 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                       : event;
                   PubSub.publishUnsafe(events, projected);
                   if (event.type === "streaming") PubSub.publishUnsafe(lifecycleEvents, event);
+                  // A snapshot also reports messages that were queued or paused.
+                  if (event.type === "streaming" || event.type === "snapshot") workChanged();
                 },
               })
               .pipe((effect) =>
@@ -316,6 +322,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               runs: new Map(),
               startingInputs: new Set(),
               executions: new Set(),
+              workChanged,
               turnAdmissions: Semaphore.makeUnsafe(1),
             };
             return shared;
@@ -334,6 +341,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
             Effect.tryPromise({
               try: async () => {
                 activeRuntimes.delete(shared);
+                workChanged();
                 await shared.runtime.dispose();
               },
               catch: (cause) => cause,
@@ -363,6 +371,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
           yield* refreshRuntimeModels(shared.runtime);
         }
         activeRuntimes.add(shared);
+        workChanged();
         return shared;
       }),
     });
@@ -447,6 +456,6 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
         runtimes,
         new RuntimeKey(runtimeTarget(shared.acquireOptions), shared.acquireOptions),
       );
-    return { acquire, activeRuntimes: currentRuntimes, refreshModels, retainCurrent };
+    return { acquire, activeRuntimes: currentRuntimes, workChanges, refreshModels, retainCurrent };
   },
 );
