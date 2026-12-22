@@ -79,6 +79,24 @@ for (const scope of ["global", "project-chat"] as const) {
       await input.fill("Unsent draft stays here");
       await page.getByRole("button", { name: "Browse context", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Context", exact: true });
+      await expect(dialog.getByRole("button", { name: /Interface preferences/ })).toBeVisible();
+      await dialog.getByRole("button", { name: /Interface preferences/ }).click();
+      await expect(dialog).toContainText(prompt);
+      await expect(dialog).toContainText("Use familiar disclosure triangles.");
+      await expect(
+        dialog.getByRole("heading", {
+          name: scope === "global" ? "Cake Chat" : "Project Chat",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await info.attach(`${scope}-topic-browser`, {
+        body: await page.screenshot({
+          path: info.outputPath(`${scope}-topic-browser.png`),
+          scale: "css",
+        }),
+        contentType: "image/png",
+      });
+      await dialog.getByRole("button", { name: "Model context", exact: true }).click();
       await dialog.getByRole("button", { name: "Reset context", exact: true }).click();
       await expect(dialog.getByText("Context reset.", { exact: true })).toBeVisible();
       await expect(
@@ -101,6 +119,8 @@ for (const scope of ["global", "project-chat"] as const) {
       await expect(reopened.getByText(prompt, { exact: true })).toBeVisible();
       await reopened.getByRole("button", { name: "Browse context", exact: true }).click();
       const restored = reopened.getByRole("dialog", { name: "Context", exact: true });
+      await expect(restored.getByRole("button", { name: /Interface preferences/ })).toBeVisible();
+      await restored.getByRole("button", { name: "Model context", exact: true }).click();
       await expect(
         restored.getByRole("row", { name: "Update reason Manual", exact: true }),
       ).toBeVisible();

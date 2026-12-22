@@ -313,12 +313,12 @@ test("browses an exact legacy automation note and its source without starting a 
     await notes.getByRole("button", { name: /Keep the decision exact/ }).click();
     await expect(notes).toContainText("Source session: 20000000-0000-4000-8000-000000000001");
     await expect(notes).not.toContainText("Final line of the retained note.");
-    await notes.getByRole("button", { name: "Load more of note" }).click();
-    await expect(notes).toContainText("Final line of the retained note.");
     await info.attach("automation-notes", {
-      body: await page.screenshot({ path: info.outputPath("automation-notes.png") }),
+      body: await page.screenshot({ path: info.outputPath("automation-notes.png"), scale: "css" }),
       contentType: "image/png",
     });
+    await notes.getByRole("button", { name: "Load more of note" }).click();
+    await expect(notes).toContainText("Final line of the retained note.");
     expect(fixture.modelRequests()).toBe(0);
   } finally {
     await fixture.close();

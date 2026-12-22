@@ -4,6 +4,7 @@ import {
   topicOriginalPageChars,
   type ProjectTopicPassage,
 } from "../../contracts/cake-chats/project-topic-browse";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { useSessionSourceLabel } from "../hooks/use-session-source-label";
 import type { ContextTopicBrowserStore } from "../stores/ContextTopicBrowserStore";
 import { Button } from "./ui/button";
@@ -23,7 +24,11 @@ export const ContextTopicSource = observer(function ContextTopicSource({
   const local = sessionId === store.sessionId;
   const source = useSessionSourceLabel({
     sessionId,
-    explicitTitle: local ? "Project Chat" : undefined,
+    explicitTitle: local
+      ? sessionId === CAKE_CHAT_SESSION_ID
+        ? "Cake Chat"
+        : "Project Chat"
+      : undefined,
   });
   return (
     <section aria-labelledby={id} className="border-t border-border/65 pt-2.5">

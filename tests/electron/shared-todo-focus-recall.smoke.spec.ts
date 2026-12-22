@@ -291,6 +291,7 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     // The links must survive a real context replacement as well as a cold GUI restart.
     await page.getByRole("button", { name: "Browse context", exact: true }).click();
     const context = page.getByRole("dialog", { name: "Context", exact: true });
+    await context.getByRole("button", { name: "Model context", exact: true }).click();
     await context.getByRole("button", { name: "Reset context", exact: true }).click();
     await expect(context.getByText("Context reset.")).toBeVisible();
     await context.getByRole("button", { name: "Close context", exact: true }).click();
@@ -300,6 +301,7 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     await expect(transcript()).toContainText("Unrelated note acknowledged.");
     await page.getByRole("button", { name: "Browse context", exact: true }).click();
     const projectContext = page.getByRole("dialog", { name: "Context", exact: true });
+    await projectContext.getByRole("button", { name: "Model context", exact: true }).click();
     await expect(
       projectContext.getByRole("button", { name: "Compact now", exact: true }),
     ).toHaveCount(0);

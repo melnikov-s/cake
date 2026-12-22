@@ -1070,8 +1070,7 @@ export async function createDurableCakeChatRuntime(
     },
     async inspectSession(query, signal = engine.signal) {
       if (query.kind === "topic-memory") {
-        if (!projectTopics || !query.topicMemory)
-          throw new Error("Topic memory is only available in its owning Project Chat.");
+        if (!query.topicMemory) throw new Error("Topic memory query is required.");
         const readSignal = AbortSignal.any([signal, engine.signal]);
         const attribution = await engine.harness.snapshot(
           TaskAttributionDoc,
@@ -1079,7 +1078,7 @@ export async function createDurableCakeChatRuntime(
           withAbortSignal(readSignal, BACKGROUND_CONTEXT),
         );
         return toJsonValue(
-          await projectTopics.browse(query.topicMemory, attribution ?? { inputs: {} }, readSignal),
+          await topics.browse(query.topicMemory, attribution ?? { inputs: {} }, readSignal),
         );
       }
       if (query.kind === "context-outline") {

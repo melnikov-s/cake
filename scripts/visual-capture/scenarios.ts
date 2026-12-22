@@ -8658,8 +8658,7 @@ const contextOutlineScenario: VisualCaptureScenario = {
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "Context", exact: true });
     await expect(dialog.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
-    if (state === "project-chat")
-      await dialog.getByRole("button", { name: "Model context" }).click();
+    await dialog.getByRole("button", { name: "Model context", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "System prompt", exact: true })).toBeVisible();
     if (state === "system")
       await dialog.getByRole("button", { name: "System prompt", exact: true }).click();
