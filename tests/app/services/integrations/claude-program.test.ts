@@ -38,6 +38,7 @@ describe("Claude Code on this computer", () => {
           input: ["text", "image"],
           options: [{ id: "effort", type: "select", choices: ["low", "medium", "high"] }],
         },
+        { id: "opus", name: "Opus" },
         { id: "haiku", name: "Haiku 4.5" },
       ],
       defaults: { modelId: "default" },

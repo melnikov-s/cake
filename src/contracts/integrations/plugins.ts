@@ -20,6 +20,8 @@ export const IntegrationCapabilities = Schema.Struct({
 export const IntegrationPluginInfo = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
+  /** The program that sessions run on, where the name alone could mean something else. */
+  agentName: Schema.optionalKey(Schema.NonEmptyString),
   /** Built-in integrations only. */
   description: Schema.optionalKey(Schema.String),
   capabilities: Schema.optionalKey(IntegrationCapabilities),

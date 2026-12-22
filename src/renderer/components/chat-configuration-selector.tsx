@@ -56,6 +56,39 @@ function boundOptions(options: ChatConfiguration["options"], fields: OptionField
   });
 }
 
+/** Names that integrations use for the option that sets reasoning effort. */
+const effortOptions = new Set([
+  "effort",
+  "reasoning",
+  "reasoningeffort",
+  "reasoninglevel",
+  "thinking",
+  "thinkingeffort",
+  "thinkinglevel",
+]);
+const isEffort = (id: string) => effortOptions.has(id.toLowerCase().replaceAll(/[^a-z]/g, ""));
+
+/** How hard an integration's model thinks: what the agent reports, otherwise what the user chose.
+ * If neither says, it is the default, and Cake does not guess which level that is. */
+function effortOf(
+  configuration: ChatConfigurationStore,
+  options: ChatConfiguration["options"],
+  identity?: { provider: string; modelId: string },
+) {
+  const reported = configuration.deferred ? undefined : configuration.session?.effectiveOptions;
+  const fields = integrationOptionFields(configuration, identity);
+  const field = fields?.find(({ id }) => isEffort(id));
+  const id = field?.id ?? Object.keys({ ...options, ...reported }).find(isEffort);
+  if (id === undefined) return undefined;
+  const label = field?.label ?? "Effort";
+  const value = reported?.[id] ?? options?.[id] ?? field?.default;
+  if (value == null) return { id, label, text: `Default ${label.toLowerCase()}` };
+  const text = optionText(value);
+  return Schema.is(Schema.String)(value)
+    ? { id, label, text: `${text.charAt(0).toUpperCase()}${text.slice(1)}` }
+    : { id, label, text: `${label} ${text.toLowerCase()}` };
+}
+
 const inlineOptionLimit = 2;
 const inlineOptionLength = 20;
 
@@ -67,24 +100,24 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
 }) {
   const session = configuration.session;
   const model = session?.model;
+  const identity = model && { provider: model.provider, modelId: model.modelId };
+  const effort = effortOf(configuration, session?.options, identity);
   const options = boundOptions(
     session?.options,
-    session?.options
-      ? integrationOptionFields(
-          configuration,
-          model && { provider: model.provider, modelId: model.modelId },
-        )
-      : undefined,
-  );
-  const details = options.map((option) => option.detail).join("\n");
+    session?.options ? integrationOptionFields(configuration, identity) : undefined,
+  ).filter(({ id }) => id !== effort?.id);
+  const details = [
+    ...(effort ? [`${effort.label}: ${effort.text}`] : []),
+    ...options.map((option) => option.detail),
+  ].join("\n");
   const inline =
     options.length <= inlineOptionLimit &&
     options.every((option) => option.short.length <= inlineOptionLength);
-  const { anchor, hide, show } = useTooltip(options.length > 0);
+  const { anchor, hide, show } = useTooltip(details !== "");
   return (
     <span
       className={modelChipClassName}
-      tabIndex={options.length ? 0 : undefined}
+      tabIndex={details ? 0 : undefined}
       aria-description={details || undefined}
       onMouseEnter={(event) => show(event.currentTarget)}
       onMouseLeave={hide}
@@ -93,8 +126,9 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
       }}
       onBlur={hide}
     >
-      <span className="truncate text-muted-foreground">{configuration.ownerLabel}</span>
+      <span className="truncate text-muted-foreground">{configuration.agentLabel}</span>
       {model && <span className="truncate">· {model.name}</span>}
+      {effort && <span className="truncate text-muted-foreground">· {effort.text}</span>}
       {inline
         ? options.map((option) => (
             <span
@@ -142,8 +176,6 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       void configuration.catalog.integrations.load();
   }, [checkDraftOwner, configuration, integration]);
   const status = configuration.integrationStatus;
-  if (!configuration.canConfigure)
-    return <ReadOnlyConfigurationChip configuration={configuration} />;
   const sessionConfiguration = selectedModel
     ? {
         options: session?.options,
@@ -154,11 +186,36 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
         preset: session?.preset,
       }
     : undefined;
+  const agent = configuration.agentLabel;
   const effectiveConfiguration = configuration.needsModelSelection
     ? undefined
     : configuration.deferred
       ? (configuration.effectiveConfiguration ?? sessionConfiguration)
       : sessionConfiguration;
+  const effort =
+    plugin && !status && effectiveConfiguration
+      ? effortOf(configuration, effectiveConfiguration.options, effectiveConfiguration)
+      : undefined;
+  // Unless the agent says so itself, only the catalog knows of an effort setting left alone.
+  const checkEffort =
+    plugin && !status && !effort && Boolean(effectiveConfiguration) && !session?.effectiveOptions;
+  useEffect(() => {
+    if (checkEffort) void configuration.catalog.ensureLoaded();
+  }, [checkEffort, configuration]);
+  if (!configuration.canConfigure)
+    return <ReadOnlyConfigurationChip configuration={configuration} />;
+  const modelName =
+    status ??
+    (effectiveConfiguration?.provider === selectedModel?.provider &&
+    effectiveConfiguration?.modelId === selectedModel?.modelId
+      ? selectedModel?.name
+      : configuration.deferredModelName);
+  const facts = [
+    `Integration: ${agent}`,
+    `Model: ${modelName ?? (effectiveConfiguration?.modelId || "Default model")}`,
+    ...(effort ? [`${effort.label}: ${effort.text}`] : []),
+    ...(configuration.activePreset ? [`Preset: ${configuration.activePreset.name}`] : []),
+  ].join("\n");
 
   return (
     <ModelPicker
@@ -166,7 +223,9 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       integrationOptions={plugin}
       configureOptions={plugin}
       catalogOptions={plugin ? () => integrationOptionFields(configuration) : undefined}
-      ownerLabel={owner}
+      ownerLabel={agent}
+      effort={effort?.text}
+      facts={agent ? facts : undefined}
       integrationChoice={(showModels) =>
         configuration.showIntegrationChoice ? (
           <IntegrationChoice
@@ -186,13 +245,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       }
       placeholder={status ?? (plugin ? "Default model" : undefined)}
       groups={() => configuration.connectedModelsByProvider}
-      currentModelName={
-        status ??
-        (effectiveConfiguration?.provider === selectedModel?.provider &&
-        effectiveConfiguration?.modelId === selectedModel?.modelId
-          ? selectedModel?.name
-          : configuration.deferredModelName)
-      }
+      currentModelName={modelName}
       onOpen={() => configuration.openModelPicker()}
       presets={configuration.presets}
       activePreset={configuration.activePreset}

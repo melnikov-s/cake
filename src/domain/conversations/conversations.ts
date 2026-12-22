@@ -100,6 +100,7 @@ const projectSnapshot = (snapshot: RuntimeConversationSnapshot): ConversationSna
       : null),
     sessionFile: snapshot.sessionFile,
     ...(snapshot.options ? { options: snapshot.options } : null),
+    ...(snapshot.effectiveOptions ? { effectiveOptions: snapshot.effectiveOptions } : null),
     parts: snapshot.parts.map(toJsonValue),
     models: snapshot.models.map(toJsonValue),
     thinkingLevel: snapshot.thinkingLevel,

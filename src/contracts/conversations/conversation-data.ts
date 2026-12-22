@@ -94,6 +94,7 @@ export const ConversationSnapshot = Schema.Struct({
   integration: Schema.optionalKey(Schema.String),
   integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
   options: Schema.optionalKey(Schema.JsonObject),
+  effectiveOptions: Schema.optionalKey(Schema.JsonObject),
   sessionId: boundedId,
   sessionFile: Schema.String,
   sessionListed: Schema.optionalKey(Schema.Boolean),

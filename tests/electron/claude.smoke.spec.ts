@@ -120,6 +120,9 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await createSessionInProject(page, /^Project\b/i);
     const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
     const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
+    // No integration name means Pi, also when Claude is on. This is only the preset's name.
+    await expect(configuration).toHaveText("Local Pi");
+    await capture(page, "pi-button");
     await configuration.click();
     await picker.getByRole("combobox", { name: "Integration" }).selectOption("cake.claude");
     await picker.getByRole("button", { name: /Default \(recommended\)/ }).click();
@@ -127,7 +130,20 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     const apply = picker.getByRole("button", { name: "Apply", exact: true });
     if (await apply.isVisible()) await apply.click();
     else await page.keyboard.press("Escape");
-    await expect(configuration).toContainText("Claude");
+    // The button alone tells what runs, which model and how hard it thinks.
+    const button = () => page.getByRole("button", { name: "Model configuration", exact: true });
+    await expect(button()).toHaveText("Claude Code·Default (recommended)· Default effort");
+    /** The parts of the button that have no room for all of their text. */
+    const shortened = () =>
+      button()
+        .locator("span.truncate")
+        .evaluateAll((parts) =>
+          parts.flatMap((part) =>
+            part.scrollWidth > part.clientWidth ? [part.textContent ?? ""] : [],
+          ),
+        );
+    expect(await shortened()).toEqual([]);
+    await capture(page, "claude-button-draft");
 
     const composer = () => page.getByRole("combobox", { name: "Message", exact: true });
     const stop = () => page.getByRole("button", { name: "Stop", exact: true });
@@ -139,6 +155,13 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await send("Fix the greeting");
     await expect(transcript().getByText("The greeting now says")).toBeVisible({ timeout: 20_000 });
     await expect(stop()).toHaveCount(0);
+    // Once Claude runs, it tells what its default is.
+    await expect(button()).toHaveText("Claude Code·Default (Opus)· Medium");
+    await capture(page, "claude-button-default");
+    await button().click();
+    await picker.getByRole("combobox", { name: "Effort" }).selectOption("high");
+    await picker.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(button()).toHaveText("Claude Code·Default (Opus)· High");
     const active = page.locator('[data-slot="session-pane"][data-focused="true"]');
     const sessionId = await active.getAttribute("data-session-id");
     if (!sessionId) throw new Error("The session has no ID");
@@ -198,6 +221,57 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(visual().contentFrame().getByText("Failed")).toBeVisible();
     await expect(widget().contentFrame().locator("#count")).toHaveText("Count 3");
     await expect(question().filter({ hasText: "Submitted" })).toHaveCount(1);
+    await expect(button()).toHaveText("Claude Code·Default (Opus)· High");
+    // With little room everything stays on screen, and the full facts are one hover away.
+    await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+    for (const width of [1280, 900, 760, 480, 420]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(async () => {
+        const toolbar = page.locator('[data-slot="session-pane"] [data-slot="composer-toolbar"]');
+        const frame = (await toolbar.boundingBox())!;
+        const controls = await toolbar.getByRole("button").filter({ visible: true }).all();
+        expect(controls.length).toBeGreaterThan(2);
+        const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
+        for (const [index, box] of boxes.entries()) {
+          expect(box!.x).toBeGreaterThanOrEqual(frame.x - 1);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+          for (const other of boxes.slice(index + 1))
+            expect(
+              box!.x + box!.width <= other!.x + 1 ||
+                other!.x + other!.width <= box!.x + 1 ||
+                box!.y + box!.height <= other!.y + 1 ||
+                other!.y + other!.height <= box!.y + 1,
+            ).toBe(true);
+        }
+      }).toPass({ timeout: 10_000 });
+      // The model's name gives way first.
+      expect(await shortened()).toEqual(width > 420 ? [] : ["Default (Opus)"]);
+      await button().hover();
+      await expect(page.getByRole("tooltip")).toHaveText(
+        "Integration: Claude Code\nModel: Default (Opus)\nEffort: High",
+      );
+      await capture(page, `claude-button-${width}`);
+      await leaveRail(page);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
+    // A fork goes on with the same model and effort, and says so before anything is sent.
+    await transcript().getByText("The counter is ready.").hover();
+    await page
+      .getByRole("button", { name: "Fork response with full context into new chat" })
+      .last()
+      .click();
+    await page
+      .getByRole("button", { name: "Use the current working directory", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Fork conversation", exact: true }).click();
+    await expect(page.locator(".session-item[data-session-id]")).toHaveCount(2);
+    await expect(transcript().getByText("The counter is ready.")).toBeVisible();
+    await expect(
+      page.locator(`[data-slot="session-pane"][data-session-id="${sessionId}"]`),
+    ).toHaveCount(0);
+    await expect(button()).toHaveText("Claude Code·Default (Opus)· High");
+    await openSessionById(page, sessionId);
     await capture(page, "claude-after-restart");
 
     // Off, the conversation stays readable, and turns back on from there.

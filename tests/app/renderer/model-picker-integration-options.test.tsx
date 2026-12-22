@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
@@ -176,6 +177,163 @@ describe("Model picker integration options", () => {
     expect(chip.getAttribute("aria-description")).toBe(
       "tone: brief\nenvironment: staging\nverbose: On",
     );
+  });
+
+  describe("names what a session runs on, its model and its effort", () => {
+    const agent = { ...plugin, agentName: "Scripted Agent" };
+    const effort = {
+      id: "effort",
+      type: "select" as const,
+      label: "Effort",
+      choices: ["low", "high"],
+    };
+    const thinker = configurationModel({
+      integration: plugin.id,
+      name: "Thinker",
+      options: [effort],
+    });
+    const boundTo = (
+      row: typeof thinker,
+      snapshot: {
+        options?: Record<string, string>;
+        effectiveOptions?: Record<string, string | null>;
+      },
+      { configure = true, entry = agent }: { configure?: boolean; entry?: typeof plugin } = {},
+    ) => {
+      const models = vi.fn(async () => [row]);
+      const fixture = createRendererStoreFixture({
+        projects: [project],
+        sessions: [bound],
+        client: { integrationPlugins: { list: async () => [pi, entry] }, models: { list: models } },
+      });
+      const session = fixture.root.sessionRegistry.load(bound.sessionId, project.path);
+      applyConversationUpdate(session.model, {
+        _tag: "Snapshot",
+        revision: 1,
+        snapshot: {
+          ...configurationSnapshot(bound.sessionId, [row]),
+          integration: plugin.id,
+          integrationCapabilities: { configure },
+          ...snapshot,
+        },
+      });
+      return { fixture, models, config: session.conversationSessionStore.configurationStore };
+    };
+
+    it.each([
+      ["chosen", { options: { effort: "high" } }, "High"],
+      ["left on default", {}, "Default effort"],
+      ["on default, and reported", { effectiveOptions: { effort: "medium" } }, "Medium"],
+      ["on default, and not told", { effectiveOptions: { effort: null } }, "Default effort"],
+      [
+        "chosen, but another is in force",
+        { options: { effort: "high" }, effectiveOptions: { effort: "low" } },
+        "Low",
+      ],
+    ])("%s", async (_case, snapshot, shown) => {
+      const { fixture, config } = boundTo(thinker, snapshot);
+      using _fixture = fixture;
+      await fixture.root.modelCatalogStore.integrations.load();
+      using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+      const button = screen.getByRole("button", { name: "Model configuration" });
+      await waitFor(() => expect(button.textContent).toBe(`Scripted Agent·Thinker· ${shown}`));
+      expect(button.getAttribute("aria-description")).toBe(
+        `Integration: Scripted Agent\nModel: Thinker\nEffort: ${shown}`,
+      );
+      await userEvent.setup().hover(button);
+      expect((await screen.findByRole("tooltip")).textContent).toBe(
+        `Integration: Scripted Agent\nModel: Thinker\nEffort: ${shown}`,
+      );
+    });
+
+    it("shows no effort for a model without that setting", async () => {
+      const { fixture, config } = boundTo(model, { options: { tone: "brief" } }, { entry: plugin });
+      using _fixture = fixture;
+      await fixture.root.modelCatalogStore.ensureLoaded();
+      using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+      expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toBe(
+        "Scripted·Scripted model",
+      );
+    });
+
+    it("reads the model catalog only if the agent does not report its options", async () => {
+      for (const [snapshot, reads] of [
+        [{ effectiveOptions: {} }, 0],
+        [{}, 1],
+      ] as const) {
+        const { fixture, models, config } = boundTo(thinker, snapshot);
+        using _fixture = fixture;
+        await fixture.root.modelCatalogStore.integrations.load();
+        using _view = unmountOnDispose(
+          render(<ChatConfigurationSelector configuration={config} />),
+        );
+        await act(async () => {});
+        expect(models).toHaveBeenCalledTimes(reads);
+      }
+    });
+
+    it("shows it in a draft, and names the model rather than a preset", async () => {
+      const preset = {
+        id: "deep",
+        name: "Deep work",
+        integration: plugin.id,
+        provider: thinker.provider,
+        modelId: thinker.id,
+        options: { effort: "high" },
+        thinkingLevel: "off" as const,
+        fastMode: false,
+      };
+      using f = createRendererStoreFixture({
+        projects: [project],
+        client: {
+          integrationPlugins: { list: async () => [pi, agent] },
+          models: { list: async () => [base, thinker] },
+        },
+      });
+      const { root } = f;
+      root.settingsStore.applyApplicationState(1, {
+        ...defaultApplicationState(),
+        projects: [project],
+        modelPresets: [preset],
+      });
+      await root.modelCatalogStore.ensureLoaded();
+      const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "draft");
+      const config = session.conversationSessionStore.configurationStore;
+      await act(() =>
+        config.selectConfiguration({
+          integration: plugin.id,
+          provider: thinker.provider,
+          modelId: thinker.id,
+          thinkingLevel: "off",
+          fastMode: false,
+        }),
+      );
+      using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+      const button = screen.getByRole("button", { name: "Model configuration" });
+      expect(button.textContent).toBe("Scripted Agent·Thinker· Default effort");
+      await act(() => config.selectPreset(preset));
+      expect(button.textContent).toBe("Scripted Agent·Thinker· High");
+      expect(button.getAttribute("aria-description")).toContain("Preset: Deep work");
+    });
+
+    it("shows it when the configuration is fixed, beside the other options", async () => {
+      const fixed = configurationModel({
+        integration: plugin.id,
+        name: "Thinker",
+        options: [tone, effort],
+      });
+      const { fixture, config } = boundTo(
+        fixed,
+        { options: { tone: "brief" }, effectiveOptions: { effort: "medium" } },
+        { configure: false },
+      );
+      using _fixture = fixture;
+      await fixture.root.modelCatalogStore.ensureLoaded();
+      using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
+      const chip = screen.getByText("Thinker", { exact: false }).parentElement!;
+      expect(chip.textContent).toBe("Scripted Agent· Thinker· Medium· brief");
+      expect(chip.getAttribute("aria-description")).toBe("Effort: Medium\nTone: brief");
+    });
   });
 
   it("keeps preset option fields outside the preset model picker", async () => {

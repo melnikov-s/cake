@@ -720,6 +720,75 @@ it.live("changes model and effort during a session and starts the next one with 
   }),
 );
 
+it.live("reports the model and effort in use, also before anything is sent", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const inUse = ({ handle }: Session) =>
+      Effect.map(handle.snapshot(), ({ model, options, effectiveOptions }) => [
+        model?.name,
+        options?.effort,
+        effectiveOptions,
+      ]);
+    const settles = (session: Session, expected: unknown[]) =>
+      until(inUse(session), (value) => JSON.stringify(value) === JSON.stringify(expected));
+    const choose = ({ handle }: Session, modelId: string, effort?: string) =>
+      handle.applyConfiguration({
+        ...configuration,
+        modelId,
+        ...(effort ? { options: { effort } } : {}),
+      });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        // Nothing was sent. The check that finds commands tells what the default is.
+        yield* settles(session, ["Default (Opus)", undefined, { effort: "medium" }]);
+        yield* choose(session, "default", "high");
+        yield* settles(session, ["Default (Opus)", "high", { effort: "high" }]);
+        expect(sent(fake)).toEqual([]);
+
+        yield* session.ask("Hello");
+        yield* settles(session, ["Default (Opus)", "high", { effort: "high" }]);
+        yield* choose(session, "opus", "low");
+        expect(yield* inUse(session)).toEqual(["Opus", "low", { effort: "low" }]);
+        yield* choose(session, "opus");
+        expect(yield* inUse(session)).toEqual(["Opus", undefined, { effort: "medium" }]);
+        // This model has no effort setting, so there is nothing to show.
+        yield* choose(session, "haiku");
+        expect(yield* inUse(session)).toEqual(["Haiku 4.5", undefined, {}]);
+        // What is in force wins over what was asked for.
+        yield* choose(session, "opus", "high");
+        yield* kill(fake);
+        fake.set({ effortLimit: "low" });
+        yield* session.ask("Hello again");
+        yield* settles(session, ["Opus", "high", { effort: "low" }]);
+      }),
+    );
+    fake.set({});
+    const messages = sent(fake).length;
+    yield* cake(
+      Effect.gen(function* () {
+        yield* settles(yield* openSession, ["Opus", "high", { effort: "high" }]);
+      }),
+    );
+    fake.set({ silentAboutUse: true });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* choose(session, "opus");
+        yield* settles(session, ["Opus", undefined, { effort: null }]);
+        // The same request also returns the user's settings, which can hold credentials.
+        expect(JSON.stringify(yield* session.handle.snapshot())).not.toContain("header-secret");
+      }),
+    );
+    expect(sent(fake)).toHaveLength(messages);
+    const files = yield* Effect.promise(() => readdir(join(root, "data", "sessions")));
+    for (const file of files)
+      expect(
+        yield* Effect.promise(() => readFile(join(root, "data", "sessions", file), "utf8")),
+      ).not.toContain("header-secret");
+  }),
+);
+
 it.live("sends images and Cake's context without changing the message the user sees", () =>
   Effect.gen(function* () {
     const { fake, cake } = yield* setup();

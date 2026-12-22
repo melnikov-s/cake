@@ -229,6 +229,7 @@ export function projectSnapshot(
           integration: binding.integrationId,
           integrationCapabilities: capabilities ?? {},
           ...(model?.options ? { options: model.options } : null),
+          ...(model?.effectiveOptions ? { effectiveOptions: model.effectiveOptions } : null),
           workspacePath,
           sessionFile: "",
         }),

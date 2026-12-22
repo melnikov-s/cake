@@ -241,9 +241,10 @@ export const IntegrationPluginsLive = (
           })),
           ...builtins
             .filter(({ id }) => !installed.has(id))
-            .map(({ id, name, description, readHistory }) => ({
+            .map(({ id, name, agentName, description, readHistory }) => ({
               id,
               name,
+              ...(agentName ? { agentName } : null),
               description,
               builtin: true,
               ...(readHistory ? { readable: true } : null),

@@ -24,6 +24,7 @@ import { NavItem } from "./ui/nav-item";
 import { Badge } from "./ui/badge";
 import { Callout } from "./ui/callout";
 import { SegmentedControlGroup, SegmentedControlButton } from "./ui/segmented-control";
+import { TooltipBubble, useTooltip } from "./ui/tooltip";
 
 type PickerCatalogModel = Pick<
   ModelOption,
@@ -89,6 +90,10 @@ export interface ModelPickerProps {
   className?: string;
   error?: string;
   ownerLabel?: string;
+  /** What the button says about reasoning effort for an integration's session. */
+  effort?: string;
+  /** The button's facts in full, for when there is no room for them. */
+  facts?: string;
   integrationChoice?(showModels: () => void): ReactNode;
   triggerTrailing?: ReactNode;
 }
@@ -159,6 +164,8 @@ export const ModelPicker = observer(function ModelPicker({
   error,
   triggerTrailing,
   ownerLabel,
+  effort,
+  facts,
   integrationChoice,
   integrationOptions,
   configureOptions,
@@ -298,7 +305,8 @@ export const ModelPicker = observer(function ModelPicker({
 
   const activeName =
     (!integrationOptions && isRetiredModel(configuration) ? retiredModelName : undefined) ??
-    activePreset?.name ??
+    // An integration's button names the model itself; its preset is among the facts.
+    (integrationOptions ? undefined : activePreset?.name) ??
     currentModelName ??
     selectedModel?.name ??
     (configuration?.modelId ? configuration.modelId : placeholder);
@@ -308,6 +316,8 @@ export const ModelPicker = observer(function ModelPicker({
     hasValue && displayThinking && displayThinking !== "off"
       ? reasoningLabel(displayThinking)
       : undefined;
+
+  const { anchor: factsAnchor, hide: hideFacts, show: showFacts } = useTooltip(Boolean(facts));
 
   const previousView = useRef(view);
   useEffect(() => {
@@ -385,22 +395,51 @@ export const ModelPicker = observer(function ModelPicker({
           className={cn(
             modelChipClassName,
             "hover:bg-muted/70 hover:text-foreground transition-colors",
+            // Room for all three facts wherever the composer has it.
+            effort && "max-w-[min(26rem,100%)]",
             className,
           )}
           data-cake-hint-key="m"
           aria-label={ariaLabel}
-          aria-description={ownerLabel}
+          aria-description={facts ?? ownerLabel}
+          onMouseEnter={(event) => {
+            if (!open) showFacts(event.currentTarget);
+          }}
+          onMouseLeave={hideFacts}
+          onMouseDown={hideFacts}
+          onFocus={(event) => {
+            if (!open && event.currentTarget.matches(":focus-visible"))
+              showFacts(event.currentTarget);
+          }}
+          onBlur={hideFacts}
         >
           <span className="flex min-w-0 items-center gap-1">
             {ownerLabel && (
-              <span className="max-w-32 shrink-0 truncate text-muted-foreground">{ownerLabel}</span>
+              <span
+                className={cn(
+                  "max-w-32 truncate text-muted-foreground",
+                  effort ? "min-w-0" : "shrink-0",
+                )}
+              >
+                {ownerLabel}
+              </span>
             )}
             {ownerLabel && (
               <span aria-hidden="true" className="text-muted-foreground">
                 ·
               </span>
             )}
-            <span className="truncate font-semibold text-foreground">{activeName}</span>
+            <span
+              className={cn(
+                "truncate font-semibold text-foreground",
+                // The model's name gives way first. Anything less than nearly all of the
+                // shrinking would cut a letter off the other two as well.
+                effort && "min-w-6 shrink-[99999]",
+              )}
+            >
+              {activeName}
+            </span>
+            {effort && <span className="min-w-0 truncate text-muted-foreground">· {effort}</span>}
             {thinkingText && (
               <span className="shrink-0 text-muted-foreground max-[520px]:hidden">
                 · {thinkingText}
@@ -417,6 +456,15 @@ export const ModelPicker = observer(function ModelPicker({
             </IconSizeProvider>
           </div>
         </PopoverTrigger>
+      )}
+      {factsAnchor && facts && !open && (
+        <TooltipBubble
+          label={facts}
+          anchor={factsAnchor}
+          placement="above"
+          wrap
+          className="whitespace-pre-line"
+        />
       )}
       <PopoverContent
         anchorRef={anchorRef}

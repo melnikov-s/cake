@@ -6,6 +6,8 @@ export interface BuiltinIntegration {
   /** Permanent: the saved choice and existing sessions refer to it. */
   readonly id: string;
   readonly name: string;
+  /** Names the program on the model button. A Pi session can run a Claude model too. */
+  readonly agentName?: string;
   /** One line under the name in Settings. */
   readonly description: string;
   /** Called only once the user turns it on, and on later starts while it stays on. Use a dynamic
@@ -24,6 +26,7 @@ export const builtinIntegrations: readonly BuiltinIntegration[] = [
   {
     id: "cake.claude",
     name: "Claude",
+    agentName: "Claude Code",
     description: "Runs sessions on your installed Claude Code, with your own sign-in and settings.",
     load: () => import("./claude/adapter"),
     readHistory: async (dataDir) => {

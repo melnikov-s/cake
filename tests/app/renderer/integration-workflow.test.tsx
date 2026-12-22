@@ -326,7 +326,9 @@ describe("Integration settings and project sessions", () => {
       await act(async () => {
         await directory.change({ path: "/trusted.ts" });
       });
-      expect(trigger.getAttribute("aria-description")).toBe("Pi");
+      // No name on the button means Pi, also when there is a choice.
+      expect(trigger.hasAttribute("aria-description")).toBe(false);
+      expect(trigger.innerHTML).toBe(plain[0]);
       if (kind === "draft") expect(screen.getByLabelText("Integration")).toBeTruthy();
       else {
         expect(screen.queryByLabelText("Integration")).toBeNull();

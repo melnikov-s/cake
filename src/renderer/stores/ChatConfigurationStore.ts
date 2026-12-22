@@ -65,6 +65,13 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.catalog.integrations.nameOf(this.integration);
   }
 
+  /** What the model button says a session runs on. No name means Pi. */
+  get agentLabel() {
+    return this.ownerLabel && this.integration !== "pi"
+      ? this.catalog.integrations.agentOf(this.integration)
+      : undefined;
+  }
+
   get needsModelSelection() {
     return this.deferred && Boolean(this.props.needsModelSelection?.());
   }

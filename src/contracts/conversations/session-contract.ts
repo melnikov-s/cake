@@ -780,6 +780,8 @@ export const conversationSnapshotSchema = Schema.Struct({
   integration: Schema.optionalKey(Schema.String),
   integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
   options: Schema.optionalKey(Schema.JsonObject),
+  /** What an integration reports as really in force, chosen or not. */
+  effectiveOptions: Schema.optionalKey(Schema.JsonObject),
   workspacePath: stringMax(4_096),
   sessionId: stringRange(1, 256),
   sessionFile: stringMax(4_096),

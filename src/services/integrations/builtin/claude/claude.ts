@@ -1,10 +1,12 @@
 import { access } from "node:fs/promises";
 import type {
   Options as ClaudeOptions,
+  Query,
   SDKControlInitializeResponse,
   SDKUserMessage,
   Settings,
 } from "@anthropic-ai/claude-agent-sdk";
+import { Option, Schema } from "effect";
 import type {
   IntegrationCatalog,
   IntegrationCommand,
@@ -29,8 +31,36 @@ const startupTimeout = 60_000;
 /** A company can manage MCP servers here. Claude Code then refuses to ignore other servers. */
 const managedServers = "/Library/Application Support/ClaudeCode/managed-mcp.json";
 
+/** The model and effort that Claude Code really uses, after its own settings and limits. */
+const InUse = Schema.Struct({
+  model: Schema.optional(Schema.NullOr(Schema.String)),
+  effort: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export interface InUse extends Schema.Schema.Type<typeof InUse> {}
+const decodeInUse = Schema.decodeUnknownOption(Schema.Struct({ applied: InUse }));
+const answerTimeout = 2_000;
+
+/**
+ * Asks a running Claude Code what it uses. The SDK's types leave the request out, so a program
+ * that does not know it is fine. The rest of the answer is all of the user's settings, which can
+ * hold credentials: nothing but these two fields may leave this function.
+ */
+export async function inUse(running: Query): Promise<InUse> {
+  const asking: Query & { getSettings?(): Promise<Schema.Json> } = running;
+  const answer = await within(
+    answerTimeout,
+    asking.getSettings?.().catch(() => undefined) ?? Promise.resolve(undefined),
+  );
+  return Option.match(decodeInUse(answer), {
+    onNone: () => ({}),
+    onSome: ({ applied }) => applied,
+  });
+}
+
 /** What Claude Code reports about itself when it starts. */
-type Report = Pick<SDKControlInitializeResponse, "account" | "commands" | "models">;
+interface Report extends Pick<SDKControlInitializeResponse, "account" | "commands" | "models"> {
+  readonly inUse?: InUse;
+}
 
 /** Cake keeps one Claude session per chat, so commands that replace the session are left out. */
 const replacesSession = /^\/?(?:clear|new|reset|resume|exit|quit|login|logout)(?:\s|$)/;
@@ -139,7 +169,10 @@ export class ClaudeCode {
   }
 
   /** Starts Claude Code just long enough to read its report. Sends no message. */
-  async #ask(workingDirectory: string | undefined): Promise<Report> {
+  async #ask(
+    workingDirectory: string | undefined,
+    selection: ModelSelection | undefined,
+  ): Promise<Report> {
     const done = new AbortController();
     const managed = await access(managedServers).then(
       () => true,
@@ -147,22 +180,27 @@ export class ClaudeCode {
     );
     const { query, report } = await this.start(silence(done.signal), {
       cwd: workingDirectory ?? homeDirectory(this.env),
+      ...claudeSelection(selection),
       persistSession: false,
       // The user's hooks are for real sessions. A company's own policy can overrule this.
       managedSettings: { disableAllHooks: true },
       ...(managed ? null : { strictMcpConfig: true }),
     });
+    const used = await inUse(query);
     done.abort();
     query.close();
-    return report;
+    return { ...report, inUse: used };
   }
 
   /** Remembered for a few minutes. A failure is not, so signing in takes effect at once. */
-  report(workingDirectory?: string, refresh = false): Promise<Report> {
-    const key = workingDirectory ?? "";
+  report(
+    workingDirectory?: string,
+    { refresh = false, selection }: { refresh?: boolean; selection?: ModelSelection } = {},
+  ): Promise<Report> {
+    const key = JSON.stringify([workingDirectory, claudeSelection(selection)]);
     const known = this.#reports.get(key);
     if (known && !refresh && Date.now() - known.at < checkedFor) return known.report;
-    const report = this.#ask(workingDirectory);
+    const report = this.#ask(workingDirectory, selection);
     this.#reports.set(key, { at: Date.now(), report });
     report.catch(() => {
       if (this.#reports.get(key)?.report === report) this.#reports.delete(key);
@@ -173,7 +211,7 @@ export class ClaudeCode {
   async catalog(refresh = false): Promise<IntegrationCatalog> {
     // Notice a removed or replaced program even while the last report is still fresh.
     await findClaude(this.env);
-    const { account, models } = await this.report(undefined, refresh);
+    const { account, models } = await this.report(undefined, { refresh });
     const label = accountLabel(account);
     const [first] = models;
     const modelId = models.some(({ value }) => value === defaultModel)
@@ -217,9 +255,22 @@ export class ClaudeCode {
     return { nativeRef };
   }
 
-  modelName(modelId: string | undefined) {
-    return this.#latest?.models.find(({ value }) => value === (modelId ?? defaultModel))
-      ?.displayName;
+  /** What to call the model of a session. `used` is what Claude Code reports, which tells what
+   * its default stands for. */
+  modelName(modelId = defaultModel, used?: string | null) {
+    const models = this.#latest?.models ?? [];
+    const named = (id: string) => models.find(({ value }) => value === id)?.displayName;
+    if (modelId !== defaultModel || !used) return named(modelId);
+    const known = models.find(
+      ({ value, resolvedModel }) => value !== defaultModel && resolvedModel === used,
+    );
+    return `Default (${known?.displayName ?? named(used) ?? used})`;
+  }
+
+  /** Whether a model has an effort setting. `undefined` until Claude Code has listed it. */
+  hasEffort(modelId = defaultModel) {
+    const model = this.#latest?.models.find(({ value }) => value === modelId);
+    return model && model.supportsEffort === true;
   }
 }
 

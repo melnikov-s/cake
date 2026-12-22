@@ -21,11 +21,13 @@ import type {
 } from "../../../../integration-sdk";
 import {
   claudeSelection,
+  inUse,
   provider,
   refuseCommand,
   slashCommands,
   within,
   type ClaudeCode,
+  type InUse,
 } from "./claude";
 import type { Conversation } from "./conversation";
 import { deleted, type SavedConversation } from "./history";
@@ -142,6 +144,8 @@ export class ClaudeSession implements IntegrationSession {
   readonly #store: ReturnType<typeof sessionNotes>;
   #notes: Notes;
   #selection: ModelSelection | undefined;
+  /** `undefined` until Claude Code was asked with the current selection. */
+  #inUse: InUse | undefined;
   #commands: readonly IntegrationCommand[] = [];
   #status: string | undefined;
 
@@ -193,16 +197,34 @@ export class ClaudeSession implements IntegrationSession {
    */
   #suggest() {
     if (this.#live || this.#starting) return;
-    void this.#claude.report(this.#request.workingDirectory).then(
+    const selection = this.#selection;
+    const current = () =>
+      !this.#closed && !this.#live && !this.#starting && this.#selection === selection;
+    void this.#claude.report(this.#request.workingDirectory, { selection }).then(
       (report) => {
-        if (this.#closed || this.#live || this.#starting) return;
+        if (!current()) return;
+        this.#inUse = report.inUse;
         this.#commands = slashCommands(report);
         // Said before the first message, while it can still be changed.
         this.#checkAccount(report.account);
         this.#publish();
       },
-      () => undefined,
+      () => {
+        if (!current()) return;
+        this.#inUse = {};
+        this.#publish();
+      },
     );
+  }
+
+  /** Reads what Claude Code uses now. The user's settings, limits and commands can change it. */
+  async #readInUse(live: Live) {
+    const used = await inUse(live.query);
+    if (this.#live !== live || this.#closed) return;
+    const { model, effort } = this.#inUse ?? {};
+    const same = this.#inUse && used.model === model && used.effort === effort;
+    this.#inUse = used;
+    if (!same) this.#publish();
   }
 
   // What Cake shows
@@ -215,6 +237,7 @@ export class ClaudeSession implements IntegrationSession {
     const { modelId, options } = this.#selection ?? {};
     const { model } = claudeSelection(this.#selection);
     const running = this.#active.size > 0 || this.#autonomous;
+    const hasEffort = this.#claude.hasEffort(modelId) ?? this.#inUse !== undefined;
     return {
       messages: this.#conversation.messages,
       ...pageOf(this.#conversation.parts),
@@ -226,8 +249,9 @@ export class ClaudeSession implements IntegrationSession {
       model: {
         provider,
         modelId: modelId ?? "default",
-        name: this.#claude.modelName(modelId) ?? model ?? "Default",
+        name: this.#claude.modelName(modelId, this.#inUse?.model) ?? model ?? "Default",
         ...(options ? { options } : null),
+        effectiveOptions: hasEffort ? { effort: this.#inUse?.effort ?? null } : {},
       },
       ...(this.#notes.usage ? { usage: this.#notes.usage } : null),
     };
@@ -447,6 +471,7 @@ export class ClaudeSession implements IntegrationSession {
     }
     this.#live = live;
     void this.#listen(live);
+    void this.#readInUse(live);
     return live;
   }
 
@@ -621,6 +646,7 @@ export class ClaudeSession implements IntegrationSession {
 
   #finishTurn(live: Live, message: SDKResultMessage) {
     this.#count(live, message);
+    void this.#readInUse(live);
     const { user_message_uuid: last, user_message_uuids: all, origin } = message;
     const named = all ?? (last ? [last] : undefined);
     // A background task or another Claude session can have a turn while a message waits.
@@ -925,12 +951,16 @@ export class ClaudeSession implements IntegrationSession {
 
   async configure(model: ModelSelection) {
     const { model: name, effort } = claudeSelection(model);
-    if (this.#live) {
-      await this.#live.query.setModel(name);
-      await this.#live.query.applyFlagSettings({ effortLevel: effort ?? null });
+    const live = this.#live;
+    if (live) {
+      await live.query.setModel(name);
+      await live.query.applyFlagSettings({ effortLevel: effort ?? null });
     }
     this.#selection = model;
+    this.#inUse = undefined;
+    if (live) return this.#readInUse(live);
     this.#publish();
+    this.#suggest();
   }
 
   async fork(messageId: string, title: string) {

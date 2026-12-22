@@ -516,7 +516,16 @@ export interface IntegrationSnapshot {
   /** The complete list for this session. Emit a new snapshot when it changes. */
   readonly commands?: readonly IntegrationCommand[];
   readonly title?: string;
-  readonly model?: ModelSelection & { readonly name?: string };
+  readonly model?: ModelSelection & {
+    readonly name?: string;
+    /**
+     * Options really in force, if your agent reports them: after its own defaults and limits,
+     * whether or not the user chose one. `null` is an option whose value your agent does not
+     * tell; never fill in a guess. Cake shows the option for reasoning effort on the model
+     * button. Without this field it reads your model catalog to learn whether there is one.
+     */
+    readonly effectiveOptions?: Options;
+  };
   readonly cursor?: string;
   /** From an anchored history read: continuation toward newer originals. */
   readonly newerCursor?: string;

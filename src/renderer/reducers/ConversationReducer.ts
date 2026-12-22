@@ -177,6 +177,7 @@ export function applyConversationSnapshot(
     if (!retainOptions) snapshot.modelOptions = modelOptions;
     applySnapshot(model, snapshot);
     model.options = parsed.options;
+    model.effectiveOptions = parsed.effectiveOptions;
     // A matching projection ID also fixes the LLM identity. Rewriting that
     // reference would notify provider readers even with the same target.
     if (retainOptions)

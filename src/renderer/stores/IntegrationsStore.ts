@@ -46,6 +46,11 @@ export class IntegrationsStore extends Store {
     return this.entries.find((entry) => entry.id === id)?.name ?? id;
   }
 
+  /** The program its sessions run on, for the model button. */
+  agentOf(id: string) {
+    return this.entries.find((entry) => entry.id === id)?.agentName ?? this.nameOf(id);
+  }
+
   /** A built-in integration the user has not turned on. */
   turnedOff(id: string | undefined) {
     return this.entries.find((entry) => entry.id === id && entry.enabled === false);

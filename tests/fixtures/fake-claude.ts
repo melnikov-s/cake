@@ -32,6 +32,10 @@ export interface FakeClaudeState {
   projectAccount?: AccountInfo;
   /** How long it takes to start, in milliseconds. */
   startsAfter?: number;
+  /** The only effort that is allowed, as an organization can decide. */
+  effortLimit?: string;
+  /** Refuse to say what is in use, like a version that does not know the request. */
+  silentAboutUse?: boolean;
   /** Never answer when it is given settings. */
   ignoresSettings?: boolean;
 }
@@ -194,6 +198,15 @@ const models = [
     value: "default",
     displayName: "Default (recommended)",
     description: "Opus 5.5",
+    resolvedModel: "claude-opus-5-5",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high"],
+  },
+  {
+    value: "opus",
+    displayName: "Opus",
+    description: "Best",
+    resolvedModel: "claude-opus-5-5",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high"],
   },
@@ -765,6 +778,16 @@ function control(request_id: string, request: Fields): Fields | undefined {
     case "apply_flag_settings":
       if ("effortLevel" in request.settings) effort = request.settings.effortLevel;
       return {};
+    case "get_settings":
+      return {
+        // All of the user's settings come along. Nothing of this may reach Cake's window or files.
+        effective: { env: { ANTHROPIC_CUSTOM_HEADERS: "x-secret: header-secret" } },
+        sources: [],
+        applied: {
+          model: models.find(({ value }) => value === model)?.resolvedModel ?? model,
+          effort: model === "haiku" ? null : (state.effortLimit ?? effort ?? "medium"),
+        },
+      };
     case "get_context_usage":
       return {
         categories: [],
@@ -795,9 +818,12 @@ input.on("line", (line) => {
       const { request_id } = message;
       const response = control(request_id, message.request);
       const wait = message.request.subtype === "initialize" ? (state.startsAfter ?? 0) : 0;
+      const refused = state.silentAboutUse && message.request.subtype === "get_settings";
       const answer = {
         type: "control_response",
-        response: { subtype: "success", request_id, response },
+        response: refused
+          ? { subtype: "error", request_id, error: "Unknown request" }
+          : { subtype: "success", request_id, response },
       };
       if (message.request.subtype === "apply_flag_settings" && state.ignoresSettings) return;
       if (wait) setTimeout(() => send(answer), wait);

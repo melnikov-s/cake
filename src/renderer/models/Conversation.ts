@@ -24,6 +24,7 @@ export class Conversation extends Model {
   sessionFile = "";
   integration: string | undefined;
   @transient options: ConversationSnapshot["options"];
+  @transient effectiveOptions: ConversationSnapshot["effectiveOptions"];
   integrationCapabilities: ConversationSnapshot["integrationCapabilities"];
   /** Window-local marker for an active, complete Conversation snapshot. */
   @transient observedSnapshotRevision = 0;

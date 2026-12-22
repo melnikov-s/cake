@@ -62,6 +62,8 @@ A company can install a launcher named `claude` that adds settings of its own, s
 
 A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can choose a different account than the one in Settings. Cake passes those on, because company gateways need them. Each session therefore checks its own report, and shows a warning that names the account unless the report is clearly a subscription.
 
+**Model button.** It reads "Claude Code · Opus · High": what the session runs on, its model and its reasoning effort. Pi sessions show no first part, so no name means Pi. Claude Code reports the effort it really uses, after the user's own settings and company limits, and Cake shows that instead of the choice. Before Claude Code has answered, or in a draft, an untouched setting reads "Default effort": Cake never guesses the level. The report comes with all of the user's Claude settings, so `inUse` in `claude.ts` keeps only the model and effort.
+
 **Permissions.** Sessions run with full access and no approval prompts. When Claude Code asks its host about a call anyway, for example because of an `ask` rule in the user's settings, Cake allows it. `deny` rules in those settings still apply. Claude Code's worktree and plan-mode tools are switched off: Cake manages worktrees, and has no plan approval.
 
 **One message, step by step.** For example, "Fix the greeting" in a reopened session:
