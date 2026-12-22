@@ -38,6 +38,14 @@ afterEach(cleanup);
 // Native shortcut capture, focus, and dispatch are covered by tests/electron/hotkeys.smoke.spec.ts.
 // These workflows exercise preference editing through the real Settings UI and Root Store tree.
 describe("Hotkey settings workflow", () => {
+  it("lists the fixed Recents keys without offering to change them", () => {
+    using _fixture = renderHotkeys();
+    const row = screen.getByText("Previous or next recent item").closest("div")!;
+    expect(row.textContent).toContain(formatHotkey("Shift+ArrowUp"));
+    expect(row.textContent).toContain(formatHotkey("Shift+ArrowDown"));
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
   it("exposes the bottom action in Conversation shortcuts and supports clearing and resetting its binding", async () => {
     using fixture = renderHotkeys({ "scroll-to-bottom": "Alt+ArrowDown" });
     const bottom = shortcut("Scroll to bottom");

@@ -61,6 +61,9 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   // carry membership and activity but no titles until the session list is opened.
   @snapshot readonly recentVisits: { sessionId: string; title?: string }[] = observable([]);
 
+  /** Opened, or being opened, by stepping through Recents; landing there keeps the order. */
+  steppedRecent: string | undefined;
+
   /** Removed while open: only leaving and opening it again may make it recent. */
   private removedRecent: { sessionId: string; left: boolean } | undefined;
 
@@ -99,13 +102,38 @@ export class AppShellStore extends Store<AppShellStoreProps> {
     this.recentVisits.splice(50);
   }
 
-  recordConversationInteraction(target: WindowConversationSelection) {
+  /**
+   * Passive interaction (scrolling, or a key that may only navigate) never reorders Recents.
+   * It can still add a conversation that was not yet eligible when it opened.
+   */
+  recordConversationInteraction(
+    target: WindowConversationSelection,
+    { passive = false }: { passive?: boolean } = {},
+  ) {
     if (
       this.activeConversation?.sessionId === target.sessionId &&
-      this.removedRecent?.sessionId !== target.sessionId
+      !(passive && this.recentVisits.some((visit) => visit.sessionId === target.sessionId))
     )
-      this.rememberVisit(target);
+      this.promoteActiveConversation();
     if (target.kind !== "automation-session") this.lastInteractedConversation = { ...target };
+  }
+
+  /** The user typed, sent or clicked in the open conversation, so it becomes the most recent. */
+  promoteActiveConversation() {
+    const active = this.activeConversation;
+    if (!active) return;
+    // Acting here must not promote an item that is still opening.
+    if (this.steppedRecent === active.sessionId) this.steppedRecent = undefined;
+    if (this.removedRecent?.sessionId !== active.sessionId) this.rememberVisit(active);
+  }
+
+  /** Like clicking the item, this is an explicit choice; unlike it, the order stays. */
+  stepToRecent(sessionId: string) {
+    this.steppedRecent = sessionId;
+    this.lastInteractedConversation = {
+      kind: isCakeChatSessionId(sessionId) ? "cake-chat" : "project-session",
+      sessionId,
+    };
   }
 
   @snapshot readonly navigationVersion = 4;
@@ -408,7 +436,10 @@ export class AppShellStore extends Store<AppShellStoreProps> {
       return;
     if (this.removedRecent?.sessionId !== entry.sessionId || this.removedRecent.left) {
       this.removedRecent = undefined;
-      this.rememberVisit(entry);
+      if (this.steppedRecent !== entry.sessionId) {
+        this.steppedRecent = undefined;
+        this.rememberVisit(entry);
+      }
     }
     this.recordSessionVisit(entry);
   }

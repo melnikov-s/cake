@@ -40,16 +40,20 @@ export function renderAppShellNavigation(
     unhydratedIds?: readonly string[];
     transcriptViewport?: boolean;
     cakeChatCatalogLoaded?: boolean;
+    names?: readonly string[];
+    /** Binds every session to this installed integration. */
+    integration?: string;
   } = {},
 ) {
-  let sessions = ["alpha", "beta", "gamma"].map((name) =>
-    sessionSummary({
+  let sessions = (options.names ?? ["alpha", "beta", "gamma"]).map((name) => ({
+    ...sessionSummary({
       sessionId: name,
       title: `${name} conversation`,
       projectPath: `/${name}`,
       resolved: options.resolvedIds?.includes(name) ?? false,
     }),
-  );
+    ...(options.integration ? { integration: options.integration } : null),
+  }));
   const fixture = createRendererStoreFixture({
     snapshot: options.snapshot,
     projects: sessions.map((session) => projectRecord({ path: session.projectPath })),

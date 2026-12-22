@@ -23,7 +23,8 @@ interface FocusedConversationLayoutProps<T extends PrimarySessionStore> {
   compactHeader?: boolean;
   renderHeader(session: T): ReactNode;
   wrapPane?(session: NoInfer<T>, children: ReactNode): ReactNode;
-  onInteract?(sessionId: string): void;
+  /** Passive interaction scrolls or presses a key; clicking is not passive. */
+  onInteract?(sessionId: string, passive: boolean): void;
 }
 
 export const FocusedConversationLayout = observer(function FocusedConversationLayout<
@@ -56,9 +57,9 @@ export const FocusedConversationLayout = observer(function FocusedConversationLa
         "group/pane @container/session-pane relative grid h-full min-h-0 min-w-0 overflow-hidden bg-background",
         showPaneHeader ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)]",
       )}
-      onWheelCapture={() => onInteract?.(sessionId)}
-      onKeyDownCapture={() => onInteract?.(sessionId)}
-      onPointerDownCapture={() => onInteract?.(sessionId)}
+      onWheelCapture={() => onInteract?.(sessionId, true)}
+      onKeyDownCapture={() => onInteract?.(sessionId, true)}
+      onPointerDownCapture={() => onInteract?.(sessionId, false)}
     >
       {showPaneHeader ? (
         <WorkspaceHeader

@@ -1,7 +1,7 @@
 import { WidgetSlotLayout } from "./widget-slot-layout";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { observer } from "r-state-tree/react";
+import { observer, useOptionalStore } from "r-state-tree/react";
 import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import { AnnotationSummary } from "@/components/annotation-summary";
@@ -31,7 +31,8 @@ import { TextAttachment } from "./ui/text-attachment";
 import { WidgetItemAttachment } from "./widget-item-attachment";
 import { ContentTransition } from "@/components/ui/content-transition";
 import { TooltipBubble, useTooltip } from "@/components/ui/tooltip";
-import { messageSelectionKeyAction } from "../lib/message-selection-keys";
+import { messageSelectionKeyAction, recentStepKeyAction } from "../lib/message-selection-keys";
+import { RootStore } from "../stores/RootStore";
 import type { ChatStore } from "../stores/ChatStore";
 
 function formatCompactTokenCount(tokens: number | null | undefined) {
@@ -205,6 +206,7 @@ export const Chat = observer(function Chat({
   showContextUsage?: boolean;
   transcriptTransition?: { contentKey?: string; requestedKey?: string; ready: boolean };
 }) {
+  const root = useOptionalStore(RootStore);
   const layoutRef = useRef<HTMLDivElement>(null);
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<ComposerInputElement>(null);
@@ -276,15 +278,34 @@ export const Chat = observer(function Chat({
     resizeObserver?.observe(dock);
     return () => resizeObserver?.disconnect();
   }, [composerVisible, embedded]);
+  // Stepping through Recents leaves focus beside a written draft so arrows keep navigating.
+  // Typing there continues the draft, as if its input had been focused.
+  const continueParkedDraft = (event: KeyboardEvent<HTMLDivElement>) => {
+    const input = composerInputRef.current;
+    const focus = composerFocusRef.current;
+    if (!input || event.target !== focus?.parkingAnchor() || focus.shouldParkFocus()) return;
+    if (event.key.length !== 1 || event.altKey || event.ctrlKey || event.metaKey) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  const promoteConversation = () => root?.appShellStore.promoteActiveConversation();
   // Capture phase: an existing message selection takes Escape before the composer's
   // stop action. The rules in message-selection-keys keep text editing untouched.
   const handleMessageSelectionKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const pane = layoutRef.current;
     if (!pane) return;
+    const composerInput = composerInputRef.current;
+    const step = recentStepKeyAction(event.nativeEvent, { pane, composerInput });
+    if (step && root?.recentNavigationStore.step(step)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    continueParkedDraft(event);
     const interaction = store.transcriptInteraction;
     const action = messageSelectionKeyAction(event.nativeEvent, {
       pane,
-      composerInput: composerInputRef.current,
+      composerInput,
       hasSelection: interaction.selectedMessageId !== undefined,
     });
     if (!action) return;
@@ -485,6 +506,10 @@ export const Chat = observer(function Chat({
           data-slot="chat"
           data-composer-focus-enabled={composerVisible && !activatingDraft && composerFocusEnabled}
           onKeyDownCapture={handleMessageSelectionKey}
+          // Promoting re-renders the composer, so let the field take the typed text first.
+          onInput={() => queueMicrotask(promoteConversation)}
+          onPaste={promoteConversation}
+          onPointerDownCapture={promoteConversation}
           className={cn(
             "relative grid h-full w-full max-w-full min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden",
             compact && "chat-layout-compact",

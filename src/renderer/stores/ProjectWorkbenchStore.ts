@@ -52,6 +52,8 @@ export interface ProjectWorkbenchStoreProps {
   restoreStagedSession?(projectPath: string): string | undefined;
   /** Selects a Project Session in the application shell. */
   selectSession(sessionId: string): void;
+  /** Announces every navigation before its destination loads. */
+  onNavigationStart?(): void;
   toggleProjectSidebar(): void;
   projectSidebarWidth(): number;
 }
@@ -804,12 +806,17 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     this.activeSession?.conversationSessionStore.composerStore.draftStore.requestFocus();
   }
 
+  /** Keeps an open that has not landed from replacing a later choice. */
+  cancelPendingNavigation() {
+    if (this.pendingNavigationRevision !== this.sessionOpenRevision) return;
+    this.sessionOpenRevision += 1;
+    this.pendingNavigationRevision = undefined;
+    this.openingSession = undefined;
+  }
+
   dismissSecondarySurfaces(options?: { preserveEditorContext?: boolean }) {
-    if (this.pendingNavigationRevision === this.sessionOpenRevision) {
-      this.sessionOpenRevision += 1;
-      this.pendingNavigationRevision = undefined;
-      this.openingSession = undefined;
-    }
+    this.props.onNavigationStart?.();
+    this.cancelPendingNavigation();
     this.sessionContinuationStore.cancelPrompt();
     this.commandPaneStore.dismiss();
     this.presentationStore.suspend(options);

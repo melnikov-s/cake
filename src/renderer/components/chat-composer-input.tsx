@@ -76,7 +76,9 @@ export const ChatComposerInput = observer(function ChatComposerInput({
     setReference({ ...selection, model });
     configuration?.openModelPicker(true);
   };
-  const sessionSearch = useOptionalStore(RootStore)?.sidebarStore.sessionSearchStore;
+  const root = useOptionalStore(RootStore);
+  const steppedRecent = root?.appShellStore.steppedRecent;
+  const sessionSearch = root?.sidebarStore.sessionSearchStore;
   useChatPickerShortcuts(
     inputRef,
     focusEnabled && Boolean(sessionSearch),
@@ -261,6 +263,10 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         autoFocus={focusEnabled}
         focusEnabled={focusEnabled}
         parkFocusWhileDictating={parkFocusWhileDictating}
+        parkFocusOnDraft={
+          steppedRecent !== undefined &&
+          steppedRecent === root?.appShellStore.activeConversation?.sessionId
+        }
         focusRef={focusRef}
         data-cake-hint-key="i"
         data-dictation-submission-owner={store.id}

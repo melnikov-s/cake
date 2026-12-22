@@ -4,6 +4,7 @@ import { DraftMoveContext } from "./context/DraftMoveContext";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
 import type { CaptureDestination } from "../../contracts/desktop/screen-capture-data";
 import { CaptureDestinationPickerStore } from "./CaptureDestinationPickerStore";
+import { SentMessageContext } from "./context/SentMessageContext";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
 import { splitComposerReferences } from "../lib/composer-references";
 import { ClientContext } from "./context/ClientContext";
@@ -973,6 +974,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       // Record composer sends without changing the reader's transcript position.
       // Editing an earlier message rewrites history in place instead.
       if (!this.editingMessage) this.transcriptInteraction.noteSentMessage();
+      SentMessageContext.consume(this)?.(conversationId);
       const submittedRevision = this.draftRevision;
       const inputHistoryRevision = this.inputHistoryRevision;
       let revealed = false;

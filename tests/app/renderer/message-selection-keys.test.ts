@@ -1,6 +1,10 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it } from "vitest";
-import { messageSelectionKeyAction } from "../../../src/renderer/lib/message-selection-keys";
+import {
+  messageSelectionKeyAction,
+  recentStepDirection,
+  recentStepKeyAction,
+} from "../../../src/renderer/lib/message-selection-keys";
 
 afterEach(() => document.body.replaceChildren());
 
@@ -91,5 +95,39 @@ describe("messageSelectionKeyAction", () => {
       { defaultPrevented: true },
     ])
       expect(messageSelectionKeyAction(key(prose, "ArrowUp", modifiers), context)).toBeUndefined();
+  });
+});
+
+describe("recentStepKeyAction", () => {
+  const shift = { shiftKey: true };
+
+  it("steps wherever plain arrows select messages, and nowhere else", () => {
+    const { pane: root, composer, get } = pane();
+    const context = { pane: root, composerInput: composer };
+    for (const target of [get("prose"), composer]) {
+      expect(recentStepKeyAction(key(target, "ArrowUp", shift), context)).toBe(-1);
+      expect(recentStepKeyAction(key(target, "ArrowDown", shift), context)).toBe(1);
+    }
+    for (const id of ["search", "radio", "nested-prose", "other-prose"])
+      expect(recentStepKeyAction(key(get(id), "ArrowDown", shift), context)).toBeUndefined();
+    composer.value = "draft";
+    expect(recentStepKeyAction(key(composer, "ArrowUp", shift), context)).toBeUndefined();
+  });
+
+  it("takes only Shift with an arrow, and leaves composing or already handled keys", () => {
+    const { get } = pane();
+    const prose = get("prose");
+    expect(recentStepDirection(key(prose, "ArrowUp"))).toBeUndefined();
+    expect(recentStepDirection(key(prose, "PageUp", shift))).toBeUndefined();
+    for (const modifiers of [
+      { altKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { isComposing: true },
+      { defaultPrevented: true },
+    ])
+      expect(
+        recentStepDirection(key(prose, "ArrowUp", { ...shift, ...modifiers })),
+      ).toBeUndefined();
   });
 });

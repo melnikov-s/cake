@@ -49,6 +49,8 @@ interface SlashCommandComboboxProps extends Omit<
   commands: ReadonlyArray<SlashCommand>;
   focusEnabled?: boolean;
   parkFocusWhileDictating?: boolean;
+  /** Keep arrows navigating between conversations instead of editing an existing draft. */
+  parkFocusOnDraft?: boolean;
   focusRequestRevision?: number;
   focusRequestIsExplicit?: boolean;
   focusRef?: Ref<ComposerFocusHandle>;
@@ -159,6 +161,7 @@ export function SlashCommandCombobox({
   commands,
   focusEnabled = true,
   parkFocusWhileDictating = true,
+  parkFocusOnDraft = false,
   focusRequestRevision,
   focusRequestIsExplicit = false,
   focusRef,
@@ -192,13 +195,18 @@ export function SlashCommandCombobox({
   const initialFocus = useRef(autoFocus);
   const parkFocusRef = useRef(parkFocusWhileDictating);
   parkFocusRef.current = parkFocusWhileDictating;
+  const parkOnDraftRef = useRef(parkFocusOnDraft);
+  parkOnDraftRef.current = parkFocusOnDraft;
   const requestFocus = useCallback(() => {
     const input = inputRef.current;
     if (!focusEnabledRef.current || !input?.isConnected) return false;
     // Read current intent at execution time, including after async submit/animation frames.
     // Phase is deliberately irrelevant: enabled + unmuted can start listening on focus.
     // The live preference decides whether that should suppress convenience refocusing.
-    if (parkFocusRef.current && dictation?.suppressAutomaticRefocus) {
+    if (
+      (parkFocusRef.current && dictation?.suppressAutomaticRefocus) ||
+      (parkOnDraftRef.current && input.value !== "")
+    ) {
       focusAnchorRef.current?.focus({ preventScroll: true });
       return false;
     }

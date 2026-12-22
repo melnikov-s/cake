@@ -546,6 +546,14 @@ is a refactoring signal, not precedent.
   follows `AppShellStore.lastInteractedConversation`, recorded at explicit sidebar and
   conversation-pane pointer/keyboard boundaries, not programmatic navigation or focus.
   Capture choices and completion navigation never update that interaction record.
+- **RecentNavigationStore** steps through the project rail's Recents with Shift+Up and
+  Shift+Down wherever plain Up and Down select messages. A press moves only the rail
+  highlight. The item opens after the arrow is released and presses pause, so items
+  passed over are never opened: opening an integration session can download its history
+  or start remote work. Opening an item this way keeps the Recents order. Typing, pasting,
+  sending or clicking in the open conversation then promotes it; scrolling, other keys,
+  focus changes and background activity do not. Every other way of opening a conversation
+  promotes it at once. `AppShellStore` owns the order.
 - **Project Chat to-dos** are Project-owned ApplicationStorage data, projected through
   the existing Project catalog into `Project.todos`; `ProjectTodosStore` owns only
   local edits, disclosure and focus/context interaction. `WorkspaceNavigatorStore`

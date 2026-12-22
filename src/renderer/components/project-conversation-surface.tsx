@@ -172,11 +172,14 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           <ProjectPaneHeader session={session} browserMode={browserMode} />
         )
       }
-      onInteract={(sessionId) =>
-        root.appShellStore.recordConversationInteraction({
-          kind: isCakeChatSessionId(sessionId) ? "cake-chat" : "project-session",
-          sessionId,
-        })
+      onInteract={(sessionId, passive) =>
+        root.appShellStore.recordConversationInteraction(
+          {
+            kind: isCakeChatSessionId(sessionId) ? "cake-chat" : "project-session",
+            sessionId,
+          },
+          { passive },
+        )
       }
     />
   );

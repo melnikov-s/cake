@@ -46,7 +46,10 @@ const CakeChatRailButton = observer(function CakeChatRailButton({
   const root = useStore(RootStore);
   const chat = root.cakeChatCollectionStore;
   const activity = chat.activity;
-  const active = !root.workspaceProjectPath && root.appShellStore.surface === "cake-chat";
+  const active =
+    root.recentNavigationStore.target === undefined &&
+    !root.workspaceProjectPath &&
+    root.appShellStore.surface === "cake-chat";
   const showMenu = async (x: number, y: number) => {
     onMenuOpenChange(true);
     try {
@@ -128,7 +131,9 @@ const RecentSessionButton = observer(function RecentSessionButton({
     }
   };
   const project = root.projectCatalogStore.nameForPath(path);
-  const active = root.appShellStore.activeConversation?.sessionId === sessionId;
+  const active =
+    (root.recentNavigationStore.target ?? root.appShellStore.activeConversation?.sessionId) ===
+    sessionId;
   const activity = root.sessionMetadataStore.sessionActivity(sessionId);
   const badge = sessionBadge(title);
   return (
@@ -227,12 +232,15 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
   const recentProjects = new Set(
     recents.flatMap((row) => (row.kind === "project" ? [row.path] : [])),
   );
-  const activeProject = recents.some(
-    (row) =>
-      row.kind === "session" && row.sessionId === root.appShellStore.activeConversation?.sessionId,
-  )
-    ? undefined
-    : root.workspaceProjectPath;
+  const stepped = root.recentNavigationStore.target;
+  const highlighted = stepped ?? root.appShellStore.activeConversation?.sessionId;
+  const highlightedRecent = recents.find((row) => row.sessionId === highlighted);
+  const activeProject =
+    highlightedRecent?.kind === "session"
+      ? undefined
+      : stepped
+        ? highlightedRecent?.path
+        : root.workspaceProjectPath;
   const addProject = () => void root.navigationStore.chooseProject();
   const runningProjects = new Set(
     projects.orderedProjectPaths.filter((path) =>

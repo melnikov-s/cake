@@ -13,6 +13,7 @@ import { SessionReferenceContext } from "./context/SessionReferenceContext";
 import { ScreenCaptureAttachmentStore } from "./ScreenCaptureAttachmentStore";
 import { microphone, type Microphone } from "../dictation/microphone";
 import { PromptPostProcessingContext } from "./context/PromptPostProcessingContext";
+import { SentMessageContext } from "./context/SentMessageContext";
 import { DictationContext } from "./context/DictationContext";
 import { createSpeechPlayback, type SpeechPlayback } from "../speech/playback";
 import { ConversationModeStore, ConversationModeContext } from "./ConversationModeStore";
@@ -41,6 +42,7 @@ import { ToastContext } from "./context/ToastContext";
 import { ProjectIdentityContext } from "./context/ProjectIdentityContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { ProjectRailStore } from "./ProjectRailStore";
+import { RecentNavigationStore } from "./RecentNavigationStore";
 import { ProjectRailInsetContext } from "./context/ProjectRailInsetContext";
 import { TerminalTopInsetContext } from "./context/TerminalTopInsetContext";
 import { DeliveryAvailabilityContext } from "./context/DeliveryAvailabilityContext";
@@ -259,6 +261,17 @@ export class RootStore extends Store<{
 
   [PromptPostProcessingContext.provide]() {
     return () => this.settingsStore.cakePrompts.postProcessOnSend;
+  }
+
+  [SentMessageContext.provide]() {
+    return (conversationId: string) => {
+      const sideChat = this.workspaceSession?.conversationSessionStore.sideChatStore.target;
+      if (
+        conversationId === this.appShellStore.activeConversation?.sessionId ||
+        conversationId === sideChat?.chatStore?.id
+      )
+        this.appShellStore.promoteActiveConversation();
+    };
   }
 
   [DictationContext.provide]() {
@@ -1030,6 +1043,21 @@ export class RootStore extends Store<{
   }
 
   @child
+  get recentNavigationStore(): RecentNavigationStore {
+    return createStore(RecentNavigationStore, {
+      shell: this.appShellStore,
+      // The drop-down overlay has no project rail to step through.
+      recents: () => (this.screenCaptureStore.cakeChatOnly ? [] : this.projectRailStore.recents),
+      cancelOpening: () => this.projectWorkbenchStore.cancelPendingNavigation(),
+      open: (recent) =>
+        recent.kind === "project"
+          ? this.navigationStore.openProjectChat(recent.path)
+          : this.navigationStore.openSession(recent.sessionId),
+      reportError: (error) => this.projectWorkbenchStore.setError(error, "Opening Project Session"),
+    });
+  }
+
+  @child
   get workspaceNavigatorStore(): WorkspaceNavigatorStore {
     return createStore(WorkspaceNavigatorStore, {
       widgets: () => this.widgetAttachmentStore,
@@ -1291,6 +1319,7 @@ export class RootStore extends Store<{
       },
       restoreStagedSession: (projectPath) => this.navigationStore.restoreStagedSession(projectPath),
       selectSession: (sessionId) => this.navigationStore.selectProjectSession(sessionId),
+      onNavigationStart: () => this.recentNavigationStore.cancel(),
       toggleProjectSidebar: () => this.workspaceNavigatorStore.togglePane(),
       projectSidebarWidth: () => 0,
     });

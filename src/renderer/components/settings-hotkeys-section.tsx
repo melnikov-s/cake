@@ -1,5 +1,5 @@
 import { observer } from "r-state-tree/react";
-import { defaultHotkeyBinding } from "@/lib/hotkeys";
+import { defaultHotkeyBinding, formatHotkey } from "@/lib/hotkeys";
 import type { HotkeySettingsStore } from "@/stores/HotkeySettingsStore";
 import { Button } from "./ui/button";
 import { HotkeyRecorder } from "./ui/hotkey-recorder";
@@ -61,6 +61,22 @@ export const SettingsHotkeysSection = observer(function SettingsHotkeysSection({
                     />
                   </div>
                 ))}
+              {group === "Navigation" && (
+                <div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <strong className="text-xs font-medium text-foreground">
+                      Previous or next recent item
+                    </strong>
+                    <small className="text-xs text-muted-foreground">
+                      Step through Recents in the project rail. Text editing keeps its selection
+                      keys. Fixed shortcut.
+                    </small>
+                  </span>
+                  <span className="shrink-0 font-mono text-xs font-medium text-foreground">
+                    {formatHotkey("Shift+ArrowUp")} / {formatHotkey("Shift+ArrowDown")}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         ))}

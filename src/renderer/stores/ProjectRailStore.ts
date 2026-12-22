@@ -11,7 +11,7 @@ import type { ProjectCatalogStore } from "./ProjectCatalogStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import type { LeftToolbarSettingsStore } from "./LeftToolbarSettingsStore";
 
-type RecentDestination =
+export type RecentDestination =
   | { kind: "project"; sessionId: string; path: string }
   | { kind: "session"; sessionId: string; path: string; title: string };
 

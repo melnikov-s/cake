@@ -72,8 +72,11 @@ export const CakeChatSurface = observer(function CakeChatSurface({
       compactHeader={Boolean(overlay)}
       loadingLabel="Opening Cake Chat"
       renderHeader={(session) => <CakeChatPaneHeader session={session} overlay={overlay} />}
-      onInteract={(sessionId) =>
-        root.appShellStore.recordConversationInteraction({ kind: "cake-chat", sessionId })
+      onInteract={(sessionId, passive) =>
+        root.appShellStore.recordConversationInteraction(
+          { kind: "cake-chat", sessionId },
+          { passive },
+        )
       }
     />
   ) : (
