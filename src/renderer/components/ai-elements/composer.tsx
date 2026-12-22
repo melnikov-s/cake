@@ -7,7 +7,7 @@ export function Composer({ className, ...props }: ComponentProps<"form">) {
   return (
     <form
       className={cn(
-        "rounded-[14px] border border-hairline bg-card p-3 shadow-[inset_0_1px_0_var(--surface-rim),0_18px_50px_-24px_hsl(var(--shadow)/0.5),0_2px_10px_hsl(var(--shadow)/0.1)] transition-[border-color,box-shadow] focus-within:border-accent/35 focus-within:ring-3 focus-within:ring-accent/15",
+        "rounded-[14px] border border-hairline bg-card p-2.5 shadow-[inset_0_1px_0_var(--surface-rim),0_14px_36px_-14px_hsl(var(--shadow)/0.56),0_2px_8px_hsl(var(--shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent/45 focus-within:ring-3 focus-within:ring-accent/15",
         className,
       )}
       {...props}
@@ -35,14 +35,14 @@ export function ComposerInput({
 
 export function ComposerToolbar({
   className,
-  separated = true,
+  separated = false,
   ...props
 }: ComponentProps<"div"> & { separated?: boolean }) {
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2",
-        separated && "border-t border-hairline-subtle pt-2.5",
+        "flex flex-wrap items-center justify-between gap-2 pt-1.5",
+        separated && "border-t border-hairline-subtle pt-2",
         className,
       )}
       {...props}

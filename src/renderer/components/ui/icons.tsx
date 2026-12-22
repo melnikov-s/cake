@@ -398,6 +398,39 @@ export const ContextIcon = () => (
     <path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5" />
   </Icon>
 );
+export const ContextRingIcon = ({
+  percent,
+  strokeClassName = "stroke-accent",
+}: {
+  percent: number;
+  strokeClassName?: string;
+}) => (
+  <svg
+    aria-hidden="true"
+    className="size-3.5 shrink-0 overflow-visible"
+    viewBox="0 0 16 16"
+    fill="none"
+  >
+    <circle
+      className="stroke-muted-foreground/30"
+      cx="8"
+      cy="8"
+      r="6"
+      strokeWidth="2"
+      pathLength={100}
+    />
+    <circle
+      className={`origin-center -rotate-90 ${strokeClassName}`}
+      cx="8"
+      cy="8"
+      r="6"
+      strokeWidth="2"
+      strokeLinecap="round"
+      pathLength={100}
+      strokeDasharray={`${Math.max(0, Math.min(100, percent))} 100`}
+    />
+  </svg>
+);
 export const InspectIcon = () => (
   <Icon>
     <path d="M5 4h6M5 4v6M19 20h-6M19 20v-6" />

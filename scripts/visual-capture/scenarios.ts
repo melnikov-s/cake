@@ -4079,11 +4079,8 @@ const projectChatTaskRails: VisualCaptureScenario = {
     );
     expect(rowBounds!.y - labelBounds!.y - labelBounds!.height).toBe(12);
     expect(labelBounds!.y + labelBounds!.height).toBeLessThanOrEqual(messageBounds!.y);
-    const railBounds = (await row.locator('[data-slot="margin-rail"]').boundingBox())!;
-    expect(railBounds.y).toBeGreaterThanOrEqual(labelBounds!.y + labelBounds!.height + 12);
-    expect(railBounds.y).toBeLessThanOrEqual(messageBounds!.y);
-    expect(rowBounds!.x - labelBounds!.x).toBeLessThanOrEqual(96);
-    expect(labelBounds!.x).toBeLessThanOrEqual(railBounds.x);
+    expect(await row.getAttribute("data-task-todo-id")).toBeTruthy();
+    expect(Math.abs(rowBounds!.x - labelBounds!.x)).toBeLessThanOrEqual(1);
     expect(await transcript.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );
@@ -4096,11 +4093,6 @@ const projectChatTaskRails: VisualCaptureScenario = {
       const widget = page.locator('[data-slot="artifact-disclosure"]').first();
       await widget.scrollIntoViewIfNeeded();
       await expect(widget).toBeVisible();
-      await expect(
-        widget.locator(
-          'xpath=ancestor::*[@data-slot="transcript-item"]/*[@data-slot="margin-rail"]',
-        ),
-      ).toBeHidden();
     }
     if (state === "return") {
       await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + 100);
@@ -4119,10 +4111,8 @@ const projectChatTaskRails: VisualCaptureScenario = {
       const previousRow = page
         .getByText("I’ll keep the sidebar compact and preserve the shortcuts.", { exact: true })
         .locator('xpath=ancestor::*[@data-slot="transcript-item"]');
-      const previousRail = previousRow.locator('[data-slot="margin-rail"]');
-      const nextRail = returnedRow.locator('[data-slot="margin-rail"]');
-      const previousBounds = (await previousRail.boundingBox())!;
-      const nextBounds = (await nextRail.boundingBox())!;
+      const previousBounds = (await previousRow.boundingBox())!;
+      const nextBounds = (await returnedRow.boundingBox())!;
       expect(nextBounds.y - previousBounds.y - previousBounds.height).toBeGreaterThanOrEqual(32);
     }
     if (state === "pane" || state === "focused" || state === "focused-return") {
@@ -4555,11 +4545,11 @@ const pdfTaskSwitch: VisualCaptureScenario = {
     const followup = transcript
       .getByText("yes, check that too", { exact: true })
       .locator('xpath=ancestor::*[@data-slot="transcript-item"]');
-    await expect(followup.locator('[data-slot="margin-rail"]')).toBeVisible();
+    await expect(followup).toHaveAttribute("data-task-todo-id", /.+/);
     const switchRow = transcript
       .getByText("merge and resolve and sessions as they finish", { exact: true })
       .locator('xpath=ancestor::*[@data-slot="transcript-item"]');
-    await expect(switchRow.locator('[data-slot="margin-rail"]')).toHaveCount(0);
+    await expect(switchRow).not.toHaveAttribute("data-task-todo-id");
     await expect(
       transcript.getByText(
         "I’ll review completed sessions across the project. That is separate from the PDF resize fix.",

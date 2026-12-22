@@ -1,6 +1,6 @@
 import type { FocusEvent, MouseEvent, Ref } from "react";
 import { Button } from "./button";
-import { ContextIcon } from "./icons";
+import { ContextIcon, ContextRingIcon } from "./icons";
 import { IconSizeProvider } from "./icon-size";
 import { TooltipBubble, useTooltip } from "./tooltip";
 import { cn } from "@/lib/utils";
@@ -50,7 +50,7 @@ export function ContextUsageButton({
     "data-slot": "context-usage",
     "data-cache-state": cacheState,
     className: cn(
-      "inline-flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-hairline-subtle bg-foreground/[0.04] p-0 font-mono text-xs font-normal tabular-nums [&>svg]:shrink-0 @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-[0.4375rem] transition-colors",
+      "inline-flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[7px] border border-transparent bg-transparent p-0 font-mono text-xs font-normal tabular-nums shadow-none hover:bg-foreground/[0.06] [&>svg]:shrink-0 @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2 transition-colors",
       cacheState === "likely-warm" &&
         "shadow-[inset_0_-1px_color-mix(in_srgb,var(--success)_40%,transparent)]",
     ),
@@ -63,9 +63,13 @@ export function ContextUsageButton({
   };
   const content = (
     <>
-      <IconSizeProvider size="navigation">
-        <ContextIcon />
-      </IconSizeProvider>
+      {percent !== undefined ? (
+        <ContextRingIcon percent={percent} />
+      ) : (
+        <IconSizeProvider size="navigation">
+          <ContextIcon />
+        </IconSizeProvider>
+      )}
       {available ? (
         <>
           <span className="hidden font-medium text-foreground @min-[28rem]/context-composer:inline @min-[40rem]/context-composer:hidden">

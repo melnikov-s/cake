@@ -216,9 +216,8 @@ for (const surface of ["project", "global", "session"] as const) {
           await expect(
             page
               .locator('[data-slot="transcript-item"]')
-              .filter({ hasText: `Explain fullscreen ${entry}` })
-              .locator('[data-slot="margin-rail"]'),
-          ).toBeVisible();
+              .filter({ hasText: `Explain fullscreen ${entry}` }),
+          ).toHaveAttribute("data-task-todo-id", firstTodo);
           await expect(
             page.locator('[data-slot="message"]').filter({ hasText: partial.trim() }),
           ).toHaveCount(count);

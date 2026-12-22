@@ -127,17 +127,18 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
             const panel = element.querySelector<HTMLElement>('[role="region"]:not([hidden])')!;
             const form = element.closest(".workbench-composer")!.querySelector("form")!;
             const input = form.querySelector('[role="combobox"]')!.getBoundingClientRect();
+            const strip = element.parentElement!.getBoundingClientRect();
+            const panelRect = panel.getBoundingClientRect();
+            const formRect = form.getBoundingClientRect();
             return {
-              equal: headers.every((header) => header.getBoundingClientRect().height === 32),
+              equal: headers.every(
+                (header) => Math.round(header.getBoundingClientRect().height) === 28,
+              ),
               fit: headers.every((header) => header.scrollWidth <= header.clientWidth),
-              height: panel.getBoundingClientRect().height,
-              bound: Math.min(168, innerHeight * 0.25),
-              rule: getComputedStyle(panel).borderLeftWidth,
-              joined:
-                Math.abs(
-                  element.parentElement!.getBoundingClientRect().bottom -
-                    form.getBoundingClientRect().top,
-                ) < 2,
+              height: panelRect.height,
+              bound: Math.min(224, innerHeight * 0.3),
+              detached: formRect.top - strip.bottom >= 6,
+              aboveStrip: panelRect.bottom <= strip.top + 1,
               topCorners: getComputedStyle(form).borderTopLeftRadius,
               composerVisible: input.top > 0 && input.bottom < innerHeight,
             };
@@ -145,9 +146,9 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
         expect(metrics).toMatchObject({
           equal: true,
           fit: true,
-          rule: "1px",
-          joined: true,
-          topCorners: "0px",
+          detached: true,
+          aboveStrip: true,
+          topCorners: "14px",
           composerVisible: true,
         });
         expect(metrics.height).toBeLessThanOrEqual(metrics.bound + 1);

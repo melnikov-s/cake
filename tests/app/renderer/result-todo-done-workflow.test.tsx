@@ -821,12 +821,12 @@ it.each(chats)(
                 f.view.container.querySelectorAll('[data-slot="task-section-label"]'),
               ).toHaveLength(1),
             );
-            // A new unresolved input must not extend the previous task's rail.
+            // A new unresolved input must not extend the previous task's section attribution.
             const followup = Array.from(
               f.view.container.querySelectorAll('[data-slot="transcript-item"]'),
             ).find((row) => row.textContent?.includes(text));
             expect(followup).toBeDefined();
-            expect(followup!.querySelector('[data-slot="margin-rail"]')).toBeNull();
+            expect(followup!.getAttribute("data-task-todo-id")).toBeNull();
           } finally {
             releaseDecision?.();
           }

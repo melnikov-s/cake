@@ -127,7 +127,12 @@ const RecentSessionButton = observer(function RecentSessionButton({
       tooltip={`${title} · ${project}`}
       ariaLabel={`Open ${title} in ${project}`}
       aria-current={active ? "page" : undefined}
-      className={cn(railRow.content, active && "bg-sidebar-active text-foreground")}
+      className={cn(
+        "group/rail-session relative",
+        railRow.content,
+        active &&
+          "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
+      )}
       onClick={() => {
         root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
         void root.navigationStore.openSession(sessionId);
@@ -136,7 +141,12 @@ const RecentSessionButton = observer(function RecentSessionButton({
       <span className="relative grid size-8 place-items-center">
         <span
           aria-hidden="true"
-          className="grid size-7 place-items-center rounded-[7px] pr-0.5 pb-0.5 text-xs font-semibold text-white"
+          className={cn(
+            "grid size-7 place-items-center rounded-[7px] pr-0.5 pb-0.5 text-xs font-semibold text-white transition-[opacity,filter] duration-150",
+            active
+              ? "opacity-100 saturate-100"
+              : "opacity-[0.68] saturate-[0.72] group-hover/rail-session:opacity-100 group-hover/rail-session:saturate-100 group-focus-visible/rail-session:opacity-100 group-focus-visible/rail-session:saturate-100",
+          )}
           style={{ backgroundColor: badge.color }}
         >
           {badge.initials}
@@ -146,10 +156,10 @@ const RecentSessionButton = observer(function RecentSessionButton({
           kind="project"
           seed={project}
           customIcon={root.projectCatalogStore.find(path)?.settings?.icon}
-          className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-sidebar ring-1 ring-sidebar"
+          className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-chassis ring-1 ring-chassis"
         />
         {activity && (
-          <span className="absolute top-0 -left-0.5 grid rounded-full bg-sidebar p-0.5">
+          <span className="absolute top-0 -left-0.5 grid rounded-full bg-chassis p-0.5">
             <SessionActivityIndicator activity={activity} />
           </span>
         )}
@@ -230,7 +240,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
             "group/rail-project relative",
             railRow.content,
             activeProject === path &&
-              "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground hover:bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-accent",
+              "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground hover:bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
           )}
           aria-current={activeProject === path ? "page" : undefined}
           aria-keyshortcuts="Shift+F10"
@@ -262,7 +272,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                 "size-7 overflow-hidden rounded-[6px] transition-[opacity,filter] duration-150",
                 activeProject === path
                   ? "opacity-100 saturate-100"
-                  : "opacity-75 saturate-[0.75] group-hover/rail-project:opacity-100 group-hover/rail-project:saturate-100",
+                  : "opacity-[0.68] saturate-[0.72] group-hover/rail-project:opacity-100 group-hover/rail-project:saturate-100 group-focus-visible/rail-project:opacity-100 group-focus-visible/rail-project:saturate-100",
               )}
               seed={projects.nameForPath(path)}
               customIcon={projects.find(path)?.settings?.icon}
@@ -276,7 +286,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                 role="img"
                 aria-hidden={false}
                 aria-label={`Unread sessions in ${projects.nameForPath(path)}`}
-                className="absolute bottom-0.5 left-0.5 ring-2 ring-sidebar"
+                className="absolute bottom-0.5 left-0.5 ring-2 ring-chassis"
               />
             )}
             {runningProjects.has(path) && (
@@ -286,7 +296,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
                 role="img"
                 aria-hidden={false}
                 aria-label={`Work running in ${projects.nameForPath(path)}`}
-                className="absolute bottom-0.5 right-0.5 ring-2 ring-sidebar"
+                className="absolute bottom-0.5 right-0.5 ring-2 ring-chassis"
               />
             )}
           </span>

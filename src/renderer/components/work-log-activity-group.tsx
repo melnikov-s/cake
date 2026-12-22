@@ -6,6 +6,7 @@ import { WorkLogDiff } from "@/components/ai-elements/work-log-diff";
 import { ImagePreview } from "@/components/image-preview";
 import { toolImageCaption, toolImagesAreConversationResults } from "../../utils/cake-tool";
 import { StatusDot, statusDotGapClassName } from "@/components/ui/status-dot";
+import { ChevronIcon } from "@/components/ui/icons";
 import { WorkLogActivityTrigger } from "@/components/work-log-activity-trigger";
 import { toolDisplayTitle } from "@/lib/tool-presentation";
 import type { UiPart } from "../../contracts/conversations/session-contract";
@@ -201,14 +202,14 @@ export const ActivityGroup = observer(function ActivityGroup({
         data-slot="activity-group"
         data-origin={compacted ? "compacted" : "current"}
         className={cn(
-          "flex items-center rounded-[10px] border border-hairline-subtle bg-foreground/[0.04] px-3.5 py-2 font-mono text-xs font-semibold text-muted-foreground",
+          "inline-flex max-w-full items-center rounded-[8px] px-2.5 py-1.5 -ml-2.5 text-xs font-medium text-muted-foreground",
           statusDotGapClassName,
-          compacted && "border-hairline-subtle bg-foreground/[0.02] opacity-75",
+          compacted && "opacity-75",
         )}
         role="status"
       >
         <StatusDot status={activityIsRunning ? "running" : "complete"} />
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 truncate">
           {compacted
             ? "Compacted work log · Reasoning details not exposed"
             : reasoningIsStreaming
@@ -224,15 +225,12 @@ export const ActivityGroup = observer(function ActivityGroup({
     <details
       data-slot="activity-group"
       data-origin={compacted ? "compacted" : "current"}
-      className={cn(
-        "overflow-hidden rounded-[10px] border border-hairline-subtle bg-foreground/[0.04]",
-        compacted && "border-hairline-subtle bg-foreground/[0.02] text-muted-foreground opacity-75",
-      )}
+      className={cn("min-w-0", compacted && "text-muted-foreground opacity-80")}
       open={open}
     >
       <summary
         className={cn(
-          "flex cursor-pointer select-none items-center px-3.5 py-2 font-mono text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden",
+          "inline-flex max-w-full cursor-pointer select-none items-center rounded-[8px] px-2.5 py-1.5 -ml-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.05] [&::-webkit-details-marker]:hidden",
           statusDotGapClassName,
           compacted && "text-muted-foreground",
         )}
@@ -243,7 +241,7 @@ export const ActivityGroup = observer(function ActivityGroup({
       >
         <StatusDot status={activityIsRunning ? "running" : "complete"} />
         <span className="shrink-0">{compacted ? "Compacted work log" : "Work log"}</span>
-        <small className="ml-1.5 min-w-0 truncate font-normal text-muted-foreground">
+        <small className="ml-1 min-w-0 truncate font-mono font-normal text-muted-foreground">
           {label}
           {!open && latestAction ? (
             // Fade for a new action, not for each chunk of its streamed arguments.
@@ -252,12 +250,18 @@ export const ActivityGroup = observer(function ActivityGroup({
             </span>
           ) : null}
         </small>
+        <ChevronIcon
+          className={cn(
+            "ml-0.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+            !open && "-rotate-90",
+          )}
+        />
       </summary>
       {open &&
         (showDiff ? (
           <div
             data-slot="work-log-content"
-            className="flex max-h-[32rem] min-h-0 flex-col overflow-hidden border-t border-hairline-subtle"
+            className="mt-2 flex max-h-[32rem] min-h-0 flex-col overflow-hidden rounded-[10px] border border-hairline bg-card/60"
           >
             <div className="z-1 shrink-0 overflow-hidden border-b border-hairline-subtle bg-card/80">
               <WorkLogActivityTrigger
@@ -307,7 +311,7 @@ export const ActivityGroup = observer(function ActivityGroup({
           <div
             ref={attachLog}
             data-slot="work-log-content"
-            className="max-h-[32rem] overflow-y-auto border-t border-border/60 p-3 pt-2.5"
+            className="mt-1.5 ml-1 max-h-[32rem] overflow-y-auto border-l border-hairline pl-3.5 py-0.5"
           >
             <div ref={logContentRef} className="min-w-0">
               {logElement && (

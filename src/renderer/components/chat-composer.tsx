@@ -15,7 +15,7 @@ export const ChatComposer = observer(function ChatComposer({
   header,
   toolbarLeading,
   toolbarActions,
-  toolbarSeparated = true,
+  toolbarSeparated = false,
   inline = false,
   leadingAccessory,
   leadingAccessoryVisible = false,
@@ -61,7 +61,7 @@ export const ChatComposer = observer(function ChatComposer({
   return (
     <div
       className={cn(
-        "workbench-composer @container/context-composer pointer-events-auto mx-auto w-full min-w-0 has-[[data-slot=inset-disclosures]]:[&_form]:rounded-t-none has-[[data-slot=inset-disclosures]]:[&_form]:rounded-b-[14px]",
+        "workbench-composer @container/context-composer pointer-events-auto mx-auto w-full min-w-0",
         "max-w-[51.25rem]",
         className,
       )}
@@ -71,7 +71,7 @@ export const ChatComposer = observer(function ChatComposer({
         <DictationIndicatorContext.Provider value={dictationSlot}>
           <Composer
             className={cn(
-              "relative z-10 border-hairline bg-composer text-composer-foreground shadow-[inset_0_1px_0_var(--surface-rim),0_20px_60px_-28px_hsl(var(--shadow)/0.55),0_2px_10px_hsl(var(--shadow)/0.1)]",
+              "relative z-10 border-hairline bg-composer text-composer-foreground shadow-[inset_0_1px_0_var(--surface-rim),0_14px_36px_-14px_hsl(var(--shadow)/0.58),0_2px_8px_hsl(var(--shadow)/0.16)]",
               inline &&
                 "flex items-center gap-1.5 border-0 bg-transparent p-1.5 shadow-none focus-within:ring-0 [&_textarea]:min-h-8 [&_textarea]:max-h-40 [&_textarea]:px-2.5 [&_textarea]:py-1 [&_textarea]:text-xs [&_textarea]:shadow-none [&_[contenteditable=true]]:min-h-8 [&_[contenteditable=true]]:max-h-40 [&_[contenteditable=true]]:px-2.5 [&_[contenteditable=true]]:py-1 [&_[contenteditable=true]]:text-xs [&_[contenteditable=true]]:shadow-none",
             )}

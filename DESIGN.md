@@ -114,9 +114,10 @@ the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.
 The global drop-down Cake Chat and Quake terminal retain their separate behavior.
 
-Only permanent Project Chat has a left-gutter Scroll Navigator. Each stop jumps to one
-contiguous Topic or To-do; returning to a task adds another stop. Hover and keyboard
-focus reveal its title. The reading position keeps the
+Only permanent Project Chat has a right-gutter Scroll Navigator. Each stop jumps to one
+contiguous Topic or To-do; returning to a task adds another stop. Quiet monochrome hairlines
+keep the gutter calm (with a subtle attention tint for open attention items); hover and keyboard
+focus reveal its title to the left of the scrubber. The reading position keeps the
 current heading pinned across replies and background reports. A Topic has no
 task state; Make to-do explicitly links its original turns and replies to new
 work. A known task outside the loaded list keeps a read-only heading. The Scroll Navigator

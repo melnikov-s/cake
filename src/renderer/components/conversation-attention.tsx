@@ -16,11 +16,7 @@ export const ConversationAttention = observer(function ConversationAttention({
 
   return (
     <div aria-busy={todos.busy} className="flex min-w-0 flex-col">
-      <div
-        role="list"
-        aria-label="Needs attention items"
-        className="flex min-w-0 flex-col gap-0.5 p-1"
-      >
+      <div role="list" aria-label="Needs attention items" className="flex min-w-0 flex-col gap-0.5">
         {items.map((item) => {
           const detail = projectTodoAttentionDetail(item);
           return (
@@ -28,14 +24,14 @@ export const ConversationAttention = observer(function ConversationAttention({
               key={item.id}
               role="listitem"
               data-inset-item={item.id}
-              className="group/attention flex min-w-0 shrink-0 items-center rounded-sm hover:bg-muted/80"
+              className="group/attention flex min-w-0 shrink-0 items-center rounded-[7px] hover:bg-muted/70"
             >
               <Button
                 variant="ghost"
                 disabled={todos.busy}
                 aria-label={`Open attention: ${item.title}`}
                 title={item.title}
-                className="h-auto min-h-11 min-w-0 flex-1 justify-start rounded-sm px-1.5 py-1.5 text-left text-xs font-medium text-foreground"
+                className="h-auto min-h-9 min-w-0 flex-1 justify-start rounded-[7px] px-2 py-1.5 text-left text-xs font-medium text-foreground"
                 onClick={() => void activate(item)}
               >
                 <span className="flex min-w-0 flex-col whitespace-normal break-words">

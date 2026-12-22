@@ -51,7 +51,7 @@ export function ActivityDisclosure({
       <Button
         key={item.id}
         variant="ghost"
-        className="h-auto min-h-11 min-w-0 w-full justify-start gap-2 px-1.5 py-1.5 text-left"
+        className="h-auto min-h-9 min-w-0 w-full justify-start gap-2 rounded-[7px] px-2 py-1.5 text-left"
         aria-label={item.accessibleLabel}
         aria-description={`${item.iconLabel} · ${item.description}`}
         title={`${item.iconLabel}: ${item.fullText ?? item.title} — ${item.description}`}
@@ -97,6 +97,7 @@ export function ActivityDisclosure({
                   id: "activity",
                   label: "Activity",
                   count: items.length,
+                  compactLabel: summary,
                   icon: <StatusDot status={status} size="sm" />,
                   accessibleLabel: `Activity · ${summary}`,
                   accessibleDescription: `${sessionCount} Project Sessions and ${subagentCount} Temporary subagents`,

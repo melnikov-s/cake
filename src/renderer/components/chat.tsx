@@ -21,7 +21,7 @@ import {
 } from "@/components/chat-transcript";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { ArrowDownIcon } from "@/components/ui/icons";
+import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls } from "./chat-conversation-controls";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
@@ -93,12 +93,11 @@ const Usage = observer(function Usage({ store }: { store: ChatStore }) {
   return (
     <div
       className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-full border bg-muted/40 p-0 font-mono text-xs text-muted-foreground tabular-nums select-none hover:bg-muted/70 hover:text-foreground transition-colors cursor-default @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2",
-        cache?.state === "likely-warm"
-          ? "border-success/50"
-          : cache?.state === "uncertain"
-            ? "border-warning/50"
-            : "border-border/60",
+        "flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[7px] p-0 font-mono text-xs text-muted-foreground tabular-nums select-none hover:bg-foreground/[0.06] hover:text-foreground transition-colors cursor-default @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2",
+        cache?.state === "likely-warm" &&
+          "shadow-[inset_0_-1px_color-mix(in_srgb,var(--success)_40%,transparent)]",
+        cache?.state === "uncertain" &&
+          "shadow-[inset_0_-1px_color-mix(in_srgb,var(--warning)_40%,transparent)]",
       )}
       aria-label={`${contextLabel}; ${contextTokenSummary}; ${cacheSummary}`}
       aria-description={tooltipLabel}
@@ -114,32 +113,18 @@ const Usage = observer(function Usage({ store }: { store: ChatStore }) {
       }}
       onBlur={hide}
     >
-      <svg className="size-3.5 shrink-0 overflow-visible" viewBox="0 0 16 16" aria-hidden="true">
-        <circle
-          className="fill-none stroke-muted-foreground/30 [stroke-width:2]"
-          cx="8"
-          cy="8"
-          r="6"
-          pathLength="100"
-        />
-        <circle
-          className={cn(
-            "fill-none [stroke-width:2] [stroke-linecap:round] -rotate-90 origin-center",
-            contextState === "critical"
-              ? "stroke-destructive"
-              : contextState === "high"
-                ? "stroke-warning"
-                : contextState === "moderate"
-                  ? "stroke-attention"
-                  : "stroke-foreground/80",
-          )}
-          cx="8"
-          cy="8"
-          r="6"
-          pathLength="100"
-          strokeDasharray={`${Math.min(100, percent ?? 0)} 100`}
-        />
-      </svg>
+      <ContextRingIcon
+        percent={percent ?? 0}
+        strokeClassName={
+          contextState === "critical"
+            ? "stroke-destructive"
+            : contextState === "high"
+              ? "stroke-warning"
+              : contextState === "moderate"
+                ? "stroke-attention"
+                : "stroke-accent"
+        }
+      />
       <span className="hidden font-semibold text-foreground @min-[28rem]/context-composer:inline">
         {percent === undefined ? "—" : `${percent}%`}
       </span>
@@ -375,7 +360,7 @@ export const Chat = observer(function Chat({
               />
             )
           }
-          toolbarSeparated={!activatingDraft}
+          toolbarSeparated={false}
           leadingAccessory={composerLeadingAccessory?.content}
           leadingAccessoryVisible={composerLeadingAccessory?.visible}
           toolbarLeading={

@@ -91,8 +91,8 @@ for (const theme of ["dark", "light"] as const)
             completionBounds.x,
           );
           expect(titleBounds.x + titleBounds.width).toBeLessThanOrEqual(disclosureBounds.x);
-          const railBounds = (await row.locator('[data-slot="margin-rail"]').boundingBox())!;
           const messageBounds = (await row.locator('[data-slot="message"]').boundingBox())!;
+          expect(await row.getAttribute("data-task-todo-id")).toBeTruthy();
           expect(labelBounds.x).toBeGreaterThanOrEqual(paneBounds.x);
           expect(labelBounds.x + labelBounds.width).toBeLessThanOrEqual(
             paneBounds.x + paneBounds.width,
@@ -100,16 +100,13 @@ for (const theme of ["dark", "light"] as const)
           expect(labelBounds.y + labelBounds.height).toBeLessThanOrEqual(
             rowBounds.y + rowBounds.height,
           );
-          expect(rowBounds.x - labelBounds.x).toBeLessThanOrEqual(96);
-          if (width === 1800) expect(rowBounds.x - labelBounds.x).toBe(96);
-          expect(labelBounds.x).toBeLessThanOrEqual(railBounds.x);
+          expect(Math.abs(rowBounds.x - labelBounds.x)).toBeLessThanOrEqual(1);
           // The virtualizer rounds each standalone header's measured height
           // to a device pixel; preserve the 12px gap within that rounding.
           const headingGap = rowBounds.y - labelBounds.y - labelBounds.height;
           expect(headingGap).toBeGreaterThanOrEqual(12);
           expect(headingGap).toBeLessThan(13);
-          expect(railBounds.y).toBeGreaterThanOrEqual(labelBounds.y + labelBounds.height + 12);
-          expect(railBounds.y).toBeLessThanOrEqual(messageBounds.y);
+          expect(labelBounds.y + labelBounds.height + 12).toBeLessThanOrEqual(messageBounds.y + 1);
           expect(
             await transcript.evaluate((element) => element.scrollWidth <= element.clientWidth),
           ).toBe(true);

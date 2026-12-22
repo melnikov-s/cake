@@ -58,14 +58,8 @@ it("updates a section's title and completion live and inspects it without select
     const section = screen.getByRole("region", { name: "Conversation section" });
     // Label picker, title, disclosure and the owning chat’s completion action.
     expect(within(section).getAllByRole("button")).toHaveLength(4);
-    const rails = section.querySelectorAll('[data-slot="margin-rail"]');
-    expect(rails).toHaveLength(2);
-    for (const rail of rails) {
-      // Quiet hairline rails (c7c99e7f).
-      expect(rail.classList.contains("border-hairline")).toBe(true);
-      expect(rail.classList.contains("border-l-2")).toBe(true);
-      expect(rail.classList.contains("pointer-events-none")).toBe(true);
-    }
+    expect(section.querySelectorAll('[data-slot="task-section-label"]')).toHaveLength(1);
+    expect(section.querySelectorAll('[data-slot="margin-rail"]')).toHaveLength(0);
     expect(within(section).queryByRole("button", { name: /Focus to-do/ })).toBeNull();
     expect(
       within(section).getByRole("button", {

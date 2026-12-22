@@ -85,7 +85,9 @@ for (const theme of ["dark", "light"] as const)
       await firstDisclosure.click();
       await expect(firstDisclosure).toHaveAttribute("aria-expanded", "true");
       await expect(message).toBeVisible();
-      await expect(transcript.locator('[data-slot="margin-rail"]').first()).toBeVisible();
+      await expect(
+        transcript.locator('[data-slot="transcript-item"][data-task-todo-id]').first(),
+      ).toBeVisible();
       await expect(firstDisclosure).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(firstDisclosure).toHaveAttribute("aria-expanded", "false");

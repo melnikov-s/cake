@@ -187,8 +187,8 @@ export const ChatTextMessage = forwardRef<
         report || part.crossSession || agentSource
           ? "rounded-none border-0 bg-transparent p-0 shadow-none"
           : assistant
-            ? "rounded-none border-0 bg-transparent px-0.5 py-1 text-foreground shadow-none"
-            : "border-hairline bg-user-message text-user-message-foreground shadow-[inset_0_1px_0_var(--surface-rim),var(--card-shadow)]",
+            ? "rounded-none border-0 bg-transparent px-0.5 py-0.5 text-foreground shadow-none"
+            : "rounded-[16px] rounded-br-[5px] border-0 bg-user-message px-4 py-2.5 text-[0.9375rem] leading-[1.55] text-user-message-foreground shadow-[inset_0_1px_0_var(--surface-rim)]",
         (plainText ||
           (!assistant &&
             !report &&
@@ -256,7 +256,9 @@ export const ChatTextMessage = forwardRef<
             <span>{userLabel}</span>
           </MessageLabel>
         ) : (
-          <MessageLabel className="text-right">{userLabel}</MessageLabel>
+          <MessageLabel className={cn("text-right", userLabel === "You" && "sr-only")}>
+            {userLabel}
+          </MessageLabel>
         ))}
       {beforeContent}
       {part.crossSession || report || agentSource ? (

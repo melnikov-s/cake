@@ -2,10 +2,10 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observer } from "r-state-tree/react";
 import { useTodoReferences } from "./use-todo-references";
-import { mergedSessionLabelColor } from "../../utils/session-label-color";
 import { scrollNavigatorPageStart } from "../lib/scroll-navigator-page";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { ChevronDownIcon } from "./ui/icons";
+import { cn } from "../lib/utils";
 
 export interface ScrollNavigatorMark {
   anchor: string;
@@ -115,11 +115,11 @@ function ScrollNavigatorEdge({ side, more }: { side: "top" | "bottom"; more: boo
       aria-hidden
       data-scroll-navigator-edge={side}
       data-state={more ? "more" : "boundary"}
-      className="grid h-4 shrink-0 place-items-center text-muted-foreground"
+      className="flex h-4 shrink-0 items-center justify-end pr-1 text-muted-foreground/55"
     >
       {more ? (
         <span className={side === "top" ? "rotate-180" : undefined}>
-          <ChevronDownIcon size={16} />
+          <ChevronDownIcon size={12} />
         </span>
       ) : (
         <span className="size-1 rounded-full bg-current" />
@@ -244,7 +244,7 @@ export const ScrollNavigator = observer(function ScrollNavigator({
     visible.flatMap((mark) => mark.todoId ?? []),
   );
   const button =
-    "relative grid h-5 w-6 shrink-0 place-items-center rounded-sm focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring";
+    "relative flex h-5 w-6 shrink-0 items-center justify-end pr-0.5 rounded-sm focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <nav
       aria-label="Scroll Navigator"
@@ -286,7 +286,7 @@ export const ScrollNavigator = observer(function ScrollNavigator({
         event.preventDefault();
         moveWindow(next, true);
       }}
-      className="pointer-events-none absolute inset-s-1 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
+      className="pointer-events-none absolute inset-e-6 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
     >
       <ScrollNavigatorEdge side="top" more={moreAbove} />
       <div
@@ -299,16 +299,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
         {visible.map((mark, index) => {
           const todo = mark.todoId ? todos.transcriptTodos.get(mark.todoId) : undefined;
           const label = todo?.title ?? mark.title;
-          const picker = todo && todos.labelPickerState(todo, false);
-          const color =
-            picker &&
-            mergedSessionLabelColor(
-              (picker.labelId
-                ? picker.labels.filter((entry) => entry.id === picker.labelId)
-                : picker.inheritedLabels
-              ).map((entry) => entry.color),
-            );
           const isCurrent = start + index === current;
+          const needsAttention = Boolean(todo?.needsAttention);
           return (
             <button
               key={mark.anchor}
@@ -327,14 +319,20 @@ export const ScrollNavigator = observer(function ScrollNavigator({
             >
               <span
                 aria-hidden
-                style={{ backgroundColor: color }}
-                className={`h-0.5 w-3 rounded-full bg-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none ${isCurrent ? "scale-x-200 scale-y-300" : "group-hover:scale-x-[1.67] group-hover:scale-y-200 group-focus-visible:scale-x-[1.67] group-focus-visible:scale-y-200"}`}
+                className={cn(
+                  "rounded-full transition-[width,height,background-color,opacity] duration-150 ease-out motion-reduce:transition-none",
+                  isCurrent
+                    ? "h-[2.5px] w-4 bg-foreground opacity-100"
+                    : needsAttention
+                      ? "h-[1.5px] w-2.5 bg-attention opacity-85 group-hover:w-4 group-hover:opacity-100 group-focus-visible:w-4 group-focus-visible:opacity-100"
+                      : "h-[1.5px] w-2 bg-muted-foreground/45 group-hover:w-4 group-hover:bg-foreground/80 group-focus-visible:w-4 group-focus-visible:bg-foreground/80",
+                )}
               />
               <span
                 aria-hidden
                 data-slot="scroll-navigator-label"
                 data-label={label}
-                className="pointer-events-none invisible absolute start-full top-1/2 ms-1 w-max max-w-44 origin-left -translate-y-1/2 scale-95 rounded-md border border-border bg-popover px-2 py-1 text-left text-xs leading-snug font-medium wrap-anywhere text-popover-foreground opacity-0 shadow-sm transition-[opacity,scale,visibility] duration-150 group-hover:visible group-hover:scale-100 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:scale-100 group-focus-visible:opacity-100 before:content-[attr(data-label)] motion-reduce:transition-none"
+                className="pointer-events-none invisible absolute end-full top-1/2 me-2 w-max max-w-52 origin-right -translate-y-1/2 scale-95 rounded-lg border border-hairline bg-popover/95 px-2.5 py-1.5 text-left text-xs leading-snug font-medium wrap-anywhere text-popover-foreground opacity-0 shadow-md backdrop-blur-md transition-[opacity,scale,visibility] duration-150 group-hover:visible group-hover:scale-100 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:scale-100 group-focus-visible:opacity-100 before:content-[attr(data-label)] motion-reduce:transition-none"
               />
             </button>
           );
