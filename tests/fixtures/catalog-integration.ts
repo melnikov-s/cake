@@ -32,6 +32,7 @@ const snapshot = (state: NativeSession, active?: string): IntegrationSnapshot =>
 const harbor: CakeIntegration = {
   id: "harbor",
   name: "Harbor",
+  icon: "waves",
   capabilities: { tools: true },
   models: {
     async catalog() {

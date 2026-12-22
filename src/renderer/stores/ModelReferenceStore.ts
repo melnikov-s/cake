@@ -7,6 +7,7 @@ import {
   isPiSelection,
   type ModelReferenceSelection,
 } from "../../contracts/model-presets/cake-model-selection";
+import type { IntegrationIdentity } from "../../contracts/integrations/icons";
 import { modelReference } from "../../contracts/model-presets/model-reference";
 import { integrationLabel } from "../components/settings-model-eligibility";
 import type { ChatConfigurationStore } from "./ChatConfigurationStore";
@@ -78,12 +79,16 @@ export class ModelReferenceStore extends Store<ModelReferenceStoreProps> {
     return this.shows();
   }
 
-  readonly nameOf = (integration: string) =>
-    integrationLabel(
-      this.catalog.integrations,
-      integration,
-      this.catalog.integrations.nameOf(integration),
-    );
+  private nameOf(integration: string) {
+    const { integrations } = this.catalog;
+    return integrationLabel(integrations, integration, integrations.nameOf(integration));
+  }
+
+  readonly identityOf = (integration: string): IntegrationIdentity => ({
+    ...this.catalog.integrations.identity(integration),
+    // Two integrations can share a name; here it also has to tell them apart.
+    name: this.nameOf(integration),
+  });
 
   @computed
   get groups() {

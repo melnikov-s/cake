@@ -220,7 +220,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
           }}
           ariaLabel="Model reference"
           groups={() => references.groups}
-          ownerName={references.nameOf}
+          ownerIdentity={references.identityOf}
           integrationChoice={(showModels) => (
             <IntegrationChoice
               all

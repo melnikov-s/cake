@@ -26,7 +26,12 @@ import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-f
 import type { TestClientOverrides } from "./test-client";
 
 const pi = { id: "pi", name: "Pi", builtin: true };
-const harbor: IntegrationPluginInfo = { id: "harbor.fleet", name: "Harbor", builtin: false };
+const harbor: IntegrationPluginInfo = {
+  id: "harbor.fleet",
+  name: "Harbor",
+  icon: "waves",
+  builtin: false,
+};
 const local = configurationModel();
 const region = {
   id: "region",
@@ -117,6 +122,16 @@ describe("references to integration models", () => {
     expect(section.getByRole("button", { name: "Default model Harbor Swift" })).toBeTruthy();
     expect(picker.getByRole("button", { name: /Fleet review/ })).toBeTruthy();
 
+    // Its icon marks the section and each preset or match of its own. Pi stays unmarked.
+    const icons = (element: HTMLElement) =>
+      [...element.querySelectorAll('[data-slot="integration-icon"]')].map((icon) =>
+        icon.getAttribute("data-icon"),
+      );
+    const row = (name: RegExp) => picker.getByRole("button", { name });
+    expect(icons(picker.getByRole("region", { name: "Harbor" }))).toEqual(["waves"]);
+    expect(icons(row(/Fleet review/))).toEqual(["waves"]);
+    expect(icons(picker.getByRole("region", { name: "OpenAI" }))).toEqual([]);
+
     // Like the chat's own picker, it can show one integration at a time.
     const owner = picker.getByRole("combobox", { name: "Integration" });
     const sections = () =>
@@ -148,7 +163,8 @@ describe("references to integration models", () => {
     await fixture.user.clear(search(picker));
     await fixture.user.type(search(picker), "deep");
     expect(names()).toEqual(["Harbor DeepHarbor · openai/deep"]);
-    await fixture.user.click(picker.getByRole("button", { name: /Harbor Deep/ }));
+    expect(icons(row(/Harbor Deep/))).toEqual(["waves"]);
+    await fixture.user.click(row(/Harbor Deep/));
 
     // The option holding a credential is not offered: this text goes to a model.
     expect(picker.queryByLabelText("Gateway phrase")).toBeNull();

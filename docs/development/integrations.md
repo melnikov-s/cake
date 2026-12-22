@@ -45,7 +45,7 @@ Add an entry only once its adapter works; users see every entry. Tests supply th
 
 ## Icons
 
-An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It appears before the title in session lists and search, on the session's tile in the left rail, and in the bar above the composer.
+An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It appears before the title in session lists and search, on the session's tile in the left rail, and in the bar above the composer. The `#` picker marks each integration's models with it too.
 
 **Which icon is shown**, for example for Aquifer:
 

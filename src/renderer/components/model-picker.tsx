@@ -2,6 +2,7 @@ import { IntegrationOptions } from "./integration-options";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
+import type { IntegrationIdentity } from "../../contracts/integrations/icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ import type {
 import type { ModelOption as RuntimeModelOption } from "../models/ModelOption";
 import { FastModeToggle } from "./fast-mode-toggle";
 import { ChevronDownIcon, SearchIcon } from "./ui/icons";
+import { IntegrationIcon } from "./ui/integration-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
@@ -77,9 +79,9 @@ export interface ModelPickerProps {
   activePreset?: ModelPreset;
   /** Listed as "Utility" after the presets; selecting it applies this configuration via onSelect. */
   utilityModel?: UtilityModel;
-  /** Names an integration. Pass it when the groups belong to several, so that each model's own
-   * integration decides its settings and is part of the choice. */
-  ownerName?(integration: string): string;
+  /** An integration's name and icon. Pass it when the groups belong to several, so that each
+   * model's own integration decides its settings and is part of the choice. */
+  ownerIdentity?(integration: string): IntegrationIdentity;
   /** More groups are on their way. */
   loading?: boolean;
   integrationOptions?: boolean;
@@ -195,7 +197,7 @@ export const ModelPicker = observer(function ModelPicker({
   effort,
   facts,
   integrationChoice,
-  ownerName,
+  ownerIdentity,
   loading = false,
   integrationOptions,
   configureOptions: configurePickerOptions,
@@ -220,9 +222,9 @@ export const ModelPicker = observer(function ModelPicker({
 
   /** The integration that a choice must keep; undefined for Pi and in a single-owner picker. */
   const ownerOf = (value?: { readonly integration?: string }) =>
-    ownerName && !isPiSelection(value) ? value?.integration : undefined;
+    ownerIdentity && !isPiSelection(value) ? value?.integration : undefined;
   const runsOnPlugin = (value?: { readonly integration?: string }) =>
-    ownerName ? !isPiSelection(value) : Boolean(integrationOptions);
+    ownerIdentity ? !isPiSelection(value) : Boolean(integrationOptions);
   const ownerPart = (value?: { readonly integration?: string }) => {
     const integration = ownerOf(value);
     return integration ? { integration } : null;
@@ -232,9 +234,20 @@ export const ModelPicker = observer(function ModelPicker({
     const owner = ownerOf(value);
     const text =
       detail ?? (value.modelId ? modelKey(value.provider, value.modelId) : "Integration default");
-    return owner ? `${ownerName?.(owner)} · ${text}` : text;
+    const identity = owner && ownerIdentity?.(owner);
+    if (!identity) return text;
+    return (
+      <>
+        <IntegrationIcon
+          integration={identity}
+          decorative
+          className="mr-1 size-3.5 align-text-bottom"
+        />
+        {`${identity.name} · ${text}`}
+      </>
+    );
   };
-  const configureOptions = configurePickerOptions || Boolean(ownerName);
+  const configureOptions = configurePickerOptions || Boolean(ownerIdentity);
 
   const visibleGroups = open ? groups() : emptyGroups;
   const configuration: ModelConfigurationValue | undefined =
@@ -331,8 +344,8 @@ export const ModelPicker = observer(function ModelPicker({
           qualifiers: [
             entry.provider,
             entry.thinkingLevel,
-            ...(ownerName && entry.integration
-              ? [entry.integration, ownerName(entry.integration)]
+            ...(ownerIdentity && entry.integration
+              ? [entry.integration, ownerIdentity(entry.integration).name]
               : []),
           ],
         }))
@@ -346,7 +359,7 @@ export const ModelPicker = observer(function ModelPicker({
     utilityActive,
     searchTerms,
     integrationOptions,
-    ownerName,
+    ownerIdentity,
   ]);
 
   let filteredGroups = open && view === "models" ? visibleGroups : emptyGroups;
@@ -820,8 +833,14 @@ export const ModelPicker = observer(function ModelPicker({
                     key={group.id}
                     className="space-y-1 pt-1.5 border-t border-border first:border-t-0 first:pt-0"
                   >
-                    <h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                      {group.name}
+                    <h3 className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-muted-foreground">
+                      {group.integration && ownerIdentity && (
+                        <IntegrationIcon
+                          integration={ownerIdentity(group.integration)}
+                          decorative
+                        />
+                      )}
+                      <span className="min-w-0 truncate">{group.name}</span>
                     </h3>
                     {group.problem && (
                       <p className="break-words px-2 pb-1 text-muted-foreground">{group.problem}</p>
