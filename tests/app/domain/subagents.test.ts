@@ -4102,7 +4102,9 @@ describe("Subagents", () => {
           assert.equal(shared.stops.length, 1);
           // The released run can still finish by itself, and owes the parent nothing.
           yield* completeChild(fixture, nextId);
-          assert.equal((yield* Ref.get(fixture.completions)).length, 0);
+          const reported = JSON.stringify(yield* Ref.get(fixture.completions));
+          assert.ok(reported.includes(receipt.handleId));
+          assert.ok(!reported.includes(next.handleId));
         }).pipe(Effect.provideService(CakeSessionRuntimes, shared.sessions));
       }).pipe(Effect.provide(fixture.layer));
     }),
