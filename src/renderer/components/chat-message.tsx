@@ -54,6 +54,7 @@ import {
   subagentReportFindings,
   subagentReportHeading,
 } from "../lib/subagent-report-presentation";
+import { senderLabels } from "../../contracts/conversations/message-sender";
 import { crossSessionPresentation } from "../lib/cross-session-presentation";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
 import type { ResultTodoLink } from "./result-todo-done";
@@ -100,6 +101,8 @@ export const ChatTextMessage = forwardRef<
     onOpenSourceLocation?(location: SourceLocation): void;
     plainText?: boolean;
     omitArtifactEmbeds?: readonly string[];
+    /** What to call the sender, when it is someone other than the user. */
+    senderLabel?: string;
     /** Exact originals that carry the content of an incoming receipt. */
     sources?: readonly MessageReferencePreviewStore[];
     reportSource?: { href?: string };
@@ -122,6 +125,7 @@ export const ChatTextMessage = forwardRef<
     onOpenSourceLocation,
     omitArtifactEmbeds,
     plainText,
+    senderLabel,
     sources = [],
     reportSource,
     workerTask,
@@ -167,6 +171,11 @@ export const ChatTextMessage = forwardRef<
       : undefined;
   const workerTitle = worker ? subagentTaskTitle(workerTask ?? recordedTask) : undefined;
   const assistant = part.role === "assistant";
+  /** The name of a user message's writer, if the integration says it is not the user. */
+  const colleague =
+    part.sender && !part.sender.isCurrentUser
+      ? (senderLabel ?? senderLabels([part.sender])(part.sender))
+      : undefined;
   const scheduled = part.scheduled ? describeScheduledOrigin(part.scheduled) : undefined;
   const processing = part.deliveryState === "processing";
   const userLabel = scheduled
@@ -188,7 +197,12 @@ export const ChatTextMessage = forwardRef<
           ? "rounded-none border-0 bg-transparent p-0 shadow-none"
           : assistant
             ? "rounded-none border-0 bg-transparent px-0.5 py-0.5 text-foreground shadow-none"
-            : "rounded-[16px] rounded-br-[5px] border-0 bg-user-message px-4 py-2.5 text-[0.9375rem] leading-[1.55] text-user-message-foreground shadow-[inset_0_1px_0_var(--surface-rim)]",
+            : cn(
+                "rounded-[16px] border-0 px-4 py-2.5 text-[0.9375rem] leading-[1.55] shadow-[inset_0_1px_0_var(--surface-rim)]",
+                colleague
+                  ? "rounded-bl-[5px] bg-muted text-foreground"
+                  : "rounded-br-[5px] bg-user-message text-user-message-foreground",
+              ),
         (plainText ||
           (!assistant &&
             !report &&
@@ -237,16 +251,22 @@ export const ChatTextMessage = forwardRef<
       onMouseLeave={onMouseLeave}
       // A session message owns its action bar, including its own fullscreen reader.
       actions={!part.crossSession && !report && !agentSource ? actions : undefined}
-      actionsAlign={agentMessage ? "start" : "end"}
+      actionsAlign={agentMessage || colleague ? "start" : "end"}
       fullscreen={!part.crossSession && !report && !agentSource ? fullscreen : undefined}
       className={cn(
         assistant || report || part.crossSession || agentSource
           ? "mr-auto w-full"
-          : "ml-auto w-fit max-w-[min(85%,40rem)]",
+          : cn(colleague ? "mr-auto" : "ml-auto", "w-fit max-w-[min(85%,40rem)]"),
         processing && "opacity-50",
       )}
     >
+      {colleague && (
+        <MessageLabel className="truncate" title={colleague}>
+          {colleague}
+        </MessageLabel>
+      )}
       {!assistant &&
+        !colleague &&
         !report &&
         !part.crossSession &&
         !agentSource &&
@@ -565,6 +585,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
       ref={messageRef}
       part={displayText === undefined ? part : { ...part, text: displayText }}
       contentRef={contentRef}
+      senderLabel={part.sender && behavior.store.senderLabel(part.sender)}
       onReply={behavior.onReplyToMessage}
       onOpenSourceLocation={behavior.openSourceLocation}
       omitArtifactEmbeds={publishedArtifactReferences}

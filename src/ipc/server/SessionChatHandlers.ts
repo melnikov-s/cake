@@ -61,8 +61,8 @@ export const sessionChatHandlers = SessionChatRpc.of({
     sessionChats.removeQueuedMessage(target, partId),
   "sessionChats.steerQueuedMessage": ({ partId, ...target }) =>
     sessionChats.steerQueuedMessage(target, partId),
-  "sessionChats.sendQueuedMessageNow": ({ partId, ...target }) =>
-    sessionChats.sendQueuedMessageNow(target, partId),
+  "sessionChats.sendQueuedMessageNow": ({ partId, confirmSharedRun, ...target }) =>
+    sessionChats.sendQueuedMessageNow(target, partId, confirmSharedRun),
   "sessionChats.queueCommand": sessionChats.queueCommand,
   "sessionChats.inspect": sessionChats.inspect,
   "sessionChats.readAttachment": sessionChats.readAttachment,

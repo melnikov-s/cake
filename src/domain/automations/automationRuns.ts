@@ -11,6 +11,7 @@ import {
   Stream,
   Struct,
 } from "effect";
+import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import { TaskInputReference } from "../../contracts/conversations/task-input";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import {
@@ -81,11 +82,12 @@ const asError = (operation: string) =>
   Effect.mapError((cause: unknown) =>
     cause instanceof AutomationError
       ? cause
-      : automationError(
+      : new AutomationError({
           operation,
-          cause instanceof Error ? cause.message : String(cause),
-          "unavailable",
-        ),
+          code: "unavailable",
+          message: cause instanceof Error ? cause.message : String(cause),
+          ...(cause instanceof Error ? keepSharedRun(cause) : null),
+        }),
   );
 const archiveLocation = (run: AutomationRun) => ({
   cwd: run.workingDirectory,
@@ -692,7 +694,10 @@ export const cancelQueued = Effect.fn("Automations.cancelQueued")(function* (
   );
 });
 
-export const cancelRun = Effect.fn("Automations.cancelRun")(function* (id: AutomationRunId) {
+export const cancelRun = Effect.fn("Automations.cancelRun")(function* (
+  id: AutomationRunId,
+  confirmSharedRun?: string,
+) {
   const run = yield* lookupRun(id);
   const sessions = yield* CakeSessionRuntimes;
   if (
@@ -706,7 +711,7 @@ export const cancelRun = Effect.fn("Automations.cancelRun")(function* (id: Autom
       const handle = yield* (yield* CakeSessionRuntimes)
         .acquireSession(run.sessionId)
         .pipe(asError("cancelRun"));
-      yield* handle.abort().pipe(asError("cancelRun"));
+      yield* handle.abort(undefined, confirmSharedRun).pipe(asError("cancelRun"));
     }),
   );
 });
@@ -716,10 +721,22 @@ export const archive = Effect.fn("Automations.archive")(function* (input: Automa
   if (input.runningSessions === "stop") {
     const ledger = (yield* AutomationRecords).snapshot();
     const running = yield* runningRunIds(ledger);
+    let shared = 0;
     for (const run of ledger.runs.filter(
       (item) => item.automationId === input.automationId && running.has(item.id),
     ))
-      yield* cancelRun(run.id);
+      yield* cancelRun(run.id).pipe(
+        Effect.catchIf(
+          (error) => error.sharedRun !== undefined,
+          () => Effect.sync(() => void (shared += 1)),
+        ),
+      );
+    if (shared)
+      return yield* automationError(
+        "archive",
+        `The automation is archived, but ${shared === 1 ? "one run is" : `${shared} runs are`} still going because other people are using ${shared === 1 ? "it" : "them"}. To stop ${shared === 1 ? "it" : "them"} too, confirm in the run history.`,
+        "invalid-state",
+      );
   }
   return automation;
 });

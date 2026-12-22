@@ -14,6 +14,7 @@ import { DELIVERY_RUNTIME_TIMEOUT } from "./deliveryDeadlines";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { toJsonValue } from "../../utils/to-json-value";
 import type { AttachmentReadInput } from "../../contracts/conversations/attachment-reference-control";
+import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { readColdPage } from "../../services/integrations/history";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
@@ -132,6 +133,7 @@ const asError =
           new SessionChatError({
             operation,
             message: cause instanceof Error ? cause.message : String(cause),
+            ...(cause instanceof Error ? keepSharedRun(cause) : null),
           }),
       ),
     );
@@ -541,11 +543,13 @@ export const promptArtifact = Effect.fn("SessionChats.promptArtifact")(function*
 });
 
 export const abort = Effect.fn("SessionChats.abort")(function* (
-  target: SessionChatTarget & { readonly stop: TurnStop },
+  target: SessionChatTarget & { readonly stop: TurnStop; readonly confirmSharedRun?: string },
 ) {
   // Stop has a priority path: do not put the cancellation signal behind normal
   // message preparation or board-delivery storage work.
-  yield* abortConversation(acquire(target.sessionId), target.stop).pipe(asError("abort"));
+  yield* abortConversation(acquire(target.sessionId), target.stop, target.confirmSharedRun).pipe(
+    asError("abort"),
+  );
   const storage = yield* SessionFamilyStorage;
   yield* storage
     .withNoticeDelivery(
@@ -704,9 +708,10 @@ export const steerQueuedMessage = Effect.fn("SessionChats.steerQueuedMessage")(f
 export const sendQueuedMessageNow = Effect.fn("SessionChats.sendQueuedMessageNow")(function* (
   target: SessionChatTarget,
   partId?: string,
+  confirmSharedRun?: string,
 ) {
   return yield* useConversation(acquire(target.sessionId), (handle) =>
-    handle.sendQueuedMessageNow(partId),
+    handle.sendQueuedMessageNow(partId, confirmSharedRun),
   ).pipe(Effect.map(projectQueuedMessages), asError("sendQueuedMessageNow"));
 });
 

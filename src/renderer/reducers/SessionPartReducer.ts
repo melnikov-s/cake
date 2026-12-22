@@ -74,6 +74,7 @@ export function messageSnapshots(
         // Only reused rows need explicit clears for omitted optional keys.
         ...(resetPresentation
           ? {
+              sender: part.sender,
               voiceLine: part.voiceLine,
               speechEnd: part.speechEnd,
               backgroundInputId: part.backgroundInputId,

@@ -130,6 +130,8 @@ import {
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
+import { shareRuns } from "../helpers/sharedRun";
+import { bob, carol } from "../../fixtures/shared-integration";
 import {
   makeRuntimeRecoveryStorageTestLayer,
   fakeRuntime,
@@ -830,6 +832,39 @@ it.effect("Project Chat and Project Session stops record only trusted attributio
     });
     expect(yield* f.call("sessions.abort", input)).toMatchObject({ ok: false });
     expect(f.stops).toHaveLength(3);
+  }),
+);
+
+it.effect("an agent cannot stop other people's work without confirming exactly that run", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const run: { id: string; participants: (typeof bob)[] } = { id: "one", participants: [bob] };
+    const shared = shareRuns(Context.get(f.context, CakeSessionRuntimes), () => run);
+    const context = Context.add(f.context, CakeSessionRuntimes, shared.sessions);
+    const abort = (input: JsonObject = {}) =>
+      agentControl
+        .invoke("sessions.abort", { sessionId: target, ...input }, caller)
+        .pipe(Effect.provide(context));
+    f.active.add(target);
+    const refused = yield* Effect.flip(abort({ reason: "Changed direction" }));
+    expect(refused.message).toContain(
+      'Nothing was stopped, because other people are using this run. This run includes messages from "Bob Lee".',
+    );
+    const confirmation = /confirmSharedRun: "([^"]+)"/.exec(refused.message)?.[1] ?? "";
+    run.participants = [bob, carol];
+    expect((yield* Effect.flip(abort({ confirmSharedRun: confirmation }))).message).toContain(
+      '"Bob Lee" and "Carol Diaz"',
+    );
+    run.id = "two";
+    expect((yield* Effect.flip(abort({ confirmSharedRun: confirmation }))).message).toContain(
+      "already ended",
+    );
+    expect(f.stops).toEqual([]);
+    run.id = "one";
+    run.participants = [bob];
+    expect(yield* abort({ confirmSharedRun: confirmation })).toMatchObject({ ok: true });
+    expect(shared.stops).toEqual([{ sessionId: target, confirmSharedRun: confirmation }]);
+    expect(f.stops).toHaveLength(1);
   }),
 );
 

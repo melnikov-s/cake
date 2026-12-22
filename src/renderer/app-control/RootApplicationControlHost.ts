@@ -340,19 +340,23 @@ export function createRootApplicationControlHost(
             { signal: capabilities.signal },
           );
         }),
-      sendQueuedMessageNow: (sessionId, partId) =>
+      sendQueuedMessageNow: (sessionId, partId, confirmSharedRun) =>
         capabilities.applicationControlStore().runOperation(async () => {
           await capabilities.prepareSessionChat(sessionId);
           return capabilities.client.sessionChats.sendQueuedMessageNow(
-            { sessionId, partId },
+            {
+              sessionId,
+              partId,
+              ...(confirmSharedRun === undefined ? null : { confirmSharedRun }),
+            },
             { signal: capabilities.signal },
           );
         }),
-      abort: (sessionId, stop) =>
+      abort: (sessionId, stop, confirmSharedRun) =>
         capabilities.applicationControlStore().runOperation(async () => {
           await capabilities.prepareSessionChat(sessionId);
           return capabilities.client.sessionChats.abort(
-            { sessionId, stop },
+            { sessionId, stop, ...(confirmSharedRun === undefined ? null : { confirmSharedRun }) },
             { signal: capabilities.signal },
           );
         }),

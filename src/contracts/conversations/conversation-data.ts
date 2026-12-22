@@ -8,6 +8,7 @@ import { ThinkingLevel } from "../pi/model-data";
 import { CrossSessionMessageMetadata } from "./cross-session-message";
 import { ProjectSessionPresentationMode } from "../project-sessions/project-session-presentation";
 import { ConversationResponseMode } from "./response-mode-reminders";
+import { sharedRunField } from "./shared-run";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const boundedText = Schema.String.check(Schema.isMaxLength(262_144));
@@ -39,6 +40,7 @@ export interface SessionChatConfiguration extends Schema.Schema.Type<
 export class SessionChatError extends Schema.TaggedError<SessionChatError>()("SessionChatError", {
   operation: Schema.String,
   message: Schema.String,
+  ...sharedRunField,
 }) {}
 
 export const SessionChatPromptInput = Schema.Struct({

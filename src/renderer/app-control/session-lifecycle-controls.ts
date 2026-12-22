@@ -96,7 +96,7 @@ export const sessionLifecycleControls = [
       const target = { workspacePath, sessionId };
       if (!isActiveSessionActivity(host.state.sessionActivity(sessionId)))
         return { ok: false, command, error: "That session is not currently running." };
-      await host.sessions.abort(sessionId, stop);
+      await host.sessions.abort(sessionId, stop, input.confirmSharedRun);
       return { ok: true, command, target, status: "stopping" };
     },
   }),

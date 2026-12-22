@@ -27,6 +27,7 @@ import {
 import { QueuedSessionCommand } from "../conversations/session-query-data";
 import { SESSION_TITLE_MAX_LENGTH } from "../conversations/session-contract";
 import { messageRefsSchema } from "../conversations/message-reference";
+import { confirmSharedRunField, sharedRunGuidance } from "../conversations/shared-run";
 import { inputRefsSchema } from "../conversations/task-input";
 import { promptFilesSchema, promptFilesGuidance } from "../conversations/prompt-files";
 import {
@@ -245,6 +246,7 @@ export const windowControlDefinitions = {
     args: Schema.Struct({
       ...sessionIdTargetSchema.fields,
       partId: bounded(1, 256),
+      ...confirmSharedRunField,
     }),
     scope: "global",
     discovery: {
@@ -401,6 +403,7 @@ export const windowControlDefinitions = {
       summary: "Stop active turn",
       guidance: [
         "Stop is stopped, not failed/needs-attention; owed result settles silently. Include a short reason.",
+        sharedRunGuidance,
       ],
     },
   },

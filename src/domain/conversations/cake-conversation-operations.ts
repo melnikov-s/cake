@@ -35,9 +35,16 @@ import {
   sessionPurposeSetDefinition,
 } from "../../contracts/project-sessions/session-purpose-control";
 import { PiPendingMessageReorder } from "../../contracts/conversations/pending-message-data";
+import { confirmSharedRunField, sharedRunGuidance } from "../../contracts/conversations/shared-run";
+import { AgentSessionAbortInput } from "../../contracts/application/backend-agent-control";
 
 import type { RuntimeOperationApi } from "../../contracts/agent/cake-operation-api";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
+
+const queuedTarget = {
+  sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  partId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+};
 
 export function createConversationOperations(
   api: () => RuntimeOperationApi,
@@ -318,11 +325,12 @@ export function createConversationOperations(
         guidance: [
           "Call sessions.pending first and pass the item's partId (not its itemId).",
           "These operations apply equally to user and agent-sent messages. Cancellation removes only the selected message, including pending steering; send-now bypasses both lanes.",
+          ...(command === "sessions.send-now" ? [sharedRunGuidance] : []),
         ],
-        inputSchema: Schema.Struct({
-          sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-          partId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-        }),
+        inputSchema:
+          command === "sessions.send-now"
+            ? Schema.Struct({ ...queuedTarget, ...confirmSharedRunField })
+            : Schema.Struct(queuedTarget),
         examples: [{ input: { sessionId: "child-session-id", partId: "queued-follow-up-...-1" } }],
         result:
           "Remaining steering/follow-up counts; inspect sessions.pending for item identities.",
@@ -348,10 +356,9 @@ export function createConversationOperations(
       summary: "Stop active turn",
       guidance: [
         "Use this to stop a running child, Project Session or native Side Chat without resolving or deleting it; the conversation remains available for later messages.",
+        sharedRunGuidance,
       ],
-      inputSchema: Schema.Struct({
-        sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-      }),
+      inputSchema: AgentSessionAbortInput,
       examples: [{ input: { sessionId: "target-session-id" } }],
       result: "A confirmed stopping status, or an error when the target is not running.",
       execute: invokeAppControl("sessions.abort"),

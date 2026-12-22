@@ -10,6 +10,7 @@ import {
 } from "r-state-tree";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { UiPart } from "../../contracts/conversations/session-contract";
+import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import { toolOperationName } from "../../utils/cake-tool";
 import {
   historicalSubagentRuns,
@@ -264,6 +265,8 @@ export class SubagentActivityStore extends Store<{
     try {
       return await run(SubagentHandleId.make(this.run(key)!.handleId!));
     } catch (error) {
+      // The worker's chat asks before ending other people's work.
+      if (error instanceof Error && sharedRunOf(error)) throw error;
       if (!this.signal.aborted)
         this.commandErrors = {
           ...this.commandErrors,
@@ -279,6 +282,7 @@ export class SubagentActivityStore extends Store<{
     operation: "remove" | "steer" | "send-now" | "reorder" | "update",
     position?: number,
     text?: string,
+    confirmSharedRun?: string,
   ) {
     const entry = queuedPrompts(this.run(key)?.parts ?? []).find((item) => item.id === partId);
     if (!entry) return false;
@@ -292,6 +296,7 @@ export class SubagentActivityStore extends Store<{
           ...(text === undefined ? null : { text }),
           ...(position === undefined ? null : { position }),
           ...(entry.itemId ? { itemId: entry.itemId } : null),
+          ...(confirmSharedRun === undefined ? null : { confirmSharedRun }),
         },
         { signal: this.signal },
       );
@@ -440,8 +445,8 @@ export class SubagentActivityStore extends Store<{
           },
       stopAndSendQueuedPrompt: run.queued
         ? undefined
-        : async (id) => {
-            await this.editQueue(run.key, id, "send-now");
+        : async (id, confirmSharedRun) => {
+            await this.editQueue(run.key, id, "send-now", undefined, undefined, confirmSharedRun);
           },
       reorderQueuedPrompt: run.queued
         ? undefined
@@ -452,12 +457,16 @@ export class SubagentActivityStore extends Store<{
         void this.editQueue(run.key, id, "remove");
       },
       editQueuedPrompt: (id, text) => this.editQueue(run.key, id, "update", undefined, text),
-      abort: async () => {
+      abort: async (confirmSharedRun) => {
         const current = this.run(run.key);
         if (!current?.handleId || current.released) return;
         await this.command(run.key, (handleId) =>
           this.client.subagents.abort(
-            { parentSessionId: this.props.sessionId, handleId },
+            {
+              parentSessionId: this.props.sessionId,
+              handleId,
+              ...(confirmSharedRun === undefined ? null : { confirmSharedRun }),
+            },
             { signal: this.signal },
           ),
         );

@@ -900,15 +900,20 @@ export const invoke: (
               : yield* chatTargets.acquireAvailable(sessionId);
           const snapshot = yield* handle.snapshot();
           if (!snapshot.streaming) return fail("That session is not currently running.");
-          const reason = invocation.arguments.reason;
+          const { reason, confirmSharedRun } = invocation.arguments;
+          const confirmed = confirmSharedRun === undefined ? null : { confirmSharedRun };
           if (location && handle.profile === "ProjectSession") {
             const stop = yield* projectSessionStop(location, caller, reason);
-            yield* sessionChats.abort({ sessionId, stop });
+            yield* sessionChats.abort({ sessionId, stop, ...confirmed });
           } else {
             const stop: TurnStop = caller
               ? { by: "session", sessionId: caller.sessionId, title: caller.title }
               : { by: "user" };
-            yield* sessionChats.abort({ sessionId, stop: reason ? { ...stop, reason } : stop });
+            yield* sessionChats.abort({
+              sessionId,
+              stop: reason ? { ...stop, reason } : stop,
+              ...confirmed,
+            });
           }
           return toJsonValue({
             ok: true,

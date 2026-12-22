@@ -40,6 +40,8 @@ import type { AutomationSchedule } from "../../../src/contracts/automations/auto
 import * as worker from "../../../src/domain/automations/automationWorker";
 import { automationDefinition, automationFixture } from "../helpers/automationFixture";
 import { automationSourceFixture } from "../helpers/automationSourceFixture";
+import { shareRuns } from "../helpers/sharedRun";
+import { bob } from "../../fixtures/shared-integration";
 import * as definitions from "../../../src/domain/automations/automationDefinitions";
 import * as runs from "../../../src/domain/automations/automationRuns";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
@@ -136,6 +138,38 @@ describe("automation lifecycle and execution", () => {
           yield* waitForSettlement(f, next.sessionId);
         }).pipe(Effect.provide(f.context));
       }),
+  );
+  it.effect("a run that other people use needs its own confirmation, also when archiving", () =>
+    Effect.gen(function* () {
+      const f = yield* automationFixture();
+      const shared = shareRuns(f.sessions, (sessionId) =>
+        sessionId === sharedId ? { id: "run", startedBy: bob } : undefined,
+      );
+      let sharedId = "";
+      yield* Effect.gen(function* () {
+        const a = yield* definitions.create({
+          definition: automationDefinition({ overlap: "parallel" }),
+          initialState: "active",
+        });
+        yield* runs.trigger(a.id);
+        sharedId = (yield* Queue.take(f.started)).sessionId;
+        yield* runs.trigger(a.id);
+        const alone = yield* Queue.take(f.started);
+        const run = yield* runs.runForSession(sharedId);
+
+        const refused = yield* Effect.flip(runs.cancelRun(run.id));
+        expect(refused.sharedRun).toMatchObject({ startedBy: bob });
+        const archived = yield* Effect.flip(
+          runs.archive({ automationId: a.id, runningSessions: "stop" }),
+        );
+        expect(archived.message).toMatch(/is archived, but one run is still going/);
+        expect(shared.stops.map(({ sessionId }) => sessionId)).toEqual([alone.sessionId]);
+        expect((yield* runs.runForSession(sharedId)).status._tag).toBe("running");
+
+        yield* runs.cancelRun(run.id, refused.sharedRun?.confirmation);
+        expect((yield* runs.runForSession(sharedId)).status._tag).toBe("canceled");
+      }).pipe(Effect.provide(Context.add(f.context, CakeSessionRuntimes, shared.sessions)));
+    }),
   );
   it.effect.each(["auto-resolve", "keep-for-review"] as const)(
     "%s uses real in-place archive storage, restores without rerunning, and drains queued executions",

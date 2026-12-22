@@ -222,9 +222,25 @@ export interface IntegrationInput {
   readonly metadata?: Options;
 }
 export type InputReceipt = "pending" | "consumed" | "canceled";
+/**
+ * One of the people using a session. Leave it out unless several people can use the session.
+ * Cake shows `name` and `id` as plain text and shortens long ones; never put markup in them.
+ */
+export interface IntegrationSender {
+  /** Whether this is the person using Cake. Cake never works this out from `name` or `id`. */
+  readonly isCurrentUser: boolean;
+  readonly name?: string;
+  /**
+   * Stable identity, such as an email address. Cake shows it when there is no name, and when
+   * the name alone would mislead, for example because two people share it.
+   */
+  readonly id?: string;
+}
 export interface IntegrationMessage {
   readonly id: string;
   readonly role: "user" | "assistant" | "system" | "tool";
+  /** Who wrote a user message. Without it, the message is shown as the user's own. */
+  readonly sender?: IntegrationSender;
   readonly text: string;
   readonly turnId?: string;
   readonly timestamp?: number;
@@ -356,6 +372,8 @@ export type IntegrationPart = { readonly id: string; readonly originalHistory?: 
   | {
       readonly kind: "text";
       readonly role: "user" | "assistant";
+      /** Who wrote a user message. Without it, the message is shown as the user's own. */
+      readonly sender?: IntegrationSender;
       /** Original user input identity, separate from the native message and display IDs. */
       readonly turnId?: string;
       readonly text: string;
@@ -537,6 +555,18 @@ export interface IntegrationCommand {
   /** Enter runs a command (default). A skill is completed in the composer to add a request. */
   readonly kind?: "command" | "skill";
 }
+/**
+ * The run that Stop would end now. Report it when several people use the session. Cake asks
+ * before it ends a run that anyone other than the current user started or wrote in.
+ */
+export interface IntegrationRun {
+  /** Names this run only: the next run needs another ID, even if the same person starts it. */
+  readonly id: string;
+  /** Who started it. If you cannot name someone else, `{ isCurrentUser: false }` is enough. */
+  readonly startedBy?: IntegrationSender;
+  /** Everyone whose messages are part of it so far. */
+  readonly participants?: readonly IntegrationSender[];
+}
 export interface IntegrationSnapshot {
   readonly messages: readonly IntegrationMessage[];
   /** When present these replace messages for display. Keep recoverable originals in messages or use text parts with entryId and responseToTurnIds. */
@@ -570,6 +600,11 @@ export interface IntegrationSnapshot {
    * as a development server. Emit a new snapshot when it changes.
    */
   readonly backgroundWork?: boolean;
+  /**
+   * Who the running work belongs to. Emit a new snapshot as soon as it changes, for example
+   * when someone joins. Cake forgets it when a snapshot leaves it out or nothing is running.
+   */
+  readonly run?: IntegrationRun;
   /** Include the live pause state when queue.pause is supported. */
   readonly queuePaused?: boolean;
 }
@@ -620,7 +655,11 @@ export interface IntegrationQueue {
   move?(turnId: string, beforeTurnId?: string): Promise<void>;
   /** Promote an already queued turn. This is distinct from submitting a new steer. */
   steer?(turnId: string): Promise<void>;
-  sendNow?(turnId: string): Promise<void>;
+  /**
+   * End the current run and send this input. `run` is present if you report runs, and names the
+   * one the user chose to end. If another run is current by then, reject and stop nothing.
+   */
+  sendNow?(turnId: string, run?: Pick<IntegrationRun, "id">): Promise<void>;
 }
 export interface IntegrationSession {
   /** Resolved native identity when the host did not request a specific session. */
@@ -640,7 +679,11 @@ export interface IntegrationSession {
   snapshot(): Promise<IntegrationSnapshot>;
   /** Resolve on durable acceptance, not completion. Reject unsupported delivery modes. */
   submit(input: IntegrationInput, signal?: AbortSignal): Promise<void | string>;
-  stop(reason?: Options): Promise<void>;
+  /**
+   * End the current run. `run` is present if you report runs, and names the one the user chose
+   * to stop. If another run is current by then, reject and stop nothing.
+   */
+  stop(reason?: Options, run?: Pick<IntegrationRun, "id">): Promise<void>;
   close(): Promise<void>;
   readonly queue?: IntegrationQueue;
   receipt?(turnId: string): Promise<InputReceipt | undefined>;

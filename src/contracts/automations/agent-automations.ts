@@ -16,7 +16,7 @@ import {
   AutomationCreateInput,
   AutomationHistoryInput,
   AutomationOccurrenceTarget,
-  AutomationRunTarget,
+  AutomationCancelRunInput,
   AutomationTarget,
 } from "./automation-control";
 
@@ -58,7 +58,7 @@ export const AutomationAgentInvocation = Schema.Union([
   operation("automations.archive", AutomationArchiveInput),
   operation("automations.trigger", AutomationTarget),
   operation("automations.history", AutomationHistoryInput),
-  operation("automations.cancel-run", AutomationRunTarget),
+  operation("automations.cancel-run", AutomationCancelRunInput),
   operation("automations.cancel-queued", AutomationOccurrenceTarget),
   operation("automations.notes", AutomationNotesTarget),
   operation("automations.read-note", AutomationNoteTarget),
@@ -143,7 +143,8 @@ export const automationToolDescriptions = [
   {
     command: "automations.cancel-run",
     summary: "Stop running automation session",
-    result: "Run identity after requesting cancellation.",
+    result:
+      "Run identity after requesting cancellation. If other people are using the run, nothing is stopped; the error names them and says how to confirm.",
   },
   {
     command: "automations.cancel-queued",

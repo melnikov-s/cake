@@ -12,6 +12,7 @@ import type { CanvasSnapshot } from "../../contracts/project-canvas/project-canv
 import type { ArtifactExecutionStatus } from "../../contracts/artifacts/global-artifact-control";
 import type { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import type { DictationError } from "../../contracts/dictation/dictation-data";
+import type { SharedRun } from "../../contracts/conversations/shared-run";
 import type { EditorColorTheme } from "../../contracts/themes/color-theme";
 import type {
   PrepareFileLocation,
@@ -826,6 +827,8 @@ export class ClientError extends Error {
   readonly _tag = "ClientError";
   readonly domainFailure: ClientDomainFailure | undefined;
   readonly dictationFailure: DictationError | undefined;
+  /** Whose work a refused stop would have ended. */
+  readonly sharedRun: SharedRun | undefined;
 
   constructor(
     readonly kind: ClientErrorKind,
@@ -835,11 +838,13 @@ export class ClientError extends Error {
     options?: ErrorOptions & {
       readonly domainFailure?: ClientDomainFailure;
       readonly dictationFailure?: DictationError;
+      readonly sharedRun?: SharedRun;
     },
   ) {
     super(message, options);
     this.name = "ClientError";
     this.domainFailure = options?.domainFailure;
     this.dictationFailure = options?.dictationFailure;
+    this.sharedRun = options?.sharedRun;
   }
 }

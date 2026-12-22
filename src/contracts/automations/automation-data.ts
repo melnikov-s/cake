@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { AgentListInput } from "../agent/agent-list-data";
 import { SessionChatConfiguration } from "../conversations/conversation-data";
 import { attachmentSchema } from "../conversations/session-contract";
+import { sharedRunField } from "../conversations/shared-run";
 import { GitHubDeliveryId, GitHubReviewData, GitHubWebhookFilter } from "./github-webhooks";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -246,4 +247,5 @@ export class AutomationError extends Schema.TaggedError<AutomationError>()("Auto
   operation: Schema.String,
   code: Schema.Literals(["not-found", "invalid-configuration", "invalid-state", "unavailable"]),
   message: reason,
+  ...sharedRunField,
 }) {}

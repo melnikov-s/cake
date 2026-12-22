@@ -4,6 +4,7 @@ import { Button } from "../ui/button";
 import { Callout } from "../ui/callout";
 import { LoadingState } from "../ui/loading-state";
 import { SessionIdLink } from "../ui/session-id-link";
+import { SharedRunDialog } from "../shared-run-dialog";
 import { MarkdownLink } from "../ai-elements/markdown";
 import { messageReference } from "../../../contracts/conversations/message-reference";
 
@@ -21,6 +22,7 @@ export const AutomationRuns = observer(function AutomationRuns() {
           Refresh
         </Button>
       </header>
+      <SharedRunDialog store={history.sharedRunPrompt} />
       {history.error && (
         <Callout variant="error" role="alert">
           {history.error}

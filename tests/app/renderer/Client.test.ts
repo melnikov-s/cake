@@ -320,6 +320,27 @@ describe("Client transport and device integration", () => {
     ).toBe(true);
   });
 
+  it("keeps whose work a refused stop would have ended", async () => {
+    const sharedRun = {
+      confirmation: "run-people",
+      startedBy: { isCurrentUser: false, name: "Bob Lee" },
+      joinedBy: [],
+    };
+    await using transport = commandClientFinishTransport(() => ({
+      _tag: "Failure",
+      cause: [
+        {
+          _tag: "Fail",
+          error: { _tag: "SessionChatError", operation: "abort", message: "Refused", sharedRun },
+        },
+      ],
+    }));
+    const client = makeClient(transport.runtime);
+    await expect(
+      client.sessionChats.abort({ sessionId: "session", stop: { by: "user" } }),
+    ).rejects.toMatchObject({ kind: "rejected", message: "Refused", sharedRun });
+  });
+
   it("does not dispatch offline browser sends or stops, and distinguishes a known rejection from lost delivery", async () => {
     let connected = false;
     const uncertain = vi.fn();

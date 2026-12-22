@@ -45,7 +45,7 @@ export const automationHandlers = AutomationRpc.of({
   "automations.archive": runs.archive,
   "automations.trigger": (input) => runs.trigger(input.automationId),
   "automations.history": definitions.history,
-  "automations.cancelRun": (input) => runs.cancelRun(input.runId),
+  "automations.cancelRun": (input) => runs.cancelRun(input.runId, input.confirmSharedRun),
   "automations.notes": ({ automationId, before, limit }) =>
     definitions
       .lookup(automationId)

@@ -4,6 +4,8 @@ import type {
   IntegrationInput,
   IntegrationMessage,
   IntegrationObservation,
+  IntegrationPart,
+  IntegrationSender,
   IntegrationSnapshot,
   SessionBinding,
 } from "../../integration-sdk";
@@ -18,6 +20,7 @@ import {
   type SessionUsage,
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { readMessageSender } from "../../contracts/conversations/message-sender";
 import type { SessionCards } from "../../contracts/conversations/session-card";
 import { withCards } from "./cards";
 
@@ -38,6 +41,7 @@ export function integrationMessages(snapshot: IntegrationSnapshot): readonly Int
       {
         id: part.entryId ?? part.id,
         role: part.role,
+        ...(part.sender ? { sender: part.sender } : null),
         text: part.text,
         ...(turnId ? { turnId } : null),
         ...(part.requestedAt !== undefined ? { timestamp: part.requestedAt } : null),
@@ -107,10 +111,21 @@ function displayPart(value: UiPart): UiPart {
       return part;
   }
 }
+/** Only a user message has a sender. The names in it are other people's text. */
+const senderField = (role: string, sender: IntegrationSender | undefined) => {
+  const read = role === "user" ? readMessageSender(sender) : undefined;
+  return read ? { sender: read } : null;
+};
+/** Checked before decoding, so that an unusable sender cannot cost the conversation. */
+function withReadSender(part: IntegrationPart): IntegrationPart {
+  if (part.kind !== "text" || !("sender" in part)) return part;
+  const { sender, ...rest } = part;
+  return { ...rest, ...senderField(part.role, sender) };
+}
 /** A message from another session arrives as text in Cake's own envelope. Integrations that
- * supply parts store it as they received it, so the sender is read from the text, as it is for
+ * supply parts store it as they received it, so its session is read from the text, as it is for
  * plain messages, and never from a field the integration set. */
-function withSender(part: UiPart): UiPart {
+function withCrossSession(part: UiPart): UiPart {
   if (part.kind !== "text" || part.role !== "user") return part;
   const cross = parseCrossSessionMessage(part.text);
   return cross ? { ...part, text: cross.text, crossSession: cross.metadata } : part;
@@ -128,9 +143,9 @@ export function projectSnapshot(
   const { model, messages } = snapshot;
   const builtin = binding.integrationId === "pi";
   const parts =
-    snapshot.parts ??
+    (builtin ? snapshot.parts : snapshot.parts?.map(withReadSender)) ??
     messages.map((message, index): UiPart => {
-      const { role, id, text, turnId } = message;
+      const { role, id, text, turnId, sender } = message;
       if (role === "system" || role === "tool")
         return { kind: "context", id, title: role === "tool" ? "Tool" : "Context", text };
       const cross = role === "user" ? parseCrossSessionMessage(text) : undefined;
@@ -139,6 +154,7 @@ export function projectSnapshot(
         id,
         entryId: id,
         role,
+        ...senderField(role, sender),
         text: cross?.text ?? text,
         ...(cross ? { crossSession: cross.metadata } : null),
         ...(role === "assistant" && turnId ? { responseToTurnIds: [turnId] } : null),
@@ -240,7 +256,7 @@ export function projectSnapshot(
     parts: decoded.parts.flatMap((part, index) =>
       index >= originals.length
         ? [part]
-        : withCards(withSender(displayPart(part)), cards, binding.sessionId),
+        : withCards(withCrossSession(displayPart(part)), cards, binding.sessionId),
     ),
   };
 }
@@ -296,11 +312,15 @@ export function projectActivity(
   >,
   builtin: boolean,
 ) {
-  const decoded = Schema.decodeUnknownSync(PresentationEvent)({ ...event, sessionId });
+  const decoded = Schema.decodeUnknownSync(PresentationEvent)({
+    ...event,
+    ...(event.type === "part-updated" && !builtin ? { part: withReadSender(event.part) } : null),
+    sessionId,
+  });
   if (builtin) return decoded;
   switch (decoded.type) {
     case "part-updated":
-      return { ...decoded, part: withSender(displayPart(decoded.part)) };
+      return { ...decoded, part: withCrossSession(displayPart(decoded.part)) };
     case "usage-updated":
       return { ...decoded, usage: displayUsage(decoded.usage) };
     case "extension-ui":

@@ -1,4 +1,5 @@
-import { Store, observable } from "r-state-tree";
+import { Store, child, createStore, observable } from "r-state-tree";
+import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import type {
   AutomationId,
   AutomationOccurrence,
@@ -7,6 +8,7 @@ import type {
   AutomationRunId,
 } from "../../contracts/automations/automation-data";
 import { ClientContext } from "./context/ClientContext";
+import { SharedRunPromptStore } from "./SharedRunPromptStore";
 
 /** Occurrence provenance and real run links, independently paged from definition and memory. */
 export class AutomationHistoryStore extends Store {
@@ -84,8 +86,20 @@ export class AutomationHistoryStore extends Store {
     }
   }
 
-  async cancelRun(runId: AutomationRunId) {
-    return this.change(() => this.client.automations.cancelRun({ runId }, { signal: this.signal }));
+  @child
+  get sharedRunPrompt(): SharedRunPromptStore {
+    return createStore(SharedRunPromptStore, {});
+  }
+
+  cancelRun(runId: AutomationRunId) {
+    return this.sharedRunPrompt.attempt("stop", async (confirmSharedRun) => {
+      await this.change(() =>
+        this.client.automations.cancelRun(
+          { runId, ...(confirmSharedRun === undefined ? null : { confirmSharedRun }) },
+          { signal: this.signal },
+        ),
+      );
+    });
   }
   async cancelQueued(occurrenceId: AutomationOccurrenceId) {
     return this.change(() =>
@@ -102,6 +116,7 @@ export class AutomationHistoryStore extends Store {
       await this.load();
       return true;
     } catch (error) {
+      if (error instanceof Error && sharedRunOf(error)) throw error;
       if (!this.signal.aborted) this.error = error instanceof Error ? error.message : String(error);
       return false;
     } finally {

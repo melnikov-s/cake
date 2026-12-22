@@ -37,6 +37,8 @@ import {
   type ScheduledMessageCapabilities,
 } from "./ScheduledMessageInteractionStore";
 import { PromptCacheStore } from "./PromptCacheStore";
+import { SharedRunPromptStore } from "./SharedRunPromptStore";
+import { senderLabels } from "../../contracts/conversations/message-sender";
 import type { ContextInspectorStore } from "./ContextInspectorStore";
 import type { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 import {
@@ -148,7 +150,8 @@ export interface ChatStoreProps {
   editLastUserMessage?(entryId: string): boolean | undefined;
   isDraftSession?(): boolean;
   editingMessage?(): boolean;
-  abort?(): Promise<void>;
+  /** Throws only the backend's refusal to end other people's work; see SharedRunPromptStore. */
+  abort?(confirmSharedRun?: string): Promise<void>;
   attachments?(): Attachment[];
   addPastedImages?(files: readonly File[]): Promise<void>;
   /** Explains why pasted images were refused by the active model. */
@@ -171,7 +174,8 @@ export interface ChatStoreProps {
   queuePaused?(): boolean;
   setQueuePaused?(paused: boolean): Promise<void>;
   steerQueuedPrompt?(id: string): void | boolean | Promise<void | boolean>;
-  stopAndSendQueuedPrompt?(id: string): void | Promise<void>;
+  /** Ends the current run too, so it refuses like `abort`. */
+  stopAndSendQueuedPrompt?(id: string, confirmSharedRun?: string): void | Promise<void>;
   reorderQueuedPrompt?(id: string, position: number): void | Promise<void>;
   editQueuedPrompt?(id: string, text: string): Promise<boolean>;
   removeQueuedPrompt?(id: string): void;
@@ -404,6 +408,11 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
 
   @child
+  get sharedRunPrompt(): SharedRunPromptStore {
+    return createStore(SharedRunPromptStore, { stoppable: () => this.canStop });
+  }
+
+  @child
   get promptCache(): PromptCacheStore {
     return createStore(PromptCacheStore, {
       parts: this.props.parts,
@@ -428,6 +437,15 @@ export class ChatStore extends Store<ChatStoreProps> {
   get transcriptParts() {
     const historical = this.projectChatScrollNavigator?.window;
     return historical ? visibleTranscriptParts(historical.parts) : this.parts;
+  }
+  /** What to call each person in this conversation, telling apart those who share a name. */
+  @computed
+  get senderLabel() {
+    return senderLabels(
+      this.transcriptParts.flatMap((part) =>
+        part.kind === "text" && part.sender ? [part.sender] : [],
+      ),
+    );
   }
   get streaming() {
     return this.props.streaming();
@@ -1059,7 +1077,9 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   stopAndSendQueuedPrompt(id: string) {
     if (!this.canStopAndSendQueuedPrompt) return;
-    return this.props.stopAndSendQueuedPrompt?.(id);
+    return this.sharedRunPrompt.attempt("send", (confirmSharedRun) =>
+      this.props.stopAndSendQueuedPrompt?.(id, confirmSharedRun),
+    );
   }
   reorderQueuedPrompt(id: string, position: number) {
     if (!this.canReorderQueuedPrompt) return;
@@ -1085,7 +1105,9 @@ export class ChatStore extends Store<ChatStoreProps> {
     this.props.editLastUserMessage?.(entryId);
   }
   abort() {
-    return this.props.abort?.() ?? Promise.resolve();
+    return this.sharedRunPrompt.attempt("stop", (confirmSharedRun) =>
+      this.props.abort?.(confirmSharedRun),
+    );
   }
   async addPastedImages(files: readonly File[]) {
     this.pendingImagePastes += 1;

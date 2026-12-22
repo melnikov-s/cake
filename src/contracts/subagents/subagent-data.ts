@@ -5,6 +5,7 @@ import { ParentContinuation } from "../conversations/parent-continuation";
 import { ThinkingLevel } from "../models/catalog";
 import { inputRefsSchema } from "../conversations/task-input";
 import { messageRefsSchema, ReadableMessageReference } from "../conversations/message-reference";
+import { sharedRunField } from "../conversations/shared-run";
 
 const nonEmptyBoundedString = (maximum: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum));
@@ -178,4 +179,5 @@ export interface SubagentWorkerTarget extends Schema.Schema.Type<typeof Subagent
 export class SubagentError extends Schema.TaggedError<SubagentError>()("SubagentError", {
   operation: Schema.String,
   message: Schema.String,
+  ...sharedRunField,
 }) {}

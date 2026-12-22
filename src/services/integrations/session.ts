@@ -31,6 +31,7 @@ import type {
   IntegrationObservation,
   IntegrationHost,
   IntegrationInput,
+  IntegrationRun,
   IntegrationSnapshot,
   ModelSelection,
   SessionBinding,
@@ -59,6 +60,7 @@ import {
 } from "./cards";
 import { snapshotTitle } from "./attach";
 import { trackRunningTurns } from "./running-turns";
+import { trackSharedRun } from "./shared-run";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
   completedReply,
@@ -167,11 +169,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     });
   const outcomes = new Map<string, "complete" | "failed" | "aborted">();
   const runningTurns = trackRunningTurns(turns, (ended) => closeIntegrationQuestions(host, ended));
+  const currentRun = trackSharedRun();
   /** Every live report enters here, before it waits in the event queue. */
   const receive = (event: IntegrationObservation) => {
     if (closed) return;
     runningTurns.observe(event);
     noteWork();
+    currentRun.observe(event);
     Queue.offerUnsafe(events, event);
   };
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
@@ -243,6 +247,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let liveActivity = false;
   const observed = (value: IntegrationSnapshot) => {
     observedCount ??= integrationMessages(value).length;
+    // Later reads can be older than the last live report.
+    if (!currentRun.known()) currentRun.report(value);
     return value;
   };
   const syncMetadata = Effect.fn("Integrations.syncMetadata")(function* (
@@ -995,7 +1001,28 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       }),
     );
   });
-  const commands = sessionCommands(session, binding, host, storage, active, changed, refreshQueue);
+  /** Ends the current run only if that needs no confirmation or has the right one. The check and
+   * the end are one step, so the integration cannot report another run in between. */
+  const endRun = async <A>(
+    confirmSharedRun: string | undefined,
+    end: (run: Pick<IntegrationRun, "id"> | undefined) => A | Promise<A>,
+  ) => {
+    if (retain && !currentRun.known())
+      await session.snapshot().then(observed, () => {
+        // An integration that cannot describe its session has named nobody else. Let it stop.
+      });
+    return end(currentRun.admit(confirmSharedRun));
+  };
+  const commands = sessionCommands(
+    session,
+    binding,
+    host,
+    storage,
+    active,
+    changed,
+    refreshQueue,
+    endRun,
+  );
   const guarded = <A>(effect: Effect.Effect<A, SessionRuntimeError>) =>
     queueEdits.withPermit(
       (options.checkExecution ?? Effect.void).pipe(
@@ -1047,7 +1074,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     removeQueuedMessage: (id) => edited(commands.removeQueuedMessage(id)),
     setQueuePaused: (paused) => guarded(commands.setQueuePaused(paused)),
     steerQueuedMessage: (id) => edited(commands.steerQueuedMessage(id)),
-    sendQueuedMessageNow: (id) => edited(commands.sendQueuedMessageNow(id)),
+    sendQueuedMessageNow: (...args) => edited(commands.sendQueuedMessageNow(...args)),
     executeCommand: (...args) => guarded(commands.executeCommand(...args)),
     queueCommand: (...args) => guarded(commands.queueCommand(...args)),
     editMessage: (...args) => guarded(commands.editMessage(...args)),
@@ -1078,14 +1105,18 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       send("follow-up", text, files, markdown, mode, undefined, response),
     steer: (text, files, markdown, mode, response) =>
       send("steer", text, files, markdown, mode, undefined, response),
-    abort: (stop) =>
-      run("stop", async () => {
-        if (stop) for (const item of turns.values()) item.stop = stop;
-        const stopping = session.stop(stop ? object(stop) : undefined);
-        // An open question must close even if the integration never aborts its tool call.
-        interruptIntegrationCalls(host);
-        await stopping;
-      }).pipe(
+    checkStop: (confirmSharedRun) => run("stop", () => endRun(confirmSharedRun, () => undefined)),
+    abort: (stop, confirmSharedRun) =>
+      run("stop", () =>
+        endRun(confirmSharedRun, async (target) => {
+          if (stop) for (const item of turns.values()) item.stop = stop;
+          const reason = stop ? object(stop) : undefined;
+          const stopping = target ? session.stop(reason, target) : session.stop(reason);
+          // An open question must close even if the integration never aborts its tool call.
+          interruptIntegrationCalls(host);
+          await stopping;
+        }),
+      ).pipe(
         // Like Pi, an explicit stop keeps the remaining journaled inputs paused on restart.
         Effect.tap(() =>
           journalSafely(journalState("stopped"), "Could not persist the stop for restart"),

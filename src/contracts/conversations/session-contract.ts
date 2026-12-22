@@ -8,6 +8,7 @@ import type { SessionContextMetadata } from "./session-context-metadata";
 import { ProjectChatPausedTurn } from "../cake-chats/project-chat-recovery";
 import { CakeChatContextStatus } from "../cake-chats/context-policy";
 import { MessageReference } from "./message-reference";
+import { MessageSender } from "./message-sender";
 import { InterviewRecord, InterviewResult } from "../interviews/interview";
 import { ArtifactStableRef } from "../artifacts/artifact-lineage";
 import {
@@ -349,6 +350,8 @@ export const uiPartSchema = Schema.Union([
     ...partBase,
     kind: Schema.Literal("text"),
     role: Schema.Literals(["user", "assistant"]),
+    /** Who wrote a user message in a session several people use. Absent means the user. */
+    sender: Schema.optionalKey(MessageSender),
     entryId: Schema.optional(stringRange(1, 256)),
     /** Presentation identity shared by a live streamed part and its settled durable projection. */
     renderKey: Schema.optional(stringRange(1, 256)),

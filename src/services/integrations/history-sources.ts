@@ -1,5 +1,10 @@
 import { Clock, Effect, Option, Schema } from "effect";
-import type { IntegrationHistory, IntegrationMessage, SessionBinding } from "../../integration-sdk";
+import type {
+  IntegrationHistory,
+  IntegrationMessage,
+  Json,
+  SessionBinding,
+} from "../../integration-sdk";
 import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contract";
 import {
   messageReference,
@@ -9,6 +14,7 @@ import {
   type MessageReadInput,
   type MessageMetadata,
 } from "../../contracts/conversations/message-reference";
+import { readMessageSender } from "../../contracts/conversations/message-sender";
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { toJsonValue } from "../../utils/to-json-value";
 import { SessionBindingStorage } from "../storage/SessionBindingStorage";
@@ -45,6 +51,7 @@ const queryOptions = (query: ListQuery | ReadQuery) =>
   Schema.decodeUnknownSync(jsonObjectSchema)(toJsonValue(query));
 const metadata = (sessionId: string, message: IntegrationMessage): MessageMetadata => {
   const ref = messageReference(sessionId, message.id);
+  const sender = message.role === "user" ? readMessageSender(message.sender) : undefined;
   return {
     sessionId,
     entryId: message.id,
@@ -54,9 +61,21 @@ const metadata = (sessionId: string, message: IntegrationMessage): MessageMetada
     parentId: null,
     timestamp: message.timestamp === undefined ? "" : new Date(message.timestamp).toISOString(),
     role: message.role === "tool" ? "toolResult" : message.role,
+    ...(sender ? { sender } : null),
     hasImages: false,
     inputRefs: [],
   };
+};
+
+const asObject = (value: Json | undefined) =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(jsonObjectSchema)(value));
+/** An integration's own pages name people too. An unusable sender never costs the page. */
+const withReadSender = (value: Json): Json => {
+  const item = asObject(value);
+  if (item?.sender === undefined) return value;
+  const { sender, ...message } = item;
+  const read = item.role === "user" ? readMessageSender(sender) : undefined;
+  return { ...message, ...(read ? { sender: { ...read } } : null) };
 };
 
 /** A message query as an integration's own `listMessages` or `readMessage` receives it. */
@@ -117,8 +136,14 @@ export const listOriginals = Effect.fn("IntegrationHistory.listOriginals")(funct
   input: ListQuery,
 ) {
   const value = yield* withHistory(target, async (history, binding) => {
-    if (history.listMessages)
-      return history.listMessages(binding, target.workingDirectory, queryOptions(input));
+    if (history.listMessages) {
+      const page = asObject(
+        await history.listMessages(binding, target.workingDirectory, queryOptions(input)),
+      );
+      return Array.isArray(page?.messages)
+        ? { ...page, messages: page.messages.map(withReadSender) }
+        : page;
+    }
     const snapshot = await history.inspect(binding, target.workingDirectory);
     if (!snapshot || snapshot.cursor !== undefined)
       throw new Error("The integration does not provide a complete message list");
@@ -145,8 +170,14 @@ export const readOriginal = Effect.fn("IntegrationHistory.readOriginal")(functio
   input: ReadQuery,
 ) {
   const value = yield* withHistory(target, async (history, binding) => {
-    if (history.readMessage)
-      return history.readMessage(binding, target.workingDirectory, queryOptions(input));
+    if (history.readMessage) {
+      const page = asObject(
+        await history.readMessage(binding, target.workingDirectory, queryOptions(input)),
+      );
+      return page?.message === undefined
+        ? page
+        : { ...page, message: withReadSender(page.message) };
+    }
     const snapshot = await history.inspect(binding, target.workingDirectory);
     return readMessage(binding.sessionId, snapshot ? integrationMessages(snapshot) : [], input);
   });

@@ -165,7 +165,7 @@ export interface AgentOperationControl {
     signal: AbortSignal,
     onUpdate?: (value: JsonValue) => void,
   ): Promise<JsonValue>;
-  abort(handleId: string, parentSessionId: string): Promise<JsonValue>;
+  abort(handleId: string, parentSessionId: string, confirmSharedRun?: string): Promise<JsonValue>;
   close(handleId: string, parentSessionId: string): Promise<JsonValue>;
 }
 

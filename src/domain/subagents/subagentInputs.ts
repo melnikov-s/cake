@@ -363,6 +363,7 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
   text?: string;
   itemId?: string;
   position?: number;
+  confirmSharedRun?: string;
 }) {
   if (input.operation === "update" && input.text === undefined)
     return yield* new SubagentError({
@@ -471,7 +472,9 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
       },
     }));
   } else if (input.operation === "send-now")
-    yield* runtime.sendQueuedMessageNow(input.partId).pipe(asError(input.operation));
+    yield* runtime
+      .sendQueuedMessageNow(input.partId, input.confirmSharedRun)
+      .pipe(asError(input.operation));
   else {
     if (!input.itemId || input.position === undefined || input.itemId !== part.queuedInput.itemId)
       return yield* new SubagentError({

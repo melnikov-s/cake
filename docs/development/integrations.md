@@ -200,6 +200,25 @@ A question waits as long as the user needs. The five-minute limit on Cake comman
 
 Where this lives: the contract is in `src/integration-sdk.ts`, the tools in `src/layers/IntegrationTools.ts`, the row matching in `src/services/integrations/cards.ts`, which turns are running in `src/services/integrations/running-turns.ts`, the saved records in `src/services/storage/SessionCardStorage.ts`, and widget candidates in `src/domain/widgets/authoredWidgets.ts`.
 
+## Sessions that several people use
+
+Some agents run in the cloud, where colleagues can write in the same session. Three optional fields let Cake show that. An integration that sets none of them behaves as before. The skill's [guide for authors](../../src/services/agent/skills/create-integration/shared.md) has the code.
+
+For example, Bob starts a run in a session you have open:
+
+1. **The integration names him.** Bob's message arrives with `sender: { isCurrentUser: false, name: "Bob Lee" }`. Cake shows it on the left under his name. Your own messages look as they always did. The integration decides who "you" are; Cake never compares names.
+2. **It reports the run.** The snapshot carries `run: { id, startedBy, participants }`. It sends a new one when someone joins.
+3. **You press Stop.** Cake's backend sees that the run includes someone else. It stops nothing and answers with the names, so the window asks "Stop this shared run?".
+4. **You confirm.** The window repeats the stop with a confirmation of exactly that run with exactly those people. If Carol joined meanwhile, the confirmation no longer fits and Cake asks again. If the run has ended, nothing is stopped, even if your own next message is running by then.
+
+**Every way to stop goes through the same check:** the Stop button, Escape, Send now, a third Enter, a worker's chat, and Stop in an automation's run history. It sits in the backend because that hears first when someone joins. A run with only you in it has no question and no delay.
+
+**Agents** can't answer a question, so `sessions.abort`, `sessions.send-now`, `subagents.abort` and `automations.cancel-run` fail with the names and a `confirmSharedRun` value to repeat the command with. Releasing a worker (`subagents.close`) or archiving an automation never ends other people's work; it goes on without Cake.
+
+**Names are other people's text.** Cake keeps one short visible line, never treats it as markup, and adds the ID when two people share a name or someone calls themselves "You". `messages.list` and `messages.read` give agents the same `sender`.
+
+Where this lives: the contract is in `src/integration-sdk.ts`, the name rules in `src/contracts/conversations/message-sender.ts`, the check in `src/services/integrations/shared-run.ts` (called from `endRun` in `session.ts`), and the question in `src/renderer/stores/SharedRunPromptStore.ts` and `src/renderer/components/shared-run-dialog.tsx`. `tests/fixtures/shared-integration.ts` plays the colleagues in tests.
+
 ## Queues, recovery and installation
 
 For queued turns, declare `capabilities.queue` and return a session with `queue.list` and `queue.remove`. Keep the original `turnId` in every row. Return unconsumed inputs only, separate from transcript messages. Cake projects these rows and discovers optional controls from the live methods. Implement `queue.edit` to replace text, `queue.steer` to promote an existing row, and `queue.move` to move it before another ID in the same delivery lane (omit the destination to append). Direct steering uses `capabilities.steer` and `submit({ delivery: "steer", ... })`. Return `queuePaused` on snapshots when pause is supported. Emit snapshots for autonomous changes and one settlement for each accepted input, including aborted withdrawals. See the [public-only example](../../tests/fixtures/queued-integration.ts); no command extensions or presentation payloads are required.

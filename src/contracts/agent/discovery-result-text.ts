@@ -324,10 +324,16 @@ export function discoveryResultText(command: string, value: JsonValue): string |
       ];
       if (result.messages.some((item) => item.inputRefs.length))
         lines.push("input rows: id\tmime\tbytes\tname (belong to preceding message)");
+      if (result.messages.some((item) => item.sender))
+        lines.push("sender rows: is the user\tname\tid (belong to preceding message)");
       for (const message of result.messages) {
         lines.push(
           row([message.role, message.active, message.hasImages, message.timestamp, message.ref]),
         );
+        if (message.sender)
+          lines.push(
+            row(["sender", message.sender.isCurrentUser, message.sender.name, message.sender.id]),
+          );
         for (const input of message.inputRefs)
           lines.push(row(["input", input.id, input.mimeType, input.byteLength, input.name]));
       }

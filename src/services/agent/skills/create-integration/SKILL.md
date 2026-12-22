@@ -25,6 +25,7 @@ Read only the relevant guides:
 - [Rich messages](rich.md): live tools, reasoning, files, usage and errors, with [rich.ts](rich.ts).
 - [Questions, visuals, widgets and slash commands](interactive.md): cards on tool rows, images to the model, suggestions.
 - [Queue and steering](queue.md): owner operations and edits, with [queued.ts](queued.ts).
+- [Sessions several people use](shared.md): who wrote what, and asking before a stop ends someone else's work.
 - [Tools and resources](tools.md): inject instructions, scoped operations and workspace access.
 - [Recovery](recovery.md): idempotency, receipts and restart, with [scripted.ts](scripted.ts).
 

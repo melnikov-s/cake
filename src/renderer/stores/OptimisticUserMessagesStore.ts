@@ -352,6 +352,8 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
         (part) =>
           part.kind === "text" &&
           part.role === "user" &&
+          // Someone else can send the same words.
+          part.sender?.isCurrentUser !== false &&
           part.status === "complete" &&
           part.text === text,
       ).length;

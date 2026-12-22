@@ -178,11 +178,15 @@ export class AutomationsStore extends Store<{
   }
   async archive(automationId: AutomationId, runningSessions: "let-finish" | "stop") {
     return this.change(async () => {
-      await this.client.automations.archive(
-        { automationId, runningSessions },
-        { signal: this.signal },
-      );
-      if (!this.signal.aborted) this.archiveConfirmationId = undefined;
+      try {
+        await this.client.automations.archive(
+          { automationId, runningSessions },
+          { signal: this.signal },
+        );
+      } finally {
+        // An error is shown on the page behind the question.
+        if (!this.signal.aborted) this.archiveConfirmationId = undefined;
+      }
     });
   }
 

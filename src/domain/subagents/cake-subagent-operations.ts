@@ -3,6 +3,7 @@ import { ParentContinuation } from "../../contracts/conversations/parent-continu
 import { replyOrNotificationRule } from "../../contracts/conversations/result-delivery";
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { messageRefsSchema } from "../../contracts/conversations/message-reference";
+import { confirmSharedRunField, sharedRunGuidance } from "../../contracts/conversations/shared-run";
 import type {
   CakeModelSelection,
   ExplicitCakeModelSelection,
@@ -101,7 +102,13 @@ export function createAgentControlOperations(
             "inputRefs and messageRefs grant only the intended worker access under the parent's existing authority; they do not read content. Outbound delivery is queued follow-up, separate from continuation/result delivery. The existing completion covers accepted active updates once the queue settles, without duplicate results.",
             ...guidance.slice(5, 9),
           ]
-        : guidance.slice(5, 6),
+        : [
+            ...guidance.slice(5, 6),
+            ...(definition.command === "subagents.abort" ? [sharedRunGuidance] : []),
+            ...(definition.command === "subagents.close"
+              ? ["If other people are using the worker's run, it goes on without Cake."]
+              : []),
+          ],
     inputSchema: definition.schema,
     examples: [{ input: definition.example }],
     result:
@@ -187,9 +194,9 @@ export function createAgentControlOperations(
     operation({
       command: "subagents.abort",
       summary: "Stop worker",
-      schema: handleSchema,
+      schema: Schema.Struct({ ...handleSchema.fields, ...confirmSharedRunField }),
       example: { handleId: "00000000-0000-4000-8000-000000000000" },
-      run: (input, parent) => control.abort(input.handleId, parent),
+      run: (input, parent) => control.abort(input.handleId, parent, input.confirmSharedRun),
     }),
     operation({
       command: "subagents.close",

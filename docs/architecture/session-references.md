@@ -80,7 +80,9 @@ second transcript is persisted.
   exact opaque reference appears once rather than duplicating ref/link and embedded
   session/entry identities. Declared typed data retains full `ref`/`link`, session and
   entry identity, parent, role, timestamp, active-branch status, and attachment `inputRefs`
-  (identity, name, MIME type, byte length). It defaults to 25 chronological active
+  (identity, name, MIME type, byte length). In a session that several people use, a
+  `sender` row follows each user message; `isCurrentUser` says whether it was the user.
+  It defaults to 25 chronological active
   branch messages; `branch: all` includes original inactive branches. `nextOffset`
   continues discovery, including pages shortened to keep metadata bounded.
 - `messages.read` explicitly reads one exact original across Pi's full tree. It

@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { AgentListInput } from "../agent/agent-list-data";
+import { confirmSharedRunField } from "../conversations/shared-run";
 import {
   Automation,
   AutomationActivity,
@@ -17,6 +18,10 @@ export const AutomationTarget = Schema.Struct({ automationId: AutomationId });
 export interface AutomationTarget extends Schema.Schema.Type<typeof AutomationTarget> {}
 export const AutomationRunTarget = Schema.Struct({ runId: AutomationRunId });
 export interface AutomationRunTarget extends Schema.Schema.Type<typeof AutomationRunTarget> {}
+export const AutomationCancelRunInput = Schema.Struct({
+  ...AutomationRunTarget.fields,
+  ...confirmSharedRunField,
+});
 export const AutomationOccurrenceTarget = Schema.Struct({ occurrenceId: AutomationOccurrenceId });
 export interface AutomationOccurrenceTarget extends Schema.Schema.Type<
   typeof AutomationOccurrenceTarget

@@ -24,7 +24,7 @@ Captured text follows inline prompt in array order; immutable after admission. S
 
 ## Fork and lifecycle
 
-session.fork: prompt, optional entryId/resolveSource. Omitted entryId uses latest settled entry. sessions.abort stops without resolving/deleting. sessions.rename uses target sessionId/title; session.rename renames self.
+session.fork: prompt, optional entryId/resolveSource. Omitted entryId uses latest settled entry. sessions.abort stops without resolving/deleting. If other people started or joined the run, nothing stops: ask the user, then repeat with the error's confirmSharedRun value. sessions.rename uses target sessionId/title; session.rename renames self.
 Only family root resolves/restores, all members inactive. Commit in owner worktree; land via worktrees.merge (child sessionId or omitted for self). PR-only projects use PR workflow. No manual landing fallback.
 Use pending/cancel-queued/clear-queue for queued inputs; these are lifecycle controls, not family communication channels.
 [Family worktrees](family-lifecycle.md) covers shared files, integration ordering and stop authority.

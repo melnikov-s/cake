@@ -25,6 +25,7 @@ import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls } from "./chat-conversation-controls";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
+import { SharedRunDialog } from "@/components/shared-run-dialog";
 import { SourceAttachment } from "@/components/source-attachment";
 import { AttachmentTile } from "@/components/ui/attachment-tile";
 import { TextAttachment } from "./ui/text-attachment";
@@ -557,6 +558,7 @@ export const Chat = observer(function Chat({
         {widgets?.right}
       </div>
       {widgets?.bottom}
+      <SharedRunDialog store={store.sharedRunPrompt} />
     </WidgetSlotLayout>
   );
 });

@@ -33,6 +33,7 @@ import { SessionPurposeSetInput } from "../project-sessions/session-purpose-cont
 import { inputRefsSchema } from "../conversations/task-input";
 import { promptFilesSchema } from "../conversations/prompt-files";
 import { messageRefsSchema } from "../conversations/message-reference";
+import { confirmSharedRunField } from "../conversations/shared-run";
 import { jsonObjectSchema } from "../serialization/json-contract";
 import { AgentListInput } from "../agent/agent-list-data";
 import { AgentSessionListInput } from "../project-sessions/agent-session-list";
@@ -70,6 +71,7 @@ export const SessionLabelListInput = Schema.Struct({
 export const AgentSessionAbortInput = Schema.Struct({
   ...target,
   reason: Schema.optionalKey(trimmed(1, 500)),
+  ...confirmSharedRunField,
 });
 
 /** Shared decoding for backend-owned application controls. Window selection/layout is deliberately absent. */

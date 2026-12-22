@@ -271,8 +271,9 @@ export const deliverWhenAvailable = Effect.fn("Conversations.deliverWhenAvailabl
 export const abort = Effect.fn("Conversations.abort")(function* <E, R>(
   acquisition: Effect.Effect<CakeSessionHandle, E, R>,
   stop?: TurnStop,
+  confirmSharedRun?: string,
 ) {
-  yield* use(acquisition, (handle) => handle.abort(stop));
+  yield* use(acquisition, (handle) => handle.abort(stop, confirmSharedRun));
 });
 
 export const compact = Effect.fn("Conversations.compact")(function* <E, R>(

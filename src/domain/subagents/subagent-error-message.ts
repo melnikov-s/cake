@@ -1,11 +1,16 @@
 import { Effect, Option, Schema, SchemaIssue } from "effect";
+import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import { SubagentError } from "../../contracts/subagents/subagent-data";
 
 export const asSubagentError = (operation: string) =>
   Effect.mapError((error: unknown) =>
     error instanceof SubagentError
       ? error
-      : new SubagentError({ operation, message: subagentErrorMessage(error) }),
+      : new SubagentError({
+          operation,
+          message: subagentErrorMessage(error),
+          ...(error instanceof Error ? keepSharedRun(error) : null),
+        }),
   );
 
 const MAX_DEPTH = 6;

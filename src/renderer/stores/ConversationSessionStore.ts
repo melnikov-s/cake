@@ -28,6 +28,7 @@ import { ContextInspectorStore } from "./ContextInspectorStore";
 import type { ExistingWorktreeCandidate, WorktreeDraftChoice } from "./WorktreeCreationStore";
 import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteractionStore";
 import { ClientContext } from "./context/ClientContext";
+import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import { imageInputUnsupportedMessage } from "../../contracts/models/model-input";
 import { DeliveryAvailabilityContext } from "./context/DeliveryAvailabilityContext";
 
@@ -118,7 +119,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       (settled) => {
         if (!settled || !this.stopBeforeAdmission) return;
         this.stopBeforeAdmission = false;
-        void this.requestStop();
+        void this.chatStore.sharedRunPrompt.attempt("stop", (confirmSharedRun) =>
+          this.requestStop(confirmSharedRun),
+        );
       },
     );
   }
@@ -346,7 +349,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           }
         : undefined,
       editingMessage: () => this.composerStore.editingMessage,
-      abort: () => this.abort(),
+      abort: (confirmSharedRun) => this.abort(confirmSharedRun),
       attachments: () => this.composerStore.draftStore.visibleAttachments,
       addPastedImages: (files) => this.composerStore.draftStore.addPastedImages(files),
       rejectImages: () =>
@@ -382,7 +385,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       queuePaused: () => this.model.queuePaused,
       setQueuePaused: (paused) => this.setQueuePaused(paused),
       steerQueuedPrompt: (id) => this.editRuntimeQueuedPrompt(id, "steer"),
-      stopAndSendQueuedPrompt: (id) => this.stopAndSendQueuedPrompt(id),
+      stopAndSendQueuedPrompt: (id, confirmSharedRun) =>
+        this.stopAndSendQueuedPrompt(id, confirmSharedRun),
       reorderQueuedPrompt: (id, position) => this.reorderQueuedPrompt(id, position),
       editQueuedPrompt: (id, text) => this.editQueuedPrompt(id, text),
       removeQueuedPrompt: (id) => {
@@ -554,7 +558,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     });
   }
 
-  private async abort() {
+  private async abort(confirmSharedRun?: string) {
     // Stop is offered while a send is still being admitted (ChatStore.canStop). Before the
     // backend admits it there is no turn to stop, so remember the request for that send.
     if (!this.streaming && this.model.activeTurnIds.length === 0) {
@@ -562,7 +566,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         this.stopBeforeAdmission = true;
       return;
     }
-    await this.requestStop();
+    await this.requestStop(confirmSharedRun);
   }
 
   private async setQueuePaused(paused: boolean) {
@@ -576,13 +580,18 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     }
   }
 
-  private async requestStop() {
+  private async requestStop(confirmSharedRun?: string) {
     try {
       await this.client.sessionChats.abort(
-        { sessionId: this.sessionId, stop: { by: "user" } },
+        {
+          sessionId: this.sessionId,
+          stop: { by: "user" },
+          ...(confirmSharedRun === undefined ? null : { confirmSharedRun }),
+        },
         { signal: this.signal },
       );
     } catch (error) {
+      if (error instanceof Error && sharedRunOf(error)) throw error;
       if (!this.signal.aborted) this.composerStore.reportError(error);
     }
   }
@@ -593,16 +602,18 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return this.runtimeQueuedPrompts.find((row) => row.id === partId)?.turnId ?? partId;
   }
 
-  private async stopAndSendQueuedPrompt(partId: string) {
+  private async stopAndSendQueuedPrompt(partId: string, confirmSharedRun?: string) {
     try {
       await this.client.sessionChats.sendQueuedMessageNow(
         {
           sessionId: this.sessionId,
           partId: this.queueTarget(partId),
+          ...(confirmSharedRun === undefined ? null : { confirmSharedRun }),
         },
         { signal: this.signal },
       );
     } catch (error) {
+      if (error instanceof Error && sharedRunOf(error)) throw error;
       if (!this.signal.aborted) this.composerStore.reportError(error, "Queued prompt");
     }
   }

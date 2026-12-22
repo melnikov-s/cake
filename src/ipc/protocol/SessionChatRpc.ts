@@ -11,6 +11,7 @@ import {
   QueuedSessionCommandReceipt,
   SessionInspectionQuery,
 } from "../../contracts/conversations/session-query-data";
+import { confirmSharedRunField } from "../../contracts/conversations/shared-run";
 import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
 import {
@@ -41,7 +42,7 @@ export const SessionChatRpc = RpcGroup.make(
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.abort", {
-    payload: { ...SessionChatTarget.fields, stop: TurnStop },
+    payload: { ...SessionChatTarget.fields, stop: TurnStop, ...confirmSharedRunField },
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.history", {
@@ -101,7 +102,11 @@ export const SessionChatRpc = RpcGroup.make(
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.sendQueuedMessageNow", {
-    payload: { ...SessionChatTarget.fields, partId: Schema.optionalKey(Schema.String) },
+    payload: {
+      ...SessionChatTarget.fields,
+      partId: Schema.optionalKey(Schema.String),
+      ...confirmSharedRunField,
+    },
     success: QueuedConversationMessages,
     error: SessionChatError,
   }),

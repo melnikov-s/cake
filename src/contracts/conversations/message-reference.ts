@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { parseSubagentLink } from "../subagents/subagent-reference";
+import { MessageSender } from "./message-sender";
 import { TaskInputReference } from "./task-input";
 import type { JsonValue } from "../serialization/json-contract";
 
@@ -120,6 +121,8 @@ export const MessageMetadata = Schema.Struct({
   parentId: Schema.NullOr(id),
   timestamp: Schema.String,
   role: Schema.String,
+  /** Who wrote a user message in a session several people use. Absent means the user. */
+  sender: Schema.optionalKey(MessageSender),
   active: Schema.Boolean,
   inputRefs: Schema.Array(TaskInputReference).check(Schema.isMaxLength(20)),
   hasImages: Schema.Boolean,

@@ -25,7 +25,7 @@ import {
   AutomationInspection,
   AutomationListPage,
   AutomationOccurrenceTarget,
-  AutomationRunTarget,
+  AutomationCancelRunInput,
   AutomationTarget,
   AutomationTriggerResult,
   AutomationUpdateInput,
@@ -104,7 +104,7 @@ export const AutomationRpc = RpcGroup.make(
     error: AutomationError,
   }),
   Rpc.make("automations.cancelRun", {
-    payload: AutomationRunTarget,
+    payload: AutomationCancelRunInput,
     error: AutomationError,
   }),
   Rpc.make("automations.notes", {

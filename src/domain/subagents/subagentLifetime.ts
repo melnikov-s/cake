@@ -32,15 +32,24 @@ import { asSubagentError as asError } from "./subagent-error-message";
 import { checkpoint, mutateHandle, requireHandle } from "./subagentHandleState";
 import { completionReport, jsonValue, failHandle } from "./subagentCompletion";
 
+/** Whether stopping this worker would end only the user's work. */
+const stopsAlone = (handle: SubagentHandleState) =>
+  handle.runtimeHandle?.checkStop?.().pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  ) ?? Effect.succeed(true);
+
 const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function* (
   parentSessionId: string,
 ) {
   const coordinator = yield* SubagentCoordinator;
-  const children = [...(yield* SubscriptionRef.get(coordinator.state)).handles.values()].filter(
+  const active = [...(yield* SubscriptionRef.get(coordinator.state)).handles.values()].filter(
     (handle) =>
       handle.parentSessionId === parentSessionId &&
       (handle.status === "queued" || handle.status === "running"),
   );
+  // Stopping the parent confirmed nothing about other people's work in a child. It keeps running.
+  const children = yield* Effect.filter(active, stopsAlone);
   yield* Effect.forEach(
     children,
     (child) =>
@@ -76,9 +85,13 @@ const releaseDirectChildren = Effect.fn("Subagents.releaseDirectChildren")(funct
 export const abort = Effect.fn("Subagents.abort")(function* (
   parentSessionId: string,
   rawHandleId: string,
+  confirmSharedRun?: string,
 ) {
   const handle = yield* requireHandle(parentSessionId, rawHandleId);
   if (handle.status !== "queued" && handle.status !== "running") return;
+  // Ask before anything below marks this worker or its children as stopped.
+  if (handle.status === "running" && handle.runtimeHandle?.checkStop)
+    yield* handle.runtimeHandle.checkStop(confirmSharedRun).pipe(asError("abort"));
   const coordinator = yield* SubagentCoordinator;
   if (handle.privateSessionId) yield* abortDirectChildren(handle.privateSessionId);
   yield* mutateHandle(handle.handleId, (current) => ({
@@ -96,7 +109,7 @@ export const abort = Effect.fn("Subagents.abort")(function* (
       handle.handleId,
       failHandle(handle.handleId, Cause.interrupt()),
     );
-  } else yield* handle.runtimeHandle.abort().pipe(asError("abort"));
+  } else yield* handle.runtimeHandle.abort(undefined, confirmSharedRun).pipe(asError("abort"));
 });
 
 const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
@@ -105,7 +118,9 @@ const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
 ): Effect.fn.Return<void, SubagentError, SubagentCoordinator | CakeSessionRuntimes> {
   const coordinator = yield* SubagentCoordinator;
   if (handle.privateSessionId) yield* releaseDirectChildren(handle.privateSessionId, parked);
-  if (!parked && handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(asError("close"));
+  // Letting go of a worker never ends a run that other people are using. It goes on without Cake.
+  if (!parked && handle.runtimeHandle && (yield* stopsAlone(handle)))
+    yield* handle.runtimeHandle.abort().pipe(asError("close"));
   yield* Deferred.fail(
     handle.completion,
     new SubagentError({ operation: "close", message: "The subagent was closed" }),

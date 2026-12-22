@@ -282,7 +282,7 @@ export const invoke = Effect.fn("Automations.agentControl")(
           }),
         });
       case "automations.cancel-run":
-        yield* runs.cancelRun(invocation.arguments.runId);
+        yield* runs.cancelRun(invocation.arguments.runId, invocation.arguments.confirmSharedRun);
         return toJsonValue({ ok: true, command, runId: invocation.arguments.runId });
       case "automations.cancel-queued":
         yield* runs.cancelQueued(invocation.arguments.occurrenceId);

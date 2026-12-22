@@ -66,6 +66,8 @@ import { AttachmentUploadError } from "../../../src/contracts/filesystem/attachm
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { voiceWorkerParent } from "../helpers/voice-worker-fixture";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
+import { shareRuns } from "../helpers/sharedRun";
+import { bob } from "../../fixtures/shared-integration";
 import { TestClock } from "effect/testing";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as pendingReports from "../../../src/domain/conversations/pendingReports";
@@ -4060,6 +4062,49 @@ describe("Subagents", () => {
         );
       });
       yield* program.pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("a worker's run that other people use is stopped only with its confirmation", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      yield* Effect.gen(function* () {
+        const shared = shareRuns(yield* CakeSessionRuntimes, (sessionId) =>
+          sessionId.startsWith("parent") ? undefined : { id: "run", participants: [bob] },
+        );
+        yield* Effect.gen(function* () {
+          const receipt = yield* subagents.start(
+            { continuation: "resume", task: "Shared work" },
+            parent(fixture),
+          );
+          const childId = yield* Queue.take(fixture.childStarted);
+          const status = Effect.gen(function* () {
+            const { handles } = yield* SubscriptionRef.get((yield* SubagentCoordinator).state);
+            return handles.get(receipt.handleId)?.status;
+          });
+          const refused = yield* Effect.flip(subagentLifetime.abort("parent", receipt.handleId));
+          assert.deepEqual(refused.sharedRun?.joinedBy, [bob]);
+          assert.equal(yield* status, "running");
+          assert.deepEqual(shared.stops, []);
+
+          const confirmSharedRun = refused.sharedRun?.confirmation;
+          yield* subagentLifetime.abort("parent", receipt.handleId, confirmSharedRun);
+          assert.equal(yield* status, "aborted");
+          assert.deepEqual(shared.stops, [{ sessionId: childId, confirmSharedRun }]);
+
+          // Releasing a worker lets go of it. It never ends other people's run.
+          const next = yield* subagents.start(
+            { continuation: "resume", task: "More shared work" },
+            parent(fixture),
+          );
+          const nextId = yield* Queue.take(fixture.childStarted);
+          yield* subagentLifetime.close("parent", next.handleId);
+          assert.equal(shared.stops.length, 1);
+          // The released run can still finish by itself, and owes the parent nothing.
+          yield* completeChild(fixture, nextId);
+          assert.equal((yield* Ref.get(fixture.completions)).length, 0);
+        }).pipe(Effect.provideService(CakeSessionRuntimes, shared.sessions));
+      }).pipe(Effect.provide(fixture.layer));
     }),
   );
 

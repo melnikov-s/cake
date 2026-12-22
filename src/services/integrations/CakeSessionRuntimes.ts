@@ -43,6 +43,7 @@ import type { ProjectSessionPresentationMode } from "../../contracts/project-ses
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
 import type { ScheduledInputReceipt } from "../../contracts/scheduled-messages/scheduled-input-receipt";
+import { sharedRunField } from "../../contracts/conversations/shared-run";
 import type { PresentationEvent } from "./projection";
 
 /** Cake's internal product service, never exposed to integration modules. */
@@ -74,6 +75,7 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
     reason: Schema.optionalKey(
       Schema.Literals(["side-chat-busy", "resolution-blocked", "stopped-subagent-parent"]),
     ),
+    ...sharedRunField,
   },
 ) {}
 
@@ -262,8 +264,10 @@ export interface CakeSessionHandle {
   readonly steerQueuedMessage: (
     partId: string,
   ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  /** Ends the current run first, so it needs `confirmSharedRun` like `abort`. */
   readonly sendQueuedMessageNow: (
     partId?: string,
+    confirmSharedRun?: string,
   ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
   readonly editMessage: (
     entryId: string,
@@ -277,8 +281,17 @@ export interface CakeSessionHandle {
     entryId: string,
     renderAsMarkdown: boolean,
   ) => Effect.Effect<void, SessionRuntimeError>;
-  /** A `stop` attributes a deliberate stop; omitted, the abort is an unexpected interruption. */
-  readonly abort: (stop?: TurnStop) => Effect.Effect<void, SessionRuntimeError>;
+  /**
+   * A `stop` attributes a deliberate stop; omitted, the abort is an unexpected interruption.
+   * Fails with `sharedRun`, stopping nothing, if the run includes other people's work and
+   * `confirmSharedRun` is not that run's confirmation.
+   */
+  readonly abort: (
+    stop?: TurnStop,
+    confirmSharedRun?: string,
+  ) => Effect.Effect<void, SessionRuntimeError>;
+  /** Fails as `abort` would, without stopping anything. Absent where runs are never shared. */
+  readonly checkStop?: (confirmSharedRun?: string) => Effect.Effect<void, SessionRuntimeError>;
   readonly queueCommand: (
     command: string,
   ) => Effect.Effect<QueuedSessionCommandReceipt, SessionRuntimeError>;

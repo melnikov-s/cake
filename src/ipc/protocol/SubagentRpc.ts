@@ -14,6 +14,8 @@ import {
   AttachmentReadInput,
 } from "../../contracts/conversations/attachment-reference-control";
 
+import { confirmSharedRunField } from "../../contracts/conversations/shared-run";
+
 export const SubagentRpc = RpcGroup.make(
   Rpc.make("subagents.observeMetadata", {
     payload: SubagentParent,
@@ -55,6 +57,7 @@ export const SubagentRpc = RpcGroup.make(
       text: Schema.optionalKey(Schema.String),
       itemId: Schema.optionalKey(Schema.String),
       position: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+      ...confirmSharedRunField,
     },
     error: SubagentError,
   }),
@@ -84,7 +87,7 @@ export const SubagentRpc = RpcGroup.make(
     error: SubagentError,
   }),
   Rpc.make("subagents.abort", {
-    payload: { ...SubagentParent.fields, handleId: SubagentHandleId },
+    payload: { ...SubagentParent.fields, handleId: SubagentHandleId, ...confirmSharedRunField },
     error: SubagentError,
   }),
   Rpc.make("subagents.close", {

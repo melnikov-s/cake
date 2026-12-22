@@ -16,8 +16,8 @@ export const subagentHandlers = SubagentRpc.of({
     subagentInputs.prompt(parentSessionId, handleId, text, "prompt").pipe(Effect.asVoid),
   "subagents.steer": ({ parentSessionId, handleId, text }) =>
     subagentInputs.steer(parentSessionId, handleId, text),
-  "subagents.abort": ({ parentSessionId, handleId }) =>
-    subagentLifetime.abort(parentSessionId, handleId),
+  "subagents.abort": ({ parentSessionId, handleId, confirmSharedRun }) =>
+    subagentLifetime.abort(parentSessionId, handleId, confirmSharedRun),
   "subagents.close": ({ parentSessionId, handleId }) =>
     subagentLifetime.close(parentSessionId, handleId).pipe(Effect.asVoid),
 });

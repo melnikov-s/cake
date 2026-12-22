@@ -3,7 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { queuePart } from "./prompt-queue-workflow-fixture";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
-import type { Client } from "../../../src/renderer/client/Client";
+import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import {
   handleId,
   parentSessionId,
@@ -233,6 +233,25 @@ describe("Subagent activity workflow", () => {
         { parentSessionId, handleId },
         { signal: expect.any(AbortSignal) },
       ),
+    );
+
+    // If other people use the worker's run, its chat asks like any other.
+    const sharedRun = {
+      confirmation: "one",
+      startedBy: { isCurrentUser: false, name: "Bob Lee" },
+      joinedBy: [],
+    };
+    abort.mockRejectedValueOnce(
+      new ClientError("rejected", "subagents.abort", "Not stopped", "", { sharedRun }),
+    );
+    await fixture.user.click(within(panel).getByRole("button", { name: "Stop" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question.textContent).toContain("Bob Lee started this run.");
+    await fixture.user.click(within(question).getByRole("button", { name: "Stop run" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(abort).toHaveBeenLastCalledWith(
+      { parentSessionId, handleId, confirmSharedRun: "one" },
+      { signal: expect.any(AbortSignal) },
     );
 
     // The authority may complete before handling Stop; its update determines the UI.

@@ -101,7 +101,13 @@ export const sessionQueueControls = [
       return {
         ok: true,
         command,
-        queue: queueCounts(await host.sessions.sendQueuedMessageNow(input.sessionId, input.partId)),
+        queue: queueCounts(
+          await host.sessions.sendQueuedMessageNow(
+            input.sessionId,
+            input.partId,
+            input.confirmSharedRun,
+          ),
+        ),
       };
     },
   }),

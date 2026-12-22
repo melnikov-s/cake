@@ -231,9 +231,13 @@ export interface AppControlHost {
     ): Promise<QueuedConversationMessages>;
     removeQueuedMessage(sessionId: string, partId: string): Promise<QueuedConversationMessages>;
     steerQueuedMessage(sessionId: string, partId: string): Promise<QueuedConversationMessages>;
-    sendQueuedMessageNow(sessionId: string, partId: string): Promise<QueuedConversationMessages>;
+    sendQueuedMessageNow(
+      sessionId: string,
+      partId: string,
+      confirmSharedRun?: string,
+    ): Promise<QueuedConversationMessages>;
     /** `stop` records who deliberately stopped the session; it is never a failure. */
-    abort(sessionId: string, stop: TurnStop): Promise<void>;
+    abort(sessionId: string, stop: TurnStop, confirmSharedRun?: string): Promise<void>;
     rename(sessionId: string, title: string): Promise<void>;
     setProjectSessionsResolved(
       sessionIds: readonly string[],

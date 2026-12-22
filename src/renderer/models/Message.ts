@@ -42,6 +42,7 @@ export class Message extends Model {
   status: PartStatus | undefined;
   deliveryState: DeliveryState | undefined;
   renderAs: TextRenderAs | undefined;
+  sender: Extract<UiPart, { kind: "text" }>["sender"];
   crossSession: CrossSessionMetadata | undefined;
   subagentReport: Extract<UiPart, { kind: "text" }>["subagentReport"];
   agentSource: Extract<UiPart, { kind: "text" }>["agentSource"];
@@ -124,6 +125,7 @@ export class Message extends Model {
         this.status = part.status;
         this.deliveryState = part.deliveryState;
         this.renderAs = part.renderAs;
+        this.sender = part.sender;
         this.crossSession = part.crossSession;
         this.subagentReport = part.subagentReport;
         this.agentSource = part.agentSource;
@@ -258,6 +260,7 @@ export class Message extends Model {
           status: this.status as TextStatus,
           deliveryState: this.deliveryState,
           renderAs: this.renderAs,
+          ...(this.sender ? { sender: this.sender } : null),
           crossSession: this.crossSession,
           subagentReport: this.subagentReport,
           agentSource: this.agentSource,

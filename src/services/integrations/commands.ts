@@ -16,6 +16,7 @@ import type {
   IntegrationHost,
   SessionBinding,
   IntegrationInput,
+  IntegrationRun,
 } from "../../integration-sdk";
 import type { IntegrationAction } from "./actions";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
@@ -105,6 +106,10 @@ export function sessionCommands(
   active: () => string[],
   changed: Effect.Effect<void, unknown>,
   refreshQueue: Effect.Effect<void>,
+  endRun: (
+    confirmSharedRun: string | undefined,
+    end: (run: Pick<IntegrationRun, "id"> | undefined) => Promise<void>,
+  ) => Promise<void>,
 ): Commands {
   const { queue } = session;
   const supports = (action: IntegrationAction) => session.extensions?.includes(action) === true;
@@ -237,8 +242,16 @@ export function sessionCommands(
         : unsupported("pause"),
     removeQueuedMessage: (id) => change("removeQueuedMessage", queue?.remove.bind(queue, id)),
     steerQueuedMessage: (id) => update("steerQueuedMessage", [id], queue?.steer?.bind(queue, id)),
-    sendQueuedMessageNow: (id) =>
-      update("sendQueuedMessageNow", [id], id ? queue?.sendNow?.bind(queue, id) : undefined),
+    sendQueuedMessageNow: (id, confirmSharedRun) => {
+      const sendNow = queue?.sendNow?.bind(queue);
+      return update(
+        "sendQueuedMessageNow",
+        [id],
+        id && sendNow
+          ? () => endRun(confirmSharedRun, (run) => (run ? sendNow(id, run) : sendNow(id)))
+          : undefined,
+      );
+    },
     editMessage: (...args) => send("editMessage", ...args),
     ...(supports("projectChatSections")
       ? { projectChatSections: () => command("projectChatSections", ProjectChatSectionIndex, []) }
