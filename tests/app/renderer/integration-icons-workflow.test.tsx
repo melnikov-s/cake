@@ -170,7 +170,7 @@ describe("integration icons", () => {
     view.rerender(surfaces(opened));
     const places = (sessionId: string) => [
       kind(view.container.querySelector(`.session-item[data-session-id="${sessionId}"]`)),
-      kind(screen.getByRole("button", { name: new RegExp(`^Open ${sessionId} in Project`) })),
+      kind(screen.getByRole("button", { name: `Open ${sessionId} in Project` })),
       kind(screen.getByTestId(`bar-${sessionId}`)),
     ];
     expect(places("cloud")).toEqual(["lake", "lake", "lake"]);
@@ -234,8 +234,9 @@ describe("integration icons", () => {
       ),
     );
     const recent = await screen.findByRole("button", {
-      name: "Open Cloud work in Project, on Aquifer",
+      name: "Open Cloud work in Project",
     });
-    expect(kind(recent)).toBe("lake");
+    await waitFor(() => expect(kind(recent)).toBe("lake"));
+    expect(recent.getAttribute("aria-description")).toBe("Runs on Aquifer");
   });
 });
