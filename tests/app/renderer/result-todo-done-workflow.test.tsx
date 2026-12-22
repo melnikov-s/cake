@@ -17,7 +17,6 @@ import { readDurableOriginalPage } from "../../../src/services/pi-durable/durabl
 import { durableAnswer, durableModels } from "../../fixtures/durable-chat";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import {
@@ -1075,13 +1074,7 @@ it.each(chats)(
   },
 );
 
-it.each([
-  "Project Session",
-  "Project Chat side chat",
-  "Cake Chat side chat",
-  "Cake Chat",
-  "Session assistant",
-] as const)(
+it.each(["Project Session", "Project Chat side chat", "Cake Chat side chat", "Cake Chat"] as const)(
   "hides every linked footer in %s even with shared Project Chat to-dos",
   async (kind) => {
     await using f = await renderChat(kind === "Cake Chat side chat" ? "Cake Chat" : "Project Chat");
@@ -1123,9 +1116,7 @@ it.each([
         cakeChatTranscriptBehaviorFor(f.root, f.chat),
       );
     } else {
-      const chat = f.root.cakeChatCollectionStore.registry.load(
-        kind === "Cake Chat" ? CAKE_CHAT_SESSION_ID : SESSION_ASSISTANT_ID,
-      );
+      const chat = f.root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
       model = chat.model;
       store = chat.conversationSessionStore.chatStore;
       behavior = cakeChatTranscriptBehaviorFor(f.root, chat);

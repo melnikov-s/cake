@@ -1,7 +1,6 @@
 import { PROJECT_CHAT_TOPIC_TURNS } from "../../contracts/cake-chats/project-chat-topic";
 import { transcriptTitle } from "../../utils/transcript-title";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
-import { ASSISTANT_CONTEXT_ENTRY } from "./durable-assistant-context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   LiveDoc,
@@ -130,7 +129,6 @@ function liveResponseProjector(identity: ResponseIdentity, focus?: TaskFocus) {
 
 export function isDurableTranscriptEntry(entry: EntryRecord): boolean {
   return (
-    entry.kind === ASSISTANT_CONTEXT_ENTRY ||
     entry.kind === DURABLE_SIDE_CHAT_IMPORT ||
     isAntigravityOriginal(entry) ||
     ContextTrimEntry.is(entry) ||
@@ -266,94 +264,80 @@ export async function readDurableOriginalPage(
       .slice()
       .reverse()
       .flatMap((entry): SessionEntry[] =>
-        entry.kind === ASSISTANT_CONTEXT_ENTRY
+        entry.kind === DURABLE_SIDE_CHAT_IMPORT
           ? [
               {
-                type: "custom_message" as const,
+                type: "custom" as const,
                 id: String(entry.id),
                 parentId: null,
                 timestamp: new Date().toISOString(),
-                customType: "Companion context",
-                content: Schema.decodeUnknownSync(Schema.Struct({ text: Schema.String }))(
-                  entry.data,
-                ).text,
-                display: true,
+                customType: DURABLE_SIDE_CHAT_IMPORT,
+                data: entry.data,
               },
             ]
-          : entry.kind === DURABLE_SIDE_CHAT_IMPORT
-            ? [
-                {
-                  type: "custom" as const,
-                  id: String(entry.id),
-                  parentId: null,
-                  timestamp: new Date().toISOString(),
-                  customType: DURABLE_SIDE_CHAT_IMPORT,
-                  data: entry.data,
-                },
-              ]
-            : ["pi.user", "pi.assistant", "pi.tool-result"].includes(entry.kind)
-              ? (entry.model ?? []).flatMap((message) => {
-                  const presentation =
-                    message.role === "user"
-                      ? durableInputPresentation(
-                          typeof message.content === "string"
-                            ? message.content
-                            : message.content
-                                .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                                .join("\n"),
-                        )
-                      : undefined;
-                  return message.role === "system"
-                    ? []
-                    : [
-                        ...(presentation?.internal
-                          ? [
-                              {
-                                type: "custom" as const,
-                                id: `internal-${entry.id}`,
-                                parentId: null,
-                                timestamp: new Date(message.timestamp).toISOString(),
-                                customType: internalInputEntryType,
-                                data: {
-                                  timestamp: message.timestamp,
-                                  origin: presentation.internal,
-                                },
+          : ["pi.user", "pi.assistant", "pi.tool-result"].includes(entry.kind)
+            ? (entry.model ?? []).flatMap((message) => {
+                const presentation =
+                  message.role === "user"
+                    ? durableInputPresentation(
+                        typeof message.content === "string"
+                          ? message.content
+                          : message.content
+                              .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                              .join("\n"),
+                      )
+                    : undefined;
+                return message.role === "system"
+                  ? []
+                  : [
+                      ...(presentation?.internal
+                        ? [
+                            {
+                              type: "custom" as const,
+                              id: `internal-${entry.id}`,
+                              parentId: null,
+                              timestamp: new Date(message.timestamp).toISOString(),
+                              customType: internalInputEntryType,
+                              data: {
+                                timestamp: message.timestamp,
+                                origin: presentation.internal,
                               },
-                            ]
-                          : []),
-                        {
-                          type: "message" as const,
-                          id: String(entry.id),
-                          parentId: null,
-                          timestamp: new Date(message.timestamp).toISOString(),
-                          message: withoutDurableInputPresentation(message, { display: true }),
-                        },
-                        ...(presentation?.markdown
-                          ? [
-                              {
-                                type: "custom" as const,
-                                id: `presentation-${entry.id}`,
-                                parentId: null,
-                                timestamp: new Date(message.timestamp).toISOString(),
-                                customType: userMessagePresentationEntryType,
-                                data: { targetId: String(entry.id), renderAs: "markdown" },
-                              },
-                            ]
-                          : []),
-                      ];
-                })
-              : isAntigravityOriginal(entry) || ContextTrimEntry.is(entry)
-                ? [
-                    {
-                      type: "custom",
-                      id: String(entry.id),
-                      parentId: null,
-                      timestamp: "",
-                      customType: entry.kind,
-                      data: null,
-                    },
-                  ]
-                : [],
+                            },
+                          ]
+                        : []),
+                      {
+                        type: "message" as const,
+                        id: String(entry.id),
+                        parentId: null,
+                        timestamp: new Date(message.timestamp).toISOString(),
+                        message: withoutDurableInputPresentation(message, { display: true }),
+                      },
+                      ...(presentation?.markdown
+                        ? [
+                            {
+                              type: "custom" as const,
+                              id: `presentation-${entry.id}`,
+                              parentId: null,
+                              timestamp: new Date(message.timestamp).toISOString(),
+                              customType: userMessagePresentationEntryType,
+                              data: { targetId: String(entry.id), renderAs: "markdown" },
+                            },
+                          ]
+                        : []),
+                    ];
+              })
+            : isAntigravityOriginal(entry) || ContextTrimEntry.is(entry)
+              ? [
+                  {
+                    type: "custom",
+                    id: String(entry.id),
+                    parentId: null,
+                    timestamp: "",
+                    customType: entry.kind,
+                    data: null,
+                  },
+                ]
+              : [],
       );
     // Only original pi.user entries establish response boundaries (including automatic
     // inputs, which clear human attribution). Resets contain summary/copy user blocks,

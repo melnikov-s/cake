@@ -1,7 +1,7 @@
 import type { ApplicationState } from "./application-data";
 
 /** Permanent chats retain their shared guidance in cakeChatPreferences.instructions.
- * Automations and the companion have their own roles, so receive only universal guidance.
+ * Automations have their own role and receive only universal guidance.
  * Private subagents are delegated work, never heirs to the parent’s user/chat scope.
  */
 export function personalInstructions(

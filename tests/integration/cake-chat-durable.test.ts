@@ -58,10 +58,7 @@ import {
   makeCakeChatDurableLive,
 } from "../../src/services/pi-durable/CakeChatDurable";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
-import {
-  CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
-} from "../../src/contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import type {
   CakeSessionRuntime,
   CakeSessionRuntimeEvent,
@@ -300,17 +297,6 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/retired-provider")])(
     );
   },
 );
-
-it("launches the companion with the utility model instead of the Cake default", async () => {
-  const h = await fixture();
-  const { runtime } = await h.open(undefined, undefined, {
-    sessionId: SESSION_ASSISTANT_ID,
-    utilityModel: () => ({ provider: "openai", modelId: "switched", thinkingLevel: "off" }),
-  });
-  expect((await runtime.snapshot()).model?.id).toBe("switched");
-  await runtime.prompt("Use the utility model", "prompt", []);
-  expect(h.selectedModels).toEqual(["switched"]);
-});
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {

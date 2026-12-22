@@ -1,6 +1,4 @@
 import { jsonObjectSchema, jsonValueSchema } from "../../contracts/serialization/json-contract";
-import { uiPartSchema } from "../../contracts/conversations/session-contract";
-import { AssistantContext } from "../../contracts/cake-chats/assistant-context";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -26,15 +24,6 @@ import { TurnId } from "../../contracts/conversations/conversation-data";
 import { RendererConnectionMiddleware } from "./RendererConnectionMiddleware";
 
 export const CakeChatRpc = RpcGroup.make(
-  Rpc.make("cakeChats.assistantContext", {
-    payload: { context: Schema.NullOr(AssistantContext) },
-    error: CakeChatError,
-  }),
-  Rpc.make("cakeChats.readAssistantReply", {
-    payload: { turnId: TurnId },
-    success: Schema.Array(uiPartSchema),
-    error: CakeChatError,
-  }),
   Rpc.make("cakeChats.requestInspection", {
     payload: {
       sessionId: CakeChatTarget.fields.sessionId,

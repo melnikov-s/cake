@@ -423,8 +423,6 @@ export interface ChatTranscriptBehavior {
   subagents?: SubagentActivityStore;
   /** Shared to-do data; only Project Chat transcripts show linked completion controls. */
   todos?: ProjectTodosStore;
-  /** Hides the response fullscreen affordance for compact, transient chats. */
-  showAssistantFullscreen?: boolean;
   showSelectionContextMenu?(input: {
     canChat: boolean;
     canAnnotate: boolean;
@@ -583,7 +581,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
       }
       sources={sources}
       fullscreen={
-        behavior.showAssistantFullscreen !== false && canOpenFullscreen
+        canOpenFullscreen
           ? { label: "View response fullscreen", onClick: openFullscreen }
           : undefined
       }

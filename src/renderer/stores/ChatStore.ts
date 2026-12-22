@@ -179,7 +179,7 @@ export interface ChatStoreProps {
   composerVisible?(): boolean;
   /**
    * Whether the composer toolbar offers the model picker. A surface pinned to
-   * one model, such as the session assistant, hides it while keeping the
+   * one model hides it while keeping the
    * configuration Store for its own commands.
    */
   modelPickerVisible?(): boolean;

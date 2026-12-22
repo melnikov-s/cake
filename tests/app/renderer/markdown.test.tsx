@@ -279,7 +279,7 @@ describe("Markdown rendering integration", () => {
     using fixture = renderMarkdown(
       [
         '[Authentication refactor](cake://session/session-123 "Authored title")',
-        '[Narrow layout](cake://artifact/session-assistant-narrow "Authored title")',
+        '[Narrow layout](cake://artifact/narrow-layout "Authored title")',
         "Review cake://artifact/report-1@r2 before publishing.",
       ].join("\n\n"),
       { sessionLinkTarget: "session-123", client: { projectSessions: { open: openSession } } },
@@ -297,7 +297,7 @@ describe("Markdown rendering integration", () => {
       ),
     );
     expect(screen.getByRole("link", { name: "Narrow layout" }).getAttribute("href")).toBe(
-      "cake://artifact/session-assistant-narrow",
+      "cake://artifact/narrow-layout",
     );
     expect(
       screen.getByRole("link", { name: "cake://artifact/report-1@r2" }).getAttribute("href"),

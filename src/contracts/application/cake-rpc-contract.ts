@@ -753,7 +753,6 @@ export const cakeRpcPayloadSchemas = {
   "set-todo-list-layout": Schema.Struct({ layout: TodoListLayout }),
   "set-cake-chat-preferences": Schema.Struct({
     preferences: CakeChatPreferences,
-    companion: Schema.optionalKey(Schema.Boolean),
   }),
   "set-cake-prompts": Schema.Struct({
     prompts: CakePromptOverrides,

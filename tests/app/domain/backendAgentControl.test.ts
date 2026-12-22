@@ -62,7 +62,6 @@ import { sessionLink } from "../../../src/contracts/conversations/message-refere
 import type { TurnStop } from "../../../src/contracts/conversations/turn-stop";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
@@ -463,7 +462,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
         };
       }),
   }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer()));
-  let companionContextSessionId: string | undefined;
   let storedSchedules: readonly ScheduledMessage[] = [];
   const familyHarness = familyStorageHarness();
   const dependencies = Layer.mergeAll(
@@ -485,9 +483,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
         );
       }),
     ),
-    Layer.mock(CakeChatDurable, {
-      assistantContextSessionId: () => Effect.sync(() => companionContextSessionId),
-    }),
+    Layer.mock(CakeChatDurable, {}),
     ScheduledMessages.layer.pipe(
       Layer.provide(
         Layer.succeed(ScheduledMessageStorage, {
@@ -716,9 +712,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
       pauseMessage = true;
     },
     prompts,
-    setCompanionContext: (sessionId: string | undefined) => {
-      companionContextSessionId = sessionId;
-    },
     received,
     deliveries,
     requests,
@@ -889,7 +882,7 @@ const switchSelection = {
   thinkingLevel: "off",
   fastMode: false,
 };
-it.effect("model switch validates model, identity and Companion before stopping work", () =>
+it.effect("model switch validates model and identity before stopping work", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
     const before = [...f.runtimeCreates];
@@ -898,7 +891,6 @@ it.effect("model switch validates model, identity and Companion before stopping 
       { sessionId: target, model: { ...switchSelection, modelId: "unavailable" } },
       { sessionId: target, model: { ...switchSelection, modelId: "unauthenticated" } },
       { sessionId: "not-a-session", model: switchSelection },
-      { sessionId: SESSION_ASSISTANT_ID, model: switchSelection },
     ]) {
       const result = yield* f.direct("sessions.set-model", input).pipe(Effect.result);
       if (result._tag === "Success") expect(result.success).toMatchObject({ ok: false });
@@ -5746,181 +5738,7 @@ it.effect("parent navigation resolves before the existing window permission boun
     const denied = { ok: false, command: "sessions.open", error: "Agent navigation is disabled" };
     yield* f.requests.respondProjectControl(11, source, request.event.controlRequestId, denied);
     expect(yield* Fiber.join(opening)).toEqual(denied);
-
-    const companion = yield* cakeChatRuntime
-      .acquireOptions({
-        configuration: {
-          location: { workingDirectory: "/chat", sessionDirectory: "/chats/companion" },
-          agentDirectory: "/agent",
-        },
-        target: { sessionId: SESSION_ASSISTANT_ID, tools: [] },
-        newSession: false,
-      })
-      .pipe(Effect.provide(f.context));
-    const control = companion.runtime.globalControl;
-    assert.ok(control);
-    f.setCompanionContext(target);
-    yield* f.requests.bind({ _tag: "CakeChatSession", sessionId: SESSION_ASSISTANT_ID }, 11);
-    const pending = yield* Effect.promise(() =>
-      control.invoke({ name: "sessions.open", arguments: { sessionId: "parent" } }, signal()),
-    ).pipe(Effect.forkChild);
-    const requests = yield* f.requests.cakeChatControlSnapshots(11).pipe(
-      Stream.filter((items) => items.length > 0),
-      Stream.runHead,
-    );
-    assert.ok(requests._tag === "Some" && requests.value[0]);
-    const chatRequest = requests.value[0];
-    expect(chatRequest.invocation).toEqual({
-      name: "sessions.open",
-      arguments: { sessionId: target },
-    });
-    // Changing the viewed session cannot change an already-admitted navigation request.
-    f.setCompanionContext(source);
-    yield* f.requests.respondCakeChatControl(11, chatRequest.controlRequestId, denied);
-    expect(yield* Fiber.join(pending)).toEqual(denied);
   }),
-);
-
-it.effect(
-  "the projectless companion schedules to parent once, survives navigation, and can remind itself",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture(true);
-      const projectChat = projectChatSessionId("/project");
-      const companion = yield* cakeChatRuntime
-        .acquireOptions({
-          configuration: {
-            location: { workingDirectory: "/chat", sessionDirectory: "/chats/companion" },
-            agentDirectory: "/agent",
-          },
-          target: { sessionId: SESSION_ASSISTANT_ID, tools: [] },
-          newSession: false,
-        })
-        .pipe(Effect.provide(f.context));
-      const control = companion.runtime.globalControl;
-      assert.ok(control);
-      const call = (name: string, input: JsonObject) =>
-        Effect.promise(() => control.invoke({ name, arguments: input }, signal()));
-      yield* scheduledMessages.initialize().pipe(Effect.provide(f.context));
-      f.setCompanionContext(projectChat);
-      expect(
-        yield* call("sessions.schedule", { sessionId: "parent", text: "hello", delaySeconds: 30 }),
-      ).toMatchObject({
-        ok: true,
-        target: { sessionId: projectChat },
-        targetTitle: "Project / Project Chat",
-        scheduledMessage: { targetSessionId: projectChat, sendAt: "1970-01-01T00:00:30.000Z" },
-      });
-      // Original reported invocation now means a valid companion self-reminder, not Project Chat.
-      expect(
-        yield* call("sessions.schedule", { text: "Own reminder", delaySeconds: 60 }),
-      ).toMatchObject({
-        ok: true,
-        target: { sessionId: SESSION_ASSISTANT_ID },
-        targetTitle: "Companion",
-      });
-      expect(
-        yield* call("sessions.schedule", {
-          sessionId: SESSION_ASSISTANT_ID,
-          text: "Explicit self",
-          delaySeconds: 60,
-        }),
-      ).toMatchObject({ ok: true, targetTitle: "Companion" });
-      expect(f.storedSchedules()).toMatchObject([
-        { targetSessionId: projectChat, createdBySessionId: SESSION_ASSISTANT_ID },
-        { targetSessionId: SESSION_ASSISTANT_ID, createdBySessionId: SESSION_ASSISTANT_ID },
-        { targetSessionId: SESSION_ASSISTANT_ID, createdBySessionId: SESSION_ASSISTANT_ID },
-      ]);
-      f.setCompanionContext(target);
-      const worker = yield* Effect.forkScoped(
-        scheduledMessages.runWorker.pipe(Effect.provide(f.context)) as Effect.Effect<never>,
-      );
-      yield* TestClock.adjust("31 seconds");
-      const delivered = yield* Queue.take(f.prompts);
-      expect(delivered.sessionId).toBe(projectChat);
-      expect(parseScheduledMessage(delivered.text)).toMatchObject({
-        text: "hello",
-        origin: { createdBySessionId: SESSION_ASSISTANT_ID },
-      });
-      yield* Context.get(f.context, ScheduledMessages)
-        .changes()
-        .pipe(
-          Stream.filter((s) => s.messages.length === 2),
-          Stream.runHead,
-        );
-      yield* TestClock.adjust("30 seconds");
-      expect((yield* Queue.take(f.prompts)).sessionId).toBe(SESSION_ASSISTANT_ID);
-      expect((yield* Queue.take(f.prompts)).sessionId).toBe(SESSION_ASSISTANT_ID);
-      yield* Fiber.interrupt(worker);
-      expect(yield* Queue.size(f.prompts)).toBe(0);
-    }),
-);
-
-it.effect(
-  "companion parent requires valid context and keeps target validation and sending defaults",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture(true);
-      const sender = {
-        kind: "cake-chat" as const,
-        sessionId: SESSION_ASSISTANT_ID,
-        title: "Companion",
-      };
-      yield* scheduledMessages.initialize().pipe(Effect.provide(f.context));
-      const schedule = () =>
-        f.direct(
-          "sessions.schedule",
-          { sessionId: "parent", text: "hello", delaySeconds: 30 },
-          sender,
-        );
-      expect(yield* schedule()).toMatchObject({
-        ok: false,
-        error: "Companion invoking context is unavailable",
-      });
-      f.setCompanionContext("parent");
-      expect(yield* schedule()).toMatchObject({
-        ok: false,
-        error: "Companion invoking context has no valid session identity",
-      });
-      f.setCompanionContext(projectChatSessionId("/unregistered"));
-      expect(yield* schedule()).toMatchObject({
-        ok: false,
-        error: "Project Chat belongs to no registered project",
-      });
-      f.setCompanionContext("00000000-0000-4000-8000-000000000099");
-      expect(yield* schedule()).toMatchObject({ ok: false });
-      expect(f.storedSchedules()).toEqual([]);
-      f.setCompanionContext(target);
-      expect(yield* schedule()).toMatchObject({ ok: true, target: { sessionId: target } });
-      expect(
-        yield* f.direct(
-          "sessions.send",
-          { sessionId: "parent", text: "Viewed session", resultDelivery: "ignore" },
-          sender,
-        ),
-      ).toMatchObject({ ok: true, target: { sessionId: target } });
-      expect((yield* Queue.take(f.prompts)).sessionId).toBe(target);
-      // Sends default to the same invoking parent; unrelated tools still require targets.
-      expect(
-        yield* f.direct(
-          "sessions.send",
-          { text: "Default parent", resultDelivery: "ignore" },
-          sender,
-        ),
-      ).toMatchObject({ ok: true, target: { sessionId: target } });
-      expect((yield* Queue.take(f.prompts)).sessionId).toBe(target);
-      expect(yield* f.direct("sessions.info", {}, sender).pipe(Effect.result)).toMatchObject({
-        _tag: "Failure",
-      });
-      expect(
-        yield* f.direct(
-          "sessions.schedule",
-          { sessionId: "current", text: "No alias", delaySeconds: 30 },
-          sender,
-        ),
-      ).toMatchObject({ ok: false });
-      expect(f.requestCalls).toEqual([]);
-    }),
 );
 
 it.effect(

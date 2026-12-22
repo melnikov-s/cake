@@ -1,6 +1,4 @@
 import type { PiContextFork } from "../pi/context-fork";
-import type { AssistantContext } from "../../contracts/cake-chats/assistant-context";
-import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { SessionInspectionQuery } from "../../contracts/conversations/session-query-data";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 
@@ -40,12 +38,6 @@ import type {
 export class CakeChatDurable extends Context.Service<
   CakeChatDurable,
   {
-    readonly assistantContext: (
-      context: AssistantContext | null,
-      connectionId: number,
-    ) => Effect.Effect<void, DurableChatError>;
-    readonly assistantContextSessionId: () => Effect.Effect<string | undefined, DurableChatError>;
-    readonly releaseConnection: (connectionId: number) => Effect.Effect<void, DurableChatError>;
     readonly requestHistory: (sessionId?: string) => Effect.Effect<RequestInspectionHistory>;
     readonly requestPayload: (
       id: string,
@@ -127,7 +119,6 @@ export const makeCakeChatDurableLive = (
   Layer.sync(CakeChatDurable, () => {
     // References only: RcMap owns the runtimes. Forks must reuse their own parent's Harness.
     const live = new Map<string, DurableCakeChatRuntime>();
-    let companionOwner: number | undefined;
     const ready = new Map<string, Deferred.Deferred<DurableCakeChatRuntime>>();
     const inspection = createRequestInspectionHistory();
     const readiness = Effect.fn("CakeChatDurable.readiness")(function* (sessionId: string) {
@@ -179,23 +170,6 @@ export const makeCakeChatDurableLive = (
               source.todoCorrectionRevision(signal),
             )) ?? 0,
         ),
-      assistantContext: (context, connectionId) =>
-        operation("assistantContext", async () => {
-          const runtime = live.get(SESSION_ASSISTANT_ID);
-          if (!runtime) throw new Error("Open the companion before changing its context");
-          await runtime.assistantContext(context);
-          companionOwner = context ? connectionId : undefined;
-        }),
-      assistantContextSessionId: () =>
-        operation("assistantContextSessionId", async () =>
-          live.get(SESSION_ASSISTANT_ID)?.assistantContextSessionId(),
-        ),
-      releaseConnection: (connectionId) =>
-        operation("releaseConnection", async () => {
-          if (companionOwner !== connectionId) return;
-          companionOwner = undefined;
-          await live.get(SESSION_ASSISTANT_ID)?.assistantContext(null);
-        }),
       requestHistory: Effect.fn("CakeChatDurable.requestHistory")((sessionId) =>
         Effect.sync(() => inspection.list(sessionId)),
       ),

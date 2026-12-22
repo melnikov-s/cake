@@ -22,7 +22,6 @@ export const cakeHotkeyActionIds = [
   "cycle-work-log-view",
   "open-hovered-message",
   "scroll-to-bottom",
-  "open-companion",
   "toggle-dictation-mute",
   "open-settings",
 ] as const;

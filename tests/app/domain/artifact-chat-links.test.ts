@@ -5,10 +5,7 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import {
-  CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
-} from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import {
   decodeArtifactLineageId,
   decodeArtifactRevisionNumber,
@@ -89,7 +86,7 @@ const seed = workflows.create({
 });
 
 describe("Artifact Library durable chat links", () => {
-  it.each([projectChatId, CAKE_CHAT_SESSION_ID, SESSION_ASSISTANT_ID])(
+  it.each([projectChatId, CAKE_CHAT_SESSION_ID])(
     "links, reloads, pins, follows and unlinks %s without a Project Session file",
     async (sessionId) => {
       const f = await fixture();

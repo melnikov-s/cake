@@ -1,11 +1,9 @@
 import { Effect, Option, Stream } from "effect";
 import {
   cakeChatSideChatConversationId,
-  SESSION_ASSISTANT_ID,
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { DiscussionSessionEnvironment } from "../../services/discussion-sessions/DiscussionSessionEnvironment";
 import {
   projectSessionReferences,
@@ -161,19 +159,6 @@ const parentTarget = Effect.fn("SessionReferences.parentTarget")(function* (
   const fail = (message: string) =>
     new ProjectSessionError({ operation: "resolveSessionReference", message });
   if (callerSessionId === undefined) return yield* fail("parent requires a calling conversation");
-  if (callerSessionId === SESSION_ASSISTANT_ID) {
-    const durable = yield* Effect.serviceOption(CakeChatDurable);
-    const target = Option.isSome(durable)
-      ? yield* durable.value.assistantContextSessionId()
-      : undefined;
-    if (!target || target === SESSION_ASSISTANT_ID)
-      return yield* fail("Companion invoking context is unavailable");
-    // Context is a concrete identity, not another alias; the operation still validates access/existence.
-    const canonical = resolveSessionReference(target, []);
-    if (!canonical.ok)
-      return yield* fail("Companion invoking context has no valid session identity");
-    return canonical.sessionId;
-  }
   if (isCakeChatSessionId(callerSessionId))
     return yield* fail("This permanent chat has no parent; provide an explicit sessionId.");
   const storage = yield* SessionFamilyStorage;

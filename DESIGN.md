@@ -140,7 +140,7 @@ it does not import a transcript or grant access to other chats.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. Topic detection uses the normal reply;
 it does not create or assign a to-do. Project and global Cake Chat, their native
-Durable Side Chats, and the Session Assistant save topic metadata in Durable.
+and Durable Side Chats save topic metadata in Durable.
 Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
 save titles as presentation entries in the Pi branch. The Global Sessions
 picker opens these same Project Sessions. Project Chat also titles sliced-in

@@ -185,8 +185,6 @@ const assistantMarkdownCode: VisualCaptureScenario = {
     "default",
     "hover",
     "selected",
-    "quick-assistant",
-    "assistant-chat",
     "user-copy-rest",
     "user-copy-hover",
     "user-copy-focus",
@@ -269,7 +267,6 @@ const assistantMarkdownCode: VisualCaptureScenario = {
         .map((entry) => JSON.stringify(entry))
         .join("\n")}\n`,
     );
-    await seedSessionAssistant(paths, sessionId, timestamp);
   },
   async prepare(page, state) {
     const code = page.locator('[data-streamdown="code-block-body"] code');
@@ -347,19 +344,6 @@ const assistantMarkdownCode: VisualCaptureScenario = {
       const selected = page.locator('[data-slot="transcript-item"][aria-current="true"]');
       await selected.waitFor();
       await selected.locator('[data-slot="message-content"]').hover();
-      return;
-    }
-    if (state === "quick-assistant") {
-      await page.keyboard.press("ControlOrMeta+Shift+J");
-      const input = page.getByRole("dialog", { name: "Quick session assistant" });
-      await input.getByLabel("Ask session assistant").fill("Open the file we discussed in VS Code");
-      return;
-    }
-    if (state === "assistant-chat") {
-      await page.keyboard.press("ControlOrMeta+Shift+J");
-      await page.getByRole("button", { name: "Open companion chat", exact: true }).click();
-      const chat = page.getByRole("dialog", { name: "Session assistant chat" });
-      await chat.getByText("I found the file and opened it in VS Code.").waitFor();
       return;
     }
     await page.mouse.move(1, 1);
@@ -9394,19 +9378,8 @@ const dictationInputScenario: VisualCaptureScenario = {
 
 const compactComposerScenario: VisualCaptureScenario = {
   name: "compact-composer",
-  description: "Shared Companion and annotation composer centerlines and native expansion",
-  states: [
-    "placeholder",
-    "text",
-    "multiline",
-    "annotation-placeholder",
-    "annotation-text",
-    "annotation-multiline",
-    "companion-placeholder",
-    "companion-text",
-    "companion-multiline",
-    "companion-narrow-multiline",
-  ],
+  description: "Annotation composer alignment and native expansion",
+  states: ["annotation-placeholder", "annotation-text", "annotation-multiline"],
   environment: dictationInputScenario.environment,
   async seed(paths, theme) {
     await dictationInputScenario.seed(paths, theme);
@@ -9464,82 +9437,43 @@ const compactComposerScenario: VisualCaptureScenario = {
         new AudioContext().createMediaStreamDestination().stream;
     });
     await page.getByRole("button", { name: "Mute dictation", exact: true }).click();
-    const annotation = state.startsWith("annotation-");
-    if (annotation) {
-      if (!application) throw new Error("Annotation selection requires Electron");
-      // Keep the real selection and context-menu workflow; replace only the native popup.
-      await chooseNextNativeMenuItem(application, "Add annotation");
-      const message = page.getByText("widgets.instantiate accepts a skillTemplate plus content.", {
-        exact: true,
-      });
-      // Select a plain word (the first is a file link) and open its real context menu there.
-      const word = await message.evaluate((element) => {
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const offset = node.textContent?.indexOf("plus") ?? -1;
-          if (offset < 0) continue;
-          const range = document.createRange();
-          range.setStart(node, offset);
-          range.setEnd(node, offset + 4);
-          const word = range.getBoundingClientRect();
-          const box = element.getBoundingClientRect();
-          return {
-            x: word.left - box.left + word.width / 2,
-            y: word.top - box.top + word.height / 2,
-          };
-        }
-        throw new Error("Missing annotation target word");
-      });
-      await message.dblclick({ position: word });
-      await message.click({ button: "right", position: word });
-    } else {
-      await page.keyboard.press("ControlOrMeta+Shift+J");
-      if (state.startsWith("companion-"))
-        await page.getByRole("button", { name: "Open companion chat", exact: true }).click();
-    }
-    const dialog = page.getByRole("dialog", {
-      name: annotation
-        ? "Add annotation"
-        : state.startsWith("companion-")
-          ? "Session assistant chat"
-          : "Quick session assistant",
+    if (!application) throw new Error("Annotation selection requires Electron");
+    // Keep the real selection and context-menu workflow; replace only the native popup.
+    await chooseNextNativeMenuItem(application, "Add annotation");
+    const message = page.getByText("widgets.instantiate accepts a skillTemplate plus content.", {
       exact: true,
     });
-    const input = dialog.getByRole(annotation ? "textbox" : "combobox", {
-      name: annotation
-        ? "Annotation comment"
-        : state.startsWith("companion-")
-          ? "Message session assistant"
-          : "Ask session assistant",
-      exact: true,
+    // Select a plain word (the first is a file link) and open its real context menu there.
+    const word = await message.evaluate((element) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const offset = node.textContent?.indexOf("plus") ?? -1;
+        if (offset < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 4);
+        const word = range.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
+        return {
+          x: word.left - box.left + word.width / 2,
+          y: word.top - box.top + word.height / 2,
+        };
+      }
+      throw new Error("Missing annotation target word");
     });
+    await message.dblclick({ position: word });
+    await message.click({ button: "right", position: word });
+    const dialog = page.getByRole("dialog", { name: "Add annotation", exact: true });
+    const input = dialog.getByRole("textbox", { name: "Annotation comment", exact: true });
     await input.fill("");
     await expect(input).toBeFocused();
-    const contentState = state.replace(/^(annotation|companion)-(narrow-)?/, "");
-    if (contentState === "text") await input.pressSequentially("whats the difference between this");
-    if (contentState === "multiline")
+    if (state === "annotation-text")
+      await input.pressSequentially("whats the difference between this");
+    if (state === "annotation-multiline")
       await input.fill("First line\nSecond line\nThird line\nFourth line");
-    if (state === "companion-narrow-multiline") {
-      if (!application) throw new Error("Companion requires Electron");
-      // The desktop window's normal minimum is wider; exercise the popover's viewport clamp.
-      await application.evaluate(({ BrowserWindow }) => {
-        const window = BrowserWindow.getAllWindows()[0]!;
-        window.setMinimumSize(320, 320);
-        window.setContentSize(320, 750);
-      });
-      await page.waitForFunction(() => window.innerWidth === 320);
-    }
     await page.mouse.move(1, 1);
   },
-  region: (page, state) =>
-    page.getByRole("dialog", {
-      name: state.startsWith("annotation-")
-        ? "Add annotation"
-        : state.startsWith("companion-")
-          ? "Session assistant chat"
-          : "Quick session assistant",
-      exact: true,
-    }),
+  region: (page) => page.getByRole("dialog", { name: "Add annotation", exact: true }),
 };
 
 const dictationSettingsScenario: VisualCaptureScenario = {
@@ -11243,114 +11177,6 @@ function workspaceSessionDirectory(workingDirectory: string, root: string) {
   const normalized = resolve(workingDirectory);
   const safePath = `--${normalized.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
   return join(resolve(root), safePath);
-}
-
-async function seedSessionAssistant(
-  paths: ScenarioFixturePaths,
-  parentSessionId: string,
-  timestamp: string,
-) {
-  const threadId = "visual-session-assistant-thread";
-  const assistantSessionId = "visual-session-assistant";
-  const assistantDirectory = join(
-    paths.cakeHome,
-    "pi",
-    "review-sessions",
-    sha256(paths.project),
-    sha256(parentSessionId),
-    sha256(threadId),
-  );
-  const assistantSessionFile = join(
-    assistantDirectory,
-    `1970-01-01T00-00-00-000Z_${assistantSessionId}.jsonl`,
-  );
-  const recordDirectory = join(
-    paths.cakeHome,
-    "state",
-    "reviews",
-    sha256(paths.project),
-    sha256(parentSessionId),
-  );
-  await Promise.all([
-    mkdir(assistantDirectory, { recursive: true }),
-    mkdir(recordDirectory, { recursive: true }),
-  ]);
-  await writeFile(
-    assistantSessionFile,
-    `${[
-      {
-        type: "session",
-        version: 3,
-        id: assistantSessionId,
-        timestamp,
-        cwd: paths.project,
-      },
-      {
-        type: "message",
-        id: "assistant-user-1",
-        parentId: null,
-        timestamp,
-        message: {
-          role: "user",
-          content: [{ type: "text", text: "Open the file we discussed in VS Code" }],
-          timestamp: 0,
-        },
-      },
-      {
-        type: "message",
-        id: "assistant-reply-1",
-        parentId: "assistant-user-1",
-        timestamp,
-        message: {
-          role: "assistant",
-          content: [{ type: "text", text: "I found the file and opened it in VS Code." }],
-          api: "anthropic-messages",
-          provider: "anthropic",
-          model: "visual-fixture",
-          usage: {
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-          stopReason: "stop",
-          timestamp: 1,
-        },
-      },
-    ]
-      .map((entry) => JSON.stringify(entry))
-      .join("\n")}\n`,
-  );
-  await writeFile(
-    join(recordDirectory, `${sha256(threadId)}.json`),
-    `${JSON.stringify(
-      {
-        id: threadId,
-        workspacePath: paths.project,
-        sessionId: parentSessionId,
-        agentSessionId: assistantSessionId,
-        agentSessionFile: assistantSessionFile,
-        anchor: {
-          path: `session:${parentSessionId}/assistant`,
-          view: "session",
-          start: { diffLine: 0 },
-          end: { diffLine: 0 },
-          selectedText: "",
-          contextBefore: "",
-          contextAfter: "",
-          diff: "",
-        },
-        pendingComments: [],
-        status: "open",
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      },
-      null,
-      2,
-    )}\n`,
-  );
 }
 
 export async function seedArtifact(

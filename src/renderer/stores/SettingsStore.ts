@@ -145,9 +145,6 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   @child get cakeChat(): CakeChatSettingsStore {
     return createStore(CakeChatSettingsStore);
   }
-  @child get companion(): CakeChatSettingsStore {
-    return createStore(CakeChatSettingsStore, { companion: true });
-  }
   @child get cakeChatOverlay(): CakeChatOverlaySettingsStore {
     return createStore(CakeChatOverlaySettingsStore);
   }
@@ -211,7 +208,6 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   get sectionErrors(): SettingsError[] {
     return [
       ...settingsSectionError(this.cakeChat.errorSection, this.cakeChat),
-      ...settingsSectionError("cake-chat", this.companion),
       ...(this.providers.error ? [this.providers.error] : []),
       ...settingsSectionError(this.nonChatModels.errorSection, this.nonChatModels),
       ...settingsSectionError("models", this.utilityModel),
@@ -328,7 +324,6 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     this.cakePrompts.applyApplicationState(revision, state);
     this.speechCleanup.applyApplicationState(revision, state);
     this.cakeChat.applyApplicationState(revision, state);
-    this.companion.applyApplicationState(revision, state);
     this.globalInstructions.applyApplicationState(revision, state);
     this.userInstructions.applyApplicationState(revision, state);
     this.delegatedInstructions.applyApplicationState(revision, state);

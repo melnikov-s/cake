@@ -178,7 +178,6 @@ readline.createInterface({input:process.stdin}).on('line', line => {
       const input = overlay.getByRole("combobox", { name: "Message Cake Chat" });
       await expect(input).toBeVisible({ timeout: 20_000 });
       await expect(overlay.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
-      await expect(overlay.getByRole("button", { name: "Ask session assistant" })).toHaveCount(0);
       // Overlay chrome replaces the main window's sidebar and terminal controls.
       await expect(overlay.getByRole("button", { name: "Toggle sidebar" })).toHaveCount(0);
       await expect(overlay.getByRole("button", { name: "Terminal" })).toHaveCount(0);
@@ -204,16 +203,6 @@ readline.createInterface({input:process.stdin}).on('line', line => {
       await overlay.locator(".workbench-composer").screenshot({
         path: test.info().outputPath("overlay-composer.png"),
       });
-      await input.press("ControlOrMeta+Shift+J");
-      const quick = overlay.getByRole("dialog", { name: "Quick session assistant" });
-      const companion = quick.getByLabel("Ask session assistant");
-      await expect(companion).toBeFocused();
-      await companion.pressSequentially("Check the draft");
-      await expect(companion).toHaveValue("Check the draft");
-      await expect(quick.getByRole("button", { name: "Send" })).toBeEnabled();
-      await companion.press("Escape");
-      await expect(quick).toHaveCount(0);
-      await expect(input).toBeFocused();
       const nativeBounds = await app.evaluate(({ BrowserWindow, screen }) => {
         const window = BrowserWindow.getAllWindows().find((w) =>
           new URL(w.webContents.getURL()).searchParams.has("cakeChatOverlay"),

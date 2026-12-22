@@ -25,7 +25,6 @@ it.each([
       const instructions = coordinatorSystemPrompt(
         "",
         "/cake/docs",
-        false,
         "",
         sessionId === CAKE_CHAT_SESSION_ID,
       );

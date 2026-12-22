@@ -126,18 +126,16 @@ gap. Delivered instructions are not a guarantee of model compliance.
 
 Settings → Prompts separates universal Global instructions from Durable-chat,
 User-session and Delegated-session instructions. Global guidance is read at each
-turn for permanent chats (including the companion), normal sessions, private
+turn for permanent chats, normal sessions, private
 subagents and automation runs. Normal sessions select scope from persisted
 `SessionPurpose`, not parentage; takeover selects User-session guidance on the next
 turn. Private subagents always select Delegated-session guidance, including seeded
-context forks. Automations and the companion receive global guidance plus their
-own role-specific instructions, not normal-session guidance. Utility completions
+context forks. Automations receive global guidance plus their own role-specific instructions, not normal-session guidance. Utility completions
 such as titles, summaries and classifiers are not conversational sessions.
 
 Durable-chat instructions reuse `cakeChatPreferences.instructions` and the existing
 `settings.cake-chat.*` controls without copying or moving saved text. They apply to
-Global Cake Chat, permanent Project Chats and their Durable side chats, not the
-companion. Normal Project Session side chats select User-session guidance, even
+Global Cake Chat, permanent Project Chats and their Durable side chats. Normal Project Session side chats select User-session guidance, even
 when branching delegated work. Global and project-specific settings remain in
 their existing fields; new user/delegated fields decode to empty for old documents.
 No live-settings rewrite is needed. Project Chat guidance and coding-project

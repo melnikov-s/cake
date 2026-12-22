@@ -333,28 +333,8 @@ export const makeVsCodeServerLive = (
         performEditorAction: Effect.fn("VsCodeServer.performEditorAction")(
           function* (connectionId, request) {
             yield* requireViewer(connectionId, request.workspacePath);
-            const normalized = yield* tryServer("performEditorAction", async () => {
-              const action = request.action;
-              if (action.type === "diff.open") {
-                const left = await resolveSourceTarget(request.workspacePath, action.leftPath);
-                const right = await resolveSourceTarget(request.workspacePath, action.rightPath);
-                return {
-                  ...action,
-                  leftPath: relative(left.workspace, left.target).split(sep).join("/"),
-                  rightPath: relative(right.workspace, right.target).split(sep).join("/"),
-                };
-              }
-              if (action.type === "diagnostics.list" && action.path) {
-                const target = await resolveSourceTarget(request.workspacePath, action.path);
-                return {
-                  ...action,
-                  path: relative(target.workspace, target.target).split(sep).join("/"),
-                };
-              }
-              return action;
-            });
             const result = yield* tryServer("performEditorAction", (signal) =>
-              runtime.performEditorAction(request.workspacePath, normalized, signal),
+              runtime.performEditorAction(request.workspacePath, request.action, signal),
             );
             return { requestId: request.requestId, result };
           },

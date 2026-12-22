@@ -663,7 +663,7 @@ later generation lists its category. An unusable summary model (configuration,
 authentication, transient) stops the run without stamping anything.
 
 The Context surface's **Compact now** action explicitly prepares OptMem for an idle
-Global Cake Chat or Companion, without waiting for cache expiry or a context threshold.
+Global Cake Chat, without waiting for cache expiry or a context threshold.
 Project Chat instead offers **Reset context**, a deterministic topic-directory reset.
 Neither action uses SDK compaction, generates a reply, or deletes originals.
 Busy chats reject the action; a changed context or failed preparation leaves the active

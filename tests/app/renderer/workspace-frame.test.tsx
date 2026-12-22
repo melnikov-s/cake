@@ -210,7 +210,6 @@ it.each(
     using f = renderWorkspace(kind, mode);
     expect(f.root.settingsStore.appearance.sessionAvatarsEnabled).toBe(true);
     expect(document.querySelector('[data-slot="composer-leading-accessory"]')).toBeNull();
-    expect(screen.queryByRole("button", { name: "Ask session assistant" })).toBeNull();
     if (kind === "project") {
       const identity = screen.getByRole("navigation", { name: "Conversation identity" });
       expect(identity.closest('[aria-label="Current conversation companion"]')).not.toBeNull();
@@ -932,10 +931,6 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
         }),
       ).toBeDefined();
       expect(await screen.findByText("Workspace answer", inMessage)).toBeDefined();
-      act(() => f.root.commands.execute("open-companion"));
-      const quick = screen.getByRole("dialog", { name: "Quick session assistant" });
-      await f.user.click(within(quick).getByRole("button", { name: "Open companion chat" }));
-      expect(screen.getByRole("dialog", { name: "Session assistant chat" })).toBeDefined();
       await f.user.keyboard("{Escape}");
       // Uniform jsdom geometry places the message behind the composer, so its action toolbar is
       // hidden and inert; assert which actions the transcript wires, not geometry-driven placement.

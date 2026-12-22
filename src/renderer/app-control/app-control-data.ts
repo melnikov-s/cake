@@ -35,7 +35,6 @@ import type {
   ProjectSessionAttachResult,
 } from "../../contracts/project-sessions/project-session-data";
 import { type EditorLocation } from "../../contracts/editor/editor-location";
-import type { VscodeEditorAction } from "../../contracts/vscode/vscode-editor-action";
 import type {
   EditorSelectionId,
   EditorSelectionReveal,
@@ -177,7 +176,6 @@ export interface AppControlHost {
   };
   vscode: AppControlVscodeSelectionsHost & {
     enter(source: AgentControlSource): Promise<void>;
-    performEditorAction(source: AgentControlSource, action: VscodeEditorAction): Promise<JsonValue>;
   };
   projects: {
     /** Runs the sidebar's removal workflow; false when it failed and reported its own error. */
@@ -550,16 +548,6 @@ type AppControlSuccess =
       ok: true;
       command: "vscode.selections.remove" | "vscode.selections.clear";
       update: EditorSelectionUpdate;
-    }
-  | {
-      ok: true;
-      command:
-        | "vscode.layout.set"
-        | "vscode.diff.open"
-        | "vscode.editor.status"
-        | "vscode.diagnostics.list"
-        | "vscode.panel.show";
-      result: JsonValue;
     }
   | {
       ok: true;

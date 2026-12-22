@@ -260,10 +260,10 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["set-left-toolbar-preferences"](change),
           options,
         ).then((response) => response.state),
-      setCakeChatPreferences: (preferences, options, companion = false) =>
+      setCakeChatPreferences: (preferences, options) =>
         execute(
           "workspaces.set-cake-chat-preferences",
-          (client) => client.workspaces["set-cake-chat-preferences"]({ preferences, companion }),
+          (client) => client.workspaces["set-cake-chat-preferences"]({ preferences }),
           options,
         ).then((response) => response.state),
       setCakePrompts: (prompts, options) =>

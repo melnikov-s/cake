@@ -43,7 +43,7 @@ const operations = new CakeOperationRegistry([
   ...createWidgetAttachmentOperations(attachWidget),
 ]);
 const reference = coreChatOperations(operations);
-const prompt = coordinatorSystemPrompt("", "/docs", false, reference);
+const prompt = coordinatorSystemPrompt("", "/docs", reference);
 
 const line = (command: string) =>
   reference.split("\n").find((item) => item.startsWith(`${command} {`));
@@ -180,7 +180,7 @@ describe("core coordinator calling reference", () => {
     (chat) => {
       const docs = `/Users/user/.pi/agent/cake-docs/${"a".repeat(64)}`;
       const assembled = [
-        coordinatorSystemPrompt("", docs, false, reference),
+        coordinatorSystemPrompt("", docs, reference),
         durableArchiveRecallInstructions("project-chat:fixture"),
         projectTodoBaseline(emptyProjectTodos(), chat),
         TASK_ATTRIBUTION_INSTRUCTIONS,
@@ -211,26 +211,12 @@ describe("core coordinator calling reference", () => {
     },
   );
 
-  it("keeps the companion's recall and authority without coordinator or to-do instructions", () => {
-    const assembled = [
-      coordinatorSystemPrompt("", "/docs", true, reference),
-      durableArchiveRecallInstructions("companion"),
-    ].join("\n\n");
-    expect(assembled.match(/<original-conversation /g)).toHaveLength(1);
-    expect(assembled).not.toMatch(
-      /Core chat operations|cake-todo|to-dos \(application context\)|plugins\.present|hello-sample/,
-    );
-  });
-
-  it("never advertises missing/disabled controls or injects coordinator controls into the companion", () => {
+  it("never advertises missing or disabled controls", () => {
     expect(coreChatOperations(new CakeOperationRegistry([]))).toBe("");
     const hidden = operations
       .definitions()
       .map((definition) => ({ ...definition, available: () => false }));
     expect(coreChatOperations(new CakeOperationRegistry(hidden))).toBe("");
-    expect(coordinatorSystemPrompt("", "/docs", true, reference)).not.toContain(
-      "Core chat operations",
-    );
   });
 
   it("uses changed registered requiredness, literal values and local refs without another handwritten schema", () => {

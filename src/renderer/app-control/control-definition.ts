@@ -19,7 +19,7 @@ export interface ControlContext {
   recordNotice?(notice: Omit<ActivityNotice, "id">): Promise<void>;
 }
 
-export type ControlScope = "global" | "session-assistant" | "internal";
+export type ControlScope = "global" | "internal";
 type ControlExecution = { result: AppControlResult } | { value: JsonValue };
 
 export interface RegisteredControl {
@@ -35,7 +35,7 @@ type ControlDiscovery = Pick<CakeControlTool, "topic" | "summary"> &
 type ControlMetadata =
   | { scope: "internal"; discovery?: never; discoveryArgs?: never }
   | {
-      scope: "global" | "session-assistant";
+      scope: "global";
       discovery: ControlDiscovery;
       discoveryArgs?: Schema.Constraint;
     };

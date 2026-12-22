@@ -12,10 +12,7 @@ import {
   createCakeChatLocalTools,
 } from "../../../../src/services/pi-durable/cake-chat-local-tools";
 import { cakeChatScratchDirectory } from "../../../../src/services/pi-durable/cake-chat-directories";
-import {
-  CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
-} from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 
 function fakeApi(task = false) {
   const calls: Array<{ command: unknown; cwd?: string; timeout?: number }> = [];
@@ -38,18 +35,16 @@ function fakeApi(task = false) {
 }
 
 describe("Cake Chat mutation exposure", () => {
-  it("activates native edit/write only for Global Chat; Project Chat and companion keep read/bash", () => {
+  it("activates native edit/write only for Global Chat; Project Chat keeps read/bash", () => {
     expect(createCakeChatLocalTools(CAKE_CHAT_SESSION_ID).active.map((tool) => tool.name)).toEqual([
       "read",
       "bash",
       "edit",
       "write",
     ]);
-    for (const sessionId of [`project-chat:${"a".repeat(64)}`, SESSION_ASSISTANT_ID]) {
-      const { active, inactive } = createCakeChatLocalTools(sessionId);
-      expect(active.map((tool) => tool.name)).toEqual(["read", "bash"]);
-      expect(inactive.map((tool) => tool.name)).toEqual(["edit", "write"]);
-    }
+    const { active, inactive } = createCakeChatLocalTools(`project-chat:${"a".repeat(64)}`);
+    expect(active.map((tool) => tool.name)).toEqual(["read", "bash"]);
+    expect(inactive.map((tool) => tool.name)).toEqual(["edit", "write"]);
   });
 
   it.each(["edit", "write"])(

@@ -10,7 +10,6 @@ import { durableModels } from "../../fixtures/durable-chat";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import {
   CAKE_CHAT_SESSION_ID as global,
-  SESSION_ASSISTANT_ID as companion,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { ProjectTodo, emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
@@ -174,7 +173,6 @@ it("pages the same interleaved ranges in both chats and checks access for every 
   const beforeDenials = reads.length;
   for (const caller of [
     otherProject,
-    companion,
     cakeChatSideChatSessionId(1, project),
     cakeChatSideChatSessionId(1),
   ]) {

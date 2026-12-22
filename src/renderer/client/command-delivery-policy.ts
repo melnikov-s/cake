@@ -14,7 +14,6 @@ export function requiresDeliveryReview(operation: string): boolean {
     case "projectSessions.lookup":
     case "cakeChats.lookup":
     case "cakeChats.open":
-    case "cakeChats.assistantContext":
     case "modelPresets.resolve":
     case "automations.zoomMemory":
     case "piSettings.extensions":

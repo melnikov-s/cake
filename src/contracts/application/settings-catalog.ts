@@ -5,7 +5,6 @@ import { CakeModelChoice } from "../model-presets/cake-model-selection";
 import { NonChatModelReference } from "../models/non-chat-model-data";
 import { CakePrompts } from "./cake-prompt-data";
 import {
-  CakeChatPreferences,
   UtilityModel,
   DictationCleanupMinimumCharacters,
   TodoListLayout,
@@ -308,30 +307,6 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     type: `${modelChoiceType} | {source:model,model:{integration?,provider,modelId,thinkingLevel,fastMode?,options?}}`,
   }),
   setting({
-    key: "companion.contextLimitTokens",
-    category: "Cake Chat",
-    label: "Companion active context limit",
-    description:
-      "Independent companion context limit. Uses the utility model; does not change other permanent chats.",
-    value: Schema.Literals(CAKE_CHAT_CONTEXT_LIMIT_CHOICES),
-  }),
-  setting({
-    key: "companion.memoryViewBytes",
-    category: "Cake Chat",
-    label: "Companion history-view budget",
-    description:
-      "Independent companion OptMem budget in bytes, consolidating toward half. Originals remain available.",
-    value: Schema.Literals(CAKE_CHAT_MEMORY_VIEW_CHOICES),
-  }),
-  setting({
-    key: "companion.instructions",
-    category: "Cake Chat",
-    label: "Companion instructions",
-    description:
-      "Dedicated companion guidance, not shared Cake Chat instructions. Change only at the user's request for lasting guidance; read first and preserve unrelated text.",
-    value: CakeChatPreferences.fields.instructions,
-  }),
-  setting({
     key: "models.defaultPreset",
     category: "Models",
     label: "Default model preset",
@@ -382,7 +357,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
       [
         "durableChats",
         "Durable-chat instructions",
-        "Shared by Global Cake Chat and permanent Project Chats, including their side chats. Reuses existing Cake Chat instructions; not normal sessions or the companion.",
+        "Shared by Global Cake Chat and permanent Project Chats, including their side chats. Reuses existing Cake Chat instructions; not normal sessions.",
       ],
       [
         "userSessions",

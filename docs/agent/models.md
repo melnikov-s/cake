@@ -14,7 +14,7 @@ Preserve edited effort/Fast overrides; a preset name alone may lose them. [Model
 
 Self-switch returns `accepted` so its tool result can finish before cancellation. `sessions.model-switch-status {sessionId}` reports the latest handoff stage and outcome; `continued` proves turn admission, not a successful answer. Failed configuration can leave a partial change; inspect the reported stage, do not assume rollback. Receipts are process-local; null after release/restart is not success.
 
-Project/Automation sessions, discussion Side Chats and permanent Global/Project chats are supported. Companion follows the Settings utility model; private subagents have launcher-owned single-turn lifetimes, so cancel/relaunch through their owner rather than switch them in place. Both exclusions fail before stopping anything.
+Project/Automation sessions, discussion Side Chats and permanent Global/Project chats are supported. Private subagents have launcher-owned single-turn lifetimes, so cancel/relaunch through their owner rather than switch them in place. Switch requests for private subagents fail before stopping anything.
 
 ## Images and classifiers
 

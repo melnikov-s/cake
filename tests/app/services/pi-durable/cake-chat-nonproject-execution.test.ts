@@ -66,7 +66,7 @@ it("runs native read/edit/write on explicitly requested non-project files withou
       agent: {
         model: { provider: "fixture", modelId: "fixture" },
         tools: active,
-        instructions: coordinatorSystemPrompt("", "/docs", false, "", true),
+        instructions: coordinatorSystemPrompt("", "/docs", "", true),
       },
     });
     const result = await (
@@ -89,7 +89,7 @@ it("runs native read/edit/write on explicitly requested non-project files withou
       "write",
     ]);
     expect(getCurrentSystemMessage(requests[0]!.messages)?.sections?.instructions).toContain(
-      coordinatorSystemPrompt("", "/docs", false, "", true),
+      coordinatorSystemPrompt("", "/docs", "", true),
     );
     const history = await readDurableOriginalPage(root);
     const tools = history.parts.filter((part) => part.kind === "tool");

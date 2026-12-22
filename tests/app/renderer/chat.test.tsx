@@ -16,7 +16,6 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { ChatStore } from "../../../src/renderer/stores/ChatStore";
 import { chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
 import { queuePart } from "./prompt-queue-workflow-fixture";
-import { renderSessionAssistant } from "./session-assistant-workflow-fixture";
 import { messageHeadings } from "./message-queries";
 
 const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
@@ -213,16 +212,6 @@ describe("Chat composition", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe(
       `${percent},000 of 100,000 context tokens · ${percent},000 billed tokens · Cache status unavailable`,
     );
-  });
-
-  it("keeps the parent configurable while pinning a live session assistant model", async () => {
-    using fixture = renderSessionAssistant({}, { parentComposer: true });
-    expect(screen.getByRole("button", { name: "Model configuration" })).toBeDefined();
-    fixture.openQuick();
-    await fixture.user.click(screen.getByRole("button", { name: "Open companion chat" }));
-    const assistant = within(screen.getByRole("dialog", { name: "Session assistant chat" }));
-    expect(assistant.getByRole("combobox", { name: "Message session assistant" })).toBeDefined();
-    expect(assistant.queryByRole("button", { name: "Model configuration" })).toBeNull();
   });
 });
 

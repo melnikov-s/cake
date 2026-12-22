@@ -7,7 +7,7 @@ import {
 } from "../cake-chats/cake-chat-identity";
 
 export const sessionParentGuidance =
-  'sessionId: "parent" resolves recorded provenance at admission: Side Chat → originating conversation; Companion → invoking context; family child → immediate parent; independent task → recorded creator. Permanent chats and legacy sessions without provenance require an explicit target. sessions.send omission means parent; other operations retain their own defaults and permission checks.';
+  'sessionId: "parent" resolves recorded provenance at admission: Side Chat → originating conversation; family child → immediate parent; independent task → recorded creator. Permanent chats and legacy sessions without provenance require an explicit target. sessions.send omission means parent; other operations retain their own defaults and permission checks.';
 
 export const sessionTargetDescription =
   "Project Session ID or suffix, native Side Chat ID, cake-chat, project-chat:<hash>, or parent (the caller's recorded parent).";

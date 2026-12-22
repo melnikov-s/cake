@@ -127,9 +127,6 @@ import { createCakeChatLocalTools } from "./cake-chat-local-tools";
 import { cakeChatScratchDirectory } from "./cake-chat-directories";
 import { sideSessionExecutionEnv } from "./durable-side-session";
 import { CakeChatMcp, createCakeChatMcpTool, loadCakeChatMcpServers } from "./cake-chat-mcp";
-import type { AssistantContext } from "../../contracts/cake-chats/assistant-context";
-import { AssistantContextDoc, transitionAssistantContext } from "./durable-assistant-context";
-import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import {
   isCakeChatSessionId,
   isProjectChatSessionId,
@@ -160,8 +157,6 @@ const unsupported = async () => {
 
 /** The coordinator runtime and the side-chat forks that share its Durable database. */
 export type DurableCakeChatRuntime = CakeSessionRuntime & {
-  readonly assistantContext: (context: AssistantContext | null) => Promise<void>;
-  readonly assistantContextSessionId: () => Promise<string | undefined>;
   readonly sideChats: DurableSideChats;
   readonly catalog: ReturnType<typeof createDurableChatCatalog>;
 };
@@ -180,7 +175,6 @@ export async function createDurableCakeChatRuntime(
   const preferences = projectChat ? options.projectChatPreferences : memoryOptions?.preferences;
   if (!preferences || (!projectChat && !memoryOptions))
     throw new Error("Cake Chat preferences and applicable memory capabilities are required.");
-  const companion = sessionId === SESSION_ASSISTANT_ID;
   // Only the coordinator's own model is pinned. Delegated tasks still resolve the full catalog.
   const catalog = () => options.modelPresets?.() ?? options.coordinator?.modelPresets?.();
   const defaultConfiguration = () =>
@@ -190,10 +184,7 @@ export async function createDurableCakeChatRuntime(
     !isCoordinatorSelection(options.initialConfiguration, catalog())
   )
     throw new Error("Permanent chats require local Pi Durable");
-  const missingSelection = () =>
-    companion
-      ? "Configure a utility model in Settings before using the companion"
-      : missingCoordinatorModel(catalog());
+  const missingSelection = () => missingCoordinatorModel(catalog());
   const sessionFile = durableChatDatabase(options.sessionDir);
   const settings = SettingsManager.create(options.cwd, options.agentDir, {
     projectTrusted: true,
@@ -205,8 +196,7 @@ export async function createDurableCakeChatRuntime(
       coordinatorSystemPrompt(
         preferences().instructions,
         cakeDocsDirectory,
-        companion,
-        companion ? "" : coreChatOperations(operations),
+        coreChatOperations(operations),
         sessionId === CAKE_CHAT_SESSION_ID,
       ),
       durableArchiveRecallInstructions(sessionId),
@@ -251,7 +241,7 @@ export async function createDurableCakeChatRuntime(
     options.sessionReferences,
     sessionId,
   );
-  const initial = companion ? undefined : (options.initialConfiguration ?? defaultConfiguration());
+  const initial = options.initialConfiguration ?? defaultConfiguration();
   type ModelRef = { provider: string; modelId: string };
   const modelRef = ({ provider, modelId }: ModelRef): ModelRef => ({ provider, modelId });
   let selection = initial && modelRef(initial);
@@ -727,7 +717,7 @@ export async function createDurableCakeChatRuntime(
       ? { projectTopics: { existing: !newCoordinator, handoff: projectTopics.handoff } }
       : {
           memory: {
-            strictSummaryFailures: !companion,
+            strictSummaryFailures: true,
             budget: () => {
               if (!memoryOptions) throw new Error("Cake Chat summary options are required.");
               return memoryOptions.preferences().memoryViewBytes;
@@ -836,12 +826,6 @@ export async function createDurableCakeChatRuntime(
       );
     }, BACKGROUND_CONTEXT);
   const configureAgent = async () => {
-    if (companion) {
-      const utility = options.utilityModel?.();
-      selection = utility && modelRef(utility);
-      thinkingLevel = utility?.thinkingLevel ?? "off";
-      activePreset = undefined;
-    }
     const next = { selection, thinkingLevel, activePreset: currentPreset() };
     const change = {
       model: next.selection ?? null,
@@ -874,7 +858,7 @@ export async function createDurableCakeChatRuntime(
     resumeQueue?: boolean,
   ) => {
     const assertCurrent = await turnStop.beforeInput();
-    if (!companion && !selection) {
+    if (!selection) {
       const preset = defaultConfiguration();
       if (preset) {
         selection = modelRef(preset);
@@ -1194,20 +1178,12 @@ export async function createDurableCakeChatRuntime(
     sessionId,
     sessionFile,
     sideChats,
-    assistantContext: (context) => {
-      if (!companion) throw new Error("Context transitions belong to the companion");
-      return transitionAssistantContext(engine.root, context);
-    },
-    assistantContextSessionId: async () =>
-      (await engine.harness.snapshot(AssistantContextDoc, engine.root.id, BACKGROUND_CONTEXT))
-        ?.context?.sessionId,
     importSideChatHistory: (input) => sideChats.importHistory(input),
     get streaming() {
       return !turnStop.stopped() && streaming;
     },
     assertModelAvailable: () => {
-      if (isRetiredModel(selection ?? (companion ? undefined : defaultConfiguration())))
-        throw new Error(retiredModelMessage);
+      if (isRetiredModel(selection ?? defaultConfiguration())) throw new Error(retiredModelMessage);
     },
     executingTurnIds: () => activeTurnIds,
     hasAdmittedInput: async (turnId) =>
@@ -1390,8 +1366,6 @@ export async function createDurableCakeChatRuntime(
       await turnStop.waitForStop();
     },
     async setModel(provider, modelId) {
-      if (companion)
-        throw new Error("The companion follows the utility model configured in Settings");
       if (!catalogRuntime.getModel(provider, modelId))
         throw new Error(`Unknown model ${provider}/${modelId}`);
       selection = { provider, modelId };
@@ -1407,8 +1381,6 @@ export async function createDurableCakeChatRuntime(
     async applyConfiguration(configuration: ChatConfiguration) {
       if (!isCoordinatorSelection(configuration, catalog()))
         throw new Error("Permanent chats require local Pi Durable");
-      if (companion)
-        throw new Error("The companion follows the utility model configured in Settings");
       const { provider, modelId } = configuration;
       if (!catalogRuntime.getModel(provider, modelId))
         throw new Error(`Unknown model ${provider}/${modelId}`);
@@ -1514,7 +1486,7 @@ export async function createDurableCakeChatRuntime(
   };
   // A saved selection wins even if its provider or model has disappeared.
   const savedAgent = await engine.root.agent(BACKGROUND_CONTEXT);
-  if (!companion && !newCoordinator && savedAgent.model) {
+  if (!newCoordinator && savedAgent.model) {
     selection = savedAgent.model;
     thinkingLevel = savedAgent.thinkingLevel;
     const savedPreset = await engine.harness.snapshot(
@@ -1534,7 +1506,6 @@ export async function createDurableCakeChatRuntime(
     if (fastMode !== (options.fastMode?.get() ?? false)) await options.fastMode?.set(fastMode);
   }
   await configureAgent();
-  if (companion) await transitionAssistantContext(engine.root, null);
   const stopObservingQueue = observeQueue();
   engine.harness.resume();
   publicationReady = true;

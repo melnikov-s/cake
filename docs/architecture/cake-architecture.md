@@ -229,22 +229,9 @@ projections needed by a surface. References do not transfer ownership.
   Detailed operational and exact-revision visual handoff rules live in bundled,
   content-addressed readable guides, with explicit pre-action reading gates in each
   applicable kernel. Cake Chat deploys the same guides as Project Sessions; its
-  user-authored dedicated instructions are appended verbatim. The little-guy companion is
-  one projectless permanent Cake Chat identity with its own Pi Durable database and OptMem
-  history, never a per-task sidecar or imported parent transcript. It follows the utility
-  model and has independent instructions, a 10/5 KB default memory view and 32k active
-  context limit, customizable through Settings and companion.* setting keys. Window-owned
-  presentation reuses the existing quick-click and right-click chats in Project Sessions,
-  Project Chat and global Cake Chat. Real context entries/exits are passive Durable originals
-  using Cake's system-reminder format (invoking session ID/title/type/mode, Project name/path,
-  Working Directory and Managed Worktree checkout/branch when present), including disconnect
-  cleanup. These location values are data, not instructions or the companion's own working
-  directory. Title and location changes refresh orientation; projectless chats and context
-  exits clear prior scope. Ordinary messages add no reminder and transitions never wake or
-  interrupt an agent. Deeper session context and
-  navigation use existing validated Cake tools, with unchanged trust and action safeguards.
+  user-authored dedicated instructions are appended verbatim.
   Explicit session target `parent` resolves recorded provenance at admission:
-  companion → invoking context, Side Chat → originating conversation, family child →
+  Side Chat → originating conversation, family child →
   immediate parent, independent task → recorded creator. Omitted `sessions.send`
   targets use the same provenance; missing, resolved or unavailable parents fail
   without guessing from the workspace, forwarding to Global Cake Chat, or restoring
@@ -459,8 +446,7 @@ domain operations; they do not own business policy.
 
 Agent-invoked backend settings, Project settings, labels, session inspection, and
 non-family message/thread coordination execute through domain handlers without a
-renderer binding. Project Session and permanent Cake Chat gateways (including the
-companion) retain their sender and task-input policies before dispatch;
+renderer binding. Project Session and permanent Cake Chat gateways retain their sender and task-input policies before dispatch;
 family messaging and backend-direct creation/fork/worktree routes stay separate.
 Thread bindings, closed state, message identities and settled outcomes are durable
 Cake coordination metadata, never another transcript or execution queue. Inspection reports backend facts; window selection remains
@@ -811,8 +797,7 @@ is a refactoring signal, not precedent.
   Project Chat, Project Chat → global Cake Chat, and global Cake Chat → no-op.
   Side chats and public Subagents return to their actual conversation owner;
   Automation Sessions use their explicit Project/global context. Missing immediate
-  owners do not fall back to a higher ancestor. The app-wide companion has no
-  declared parent and is a no-op. Navigation preserves drafts and transcript state. The persisted hotkey action ID remains `return-to-project-chat`
+  owners do not fall back to a higher ancestor. Navigation preserves drafts and transcript state. The persisted hotkey action ID remains `return-to-project-chat`
   so customized bindings retain their assignment; neither it nor `app.home` retains
   the former direct-home behavior.
   `ConversationNavigatorStore` projects real Project Session grouping and family

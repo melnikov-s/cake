@@ -1,5 +1,3 @@
-import { listSessionAssistantControlTools } from "../app-control/AppControlBridge";
-import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { Project } from "../models/Project";
 import type { CakeChatTodoList } from "../models/CakeChatTodoList";
 import { untracked, Store, child, computed, createStore, observable, snapshot } from "r-state-tree";
@@ -77,8 +75,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
         const subagents = this.props.subagentCatalog(session.sessionId);
         return (
           !this.props.pendingSessions().isPending(session.sessionId) &&
-          (session.sessionId === SESSION_ASSISTANT_ID ||
-            this.props.isVisible(session.sessionId) ||
+          (this.props.isVisible(session.sessionId) ||
             this.props.isRunning?.(session.sessionId) ||
             session.model.transcriptReaders > 0 ||
             isRunning(session.model) ||
@@ -117,10 +114,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
   target(sessionId: string): CakeChatTarget {
     return {
       sessionId,
-      tools:
-        sessionId === SESSION_ASSISTANT_ID
-          ? listSessionAssistantControlTools()
-          : this.props.tools(),
+      tools: this.props.tools(),
     };
   }
 }

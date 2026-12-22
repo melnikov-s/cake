@@ -2,7 +2,6 @@ import type {
   WindowControlRequest,
   WindowControlResponse,
 } from "../../contracts/application/window-control";
-import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { ActivityNotice } from "../../contracts/application/activity-history";
 import type { AgentActionNotice } from "../../contracts/application/agent-action-notice";
 import { observable, Store, child, createStore, untracked } from "r-state-tree";
@@ -43,7 +42,6 @@ export class ApplicationControlStore extends Store<{
   operations: Pick<SessionOperationCoordinatorStore, "finish" | "start">;
   cakeChatRequests(): readonly CakeChatControlRequest[];
   projectContext(sessionId: string): ProjectControlContext;
-  assistantSource?(): AgentControlSource | undefined;
   forkProjectSession(sessionId: string, invocation: ForkSessionInvocation): Promise<JsonValue>;
   presentForkSession(invocation: PresentForkSessionInvocation): Promise<JsonValue>;
   openProjectChildSession(
@@ -230,13 +228,9 @@ export class ApplicationControlStore extends Store<{
     const chat = this.props.host.state
       .cakeChatSessions()
       .find((session) => session.sessionId === request.sessionId);
-    const contextSource =
-      request.sessionId === SESSION_ASSISTANT_ID && request.invocation.name.startsWith("vscode.")
-        ? this.props.assistantSource?.()
-        : undefined;
     const result = await this.invokeWithActivity(
       request.invocation,
-      contextSource ?? {
+      {
         kind: "cake-chat",
         sessionId: request.sessionId,
         ...(chat?.projectPath

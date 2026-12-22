@@ -1,4 +1,3 @@
-import { SettingsCompanionSection } from "./settings-companion-section";
 import { SettingsCakeChatSection } from "./settings-cake-chat-section";
 import { SettingsCakeChatOverlaySection } from "./settings-cake-chat-overlay-section";
 import { SettingsMcpSection } from "./settings-mcp-section";
@@ -809,7 +808,6 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "cake-chat" && (
             <div className="grid gap-5">
               <SettingsCakeChatSection settings={settings} />
-              <SettingsCompanionSection settings={settings} />
               {!browserMode && <SettingsCakeChatOverlaySection store={settings.cakeChatOverlay} />}
             </div>
           )}
@@ -837,7 +835,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <SettingsPromptField
                     id="setting-global-custom-instructions"
                     label="Global instructions"
-                    description="Applies to every Cake chat and session, including the companion, private subagents and automations. Saved when you leave the field."
+                    description="Applies to every Cake chat and session, including private subagents and automations. Saved when you leave the field."
                     value={settings.globalInstructions.instructions}
                     defaultValue=""
                     onApply={(value) => void settings.globalInstructions.update(value)}
@@ -856,7 +854,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <SettingsPromptField
                     id="setting-cake-chat-instructions"
                     label="Durable-chat instructions"
-                    description="Added alongside global guidance in Global Cake Chat and permanent Project Chats, including their side chats. Not normal sessions or the companion. Existing Cake Chat instructions are preserved here."
+                    description="Added alongside global guidance in Global Cake Chat and permanent Project Chats, including their side chats. Not normal sessions. Existing Cake Chat instructions are preserved here."
                     value={settings.cakeChat.preferences.instructions}
                     defaultValue=""
                     onApply={(value) => void settings.cakeChat.setInstructions(value)}

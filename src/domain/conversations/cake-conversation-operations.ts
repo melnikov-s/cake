@@ -136,7 +136,7 @@ export function createConversationOperations(
       }),
       guidance: [
         "Use command: help for topics, a topic for operation summaries, or <operation>.help directly for an exact input contract. Invoke with operation arguments in input; <operation>.output-schema opts into the full result schema.",
-        "Singular session.* and context.* operations act on the target, not the caller. A session assistant uses its attached parent's ID.",
+        "Singular session.* and context.* operations act on the target, not the caller.",
       ],
       examples: [{ input: { sessionId: "target-session-id", command: "help" } }],
       result: "The parent-scoped Cake operation's result or protocol.",
@@ -158,7 +158,7 @@ export function createConversationOperations(
                   ? "List available slash commands and their queueability."
                   : `Inspect the target session's ${kind}.`,
         guidance: [
-          "Supply the target Project Session ID. A session assistant targets its parent, not its own side chat.",
+          "Supply the target Project Session ID.",
           "History defaults to the active branch; compactions and tree default to all branches. leafId selects an exact branch; it cannot be combined with branch: all.",
           "Filters combine with AND before pagination. Entries are chronological; nextOffset continues the result. truncated indicates clipped evidence.",
         ],

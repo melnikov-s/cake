@@ -43,11 +43,8 @@ export const workspaceHandlers = WorkspaceRpc.of({
     settingsResult("setTodoListLayout", application.setTodoListLayout(layout)),
   "workspaces.set-left-toolbar-preferences": (change) =>
     settingsResult("setLeftToolbarPreferences", application.setLeftToolbarPreferences(change)),
-  "workspaces.set-cake-chat-preferences": ({ preferences, companion }) =>
-    settingsResult(
-      "setCakeChatPreferences",
-      application.setCakeChatPreferences(preferences, companion),
-    ),
+  "workspaces.set-cake-chat-preferences": ({ preferences }) =>
+    settingsResult("setCakeChatPreferences", application.setCakeChatPreferences(preferences)),
   "workspaces.set-cake-prompts": ({ prompts }) =>
     settingsResult("setCakePrompts", application.setCakePrompts(prompts)),
   "workspaces.set-global-custom-instructions": ({ instructions }) =>

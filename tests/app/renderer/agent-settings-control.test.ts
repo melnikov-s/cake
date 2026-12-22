@@ -46,10 +46,7 @@ import { createCakeSettingsOperations } from "../../../src/domain/application/ca
 import { createCakeWidgetPackageOperations } from "../../../src/domain/application/cake-widget-package-operations";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
 import { createCakeNonChatModelOperations } from "../../../src/domain/model-preferences/cake-non-chat-model-operations";
-import {
-  listAppControlTools,
-  listSessionAssistantControlTools,
-} from "../../../src/renderer/app-control/AppControlBridge";
+import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
 import {
   AgentSettingsInvocation,
   SpeechInputPreferencesView,
@@ -637,9 +634,6 @@ describe("Agent Settings through the real application-control/Client/domain boun
           agentSettingsOperations.some((op) => op.command === tool.command),
         ),
       ).toHaveLength(agentSettingsOperations.length);
-      expect(listSessionAssistantControlTools()).toEqual(
-        expect.arrayContaining(listAppControlTools()),
-      );
       for (const [command, input] of [
         ["settings.mcp.get", { scope: "project", projectPath: "/arbitrary" }],
         ["settings.mcp.get", { scope: "backend", revealSecrets: true }],

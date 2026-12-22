@@ -2,12 +2,10 @@ import { ActivityHistoryStore } from "./ActivityHistoryStore";
 import { AutoMergeStore } from "./AutoMergeStore";
 import { DraftMoveStore } from "./DraftMoveStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
-import { SessionAssistantStore } from "./SessionAssistantStore";
 import { AutomationsStore } from "./AutomationsStore";
 import { AutomationSessionsStore } from "./AutomationSessionsStore";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { DictationStore } from "./DictationStore";
@@ -138,7 +136,6 @@ export class RootStore extends Store<{
     workspaceNavigator: () => this.workspaceNavigatorStore,
     terminal: () => this.terminalStore,
     hints: () => this.uiHintModeStore,
-    assistant: () => this.sessionAssistantStore,
     dictation: () => this.dictationStore,
   });
 
@@ -739,60 +736,6 @@ export class RootStore extends Store<{
       operations: this.sessionOperationCoordinator,
       modelPresets: () => this.settingsStore.modelPresets.presets,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),
-    });
-  }
-
-  @child
-  get sessionAssistantStore(): SessionAssistantStore {
-    return createStore(SessionAssistantStore, {
-      session: () => this.cakeChatCollectionStore.registry.load(SESSION_ASSISTANT_ID),
-      context: () => {
-        if (this.appShellStore.applicationSurface || !this.appShellStore.activeConversation)
-          return null;
-        const session = this.workspaceSession;
-        if (!session) return null;
-        const active = this.appShellStore.activeConversation;
-        const summary = this.sessionCatalogStore.find(session.sessionId);
-        const chat = this.cakeChatCollectionStore.summaries.find(
-          (item) => item.sessionId === session.sessionId,
-        );
-        const workingDirectory =
-          active.kind === "cake-chat"
-            ? (chat?.projectPath ?? null)
-            : (this.sessionMetadataStore.workingDirectory(session.sessionId) ?? null);
-        const projectPath =
-          active.kind === "cake-chat"
-            ? chat?.projectPath
-            : (summary?.projectPath ??
-              (workingDirectory
-                ? this.sessionCatalogStore.projectPathFor(workingDirectory)
-                : undefined));
-        const worktree = workingDirectory
-          ? this.sessionCatalogStore.managedWorktree(workingDirectory)
-          : undefined;
-        return {
-          sessionId: session.sessionId,
-          title: summary?.title ?? chat?.title ?? "New chat",
-          kind:
-            active.kind === "cake-chat"
-              ? isProjectChatSessionId(session.sessionId)
-                ? "project-chat"
-                : "cake-chat"
-              : "project-session",
-          mode: session.presentationMode,
-          project: projectPath
-            ? { path: projectPath, name: this.projectCatalogStore.nameForPath(projectPath) }
-            : null,
-          workingDirectory,
-          worktree: worktree
-            ? {
-                path: worktree.worktreePath,
-                checkoutPath: worktree.checkoutPath ?? worktree.worktreePath,
-                branch: worktree.branch,
-              }
-            : null,
-        };
-      },
     });
   }
 
@@ -1455,18 +1398,6 @@ export class RootStore extends Store<{
         this.cakeChatCollectionStore.registry.sessions.flatMap(
           (session) => session.props.controls.requests,
         ),
-      assistantSource: () => {
-        const active = this.appShellStore.activeConversation;
-        if (!active) return undefined;
-        if (active.kind === "project-session") return this.projectControlSource(active.sessionId);
-        const projectPath = this.workspaceProjectPath;
-        return {
-          kind: "cake-chat",
-          sessionId: active.sessionId,
-          title: "Project Chat",
-          ...(projectPath ? { projectPath, workingDirectory: projectPath } : null),
-        };
-      },
       projectContext: (sessionId) => {
         const catalogSession = this.sessionCatalogStore.find(sessionId);
         const sourceWorkingDirectory = this.sessionMetadataStore.workingDirectory(sessionId);

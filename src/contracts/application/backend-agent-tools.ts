@@ -176,7 +176,6 @@ const definitions = [
       topic: "sessions",
       summary: "Search/read session history",
       guidance: [
-        "For the session assistant, this session means the attached parent Project Session, not the assistant side chat.",
         "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
         "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
       ],
@@ -189,7 +188,6 @@ const definitions = [
       topic: "sessions",
       summary: "Inspect compaction metadata",
       guidance: [
-        "For the session assistant, this session means the attached parent Project Session, not the assistant side chat.",
         "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
         "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
       ],
@@ -202,7 +200,6 @@ const definitions = [
       topic: "sessions",
       summary: "Inspect history branches",
       guidance: [
-        "For the session assistant, this session means the attached parent Project Session, not the assistant side chat.",
         "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
         "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
       ],
@@ -215,7 +212,6 @@ const definitions = [
       topic: "sessions",
       summary: "Inspect target context usage",
       guidance: [
-        "For the session assistant, this session means the attached parent Project Session, not the assistant side chat.",
         "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
         "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
       ],
@@ -228,7 +224,6 @@ const definitions = [
       topic: "sessions",
       summary: "Read target usage/cost",
       guidance: [
-        "For the session assistant, this session means the attached parent Project Session, not the assistant side chat.",
         "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
         "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
       ],
@@ -241,7 +236,6 @@ const definitions = [
       topic: "sessions",
       summary: "List queueable commands",
       guidance: [
-        "For the session assistant, this session means the attached parent Project Session, not the assistant side chat.",
         "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
         "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
       ],

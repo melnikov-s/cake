@@ -1,7 +1,6 @@
 import { DateTime, Effect, Schedule, Stream } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   isCakeChatSessionId,
   cakeChatSideChatConversationId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -58,7 +57,7 @@ export const list = Effect.fn("ScheduledMessages.list")(function* (targetSession
 const validateTarget = Effect.fn("ScheduledMessages.validateTarget")(function* (
   targetSessionId: string,
 ) {
-  if (targetSessionId === CAKE_CHAT_SESSION_ID || targetSessionId === SESSION_ASSISTANT_ID) return;
+  if (targetSessionId === CAKE_CHAT_SESSION_ID) return;
   if (cakeChatSideChatConversationId(targetSessionId) !== undefined) {
     yield* discussionSessionReferences.lookup(targetSessionId).pipe(asError("schedule"));
     return;

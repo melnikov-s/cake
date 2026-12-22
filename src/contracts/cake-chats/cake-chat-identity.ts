@@ -4,16 +4,11 @@ export const CAKE_CHAT_SESSION_ID = "ca4ec4a7-0000-4000-8000-000000000001";
 /** Explicit agent-facing shorthand for global Cake Chat, independent of sender provenance. */
 export const CAKE_CHAT_REFERENCE = "cake-chat";
 
-/** One app-wide companion, backed by its own permanent Durable conversation. */
-export const SESSION_ASSISTANT_ID = "ca4ec4a7-0000-4000-8000-000000000002";
-
 export const PROJECT_CHAT_PREFIX = "project-chat:";
 export const isProjectChatSessionId = (sessionId: string) =>
   /^project-chat:[a-f0-9]{64}$/.test(sessionId);
 export const isCakeChatSessionId = (sessionId: string) =>
-  sessionId === CAKE_CHAT_SESSION_ID ||
-  sessionId === SESSION_ASSISTANT_ID ||
-  isProjectChatSessionId(sessionId);
+  sessionId === CAKE_CHAT_SESSION_ID || isProjectChatSessionId(sessionId);
 
 /** The Project Chat row for an intentional task handoff, addressed by its admission receipt. */
 export const taskDiscussionPartId = (turnId: string) => `task-discussion-${turnId}`;

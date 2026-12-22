@@ -8,21 +8,18 @@ import pullRequestLanding from "../../../src/services/agent/runtime/prompts/work
 const prompt = coordinatorSystemPrompt("", "/cake/docs");
 
 describe("compact Cake Chat guidance", () => {
-  it("selects role sections: coordinator stewardship, never for the companion", () => {
-    const companion = coordinatorSystemPrompt("", "/cake/docs", true);
+  it("includes coordinator stewardship in the permanent chat prompt", () => {
     for (const section of ["## Cake Chat", "## Execution stewardship"]) {
       expect(prompt).toContain(section);
-      expect(companion).not.toContain(section);
     }
     expect(prompt).not.toContain("## Deliver and revise");
   });
 
-  it("applies global execution policy only to the non-companion Global Cake Chat", () => {
-    const global = coordinatorSystemPrompt("", "/docs", false, "", true);
-    expect(global).not.toBe(coordinatorSystemPrompt("", "/docs"));
-    expect(coordinatorSystemPrompt("", "/docs", true, "", true)).toBe(
-      coordinatorSystemPrompt("", "/docs", true),
+  it("applies global execution policy only to Global Cake Chat", () => {
+    expect(coordinatorSystemPrompt("", "/docs", "", true)).toContain(
+      "authorized non-project edits",
     );
+    expect(coordinatorSystemPrompt("", "/docs")).toContain("Project Chat stays read-only");
   });
 
   it("links the task guide and carries no summarizer rules", () => {
@@ -33,8 +30,7 @@ describe("compact Cake Chat guidance", () => {
 
   it.each([
     ["Project Chat", prompt],
-    ["global Cake Chat", coordinatorSystemPrompt("", "/docs", false, "", true)],
-    ["companion", coordinatorSystemPrompt("", "/docs", true)],
+    ["global Cake Chat", coordinatorSystemPrompt("", "/docs", "", true)],
   ])("gives %s the dormant FYI rule in the generated system prompt", (_, generated) => {
     expect(generated).toContain("FYI is context only");
     expect(generated).toContain(

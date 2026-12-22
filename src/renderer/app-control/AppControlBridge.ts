@@ -10,21 +10,12 @@ import { toJsonValue } from "./control-json";
 
 // Discovery definitions are immutable for this renderer process. Compile their schemas once.
 let globalTools: CakeControlTool[] | undefined;
-let assistantTools: CakeControlTool[] | undefined;
 
 export function listAppControlTools() {
   return (globalTools ??= [
     ...backendAgentTools(),
     ...backendAgentSettingsTools(),
     ...appControlRegistry.listTools("global"),
-  ]);
-}
-
-export function listSessionAssistantControlTools() {
-  return (assistantTools ??= [
-    ...backendAgentTools(),
-    ...backendAgentSettingsTools(),
-    ...appControlRegistry.listTools("session-assistant"),
   ]);
 }
 

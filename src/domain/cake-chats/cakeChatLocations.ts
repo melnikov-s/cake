@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   PROJECT_CHAT_PREFIX,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { cakeChatSessionDirectory } from "../../services/pi-durable/cake-chat-directories";
@@ -49,11 +48,6 @@ export const resolve = Effect.fn("CakeChats.resolveLocation")(function* (
   sessionId: string,
 ) {
   if (sessionId === CAKE_CHAT_SESSION_ID) return global;
-  if (sessionId === SESSION_ASSISTANT_ID)
-    return {
-      ...global,
-      sessionDirectory: cakeChatSessionDirectory(global.sessionDirectory, sessionId)!,
-    };
   const project = yield* registeredProjectChat(sessionId);
   return projectLocation(global, project.path);
 });

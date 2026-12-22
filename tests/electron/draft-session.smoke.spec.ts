@@ -164,11 +164,6 @@ test("restores, edits, and activates a project draft session", async () => {
     await expect(page.getByRole("button", { name: "Activate draft" })).toBeVisible();
     const draftAssistant = page.locator('[data-slot="composer-leading-accessory"]');
     await expect(draftAssistant).toHaveCount(0);
-    await page.keyboard.press("ControlOrMeta+Shift+J");
-    const assistantDialog = page.getByRole("dialog", { name: "Quick session assistant" });
-    await expect(assistantDialog.getByLabel("Ask session assistant")).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(assistantDialog).toHaveCount(0);
     const draftToolbar = page.locator('[data-slot="composer-toolbar"]');
     await expect(draftToolbar).toHaveCSS("border-top-width", "0px");
 
@@ -225,10 +220,6 @@ test("restores, edits, and activates a project draft session", async () => {
       page.locator('[data-slot="message-content"]', { hasText: "Edited plan" }),
     ).toBeVisible();
     await expect(draftAssistant).toHaveCount(0);
-    await page.keyboard.press("ControlOrMeta+Shift+J");
-    await expect(assistantDialog.getByLabel("Ask session assistant")).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(assistantDialog).toHaveCount(0);
 
     await openProjectChat(page, "project");
     const todos = await showTodos(page);

@@ -1,7 +1,5 @@
 import { useState } from "react";
-import { observer, useStore } from "r-state-tree/react";
-import { RootStore } from "../stores/RootStore";
-import { SessionAssistant } from "./session-assistant";
+import { observer } from "r-state-tree/react";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationActivity } from "./conversation-activity";
 import { ConversationAttention } from "./conversation-attention";
@@ -41,14 +39,12 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
 }: {
   session: CakeChatSessionStore;
 }) {
-  const root = useStore(RootStore);
   const { count: attentionCount, arrivals } = useAttentionArrivals(session);
   // Only a live pick earns a row; no pick or a stale one leaves no placeholder.
   const recommendation =
     session.isProjectChat && !attentionCount ? session.composerRecommendation : undefined;
   return (
     <>
-      <SessionAssistant session={session} store={root.sessionAssistantStore} />
       <ConversationActivity
         placement="composer"
         sessionId={session.sessionId}

@@ -2,7 +2,6 @@ import { DateTime, Effect, Option } from "effect";
 import type { BackendAgentInvocation } from "../../contracts/application/backend-agent-control";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import {
@@ -72,7 +71,6 @@ function scheduleTiming(input: AgentScheduleInput, now: number): ScheduleTiming 
 
 const targetTitle = Effect.fn("ScheduledMessageControl.targetTitle")(function* (sessionId: string) {
   if (sessionId === CAKE_CHAT_SESSION_ID) return "Cake Chat";
-  if (sessionId === SESSION_ASSISTANT_ID) return "Companion";
   if (isCakeChatSessionId(sessionId)) {
     const project = (yield* ApplicationState)
       .snapshot()

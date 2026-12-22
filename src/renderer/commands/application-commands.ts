@@ -7,7 +7,6 @@ import type { ProjectWorkbenchStore } from "../stores/ProjectWorkbenchStore";
 import type { SessionMetadataStore } from "../stores/SessionMetadataStore";
 import type { WorkspaceNavigatorStore } from "../stores/WorkspaceNavigatorStore";
 import type { TerminalStore } from "../stores/TerminalStore";
-import type { SessionAssistantStore } from "../stores/SessionAssistantStore";
 import type { DictationStore } from "../stores/DictationStore";
 import type { UiHintModeStore } from "../stores/UiHintModeStore";
 
@@ -17,13 +16,9 @@ type ApplicationCommandId = Exclude<
   "open-hovered-message" | "scroll-to-bottom"
 >;
 
-interface CommandContext {
-  composerSelection?: string;
-}
-
 interface ApplicationCommand {
   enabled?(): boolean;
-  run(context?: CommandContext): void;
+  run(): void;
 }
 
 /** Stateless dispatch. Dependencies and availability are read at invocation time, not registration. */
@@ -37,7 +32,6 @@ export function createApplicationCommandRegistry(owners: {
   workspaceNavigator(): WorkspaceNavigatorStore;
   terminal(): TerminalStore;
   hints(): UiHintModeStore;
-  assistant(): SessionAssistantStore;
   dictation(): DictationStore;
 }) {
   const projectSelected = () => owners.shell().selection.kind === "project-session";
@@ -79,10 +73,6 @@ export function createApplicationCommandRegistry(owners: {
         const store = owners.dictation();
         store.setMuted(store.activeTargetId, !store.muted);
       },
-    },
-    "open-companion": {
-      enabled: () => Boolean(owners.assistant().contextSessionId),
-      run: (context) => owners.assistant().openQuickPrompt(context?.composerSelection),
     },
     "toggle-agent-editor": toggleEditor,
     "open-editor": toggleEditor,
@@ -136,10 +126,10 @@ export function createApplicationCommandRegistry(owners: {
   } satisfies Readonly<Record<ApplicationCommandId, ApplicationCommand>>;
   return {
     commands,
-    execute(action: ApplicationCommandId, context?: CommandContext) {
+    execute(action: ApplicationCommandId) {
       if (action !== "show-ui-hints") owners.hints().close();
       const command: ApplicationCommand = commands[action];
-      if (!command.enabled || command.enabled()) command.run(context);
+      if (!command.enabled || command.enabled()) command.run();
     },
   };
 }

@@ -75,27 +75,22 @@ describe("Client transport and device integration", () => {
     ]);
   });
 
-  it.each([
-    { name: "Cake Chat", companion: undefined },
-    { name: "Companion", companion: true },
-  ])("encodes the $name preference owner through the real RPC schema", async ({ companion }) => {
+  it("encodes Cake Chat preferences through the real RPC schema", async () => {
     const preferences = { ...defaultCakeChatPreferences(), instructions: "Keep my guidance" };
     const state = {
       ...defaultApplicationState(),
-      [companion ? "assistantPreferences" : "cakeChatPreferences"]: preferences,
+      cakeChatPreferences: preferences,
     };
     await using transport = commandClientFinishTransport(() => ({
       _tag: "Success",
       value: { state },
     }));
     const client = makeClient(transport.runtime);
-    await expect(
-      client.workspaces.setCakeChatPreferences(preferences, undefined, companion),
-    ).resolves.toEqual(state);
+    await expect(client.workspaces.setCakeChatPreferences(preferences)).resolves.toEqual(state);
     expect(transport.requests()).toHaveLength(1);
     expect(transport.requests()[0]).toMatchObject({
       tag: "workspaces.set-cake-chat-preferences",
-      payload: { preferences, companion: companion ?? false },
+      payload: { preferences },
     });
   });
 

@@ -7,7 +7,6 @@ import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model
 import { deliver } from "../conversations/sessionChats";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
-import { SESSION_ASSISTANT_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatRuntime from "./cakeChatRuntime";
 import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import {
@@ -105,23 +104,6 @@ export const observeLifecycle = Effect.fn("CakeChats.observeLifecycle")(function
   configuration: CakeChatRuntimeConfiguration,
 ) {
   return (yield* acquireTarget(target, false, configuration)).lifecycle;
-});
-
-/** The quick companion bubble reads only the completed response to its submitted input. */
-export const readAssistantReply = Effect.fn("CakeChats.readAssistantReply")(function* (
-  turnId: string,
-  configuration: CakeChatRuntimeConfiguration,
-) {
-  const target = { sessionId: SESSION_ASSISTANT_ID, tools: [] };
-  const handle = yield* acquireTarget(target, false, configuration);
-  const { parts } = yield* handle.snapshot().pipe(asError("readAssistantReply"));
-  return parts.filter(
-    (part) =>
-      part.kind === "text" &&
-      part.role === "assistant" &&
-      part.responseToTurnIds?.includes(turnId) &&
-      part.text.trim(),
-  );
 });
 
 export const observeControls = Effect.fn("CakeChats.observeControls")(function* (

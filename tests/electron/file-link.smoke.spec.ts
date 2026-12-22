@@ -352,20 +352,6 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     await expect(drawerInput).toHaveValue("Chat from the IDE drawer");
     await expect(companion.getByRole("button", { name: "Send" })).toBeEnabled();
 
-    await page.keyboard.press("ControlOrMeta+Shift+J");
-    const quickAssistant = page.getByRole("dialog", { name: "Quick session assistant" });
-    await expect(quickAssistant.getByLabel("Ask session assistant")).toBeFocused();
-    const [drawerBounds, assistantBounds] = await Promise.all([
-      companion.boundingBox(),
-      quickAssistant.boundingBox(),
-    ]);
-    expect(assistantBounds!.x).toBeGreaterThanOrEqual(drawerBounds!.x + 8);
-    expect(assistantBounds!.x + assistantBounds!.width).toBeLessThanOrEqual(
-      drawerBounds!.x + drawerBounds!.width - 8,
-    );
-    await page.keyboard.press("Escape");
-    await expect(quickAssistant).toHaveCount(0);
-
     await page.getByRole("button", { name: "Main", exact: true }).click();
     await expect(vscodeWorkspace).toBeHidden();
     await expect(page.getByText("Phase 4 — Model references")).toBeVisible();

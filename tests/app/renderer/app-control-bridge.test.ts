@@ -4,10 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { cakeChatSideChatSessionId } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { CakeChatTarget } from "../../../src/contracts/cake-chats/cake-chat-data";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import {
-  listAppControlTools,
-  listSessionAssistantControlTools,
-} from "../../../src/renderer/app-control/AppControlBridge";
+import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
 import type { AppControlResult } from "../../../src/renderer/app-control/app-control-data";
 import { AppControlRegistry } from "../../../src/renderer/app-control/app-control-registry";
 import {
@@ -158,14 +155,11 @@ describe("AppControlRegistry", () => {
     });
   });
 
-  it("reuses immutable discovery schemas across repeated global and assistant queries", () => {
+  it("reuses immutable discovery schemas across repeated queries", () => {
     const global = listAppControlTools();
-    const assistant = listSessionAssistantControlTools();
     expect(global.length).toBeGreaterThan(0);
-    expect(assistant.length).toBeGreaterThan(0);
     for (let query = 0; query < 10; query += 1) {
       expect(listAppControlTools()).toBe(global);
-      expect(listSessionAssistantControlTools()).toBe(assistant);
     }
   });
   it("derives help from the input schema and decodes defaults before calling the typed handler", async () => {
@@ -250,7 +244,7 @@ describe("AppControlRegistry", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("separates discovery scope from execution, retaining assistant-only and internal controls", async () => {
+  it("keeps internal controls executable but out of tool discovery", async () => {
     const registry = new AppControlRegistry([
       defineControl({
         command: "app.user-selection",
@@ -262,8 +256,7 @@ describe("AppControlRegistry", () => {
       defineControl({
         command: "vscode.enter",
         args: Schema.Struct({}),
-        scope: "session-assistant",
-        discovery: { topic: "vscode", summary: "Enter the editor." },
+        scope: "internal",
         run: async (_input, _context, command) => ({ ok: true, command, entered: true }),
       }),
       defineControl({
@@ -279,10 +272,6 @@ describe("AppControlRegistry", () => {
     ]);
     expect(registry.listTools("global").map((tool) => tool.command)).toEqual([
       "app.user-selection",
-    ]);
-    expect(registry.listTools("session-assistant").map((tool) => tool.command)).toEqual([
-      "app.user-selection",
-      "vscode.enter",
     ]);
     using fixture = createCommandClientFinishFixture();
     const context: ControlContext = { host: fixture.root.applicationControlStore.props.host };
@@ -342,10 +331,7 @@ describe("Application controls over the real Root host", () => {
   // Visible receipts/settings are in command-client-finish-workflow. Native
   // editor selection is in editor-selections-workflow; navigation/retry/permission
   // and exact-ID recovery are in agent-session-navigation/project-navigation.
-  it("maps assistant-scoped editor actions and internal worktree controls to typed native Clients", async () => {
-    const editor = vi.fn<Client["vscode"]["performEditorAction"]>(async (_path, action) => ({
-      action: action.type,
-    }));
+  it("maps internal worktree controls to typed native Clients", async () => {
     const landing = vi.fn<Client["managedWorktrees"]["startLanding"]>(async (request) => ({
       operationId: request.operationId,
       workspacePath: request.workspacePath,
@@ -357,22 +343,8 @@ describe("Application controls over the real Root host", () => {
     }));
     const discard = vi.fn<Client["managedWorktrees"]["discard"]>(async () => undefined);
     using fixture = createCommandClientFinishFixture({
-      vscode: { performEditorAction: editor },
       managedWorktrees: { startLanding: landing, discard },
     });
-    expect(listAppControlTools().map(({ command }) => command)).not.toContain("vscode.layout.set");
-    expect(listSessionAssistantControlTools().map(({ command }) => command)).toContain(
-      "vscode.layout.set",
-    );
-    expect(await fixture.invoke("vscode.layout.set", { layout: "two-columns" })).toMatchObject({
-      ok: true,
-      result: { action: "layout.set" },
-    });
-    expect(editor).toHaveBeenCalledExactlyOnceWith(
-      "/project",
-      { type: "layout.set", layout: "two-columns" },
-      { signal: expect.any(AbortSignal) },
-    );
     const result = await fixture.invoke("worktrees.merge", {
       sessionId: "target",
       workingDirectory: "/other",

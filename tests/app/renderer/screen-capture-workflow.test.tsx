@@ -26,10 +26,7 @@ import {
 import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/DiscussionReducer";
 import type { DiscussionThread } from "../../../src/contracts/discussion-sessions/discussion-session-data";
 import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
-import {
-  CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
-} from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { workerActivity } from "./subagent-activity-workflow-fixture";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
@@ -498,7 +495,6 @@ describe("Screen capture attachment destinations", () => {
   it.each([
     { label: "Project Chat", kind: "cake-chat", sessionId: projectChatId },
     { label: "global Cake Chat", kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID },
-    { label: "companion", kind: "cake-chat", sessionId: SESSION_ASSISTANT_ID },
     { label: "Project Session", kind: "project-session", sessionId: "alpha" },
   ] as const)(
     "returns from a read-only subagent to the $label attachment composer",

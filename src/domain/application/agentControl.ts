@@ -21,7 +21,6 @@ import {
 } from "../../contracts/artifacts/global-artifact-control";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   isCakeChatSessionId,
   cakeChatSideChatConversationId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -827,10 +826,6 @@ export const invoke: (
             invocation.arguments.sessionId,
             caller?.sessionId,
           );
-          if (sessionId === SESSION_ASSISTANT_ID)
-            return fail(
-              "The Companion follows the utility model configured in Settings; nothing was stopped.",
-            );
           const sessions = yield* CakeSessionRuntimes;
           if (invocation.name === "sessions.model-switch-status") {
             const current = yield* sessions.acquireSession(sessionId).pipe(Effect.result);

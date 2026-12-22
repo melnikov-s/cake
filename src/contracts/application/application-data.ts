@@ -296,6 +296,7 @@ const RendererApplicationFields = {
     Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS)),
   ),
   cakeChatPreferences: Schema.optionalKey(CakeChatPreferences),
+  /** Retired preference data, retained verbatim on application document saves. */
   assistantPreferences: Schema.optionalKey(CakeChatPreferences),
   /** Global Cake Chat's own to-do list, separate from every Project's list. */
   cakeChatTodos: Schema.optionalKey(ProjectTodos),

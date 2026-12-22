@@ -238,13 +238,6 @@ export function createRootApplicationControlHost(
       listSelections: (source) => selectionStore(source.sessionId).list(),
       removeSelection: (source, id) => selectionStore(source.sessionId).remove(id),
       clearSelections: (source) => selectionStore(source.sessionId).clear(),
-      performEditorAction: (source, action) =>
-        capabilities.client.vscode.performEditorAction(
-          source.workingDirectory ??
-            capabilities.requireProjectSessionWorkingDirectory(source.sessionId),
-          action,
-          { signal: capabilities.signal },
-        ),
     },
     projects: {
       remove: (path, deleteSessions) =>

@@ -12,7 +12,7 @@ const timestampInput = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLe
 export const AgentScheduleInput = Schema.Struct({
   sessionId: Schema.optionalKey(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)).annotate({
-      description: `${sessionTargetDescription} Omit to schedule to the calling conversation itself, including the Companion, not its viewed session.`,
+      description: `${sessionTargetDescription} Omit to schedule to the calling conversation itself.`,
     }),
   ),
   text: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(100_000))),
@@ -40,7 +40,7 @@ export const agentScheduleSummary =
   "Schedule a one-off or recurring message to yourself, Cake Chat, a Project Chat, or a Project Session; it wakes the target when due.";
 export const agentScheduleGuidance = [
   sessionParentGuidance,
-  'The Companion uses sessionId: "parent" for "this session"; omission always targets its own chat. The concrete resolved destination is returned and stored, so later navigation does not retarget a schedule.',
+  "The concrete resolved destination is returned and stored, so later navigation does not retarget a schedule.",
   "Omit sessionId to schedule to the calling conversation (a self-reminder or check-in); Cake Chat, Project Chats and Project Sessions all work. Other targets accept cake-chat, project-chat:<hash> or a Project Session reference.",
   "Give sendAt (ISO) or delaySeconds for a one-off. Add repeatEverySeconds for a recurring check-in (optional repeatUntil); it keeps one ID and one pending entry.",
   "Active targets always receive safe-boundary steering without aborting tools; idle targets start normal execution. Admission/queueing is not delivery. A recurring schedule has at most one outstanding occurrence; its next due time is actual Pi input consumption plus the interval, not response completion or wall-clock cadence. Blocked tools never accumulate a backlog or catch-up burst.",

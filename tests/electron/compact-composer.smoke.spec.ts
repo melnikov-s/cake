@@ -7,15 +7,8 @@ import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenario
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
-for (const [surface, theme] of [
-  ["assistant", "dark"],
-  ["assistant", "light"],
-  ["companion", "dark"],
-  ["companion", "light"],
-  ["annotation", "dark"],
-  ["annotation", "light"],
-] as const) {
-  test(`compact composer shares an optical centerline and expands without losing focus (${surface}, ${theme})`, async () => {
+for (const theme of ["dark", "light"] as const) {
+  test(`annotation composer shares an optical centerline and expands without losing focus (${theme})`, async () => {
     test.setTimeout(60_000);
     const root = await mkdtemp(join(tmpdir(), "cake-compact-composer-"));
     const paths = {
@@ -40,33 +33,10 @@ for (const [surface, theme] of [
     });
     try {
       const page = await application.firstWindow();
-      const annotation = surface === "annotation";
-      const companion = surface === "companion";
-      await scenario.prepare(
-        page,
-        annotation ? "annotation-placeholder" : companion ? "companion-placeholder" : "placeholder",
-        application,
-      );
-      const dialog = page.getByRole("dialog", {
-        name: annotation
-          ? "Add annotation"
-          : companion
-            ? "Session assistant chat"
-            : "Quick session assistant",
-        exact: true,
-      });
-      const input = dialog.getByRole(annotation ? "textbox" : "combobox", {
-        name: annotation
-          ? "Annotation comment"
-          : companion
-            ? "Message session assistant"
-            : "Ask session assistant",
-        exact: true,
-      });
-      const send = dialog.getByRole("button", {
-        name: annotation ? "Add annotation" : "Send",
-        exact: true,
-      });
+      await scenario.prepare(page, "annotation-placeholder", application);
+      const dialog = page.getByRole("dialog", { name: "Add annotation", exact: true });
+      const input = dialog.getByRole("textbox", { name: "Annotation comment", exact: true });
+      const send = dialog.getByRole("button", { name: "Add annotation", exact: true });
       const voice = dialog.locator('[data-slot="dictation-indicator"] button');
       const layout = () =>
         input.evaluate((element: HTMLTextAreaElement) => {
@@ -108,7 +78,6 @@ for (const [surface, theme] of [
             lineHeight,
             rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize),
             height: field.height,
-            formHeight: form.getBoundingClientRect().height,
             voice: center(voice),
             send: center(submit),
             voiceInk: iconCenter(voice),
@@ -137,9 +106,7 @@ for (const [surface, theme] of [
           // the composer retains the shared leading-6 line box on every surface.
           expect(geometry.fontSize).toBe(geometry.rootFontSize * 0.875);
           expect(geometry.lineHeight).toBe(geometry.rootFontSize * 1.5);
-          expect(Math.abs(geometry.textInk - geometry.sendInk)).toBeLessThanOrEqual(
-            companion ? 2 : 1,
-          );
+          expect(Math.abs(geometry.textInk - geometry.sendInk)).toBeLessThanOrEqual(1);
           expect(geometry.overflow).toBe(false);
           expect(geometry.withinViewport).toBe(true);
           expect(geometry.controlsOrdered).toBe(true);
@@ -149,7 +116,7 @@ for (const [surface, theme] of [
       };
       await voice.click();
       await expect(voice.locator('[data-slot="voice-meter"]')).toBeVisible();
-      for (const width of companion ? [320, 620, 1000, 1600] : [620, 1000, 1600]) {
+      for (const width of [620, 1000, 1600]) {
         await application.evaluate(({ BrowserWindow }, width) => {
           const window = BrowserWindow.getAllWindows()[0]!;
           window.setMinimumSize(320, 320);
@@ -157,13 +124,12 @@ for (const [surface, theme] of [
         }, width);
         await input.fill("");
         await expect(input).toBeFocused();
-        // An empty annotation still submits a text highlight; an empty chat cannot send.
-        await expect(send).toBeEnabled({ enabled: annotation });
+        // An empty annotation still submits a text highlight.
+        await expect(send).toBeEnabled();
         await expect(voice).toBeVisible();
         await expectCenterline();
         const singleLine = await layout();
-        if (companion) expect(singleLine.formHeight).toBeLessThanOrEqual(56);
-        const draft = companion ? "A Companion draft" : "whats the difference between this";
+        const draft = "whats the difference between this";
         await input.pressSequentially(draft);
         await expect(input).toHaveValue(draft);
         await expect(input).toBeFocused();
@@ -175,15 +141,11 @@ for (const [surface, theme] of [
         await expectCenterline();
         await input.press("Shift+Tab");
         await expect(voice).toBeFocused();
-        // Both assistant popovers capture Escape to dismiss; Tab follows their inline DOM
-        // order. Escape in an annotation with a draft asks before discarding (b71a07ad);
-        // Keep editing returns to the input.
-        if (annotation) {
-          await voice.press("Escape");
-          const confirmation = page.getByRole("alertdialog", { name: "Unsubmitted annotation" });
-          await confirmation.getByRole("button", { name: "Keep editing", exact: true }).click();
-          await expect(input).toHaveValue(draft);
-        } else await voice.press("Tab");
+        // Unsubmitted annotation text requires confirmation before dismissal.
+        await voice.press("Escape");
+        const confirmation = page.getByRole("alertdialog", { name: "Unsubmitted annotation" });
+        await confirmation.getByRole("button", { name: "Keep editing", exact: true }).click();
+        await expect(input).toHaveValue(draft);
         await expect(input).toBeFocused();
         await voice.click();
         await expect(voice).toHaveAttribute("aria-pressed", "false");
@@ -215,7 +177,7 @@ for (const [surface, theme] of [
       await expect(voice.locator('[role="status"]')).toBeVisible();
       await expectCenterline();
       await expect(input).toBeFocused();
-      await expect(send).toBeEnabled({ enabled: annotation });
+      await expect(send).toBeEnabled();
       await voice.click();
       await page.evaluate(() => {
         navigator.mediaDevices.getUserMedia = async () => {
@@ -227,16 +189,14 @@ for (const [surface, theme] of [
       await expect(voice).toHaveAttribute("aria-busy", "false");
       await expectCenterline();
       await expect(input).toBeFocused();
-      if (annotation) {
-        await input.fill("Remember this passage");
-        await input.press("Enter");
-        await expect(dialog).toHaveCount(0);
-        await expect(
-          page.getByRole("button", { name: "View 1 annotation", exact: true }),
-        ).toBeVisible();
-        const parentInput = page.getByRole("combobox", { name: "Message", exact: true });
-        await expect(parentInput).toHaveValue("Let’s refine the voice conversation together.");
-      }
+      await input.fill("Remember this passage");
+      await input.press("Enter");
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "View 1 annotation", exact: true }),
+      ).toBeVisible();
+      const parentInput = page.getByRole("combobox", { name: "Message", exact: true });
+      await expect(parentInput).toHaveValue("Let’s refine the voice conversation together.");
     } finally {
       await application.close();
       await rm(root, { recursive: true, force: true });

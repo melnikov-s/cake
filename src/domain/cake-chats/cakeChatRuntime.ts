@@ -30,7 +30,6 @@ import { makeAttachmentReferenceControl } from "../conversations/attachmentRefer
 import * as projectSessionCreation from "../project-sessions/projectSessionCreation";
 import { reuseRecent } from "../../utils/reuse-recent";
 import * as sessionReferences from "../project-sessions/sessionReferences";
-import * as projectSessionMetadata from "../project-sessions/projectSessionMetadata";
 import { projectChatSessionId } from "./cakeChatLocations";
 import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
@@ -82,11 +81,9 @@ import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRunti
 import {
   cakeChatModelSettingDefaults,
   defaultCakeChatPreferences,
-  defaultAssistantPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
@@ -305,7 +302,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   readonly newSession: boolean;
 }): Effect.fn.Return<CakeSessionRuntimeAcquireOptions, never, CakeChatRuntimeServices> {
   const application = yield* ApplicationState;
-  const companion = target.sessionId === SESSION_ASSISTANT_ID;
   const senderSessionId = sideChatSessionId ?? target.sessionId;
   const models = yield* PiModels;
   const runtimeHost = yield* ProjectSessionRuntimeHost;
@@ -383,8 +379,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     .projects.find(
       (item) =>
         item.path === configuration.location.workingDirectory &&
-        target.sessionId !== CAKE_CHAT_SESSION_ID &&
-        !companion,
+        target.sessionId !== CAKE_CHAT_SESSION_ID,
     );
   const owningProjectChat =
     project !== undefined &&
@@ -392,29 +387,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     target.sessionId === projectChatSessionId(project.path)
       ? project
       : undefined;
-  // Resolve on every call: Companion's runtime/history remain app-wide as the user moves.
-  const vscodeWorkingDirectory = Effect.fn("CakeChats.vscodeWorkingDirectory")(function* () {
-    if (project) return project.path;
-    const sessionId = Option.isSome(durable)
-      ? yield* durable.value.assistantContextSessionId()
-      : undefined;
-    if (!sessionId || sessionId === SESSION_ASSISTANT_ID || sessionId === CAKE_CHAT_SESSION_ID)
-      return yield* Effect.fail(
-        new Error(
-          "Companion has no project editor context. Open a Project Chat or Project Session, call vscode.enter, then retry.",
-        ),
-      );
-    const viewedProject = application
-      .snapshot()
-      .projects.find((item) => projectChatSessionId(item.path) === sessionId);
-    if (viewedProject) return viewedProject.path;
-    const draft = Option.isSome(drafts)
-      ? (yield* drafts.value.list()).find((item) => item.sessionId === sessionId)
-      : undefined;
-    if (draft) return draft.workingDirectory;
-    return (yield* projectSessionMetadata.findLocation({ sessionId })).workingDirectory;
-  });
-  const title = companion ? "Companion" : project ? `${project.name} / Project Chat` : "Cake Chat";
+  const title = project ? `${project.name} / Project Chat` : "Cake Chat";
   /** Same backend authority, receipts and ProjectAccess check as every other settings writer.
    * A Project Chat's caller carries its Project, so the handler rejects every other path. */
   const invokeProjectSettings = (
@@ -541,7 +514,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             : undefined;
       const sourceEvent =
         Option.isSome(automationEvents) &&
-        !companion &&
         !sideChatSessionId &&
         userText !== undefined &&
         !message &&
@@ -583,7 +555,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       Effect.gen(function* () {
         if (
           Option.isSome(automationEvents) &&
-          !companion &&
           !sideChatSessionId &&
           event.outcome === "complete" &&
           event.result?.stopReason === "stop" &&
@@ -637,7 +608,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     }),
     runtime: {
       cwd: configuration.location.workingDirectory,
-      utilityModel: () => application.snapshot().utilityModel,
       generateInlineWidget: (input) =>
         run(
           // Borrow the existing builder only for generation. Do not register this
@@ -714,16 +684,12 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               )
             ).id
         : undefined,
-      cakeChatTodos: companion
-        ? undefined
-        : () =>
-            project
-              ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos
-                  ?.items ?? [])
-              : (application.snapshot().cakeChatTodos?.items ?? []),
-      lookupCakeChatTodos: companion
-        ? undefined
-        : (ids, signal) => run(projectTodos.lookup(todoScope, ids), { signal }),
+      cakeChatTodos: () =>
+        project
+          ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos
+              ?.items ?? [])
+          : (application.snapshot().cakeChatTodos?.items ?? []),
+      lookupCakeChatTodos: (ids, signal) => run(projectTodos.lookup(todoScope, ids), { signal }),
       lookupFocusedTodo:
         owningProjectChat || globalPermanent
           ? (id, signal) => run(sharedTodos.lookupChatTodo(target.sessionId, id), { signal })
@@ -743,11 +709,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 { signal },
               )
           : undefined,
-      onCakeChatTodoResponse:
-        companion || sideChatSessionId
-          ? undefined
-          : (id, ref, score) =>
-              run(projectTodos.attachAttributedResponse(todoScope, id, ref, score)),
+      onCakeChatTodoResponse: sideChatSessionId
+        ? undefined
+        : (id, ref, score) => run(projectTodos.attachAttributedResponse(todoScope, id, ref, score)),
       onCakeChatInputConsumed: (text, signal) => {
         const receipt = projectTodoReceipt(splitSessionDigestReminder(text).text);
         return receipt === undefined
@@ -755,51 +719,42 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           : run(projectTodos.acknowledge(todoScope, receipt), { signal });
       },
       personalInstructions: async () => personalInstructions(application.snapshot(), "global"),
-      cakeChatSystemPrompt: companion
-        ? () =>
-            [
-              "You are the app-wide companion with separate history. Never interrupt the main agent unless asked.",
-              `Your own messaging address is ${SESSION_ASSISTANT_ID}. Use sessionId: "parent" when the user means the viewed session/chat ("this session"); it resolves from your current invoking context, not your own conversation. Omitting sessionId from sessions.schedule always schedules to yourself. If invoking context is unavailable, ask rather than inventing a target.`,
-              "Orientation is metadata, not a request. No repeated greetings/reminders or history imports. Answer/navigate directly; inspect deeper context only as needed.",
-              "Use vscode.open directly or vscode.enter then vscode.script.run in the viewed project's directory; no delegation. Scripts get vscode/input/require and return JSON. Requested settings changes use explicit Global/Workspace ConfigurationTarget; preserve unrelated values and verify. Missing project context: ask the user to open it.",
-              "Utility model; separate companion.memoryViewBytes/contextLimitTokens/instructions settings. Shared Cake Chat instructions do not apply. Change lasting instructions only when requested; read/preserve first.",
-            ].join("\n\n")
-        : project
-          ? (scope) => {
-              const current = application
-                .snapshot()
-                .projects.find((item) => item.path === project.path);
-              const recommendation = current?.todoRecommendation;
-              const picked =
-                recommendation &&
-                projectTodoRecommendationItem(current?.todos?.items ?? [], recommendation);
-              return [
-                "## Project Chat scope",
-                `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
-                `Your messaging address is ${target.sessionId}. Your history and memory belong only to this project; global Cake Chat is a separate conversation at cake-chat.`,
-                "Stay in this project; ask before forwarding elsewhere. Discuss directly; delegate only when useful, using the registered root.",
-                "VS Code/Terminal use this root; Browser belongs to this chat. Keep discussion primary.",
-                "Chats have separate memories; share focused requests/refs, not whole histories or repeated relays.",
-                owningProjectChat && projectChatAutoMergePrompt(current),
-                owningProjectChat &&
-                  scope !== "side-chat" &&
-                  [
-                    "## Composer recommendation",
-                    'cake {command:"todos.recommend", input:{id, reason}} — pick one open, non-snoozed to-do with a brief reason why it should be next.',
-                    'On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use the open preview below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.',
-                    picked ? `Current pick: ${picked.id}.` : "Current pick: none.",
-                  ].join("\n"),
-                projectTodoBaseline(current?.todos ?? emptyProjectTodos()),
-                current?.settings?.projectChatInstructions,
-              ]
-                .filter(Boolean)
-                .join("\n\n");
-            }
-          : () =>
-              projectTodoBaseline(
-                application.snapshot().cakeChatTodos ?? emptyProjectTodos(),
-                "Cake Chat",
-              ),
+      cakeChatSystemPrompt: project
+        ? (scope) => {
+            const current = application
+              .snapshot()
+              .projects.find((item) => item.path === project.path);
+            const recommendation = current?.todoRecommendation;
+            const picked =
+              recommendation &&
+              projectTodoRecommendationItem(current?.todos?.items ?? [], recommendation);
+            return [
+              "## Project Chat scope",
+              `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
+              `Your messaging address is ${target.sessionId}. Your history and memory belong only to this project; global Cake Chat is a separate conversation at cake-chat.`,
+              "Stay in this project; ask before forwarding elsewhere. Discuss directly; delegate only when useful, using the registered root.",
+              "VS Code/Terminal use this root; Browser belongs to this chat. Keep discussion primary.",
+              "Chats have separate memories; share focused requests/refs, not whole histories or repeated relays.",
+              owningProjectChat && projectChatAutoMergePrompt(current),
+              owningProjectChat &&
+                scope !== "side-chat" &&
+                [
+                  "## Composer recommendation",
+                  'cake {command:"todos.recommend", input:{id, reason}} — pick one open, non-snoozed to-do with a brief reason why it should be next.',
+                  'On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use the open preview below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.',
+                  picked ? `Current pick: ${picked.id}.` : "Current pick: none.",
+                ].join("\n"),
+              projectTodoBaseline(current?.todos ?? emptyProjectTodos()),
+              current?.settings?.projectChatInstructions,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+          }
+        : () =>
+            projectTodoBaseline(
+              application.snapshot().cakeChatTodos ?? emptyProjectTodos(),
+              "Cake Chat",
+            ),
       sessionReferences: {
         resolve: (reference, signal) =>
           reference === "parent" && sideChatSessionId
@@ -997,17 +952,13 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         : {
             cakeChatMemory: {
               preferences: () =>
-                companion
-                  ? (application.snapshot().assistantPreferences ?? defaultAssistantPreferences())
-                  : (application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences()),
+                application.snapshot().cakeChatPreferences ?? defaultCakeChatPreferences(),
               summarize: (input) => {
                 const state = application.snapshot();
                 let selection;
                 try {
                   selection = resolveCakeModelChoice(
-                    (companion
-                      ? { source: "utility" as const }
-                      : state.cakeChatPreferences?.summarizationModel) ??
+                    state.cakeChatPreferences?.summarizationModel ??
                       cakeChatModelSettingDefaults.summarizationModel,
                     coordinatorModelCatalog(cakeModelCatalog(state)),
                     input.caller,
@@ -1036,32 +987,24 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             },
           }),
       browserControl,
-      vscodeControl:
-        project || companion
-          ? makeVscodeControl({
-              request: (name, input, signal) =>
-                run(
-                  rendererRequests.requestCakeChatControl(
-                    target.sessionId,
-                    { name, arguments: input },
-                    signal,
-                  ),
-                  { signal },
+      vscodeControl: project
+        ? makeVscodeControl({
+            request: (name, input, signal) =>
+              run(
+                rendererRequests.requestCakeChatControl(
+                  target.sessionId,
+                  { name, arguments: input },
+                  signal,
                 ),
-              runScript: (source, input, signal) => {
-                if (Option.isNone(vscode))
-                  return Promise.reject(new Error("VS Code is unavailable in this host"));
-                return run(
-                  vscodeWorkingDirectory().pipe(
-                    Effect.flatMap((workingDirectory) =>
-                      vscode.value.runProjectScript(workingDirectory, source, input),
-                    ),
-                  ),
-                  { signal },
-                );
-              },
-            })
-          : undefined,
+                { signal },
+              ),
+            runScript: (source, input, signal) => {
+              if (Option.isNone(vscode))
+                return Promise.reject(new Error("VS Code is unavailable in this host"));
+              return run(vscode.value.runProjectScript(project.path, source, input), { signal });
+            },
+          })
+        : undefined,
       slashCommands: cakeChatBuiltinSlashCommands.map((command) => command.name),
       requestUi: async () => undefined,
       modelPresets,
@@ -1109,15 +1052,13 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       globalControl: {
         // Native forks execute here, not in the renderer's application-control registry.
         // Always register their canonical contract, including for UI-opened chats.
-        // Shared VS Code definitions replace renderer-advertised Companion controls.
         tools: [
           ...cakeChatControlTools().filter((tool) => tool.command === "sessions.fork"),
           ...target.tools.filter((tool) => tool.command !== "sessions.fork"),
         ]
           .filter(
             (tool) =>
-              !(project || companion) ||
-              !SHARED_VSCODE_OPERATIONS.some((command) => command === tool.command),
+              !project || !SHARED_VSCODE_OPERATIONS.some((command) => command === tool.command),
           )
           .map((tool) => ({
             ...tool,
@@ -1213,11 +1154,11 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 };
               const result =
                 invocation.name === "sessions.fork"
-                  ? sideChatSessionId || companion
+                  ? sideChatSessionId
                     ? {
                         ok: false,
                         error:
-                          "Task forks originate from permanent Project Chat or global Cake Chat, not a Side Session or Companion",
+                          "Task forks originate from permanent Project Chat or global Cake Chat, not a Side Session",
                       }
                     : Option.isNone(durable) || !subagentEnvironment.prepareContextFork
                       ? {

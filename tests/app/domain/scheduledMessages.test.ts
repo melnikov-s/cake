@@ -6,7 +6,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, vi } from "vitest";
 import {
   CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -399,7 +398,6 @@ describe("ScheduledMessages delivery-relative recurrence", () => {
   );
   for (const targetSessionId of [
     CAKE_CHAT_SESSION_ID,
-    SESSION_ASSISTANT_ID,
     projectChatSessionId("/project"),
     "session-1",
   ]) {

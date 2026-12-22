@@ -194,8 +194,7 @@ and focuses its new final line. Regular Project Sessions and nested chats do not
 ## Conversation and media
 
 [`ChatComposer`](../../src/renderer/components/chat-composer.tsx) owns the shared
-composer frame. Its inline variant is used by both quick session-assistant prompts
-and annotation comments: the same dictation slot, expanding `ComposerInput`, and
+composer frame. Its inline variant is used by annotation comments: the same dictation slot, expanding `ComposerInput`, and
 [`ComposerSubmitButton`](../../src/renderer/components/ui/composer-submit-button.tsx)
 keep voice, text and submit on one centerline. Consumers own labels, draft state,
 submission and dismissal; do not recreate the compact form in a popup.

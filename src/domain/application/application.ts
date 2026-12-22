@@ -24,10 +24,7 @@ import {
   type CakeChatPreferences,
 } from "../../contracts/application/application-data";
 import { validateSessionLabelName } from "../../utils/session-label-name";
-import {
-  defaultAssistantPreferences,
-  defaultCakeChatPreferences,
-} from "../../contracts/cake-chats/cake-chat-preferences";
+import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
 import type { CakeChatInstructionsUpdate } from "../../contracts/cake-chats/cake-chat-instructions";
 import { ApplicationState as ApplicationStateOwner } from "../../services/storage/ApplicationState";
 
@@ -143,20 +140,9 @@ export const setLeftToolbarPreferences = Effect.fn("Application.setLeftToolbarPr
 
 export const setCakeChatPreferences = Effect.fn("Application.setCakeChatPreferences")(function* (
   preferences: CakeChatPreferences,
-  companion = false,
 ) {
-  if (!companion) return yield* updateCakeChatPreferences(() => preferences);
-  return yield* update((current) => ({ ...current, assistantPreferences: preferences }));
+  return yield* updateCakeChatPreferences(() => preferences);
 });
-
-export const updateAssistantPreferences = Effect.fn("Application.updateAssistantPreferences")(
-  function* (change: (current: CakeChatPreferences) => CakeChatPreferences) {
-    return yield* update((current) => ({
-      ...current,
-      assistantPreferences: change(current.assistantPreferences ?? defaultAssistantPreferences()),
-    }));
-  },
-);
 
 /** Change part of the Cake Chat preferences without replacing fields edited elsewhere. */
 export const updateCakeChatPreferences = Effect.fn("Application.updateCakeChatPreferences")(

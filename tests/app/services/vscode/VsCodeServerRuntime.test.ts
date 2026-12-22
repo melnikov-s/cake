@@ -552,7 +552,7 @@ describe("VsCodeServerRuntime startup", () => {
     expect(sendTo).not.toHaveBeenCalled();
   });
 
-  it("sends curated editor actions to the companion and returns their result", async () => {
+  it("reads editor status from the VS Code companion", async () => {
     root = await mkdtemp(join(tmpdir(), "cake-vscode-runtime-"));
     const received: unknown[] = [];
     const server = createServer((request, response) => {
@@ -562,7 +562,7 @@ describe("VsCodeServerRuntime startup", () => {
         received.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
         response
           .writeHead(200, { "content-type": "application/json" })
-          .end(JSON.stringify({ action: "layout.set", layout: "two-columns" }));
+          .end(JSON.stringify({ action: "editor.status", active: null, visible: [] }));
       });
     });
     await new Promise<void>((resolvePromise) => server.listen(0, "127.0.0.1", resolvePromise));
@@ -583,12 +583,12 @@ describe("VsCodeServerRuntime startup", () => {
       });
       runtime["companionPorts"].set(resolvedRoot, companionPort);
 
-      await expect(
-        runtime.performEditorAction(root, { type: "layout.set", layout: "two-columns" }),
-      ).resolves.toEqual({ action: "layout.set", layout: "two-columns" });
-      expect(received).toEqual([
-        { type: "editor-action", action: { type: "layout.set", layout: "two-columns" } },
-      ]);
+      await expect(runtime.performEditorAction(root, { type: "editor.status" })).resolves.toEqual({
+        action: "editor.status",
+        active: null,
+        visible: [],
+      });
+      expect(received).toEqual([{ type: "editor-action", action: { type: "editor.status" } }]);
     } finally {
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
     }

@@ -15,8 +15,6 @@ import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { describe, expect, vi } from "vitest";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
-import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
-import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import * as chatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as metadata from "../../../src/domain/cake-chats/cakeChatMetadata";
@@ -27,8 +25,6 @@ import {
   start,
   observeConversation,
 } from "../../../src/domain/cake-chats/cakeChatOperations";
-import { SESSION_ASSISTANT_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { defaultAssistantPreferences } from "../../../src/contracts/cake-chats/cake-chat-preferences";
 import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
@@ -368,7 +364,6 @@ describe("permanent Cake Chat", () => {
 
   it.effect.each([
     { kind: "global Cake Chat", sessionId: CAKE_CHAT_SESSION_ID },
-    { kind: "Companion", sessionId: SESSION_ASSISTANT_ID },
     { kind: "Project Session", sessionId: "project-session" },
     { kind: "Subagent Session", sessionId: "private-worker" },
     { kind: "Discussion Session", sessionId: cakeChatSideChatSessionId(2) },
@@ -537,87 +532,7 @@ describe("permanent Cake Chat", () => {
   );
 
   it.effect(
-    "keeps the companion projectless with independent small configurable memory and utility summaries",
-    () => {
-      const f = fixture();
-      const utility = { provider: "p", modelId: "utility", thinkingLevel: "off" } as const;
-      f.setState({
-        ...defaultApplicationState(),
-        utilityModel: utility,
-        cakeChatPreferences: {
-          ...defaultCakeChatPreferences(),
-          instructions: "Shared chat only",
-          summarizationModel: {
-            source: "model",
-            model: { provider: "p", modelId: "expensive", thinkingLevel: "off", fastMode: false },
-          },
-        },
-      });
-      return Effect.gen(function* () {
-        const location = yield* chatLocations.resolve(configuration.location, SESSION_ASSISTANT_ID);
-        expect(location).toEqual({
-          workingDirectory: "/home/user",
-          sessionDirectory: "/cake/companion",
-        });
-        expect(yield* chatLocations.resolve(configuration.location, SESSION_ASSISTANT_ID)).toEqual(
-          location,
-        );
-        const options = yield* acquireOptions({
-          configuration: { ...configuration, location },
-          target: { sessionId: SESSION_ASSISTANT_ID, tools: cakeChatControlTools() },
-          newSession: false,
-        });
-        expect(options.runtime.sessionId).toBe(SESSION_ASSISTANT_ID);
-        expect(options.runtime.utilityModel?.()).toEqual(utility);
-        const memory = options.runtime.cakeChatMemory!;
-        expect(memory.preferences()).toEqual(defaultAssistantPreferences());
-        expect(memory.preferences().memoryViewBytes).toBeLessThan(
-          defaultCakeChatPreferences().memoryViewBytes,
-        );
-        expect(options.runtime.cakeChatSystemPrompt?.()).toContain("app-wide companion");
-        expect(options.runtime.cakeChatSystemPrompt?.()).toContain(SESSION_ASSISTANT_ID);
-        expect(options.runtime.cakeChatSystemPrompt?.()).toContain('sessionId: "parent"');
-        expect(options.runtime.cakeChatSystemPrompt?.()).toContain("schedules to yourself");
-        expect(options.runtime.cakeChatTodos).toBeUndefined();
-        expect(options.runtime.lookupCakeChatTodos).toBeUndefined();
-        expect(options.runtime.vscodeControl).toBeDefined();
-        yield* Effect.promise(() =>
-          expect(
-            options.runtime.vscodeControl!.runScript(
-              "return null",
-              null,
-              new AbortController().signal,
-            ),
-          ).rejects.toThrow("VS Code is unavailable in this host"),
-        );
-        expect(memory.preferences().instructions).not.toContain("Shared chat only");
-        yield* Effect.promise(() =>
-          memory.summarize({
-            instructions: "Summarize",
-            context: "Own dialogue",
-            signal: new AbortController().signal,
-            caller: { provider: "p", modelId: "expensive", thinkingLevel: "off", fastMode: false },
-          }),
-        );
-        expect(f.completions).toEqual(["utility"]);
-        f.setState({
-          ...f.state(),
-          assistantPreferences: {
-            ...defaultAssistantPreferences(),
-            instructions: "Brief",
-            memoryViewBytes: 5_000,
-          },
-        });
-        expect(memory.preferences()).toMatchObject({
-          instructions: "Brief",
-          memoryViewBytes: 5_000,
-        });
-        expect(f.state().cakeChatPreferences?.instructions).toBe("Shared chat only");
-      }).pipe(Effect.provide(f.layer));
-    },
-  );
-  it.effect(
-    "discovers and executes Companion VS Code controls against the current project and actual session checkout without acquiring a coding agent",
+    "discovers and executes Project Chat VS Code controls against its own working directory",
     () => {
       const f = fixture();
       const timestamp = "2026-01-01T00:00:00Z";
@@ -627,7 +542,7 @@ describe("permanent Cake Chat", () => {
           { path: "/project", name: "Project", addedAt: timestamp, lastOpenedAt: timestamp },
         ],
       });
-      let viewed: string | undefined = chatLocations.projectChatSessionId("/project");
+      const sessionId = chatLocations.projectChatSessionId("/project");
       let visible = false;
       const request = vi.fn<RendererRequestCoordinator["Service"]["requestCakeChatControl"]>(
         (_sessionId, invocation) => {
@@ -645,28 +560,11 @@ describe("permanent Cake Chat", () => {
       );
       return Effect.gen(function* () {
         const options = yield* acquireOptions({
-          configuration,
-          target: {
-            sessionId: SESSION_ASSISTANT_ID,
-            tools: [
-              ...cakeChatControlTools(),
-              // Companion's renderer advertises these controls as well.
-              ...[
-                "vscode.enter",
-                "vscode.open",
-                "vscode.selections.add",
-                "vscode.selections.set",
-                "vscode.selections.list",
-                "vscode.selections.remove",
-                "vscode.selections.clear",
-              ].map((command) => ({
-                command,
-                topic: "vscode",
-                summary: "Renderer editor control",
-                parameters: { type: "object", properties: {} },
-              })),
-            ],
+          configuration: {
+            ...configuration,
+            location: chatLocations.projectLocation(location, "/project"),
           },
+          target: { sessionId, tools: cakeChatControlTools() },
           newSession: false,
         });
         const configured = configureCakeSessionRuntime({
@@ -675,7 +573,7 @@ describe("permanent Cake Chat", () => {
         });
         const operations = new CakeOperationRegistry(
           configured.coordinator!.operations({
-            sessionId: SESSION_ASSISTANT_ID,
+            sessionId,
             resolveModel: () => ({
               provider: "p",
               modelId: "m",
@@ -694,11 +592,10 @@ describe("permanent Cake Chat", () => {
         expect(operations.operationHelp("vscode.script.run")).toContain("vscode, input, require");
         const context = {
           signal: new AbortController().signal,
-          toolCallId: "companion-vscode",
-          runtime: { sessionId: SESSION_ASSISTANT_ID },
+          toolCallId: "project-chat-vscode",
+          runtime: { sessionId },
         };
-        const source =
-          "await vscode.workspace.getConfiguration('editor').update('fontSize', input.size, vscode.ConfigurationTarget.Workspace); return input;";
+        const source = "return input;";
         const script = { command: "vscode.script.run", input: { source, input: { size: 16 } } };
         const invoke = (input: Parameters<CakeOperationRegistry["invoke"]>[0]) =>
           Effect.promise(() => operations.invoke(input, context));
@@ -710,7 +607,7 @@ describe("permanent Cake Chat", () => {
         });
         // The operation deadline wraps the caller's signal; the renderer gets the bounded one.
         expect(request).toHaveBeenCalledWith(
-          SESSION_ASSISTANT_ID,
+          sessionId,
           { name: "vscode.enter", arguments: {} },
           expect.any(AbortSignal),
         );
@@ -718,74 +615,14 @@ describe("permanent Cake Chat", () => {
           result: { ok: true, result: { size: 16 } },
         });
         expect(runScript).toHaveBeenLastCalledWith("/project", source, { size: 16 });
-        // Same Companion runtime follows a Project Session in a different checkout.
-        viewed = "viewed-worker";
-        yield* invoke(script);
-        expect(runScript).toHaveBeenLastCalledWith("/worktree", source, { size: 16 });
-        viewed = "10000000-0000-4000-8000-000000000001";
-        yield* invoke(script);
-        expect(runScript).toHaveBeenLastCalledWith("/draft-checkout", source, { size: 16 });
-        expect(options.runtime.cwd).toBe("/home/user");
-        expect(options.runtime.sessionId).toBe(SESSION_ASSISTANT_ID);
-        for (const unavailable of [undefined, CAKE_CHAT_SESSION_ID, SESSION_ASSISTANT_ID]) {
-          viewed = unavailable;
-          yield* Effect.promise(() =>
-            expect(operations.invoke(script, context)).rejects.toThrow(
-              /Open a Project Chat or Project Session.*vscode.enter/,
-            ),
-          );
-        }
-        expect(runScript).toHaveBeenCalledTimes(4);
+        expect(options.runtime.cwd).toBe("/project");
+        expect(options.runtime.sessionId).toBe(sessionId);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             f.layer,
-            Layer.mock(CakeChatDurable, {
-              assistantContextSessionId: () => Effect.succeed(viewed),
-            }),
             Layer.mock(VsCodeServer, { runProjectScript: runScript, leaseFor: () => undefined }),
-            Layer.mock(SavedDraftStorage, {
-              list: () =>
-                Effect.succeed([
-                  {
-                    sessionId: "10000000-0000-4000-8000-000000000001",
-                    projectPath: "/project",
-                    workingDirectory: "/draft-checkout",
-                    title: "Draft",
-                    text: "",
-                    attachments: [],
-                    labelIds: [],
-                    resolved: false,
-                    createdAt: timestamp,
-                    modifiedAt: timestamp,
-                    revision: 1,
-                    status: "saved" as const,
-                  },
-                ]),
-            }),
             fakeRendererRequestCoordinator({ requestCakeChatControl: request }),
-            fakeSessionFamilyStorage({ familyForMember: () => Effect.succeed(undefined) }),
-            fakeSessionArchiveStorage({
-              resolvedProjectEntry: () => Effect.succeed(undefined),
-              locate: (id, location) =>
-                Effect.succeed(
-                  id === "viewed-worker" && location.cwd === "/worktree"
-                    ? ("active" as const)
-                    : undefined,
-                ),
-            }),
-            fakeManagedWorktrees({
-              records: () =>
-                Effect.succeed([
-                  {
-                    projectPath: "/project",
-                    worktreePath: "/worktree",
-                    branch: "agent/viewed",
-                    baseBranch: "main",
-                    createdAt: timestamp,
-                  },
-                ]),
-            }),
           ),
         ),
       );
@@ -827,6 +664,7 @@ describe("permanent Cake Chat", () => {
         expect(yield* chatLocations.resolve(location, CAKE_CHAT_SESSION_ID)).toEqual(location);
         for (const retiredOrUnknownId of [
           chatLocations.projectChatSessionId("/unregistered"),
+          "ca4ec4a7-0000-4000-8000-000000000002", // Retired Companion session ID.
           "ca4ec4a7-0000-4000-8000-000000000003", // Former Tutor session ID.
         ]) {
           expect(
@@ -1098,10 +936,6 @@ describe("permanent Cake Chat", () => {
         if (!lookupFocused) throw new Error("Expected an explicit permanent Focus lookup");
         expect((yield* Effect.promise(() => lookupFocused(todo.id, todoSignal)))?.id).toBe(todo.id);
         expect(sideChat.runtime.lookupFocusedTodo).toBeUndefined();
-        const utilityModel = { provider: "p", modelId: "cheap", thinkingLevel: "off" } as const;
-        f.setState({ ...f.state(), utilityModel });
-        expect(global.runtime.utilityModel?.()).toEqual(utilityModel);
-        expect(options.runtime.utilityModel?.()).toEqual(utilityModel);
         expect(prompt()).not.toContain("Global commitment");
         expect(f.state().cakeChatTodos?.items.map((item) => item.title)).toEqual([
           "Global commitment",
@@ -1530,50 +1364,47 @@ describe("permanent Cake Chat", () => {
     },
   );
 
-  it.effect.each([
-    CAKE_CHAT_SESSION_ID,
-    chatLocations.projectChatSessionId("/zombies"),
-    SESSION_ASSISTANT_ID,
-  ])("wires universal guidance live without normal-session scopes for %s", (sessionId) => {
-    const f = fixture();
-    f.setState({
-      ...defaultApplicationState(),
-      globalCustomInstructions: "UNIVERSAL_SCOPE",
-      userSessionInstructions: "USER_SCOPE",
-      delegatedSessionInstructions: "DELEGATED_SCOPE",
-      cakeChatPreferences: { ...defaultCakeChatPreferences(), instructions: "DURABLE_SCOPE" },
-      projects: [
-        {
-          path: "/zombies",
-          name: "Zombies",
-          addedAt: "2026-01-01T00:00:00.000Z",
-          lastOpenedAt: "2026-01-01T00:00:00.000Z",
-        },
-      ],
-    });
-    return Effect.gen(function* () {
-      const options = yield* acquireOptions({
-        configuration: {
-          ...configuration,
-          location: yield* chatLocations.resolve(location, sessionId),
-        },
-        target: { sessionId, tools: [] },
-        newSession: false,
+  it.effect.each([CAKE_CHAT_SESSION_ID, chatLocations.projectChatSessionId("/zombies")])(
+    "wires universal guidance live without normal-session scopes for %s",
+    (sessionId) => {
+      const f = fixture();
+      f.setState({
+        ...defaultApplicationState(),
+        globalCustomInstructions: "UNIVERSAL_SCOPE",
+        userSessionInstructions: "USER_SCOPE",
+        delegatedSessionInstructions: "DELEGATED_SCOPE",
+        cakeChatPreferences: { ...defaultCakeChatPreferences(), instructions: "DURABLE_SCOPE" },
+        projects: [
+          {
+            path: "/zombies",
+            name: "Zombies",
+            addedAt: "2026-01-01T00:00:00.000Z",
+            lastOpenedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
       });
-      const guidance = yield* Effect.promise(() => options.runtime.personalInstructions!());
-      expect(guidance.split("UNIVERSAL_SCOPE")).toHaveLength(2);
-      expect(guidance).not.toMatch(/USER_SCOPE|DELEGATED_SCOPE|DURABLE_SCOPE/);
-      const preferences =
-        options.runtime.projectChatPreferences ?? options.runtime.cakeChatMemory?.preferences;
-      expect(preferences?.().instructions.includes("DURABLE_SCOPE")).toBe(
-        sessionId !== SESSION_ASSISTANT_ID,
-      );
-      f.setState({ ...f.state(), globalCustomInstructions: "UPDATED_SCOPE" });
-      expect(yield* Effect.promise(() => options.runtime.personalInstructions!())).toContain(
-        "UPDATED_SCOPE",
-      );
-    }).pipe(Effect.provide(f.layer));
-  });
+      return Effect.gen(function* () {
+        const options = yield* acquireOptions({
+          configuration: {
+            ...configuration,
+            location: yield* chatLocations.resolve(location, sessionId),
+          },
+          target: { sessionId, tools: [] },
+          newSession: false,
+        });
+        const guidance = yield* Effect.promise(() => options.runtime.personalInstructions!());
+        expect(guidance.split("UNIVERSAL_SCOPE")).toHaveLength(2);
+        expect(guidance).not.toMatch(/USER_SCOPE|DELEGATED_SCOPE|DURABLE_SCOPE/);
+        const preferences =
+          options.runtime.projectChatPreferences ?? options.runtime.cakeChatMemory?.preferences;
+        expect(preferences?.().instructions).toBe("DURABLE_SCOPE");
+        f.setState({ ...f.state(), globalCustomInstructions: "UPDATED_SCOPE" });
+        expect(yield* Effect.promise(() => options.runtime.personalInstructions!())).toContain(
+          "UPDATED_SCOPE",
+        );
+      }).pipe(Effect.provide(f.layer));
+    },
+  );
 
   it.effect(
     "wires dedicated instructions to the live application authority without desktop controls",

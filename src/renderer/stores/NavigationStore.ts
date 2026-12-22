@@ -699,7 +699,7 @@ export class NavigationStore extends Store<{
     // A public worker target names its owner, not its private Pi session.
     if (secondary?.kind === "subagent") return this.openImmediateOwner(secondary.sessionId);
     if (active.kind === "cake-chat") {
-      // Global Cake Chat is the root. The app-wide companion has no declared parent.
+      // Global Cake Chat is the root.
       if (!isProjectChatSessionId(active.sessionId)) return false;
       return this.openImmediateOwner(CAKE_CHAT_SESSION_ID);
     }

@@ -38,7 +38,6 @@ import {
   DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
   cakeChatModelSettingDefaults,
   defaultCakeChatPreferences,
-  defaultAssistantPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
 import {
   CakeModelChoice,
@@ -92,10 +91,6 @@ function piValue(settings: PiSettingsValue, key: string): JsonValue {
 }
 
 function applicationValue(state: ApplicationStateValue, key: string) {
-  const companion = state.assistantPreferences ?? defaultAssistantPreferences();
-  if (key === "companion.instructions") return companion.instructions;
-  if (key === "companion.memoryViewBytes") return companion.memoryViewBytes;
-  if (key === "companion.contextLimitTokens") return companion.contextLimitTokens ?? 32_000;
   const chat = state.cakeChatPreferences ?? defaultCakeChatPreferences();
   if (key === "prompts.postProcessOnSend") return state.postProcessPromptsOnSend;
   const prompt = key.startsWith("prompts.") ? key.slice("prompts.".length) : undefined;
@@ -170,14 +165,9 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
     case "instructions.userSessions":
     case "instructions.delegatedSessions":
     case "instructions.durableChats":
-    case "companion.instructions":
       return "";
     case "dictation.cleanupMinimumCharacters":
       return DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS;
-    case "companion.memoryViewBytes":
-      return defaultAssistantPreferences().memoryViewBytes;
-    case "companion.contextLimitTokens":
-      return defaultAssistantPreferences().contextLimitTokens;
   }
   return null;
 }
@@ -323,28 +313,6 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
         layout: yield* typed(LeftToolbarLayout, key, value),
       });
       return;
-    case "companion.contextLimitTokens": {
-      const contextLimitTokens = yield* typed(
-        CakeChatPreferences.fields.contextLimitTokens,
-        key,
-        value,
-      );
-      yield* application.updateAssistantPreferences((current) => ({
-        ...current,
-        contextLimitTokens,
-      }));
-      return;
-    }
-    case "companion.memoryViewBytes": {
-      const memoryViewBytes = yield* typed(CakeChatPreferences.fields.memoryViewBytes, key, value);
-      yield* application.updateAssistantPreferences((current) => ({ ...current, memoryViewBytes }));
-      return;
-    }
-    case "companion.instructions": {
-      const instructions = yield* typed(CakeChatPreferences.fields.instructions, key, value);
-      yield* application.updateAssistantPreferences((current) => ({ ...current, instructions }));
-      return;
-    }
     case "cakeChat.contextLimitTokens": {
       const contextLimitTokens = yield* typed(
         CakeChatPreferences.fields.contextLimitTokens,

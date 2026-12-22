@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CAKE_CHAT_OVERLAY_MIN_HEIGHT } from "../../contracts/desktop/cake-chat-overlay-data";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
-import { useAppHotkeys } from "../hooks/use-app-hotkeys";
 import { useAppDocument } from "../hooks/use-app-document";
 import { useTabInputFocus } from "../hooks/use-tab-input-focus";
 import { cakeChatOverlayShownEventName } from "../lib/cake-chat-overlay";
@@ -29,7 +28,6 @@ export const CakeChatOverlayApp = observer(function CakeChatOverlayApp() {
     void root.cakeChatOverlayStore.resize(next);
   };
   useAppDocument(root);
-  useAppHotkeys(root, "companion-only");
   useTabInputFocus();
   const hide = useCallback(() => void root.cakeChatOverlayStore.dismiss(), [root]);
 

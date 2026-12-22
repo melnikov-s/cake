@@ -80,7 +80,7 @@ interface ConversationChatCapabilities {
   isDraftSession?(): boolean;
   scheduledMessages?: ScheduledMessageCapabilities;
   conversationMode?: ChatStoreProps["conversationMode"];
-  /** Hidden for a conversation whose model is fixed by its kind, such as the session assistant. */
+  /** Hidden for a conversation whose model is fixed by its kind. */
   modelPickerVisible?(): boolean;
   fallbackError?(): { message?: string; details?: string };
 }

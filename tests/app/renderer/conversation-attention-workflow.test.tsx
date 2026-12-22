@@ -115,12 +115,7 @@ it("shows the next-action slot only for a live pick, without changing the attent
   // No pick leaves no row, placeholder or empty strip behind.
   const expectNoRow = () => {
     expect(screen.queryByText("Recommended next")).toBeNull();
-    // Only the Companion popover's zero-size, unannounced anchor remains.
-    const [anchor, ...rest] = container.childNodes;
-    expect(rest).toEqual([]);
-    expect(anchor).toHaveProperty("dataset.slot", "companion-anchor");
-    expect(anchor).toHaveProperty("ariaHidden", "true");
-    expect(anchor).toHaveProperty("childNodes.length", 0);
+    expect(container.childNodes).toHaveLength(0);
   };
   let revision = 1;
   const publish = (items: ProjectTodo[], picked?: typeof recommendation) =>

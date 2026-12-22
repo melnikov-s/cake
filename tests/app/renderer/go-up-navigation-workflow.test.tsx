@@ -2,10 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { applySnapshot, toSnapshot } from "r-state-tree";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  CAKE_CHAT_SESSION_ID,
-  SESSION_ASSISTANT_ID,
-} from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import {
@@ -275,16 +272,6 @@ it("climbs from an unsent new Session to its Project Chat", async () => {
   await waitFor(() =>
     expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(projectChatId),
   );
-});
-
-it("does not invent a parent for the app-wide companion", async () => {
-  using fixture = renderAppShellNavigation();
-  act(() => {
-    fixture.root.cakeChatCollectionStore.registry.load(SESSION_ASSISTANT_ID);
-    fixture.root.navigationStore.selectCakeChat(SESSION_ASSISTANT_ID);
-  });
-  await pressUp();
-  expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(SESSION_ASSISTANT_ID);
 });
 
 it("retains customized bindings under the existing action identity", async () => {
