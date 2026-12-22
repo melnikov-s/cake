@@ -1,3 +1,4 @@
+import * as notes from "../../domain/automations/automationNotes";
 import { Effect, Stream } from "effect";
 import { AutomationRpc } from "../protocol/AutomationRpc";
 import {
@@ -45,5 +46,13 @@ export const automationHandlers = AutomationRpc.of({
   "automations.trigger": (input) => runs.trigger(input.automationId),
   "automations.history": definitions.history,
   "automations.cancelRun": (input) => runs.cancelRun(input.runId),
+  "automations.notes": ({ automationId, before, limit }) =>
+    definitions
+      .lookup(automationId)
+      .pipe(Effect.flatMap((automation) => notes.list(automation, { before, limit }))),
+  "automations.readNote": ({ automationId, sourceId, offset }) =>
+    definitions
+      .lookup(automationId)
+      .pipe(Effect.flatMap((automation) => notes.read(automation, { sourceId, offset }))),
   "automations.cancelQueued": (input) => runs.cancelQueued(input.occurrenceId),
 });

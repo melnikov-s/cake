@@ -686,9 +686,13 @@ or rebuild a summary index. Searching one chat never searches another. A fork se
 its inherited prefix and its own originals, not later parent or sibling messages.
 Use `messages.read` for an already-known exact reference.
 
-Historical automation memory files remain on disk with their saved automation
-association. New executions do not read or update them. Run history, schedules
-and saved tasks remain available.
+Automation notes are intentional, exact text shared across runs of the same
+saved automation. The Notes pane browses them with source-session identity, and
+ordinary runs can list, read and append them with `notes.list/read/write`. The
+existing SQLite original-note table and owner keys are reused; retired derived
+tables stay untouched. Recent previews fit a fixed page; no summarizer runs,
+and no automation transcript is copied. Webhook report-only runs do not
+receive notes or note tooling.
 
 ## Artifact and review storage
 

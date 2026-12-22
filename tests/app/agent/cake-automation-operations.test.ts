@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect } from "vitest";
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
@@ -73,6 +74,129 @@ const finish = (f: Effect.Success<ReturnType<typeof automationFixture>>, session
   );
 
 describe("automation Cake tools parity", () => {
+  it.effect(
+    "opens legacy original notes and carries intentional notes across runs without pooling automations",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* automationFixture();
+        yield* Effect.gen(function* () {
+          const created = yield* definitions.create({
+            definition: automationDefinition(),
+            initialState: "paused",
+          });
+          const other = yield* definitions.create({
+            definition: automationDefinition({ name: "Other notes" }),
+            initialState: "paused",
+          });
+          const legacyOwner = randomUUID();
+          const sourceId = randomUUID();
+          const sourceSessionId = randomUUID();
+          const legacyText = "Original legacy finding. " + "long exact note — ".repeat(330);
+          yield* f.records.transact((ledger) =>
+            Effect.succeed({
+              ledger: {
+                ...ledger,
+                automations: ledger.automations.map((item) =>
+                  item.id === created.id ? { ...item, memoryId: legacyOwner } : item,
+                ),
+              },
+              result: undefined,
+            }),
+          );
+          {
+            using db = new DatabaseSync(join(f.notesDirectory, "automation-memory.sqlite"));
+            db.exec(`PRAGMA user_version = 1;
+            CREATE TABLE memory_notes(id INTEGER PRIMARY KEY, memory_id TEXT NOT NULL, data TEXT NOT NULL);
+            CREATE TABLE memory_nodes(id INTEGER PRIMARY KEY, memory_id TEXT NOT NULL, data TEXT NOT NULL);`);
+            db.prepare("INSERT INTO memory_notes(memory_id, data) VALUES (?, ?)").run(
+              legacyOwner,
+              JSON.stringify({ sourceId, sourceSessionId, text: legacyText }),
+            );
+            db.prepare("INSERT INTO memory_nodes(memory_id, data) VALUES (?, ?)").run(
+              legacyOwner,
+              "retired and deliberately unreadable",
+            );
+          }
+          const page = yield* automationHandlers["automations.notes"]({ automationId: created.id });
+          expect(page.notes).toEqual([
+            expect.objectContaining({ sourceId, sourceSessionId, nextOffset: 320 }),
+          ]);
+          const old = yield* automationHandlers["automations.readNote"]({
+            automationId: created.id,
+            sourceId,
+          });
+          const rest = yield* automationHandlers["automations.readNote"]({
+            automationId: created.id,
+            sourceId,
+            offset: old.nextOffset ?? 0,
+          });
+          expect(old.text + rest.text).toBe(legacyText);
+          yield* runs.trigger(created.id);
+          const first = yield* Queue.take(f.started);
+          expect(first.options.additionalSystemPrompt).toContain("Original legacy finding");
+          expect(first.options.allowedCakeOperations).toContain("notes.write");
+          const saved = yield* Effect.promise(() =>
+            first.options.automationControl!(
+              "notes.write",
+              { text: "Bounded decision for the next run" },
+              execution.signal,
+            ),
+          );
+          const savedId = Schema.decodeUnknownSync(Schema.Struct({ sourceId: Schema.String }))(
+            saved,
+          ).sourceId;
+          yield* finish(f, first.sessionId);
+          yield* runs.trigger(created.id);
+          const second = yield* Queue.take(f.started);
+          expect(second.options.additionalSystemPrompt).toContain(
+            "Bounded decision for the next run",
+          );
+          const listed = yield* Effect.promise(() =>
+            second.options.automationControl!("notes.list", { limit: 1 }, execution.signal),
+          );
+          expect(listed).toMatchObject({
+            notes: [{ sourceId: savedId, sourceSessionId: first.sessionId }],
+            nextBefore: expect.any(Number),
+          });
+          const exact = yield* Effect.promise(() =>
+            second.options.automationControl!(
+              "notes.read",
+              { sourceId: savedId },
+              execution.signal,
+            ),
+          );
+          expect(exact).toMatchObject({
+            text: "Bounded decision for the next run",
+            sourceSessionId: first.sessionId,
+          });
+          const foreign = yield* Effect.flip(
+            automationHandlers["automations.readNote"]({
+              automationId: other.id,
+              sourceId: savedId,
+            }),
+          );
+          expect(foreign.code).toBe("not-found");
+          const forged = yield* Effect.flip(
+            controls.invoke("notes.write", { text: "forged", sourceSessionId }, second.sessionId),
+          );
+          expect(forged).toBeDefined();
+          yield* finish(f, second.sessionId);
+          yield* runs.trigger(other.id);
+          const isolated = yield* Queue.take(f.started);
+          expect(isolated.options.additionalSystemPrompt).not.toContain(
+            "Bounded decision for the next run",
+          );
+          yield* finish(f, isolated.sessionId);
+          using db = new DatabaseSync(join(f.notesDirectory, "automation-memory.sqlite"), {
+            readOnly: true,
+          });
+          expect(db.prepare("SELECT data FROM memory_nodes").get()?.data).toBe(
+            "retired and deliberately unreadable",
+          );
+        }).pipe(Effect.provide(f.context));
+      }),
+  );
+
   it.effect(
     "projects webhook delivery metadata without exposing external review input to agent tools",
     () =>

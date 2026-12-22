@@ -1,3 +1,9 @@
+import {
+  AutomationNotePage,
+  AutomationNotesPage,
+  AutomationNotesTarget,
+  AutomationNoteTarget,
+} from "../../contracts/automations/automation-notes";
 import { Schema } from "effect";
 import {
   GITHUB_WEBHOOK_MAX_BODY,
@@ -99,6 +105,16 @@ export const AutomationRpc = RpcGroup.make(
   }),
   Rpc.make("automations.cancelRun", {
     payload: AutomationRunTarget,
+    error: AutomationError,
+  }),
+  Rpc.make("automations.notes", {
+    payload: AutomationNotesTarget,
+    success: AutomationNotesPage,
+    error: AutomationError,
+  }),
+  Rpc.make("automations.readNote", {
+    payload: AutomationNoteTarget,
+    success: AutomationNotePage,
     error: AutomationError,
   }),
   Rpc.make("automations.cancelQueued", {

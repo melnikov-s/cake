@@ -1,3 +1,4 @@
+import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { compareSessionPurposes } from "../../utils/session-summary-order";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import {
@@ -115,6 +116,7 @@ export const handles = (command: string) =>
   widgetAttachmentContracts.some((entry) => entry.command === command);
 
 export type AgentControlServices =
+  | AutomationNotes
   | ModelPresetPrompts
   | Effect.Services<ReturnType<typeof acquireOptions>>
   | Effect.Services<ReturnType<typeof invokeGlobalArtifactCommand>>
@@ -317,6 +319,8 @@ export const invoke: (
         case "automations.history":
         case "automations.cancel-run":
         case "automations.cancel-queued":
+        case "automations.notes":
+        case "automations.read-note":
           return yield* automationControl.invoke(invocation.name, input, caller?.sessionId);
         case "projects.list":
           return toJsonValue({

@@ -297,6 +297,34 @@ test("creates through native inputs and model popover, runs a real Automation Se
   }
 });
 
+test("browses an exact legacy automation note and its source without starting a run", async ({}, info) => {
+  const fixture = await launchAutomationFixture("dark");
+  const { page } = fixture;
+  try {
+    await page
+      .getByRole("table", { name: "Automations", exact: true })
+      .getByRole("button", { name: "Morning brief", exact: true })
+      .click();
+    await page
+      .getByRole("navigation", { name: "Automation panes" })
+      .getByRole("button", { name: "Notes", exact: true })
+      .click();
+    const notes = page.getByRole("region", { name: "Automation notes" });
+    await notes.getByRole("button", { name: /Keep the decision exact/ }).click();
+    await expect(notes).toContainText("Source session: 20000000-0000-4000-8000-000000000001");
+    await expect(notes).not.toContainText("Final line of the retained note.");
+    await notes.getByRole("button", { name: "Load more of note" }).click();
+    await expect(notes).toContainText("Final line of the retained note.");
+    await info.attach("automation-notes", {
+      body: await page.screenshot({ path: info.outputPath("automation-notes.png") }),
+      contentType: "image/png",
+    });
+    expect(fixture.modelRequests()).toBe(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("global history opens real originals; restore is visibility-only and window navigation retains each run", async () => {
   test.setTimeout(90000);
   const fixture = await launchAutomationFixture("dark");

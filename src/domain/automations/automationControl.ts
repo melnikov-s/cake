@@ -1,3 +1,4 @@
+import * as notes from "./automationNotes";
 import { Effect, Schema } from "effect";
 import { AutomationSessionInvocation } from "../../contracts/automations/agent-automations";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
@@ -69,6 +70,45 @@ export const invoke = Effect.fn("Automations.agentControl")(
       { onExcessProperty: "error" },
     );
     switch (invocation.name) {
+      case "automations.notes": {
+        const { automationId, before, limit } = invocation.arguments;
+        return toJsonValue({
+          ok: true,
+          command,
+          ...(yield* notes.list(yield* definitions.lookup(automationId), { before, limit })),
+        });
+      }
+      case "automations.read-note": {
+        const { automationId, sourceId, offset } = invocation.arguments;
+        return toJsonValue({
+          ok: true,
+          command,
+          ...(yield* notes.read(yield* definitions.lookup(automationId), { sourceId, offset })),
+        });
+      }
+      case "notes.list":
+      case "notes.read":
+      case "notes.write": {
+        if (!callerSessionId)
+          return yield* definitions.automationError(
+            "notes",
+            "Notes require an actual automation run.",
+          );
+        const run = yield* runs.runForSession(callerSessionId);
+        if (run.reportOnly)
+          return yield* definitions.automationError(
+            "notes",
+            "Report-only runs cannot access automation notes.",
+          );
+        const automation = yield* definitions.lookup(run.automationId);
+        const result =
+          invocation.name === "notes.list"
+            ? yield* notes.list(automation, invocation.arguments)
+            : invocation.name === "notes.read"
+              ? yield* notes.read(automation, invocation.arguments)
+              : yield* notes.write(automation, invocation.arguments.text, run.sessionId);
+        return toJsonValue({ ok: true, command, ...result });
+      }
       case "projects.list":
         return toJsonValue({
           ok: true,

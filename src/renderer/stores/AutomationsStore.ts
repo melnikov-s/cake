@@ -1,3 +1,4 @@
+import { AutomationNotesStore } from "./AutomationNotesStore";
 import { Store, child, createStore } from "r-state-tree";
 import type {
   Automation,
@@ -22,7 +23,7 @@ export class AutomationsStore extends Store<{
   runningOnly = false;
   globalHistory = false;
   selectedId: AutomationId | undefined;
-  tab: "definition" | "runs" = "definition";
+  tab: "definition" | "runs" | "notes" = "definition";
   changing = false;
   error: string | undefined;
   lastTrigger: AutomationTriggerResult | undefined;
@@ -39,6 +40,9 @@ export class AutomationsStore extends Store<{
   }
   @child get history(): AutomationHistoryStore {
     return createStore(AutomationHistoryStore);
+  }
+  @child get notes(): AutomationNotesStore {
+    return createStore(AutomationNotesStore);
   }
   get filtered() {
     const context = this.project;
@@ -87,6 +91,7 @@ export class AutomationsStore extends Store<{
   showOverview() {
     this.globalHistory = false;
     this.selectedId = undefined;
+    this.notes.select(undefined);
     this.editor.close();
     this.archiveConfirmationId = undefined;
   }
@@ -98,6 +103,7 @@ export class AutomationsStore extends Store<{
     this.lastTrigger = undefined;
     this.archiveConfirmationId = undefined;
     this.history.select(automationId);
+    this.notes.select(automationId);
     await this.editor.open(automationId);
   }
 
@@ -108,6 +114,7 @@ export class AutomationsStore extends Store<{
     this.archiveConfirmationId = undefined;
     this.lastTrigger = undefined;
     this.history.select(undefined);
+    this.notes.select(undefined);
     this.editor.beginCreate(definition);
   }
 
@@ -116,10 +123,12 @@ export class AutomationsStore extends Store<{
     if (!automation || this.editor.automation?.id !== automation.id) return;
     this.selectedId = automation.id;
     this.history.select(automation.id);
+    this.notes.select(automation.id);
   }
 
   async showTab(tab: AutomationsStore["tab"]) {
     this.tab = tab;
+    if (tab === "notes") await this.notes.load();
     if (tab === "runs" && !this.history.loaded) await this.history.load();
   }
 

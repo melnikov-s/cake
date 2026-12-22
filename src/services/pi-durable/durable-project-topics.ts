@@ -511,8 +511,7 @@ export function createDurableProjectTopics(options: {
     defineTool({
       name: "topic_link",
       replay: "unsafe",
-      description:
-        "Persist one explicit exact message ref in an existing topic. It can already belong to another topic. Does not change Focus, move the original, grant access, or link other messages in that session. Only visible dialogue in this project is eligible.",
+      description: `Persist one explicit exact message ref in an existing topic. It can already belong to another topic. Does not change Focus, move the original, grant access, or link other messages in that session. ${options.sources ? "Only this chat and authorized Project Session dialogue are eligible." : "Only dialogue from this chat is eligible."}`,
       parameters: Type.Object({ topicId, ref }),
       async execute(input, api, context) {
         const { root, snapshot, store, signal } = await prepare(

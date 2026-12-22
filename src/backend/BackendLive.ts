@@ -1,3 +1,4 @@
+import { makeAutomationNotesLive } from "../services/storage/AutomationNotes";
 import * as discussionTitles from "../domain/discussion-sessions/discussionTitles";
 import * as subagentTitles from "../domain/subagents/subagentTitles";
 import { DiscussionTitleRequests } from "../services/discussion-sessions/DiscussionTitleRequests";
@@ -176,6 +177,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ApplicationState.layer.pipe(Layer.provide(applicationStorage)),
     scheduledMessageStorage,
     automationStorage,
+    makeAutomationNotesLive(paths.state),
     AutomationRecords.layer.pipe(Layer.provide(automationStorage)),
     AutomationEvents.layer,
     makeRuntimeRecoveryStorageLive(paths.state),

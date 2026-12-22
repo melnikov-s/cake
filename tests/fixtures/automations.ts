@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
@@ -18,6 +19,7 @@ import { store, windowStateDocument } from "./window-state";
 
 const visualAutomationId = AutomationId.make("10000000-0000-4000-8000-000000000001");
 const visualProjectAutomationId = AutomationId.make("10000000-0000-4000-8000-000000000002");
+const visualLegacyNotesOwner = "40000000-0000-4000-8000-000000000001";
 const visualSessionId = "20000000-0000-4000-8000-000000000001";
 
 /** Opens the seeded Automations view; launch always starts in global Cake Chat. */
@@ -98,6 +100,7 @@ export async function seedAutomationVisualFixture(
     const automations: Automation[] = [
       {
         id: visualAutomationId,
+        memoryId: visualLegacyNotesOwner,
         definition,
         state: { _tag: "paused" },
         createdAt: timestamp,
@@ -255,6 +258,19 @@ export async function seedAutomationVisualFixture(
       await writeFile(
         join(run.sessionDirectory, `2030-01-01T09-00-00-000Z_${run.sessionId}.jsonl`),
         entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+      );
+    }
+    {
+      using db = new DatabaseSync(join(paths.cakeHome, "state", "automation-memory.sqlite"));
+      db.exec(`PRAGMA user_version = 1;
+        CREATE TABLE memory_notes (id INTEGER PRIMARY KEY, memory_id TEXT NOT NULL, data TEXT NOT NULL);`);
+      db.prepare("INSERT INTO memory_notes(memory_id, data) VALUES (?, ?)").run(
+        visualLegacyNotesOwner,
+        JSON.stringify({
+          sourceId: "50000000-0000-4000-8000-000000000001",
+          sourceSessionId: visualSessionId,
+          text: `Keep the decision exact. ${"Original note detail. ".repeat(210)}Final line of the retained note.`,
+        }),
       );
     }
     return Object.assign(close, { requestCount: () => modelRequests });

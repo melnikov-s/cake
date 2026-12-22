@@ -9,6 +9,7 @@ export function requiresDeliveryReview(operation: string): boolean {
   )
     return false;
   switch (operation) {
+    case "automations.notes":
     case "backendConnection.connect":
     case "projectSessions.open":
     case "projectSessions.lookup":

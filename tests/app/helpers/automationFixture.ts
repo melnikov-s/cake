@@ -1,3 +1,4 @@
+import { makeAutomationNotesLive } from "../../../src/services/storage/AutomationNotes";
 import { AgentControlTestLive } from "./agentControlTestLayer";
 import { NodePath } from "@effect/platform-node-shared";
 import { Context, Deferred, Effect, FileSystem, Layer, Queue, Ref, Stream } from "effect";
@@ -228,6 +229,7 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
     }),
     Layer.succeed(AutomationConfiguration, { homeDirectory: "/home/user" }),
     makeTaskInputStorageLive(inputDirectory),
+    makeAutomationNotesLive(inputDirectory),
   );
   const context = yield* Layer.build(layer);
   yield* Context.get(context, AutomationRecords).initialize();
@@ -244,6 +246,7 @@ export const automationFixture = Effect.fn("AutomationFixture.make")(function* (
     persisted,
     resolved,
     records: Context.get(context, AutomationRecords),
+    notesDirectory: inputDirectory,
     sessions: Context.get(context, CakeSessionRuntimes),
     fail: (sessionId: string, turnId?: string) => {
       const completion = pendingTurn(sessionId, turnId)?.completion;

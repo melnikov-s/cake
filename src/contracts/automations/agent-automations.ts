@@ -1,3 +1,10 @@
+import {
+  AutomationNoteReadInput,
+  AutomationNotesPageInput,
+  AutomationNoteWriteInput,
+  AutomationNotesTarget,
+  AutomationNoteTarget,
+} from "./automation-notes";
 import { Schema } from "effect";
 import { AgentListInput } from "../agent/agent-list-data";
 import { AgentProjectInfoInput } from "../projects/agent-projects";
@@ -53,6 +60,8 @@ export const AutomationAgentInvocation = Schema.Union([
   operation("automations.history", AutomationHistoryInput),
   operation("automations.cancel-run", AutomationRunTarget),
   operation("automations.cancel-queued", AutomationOccurrenceTarget),
+  operation("automations.notes", AutomationNotesTarget),
+  operation("automations.read-note", AutomationNoteTarget),
 ]);
 export type AutomationAgentInvocation = typeof AutomationAgentInvocation.Type;
 
@@ -69,6 +78,9 @@ const AutomationProjectSessionCreate = Schema.Struct({
 });
 export const AutomationSessionInvocation = Schema.Union([
   ...AutomationAgentInvocation.members,
+  operation("notes.list", AutomationNotesPageInput),
+  operation("notes.read", AutomationNoteReadInput),
+  operation("notes.write", AutomationNoteWriteInput),
   operation("sessions.create", AutomationProjectSessionCreate),
   operation("projects.list", AgentListInput),
   operation("projects.info", AgentProjectInfoInput),
@@ -114,7 +126,7 @@ export const automationToolDescriptions = [
   {
     command: "automations.archive",
     summary: "Retire automation; cancel queued work",
-    result: "Archived state; run history remains.",
+    result: "Archived state; notes and run history remain.",
   },
   {
     command: "automations.trigger",
@@ -138,6 +150,17 @@ export const automationToolDescriptions = [
     summary: "Cancel queued occurrence",
     result: "Canceled occurrence identity.",
   },
+  {
+    command: "automations.notes",
+    summary: "List an automation’s notes",
+    result:
+      "Original note previews and source session IDs, newest first. Pass nextBefore as before.",
+  },
+  {
+    command: "automations.read-note",
+    summary: "Read an automation’s exact note",
+    result: "Original text and source session ID. Pass nextOffset as offset until null.",
+  },
 ] as const;
 
 export const automationSessionToolDescriptions = [
@@ -158,3 +181,22 @@ export const automationSessionToolDescriptions = [
       "Started Project Session identity and link. This creates no Session Family and does not automatically relay its result to the automation.",
   },
 ];
+
+export const runNotesToolDescriptions = [
+  {
+    command: "notes.list",
+    summary: "List notes from runs of this automation",
+    result:
+      "Original note previews and source session IDs, newest first. Pass nextBefore as before.",
+  },
+  {
+    command: "notes.read",
+    summary: "Read an exact note from this automation",
+    result: "Original text and source session ID. Pass nextOffset as offset until null.",
+  },
+  {
+    command: "notes.write",
+    summary: "Save a note for later runs of this automation",
+    result: "The saved note's source ID. Cake records the authoring run.",
+  },
+] as const;

@@ -1,3 +1,4 @@
+import { AutomationNotes } from "./automation-notes";
 import { useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../../stores/RootStore";
@@ -138,7 +139,7 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
               className="flex shrink-0 gap-6 border-b border-border/65 px-8"
               aria-label="Automation panes"
             >
-              {(["definition", "runs"] as const).map((tab) => (
+              {(["definition", "runs", "notes"] as const).map((tab) => (
                 <Button
                   key={tab}
                   variant="ghost"
@@ -160,6 +161,8 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
             </div>
           ) : hub.tab === "definition" || editor.creating ? (
             <AutomationDefinition />
+          ) : hub.tab === "notes" ? (
+            <AutomationNotes store={hub.notes} />
           ) : (
             <AutomationRuns />
           )}

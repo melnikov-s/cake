@@ -1,3 +1,4 @@
+import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { projectSessionPurposePrompt } from "./projectSessionPurposePrompt";
@@ -129,6 +130,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
 }): Effect.fn.Return<
   CakeSessionRuntimeAcquireOptions,
   ProjectSessionRuntimeCompositionError,
+  | AutomationNotes
   | AutomationRecords
   | AutomationConfiguration
   | FileSystem.FileSystem
@@ -178,6 +180,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const vscode = yield* Effect.serviceOption(VsCodeServer);
   const worktrees = yield* ManagedWorktrees;
   const context = yield* Effect.context<
+    | AutomationNotes
     | AutomationRecords
     | AutomationConfiguration
     | FileSystem.FileSystem

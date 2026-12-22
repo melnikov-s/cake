@@ -1,3 +1,4 @@
+import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { AgentContextFork } from "../../contracts/cake-chats/agent-context-fork";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
@@ -243,6 +244,7 @@ const CAKE_CHAT_OPERATIONS = [
 ] as const;
 
 export type CakeChatRuntimeServices =
+  | AutomationNotes
   | HttpClient.HttpClient
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
