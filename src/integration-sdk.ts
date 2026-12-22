@@ -596,8 +596,9 @@ export interface IntegrationSnapshot {
   readonly activeTurnIds?: readonly string[];
   /**
    * Your agent still does work outside a turn, such as a subagent in the background. The session
-   * can be idle and accept a message meanwhile. Leave out commands that simply keep running, such
-   * as a development server. Emit a new snapshot when it changes.
+   * can be idle and accept a message meanwhile. Cake keeps the session open and holds automatic
+   * merges until it ends. Leave out commands that simply keep running, such as a development
+   * server. Emit a new snapshot when it changes.
    */
   readonly backgroundWork?: boolean;
   /**

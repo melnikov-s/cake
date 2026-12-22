@@ -183,14 +183,51 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const active = () => Array.from(turns.keys());
   let executingIds: readonly string[] = [];
   let backgroundWork = false;
+  /** Held for work outside Cake's turns, which each hold their own. */
+  let workLease: Scope.Closeable | undefined;
   /** Doing something now. A turn that only waits for its report to be delivered is over. */
-  const working = () => status.streaming || backgroundWork || runningTurns.current().length > 0;
+  const working = () =>
+    status.streaming ||
+    backgroundWork ||
+    workLease !== undefined ||
+    runningTurns.current().length > 0;
   let announced = false;
   const noteWork = () => {
     if (working() === announced) return;
     announced = !announced;
     onWorkChanged?.();
   };
+  const worksOutsideTurns = () => backgroundWork || (status.streaming && turns.size === 0);
+  const releaseWork = Effect.suspend(() => {
+    const lease = workLease;
+    workLease = undefined;
+    noteWork();
+    return lease ? Scope.close(lease, Exit.void).pipe(Effect.forkIn(cleanupScope)) : Effect.void;
+  });
+  /**
+   * Keeps the session open for that work without a window. Closing it would end an agent in the
+   * middle of a change. An agent that ends is often followed by a turn that reads its report, so
+   * the session counts as working until that had time to begin.
+   */
+  const holdForWork = Effect.fn("Integrations.holdForWork")(function* () {
+    if (!retain || closed) return;
+    if (!worksOutsideTurns()) {
+      if (workLease)
+        yield* Effect.sleep("2 seconds").pipe(
+          Effect.andThen(Effect.suspend(() => (worksOutsideTurns() ? Effect.void : releaseWork))),
+          Effect.forkIn(cleanupScope),
+        );
+      return;
+    }
+    if (workLease) return;
+    const lease = yield* Scope.make();
+    yield* retain().pipe(
+      Effect.provideService(Scope.Scope, lease),
+      Effect.onError(() => Scope.close(lease, Exit.void)),
+    );
+    workLease = lease;
+    noteWork();
+  });
   let configuration = runtime.initialConfiguration;
   const project = (
     value: IntegrationSnapshot,
@@ -307,6 +344,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         );
         for (const { lease } of turns.values()) if (lease) yield* Scope.close(lease, Exit.void);
         turns.clear();
+        yield* releaseWork;
       }),
   );
   if (!runtime.sessionId && session.nativeRef && !retain) sessionId = session.nativeRef;
@@ -727,6 +765,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     yield* Stream.fromQueue(events).pipe(
       Stream.runForEach((event) =>
         publish(event).pipe(
+          // Rows don't say whether there still is work. Any other event can end it.
+          Effect.andThen(
+            event.type === "part-updated" || event.type === "part-removed"
+              ? Effect.void
+              : holdForWork(),
+          ),
           Effect.catch((error) => Effect.logError("Integration event failed", error)),
         ),
       ),
@@ -1221,6 +1265,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   ) {
     const queue = session.queue;
     yield* assertIdleForResolution();
+    // A resolved session does not stay open for an agent it left running.
+    yield* releaseWork;
     if (!queue) return;
     const items = yield* run("prepareResolution", () => queue.list());
     if (!items.length && (!receipt || !reconcileCanceled)) return;

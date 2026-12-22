@@ -308,6 +308,11 @@ interface AutomaticLanding {
   readonly requestId: string;
   readonly commit: string;
   readonly authorize: Effect.Effect<void, WorktreeLandingError>;
+  /**
+   * Checked before Git. True if the source session works again, without new input. Its readiness
+   * then waits in line for a later attempt.
+   */
+  readonly postpone: Effect.Effect<boolean, WorktreeLandingError>;
   /** Transient presentation of confirmed Git success, never snapshot/recovery delivery. */
   readonly onLanded: Effect.Effect<void>;
   /** Retires old readiness and waits for a separate validated turn. Never lands. */
@@ -350,11 +355,23 @@ const performLanding: (
       };
   const coordinator = yield* WorktreeLandingCoordinator;
   const statusBeforeLanding = yield* requireStatus(operation.workspacePath);
+  let postponed = false;
   // The engine invokes authorization after queue admission, immediately before Git.
   const authorize = worktreeLifecycle
     .requireDirectMerge(statusBeforeLanding.record.projectPath)
     .pipe(
-      Effect.andThen(automatic?.authorize ?? Effect.void),
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (!automatic) return;
+          postponed = yield* automatic.postpone;
+          if (postponed)
+            return yield* new WorktreeLandingError({
+              operation: "land",
+              message: "The session started to work again; the merge waits for it.",
+            });
+          yield* automatic.authorize;
+        }),
+      ),
       Effect.provideService(ApplicationState, application),
       Effect.mapError(
         (error) => new ManagedWorktreeError({ operation: "merge", message: error.message }),
@@ -376,7 +393,19 @@ const performLanding: (
         ),
       authorize,
     )
-    .pipe(asError("land"));
+    .pipe(
+      asError("land"),
+      Effect.catch((error) =>
+        postponed
+          ? update(operation.workspacePath, operation.operationId, (current) => ({
+              ...current,
+              phase: "stalled",
+              error: error.message,
+            }))
+          : Effect.fail(error),
+      ),
+    );
+  if (!outcome) return;
   if (outcome.outcome === "landed") {
     const commit = outcome.commit ?? automatic?.commit;
     yield* recordActivity({

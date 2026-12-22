@@ -617,6 +617,9 @@ export class ClaudeSession implements IntegrationSession {
 
   #receiveSystem(message: Extract<SDKMessage, { type: "system" }>) {
     switch (message.subtype) {
+      case "init":
+        // The start of every turn. The model can take a while to say its first word.
+        return this.#working();
       case "compact_boundary":
         this.#compactedFrom = message.compact_metadata.pre_tokens;
         return;

@@ -64,6 +64,15 @@ exec "${process.execPath}" "${program}" "$@"
     set: (next: FakeClaudeState) => writeFileSync(state, JSON.stringify(next)),
     /** Everything the fake was started with and told, oldest first. */
     log: entries,
+    /** Lets a fake that waits for `name` go on. */
+    signal: (name: string, says: string) => writeFileSync(join(config, `signal-${name}`), says),
+    /** Ends the newest session's program from outside, as a crash or the system would. */
+    kill: () => {
+      const session = entries().findLast(({ args }) =>
+        args?.some((arg: string) => /^--(?:session-id|resume)=/.test(arg)),
+      );
+      process.kill(session?.pid);
+    },
     /** Resolves once every fake that was started has exited. */
     async ended() {
       while (entries().some(({ event, pid }) => event === "start" && running(pid)))

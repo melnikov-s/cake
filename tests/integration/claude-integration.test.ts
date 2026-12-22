@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 
 const run = promisify(execFile);
 
-it("Claude finishes a delegated worktree task, which auto-merge lands and resolves", async () => {
+it("Claude finishes delegated worktree tasks, which auto-merge lands and resolves once its own agents have ended", async () => {
   const home = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
   try {
     const output = join(home, "claude-check.mjs");
@@ -28,10 +28,10 @@ it("Claude finishes a delegated worktree task, which auto-merge lands and resolv
         PI_CODING_AGENT_DIR: join(home, "pi"),
         PI_CODING_AGENT_SESSION_DIR: "",
       },
-      timeout: 55_000,
+      timeout: 170_000,
     });
     expect(stdout).toContain("claude-backend-ok");
   } finally {
     await rm(home, { recursive: true, force: true });
   }
-}, 60_000);
+}, 180_000);

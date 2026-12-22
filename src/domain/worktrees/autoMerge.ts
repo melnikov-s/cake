@@ -1,4 +1,4 @@
-import { Effect, Option, SubscriptionRef } from "effect";
+import { Effect, Option, Schedule, SubscriptionRef } from "effect";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -21,6 +21,7 @@ import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 
 const emptyRequests: ReadonlyArray<AutoMergeRequest> = [];
+const waitingForIdle = "Waiting for session to become idle";
 
 /** Why the latest follow-up turn did not leave a landable declaration, or undefined. */
 const validationProblem = Effect.fn("AutoMerge.validationProblem")(function* (
@@ -75,6 +76,19 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       ? Option.none()
       : Option.some({ ...state, autoMergeRequests: requests }),
   );
+  /**
+   * What still uses a worktree. "background" is work without an accepted message, as the session
+   * itself reports it and the project dot shows it: an agent that Claude left running, or the turn
+   * in which Claude then reads that agent's report. A Pi session has no such work.
+   */
+  const workIn = Effect.fn("AutoMerge.workIn")(function* (workspacePath: string) {
+    if ((yield* sessions.activeWorkingDirectories()).includes(workspacePath)) return "turn";
+    return (yield* sessions.liveSessions()).some(
+      (session) => session.working && session.workingDirectory === workspacePath,
+    )
+      ? "background"
+      : undefined;
+  });
   const operationIdOf = (request: AutoMergeRequest) =>
     request.attempt ? `${request.id}:${request.attempt}` : request.id;
   const matchesOperation = (
@@ -316,9 +330,15 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       );
       continue;
     }
+    /** Its own attempt, put back in line because the session worked again. */
+    const postponed =
+      operation?.automatic === true &&
+      operation.phase === "stalled" &&
+      !operation.cancellationRequested &&
+      operation.autoMergeRequestId === request.id;
     // A repair declaration belongs to its live predecessor operation. Dismissal
     // must not turn that follow-up into an independent task (or survive off/on).
-    if (request.repairAttempt !== undefined && !repairPredecessor) {
+    if (request.repairAttempt !== undefined && !repairPredecessor && !postponed) {
       yield* finish(
         request,
         "canceled",
@@ -362,8 +382,8 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
             ? "Manual landing only: not directly delegated by this project’s Project Chat"
             : !project?.enabled
               ? "Auto-merge is off; ready for manual landing"
-              : (yield* sessions.activeWorkingDirectories()).includes(request.workspacePath)
-                ? "Waiting for session to become idle"
+              : (yield* workIn(request.workspacePath)) !== undefined
+                ? waitingForIdle
                 : undefined;
     if (reason) {
       yield* storage.updateAutoMerge(request.id, request.state, reason, undefined, request);
@@ -383,7 +403,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
         const owner = (yield* worktrees.records()).find(
           (item) => item.worktreePath === request.workspacePath,
         );
-        const busy = (yield* sessions.activeWorkingDirectories()).includes(request.workspacePath);
+        const busy = (yield* workIn(request.workspacePath)) !== undefined;
         const document = yield* storage.state();
         const authorization = yield* SubscriptionRef.get(coordinator.state);
         const latest = document.autoMergeRequests?.find((item) => item.id === request.id);
@@ -446,6 +466,18 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       yield* worktrees.releaseLanding(request.workspacePath, operation.operationId);
     }
     const admitted = { ...request, state: "landing" as const };
+    /** A follow-up turn is over once the agents that it left running are, too. */
+    const promptAndSettle = (text: string) =>
+      agent.promptAndWait({ sessionId: request.sessionId, text }).pipe(
+        Effect.tap(() =>
+          workIn(request.workspacePath).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              while: (work) => work === "background",
+            }),
+          ),
+        ),
+      );
     if (!(yield* storage.updateAutoMerge(request.id, "landing", undefined, undefined, request)))
       continue;
     yield* recordActivity({
@@ -470,6 +502,22 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
           requestId: request.id,
           commit: request.commit,
           authorize: authorize(),
+          postpone: Effect.gen(function* () {
+            if ((yield* workIn(request.workspacePath)) !== "background") return false;
+            // Not applied if the declaration was withdrawn meanwhile. Authorization then says so.
+            return yield* storage.updateAutoMerge(
+              request.id,
+              "ready",
+              waitingForIdle,
+              undefined,
+              admitted,
+            );
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new WorktreeLandingError({ operation: "autoMerge", message: error.message }),
+            ),
+          ),
           revalidate: (text, reason, repairFingerprint) => {
             const cleanRebase = reason === "clean-rebase";
             const label = cleanRebase ? "Automatic clean-rebase validation" : "Automatic repair";
@@ -527,12 +575,11 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
                   ),
                 }));
               }
-              const outcome = yield* agent.promptAndWait({
-                sessionId: request.sessionId,
-                text: cleanRebase
+              const outcome = yield* promptAndSettle(
+                cleanRebase
                   ? `${text}\n\nAutomatic clean-rebase validation: call worktrees.reportReadiness after the final-HEAD checks pass; Cake records the current HEAD. No new commit is needed unless validation requires code changes. Do not call worktrees.merge, resolve sessions, or change Auto-merge. Cake will retry only after successful turn completion and fresh current authorization. Report validation failures honestly.`
                   : `${text}\n\nAutomatic landing repair: own routine merge/rebase conflicts. Revalidate the final changes with task-scoped checks, commit, then call worktrees.reportReadiness; Cake records the current HEAD, so no commit hash is needed. Do not call worktrees.merge, resolve sessions, or change Auto-merge. Cake will retry only after successful turn completion and fresh current authorization. Report genuine repair failures or ambiguous design/permission decisions honestly.`,
-              });
+              );
               let problem = yield* validationProblem(request, cleanRebase).pipe(
                 Effect.provideService(ManagedWorktrees, worktrees),
                 Effect.provideService(SessionFamilyStorage, storage),
@@ -544,12 +591,11 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
                   .revokeReadiness(request.workspacePath, request.id)
                   .pipe(Effect.provideService(SessionFamilyStorage, storage));
                 yield* authorize(true);
-                yield* agent.promptAndWait({
-                  sessionId: request.sessionId,
-                  text: cleanRebase
+                yield* promptAndSettle(
+                  cleanRebase
                     ? `${label} is not finished: ${problem}\n\nFinish task-scoped checks against the final HEAD, then call worktrees.reportReadiness {readyToMerge: true, taskCompleted: true, validationPassed: true}. No new commit is needed unless code changes are required. Do not call worktrees.merge, resolve sessions, or change Auto-merge. This is the only reminder: if readiness is still missing or invalid when this turn ends, automatic landing stops. Report any validation blocker instead of reporting readiness.`
                     : `Automatic landing repair is not finished: ${problem}\n\nFinish the repair, commit, rerun task-scoped checks if the code changed, then call worktrees.reportReadiness {readyToMerge: true, taskCompleted: true, validationPassed: true}; Cake records the current HEAD. Do not call worktrees.merge, resolve sessions, or change Auto-merge. This is the only reminder: if readiness is still missing or invalid when this turn ends, automatic landing stops. If you cannot finish the repair, say so instead of reporting readiness.`,
-                });
+                );
                 problem = yield* validationProblem(request, cleanRebase).pipe(
                   Effect.provideService(ManagedWorktrees, worktrees),
                   Effect.provideService(SessionFamilyStorage, storage),

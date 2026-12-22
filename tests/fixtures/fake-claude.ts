@@ -2,14 +2,7 @@
 // same transcript files, but has no model, network or credentials. Tests must use this: the real
 // program is never run. Message shapes follow recordings of Claude Code 2.1.
 import { randomUUID } from "node:crypto";
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
@@ -571,6 +564,10 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     backgroundTasks("local_bash");
     await say(text("Ended."));
   },
+  async "Leave an agent"() {
+    void backgroundAgent("agent");
+    await say(text("Left."));
+  },
   /** Exits as soon as another message arrives, before it saves that one. */
   async "Crash when steered"(current) {
     // It listens from the start, because a message can arrive while it is still speaking.
@@ -643,12 +640,52 @@ function backgroundTasks(...types: string[]) {
   });
 }
 
+/** Waits until the test writes the signal `name`, and returns what it says. */
+async function signal(name: string) {
+  const path = join(process.env.CLAUDE_CONFIG_DIR ?? "", `signal-${name}`);
+  while (!existsSync(path) || !readFileSync(path, "utf8")) await pause();
+  return readFileSync(path, "utf8");
+}
+
+/**
+ * An agent that works on after the turn that started it, next to a development server. The signal
+ * `name` ends it, and says how. Claude then takes a turn by itself to read the agent's report,
+ * unless the agent was stopped. The model answers in that turn at the signal `<name>-answer`.
+ */
+async function backgroundAgent(name: string) {
+  backgroundTasks("local_agent", "local_bash");
+  const status = await signal(name);
+  send({
+    type: "system",
+    subtype: "task_notification",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    task_id: "local_agent",
+    status,
+    output_file: "",
+    summary: `Agent ${status}`,
+  });
+  backgroundTasks("local_bash");
+  if (status === "stopped") return;
+  // The two are separate messages, and nothing says how soon the second one follows.
+  await pause(100);
+  startTurn();
+  await signal(`${name}-answer`);
+  await say(text("Read the agent’s report."));
+  endTurn({ origin: { kind: "task-notification" } });
+}
+
 /** A delegated worktree task: change a file, commit it, and tell Cake it is ready. */
 async function finishTask(current: Turn) {
   const { execFileSync } = await import("node:child_process");
   const git = (...command: string[]) => execFileSync("git", command, { cwd, encoding: "utf8" });
+  const [, agent] = /LEAVE THE AGENT (\w+)/.exec(current.text) ?? [];
+  if (agent) {
+    await signal(`${agent}-start`);
+    void backgroundAgent(agent);
+  }
   await tool("Write", { file_path: join(cwd, "feature.txt"), content: "done\n" }, "Written");
-  writeFileSync(join(cwd, "feature.txt"), "done\n");
+  appendFileSync(join(cwd, "feature.txt"), "done\n");
   git("add", "feature.txt");
   git("commit", "-m", "Claude's change");
   await tool("Bash", { command: "git commit" }, git("log", "-1", "--format=%s"));
@@ -687,25 +724,7 @@ async function run(message: Fields) {
     consumed: [message.uuid],
   };
   turn = current;
-  turns += 1;
-  cost += 0.01;
-  send({
-    type: "system",
-    subtype: "init",
-    uuid: randomUUID(),
-    session_id: sessionId,
-    model,
-    claude_code_version: version,
-    cwd,
-    tools: [],
-    mcp_servers: [],
-    slash_commands: [],
-    permissionMode: "bypassPermissions",
-    apiKeySource: "none",
-    output_style: "default",
-    skills: [],
-    plugins: [],
-  });
+  startTurn();
   const script = scripts[current.text];
   const images = Array.isArray(message.message.content)
     ? message.message.content.filter((block: Fields) => block.type === "image").length
@@ -727,8 +746,7 @@ async function run(message: Fields) {
   const stopped = current.controller.signal.aborted;
   if (stopped) save({ type: "user", message: { role: "user", content: [text(interruptedText)] } });
   turn = undefined;
-  send({
-    type: "result",
+  endTurn({
     ...(failure && stopped
       ? {
           subtype: "error_during_execution",
@@ -737,11 +755,46 @@ async function run(message: Fields) {
           terminal_reason: "aborted_tools",
         }
       : {
-          subtype: "success",
           is_error: failure !== undefined,
           result: failure?.message ?? "done",
           terminal_reason: failure ? "api_error" : "completed",
         }),
+    user_message_uuid: current.consumed.at(-1),
+    user_message_uuids: current.consumed,
+  });
+  const next = queued.shift();
+  if (next) void run(next);
+}
+
+/** What Claude Code sends before anything else in a turn, also in one that it takes by itself. */
+function startTurn() {
+  turns += 1;
+  cost += 0.01;
+  send({
+    type: "system",
+    subtype: "init",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    model,
+    claude_code_version: version,
+    cwd,
+    tools: [],
+    mcp_servers: [],
+    slash_commands: [],
+    permissionMode: "bypassPermissions",
+    apiKeySource: "none",
+    output_style: "default",
+    skills: [],
+    plugins: [],
+  });
+}
+function endTurn(extra: Fields) {
+  send({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "done",
+    terminal_reason: "completed",
     uuid: randomUUID(),
     session_id: sessionId,
     duration_ms: 10,
@@ -763,12 +816,9 @@ async function run(message: Fields) {
       },
     },
     permission_denials: [],
-    user_message_uuid: current.consumed.at(-1),
-    user_message_uuids: current.consumed,
     queued_turn_count: queued.length,
+    ...extra,
   });
-  const next = queued.shift();
-  if (next) void run(next);
 }
 
 function control(request_id: string, request: Fields): Fields | undefined {

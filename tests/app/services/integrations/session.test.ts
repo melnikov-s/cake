@@ -698,6 +698,68 @@ for (const status of ["error", "streaming", "complete"] as const) {
   );
 }
 
+it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
+  "holds the session for work outside a turn, and lets go once a report ends it (%s)",
+  (ending) =>
+    Effect.gen(function* () {
+      const idle: IntegrationSnapshot = { messages: [], streaming: false };
+      const busy: IntegrationSnapshot =
+        ending === "snapshot" || ending === "resolve"
+          ? { ...idle, backgroundWork: true }
+          : { ...idle, streaming: true };
+      let state = busy;
+      let emit = (_event: IntegrationEvent) => {};
+      const held = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const open = yield* openIntegrationSession({
+        integration: {
+          id: "independent",
+          name: "Example",
+          async open(request) {
+            emit = request.emit;
+            return {
+              snapshot: async () => state,
+              submit: async () => {},
+              stop: async () => {},
+              close: async () => {},
+            };
+          },
+        },
+        binding,
+        storage: yield* SessionBindingStorage,
+        cleanupScope: yield* Scope.Scope,
+        host,
+        retain: () =>
+          Deferred.succeed(held, undefined).pipe(
+            Effect.andThen(Effect.addFinalizer(() => Deferred.succeed(released, undefined))),
+          ),
+        options: options(),
+      });
+      emit({ type: "snapshot", snapshot: busy });
+      yield* Deferred.await(held);
+      expect(open.active()).toEqual([]);
+      expect(open.working()).toBe(true);
+      state = idle;
+      if (ending === "resolve") yield* open.withdrawForResolution();
+      else {
+        emit(
+          ending === "snapshot"
+            ? { type: "snapshot", snapshot: idle }
+            : ending === "streaming"
+              ? { type: "streaming", streaming: false }
+              : { type: "settled", turnId: "outside-cake", outcome: "complete" },
+        );
+        // A turn that reads the agent's report may follow.
+        yield* TestClock.adjust("1 second");
+        expect(yield* Deferred.isDone(released)).toBe(false);
+        expect(open.working()).toBe(true);
+        while (!(yield* Deferred.isDone(released))) yield* TestClock.adjust("1 second");
+      }
+      yield* Deferred.await(released);
+      if (ending !== "resolve") expect(open.working()).toBe(false);
+    }).pipe(Effect.provide(metadata)),
+);
+
 it.effect("a disconnect requests eviction instead of leaving a dead cached lease", () =>
   Effect.gen(function* () {
     const removed = yield* Deferred.make<void>();

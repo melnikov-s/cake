@@ -132,6 +132,7 @@ function fixture(
   const recipients: string[] = [];
   const externalRecord = { ...record, projectPath: "/external", worktreePath: "/external-tree" };
   let active: string[] = [];
+  let background = false;
   let head = options.head ?? commit;
   let conflict: boolean | undefined;
   let executingTurns: string[] | undefined;
@@ -269,6 +270,11 @@ function fixture(
       executingTurnIds: () =>
         Effect.sync(() => executingTurns ?? options.executingTurns ?? ["turn"]),
       activeWorkingDirectories: () => Effect.sync(() => active),
+      liveSessions: () =>
+        Effect.sync(() => [
+          { sessionId: "owner", workingDirectory: "/tree", working: background },
+          { sessionId: "elsewhere", workingDirectory: "/elsewhere", working: true },
+        ]),
     }),
     fakeApplicationState({
       transact: (transition) =>
@@ -454,6 +460,10 @@ function fixture(
     },
     setActive: (paths: string[]) => {
       active = paths;
+    },
+    /** The session works without a message, as while its backend's own subagent runs. */
+    setBackgroundWork: (value: boolean) => {
+      background = value;
     },
   };
 }
@@ -1270,6 +1280,15 @@ const admitNewInput = Effect.gen(function* () {
   );
 });
 
+const landed = Effect.gen(function* () {
+  const coordinator = yield* WorktreeLandingCoordinator;
+  yield* SubscriptionRef.changes(coordinator.state).pipe(
+    Stream.filter((state) =>
+      ["landed", "failed"].includes(state.operations.get("/tree")?.phase ?? ""),
+    ),
+    Stream.runHead,
+  );
+});
 const terminal = Effect.gen(function* () {
   const coordinator = yield* WorktreeLandingCoordinator;
   yield* SubscriptionRef.changes(coordinator.state).pipe(
@@ -2639,6 +2658,177 @@ it.effect.each(["off", "new-input", "re-enabled"] as const)(
       }).pipe(Effect.provide(test.layer));
     }),
 );
+
+/** Lets the current attempt reach its last check before Git while a native subagent runs. */
+const postponedAttempt = Effect.fn("Test.postponedAttempt")(function* (
+  test: ReturnType<typeof fixture>,
+  gate: Deferred.Deferred<void>,
+) {
+  yield* runPass();
+  test.setBackgroundWork(true);
+  yield* Deferred.succeed(gate, undefined);
+  yield* terminal;
+});
+
+it.effect(
+  "waits for a native subagent before it starts to land, and lands without a prompt",
+  () => {
+    const test = fixture();
+    return Effect.gen(function* () {
+      yield* ready;
+      test.setBackgroundWork(true);
+      yield* runPass();
+      yield* runPass();
+      expect((yield* requests)[0]).toMatchObject({
+        state: "ready",
+        readyToMerge: true,
+        message: "Waiting for session to become idle",
+      });
+      expect(test.events).toEqual([]);
+      test.setBackgroundWork(false);
+      yield* runPass();
+      yield* terminal;
+      yield* runPass();
+      expect((yield* requests)[0]?.state).toBe("landed");
+      expect(test.prompts).toEqual([]);
+    }).pipe(Effect.provide(test.layer));
+  },
+);
+
+it.effect("a native subagent that starts during the queue wait postpones the merge", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const queue = yield* makeWorktreeLandingQueue(() => Effect.succeed("/repo"));
+    const test = fixture({ wait: Deferred.await(gate), queue });
+    yield* Effect.gen(function* () {
+      yield* ready;
+      yield* postponedAttempt(test, gate);
+      yield* runPass();
+      expect(test.events).toEqual([]);
+      expect((yield* requests)[0]).toMatchObject({ state: "ready", readyToMerge: true });
+      // Other worktrees can land meanwhile.
+      yield* queue.acquireLanding({ ...record, worktreePath: "/blocker" }, "another");
+      yield* queue.releaseLanding({ ...record, worktreePath: "/blocker" }, "another");
+      test.setBackgroundWork(false);
+      yield* runPass();
+      yield* landed;
+      yield* runPass();
+      expect((yield* requests)[0]).toMatchObject({
+        state: "landed",
+        outcome: { merged: true, resolutionSucceeded: true, landedCommit: commit },
+      });
+      expect(test.events.filter((event) => event === "land")).toHaveLength(1);
+      expect(test.prompts).toEqual([]);
+    }).pipe(Effect.provide(test.layer));
+  }),
+);
+
+it.effect.each(["new-input", "off", "canceled"] as const)(
+  "a postponed merge does not outlive its authorization (%s)",
+  (change) =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const test = fixture({ wait: Deferred.await(gate) });
+      yield* Effect.gen(function* () {
+        yield* ready;
+        yield* postponedAttempt(test, gate);
+        if (change === "new-input") yield* admitNewInput;
+        else if (change === "off") yield* setEnabled("/project", false);
+        else yield* cancel("/tree", "turn");
+        test.setBackgroundWork(false);
+        yield* runPass();
+        yield* runPass();
+        expect(test.events).not.toContain("land");
+        expect((yield* requests)[0]?.state).toBe(change === "off" ? "ready" : "canceled");
+      }).pipe(Effect.provide(test.layer));
+    }),
+);
+
+it.effect("new input during the queue wait still ends the attempt while a subagent runs", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const test = fixture({ wait: Deferred.await(gate) });
+    yield* Effect.gen(function* () {
+      yield* ready;
+      yield* runPass();
+      yield* admitNewInput;
+      yield* postponedAttempt(test, gate);
+      test.setBackgroundWork(false);
+      yield* runPass();
+      yield* runPass();
+      expect(test.events).not.toContain("land");
+      expect((yield* requests)[0]?.readyToMerge).toBe(false);
+    }).pipe(Effect.provide(test.layer));
+  }),
+);
+
+it.effect("a postponed merge of repaired work keeps its place in the repair", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    yield* Deferred.succeed(gate, undefined);
+    let wait = gate;
+    const test = fixture({ conflict: true, wait: Effect.suspend(() => Deferred.await(wait)) });
+    yield* Effect.gen(function* () {
+      yield* ready;
+      test.setRepair(yield* completedRepair(test));
+      yield* runPass();
+      yield* terminal;
+      test.setConflict(false);
+      wait = yield* Deferred.make<void>();
+      yield* postponedAttempt(test, wait);
+      yield* runPass();
+      expect((yield* requests)[1]).toMatchObject({ state: "ready", repairAttempt: 1 });
+      test.setBackgroundWork(false);
+      yield* runPass();
+      yield* landed;
+      yield* runPass();
+      expect((yield* requests)[1]).toMatchObject({ state: "landed", commit: "b".repeat(40) });
+      expect(test.prompts).toHaveLength(1);
+    }).pipe(Effect.provide(test.layer));
+  }),
+);
+
+it.effect("asks again about missing readiness only once the repair's own subagents ended", () => {
+  const test = fixture({ conflict: true });
+  return Effect.gen(function* () {
+    yield* ready;
+    const repair = yield* completedRepair(test);
+    // The first turn leaves a subagent behind, and declares nothing.
+    test.setRepair(
+      Effect.sync(() => {
+        test.setBackgroundWork(true);
+        test.setRepair(repair);
+      }),
+    );
+    yield* runPass();
+    yield* TestClock.adjust("1 minute");
+    expect(test.prompts).toHaveLength(1);
+    test.setBackgroundWork(false);
+    yield* TestClock.adjust("1 second");
+    yield* terminal;
+    expect(test.prompts).toHaveLength(2);
+    test.setConflict(false);
+    yield* runPass();
+    yield* landed;
+    yield* runPass();
+    expect((yield* requests).at(-1)?.state).toBe("landed");
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("a native subagent that starts during the merge keeps the session unresolved", () => {
+  const test = fixture({ onLandedWait: Effect.sync(() => test.setBackgroundWork(true)) });
+  return Effect.gen(function* () {
+    yield* ready;
+    yield* runPass();
+    yield* terminal;
+    yield* runPass();
+    expect((yield* requests)[0]).toMatchObject({
+      state: "failed",
+      outcome: { merged: true, resolutionSucceeded: false },
+    });
+    expect(test.events).toEqual(["land"]);
+  }).pipe(Effect.provide(test.layer));
+});
 
 it.effect.each(["off", "my-sessions", "new-input"] as const)(
   "rechecks %s after Git success before committing resolution intent",

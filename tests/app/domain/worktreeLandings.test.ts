@@ -672,6 +672,7 @@ describe("WorktreeLandings", () => {
                   requestId: "fresh",
                   commit: "validated",
                   authorize: Effect.void,
+                  postpone: Effect.succeed(false),
                   onLanded: Effect.void,
                   revalidate: () => Effect.void,
                 },

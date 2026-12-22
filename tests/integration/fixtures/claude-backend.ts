@@ -9,6 +9,7 @@ import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
@@ -22,8 +23,9 @@ import {
 import { pi } from "../../fixtures/integration-acceptance";
 import { installFakeClaude } from "../../helpers/fakeClaude";
 
-// The production backend with its shipped integrations. A Project Chat on Pi gives a worktree
-// task to Claude, which commits, declares readiness and is landed by auto-merge.
+// The production backend with its shipped integrations. A Project Chat on Pi gives worktree
+// tasks to Claude, which commits, declares readiness and is landed by auto-merge. In all but the
+// first, an agent of Claude's own goes on in the worktree after that, and ends in some way.
 const home = process.env.CAKE_HOME;
 const helper = process.env.CAKE_FAKE_CLAUDE_PROGRAM;
 assert.ok(home && helper && home === process.env.HOME);
@@ -39,20 +41,23 @@ const claude = {
   provider: "claude",
   modelId: "default",
 };
+const agents = ["completed", "failed", "stopped", "exited"] as const;
 const heard: string[] = [];
 const server = await startFixtureModelServer({
   assistant: (body) => {
     const last = JSON.parse(body).messages.at(-1);
     const text = JSON.stringify(last.content);
     heard.push(text);
-    if (last.role === "tool" || !text.includes("Delegate it")) return fixtureTextReply("Noted");
-    return fixtureCakeCall("launch-claude", {
+    const [, task] = /Delegate it: (\w+)/.exec(text) ?? [];
+    if (last.role === "tool" || !task) return fixtureTextReply("Noted");
+    return fixtureCakeCall(`launch-${task}`, {
       command: "sessions.create",
       input: {
         workspacePath: project,
-        name: "Claude task",
-        initialPrompt: "FINISH THE TASK",
-        worktreeName: "claude-task",
+        name: `Claude task ${task}`,
+        initialPrompt:
+          task === "alone" ? "FINISH THE TASK" : `FINISH THE TASK, LEAVE THE AGENT ${task}`,
+        worktreeName: `claude-task-${task}`,
         model: claude.name,
         resultDelivery: "reply",
       },
@@ -105,18 +110,37 @@ try {
         Effect.succeed(true),
       );
       const chat = yield* acquireAvailable(projectChatSessionId(project));
-      yield* chat.prompt("Delegate it");
       const families = yield* SessionFamilyStorage;
-      const state = yield* until(families.state(), ({ autoMergeRequests }) =>
-        ["landed", "failed"].includes(autoMergeRequests?.at(-1)?.state ?? ""),
-      );
-      const request = state.autoMergeRequests?.at(-1);
-      assert.equal(request?.state, "landed", JSON.stringify(request));
-      assert.equal(request?.outcome?.resolutionSucceeded, true, JSON.stringify(request));
-      const [binding] = yield* (yield* SessionBindingStorage).list();
-      assert.equal(binding?.integration, "cake.claude");
-      assert.notEqual(binding?.workingDirectory, project);
-      assert.equal(existsSync(binding?.workingDirectory ?? ""), false);
+      const bindings = yield* SessionBindingStorage;
+      const sessions = yield* CakeSessionRuntimes;
+      /** Gives Claude a task, and returns its session once that is open. */
+      const delegate = Effect.fn("Test.delegate")(function* (task: string) {
+        const known = new Set((yield* bindings.list()).map(({ sessionId }) => sessionId));
+        yield* chat.prompt(`Delegate it: ${task}`);
+        const all = yield* until(bindings.list(), (rows) => rows.length > known.size);
+        const binding = all.find(({ sessionId }) => !known.has(sessionId));
+        assert.ok(binding);
+        return binding;
+      });
+      const requestOf = (sessionId: string) =>
+        Effect.map(families.state(), ({ autoMergeRequests }) =>
+          autoMergeRequests?.findLast((request) => request.sessionId === sessionId),
+        );
+      type Binding = Effect.Success<ReturnType<typeof delegate>>;
+      const landed = Effect.fn("Test.landed")(function* ({ sessionId, workingDirectory }: Binding) {
+        const request = yield* until(requestOf(sessionId), (found) =>
+          ["landed", "failed"].includes(found?.state ?? ""),
+        );
+        assert.equal(request?.state, "landed", JSON.stringify(request));
+        assert.equal(request?.outcome?.resolutionSucceeded, true, JSON.stringify(request));
+        assert.equal(git("rev-parse", "HEAD"), request?.commit);
+        assert.equal(existsSync(workingDirectory), false);
+      });
+
+      const alone = yield* delegate("alone");
+      yield* landed(alone);
+      assert.equal(alone.integration, "cake.claude");
+      assert.notEqual(alone.workingDirectory, project);
       assert.equal(git("log", "-1", "--format=%s"), "Claude's change");
       assert.equal(existsSync(join(project, "feature.txt")), true);
       // The result comes back to the chat that asked for it.
@@ -124,6 +148,43 @@ try {
         Effect.sync(() => heard.join("\n")),
         (text) => text.includes("The change is committed and checked."),
       );
+
+      for (const ending of agents)
+        yield* Effect.gen(function* () {
+          const before = git("rev-parse", "HEAD");
+          const task = yield* delegate(ending);
+          // Usually no window shows a delegated session. An open one must make no difference.
+          if (ending === "failed" || ending === "exited") {
+            yield* until(sessions.liveSessions(), (live) =>
+              live.some(({ sessionId }) => sessionId === task.sessionId),
+            );
+            yield* sessions.acquireSession(task.sessionId);
+          }
+          fake.signal(`${ending}-start`, "now");
+          // The task is done and its turn is over. Only the agent still uses the worktree.
+          const settled = yield* until(
+            requestOf(task.sessionId),
+            (request) => request !== undefined && request.state !== "pending",
+          );
+          // Several passes of the worker, which looks once a second.
+          yield* Effect.sleep("3 seconds");
+          const waiting = yield* requestOf(task.sessionId);
+          assert.equal(waiting?.state, "ready", `${ending}: ${JSON.stringify([settled, waiting])}`);
+          assert.equal(waiting?.message, "Waiting for session to become idle");
+          assert.equal(git("rev-parse", "HEAD"), before);
+          assert.equal(existsSync(task.workingDirectory), true);
+          if (ending === "exited") fake.kill();
+          else fake.signal(ending, ending);
+          if (ending === "completed" || ending === "failed") {
+            // Claude reads the agent's report, and may still change something because of it.
+            yield* Effect.sleep("3 seconds");
+            assert.equal((yield* requestOf(task.sessionId))?.state, "ready", ending);
+            assert.equal(git("rev-parse", "HEAD"), before);
+            fake.signal(`${ending}-answer`, "now");
+          }
+          yield* landed(task);
+          console.log(`claude-agent-${ending}-ok`);
+        }).pipe(Effect.scoped);
     }).pipe(
       Effect.scoped,
       Effect.provide(makeBackendLive({ paths, homeDirectory: home }, () => Layer.empty)),

@@ -117,12 +117,9 @@ const runningTool = (session: Session) =>
 const notices = (parts: readonly UiPart[]) => parts.filter((part) => part.kind === "notice");
 const queued = (session: Session) =>
   Effect.map(session.handle.pendingMessages(), ({ items }) => items.map(({ text }) => text));
-const isSession = (arg: string) => /^--(?:session-id|resume)=/.test(arg);
-/** Ends the session's `claude` from outside, as a crash or the system would. */
 const kill = (fake: ReturnType<typeof installFakeClaude>) =>
   Effect.promise(async () => {
-    const session = fake.log().findLast(({ args }) => args?.some(isSession));
-    process.kill(session?.pid);
+    fake.kill();
     await fake.ended();
   });
 const turnId = (index: number) => `20000000-0000-4000-8000-00000000000${index}`;
@@ -963,6 +960,43 @@ it.live("counts as working while Claude's background agent goes on, but not for 
       }),
     );
   }),
+);
+
+it.live.each(["completed", "stopped", "exited"])(
+  "stays open without a window until Claude's background agent has %s",
+  (ending) =>
+    Effect.gen(function* () {
+      const { fake, cake } = yield* setup();
+      yield* cake(
+        Effect.gen(function* () {
+          const sessions = yield* CakeSessionRuntimes;
+          const open = Effect.map(sessions.liveSessions(), (live) =>
+            live.map(({ working }) => working),
+          );
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              expect(yield* (yield* openSession).ask("Leave an agent")).toMatchObject({
+                answer: "Left.",
+              });
+              // The turn is over, so nothing but the agent keeps the session.
+              yield* until(sessions.activeWorkingDirectories(), (paths) => paths.length === 0);
+            }),
+          );
+          yield* Effect.sleep("300 millis");
+          expect(yield* open).toEqual([true]);
+          if (ending === "exited") yield* kill(fake);
+          else fake.signal("agent", ending);
+          if (ending === "completed") {
+            // Longer than Cake waits for the turn in which Claude reads the agent's report.
+            yield* Effect.sleep("2500 millis");
+            expect(yield* open).toEqual([true]);
+            fake.signal("agent-answer", "now");
+          }
+          yield* until(open, (live) => live.length === 0);
+          yield* Effect.promise(() => fake.ended());
+        }),
+      );
+    }),
 );
 
 it.live("puts a message that a crash lost back in the queue, and sends it when resumed", () =>

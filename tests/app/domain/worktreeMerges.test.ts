@@ -340,6 +340,7 @@ describe("WorktreeMerges.merge", () => {
           requestId: "ready",
           commit: "validated",
           authorize: Effect.void,
+          postpone: Effect.succeed(false),
           onLanded: Effect.void,
           revalidate: () => Effect.never,
         },
