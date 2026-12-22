@@ -1,4 +1,4 @@
-import { Clock, Effect, Equal, Exit, Hash, Layer, RcMap, Scope } from "effect";
+import { Clock, Deferred, Effect, Equal, Exit, Hash, Layer, RcMap, Scope } from "effect";
 import { requireLaunchModel } from "../domain/model-presets/launch-model";
 import {
   IntegrationRegistry,
@@ -188,10 +188,25 @@ export const IntegrationSessionsLive = Layer.effect(
     // Counts retirements (removal or update) per integration. An open that raced one
     // may hold the retired instance, so it fails and the next observation reopens.
     const retired = new Map<string, number>();
+    // Integrations save their conversation while closing. A session reopened before that
+    // finishes would read old history and could overwrite the rest, so it waits here.
+    const closing = new Map<string, Deferred.Deferred<void>>();
     const sessions = yield* RcMap.make({
       lookup: Effect.fn("Integrations.retain")(function* (key: SessionKey) {
+        const previous = closing.get(key.sessionId);
+        // An integration that never finishes closing must not block its session for good.
+        if (previous) yield* Deferred.await(previous).pipe(Effect.timeoutOption("10 seconds"));
         const generation = retired.get(key.integration) ?? 0;
         const scope = yield* Scope.fork(yield* Scope.Scope);
+        const closed = yield* Deferred.make<void>();
+        // Finalizers run in reverse, so this one runs after the integration has closed.
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.suspend(() => {
+            if (closing.get(key.sessionId) === closed) closing.delete(key.sessionId);
+            return Deferred.succeed(closed, undefined);
+          }),
+        );
         const session = yield* open(key, () => acquireLease(key)).pipe(
           Effect.provideService(Scope.Scope, scope),
         );
@@ -202,6 +217,7 @@ export const IntegrationSessionsLive = Layer.effect(
         yield* Scope.addFinalizer(
           scope,
           Effect.sync(() => {
+            closing.set(key.sessionId, closed);
             if (live.get(key.sessionId) === record) live.delete(key.sessionId);
           }),
         );
@@ -256,8 +272,14 @@ export const IntegrationSessionsLive = Layer.effect(
       },
       Effect.mapError((error) => runtimeError("acquire", error)),
     );
+    /** Callers of `acquireSession` open a session themselves when nothing holds it. They recognize
+     * that failure by its operation, so each lookup reports its own. */
     const current = Effect.fn("Integrations.current")(
-      function* (sessionId: string, target?: Target) {
+      function* (
+        operation: "acquireCurrent" | "acquireSession",
+        sessionId: string,
+        target?: Target,
+      ) {
         if (
           isCakeChatSessionId(sessionId) ||
           (yield* storage.resolve(sessionId)).integration === "pi"
@@ -270,13 +292,10 @@ export const IntegrationSessionsLive = Layer.effect(
             (target.workingDirectory !== active.key.options.runtime.cwd ||
               target.sessionDirectory !== active.key.options.runtime.sessionDir))
         )
-          return yield* runtimeError(
-            "acquireCurrent",
-            `Session ${sessionId} has not been assembled`,
-          );
+          return yield* runtimeError(operation, `Session ${sessionId} has not been assembled`);
         return (yield* acquireLease(active.key)).handle;
       },
-      Effect.mapError((error) => runtimeError("acquireCurrent", error)),
+      (effect, operation) => Effect.mapError(effect, (error) => runtimeError(operation, error)),
     );
     const active = (target: Target) => {
       const row = live.get(target.sessionId);
@@ -402,8 +421,8 @@ export const IntegrationSessionsLive = Layer.effect(
           }),
         ),
       acquire,
-      acquireCurrent: (target) => current(target.sessionId, target),
-      acquireSession: (id) => current(id),
+      acquireCurrent: (target) => current("acquireCurrent", target.sessionId, target),
+      acquireSession: (id) => current("acquireSession", id),
       hasCurrent: (target) =>
         Effect.suspend(() =>
           active(target)
