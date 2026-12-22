@@ -13,6 +13,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import * as projectCutover from "../../src/services/pi-durable/durable-project-memory-cutover";
 import { durableArchiveRecallInstructions } from "../../src/services/pi-durable/durable-archive-recall";
+import { durableContextBreakdown } from "../../src/services/pi-durable/durable-context-policy";
 import { backendAgentTools } from "../../src/contracts/application/backend-agent-tools";
 import type { PiTurnResult } from "../../src/contracts/pi/turn-result-data";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
@@ -59,6 +60,7 @@ import { prepareTaskInputs } from "../../src/domain/conversations/taskInputs";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { readTopicDialogue } from "../../src/services/pi/PiMessageHistory";
+import { topicDialoguePage } from "../../src/services/pi/runtime/topic-dialogue";
 import { estimateTextTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import {
@@ -3438,14 +3440,7 @@ it("browses attributed and explicitly linked topic originals without requests, i
     async ({ entryId }: { entryId: string }, offset: number, limit: number) => {
       const original = originals.find((item) => item.entryId === entryId && entryId !== "missing");
       if (!original) return;
-      const text = original.text.slice(offset, offset + limit);
-      return {
-        ...original,
-        text,
-        offset,
-        totalChars: original.text.length,
-        nextOffset: offset + text.length < original.text.length ? offset + text.length : null,
-      };
+      return { ...original, ...topicDialoguePage(original.text, offset, limit) };
     },
   );
   const { runtime } = await f.open(undefined, undefined, {
@@ -3955,6 +3950,261 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   } finally {
     await freshStorage.close(BACKGROUND_CONTEXT);
   }
+});
+
+it("stores topic recall ranges through overflow and restart, and rechecks originals when replaying them", async () => {
+  const f = await fixture();
+  f.warmCache();
+  const native = SessionManager.create(
+    f.directory,
+    cakeWorkspaceSessionDirectory(f.directory, f.sessionDir),
+  );
+  const uniqueExcerpt = 'Lapwing conduit: blue porcelain "evidence" 🧭';
+  const body = `${uniqueExcerpt}\n${"filler ".repeat(180)}original tail`;
+  const entry = native.appendMessage(durableAnswer(body));
+  const nativeId = native.getSessionId();
+  const exactRef = messageReference(nativeId, entry);
+  const nativeFile = native.getSessionFile();
+  if (!nativeFile) throw new Error("Missing native fixture transcript");
+  let permitted = true;
+  const sourceRead = vi.fn(
+    (
+      source: { sessionId: string; entryId: string },
+      offset: number,
+      maxChars: number,
+      signal: AbortSignal,
+    ) =>
+      Effect.runPromise(
+        readTopicDialogue(
+          {
+            sessionId: source.sessionId,
+            workingDirectory: f.directory,
+            sessionDirectory: f.sessionDir,
+          },
+          source.entryId,
+          offset,
+          maxChars,
+        ).pipe(Effect.catch(() => Effect.succeed(undefined))),
+        { signal },
+      ),
+  );
+  const scope = {
+    sessionId: projectChatSessionId(f.directory),
+    sessionDir: join(f.directory, "project-recall-proof"),
+    projectTopicSources: {
+      accessible: async (ids: readonly string[]) =>
+        ids.filter((id) => permitted && id === nativeId),
+      read: sourceRead,
+    },
+  };
+  let chat = await f.open(undefined, undefined, scope);
+  const database = chat.runtime.sessionFile;
+  const local = "Local handoff prose: candlelit orange mantelpiece.";
+  const prompt = (text: string) => chat.runtime.prompt(text, "prompt", []);
+  f.answer(() =>
+    durableAnswer(
+      `<cake-todo>${JSON.stringify({
+        turnId: fixtureCakeTurnId(f.requests.at(-1)!.messages),
+        todoId: null,
+        newTopic: true,
+        topicTitle: "Conduit notes",
+      })}</cake-todo>Original local reply.`,
+    ),
+  );
+  await prompt(local);
+  const topicId = `topic-${entryOf(await chat.runtime.snapshot(), local)}`;
+  const linkAt = f.requests.length + 1;
+  f.answer((i) =>
+    i === linkAt
+      ? durableAnswer("", [
+          {
+            type: "toolCall",
+            name: "topic_link",
+            id: "link-proof",
+            arguments: { topicId, ref: exactRef },
+          },
+        ])
+      : durableAnswer("Linked."),
+  );
+  await prompt("Link the exact native evidence");
+  f.answer(() => durableAnswer("Acknowledged."));
+  await prompt(`Old material to trim during overflow. ${"background ".repeat(2500)}`);
+  const lookupAt = f.requests.length + 1;
+  f.answer((i) => {
+    if (i === lookupAt)
+      return durableAnswer("", [
+        {
+          type: "toolCall",
+          name: "topics_search",
+          id: "proof-search",
+          arguments: { query: "Lapwing conduit", topicId },
+        },
+        {
+          type: "toolCall",
+          name: "topic_history",
+          id: "proof-page",
+          arguments: { topicId, ref: exactRef, maxChars: uniqueExcerpt.length },
+        },
+        {
+          type: "toolCall",
+          name: "topic_history",
+          id: "proof-history",
+          arguments: { topicId, sessionId: nativeId, limit: 1 },
+        },
+      ]);
+    if (i === lookupAt + 1)
+      return {
+        ...durableAnswer(""),
+        stopReason: "error",
+        errorMessage: "prompt is too long: 200001 tokens > 200000 maximum",
+      };
+    return durableAnswer("Checked.");
+  });
+  await prompt("Consult the record without quoting it in your reply");
+  const recallIn = (messages: Context["messages"]) =>
+    Object.fromEntries(
+      messages.flatMap((message) =>
+        message.role === "toolResult" && message.toolCallId.startsWith("proof-")
+          ? [[message.toolCallId, message.content]]
+          : [],
+      ),
+    );
+  const recalled = recallIn(f.requests[lookupAt]!.messages);
+  const afterOverflow = f.requests[lookupAt + 1]!.messages;
+  expect(recallIn(afterOverflow)).toEqual(recalled);
+  expect(recalled).toMatchObject({
+    "proof-search": [{ text: expect.stringContaining(JSON.stringify(uniqueExcerpt).slice(1, -1)) }],
+    "proof-page": [
+      {
+        text: expect.stringContaining(
+          `"offset":0,"totalChars":${body.length},"nextOffset":${uniqueExcerpt.length}`,
+        ),
+      },
+    ],
+    "proof-history": [{ text: expect.stringContaining(exactRef) }],
+  });
+  const directory = topicDirectory(afterOverflow).at(-1);
+  expect(JSON.stringify(directory?.recent)).toContain("Old material to trim during overflow.");
+  const context = (await chat.runtime.snapshot()).usage?.cakeChatContext;
+  expect(context?.lastSummary).toMatchObject({
+    reason: "overflow",
+    afterTokens: durableContextBreakdown(afterOverflow).totalTokens,
+  });
+  const wireHead = afterOverflow.find(
+    (message) =>
+      message.role === "user" &&
+      typeof message.content === "string" &&
+      message.content.startsWith("<current-time>"),
+  );
+  expect(wireHead).toBeDefined();
+  expect(context?.memoryTokens).toBe(durableContextBreakdown(afterOverflow, wireHead).memoryTokens);
+  await chat.close();
+  const stored = await storedRootEntries(database);
+  const savedResults = stored.filter(
+    ({ kind, model }) =>
+      kind === "pi.tool-result" &&
+      model?.some((item) => item.role === "toolResult" && item.toolCallId.startsWith("proof-")),
+  );
+  expect(savedResults).toHaveLength(3);
+  expect(
+    savedResults.every(
+      ({ model }) =>
+        model?.[0]?.role === "toolResult" &&
+        JSON.stringify(model[0].details).includes("projectTopicRecall"),
+    ),
+  ).toBe(true);
+  const reset = stored.findLast(({ kind }) => kind === "pi.reset");
+  expect(recallIn([...(reset?.model ?? [])])).toEqual(
+    recallIn(savedResults.flatMap(({ model }) => model ?? [])),
+  );
+  expect(JSON.stringify(reset?.model)).toContain("recentReferences");
+  expect(JSON.stringify(reset?.model)).not.toContain("Old material to trim during overflow.");
+  expect(JSON.stringify(stored)).not.toContain("blue porcelain");
+  expect((await readFile(database)).includes(Buffer.from("blue porcelain"))).toBe(false);
+  expect(
+    (await readFile(join(scope.sessionDir, "project-topics.sqlite"))).includes(
+      Buffer.from("blue porcelain"),
+    ),
+  ).toBe(false);
+
+  chat = await f.open(undefined, undefined, scope);
+  const pageAt = f.requests.length + 1;
+  f.answer((i) =>
+    i === pageAt
+      ? durableAnswer("", [
+          {
+            type: "toolCall",
+            name: "topic_history",
+            id: "rest-of-page",
+            arguments: { topicId, ref: exactRef, offset: uniqueExcerpt.length, maxChars: 32 },
+          },
+          {
+            type: "toolCall",
+            name: "archive_search",
+            id: "storage-audit",
+            arguments: { query: "blue porcelain", role: "toolResult" },
+          },
+        ])
+      : durableAnswer("Continued."),
+  );
+  await prompt("Continue from the committed lookup and read the next page");
+  expect(recallIn(f.requests[pageAt - 1]!.messages)).toEqual(recalled);
+  const secondPage = f.requests[pageAt]!.messages.find(
+    (message) => message.role === "toolResult" && message.toolCallId === "rest-of-page",
+  );
+  expect(secondPage?.content).toEqual([
+    {
+      type: "text",
+      text: expect.stringContaining(
+        JSON.stringify(body.slice(uniqueExcerpt.length, uniqueExcerpt.length + 32)).slice(1, -1),
+      ),
+    },
+  ]);
+  const storageAudit = f.requests[pageAt]!.messages.find(
+    (message) => message.role === "toolResult" && message.toolCallId === "storage-audit",
+  );
+  expect(storageAudit?.content).toEqual([
+    { type: "text", text: expect.stringContaining('"matches":[]') },
+  ]);
+
+  const fork = await chat.runtime.fork(
+    entryOf(await chat.runtime.snapshot(), "Continued."),
+    "Fork after recall",
+  );
+  const side = await f.openSideChat(fork.sessionId);
+  await side.runtime.prompt("Read the inherited prefix", "prompt", []);
+  const forked = recallIn(f.requests.at(-1)!.messages);
+  expect(forked["proof-page"]).toEqual([
+    { type: "text", text: "That linked original is not available in this topic." },
+  ]);
+  expect(JSON.stringify(forked)).not.toContain("blue porcelain");
+  await side.close();
+
+  const nativeBytes = await readFile(nativeFile, "utf8");
+  // The returned ranges are byte-for-byte unchanged; the original beyond them is not.
+  expect(nativeBytes).toContain("original tail");
+  await writeFile(nativeFile, nativeBytes.replace("original tail", "modified tail"));
+  f.answer(() => durableAnswer("Done."));
+  await prompt(
+    "Check the existing context after a same-length replacement outside the returned range",
+  );
+  const changed = f.requests.at(-1)!.messages;
+  expect(recallIn(changed)).toEqual({
+    "proof-search": [{ type: "text", text: '{"passages":[]}' }],
+    "proof-page": [{ type: "text", text: "That linked original is not available in this topic." }],
+    "proof-history": [{ type: "text", text: expect.stringContaining('"passages":[]') }],
+  });
+  await writeFile(nativeFile, nativeBytes);
+  permitted = false;
+  sourceRead.mockClear();
+  await prompt("Check context after permission was revoked");
+  expect(recallIn(f.requests.at(-1)!.messages)).toEqual(recallIn(changed));
+  expect(sourceRead).not.toHaveBeenCalled();
+  permitted = true;
+  await rm(nativeFile);
+  await prompt("Check context after the original went missing");
+  expect(recallIn(f.requests.at(-1)!.messages)).toEqual(recallIn(changed));
+  await chat.close();
 });
 
 it("shows all 50 active topics without a lookup and recovers partial coverage across warm turns and restart", async () => {

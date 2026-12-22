@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Message } from "@earendil-works/pi-durable-ai";
 import {
@@ -11,6 +12,20 @@ import { textFromContent } from "./tool-projection";
 import { parseContextAttachmentBlocks } from "./user-message-transport";
 
 type Original = Message | Extract<SessionEntry, { type: "message" }>["message"];
+
+/** Offsets and fingerprints describe the full visible dialogue projection, not its Pi transport. */
+export function topicDialoguePage(original: string, offset: number, maxChars: number) {
+  const text = original.slice(offset, offset + maxChars);
+  const end = offset + text.length;
+  return {
+    text,
+    offset,
+    totalChars: original.length,
+    nextOffset: end < original.length ? end : null,
+    // Match JavaScript's exact UTF-16 units, including lone surrogate code units.
+    fingerprint: createHash("sha256").update(original, "utf16le").digest("hex"),
+  };
+}
 
 /** The topic corpus is deliberately narrower than transcript/archive read: only plain
  * human dialogue and finished assistant prose, never transport, tool traffic or reasoning. */

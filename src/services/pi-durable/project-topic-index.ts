@@ -24,6 +24,8 @@ export interface TopicPage {
   offset: number;
   totalChars: number;
   nextOffset: number | null;
+  /** Fingerprint of the entire visible original, not just this page. */
+  fingerprint: string;
 }
 
 /** The adapter must only return visible, explicitly addressable dialogue. No attachment grants. */

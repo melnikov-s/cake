@@ -695,6 +695,17 @@ they may affect ranking or use search candidate slots, and replacement text is
 not indexed under the same ID. Normal Pi edits create new originals; link those
 explicitly rather than silently transferring the old membership.
 
+New `topics_search` and `topic_history` tool results keep ordered source IDs,
+UTF-16 ranges, full visible-original fingerprints, and pagination metadata in the
+Pi result record, not dialogue text. Both chats' reset/delta handoffs also keep
+recent excerpts as ranges. Before a root model request, Cake rechecks ownership,
+links and source identity and materializes only the selected ranges in memory.
+Reopened context uses the same check, without rerunning search or substituting a
+new result at the old range. Missing, changed, or unauthorized ranges are not
+sent. Context budgeting uses the materialized request, not the stored handles.
+Archives still show raw durable records (including historical inline results);
+archive tools do not expand new references into more persisted tool output.
+
 Neither chat uses a summary model or a summary tree. At the first root provider
 request or manual context reset after
 upgrade, an existing chat can carry up to four 300-character leads from a committed

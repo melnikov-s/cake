@@ -35,6 +35,10 @@ import type {
 import { durableAnswer, durableModel } from "../fixtures/durable-chat";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { estimateMessageTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { durableContextBreakdown } from "../../src/services/pi-durable/durable-context-policy";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -797,6 +801,123 @@ it("continues from a message its tools tracked before the reply said anything", 
     "Anything else to add?",
   ]);
 });
+
+it.each(["Global Cake Chat", "Project Chat"] as const)(
+  "%s budgets expanded topic ranges during mid-reply compaction and replays the kept refs after restart",
+  async (surface) => {
+    let limit = 40_000;
+    const f = await fixture({
+      ...(surface === "Global Cake Chat" ? { sessionId: CAKE_CHAT_SESSION_ID } : null),
+      cakeChatPreferences: () => ({ instructions: "", contextLimitTokens: limit }),
+    });
+    const needle = "Cerulean fjord gimbal 🧭";
+    const body = `${needle}\n${"evidence from the original handover ".repeat(150)}`.trimEnd();
+    const id = await f.send(body, `${starts("Navigation handover")}Filed.`);
+    const topicId = `topic-${id}`;
+    const sessionId = f.runtime.sessionId;
+    const ref = messageReference(sessionId, id);
+    await f.runtime.compact();
+    await f.send("A short follow-up", "Recorded.");
+    const base = f.requests.at(-1)!;
+    expect(JSON.stringify(base.messages)).not.toContain(body);
+    expect(JSON.stringify(base.messages)).toContain(needle);
+    limit = durableContextBreakdown(base.messages).totalTokens + 2_600;
+    const lookupArgs = { topicId, ref, maxChars: 4_000 };
+    const rounds = Array.from({ length: 7 }, (_, i) => [
+      call("topic_history", lookupArgs, `page-${i + 1}`),
+    ]);
+    const start = f.requests.length;
+    const currentInput = "Read the original a few times, then complete the reply";
+    await f.send(currentInput, ...rounds, "Finished without quoting the source.");
+
+    const reply = f.requests.slice(start);
+    expect(reply).toHaveLength(rounds.length + 1);
+    const compactedAt = reply.findIndex(({ messages }) =>
+      JSON.stringify(messages).includes("<compacted-reply>"),
+    );
+    expect(compactedAt).toBeGreaterThan(0);
+    const afterReset = reply[compactedAt]!;
+    expect(JSON.stringify(afterReset.messages)).toContain("already ran");
+    expect(JSON.stringify(afterReset.messages)).not.toContain("recentReferences");
+    for (const [i, request] of reply.entries()) {
+      expect(durableContextBreakdown(request.messages).totalTokens).toBeLessThan(limit);
+      expect(JSON.stringify(request.messages)).toContain(currentInput);
+      const calls = request.messages.flatMap((message) =>
+        message.role === "assistant"
+          ? message.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))
+          : [],
+      );
+      const results = request.messages.flatMap((message) =>
+        message.role === "toolResult" ? [message.toolCallId] : [],
+      );
+      expect(results).toEqual(calls);
+      if (i) {
+        expect(results.at(-1)).toBe(`page-${i}`);
+        expect(JSON.parse(resultText(request.messages, `page-${i}`))).toMatchObject({
+          ref,
+          text: body.slice(0, 4_000),
+          nextOffset: 4_000,
+        });
+      }
+    }
+    const context = (await f.runtime.snapshot()).usage?.cakeChatContext;
+    expect(context?.lastSummary?.reason).toBe("limit");
+    expect(await f.parts()).toContainEqual(
+      expect.objectContaining({ text: "Finished without quoting the source.", status: "complete" }),
+    );
+
+    const storage = await openNodeSqliteStorage(f.runtime.sessionFile);
+    try {
+      const { items, next } = await storage.scanEntries(
+        { conversationId: ROOT_CONVERSATION_ID, order: "ascending" },
+        200,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      expect(next).toBeUndefined();
+      expect(
+        items
+          .filter((entry) => JSON.stringify(entry).includes(needle))
+          .map((entry) => String(entry.id)),
+      ).toEqual([id]);
+      const results = items
+        .flatMap((entry) => (entry.kind === "pi.tool-result" ? (entry.model ?? []) : []))
+        .filter(
+          (message) => message.role === "toolResult" && message.toolCallId.startsWith("page-"),
+        );
+      expect(results).toHaveLength(rounds.length);
+      expect(
+        results.every(
+          (message) =>
+            message.role === "toolResult" &&
+            JSON.stringify(message.details).includes("projectTopicRecall"),
+        ),
+      ).toBe(true);
+      const resets = items.filter((entry) => entry.kind === "pi.reset");
+      expect(resets.some((entry) => JSON.stringify(entry.model).includes("recentReferences"))).toBe(
+        true,
+      );
+      expect(
+        resets.some((entry) => JSON.stringify(entry.model).includes("<compacted-reply>")),
+      ).toBe(true);
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT);
+    }
+
+    limit = 40_000;
+    await f.restart();
+    await f.send("Continue from the retained result", "Continued.");
+    expect(f.result("page-7")).toBe(resultText(reply.at(-1)!.messages, "page-7"));
+    await f.runtime.setTopicState!({ topicId, state: "resolved" });
+    expect(await f.topics("resolved")).toMatchObject({ topics: [{ id: topicId }] });
+    expect(await f.messagesIn(topicId)).toContain(body.slice(0, 640));
+    await f.runtime.setTopicState!({ topicId, state: "active" });
+    const opened = await f.topics("active");
+    expect([opened.current, ...opened.topics]).toContainEqual(
+      expect.objectContaining({ id: topicId }),
+    );
+  },
+);
 
 it.each(["Global Cake Chat", "Project Chat"] as const)(
   "%s compacts partway through a reply with many tool calls and finishes that reply",

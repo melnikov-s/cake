@@ -61,7 +61,11 @@ import {
 } from "./durable-context-policy";
 
 import { isAntigravityOriginal } from "./durable-antigravity-entries";
-import type { ProjectTopicHandoff, ProjectTopicHandoffInput } from "./durable-project-topics";
+import type {
+  createDurableProjectTopics,
+  ProjectTopicHandoffInput,
+} from "./durable-project-topics";
+import { withoutInheritedTopicRecall } from "./durable-topic-recall-record";
 import {
   fitLegacyProjectLeads,
   readLegacyProjectLeads,
@@ -125,6 +129,7 @@ const BoundaryDoc = defineDoc<Boundary>({
 });
 
 const TopicDeltaEntry = defineEntry("cake.project-topic-delta/v1");
+const ProjectTopicResetEntry = defineEntry<{ projectTopicHandoff: true }>(ResetEntry.kind);
 const TopicLabels = Schema.Array(Schema.Struct({ id: Schema.String }));
 const PreviousTopicBlock = Schema.fromJsonString(
   Schema.Struct({
@@ -238,13 +243,10 @@ export async function openDurableChatEngine(options: {
   sharedTodoEvidence?: SharedTodoRecall;
   /** Called only for a message whose finished reply left out a usable label. */
   labelTopic?: LabelTopic;
-  topics: {
+  topics: Pick<ReturnType<typeof createDurableProjectTopics>, "handoff"> & {
     existing: boolean;
-    handoff(
-      root: Conversation,
-      input: ProjectTopicHandoffInput,
-      signal: AbortSignal,
-    ): Promise<ProjectTopicHandoff | undefined>;
+    /** The coordinator binds this resolver alongside its topic tools. */
+    materialize?: ReturnType<typeof createDurableProjectTopics>["materialize"];
   };
 }) {
   const { topics } = options;
@@ -274,7 +276,11 @@ export async function openDurableChatEngine(options: {
     const policy = await tx.doc(ContextPolicyDoc, root.id);
     delete policy.request;
     policy.lastSummary = summary;
-    const reset = await tx.appendEntry(ResetEntry, root.id, { head: "self", model: messages });
+    const reset = await tx.appendEntry(ProjectTopicResetEntry, root.id, {
+      head: "self",
+      model: messages,
+      data: { projectTopicHandoff: true },
+    });
     if (cutover) boundary.topicCutover = true;
     if (topicCoverage) boundary.topicHead = reset.id;
     else delete boundary.topicHead;
@@ -300,6 +306,21 @@ export async function openDurableChatEngine(options: {
       options.onReport(new Error("Topic context unavailable; use the original archive."));
       return undefined;
     }
+  };
+  const topicWire = (active: Awaited<ReturnType<Conversation["context"]>>, signal: AbortSignal) => {
+    if (!topics.materialize) return active.messages;
+    const handoffs = new Set<Message>();
+    for (const [i, entry] of active.entries.entries()) {
+      if (
+        TopicDeltaEntry.is(entry) ||
+        (ProjectTopicResetEntry.is(entry) && entry.data?.projectTopicHandoff === true)
+      ) {
+        // Only the synthetic first user message, never a user message carried in a reset tail.
+        const first = entry.model?.find((message) => message.role === "user");
+        if (first && active.contributions[i]?.includes(first)) handoffs.add(first);
+      }
+    }
+    return topics.materialize(root, active.messages, signal, handoffs);
   };
   const headMessages = (
     system: Message | undefined,
@@ -327,14 +348,16 @@ export async function openDurableChatEngine(options: {
     context: ReturnType<typeof withAbortSignal>,
     signal: AbortSignal,
     input: ProjectTopicHandoffInput,
+    wireTail = tail,
     omitted?: string,
   ) => {
     const topics = await topicHandoff(input, signal);
     const fits = (messages: Message[]) => durableContextBreakdown(messages).totalTokens < limit;
     const topicCoverage = topics?.((topicText) =>
-      fits(headMessages(system, tail, { topicText, omitted })),
+      fits(headMessages(system, wireTail, { topicText, omitted })),
     );
     const topicText = topicCoverage?.text;
+    const wireText = topicCoverage?.providerText ?? topicText;
     const cutover = boundary?.topicCutover !== true;
     let legacy: string | undefined;
     if (cutover) {
@@ -346,7 +369,7 @@ export async function openDurableChatEngine(options: {
       try {
         const leads = await readLegacyProjectLeads(harness, root, options.storage, head, context);
         legacy = fitLegacyProjectLeads(leads, (legacy) =>
-          fits(headMessages(system, tail, { topicText, legacy, omitted })),
+          fits(headMessages(system, wireTail, { topicText: wireText, legacy, omitted })),
         );
       } catch {
         signal.throwIfAborted();
@@ -359,6 +382,9 @@ export async function openDurableChatEngine(options: {
     }
     return {
       messages: headMessages(system, tail, { topicText, legacy, omitted }),
+      afterTokens: durableContextBreakdown(
+        headMessages(system, wireTail, { topicText: wireText, legacy, omitted }),
+      ).totalTokens,
       topicCoverage,
       cutover,
     };
@@ -373,8 +399,8 @@ export async function openDurableChatEngine(options: {
           : closing.signal;
         const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
         // Side-chat forks share this Harness. Durable gives every fork a fresh provider
-        // identity, so a request under another identity is a fork's: it sends exactly the
-        // context Durable prepared and never touches Cake Chat's run boundary or memory.
+        // identity, so a request under another identity is a fork's. It uses the
+        // context Durable prepared without expanding the root's topic references.
         // At the wire it carries Cake Chat's identity, as Project Session forks share their
         // source's prompt cache key, so session-keyed provider caches serve its prefix too.
         const identity = await harness.snapshot(ProviderDoc, root.id, context);
@@ -415,7 +441,9 @@ export async function openDurableChatEngine(options: {
           const source = options.models.streamSimple(
             model,
             {
-              messages: request.messages.map((message) => withoutDurableInputPresentation(message)),
+              messages: request.messages.map((message) =>
+                withoutDurableInputPresentation(withoutInheritedTopicRecall(message)),
+              ),
             },
             { ...streamOptions, sessionId: identity.sessionId },
           );
@@ -477,7 +505,7 @@ export async function openDurableChatEngine(options: {
           options.contextLimitTokens?.() ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
           streamOptions?.maxTokens,
         );
-        const before = durableContextBreakdown(active.messages);
+        const before = durableContextBreakdown(await topicWire(active, signal));
         const reason = cakeChatSummaryReason(
           { ...before, limitTokens: limit, cache: previousRequest },
           now(),
@@ -514,20 +542,30 @@ export async function openDurableChatEngine(options: {
           } while (cursor !== undefined);
           const system = getCurrentSystemMessage(active.messages);
           const systemMessages = system ? [system] : [];
-          const resetBefore = durableContextBreakdown(active.messages).totalTokens;
+          const activeWire = await topicWire(active, signal);
+          const resetBefore = durableContextBreakdown(activeWire).totalTokens;
           // A head newer than this input was already compacted for this reply. The provider
           // has measured what that kept, so trust its count over the text estimate: when it
           // is still over the limit, compacting every round would free nothing.
           const compacted = active.head !== undefined && active.head.id > submission.entry;
           const density = compacted
-            ? Math.max(1, resetBefore / Math.max(1, textTokens(active.messages)))
+            ? Math.max(1, resetBefore / Math.max(1, textTokens(activeWire)))
             : 1;
           const room = Math.floor(limit / density);
           const fitLimit = reason === "overflow" ? Math.min(room, resetBefore) : room;
           // Keep this reply's tool rounds whole and in order, dropping the oldest only until
           // the rest leaves half the room to continue. User inputs and the latest round,
           // which the model has not read yet, always stay.
-          const sizes = entries.map((entry) => textTokens(entry.model ?? []));
+          // Budget whole rounds using expanded text, while keeping the underlying
+          // body-free records for the durable reset below.
+          const originals = entries.flatMap((entry) => entry.model ?? []);
+          const expanded = (await topics.materialize?.(root, originals, signal)) ?? originals;
+          const wireByOriginal = new Map(
+            originals.map((message, i) => [message, expanded[i] ?? message]),
+          );
+          const wireEntry = (entry: EntryRecord) =>
+            (entry.model ?? []).map((message) => wireByOriginal.get(message) ?? message);
+          const sizes = entries.map((entry) => textTokens(wireEntry(entry)));
           let size = sizes.reduce((sum, tokens) => sum + tokens, textTokens(systemMessages));
           let start = 0;
           if (!readyOnly)
@@ -542,6 +580,7 @@ export async function openDurableChatEngine(options: {
             ...entries.slice(start),
           ];
           const current = tail.flatMap((entry) => (entry.model ?? []).map(withoutMeasuredUsage));
+          const wireCurrent = tail.flatMap((entry) => wireEntry(entry).map(withoutMeasuredUsage));
           const omittedCalls = entries
             .slice(0, start)
             .reduce((count, entry) => count + toolCallCount(entry), 0);
@@ -557,14 +596,14 @@ export async function openDurableChatEngine(options: {
           const tooLarge = () => {
             const tokens = (messages: readonly Message[]) =>
               Math.ceil(density * textTokens(messages));
-            const inputs = current.filter((message) => message.role === "user");
+            const inputs = wireCurrent.filter((message) => message.role === "user");
             return new ContextTooLargeError({
               message: contextTooLargeMessage(
                 {
                   system: tokens(systemMessages),
                   latestInput: tokens(inputs.slice(-1)),
                   inputs: tokens(inputs),
-                  toolRound: tokens(current.filter((message) => message.role !== "user")),
+                  toolRound: tokens(wireCurrent.filter((message) => message.role !== "user")),
                 },
                 limit,
               ),
@@ -574,11 +613,12 @@ export async function openDurableChatEngine(options: {
             if (readyOnly) return defer();
             throw tooLarge();
           }
+
           const save = async (
             messages: Message[],
             data: Parameters<typeof writeContextHead>[3],
+            after: number,
           ) => {
-            const after = durableContextBreakdown(messages).totalTokens;
             if (after >= room) {
               if (readyOnly) return defer();
               throw tooLarge();
@@ -612,19 +652,17 @@ export async function openDurableChatEngine(options: {
               cutoff,
               requireTopics: readyOnly,
             },
+            wireCurrent,
             omittedCalls > 0 ? omittedToolCallsNote(omittedCalls) : undefined,
           );
           // With no topics, preserve the verbatim prefix until admission actually needs a reset.
           if (readyOnly && !next.topicCoverage) return defer();
-          if (
-            reason === "overflow" &&
-            durableContextBreakdown(next.messages).totalTokens >= resetBefore
-          )
+          if (reason === "overflow" && next.afterTokens >= resetBefore)
             throw new ContextTooLargeError({
               message:
                 "Provider context overflow: the current input, tools and instructions cannot be reduced safely. Shorten the input.",
             });
-          return save(next.messages, next);
+          return save(next.messages, next, next.afterTokens);
         };
         if (!boundary.topicCutover && input !== undefined) {
           await reset("topic-cutover");
@@ -669,10 +707,12 @@ export async function openDurableChatEngine(options: {
           );
           const timestamp = now();
           const message = (content: string): Message => ({ role: "user", content, timestamp });
-          const update = handoff?.(
-            (text) =>
-              durableContextBreakdown([...current.messages, message(text)]).totalTokens < limit,
-          );
+          const wire = handoff && (await topicWire(current, signal));
+          const update =
+            wire &&
+            handoff?.(
+              (text) => durableContextBreakdown([...wire, message(text)]).totalTokens < limit,
+            );
           if (update) {
             await root.commit(async (tx) => {
               const state = await tx.doc(BoundaryDoc, root.id);
@@ -711,7 +751,7 @@ export async function openDurableChatEngine(options: {
           const requestedAt = now();
           await acknowledgeScheduledInputs(root, options.storage, requestedAt);
           const evidence = durableCacheEvidence(model.api);
-          const originalMessages = active.messages.map((message) =>
+          const originalMessages = (await topicWire(active, signal)).map((message) =>
             withoutDurableInputPresentation(message),
           );
           const messages = options.sharedTodoEvidence
@@ -960,10 +1000,13 @@ export async function openDurableChatEngine(options: {
         queueMicrotask(() => {
           if (!closing.signal.aborted)
             void (async () => {
-              // Read the SDK-owned active head, not the lifetime originals. This
-              // never prepares a request, expands memory, or wakes the coordinator.
+              // Count the SDK-owned active head, expanding just the topic ranges
+              // it references. Do not prepare a request or wake the coordinator.
               const active = await root.context(BACKGROUND_CONTEXT);
-              const contextMetadata = durableContextMetadata(active);
+              const contextMetadata = durableContextMetadata({
+                ...active,
+                messages: await topicWire(active, closing.signal),
+              });
               await root.commit(async (tx) => {
                 const metadata = await tx.doc(ChatMetadataDoc, root.id);
                 metadata.messageCount += originals;
@@ -1080,7 +1123,7 @@ export async function openDurableChatEngine(options: {
             throw new Error(projectChatPausedMessage);
           const revision = contextRevision;
           const active = await root.context(context);
-          const before = durableContextBreakdown(active.messages);
+          const before = durableContextBreakdown(await topicWire(active, signal));
           const system = getCurrentSystemMessage(active.messages);
           const base = system ? [system] : [];
           const { limit } = durableAdmission(
@@ -1094,7 +1137,7 @@ export async function openDurableChatEngine(options: {
             throw new Error("No dialogue to reset yet.");
           const boundary = await harness.snapshot(BoundaryDoc, root.id, context);
           const next = await topicHead(active, boundary, system, [], limit, context, signal, {});
-          const after = durableContextBreakdown(next.messages).totalTokens;
+          const after = next.afterTokens;
           // Before the first upgraded request, the committed system can still be the
           // old one. Budget for it, but let Durable supply fresh instructions/tools.
           const messages = next.cutover && system ? next.messages.slice(1) : next.messages;
@@ -1146,8 +1189,10 @@ export async function openDurableChatEngine(options: {
           policy.request.modelId === model.id
             ? policy.request
             : undefined;
+        const wire = await topicWire(active, closing.signal);
+        const wireHandoff = handoff && (wire[active.messages.indexOf(handoff)] ?? handoff);
         const status: CakeChatContextStatus = {
-          ...durableContextBreakdown(active.messages, handoff),
+          ...durableContextBreakdown(wire, wireHandoff),
           limitTokens: durableAdmission(model, configuredLimitTokens).limit,
           configuredLimitTokens,
           modelLimitTokens: model.contextWindow,

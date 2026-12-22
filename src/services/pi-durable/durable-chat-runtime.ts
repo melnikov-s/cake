@@ -612,7 +612,11 @@ export async function createDurableCakeChatRuntime(
       ? { sessionId, attach: options.onCakeChatTodoResponse }
       : undefined,
     labelTopic,
-    topics: { existing: !newCoordinator, handoff: topics.handoff },
+    topics: {
+      existing: !newCoordinator,
+      handoff: topics.handoff,
+      materialize: topics.materialize,
+    },
     onChanged: publish,
     onReport: (error) => {
       diagnostics.splice(

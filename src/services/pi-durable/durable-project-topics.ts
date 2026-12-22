@@ -9,12 +9,13 @@ import {
   type Tx,
   LiveDoc,
 } from "@earendil-works/pi-durable";
+import type { Message } from "@earendil-works/pi-durable-ai";
 import { Type } from "typebox";
 import {
   messageReference,
   parseSessionLink,
 } from "../../contracts/conversations/message-reference";
-import { topicDialogue } from "../pi/runtime/topic-dialogue";
+import { topicDialogue, topicDialoguePage } from "../pi/runtime/topic-dialogue";
 import { durableInputPresentation } from "./durable-input-presentation";
 import { textFromContent } from "../pi/runtime/tool-projection";
 import {
@@ -37,6 +38,16 @@ import {
 import { browseProjectTopics, topicEntryId as numericId } from "./durable-project-topic-browser";
 import type { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import type { ProjectTopicBrowseRequest } from "../../contracts/cake-chats/project-topic-browse";
+import {
+  encodeTopicBlock,
+  materializeTopicHandoff,
+  materializeTopicRecallResult,
+  readTopicRecallRecord,
+  topicRange,
+  topicRecallResult,
+  type ReadTopicRange,
+  type TopicRange,
+} from "./durable-topic-recall-record";
 
 export const projectTopicInstructions = `## Topics
 A topic is a subject that may never need coming back to; a to-do is work to finish. Both are open or closed, and every human message belongs to exactly one. Topic tools work only in the owning permanent chat; in a side chat use its archive tools.
@@ -68,6 +79,8 @@ const topicState = Type.Union([Type.Literal("active"), Type.Literal("resolved")]
 });
 interface FittedTopicHandoff {
   text: string;
+  /** Transient rendering used only to fit the body-free record against a request. */
+  providerText?: string;
   revision: number;
   omittedTopics: number;
   /** Active IDs withheld for space, independent of the delivered change revision. */
@@ -95,15 +108,16 @@ function fitTopicPrefix(
   fits: (text: string) => boolean,
 ) {
   const full = render(count);
-  if (fits(full.text)) return full;
+  const fitsRendered = ({ text, providerText }: FittedTopicHandoff) => fits(providerText ?? text);
+  if (fitsRendered(full)) return full;
   let best = render(0);
-  if (!fits(best.text)) return;
+  if (!fitsRendered(best)) return;
   let low = 1;
   let high = count - 1;
   while (low <= high) {
     const included = Math.floor((low + high) / 2);
     const candidate = render(included);
-    if (fits(candidate.text)) {
+    if (fitsRendered(candidate)) {
       best = candidate;
       low = included + 1;
     } else high = included - 1;
@@ -289,7 +303,7 @@ export function createDurableProjectTopics(options: {
   };
   async function read(
     root: Conversation,
-    snapshot: { attribution: OriginalAttribution },
+    snapshot: { attribution: OriginalAttribution } | undefined,
     source: TopicSource,
     offset: number,
     maxChars: number,
@@ -299,20 +313,16 @@ export function createDurableProjectTopics(options: {
     if (source.sessionId !== options.sessionId)
       return options.sources?.read(source, offset, maxChars, signal);
     const id = numericId(source.entryId);
-    if (!id) return;
+    if (!id || !snapshot) return;
     const entry = await rootEntry(root, id, signal);
     const original =
       entry && (await visibleRootOriginal(root, entry, snapshot.attribution, signal));
-    if (!original) return;
-    const text = original.text.slice(offset, offset + maxChars);
+    if (!original || original.entryId !== source.entryId) return;
     return {
       role: original.role,
       timestamp: original.timestamp,
       position: original.position,
-      text,
-      offset,
-      totalChars: original.text.length,
-      nextOffset: offset + text.length < original.text.length ? offset + text.length : null,
+      ...topicDialoguePage(original.text, offset, maxChars),
     };
   }
   function getTopic(topics: Attribution["attribution"]["recallTopics"] | undefined, id: string) {
@@ -475,11 +485,10 @@ export function createDurableProjectTopics(options: {
                 )
               : undefined;
           if (!page) throw new Error("That linked original is not available in this topic.");
-          return response({
+          return topicRecallResult(options.sessionId, {
+            _tag: "original",
             topic,
-            ...source,
-            ref: messageReference(source.sessionId, source.entryId),
-            ...page,
+            range: topicRange(source, page),
           });
         }
         const limit = input.limit ?? 8;
@@ -499,9 +508,10 @@ export function createDurableProjectTopics(options: {
         const passages = [];
         for (const { id: _cursor, ...source } of rows.slice(0, limit)) {
           const page = await read(root, snapshot, source, 0, 480, signal);
-          if (page) passages.push({ ...source, ...page });
+          if (page) passages.push(topicRange(source, page));
         }
-        return response({
+        return topicRecallResult(options.sessionId, {
+          _tag: "history",
           topic,
           passages,
           nextAfter: rows.length > limit ? (rows[limit - 1]?.id ?? null) : null,
@@ -547,18 +557,19 @@ export function createDurableProjectTopics(options: {
         } of rows) {
           const page = await read(root, snapshot, source, offset, maxChars, signal);
           if (!page?.text || !agreesWithOriginal(page.text)) continue;
+          const visibleTopics = [
+            ...topicIds.filter((id) => id === only),
+            ...topicIds.filter((id) => id !== only && matching.includes(id)),
+          ].slice(0, 12);
+          if (!visibleTopics.length) continue;
           passages.push({
-            ...source,
-            ...page,
-            topicIds: [
-              ...topicIds.filter((id) => id === only),
-              ...topicIds.filter((id) => id !== only && matching.includes(id)),
-            ].slice(0, 12),
+            range: topicRange(source, page),
+            topicIds: visibleTopics,
             moreTopicLinks: topicIds.length > 12,
           });
           if (passages.length === limit) break;
         }
-        return response({ passages });
+        return topicRecallResult(options.sessionId, { _tag: "search", passages });
       },
     }),
     defineTool({
@@ -645,6 +656,72 @@ export function createDurableProjectTopics(options: {
         );
       }, BACKGROUND_CONTEXT);
     },
+    /** A request-local view only. Do not commit these messages or use them as archive tool output. */
+    async materialize(
+      root: Conversation,
+      messages: readonly Message[],
+      signal: AbortSignal,
+      handoffs?: ReadonlySet<Message>,
+    ): Promise<Message[]> {
+      if (root.id !== ROOT_CONVERSATION_ID) return [...messages];
+      let snapshot: Attribution | undefined;
+      const permits = new Map<string, boolean>();
+      const readRange: ReadTopicRange = async (range, topicIds) => {
+        signal.throwIfAborted();
+        const local = range.sessionId === options.sessionId;
+        // Recent handoffs may only address local dialogue. External tool results still
+        // require current access and a link to the original topic, not just a matching ID.
+        if (!local && !topicIds) return;
+        try {
+          if (!local) {
+            if (!permits.has(range.sessionId))
+              permits.set(
+                range.sessionId,
+                (await allowed([range.sessionId], signal)).includes(range.sessionId),
+              );
+            if (!permits.get(range.sessionId)) return;
+          }
+          if (local || topicIds) snapshot ??= await facts(root, signal);
+          if (
+            topicIds &&
+            !topicIds.some((id) => {
+              const topic = findTopic(snapshot?.attribution.recallTopics, id);
+              return (
+                topic &&
+                (index().linked(topic.id, range) || (id !== topic.id && index().linked(id, range)))
+              );
+            })
+          )
+            return;
+          const page = await read(root, snapshot, range, range.offset, range.chars, signal);
+          if (
+            page?.fingerprint === range.fingerprint &&
+            page.role === range.role &&
+            page.timestamp === range.timestamp &&
+            page.position === range.position &&
+            page.totalChars === range.totalChars &&
+            page.offset === range.offset &&
+            page.text.length === range.chars
+          )
+            return page;
+        } catch {
+          // A failed authority or original lookup makes this range unavailable, not cached data.
+          signal.throwIfAborted();
+        }
+      };
+      const wire: Message[] = [];
+      for (const message of messages) {
+        const record = readTopicRecallRecord(message);
+        wire.push(
+          record && message.role === "toolResult"
+            ? await materializeTopicRecallResult(message, options.sessionId, record, readRange)
+            : handoffs?.has(message)
+              ? await materializeTopicHandoff(message, readRange)
+              : message,
+        );
+      }
+      return wire;
+    },
     close() {
       const store = open;
       open = undefined;
@@ -677,8 +754,7 @@ export function createDurableProjectTopics(options: {
               Number(b[0] === currentTopicId) - Number(a[0] === currentTopicId) ||
               b[1].revision - a[1].revision,
           );
-      const encode = (data: unknown) =>
-        `<project-topic-recall>\n${JSON.stringify(data).replaceAll("<", "\\u003c")}\n</project-topic-recall>`;
+      const encode = encodeTopicBlock;
       if (input.afterRevision !== undefined) {
         const after = input.afterRevision;
         const previouslyShown = input.previouslyShown && new Set(input.previouslyShown);
@@ -761,9 +837,10 @@ export function createDurableProjectTopics(options: {
         };
       }
       const maxEntryId = Math.min(latest, input.cutoff ?? latest);
-      const recent: Array<
-        Pick<TopicOriginal, "role" | "text"> & { ref: string; nextOffset: number | null }
-      > = [];
+      const recent: Array<{
+        range: TopicRange;
+        excerpt: Pick<TopicOriginal, "role" | "text"> & { ref: string; nextOffset: number | null };
+      }> = [];
       if (maxEntryId > 0) {
         const entries = await root.entries(
           { order: "descending", maxEntryId: entryId(maxEntryId) },
@@ -774,12 +851,16 @@ export function createDurableProjectTopics(options: {
         for (const entry of entries.items) {
           const original = await visibleRootOriginal(root, entry, attribution, signal);
           if (!original) continue;
-          const { role, text } = original;
+          const { role, timestamp, position, text } = original;
+          const page = topicDialoguePage(text, 0, 340);
           recent.push({
-            role,
-            text: text.slice(0, 340),
-            ref: messageReference(options.sessionId, original.entryId),
-            nextOffset: text.length > 340 ? 340 : null,
+            range: topicRange(original, { role, timestamp, position, ...page }),
+            excerpt: {
+              role,
+              text: page.text,
+              ref: messageReference(options.sessionId, original.entryId),
+              nextOffset: page.nextOffset,
+            },
           });
           if (recent.length === 4) break;
         }
@@ -787,17 +868,32 @@ export function createDurableProjectTopics(options: {
       if (!topics.length && !recent.length) return;
       const labels = activeTopics().map(([id, { title }]) => ({ id, title }));
       recent.reverse();
-      const render = (count: number, recentCount: number): FittedTopicHandoff => ({
-        revision,
-        omittedTopics: labels.length - count,
-        missing: labels.slice(count).map(({ id }) => id),
-        text: encode({
+      const render = (count: number, recentCount: number): FittedTopicHandoff => {
+        const directory = {
           ...where,
           active: labels.slice(0, count),
           omittedActive: labels.length - count,
-          ...(recentCount ? { recent: recent.slice(recent.length - recentCount) } : null),
-        }),
-      });
+        };
+        const included = recent.slice(recent.length - recentCount);
+        return {
+          revision,
+          omittedTopics: directory.omittedActive,
+          missing: labels.slice(count).map(({ id }) => id),
+          text: encode(
+            included.length
+              ? { ...directory, recentReferences: included.map(({ range }) => range) }
+              : directory,
+          ),
+          ...(included.length
+            ? {
+                providerText: encode({
+                  ...directory,
+                  recent: included.map(({ excerpt }) => excerpt),
+                }),
+              }
+            : null),
+        };
+      };
       return (fits) => {
         const directory = fitTopicPrefix(labels.length, (count) => render(count, 0), fits);
         if (!directory || directory.omittedTopics > 0 || recent.length === 0) return directory;

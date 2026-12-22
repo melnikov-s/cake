@@ -11,6 +11,7 @@ import {
 } from "../../../src/domain/cake-chats/projectTopicSources";
 import { findLocation } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { readTopicDialogue } from "../../../src/services/pi/PiMessageHistory";
+import { topicDialoguePage } from "../../../src/services/pi/runtime/topic-dialogue";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
@@ -46,11 +47,8 @@ it("checks project ownership, registration and task input protection before expo
     Effect.succeed({
       role: "assistant",
       position: 1,
-      text: "Exact visible evidence",
       timestamp: "",
-      offset: 0,
-      totalChars: 22,
-      nextOffset: null,
+      ...topicDialoguePage("Exact visible evidence", 0, 40),
     }),
   );
   let allowed = true;

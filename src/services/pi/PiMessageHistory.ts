@@ -8,7 +8,7 @@ import { SessionChatError } from "../../contracts/conversations/conversation-dat
 import { findSessionFileById } from "../storage/session-files";
 import { listMessageReferences, readMessageReference } from "./runtime/message-references";
 import { internalInputOrigins } from "./runtime/internal-input-projection";
-import { topicDialogue } from "./runtime/topic-dialogue";
+import { topicDialogue, topicDialoguePage } from "./runtime/topic-dialogue";
 
 interface Target {
   readonly sessionId: string;
@@ -63,15 +63,11 @@ export const readTopicDialogue = Effect.fn("PiMessageHistory.readTopicDialogue")
     role === "user" ? internalInputOrigins(originals).get(entry.id) : undefined,
   );
   if (text === undefined) return;
-  const page = text.slice(offset, offset + maxChars);
   return {
     role,
     timestamp: entry.timestamp,
     position,
-    text: page,
-    offset,
-    totalChars: text.length,
-    nextOffset: offset + page.length < text.length ? offset + page.length : null,
+    ...topicDialoguePage(text, offset, maxChars),
   };
 });
 
