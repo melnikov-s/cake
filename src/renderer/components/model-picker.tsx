@@ -114,7 +114,7 @@ interface PresetEntry {
 
 /** The model chip frame, shared by the picker trigger and the read-only ModelSummary. */
 export const modelChipClassName =
-  "inline-flex max-w-[320px] min-w-0 items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1 text-xs font-medium text-foreground";
+  "inline-flex h-7 max-w-[320px] min-w-0 items-center gap-1.5 rounded-[7px] border border-transparent bg-transparent px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06]";
 
 export function reasoningLabel(level?: ThinkingLevel) {
   if (!level || level === "off") return "Off";

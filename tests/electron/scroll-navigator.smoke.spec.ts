@@ -101,22 +101,25 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
         lines.evaluateAll((nodes) =>
           nodes.map((node) => {
             const { width, height } = node.getBoundingClientRect();
-            return [Math.round(width), height];
+            return [Math.round(width), Number(height.toFixed(1))];
           }),
         ),
       )
       .toEqual([
-        [24, 6],
-        [20, 4],
-        [12, 2],
-        [12, 2],
+        [16, 2.5],
+        [16, 1.5],
+        [8, 1.5],
+        [8, 1.5],
       ]);
     await expect(linked).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const chatBox = (await chat.boundingBox())!;
+    const navBox = (await navigator.boundingBox())!;
+    expect(navBox.x + navBox.width).toBeGreaterThanOrEqual(chatBox.x + chatBox.width - 48);
     const colors = await lines.evaluateAll((nodes) =>
       nodes.map((node) => getComputedStyle(node).backgroundColor),
     );
-    expect(colors[0]).toBe(colors[3]);
-    expect(colors[0]).not.toBe(colors[1]);
+    expect(colors[2]).toBe(colors[3]);
+    expect(colors[0]).not.toBe(colors[2]);
     await chat.screenshot({ path: info.outputPath("active-hover.png"), animations: "disabled" });
     await transcript.evaluate((element) => {
       element.scrollTop = element.scrollHeight;

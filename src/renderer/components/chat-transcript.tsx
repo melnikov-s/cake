@@ -960,9 +960,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           data-transcript-section-anchor-id={transcriptAnchorId(item) ?? item.id}
           // Only a collapsed section disclosure removes the gap; the heading's label picker
           // popover trigger also carries aria-expanded (81947630).
-          className="bg-background pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0"
+          className="bg-background/88 backdrop-blur-md pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0"
         >
-          <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0 [&_[data-slot=task-section-label]]:bg-background">
+          <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0">
             {section.todoId && todos ? (
               <TaskSectionRail
                 todoId={section.todoId}
@@ -1152,7 +1152,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             data-transcript-selection-owner={selectionOwnerId}
             data-transcript-loaded-parts={parts.length}
             className={scrollerClassName}
-            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 ps-9 max-[620px]:pe-4 in-[.chat-layout-compact]:pe-3"
+            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 pe-12 max-[620px]:ps-4 in-[.chat-layout-compact]:pe-4"
             data={rows}
             // The list retains the actual header node, not a second overlay. Its
             // sticky origin is the transcript scrollport, below the workspace chrome.

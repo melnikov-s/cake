@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
-import { ChevronIcon } from "./icons";
+import { IconButton } from "./icon-button";
+import { ChevronIcon, CloseIcon } from "./icons";
 
 export interface InsetDisclosureSection {
   id: string;
@@ -9,6 +10,10 @@ export interface InsetDisclosureSection {
   count: number;
   icon: ReactNode;
   summary: ReactNode;
+  /** Concise inline label for compact horizontal strip placement (e.g. "1 running"). */
+  compactLabel?: ReactNode;
+  /** Primary actionable item preview surfaced directly on the resting strip. */
+  preview?: ReactNode;
   /** Independent controls that remain available when the disclosure is collapsed. */
   actions?: ReactNode;
   /** Secondary controls shown inside the expanded panel header rather than the resting strip. */
@@ -23,7 +28,7 @@ export interface InsetDisclosureSection {
   renderContent(collapse: () => void): ReactNode;
 }
 
-/** Exclusive, non-dismissive disclosures attached to a composer. */
+/** Exclusive, non-dismissive disclosures rendered as a compact floating strip with upward sheets. */
 export function InsetDisclosures({
   sections,
   afterSections,
@@ -64,8 +69,15 @@ export function InsetDisclosures({
         );
     }
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const timing = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
-    if (expand) panel.animate?.([{ height: "0px" }, { height: panel.offsetHeight + "px" }], timing);
+    const timing = { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    if (expand)
+      panel.animate?.(
+        [
+          { opacity: 0, transform: "translateY(6px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        timing,
+      );
     for (const row of rows)
       row.animate?.(
         [
@@ -78,11 +90,13 @@ export function InsetDisclosures({
   // Removed work must not reopen itself if it arrives again later.
   if (openId !== null && !sections.some((section) => section.id === openId)) setOpenId(null);
 
+  const multiSection = sections.length > 1;
+
   return (
     <div
       ref={group}
       data-slot="inset-disclosures"
-      className="w-full min-w-0"
+      className="@container/inset-strip relative w-full min-w-0"
       onKeyDown={(event) => {
         const headers = Array.from(
           group.current?.querySelectorAll<HTMLButtonElement>(
@@ -90,7 +104,10 @@ export function InsetDisclosures({
           ) ?? [],
         );
         const index = headers.findIndex((header) => header === event.target);
-        if (index >= 0 && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        if (
+          index >= 0 &&
+          ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)
+        ) {
           event.preventDefault();
           event.stopPropagation();
           const next =
@@ -98,7 +115,10 @@ export function InsetDisclosures({
               ? 0
               : event.key === "End"
                 ? headers.length - 1
-                : (index + (event.key === "ArrowDown" ? 1 : -1) + headers.length) % headers.length;
+                : (index +
+                    (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) +
+                    headers.length) %
+                  headers.length;
           headers[next]?.focus();
         }
         if (event.key === "Escape" && openId !== null) {
@@ -111,68 +131,155 @@ export function InsetDisclosures({
     >
       {sections.map((section) => {
         const open = section.id === openId;
-        const headerId = `${prefix}-${section.id}-header`;
         const panelId = `${prefix}-${section.id}-panel`;
         return (
-          <section key={section.id}>
-            <div className="@container/inset-header flex min-w-0 flex-wrap items-center gap-x-1 pr-1.5">
-              <h2 className="m-0 min-w-0 flex-auto text-xs font-medium">
-                <Button
-                  id={headerId}
-                  data-slot="inset-disclosure-trigger"
-                  data-section={section.id}
-                  variant="ghost"
-                  iconSize="inline"
-                  className="h-8 w-full min-w-0 justify-start gap-1.5 rounded-sm px-2.5 text-xs font-medium text-foreground shadow-none"
-                  aria-label={section.accessibleLabel}
-                  aria-description={section.accessibleDescription}
-                  aria-expanded={open}
-                  aria-controls={panelId}
-                  onClick={() => {
-                    if (!open) section.onOpen?.();
-                    setOpenId(open ? null : section.id);
-                  }}
-                >
-                  <ChevronIcon className={cn("shrink-0", !open && "-rotate-90")} />
-                  <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
-                    {section.icon}
-                  </span>
-                  <span className="min-w-0 truncate">{section.label}</span>
-                  <span className="min-w-[1.125rem] shrink-0 rounded-sm bg-muted px-1 text-center font-normal tabular-nums text-muted-foreground">
-                    {section.count}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="ml-auto flex shrink-0 items-center gap-2 font-normal tabular-nums text-muted-foreground @max-[360px]/inset-header:hidden"
-                  >
-                    {section.summary}
-                  </span>
-                </Button>
-              </h2>
-              {section.actions}
-            </div>
-            <div
-              ref={open ? openPanel : undefined}
-              id={panelId}
-              role="region"
-              aria-label={section.regionLabel}
-              aria-busy={section.busy}
-              hidden={!open}
-              className={cn(
-                "mr-2 mb-1.5 ml-[1.1875rem] max-h-[min(10.5rem,25vh)] min-w-0 overflow-y-auto overscroll-contain border-l border-border py-0.5 pl-1.5",
-                !open && "hidden",
-              )}
-            >
-              {section.panelActions && (
-                <div className="mb-1 flex items-center justify-end border-b border-hairline-subtle/75 pb-1">
-                  {section.panelActions}
+          <div
+            key={`${section.id}-sheet`}
+            ref={open ? openPanel : undefined}
+            id={panelId}
+            role="region"
+            aria-label={section.regionLabel}
+            aria-busy={section.busy}
+            hidden={!open}
+            className={cn(
+              "absolute inset-x-0 bottom-full z-30 mb-3 max-h-[min(14rem,30vh)] min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover/95 shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)] backdrop-blur-xl",
+              !open && "hidden",
+            )}
+          >
+            {open && (
+              <>
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-hairline bg-popover/95 px-3 py-2 backdrop-blur-md">
+                  <div className="flex min-w-0 items-center gap-2 text-xs">
+                    <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
+                      {section.icon}
+                    </span>
+                    <span className="truncate font-semibold text-foreground">{section.label}</span>
+                    <span className="shrink-0 font-mono text-xs font-normal tabular-nums text-muted-foreground">
+                      {section.count}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {section.panelActions}
+                    <IconButton
+                      iconSize="inline"
+                      tooltip={`Collapse ${section.label}`}
+                      ariaLabel={`Collapse ${section.label}`}
+                      className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        const header = group.current?.querySelector<HTMLButtonElement>(
+                          `#${CSS.escape(`${prefix}-${section.id}-header`)}`,
+                        );
+                        setOpenId(null);
+                        header?.focus();
+                      }}
+                    >
+                      <CloseIcon size={12} />
+                    </IconButton>
+                  </div>
                 </div>
-              )}
-              {section.renderContent(() => setOpenId(null))}
-            </div>
-          </section>
+                <div className="p-1.5">{section.renderContent(() => setOpenId(null))}</div>
+              </>
+            )}
+          </div>
         );
       })}
+      {sections.length > 0 && (
+        <div data-slot="inset-disclosure-strip" className="flex min-w-0 items-center gap-1">
+          {sections.map((section, index) => {
+            const open = section.id === openId;
+            const headerId = `${prefix}-${section.id}-header`;
+            const panelId = `${prefix}-${section.id}-panel`;
+            const expands = Boolean(section.preview) || !multiSection;
+            return (
+              <Fragment key={section.id}>
+                {index > 0 && (
+                  <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-hairline" />
+                )}
+                <h2
+                  className={cn(
+                    "m-0 flex min-w-0 items-center text-xs font-medium",
+                    expands ? "flex-1" : "shrink-0",
+                  )}
+                >
+                  <Button
+                    id={headerId}
+                    data-slot="inset-disclosure-trigger"
+                    data-section={section.id}
+                    variant="ghost"
+                    iconSize="inline"
+                    className={cn(
+                      "h-7 min-w-0 justify-start gap-1.5 rounded-[7px] px-2 text-xs font-medium text-foreground shadow-none hover:bg-foreground/[0.06] @max-[380px]/inset-strip:gap-1 @max-[380px]/inset-strip:px-1.5",
+                      expands ? "w-full" : "shrink-0",
+                      open && "bg-foreground/[0.08]",
+                    )}
+                    aria-label={section.accessibleLabel}
+                    aria-description={section.accessibleDescription}
+                    aria-expanded={open}
+                    aria-controls={panelId}
+                    onClick={() => {
+                      if (!open) section.onOpen?.();
+                      setOpenId(open ? null : section.id);
+                    }}
+                  >
+                    <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
+                      {section.icon}
+                    </span>
+                    {section.preview ? (
+                      <>
+                        <span className="min-w-0 flex-1 truncate text-left font-medium text-foreground">
+                          {section.preview}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="ml-auto flex shrink-0 items-center gap-1.5"
+                        >
+                          {section.count > 1 ? (
+                            <span className="rounded bg-attention/14 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-attention">
+                              {section.count}
+                            </span>
+                          ) : (
+                            <span className="rounded bg-attention/14 px-1.5 py-0.5 text-[11px] font-medium text-attention @max-[380px]/inset-strip:hidden">
+                              {section.label}
+                            </span>
+                          )}
+                          <ChevronIcon
+                            className={cn(
+                              "shrink-0 text-muted-foreground transition-transform duration-150",
+                              !open && "-rotate-90",
+                            )}
+                          />
+                        </span>
+                      </>
+                    ) : section.compactLabel && multiSection ? (
+                      <span className="min-w-0 truncate tabular-nums">{section.compactLabel}</span>
+                    ) : (
+                      <>
+                        <span className="min-w-0 truncate">{section.label}</span>
+                        <span className="shrink-0 font-mono font-normal tabular-nums text-muted-foreground">
+                          {section.count}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="ml-auto flex shrink-0 items-center gap-1.5 font-normal tabular-nums text-muted-foreground @max-[380px]/inset-strip:hidden"
+                        >
+                          {section.summary}
+                        </span>
+                        <ChevronIcon
+                          className={cn(
+                            "shrink-0 text-muted-foreground transition-transform duration-150",
+                            !open && "-rotate-90",
+                          )}
+                        />
+                      </>
+                    )}
+                  </Button>
+                </h2>
+                {section.actions}
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
       {afterSections}
     </div>
   );

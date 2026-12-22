@@ -245,9 +245,8 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect(
       page
         .getByText(discussion, { exact: true })
-        .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
-        .locator('[data-slot="margin-rail"]'),
-    ).toHaveCount(1);
+        .locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
+    ).toHaveAttribute("data-task-todo-id", todo.id);
     await page.screenshot({ path: testInfo.outputPath("recommended-next-discussion.png") });
     await app?.close();
     app = undefined;

@@ -108,3 +108,44 @@ it("retains collapse and focus across live totals, empty/repopulated sections an
   view.rerender(<InsetDisclosures sections={sections(0, 0)} />);
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+it("surfaces compact activity and inline preview on one floating strip with left/right navigation", async () => {
+  const user = userEvent.setup();
+  render(
+    <InsetDisclosures
+      sections={[
+        {
+          id: "activity",
+          label: "Activity",
+          count: 1,
+          compactLabel: "1 running",
+          icon: <ChatIcon />,
+          summary: "running",
+          accessibleLabel: "Activity · 1 running",
+          regionLabel: "Running work",
+          renderContent: () => <Button>Inspect running</Button>,
+        },
+        {
+          id: "attention",
+          label: "Needs attention",
+          count: 1,
+          preview: "Resolve the interrupted main rebase",
+          icon: <ChatIcon />,
+          summary: "to-dos",
+          accessibleLabel: "Needs attention · 1 to-dos",
+          regionLabel: "Needs attention",
+          renderContent: () => <Button>Open attention</Button>,
+        },
+      ]}
+    />,
+  );
+  const activity = screen.getByRole("button", { name: "Activity · 1 running" });
+  const attention = screen.getByRole("button", { name: "Needs attention · 1 to-dos" });
+  expect(activity.textContent).toContain("1 running");
+  expect(attention.textContent).toContain("Resolve the interrupted main rebase");
+  activity.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(attention);
+  await user.keyboard("{ArrowLeft}");
+  expect(document.activeElement).toBe(activity);
+});

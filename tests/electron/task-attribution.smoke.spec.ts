@@ -156,7 +156,7 @@ test("Project Chat preserves explicit attention context without overriding norma
         .locator('xpath=ancestor::*[@data-slot="transcript-item"]');
     const expectTask = async (text: string, title: string) => {
       try {
-        await expect(row(text).locator('[data-slot="margin-rail"]')).toHaveCount(1);
+        await expect(row(text)).toHaveAttribute("data-task-todo-id", /.+/);
       } catch (error) {
         await page.screenshot({
           path: join(repository, ".visual-captures", "task-context-failure.png"),
@@ -206,7 +206,7 @@ test("Project Chat preserves explicit attention context without overriding norma
       await expect.poll(() => requests.length).toBe(index + 1);
       const { response, turnId } = requests[index]!;
       // Pending human input cannot retain the preceding task, even before any provider text.
-      await expect(row(topic).locator('[data-slot="margin-rail"]')).toHaveCount(0);
+      await expect(row(topic)).not.toHaveAttribute("data-task-todo-id");
       const prefix =
         choice === "missing"
           ? ""
@@ -225,7 +225,8 @@ test("Project Chat preserves explicit attention context without overriding norma
         await expectTask(topic, choice === A ? "Startup investigation" : "Navigation improvements");
       }
       for (const text of [topic, answer]) {
-        await expect(row(text).locator('[data-slot="margin-rail"]')).toHaveCount(assigned ? 1 : 0);
+        if (assigned) await expect(row(text)).toHaveAttribute("data-task-todo-id", /.+/);
+        else await expect(row(text)).not.toHaveAttribute("data-task-todo-id");
       }
       if (choice === "missing") {
         // A late valid trailer must not relabel the already-streaming rows.
@@ -233,7 +234,8 @@ test("Project Chat preserves explicit attention context without overriding norma
       }
       response.end(chunk("", "stop") + "data: [DONE]\n\n");
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
-      await expect(row(topic).locator('[data-slot="margin-rail"]')).toHaveCount(assigned ? 1 : 0);
+      if (assigned) await expect(row(topic)).toHaveAttribute("data-task-todo-id", /.+/);
+      else await expect(row(topic)).not.toHaveAttribute("data-task-todo-id");
       await expect(transcript).not.toContainText("cake-todo");
       await expect(transcript).not.toContainText('"turnId"');
       await expect(transcript).not.toContainText('"todoId"');

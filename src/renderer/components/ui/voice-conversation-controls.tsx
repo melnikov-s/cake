@@ -23,9 +23,9 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
     <div className="flex shrink-0 items-center gap-1.5" aria-label="Conversation mode">
       {!props.active && !props.preparing ? (
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="gap-1.5 rounded-full bg-muted/50 px-3 text-foreground"
+          className="h-7 gap-1.5 rounded-[7px] px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground"
           aria-label="Enter conversation mode"
           disabled={props.disabled}
           onMouseEnter={(event) => show(event.currentTarget)}

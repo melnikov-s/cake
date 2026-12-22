@@ -64,7 +64,7 @@ const ImagePreviewSource = observer(function ImagePreviewSource({
                 {...inlineImage}
                 title={alt}
                 draggable={false}
-                className={cn("h-full w-full rounded-md object-contain", blinders.className)}
+                className={cn("h-full w-full rounded-[7px] object-cover", blinders.className)}
               />
             }
             imageActions={

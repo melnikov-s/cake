@@ -626,7 +626,7 @@ it("interrupts source rows without changing the discussion or borrowing pane sel
     const u = userEvent.setup();
     const row = (id: string) =>
       view.container.querySelector(`[data-transcript-anchor-id="${id}"]`)!;
-    const rail = (id: string) => row(id).querySelector('[data-slot="margin-rail"]');
+    const attributedTodo = (id: string) => row(id).getAttribute("data-task-todo-id");
     const heading = (id: string) =>
       view.container.querySelector(`[data-transcript-section-anchor-id="${id}"]`)!;
     // Rows are absolutely placed; read them in their laid-out order.
@@ -649,28 +649,28 @@ it("interrupts source rows without changing the discussion or borrowing pane sel
       "Task B",
       "Task A",
     ]);
-    expect(rail("b-report")).not.toBeNull();
+    expect(attributedTodo("b-report")).toBe(b);
     expect(heading("b-report").textContent).toContain("Task B");
     expect(heading("b-report").textContent).not.toContain("Task A");
-    expect(rail("b-card")).not.toBeNull();
-    expect(rail("unknown-report")).toBeNull();
-    expect(rail("a-continuation")).not.toBeNull();
+    expect(attributedTodo("b-card")).toBe(b);
+    expect(attributedTodo("unknown-report")).toBeNull();
+    expect(attributedTodo("a-continuation")).toBe(a);
     expect(heading("a-continuation").textContent).toContain("Task A");
-    expect(rail("matching-report")).not.toBeNull();
-    expect(rail("a-after-matching")).not.toBeNull();
+    expect(attributedTodo("matching-report")).toBe(a);
+    expect(attributedTodo("a-after-matching")).toBe(a);
 
-    // A collapsed unrelated to-do row never joins the surrounding A rail.
+    // A collapsed unrelated to-do row never joins the surrounding A section.
     await u.click(screen.getByRole("button", { name: "Task B" }));
-    expect(rail("b-report")).toBeNull();
+    expect(attributedTodo("b-report")).toBeNull();
     expect(view.container.querySelector('[data-transcript-anchor-id="b-card"]')).toBeNull();
     expect(screen.getByText("a-continuation")).toBeDefined();
-    expect(rail("a-continuation")).not.toBeNull();
+    expect(attributedTodo("a-continuation")).toBe(a);
     await u.click(headings().find((heading) => heading.getAttribute("aria-label") === "Task A")!);
     expect(screen.queryByText("a-answer")).toBeNull();
     expect(screen.getByText("a-after-matching")).toBeDefined();
     expect(screen.getByText("Unknown source")).toBeDefined();
     await u.click(screen.getByRole("button", { name: "Task B" }));
-    expect(rail("b-card")).not.toBeNull();
+    expect(attributedTodo("b-card")).toBe(b);
     expect(session.todos.focusedItems).toEqual([]);
     expect(session.model.uiParts.map((part) => part.id)).toEqual(parts.map((part) => part.id));
   } finally {

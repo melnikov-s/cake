@@ -2316,9 +2316,8 @@ it("keeps Global Cake Chat sendable after an idle memory failure with headroom a
   const first = await f.open(undefined, undefined, scope);
   const original = "IDLE_FAILURE_ORIGINAL ".repeat(100);
   await first.runtime.prompt(original, "prompt", [], false, ids.first);
-  const notice = (
-    await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice))
-  ).cakeChatMemoryNotice;
+  const notice = (await f.waitUsage(first.runtime, (usage) => Boolean(usage.cakeChatMemoryNotice)))
+    .cakeChatMemoryNotice;
   // The user sees a short excerpt of the provider's message (7eee4ce85). It stays in this
   // notice: never in the transcript, nor in anything sent to a model.
   const excerpt = "private credential and provider details";

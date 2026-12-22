@@ -33,9 +33,10 @@ export function AttachmentTile({
   popover?: boolean;
   ariaLabel?: string;
 }) {
+  const isImage = Boolean(image || imageSrc);
   const bodyClassName = cn(
-    "flex h-full w-full items-center justify-center rounded-lg font-mono text-xs font-normal leading-4 text-foreground",
-    image || imageSrc ? "overflow-hidden p-1" : caption ? "flex-col gap-1 px-4 py-3" : "px-4 py-6",
+    "flex h-full w-full items-center justify-center rounded-[8px] font-mono text-xs font-normal leading-4 text-foreground",
+    isImage ? "overflow-hidden p-0" : caption ? "flex-col gap-0.5 px-3 py-2" : "px-3 py-2",
   );
   const content =
     image ??
@@ -45,7 +46,7 @@ export function AttachmentTile({
         alt={name}
         title={name}
         draggable={false}
-        className="h-full w-full rounded-md object-contain"
+        className="h-full w-full rounded-[7px] object-cover"
       />
     ) : (
       <>
@@ -68,7 +69,10 @@ export function AttachmentTile({
     ));
   return (
     <div
-      className="relative h-20 w-48 shrink-0 rounded-lg border border-border bg-card/40"
+      className={cn(
+        "relative shrink-0 rounded-[8px] border border-hairline transition-colors",
+        isImage ? "h-12 w-[4.5rem] bg-chassis/70" : "h-14 w-44 bg-card/60",
+      )}
       data-slot="attachment-tile"
     >
       {popover ? (
@@ -92,11 +96,16 @@ export function AttachmentTile({
       {onRemove && (
         <IconButton
           iconSize="inline"
-          className="absolute right-1 top-1 size-5 rounded-md"
+          className={cn(
+            "absolute",
+            isImage
+              ? "-right-1.5 -top-1.5 size-[18px] rounded-full bg-foreground text-background shadow-sm hover:scale-105 hover:bg-foreground hover:text-background"
+              : "right-1 top-1 size-5 rounded-md",
+          )}
           tooltip={`Remove ${name}`}
           onClick={onRemove}
         >
-          <CloseIcon size={12} />
+          <CloseIcon size={isImage ? 10 : 12} />
         </IconButton>
       )}
     </div>
