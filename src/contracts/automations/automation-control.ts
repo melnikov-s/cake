@@ -16,10 +16,8 @@ import {
 
 export const AutomationTarget = Schema.Struct({ automationId: AutomationId });
 export interface AutomationTarget extends Schema.Schema.Type<typeof AutomationTarget> {}
-export const AutomationRunTarget = Schema.Struct({ runId: AutomationRunId });
-export interface AutomationRunTarget extends Schema.Schema.Type<typeof AutomationRunTarget> {}
 export const AutomationCancelRunInput = Schema.Struct({
-  ...AutomationRunTarget.fields,
+  runId: AutomationRunId,
   ...confirmSharedRunField,
 });
 export const AutomationOccurrenceTarget = Schema.Struct({ occurrenceId: AutomationOccurrenceId });

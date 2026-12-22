@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -33,6 +32,10 @@ export class Room {
   queue: IntegrationInput[] = [];
   /** Runs that were stopped, and what Cake passed each time. */
   readonly stops: { ended: string | undefined; asked: string | undefined }[] = [];
+  /** The service moved on to another run, and Cake has not heard of it yet. */
+  moveOn() {
+    if (this.run) this.run = { ...this.run, id: `run-${++this.runs}` };
+  }
   /** Off for an integration that never says who its people are. */
   reportsPeople = true;
   private turns: string[] = [];
@@ -189,7 +192,6 @@ function remoteRoom(directory: string) {
   return room;
 }
 
-export const newTurnId = () => randomUUID();
 export default process.env.CAKE_SHARED_ROOM
   ? remoteRoom(process.env.CAKE_SHARED_ROOM).integration
   : new Room().integration;

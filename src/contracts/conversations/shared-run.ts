@@ -2,10 +2,7 @@ import { Option, Schema } from "effect";
 import { MessageSender, senderLabels } from "./message-sender";
 
 /** Names one run and the people in it. Passing it back confirms ending exactly that. */
-export const SharedRunConfirmation = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(64),
-);
+const SharedRunConfirmation = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
 
 /** A run that other people started or wrote in. Ending it ends their work too. */
 export const SharedRun = Schema.Struct({

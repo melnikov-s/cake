@@ -1114,7 +1114,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           const stopping = target ? session.stop(reason, target) : session.stop(reason);
           // An open question must close even if the integration never aborts its tool call.
           interruptIntegrationCalls(host);
-          await stopping;
+          try {
+            await stopping;
+          } catch (error) {
+            // The run was over already. Turns that go on were not stopped.
+            for (const item of turns.values()) if (item.stop === stop) delete item.stop;
+            throw error;
+          }
         }),
       ).pipe(
         // Like Pi, an explicit stop keeps the remaining journaled inputs paused on restart.

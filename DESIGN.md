@@ -217,7 +217,8 @@ focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
 - **Conversation:** Every chat surface uses the shared
   [Chat](src/renderer/components/chat.tsx). Preserve the distinction between
   user messages, assistant reading surfaces, tool activity, and inspectable
-  context. Reuse [AI Elements](src/renderer/components/ai-elements/) for Markdown,
+  context. In a session that several people use, other people's messages sit on the
+  left under their name; the user's own stay on the right without one. Reuse [AI Elements](src/renderer/components/ai-elements/) for Markdown,
   code, and source presentation rather than styling raw text as a new viewer.
 - **Supporting surfaces:** Reuse shared panels, disclosures, attachments, and
   translucent overlays (`Dialog`, `Popover`, `Tooltip`, `SidePanel`). Show rich

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Scope, Stream } from "effect";
+import { Effect, Fiber, FileSystem, Layer, Option, Scope, Stream } from "effect";
 import { expect } from "vitest";
 import { discoveryResultText } from "../../../../src/contracts/agent/discovery-result-text";
 import type { MessageSender } from "../../../../src/contracts/conversations/message-sender";
@@ -25,7 +25,7 @@ import { projectSnapshot } from "../../../../src/services/integrations/projectio
 import { openIntegrationSession } from "../../../../src/services/integrations/session";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { toJsonValue } from "../../../../src/utils/to-json-value";
-import { bob, carol, me, newTurnId, Room } from "../../../fixtures/shared-integration";
+import { bob, carol, me, Room } from "../../../fixtures/shared-integration";
 import { fakeCakeSessionRuntimes } from "../../../helpers/fakes/cakeSessionRuntimes";
 import { makeIntegrationStorageLive } from "../../helpers/integrationStorage";
 import { options } from "../../helpers/piRuntimeFixture";
@@ -49,7 +49,7 @@ const open = (integration: CakeIntegration) =>
     return session.handle;
   });
 const input = (text: string, delivery: "prompt" | "steer" | "follow-up" = "prompt") => ({
-  turnId: newTurnId(),
+  turnId: crypto.randomUUID(),
   delivery,
   text,
   attachments: [],
@@ -132,6 +132,28 @@ it.effect.each(["the user's own", "someone else's"] as const)(
       );
       expect(sharedRunOf(refused)).toBeUndefined();
       expect(room.stops).toEqual([]);
+    }).pipe(Effect.provide(metadata)),
+);
+
+it.effect(
+  "the integration can refuse a stop that comes too late, and the turn goes on unmarked",
+  () =>
+    Effect.gen(function* () {
+      const room = new Room();
+      const handle = yield* open(room.integration);
+      const settled = yield* handle.lifecycle.pipe(
+        Stream.filter((event) => event._tag === "TurnSettled"),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const mine = input("Fix the build");
+      yield* handle.submit(mine);
+      room.moveOn();
+      expect((yield* Effect.flip(handle.abort(user))).message).toBe("That run is over");
+      room.finish();
+      const event = Option.getOrThrow(yield* Fiber.join(settled));
+      expect(event).toMatchObject({ turnId: mine.turnId, outcome: "complete" });
+      expect(event).not.toHaveProperty("stopped");
     }).pipe(Effect.provide(metadata)),
 );
 
@@ -294,7 +316,7 @@ it.effect("a sender arrives with a single live row, and an unusable one costs on
     });
     const part = { kind: "text", role: "user", status: "complete" } as const;
     const unusable: IntegrationSender = JSON.parse('{"isCurrentUser":"no","name":7}');
-    const rows = yield* handle.updates.pipe(
+    const updates = yield* handle.updates.pipe(
       Stream.tap((update) =>
         Effect.sync(() => {
           if (update._tag !== "Snapshot") return;
@@ -302,13 +324,11 @@ it.effect("a sender arrives with a single live row, and an unusable one costs on
           emit({ type: "part-updated", part: { ...part, id: "2", text: "Hm", sender: unusable } });
         }),
       ),
-      Stream.filterMap((update) =>
-        update._tag === "Event" && update.event.type === "part-updated"
-          ? { _tag: "Success", success: update.event.part }
-          : { _tag: "Failure", failure: undefined },
-      ),
-      Stream.take(2),
+      Stream.take(3),
       Stream.runCollect,
+    );
+    const rows = updates.flatMap((update) =>
+      update._tag === "Event" && update.event.type === "part-updated" ? [update.event.part] : [],
     );
     expect(senders(rows)).toEqual([bob, undefined]);
   }).pipe(Effect.provide(metadata)),

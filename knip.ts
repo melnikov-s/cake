@@ -24,6 +24,8 @@ export default {
     "tests/fixtures/catalog-integration.ts",
     // Run as the `claude` program by the Claude integration tests.
     "tests/fixtures/fake-claude.ts",
+    // Installed as a plugin by the shared-session Electron test.
+    "tests/fixtures/shared-integration.ts",
     // Bundled dynamically by the isolated tooltip lifecycle Electron test.
     "tests/electron/tooltip-lifecycle-fixture.tsx",
     // Bundled dynamically by the isolated user-message overflow Electron test.
