@@ -98,7 +98,7 @@ export const makeSessionArchiveStorageLive = (
       const bindingSummary = (binding: SessionBinding) => ({
         id: binding.sessionId,
         integration: binding.integration,
-        title: binding.name ?? binding.sessionId,
+        title: binding.name ?? binding.fallbackTitle ?? binding.sessionId,
         created: new Date(binding.createdAt).toISOString(),
         modified: new Date(binding.modifiedAt ?? binding.createdAt).toISOString(),
         messageCount: binding.messageCount ?? 0,

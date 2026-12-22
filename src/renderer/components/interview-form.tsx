@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { observer } from "r-state-tree/react";
 import type { InterviewStore } from "../stores/InterviewStore";
 import type { InterviewField } from "../../contracts/interviews/interview";
-import { listedOptions, type InterviewFormValue } from "../lib/interview-form";
+import { listedOptions, multipleAnswer, type InterviewFormValue } from "../lib/interview-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,7 +21,7 @@ const radioRowClassName = cn(
 
 const answersSchema = Schema.Record(
   Schema.String,
-  Schema.Union([Schema.String, Schema.Number, Schema.Boolean]),
+  Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Array(Schema.String)]),
 );
 
 function answersRecord(value: JsonValue | undefined): Record<string, InterviewFormValue> | null {
@@ -32,14 +32,31 @@ function answersRecord(value: JsonValue | undefined): Record<string, InterviewFo
 function answerText(field: InterviewField, value: InterviewFormValue | undefined) {
   if (field.type === "checkbox") return value ? "Yes" : "No";
   if (value === undefined || value === "" || Number.isNaN(value)) return undefined;
-  if (field.type === "select")
-    return listedOptions(field)?.find((option) => option.value === value)?.label ?? String(value);
+  const label = (chosen: string) =>
+    listedOptions(field)?.find((option) => option.value === chosen)?.label ?? chosen;
+  if (field.multiple) {
+    const { options, other } = multipleAnswer(field, value);
+    return [...options.map(label), other].filter(Boolean).join(", ") || undefined;
+  }
+  if (field.type === "select") return label(String(value));
   return String(value);
+}
+
+function OptionLabel({ option }: { option: NonNullable<InterviewField["options"]>[number] }) {
+  return (
+    <span className="grid gap-0.5">
+      {option.label}
+      {option.description && (
+        <span className="font-normal text-muted-foreground">{option.description}</span>
+      )}
+    </span>
+  );
 }
 
 /** The session-owned interview's stepped form.
  *  Select fields render listed options as radio rows plus one deterministic
- *  freeform "Other" row (discarding a redundant listed Other option).
+ *  freeform "Other" row (discarding a redundant listed Other option). A select that takes
+ *  several options shows checkboxes and recommends none.
  *  Multi-question forms step through one question at a time with Back/Next
  *  navigation and end on a review page, the only step that submits (the
  *  progress bar can jump there early); Skip is available on every step and
@@ -219,6 +236,49 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                   value={String(shown[field.id] ?? "")}
                   onChange={(event) => store.setValue(field.id, event.target.value)}
                 />
+              ) : field.type === "select" && field.multiple ? (
+                <div aria-label={field.label} className="grid gap-1.5" role="group">
+                  {listedOptions(field)?.map((option) => {
+                    const checked = multipleAnswer(field, shown[field.id]).options.includes(
+                      option.value,
+                    );
+                    return (
+                      <label
+                        key={option.value}
+                        className={cn(
+                          radioRowClassName,
+                          "cursor-pointer",
+                          checked
+                            ? "border-primary/50 bg-primary/10"
+                            : "border-border/75 bg-card/45",
+                        )}
+                      >
+                        <Input
+                          type="checkbox"
+                          className="h-auto w-auto shrink-0 rounded-none border-0 p-0 accent-primary"
+                          disabled={disabled}
+                          checked={checked}
+                          onChange={() => store.toggleOption(field, option.value)}
+                          onKeyDown={advanceFromText}
+                        />
+                        <OptionLabel option={option} />
+                      </label>
+                    );
+                  })}
+                  <div className={cn(radioRowClassName, "border-border/75 bg-card/45")}>
+                    <Textarea
+                      dictation
+                      rows={1}
+                      aria-label={`${field.label} other option`}
+                      placeholder="Other…"
+                      className="min-h-6 flex-1 resize-none border-0 bg-transparent px-0 py-0 text-xs font-normal shadow-none focus-visible:ring-0"
+                      disabled={disabled}
+                      value={multipleAnswer(field, shown[field.id]).other}
+                      onChange={(event) => store.setMultipleOther(field, event.target.value)}
+                      onKeyDown={advanceFromText}
+                    />
+                  </div>
+                </div>
               ) : field.type === "select" ? (
                 <div aria-label={field.label} className="grid gap-1.5" role="radiogroup">
                   {listedOptions(field)?.map((option) => (
@@ -244,7 +304,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                           store.selectOption(field, option.value);
                         }}
                       />
-                      <span>{option.label}</span>
+                      <OptionLabel option={option} />
                     </label>
                   ))}
                   <div

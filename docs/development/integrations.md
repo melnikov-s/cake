@@ -9,10 +9,10 @@ Pi runs sessions by default. Other agents plug in as integrations. There are two
 
 **Settings → Integrations** lists every built-in integration with a switch. An agent can use `settings.integrations.set-enabled` with `{ "id": "cake.example", "enabled": true }`. No file or SHA-256 approval is needed, because the code is part of Cake.
 
-- **While it is off**, Cake knows only its ID, name and description. Its code is not loaded, nothing is started, and its models are not in any picker.
+- **While it is off**, Cake knows only its ID, name and description. Its code is not loaded, nothing is started, and its models are not in any picker. If it supplies `readHistory`, its sessions can still be read.
 - **Turning it on** loads it, gives it the private directory `state/integration-data/<id>` and registers it. If any of that fails, it stays off and Settings shows the error.
 - **The choice is saved** in `state/builtin-integrations.json` under Cake home, not in the app, so restarts and app updates keep it. If one that is on fails to load at startup, it stays on with an error; Cake and other integrations still start.
-- **Turning it off** first asks if open sessions would close. Sessions, history and the private directory are kept. Those sessions say the integration is turned off, and reopen once it is on again.
+- **Turning it off** first asks if open sessions would close. Sessions, history and the private directory are kept. With `readHistory`, a session still shows its conversation, with a button that turns the integration back on. Without it, the session says the integration is turned off, and reopens once it is on again.
 
 **If an ID clashes**, there is still only one entry per ID:
 
@@ -37,9 +37,73 @@ Pi runs sessions by default. Other agents plug in as integrations. There are two
 
 3. **Add npm packages to `dependencies`**, not `devDependencies`. The build leaves `dependencies` out of the bundle and ships them in `node_modules`, so a package can still find its own files. The adapter can import them normally; they load with the adapter.
 4. **Never ship a vendor's large program.** Use the copy the user installed. Exclude the package that contains it in both `pnpm.ignoredOptionalDependencies` (`package.json`, and the matching list in `pnpm-lock.yaml`) and `files` (`electron-builder.yml`). The Claude Agent SDK's `claude-agent-sdk-*` packages are already excluded, so its adapter must set `pathToClaudeCodeExecutable`.
-5. **Keep loading and `initialize` quick and offline.** They run on every start while the integration is on. Report a missing program or sign-in from `models.catalog` or `open`, not by failing `initialize`.
+5. **Keep sessions readable while it is off, if you can.** Supply `readHistory` on the entry. It returns an `IntegrationHistory` that reads saved conversations by itself. Cake calls it only when someone looks at a session whose integration is off or failed to start, so it must not load or start the agent.
+6. **Keep loading and `initialize` quick and offline.** They run on every start while the integration is on. Report a missing program or sign-in from `models.catalog` or `open`, not by failing `initialize`.
 
 Add an entry only once its adapter works; users see every entry. Tests supply their own list instead: pass `builtinIntegrations` to `makeBackendLive`, or start Electron with `CAKE_ELECTRON_SMOKE=1` and `CAKE_SMOKE_BUILTIN_INTEGRATIONS='[{"id","name","description","module"}]'`, where `module` is an absolute path to an ES module. `pnpm test:packaged` checks that such a module can use an npm package inside the packaged app, that the choice survives replacing the app, and that no oversized program was shipped.
+
+## Claude
+
+The built-in Claude integration (`cake.claude`) runs Project Sessions on the `claude` program the user already installed, through Anthropic's Agent SDK. The user's own sign-in, settings, hooks, skills and MCP servers apply. It is called "Claude" everywhere, because Anthropic's branding rules don't allow "Claude Code" as a product name.
+
+**Turning it on.** Switch on **Claude** in **Settings → Integrations**. The row then shows the account in use, such as `Max plan · ada@example.com`, or what is wrong and what to do:
+
+| Problem                  | What the row says to do                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `claude` is missing      | Install Claude Code.                                                                                         |
+| It is older than 2.1.327 | Run `claude update` in Terminal.                                                                             |
+| It is signed out         | Run `claude auth login` in Terminal. Cake has no Claude sign-in of its own and stores no Claude credentials. |
+
+Cake looks for `claude` on the login shell's `PATH`, then in `~/.local/bin` and `~/.claude/local`. To use one exact program, set `CAKE_CLAUDE_EXECUTABLE` to its path.
+
+**Who pays.** `ANTHROPIC_API_KEY` outranks a subscription in Claude Code, so Cake never passes on the one in its environment. To use a key on purpose, set it in Claude Code's own settings, for example with `apiKeyHelper`. The account row then says so.
+
+A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can choose a different account than the one in Settings. Cake passes those on, because company gateways need them. Each session therefore checks its own report, and shows a warning that names the account unless the report is clearly a subscription.
+
+**Permissions.** Sessions run with full access and no approval prompts. When Claude Code asks its host about a call anyway, for example because of an `ask` rule in the user's settings, Cake allows it. `deny` rules in those settings still apply. Claude Code's worktree and plan-mode tools are switched off: Cake manages worktrees, and has no plan approval.
+
+**One message, step by step.** For example, "Fix the greeting" in a reopened session:
+
+1. Opening the session only read Claude Code's transcript file. Sending the message starts `claude --resume <session>`.
+2. Cake sends the message under its own turn ID. Any Cake context travels in a separate `<cake_context>` block, so a restarted Cake can show exactly what the user typed.
+3. Text, thinking and tool calls stream into rows. A row's ID comes from Claude's message or tool-call ID, so it is the same live, after a restart and in a fork. Cards depend on that.
+4. If Claude calls `mcp__cake__cake`, Cake runs that tool in its own process and puts any card on the call's row. Claude's own question tool goes to Cake's question card the same way.
+5. Claude Code reports the result. Cake settles the turn, then sends the next queued message.
+
+Cake holds the queue itself and sends one message at a time, because Claude Code merges waiting messages and can't give one back for editing. Steering goes straight to the running turn.
+
+**Instructions.** Claude Code loads `AGENTS.md` itself, alongside `CLAUDE.md`, so Cake removes its own copy. It keeps the copy if the user disabled the Claude plugin that reads `AGENTS.md`. Claude Code reuses the system prompt a conversation started with, so when Cake's instructions change, the next message carries the new ones.
+
+**After an interruption:**
+
+- _Cake restarts._ A finished turn is settled from the transcript. The last one counts as finished only if the transcript gives a final stop reason or Cake saw it end; otherwise Claude is asked to continue. A message Claude Code never saved is sent again.
+- _`claude` crashes._ The turn fails. Cake rereads the transcript and puts any message of the user's that isn't in it back at the front of the queue, because Claude would never see it, and the queue pauses. If Cake can't read the file at that moment, it says it can't tell whether Claude started, and queues nothing again.
+- _`claude` can't start._ The user's queued messages stay queued and the queue pauses. A message typed just now stays in the composer.
+- _Either happens to a message from another session._ It fails at once and is never sent later. Its sender is told, because nobody there can see the queue or resume it. Messages from other sessions don't pause the queue by themselves.
+- _The user changed the queue before a restart._ Cake's restart journal follows every edit, move and removal, so the queue comes back as the user last saw it. This is shared code (`journalQueue` in `src/services/integrations/session.ts`) and works for every integration that supports `recover`.
+- _The transcript is damaged, has an unknown format, or is gone._ The conversation says so. Cake then sends nothing by itself after a restart, because it can't tell what Claude already did: unsent messages wait in a paused queue, and other sessions are told that theirs failed.
+- _A Cake tool call has no row._ Cake refuses commands that would show something, and tells Claude why. Other commands still run.
+
+**Limits:**
+
+- Claude Code deletes conversations after 30 days without use, unless `cleanupPeriodDays` in its settings is higher. Cake then says that the conversation is gone.
+- `/clear` and similar commands are refused, because they would move Claude to a different conversation than the one Cake shows.
+- Cost is Claude Code's estimate, not a bill.
+- Fast mode, plan mode, importing past sessions and plan limits are not supported.
+
+**Where it lives:** `src/services/integrations/builtin/claude/`.
+
+| File                                      | What it does                                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `program.ts`                              | Finds `claude`, checks its version, and decides what environment and account it uses          |
+| `claude.ts`                               | Starts it, and reads its models, commands and account                                         |
+| `session.ts`                              | Runs one session: turns, queue, stop and recovery                                             |
+| `conversation.ts`                         | Turns Claude's messages into Cake's rows, live and saved                                      |
+| `native.ts`, `history.ts`                 | Read transcript files without starting anything                                               |
+| `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, instructions, Cake's tools and questions                      |
+| `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text |
+
+**Testing it.** Never run the real `claude` in a test. `installFakeClaude` in `tests/helpers/fakeClaude.ts` installs `tests/fixtures/fake-claude.ts`, which speaks the real SDK's protocol and writes real-looking transcripts. It names itself with `CAKE_CLAUDE_EXECUTABLE`, so an installed `claude` is never found. `tests/setup.ts` and the Electron setup point that variable at a missing file, so a test that forgets the fake can't reach the real program either.
 
 ## Install a trusted integration
 
@@ -85,6 +149,8 @@ An integration with `capabilities.tools` can do these through Cake's `cake` tool
 For example, `html.present` called with `callId: "tool-7"` shows the visual on row `tool-7`, and shows it there again after a restart. Startup cleanup keeps every artifact these sessions link. Deleting the session deletes its card record, even a damaged one.
 
 A `callId` names one call for good, in the session and its forks. **Repeating a call with the same `callId`, such as after a reconnect, runs it again.** Cake doesn't replay the earlier result. For example, a redelivered `sessions.create` makes a second session, and a redelivered question is asked again. Integrations whose provider redelivers calls should save results and return the saved one. Cake refuses a repeat only while the first is still running.
+
+**A message from another Cake session** reaches your agent inside Cake's envelope. Store and show that text unchanged. Cake reads the envelope to name the sender on the row, for `messages` and for supplied `parts`.
 
 **If the card record can't be read**, the conversation still opens and previews, with a warning in place of its cards. New cards work until the session closes, but aren't saved, because Cake never overwrites a damaged record. Artifact cleanup stops until the file is repaired or the session is deleted, so nothing is lost by mistake.
 

@@ -215,6 +215,9 @@ export const IntegrationPluginsLive = (
         // The user's own integration already owns this ID and its sessions.
         if (installed.has(id)) continue;
         yield* explainOff(definition);
+        const readHistory = definition.readHistory;
+        if (readHistory)
+          yield* registry.keepReadable(id, () => readHistory(path.join(dataDirectory, id)));
         if (!chosen.has(id)) continue;
         yield* start(definition, Effect.void).pipe(
           Effect.catch(({ message }) => {
@@ -238,11 +241,12 @@ export const IntegrationPluginsLive = (
           })),
           ...builtins
             .filter(({ id }) => !installed.has(id))
-            .map(({ id, name, description }) => ({
+            .map(({ id, name, description, readHistory }) => ({
               id,
               name,
               description,
               builtin: true,
+              ...(readHistory ? { readable: true } : null),
               enabled: on.has(id),
               ...(on.get(id) ?? unreadable),
             })),

@@ -19,6 +19,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type * as Esbuild from "esbuild";
 import type * as NodePty from "node-pty";
 import { windowState } from "../fixtures/window-state";
+import { installFakeClaude } from "../helpers/fakeClaude";
 import { openSettings } from "./fixtures/workspace-navigation";
 
 const source = process.env.CAKE_PACKAGED_APP;
@@ -107,7 +108,7 @@ test("standalone app launches after relocation and manual replacement preserves 
     await view.getByRole("button", { name: /^Integrations\b/ }).click();
     return view.getByRole("switch", { name: builtin.name, exact: true });
   };
-  const launch = () =>
+  const launch = (extra: NodeJS.ProcessEnv = {}) =>
     electron.launch({
       executablePath: join(installed, "Contents", "MacOS", "Cake"),
       args: [],
@@ -124,6 +125,7 @@ test("standalone app launches after relocation and manual replacement preserves 
         CAKE_HOME: cakeHome,
         PI_CODING_AGENT_DIR: agent,
         PI_CODING_AGENT_SESSION_DIR: "",
+        ...extra,
       },
     });
   let application: Awaited<ReturnType<typeof launch>> | undefined;
@@ -151,6 +153,7 @@ test("standalone app launches after relocation and manual replacement preserves 
       ).toBeGreaterThan(0);
     // Built-in integrations use programs the user installed. Never ship a vendor's own copy.
     const vendored = await readdir(join(modules, "@anthropic-ai")).catch(() => []);
+    expect(vendored).toContain("claude-agent-sdk");
     expect(vendored.filter((name) => name.startsWith("claude-agent-sdk-"))).toEqual([]);
     for (const entry of await readdir(modules, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
@@ -260,6 +263,23 @@ test("standalone app launches after relocation and manual replacement preserves 
     expect(await readFile(transcript, "utf8")).toBe(originalChat);
     expect(JSON.parse(await readFile(join(agent, "settings.json"), "utf8"))).toMatchObject({
       defaultThinkingLevel: "medium",
+    });
+
+    // The shipped Claude integration loads the Agent SDK from the package and drives the
+    // program the user installed: a fake one here.
+    await application.close();
+    application = undefined;
+    const fake = installFakeClaude(temporaryRoot);
+    application = await launch({ CAKE_SMOKE_BUILTIN_INTEGRATIONS: "", ...fake.env });
+    const shipped = await application.firstWindow();
+    await openSettings(shipped);
+    await shipped.getByRole("button", { name: /^Integrations\b/ }).click();
+    const claude = shipped.getByRole("switch", { name: "Claude", exact: true });
+    await expect(claude).toHaveAttribute("aria-checked", "false");
+    expect(fake.log()).toEqual([]);
+    await claude.click();
+    await expect(shipped.getByText("Account: Max plan · ada@example.com")).toBeVisible({
+      timeout: 30_000,
     });
   } finally {
     await application?.close();

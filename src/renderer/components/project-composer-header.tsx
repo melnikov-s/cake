@@ -8,6 +8,7 @@ import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { ConversationActivity } from "./conversation-activity";
 import { DefaultModelNotice } from "./default-model-notice";
+import { ReadOnlyIntegrationNotice } from "./read-only-integration-notice";
 
 export const ProjectComposerHeader = observer(function ProjectComposerHeader({
   session,
@@ -68,6 +69,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
           />
         )}
       <DefaultModelNotice session={session} />
+      <ReadOnlyIntegrationNotice session={session} />
       <WorktreePill
         header={
           <ConversationActivity

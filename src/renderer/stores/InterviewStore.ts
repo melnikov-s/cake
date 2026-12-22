@@ -8,7 +8,7 @@ import {
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
-import { listedOptions, type InterviewFormValue } from "../lib/interview-form";
+import { listedOptions, multipleAnswer, type InterviewFormValue } from "../lib/interview-form";
 import { ClientContext } from "./context/ClientContext";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 
@@ -38,7 +38,8 @@ export class InterviewStore extends Store<InterviewStoreProps> {
     super(props);
     if (!props.result && props.record.request.view.type === "form")
       for (const field of props.record.request.view.fields) {
-        const recommended = field.type === "select" ? listedOptions(field)?.[0] : undefined;
+        const recommended =
+          field.type === "select" && !field.multiple ? listedOptions(field)?.[0] : undefined;
         if (recommended) this.values[field.id] = recommended.value;
       }
     this.reaction(
@@ -77,6 +78,17 @@ export class InterviewStore extends Store<InterviewStoreProps> {
   selectOption(field: InterviewField, value: string) {
     this.customRows.delete(field.id);
     this.values[field.id] = value;
+  }
+  toggleOption(field: InterviewField, value: string) {
+    const { options, other } = multipleAnswer(field, this.values[field.id]);
+    const chosen = options.includes(value)
+      ? options.filter((option) => option !== value)
+      : [...options, value];
+    this.values[field.id] = other ? [...chosen, other] : chosen;
+  }
+  setMultipleOther(field: InterviewField, other: string) {
+    const { options } = multipleAnswer(field, this.values[field.id]);
+    this.values[field.id] = other ? [...options, other] : options;
   }
   selectCustomRow(field: InterviewField) {
     this.customRows.add(field.id);

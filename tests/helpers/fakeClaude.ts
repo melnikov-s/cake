@@ -1,0 +1,57 @@
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { FakeClaudeState } from "../fixtures/fake-claude";
+
+const source = resolve(import.meta.dirname, "../fixtures/fake-claude.ts");
+
+/**
+ * Installs the fake `claude` under `root`. The environment names it exactly, so a test cannot
+ * reach a real one that happens to be installed on this computer.
+ */
+export function installFakeClaude(
+  root: string,
+  initial: FakeClaudeState = {},
+  /** Its source, for a caller that was bundled into another directory. */
+  program = source,
+) {
+  const directory = join(root, "claude");
+  const executable = join(directory, "claude");
+  const log = join(directory, "log.jsonl");
+  const state = join(directory, "state.json");
+  const config = join(directory, "config");
+  mkdirSync(config, { recursive: true });
+  writeFileSync(log, "");
+  writeFileSync(state, JSON.stringify(initial));
+  writeFileSync(executable, `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`);
+  chmodSync(executable, 0o755);
+  const entries = (): Record<string, any>[] =>
+    readFileSync(log, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  const running = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  return {
+    executable,
+    config,
+    env: {
+      CAKE_CLAUDE_EXECUTABLE: executable,
+      CLAUDE_CONFIG_DIR: config,
+      FAKE_CLAUDE_LOG: log,
+      FAKE_CLAUDE_STATE: state,
+    },
+    set: (next: FakeClaudeState) => writeFileSync(state, JSON.stringify(next)),
+    /** Everything the fake was started with and told, oldest first. */
+    log: entries,
+    /** Resolves once every fake that was started has exited. */
+    async ended() {
+      while (entries().some(({ event, pid }) => event === "start" && running(pid)))
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    },
+  };
+}

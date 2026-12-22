@@ -5,7 +5,7 @@ import {
   messageReference,
   MessageListResult,
   MessageReadResult,
-  type MessageListInput,
+  MessageListInput,
   type MessageReadInput,
   type MessageMetadata,
 } from "../../contracts/conversations/message-reference";
@@ -27,7 +27,7 @@ const withHistory = Effect.fn("IntegrationHistory.withHistory")(function* <A>(
   const registry = yield* Effect.serviceOption(IntegrationRegistry);
   const binding = yield* historyBinding(Option.getOrUndefined(storage), target);
   const history = Option.isSome(registry)
-    ? (yield* registry.value.get(binding.integrationId)).history
+    ? (yield* registry.value.reader(binding.integrationId)).history
     : undefined;
   if (!history)
     return yield* Effect.fail(
@@ -59,6 +59,57 @@ const metadata = (sessionId: string, message: IntegrationMessage): MessageMetada
   };
 };
 
+/** A message query as an integration's own `listMessages` or `readMessage` receives it. */
+export const MessageQuery = Schema.Struct({
+  ...MessageListInput.fields,
+  sessionId: Schema.optionalKey(Schema.String),
+  entryId: Schema.optionalKey(Schema.String),
+  maxChars: Schema.optionalKey(Schema.Int),
+});
+type MessageQuery = typeof MessageQuery.Type;
+
+/** One page of a complete list of originals. */
+export function listMessages(
+  sessionId: string,
+  originals: readonly IntegrationMessage[],
+  { entryId, roles, branch = "active", offset = 0, limit = 25 }: MessageQuery,
+) {
+  const messages = originals
+    .filter((item) => !entryId || entryId === item.id)
+    .map((item) => metadata(sessionId, item))
+    .filter((item) => !roles || roles.some((role) => role === item.role));
+  const end = offset + limit;
+  return {
+    sessionId,
+    branch,
+    offset,
+    total: messages.length,
+    nextOffset: end < messages.length ? end : null,
+    messages: messages.slice(offset, end),
+  };
+}
+
+/** A slice of one original's exact text. */
+export function readMessage(
+  sessionId: string,
+  originals: readonly IntegrationMessage[],
+  { entryId, offset = 0, maxChars = 4000 }: MessageQuery,
+) {
+  const original = originals.find((item) => item.id === entryId);
+  if (!original) throw new Error("The referenced message is unavailable in this session");
+  const text = original.text.slice(offset, offset + maxChars);
+  const totalChars = original.text.length;
+  const nextOffset = offset + text.length < totalChars ? offset + text.length : null;
+  return {
+    message: metadata(sessionId, original),
+    text,
+    offset,
+    totalChars,
+    nextOffset,
+    truncated: offset > 0 || nextOffset !== null,
+  };
+}
+
 /** Integrations with linear, unpaged history need only implement inspect. Do not
  * mistake a partial snapshot for a complete catalog of originals. */
 export const listOriginals = Effect.fn("IntegrationHistory.listOriginals")(function* (
@@ -71,20 +122,7 @@ export const listOriginals = Effect.fn("IntegrationHistory.listOriginals")(funct
     const snapshot = await history.inspect(binding, target.workingDirectory);
     if (!snapshot || snapshot.cursor !== undefined)
       throw new Error("The integration does not provide a complete message list");
-    const messages = integrationMessages(snapshot)
-      .filter((item) => !input.entryId || input.entryId === item.id)
-      .map((item) => metadata(binding.sessionId, item))
-      .filter((item) => !input.roles || input.roles.some((role) => role === item.role));
-    const offset = input.offset ?? 0;
-    const end = offset + (input.limit ?? 25);
-    return {
-      sessionId: binding.sessionId,
-      branch: input.branch ?? "active",
-      offset,
-      total: messages.length,
-      nextOffset: end < messages.length ? end : null,
-      messages: messages.slice(offset, end),
-    };
+    return listMessages(binding.sessionId, integrationMessages(snapshot), input);
   });
   const page = yield* Schema.decodeUnknownEffect(MessageListResult)(value);
   if (
@@ -110,21 +148,7 @@ export const readOriginal = Effect.fn("IntegrationHistory.readOriginal")(functio
     if (history.readMessage)
       return history.readMessage(binding, target.workingDirectory, queryOptions(input));
     const snapshot = await history.inspect(binding, target.workingDirectory);
-    const original =
-      snapshot && integrationMessages(snapshot).find((item) => item.id === input.entryId);
-    if (!original) throw new Error("The referenced message is unavailable in this session");
-    const offset = input.offset ?? 0;
-    const text = original.text.slice(offset, offset + (input.maxChars ?? 4000));
-    const totalChars = original.text.length;
-    const nextOffset = offset + text.length < totalChars ? offset + text.length : null;
-    return {
-      message: metadata(binding.sessionId, original),
-      text,
-      offset,
-      totalChars,
-      nextOffset,
-      truncated: offset > 0 || nextOffset !== null,
-    };
+    return readMessage(binding.sessionId, snapshot ? integrationMessages(snapshot) : [], input);
   });
   const page = yield* Schema.decodeUnknownEffect(MessageReadResult)(value);
   const ref = messageReference(target.sessionId, input.entryId);

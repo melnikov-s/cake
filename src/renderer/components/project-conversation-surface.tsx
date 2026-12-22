@@ -141,6 +141,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
             <div className="min-h-0 flex-1">{conversation}</div>
           </div>
         ) : store.integrationUnavailable(session.sessionId) &&
+          !store.readOnlyIntegration(session.sessionId) &&
           !session.conversationSessionStore.configurationStore.canSelectIntegration ? (
           <IntegrationUnavailablePane
             integrations={root.modelCatalogStore.integrations}

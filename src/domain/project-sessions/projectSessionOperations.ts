@@ -31,6 +31,7 @@ import {
   use as useConversation,
 } from "../conversations/conversations";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import { observeRunnable } from "../../services/integrations/history";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { prepareTaskInputs } from "../conversations/taskInputs";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
@@ -532,14 +533,28 @@ const observeResolution = Effect.fn("ProjectSessions.observeResolution")(functio
     );
 });
 
+/** A resolved session, or one whose integration is off, is shown but cannot run. */
+const observeReadOnly = Effect.fn("ProjectSessions.observeReadOnly")(function* (
+  target: ProjectSessionTarget,
+  allowCreate: boolean,
+) {
+  const resolution = yield* observeResolution(target, allowCreate);
+  const runnable = yield* observeRunnable(target.sessionId).pipe(asError("observe"));
+  return runnable
+    ? Stream.zipLatestWith(resolution, runnable, (resolved, runs) => resolved || !runs).pipe(
+        Stream.changes,
+      )
+    : resolution;
+});
+
 export const observeLifecycle = Effect.fn("ProjectSessions.observeLifecycle")(function* (
   target: ProjectSessionTarget,
   allowCreate = false,
   configuration?: ChatConfiguration,
 ) {
-  return (yield* observeResolution(target, allowCreate)).pipe(
-    Stream.switchMap((resolved) =>
-      resolved
+  return (yield* observeReadOnly(target, allowCreate)).pipe(
+    Stream.switchMap((readOnly) =>
+      readOnly
         ? Stream.succeed(inactiveLifecycle(target.sessionId))
         : Stream.unwrap(
             Effect.gen(function* () {
@@ -568,9 +583,9 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
   /** A new identity (for example, a command-only first turn) starts with this configuration. */
   configuration?: ChatConfiguration,
 ) {
-  return (yield* observeResolution(target, allowCreate)).pipe(
-    Stream.switchMap((resolved) =>
-      resolved
+  return (yield* observeReadOnly(target, allowCreate)).pipe(
+    Stream.switchMap((readOnly) =>
+      readOnly
         ? Stream.fromEffect(
             inspect(target).pipe(Effect.map((preview) => projectPreviewSnapshot(preview))),
           ).pipe(Stream.map((snapshot) => ({ _tag: "Preview" as const, revision: 0, snapshot })))

@@ -62,7 +62,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     if (this.props.coordinator || !this.props.allowIntegrationSelection || this.needsModelSelection)
       return undefined;
     if (this.integration === "pi") return this.catalog.integrations.hasCustom ? "Pi" : undefined;
-    return this.catalog.integrations.available(this.integration)?.name ?? this.integration;
+    return this.catalog.integrations.nameOf(this.integration);
   }
 
   get needsModelSelection() {
@@ -104,6 +104,8 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
         : `${this.ownerLabel} is unavailable.`;
     }
     if (this.integrationStatus === "Not verified") return this.catalog.integrations.error?.message;
+    if (this.integration !== "pi" && this.catalog.problem(this.integration))
+      return this.catalog.problem(this.integration);
     return this.deferred || this.props.coordinator ? this.directory.error?.message : undefined;
   }
 
@@ -151,7 +153,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get integrationName() {
-    return this.catalog.integrations.available(this.integration)?.name ?? this.integration;
+    return this.catalog.integrations.nameOf(this.integration);
   }
 
   get supportsAttachments() {

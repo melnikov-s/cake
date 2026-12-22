@@ -16,6 +16,8 @@ export const SessionBinding = Schema.Struct({
   createdAt: epochMillis,
   configuration: Schema.optionalKey(SessionChatConfiguration),
   name: Schema.optionalKey(Schema.String),
+  /** Shown until the session has a name, which may be never without a Utility model. */
+  fallbackTitle: Schema.optionalKey(Schema.String),
   modifiedAt: Schema.optionalKey(epochMillis),
   messageCount: Schema.optionalKey(Schema.Int),
   /** Acceptance receipts only. Input text and queue ordering stay native. */
@@ -38,7 +40,13 @@ export interface SessionBinding extends Schema.Schema.Type<typeof SessionBinding
 
 type SessionMetadata = Pick<
   SessionBinding,
-  "name" | "modifiedAt" | "messageCount" | "pendingTurns" | "withdrawnInputs" | "configuration"
+  | "name"
+  | "fallbackTitle"
+  | "modifiedAt"
+  | "messageCount"
+  | "pendingTurns"
+  | "withdrawnInputs"
+  | "configuration"
 >;
 type SessionOwner = Pick<SessionBinding, "integration" | "nativeRef">;
 /** One external session at one location. Only one live Cake binding may own it. */
@@ -151,12 +159,20 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
             operation: "update",
             message: `Cannot update missing session ${sessionId}`,
           });
-        const { name, modifiedAt, messageCount, pendingTurns, withdrawnInputs, configuration } =
-          patch;
+        const {
+          name,
+          fallbackTitle,
+          modifiedAt,
+          messageCount,
+          pendingTurns,
+          withdrawnInputs,
+          configuration,
+        } = patch;
         const next = {
           ...current,
           ...(configuration !== undefined ? { configuration } : null),
           ...(name !== undefined ? { name } : null),
+          ...(fallbackTitle !== undefined ? { fallbackTitle } : null),
           ...(modifiedAt !== undefined ? { modifiedAt } : null),
           ...(messageCount !== undefined ? { messageCount } : null),
           ...(pendingTurns !== undefined
@@ -175,6 +191,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           withdrawnInputs === undefined &&
           configuration === undefined &&
           current.name === next.name &&
+          current.fallbackTitle === next.fallbackTitle &&
           current.messageCount === next.messageCount &&
           current.modifiedAt === next.modifiedAt
         )

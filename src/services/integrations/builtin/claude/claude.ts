@@ -1,0 +1,229 @@
+import { access } from "node:fs/promises";
+import type {
+  Options as ClaudeOptions,
+  SDKControlInitializeResponse,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+  IntegrationCatalog,
+  IntegrationCommand,
+  IntegrationOption,
+  ModelSelection,
+} from "../../../../integration-sdk";
+import {
+  accountLabel,
+  claudeEnvironment,
+  ClaudeUnavailable,
+  findClaude,
+  homeDirectory,
+  isSignedOut,
+  signedOut,
+} from "./program";
+import { sessionNotes } from "./store";
+
+export const provider = "claude";
+const defaultModel = "default";
+const checkedFor = 5 * 60_000;
+const startupTimeout = 60_000;
+/** A company can manage MCP servers here. Claude Code then refuses to ignore other servers. */
+const managedServers = "/Library/Application Support/ClaudeCode/managed-mcp.json";
+
+/** What Claude Code reports about itself when it starts. */
+type Report = Pick<SDKControlInitializeResponse, "account" | "commands" | "models">;
+
+/** Cake keeps one Claude session per chat, so commands that replace the session are left out. */
+const replacesSession = /^\/?(?:clear|new|reset|resume|exit|quit|login|logout)(?:\s|$)/;
+export function refuseCommand(text: string) {
+  const command = replacesSession.exec(text.startsWith("/") ? text : "")?.[0].trim();
+  if (command)
+    throw new Error(`${command} doesn’t work here. Start another session in Cake instead.`);
+}
+export const slashCommands = ({ commands }: Pick<Report, "commands">): IntegrationCommand[] =>
+  commands.flatMap(({ name, description, argumentHint, builtin }) =>
+    replacesSession.test(name)
+      ? []
+      : [
+          {
+            name,
+            ...(description ? { description } : null),
+            ...(argumentHint ? { argumentHint } : null),
+            kind: builtin ? "command" : "skill",
+          },
+        ],
+  );
+
+const effortLevels = ["low", "medium", "high", "xhigh", "max"] as const;
+/** The user's choices, in Claude Code's terms. Anything unset follows their Claude settings. */
+interface ClaudeSelection {
+  readonly model?: string;
+  readonly effort?: (typeof effortLevels)[number];
+}
+export function claudeSelection(selection: ModelSelection | undefined): ClaudeSelection {
+  const { modelId, options } = selection ?? {};
+  const effort = effortLevels.find((level) => level === options?.effort);
+  return {
+    ...(modelId && modelId !== defaultModel ? { model: modelId } : null),
+    ...(effort ? { effort } : null),
+  };
+}
+
+export async function within<A>(milliseconds: number, work: Promise<A>): Promise<A | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), milliseconds);
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The user's installed Claude Code, shared by every session. */
+export class ClaudeCode {
+  readonly #reports = new Map<string, { readonly at: number; readonly report: Promise<Report> }>();
+  #latest: Report | undefined;
+
+  constructor(readonly env: NodeJS.ProcessEnv) {}
+
+  /** Loaded on first use, so that turning Claude on or starting Cake stays quick. */
+  sdk() {
+    return import("@anthropic-ai/claude-agent-sdk");
+  }
+
+  /** Every start of Claude Code goes through here, so none can use another program or an API key. */
+  async start(prompt: AsyncIterable<SDKUserMessage>, options: ClaudeOptions) {
+    const path = await findClaude(this.env);
+    const { query } = await this.sdk();
+    let errors = "";
+    const running = query({
+      prompt,
+      options: {
+        ...options,
+        pathToClaudeCodeExecutable: path,
+        env: claudeEnvironment(this.env),
+        // Settings can hold credentials, and other users can read a command line.
+        settingsDelivery: "initialize",
+        stderr: (text) => {
+          errors = `${errors}${text}`.slice(-2_000);
+        },
+      },
+    });
+    try {
+      const report = await within(startupTimeout, running.initializationResult());
+      if (!report) throw new ClaudeUnavailable("Claude Code took too long to start. Try again.");
+      if (isSignedOut(report.account)) throw signedOut(this.env);
+      this.#latest = report;
+      return { query: running, report };
+    } catch (error) {
+      running.close();
+      if (error instanceof ClaudeUnavailable) throw error;
+      const reason = errors.trim().split("\n").at(-1) || (error instanceof Error && error.message);
+      throw new ClaudeUnavailable(
+        `Claude Code could not start.${reason ? ` It said: ${reason}` : ""}`,
+      );
+    }
+  }
+
+  /** Starts Claude Code just long enough to read its report. Sends no message and runs no hooks. */
+  async #ask(workingDirectory: string | undefined): Promise<Report> {
+    const done = new AbortController();
+    const managed = await access(managedServers).then(
+      () => true,
+      () => false,
+    );
+    const { query, report } = await this.start(silence(done.signal), {
+      cwd: workingDirectory ?? homeDirectory(this.env),
+      persistSession: false,
+      settings: { disableAllHooks: true },
+      ...(managed ? null : { strictMcpConfig: true }),
+    });
+    done.abort();
+    query.close();
+    return report;
+  }
+
+  /** Remembered for a few minutes. A failure is not, so signing in takes effect at once. */
+  report(workingDirectory?: string, refresh = false): Promise<Report> {
+    const key = workingDirectory ?? "";
+    const known = this.#reports.get(key);
+    if (known && !refresh && Date.now() - known.at < checkedFor) return known.report;
+    const report = this.#ask(workingDirectory);
+    this.#reports.set(key, { at: Date.now(), report });
+    report.catch(() => {
+      if (this.#reports.get(key)?.report === report) this.#reports.delete(key);
+    });
+    return report;
+  }
+
+  async catalog(refresh = false): Promise<IntegrationCatalog> {
+    // Notice a removed or replaced program even while the last report is still fresh.
+    await findClaude(this.env);
+    const { account, models } = await this.report(undefined, refresh);
+    const label = accountLabel(account);
+    const [first] = models;
+    const modelId = models.some(({ value }) => value === defaultModel)
+      ? defaultModel
+      : first?.value;
+    return {
+      providers: [
+        {
+          id: provider,
+          name: "Claude",
+          authenticated: true,
+          ...(label ? { authLabel: label } : null),
+        },
+      ],
+      models: models.map(({ value, displayName, supportsEffort, supportedEffortLevels }) => ({
+        provider,
+        id: value,
+        name: displayName,
+        reasoning: supportsEffort ?? false,
+        input: ["text", "image"],
+        ...(supportedEffortLevels?.length
+          ? { options: [effortOption(supportedEffortLevels)] }
+          : null),
+      })),
+      ...(modelId ? { defaults: { provider, modelId } } : null),
+    };
+  }
+
+  /**
+   * Copies a conversation up to a message. Claude Code finds a session by ID from any directory,
+   * so the copy can also continue in a new worktree.
+   */
+  async fork(sessionId: string, messageId: string, title: string, dataDir: string | undefined) {
+    const { forkSession } = await this.sdk();
+    const { sessionId: nativeRef } = await forkSession(sessionId, {
+      upToMessageId: messageId,
+      title,
+    });
+    const { instructions } = await sessionNotes(dataDir, sessionId).read();
+    if (instructions) await sessionNotes(dataDir, nativeRef).write({ instructions });
+    return { nativeRef };
+  }
+
+  modelName(modelId: string | undefined) {
+    return this.#latest?.models.find(({ value }) => value === (modelId ?? defaultModel))
+      ?.displayName;
+  }
+}
+
+const effortOption = (choices: readonly string[]): IntegrationOption => ({
+  id: "effort",
+  label: "Effort",
+  type: "select",
+  choices,
+});
+
+/** A prompt that never comes. Claude Code starts, reports, and waits. */
+const silence = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
+  [Symbol.asyncIterator]: () => ({
+    next: () =>
+      new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), {
+          once: true,
+        });
+      }),
+  }),
+});

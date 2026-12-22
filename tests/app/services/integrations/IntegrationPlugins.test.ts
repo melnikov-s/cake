@@ -30,7 +30,8 @@ const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 const approve = () => Effect.succeed(true);
 const decline = () => Effect.succeed(false);
 const plugins = (directory: string) =>
-  IntegrationPluginsLive(directory, `${directory}/integration-data`).pipe(
+  // Built-in integrations have their own tests.
+  IntegrationPluginsLive(directory, `${directory}/integration-data`, []).pipe(
     Layer.provideMerge(
       Layer.sync(IntegrationRegistry, () =>
         makeIntegrationRegistry({

@@ -185,6 +185,13 @@ export class SessionCatalogStore extends Store<{
     );
   }
 
+  /** The integration of a session that can be read but not continued. */
+  readOnlyIntegration(sessionId: string, liveIntegration?: string) {
+    if (!this.integrationUnavailable(sessionId, liveIntegration)) return undefined;
+    const integration = this.find(sessionId)?.integration ?? liveIntegration;
+    return ModelCatalogContext.consume(this)!.integrations.readable(integration);
+  }
+
   find(sessionId: string) {
     return this.props.model.find(sessionId) ?? this.pendingSessionIndex.get(sessionId);
   }

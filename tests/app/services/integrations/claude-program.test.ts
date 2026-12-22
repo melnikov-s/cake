@@ -1,0 +1,224 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { builtinIntegrations } from "../../../../src/services/integrations/builtin/builtinIntegrations";
+import claude from "../../../../src/services/integrations/builtin/claude/adapter";
+import {
+  accountLabel,
+  billedToPlan,
+  isSignedOut,
+  minimumVersion,
+} from "../../../../src/services/integrations/builtin/claude/program";
+import { installFakeClaude } from "../../../helpers/fakeClaude";
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "cake-claude-"));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const catalog = (env: NodeJS.ProcessEnv, refresh = false) =>
+  claude(env).models!.catalog({ refresh });
+
+describe("Claude Code on this computer", () => {
+  it("reports the signed-in account, its models and their effort levels", async () => {
+    const fake = installFakeClaude(root);
+    expect(await catalog({ HOME: root, ...fake.env })).toMatchObject({
+      providers: [{ name: "Claude", authenticated: true, authLabel: "Max plan · ada@example.com" }],
+      models: [
+        {
+          id: "default",
+          name: "Default (recommended)",
+          input: ["text", "image"],
+          options: [{ id: "effort", type: "select", choices: ["low", "medium", "high"] }],
+        },
+        { id: "haiku", name: "Haiku 4.5" },
+      ],
+      defaults: { modelId: "default" },
+    });
+    // The check sends no message, saves nothing and does not set off the user's hooks.
+    const log = fake.log();
+    expect(log.filter(({ event }) => event === "user")).toEqual([]);
+    const start = log.find(({ event }) => event === "start");
+    expect(start?.args).toEqual(
+      expect.arrayContaining(["--no-session-persistence", "--strict-mcp-config"]),
+    );
+    expect(log.find(({ event }) => event === "control")?.request.settings).toEqual({
+      disableAllHooks: true,
+    });
+  });
+
+  it("finds it on PATH or where Anthropic installs it, and says when it is missing", async () => {
+    const fake = installFakeClaude(root);
+    const { CAKE_CLAUDE_EXECUTABLE: _, ...env } = fake.env;
+    const directory = join(fake.executable, "..");
+    await expect(
+      catalog({ ...env, HOME: root, PATH: `/nowhere:${directory}` }),
+    ).resolves.toBeTruthy();
+
+    const home = join(root, "home");
+    const missing = { ...env, HOME: home, PATH: "/nowhere" };
+    await expect(catalog(missing)).rejects.toThrow(
+      "Claude Code isn’t installed, or Cake can’t find it. Install it from",
+    );
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    writeFileSync(join(home, ".local/bin/claude"), `#!/bin/sh\nexec "${fake.executable}" "$@"\n`);
+    chmodSync(join(home, ".local/bin/claude"), 0o755);
+    await expect(catalog(missing)).resolves.toBeTruthy();
+    // An exact choice is never replaced by another program.
+    await expect(
+      catalog({ ...env, HOME: home, CAKE_CLAUDE_EXECUTABLE: join(root, "absent") }),
+    ).rejects.toThrow("isn’t installed");
+  });
+
+  it("cannot be reached from a test that does not name the fake", async () => {
+    await expect(claude().models!.catalog()).rejects.toThrow("isn’t installed");
+  });
+
+  it("says when it is too old, before it starts a session with it", async () => {
+    const fake = installFakeClaude(root, { version: "2.1.99" });
+    await expect(catalog({ HOME: root, ...fake.env })).rejects.toThrow(
+      `Claude Code 2.1.99 is too old. Cake needs ${minimumVersion} or later. Run claude update in Terminal`,
+    );
+    expect(fake.log().map(({ event }) => event)).toEqual(["version"]);
+  });
+
+  it("says when it is signed out, and notices the sign-in without a restart", async () => {
+    const fake = installFakeClaude(root, { signedIn: false });
+    const { models } = claude({ HOME: root, ...fake.env });
+    const signedOut =
+      "Claude Code is signed out. Run claude auth login in Terminal, then try again.";
+    await expect(models!.catalog()).rejects.toThrow(new Error(signedOut));
+    fake.set({ signedIn: true });
+    await expect(models!.catalog()).resolves.toBeTruthy();
+
+    // A key in the environment would have been used, so its owner is told why it was not.
+    fake.set({ signedIn: false });
+    await expect(
+      catalog({ HOME: root, ...fake.env, ANTHROPIC_API_KEY: "sk-secret" }),
+    ).rejects.toThrow("Cake doesn’t use the ANTHROPIC_API_KEY in your environment");
+    expect(fake.log().every(({ apiKey }) => apiKey === undefined || apiKey === null)).toBe(true);
+  });
+
+  it("passes on what it says when it cannot start", async () => {
+    const fake = installFakeClaude(root, { broken: "Your organization blocks this app" });
+    await expect(catalog({ HOME: root, ...fake.env })).rejects.toThrow(
+      "Claude Code could not start. It said: Your organization blocks this app",
+    );
+  });
+
+  it("refuses a model or effort that it does not offer", async () => {
+    const fake = installFakeClaude(root);
+    const { models } = claude({ HOME: root, ...fake.env });
+    const validate = (modelId: string, effort?: string) =>
+      models!.validate!({
+        provider: "claude",
+        modelId,
+        ...(effort ? { options: { effort } } : {}),
+      });
+    await expect(validate("default", "high")).resolves.toBeUndefined();
+    await expect(validate("default", "extreme")).rejects.toThrow("doesn’t support that effort");
+    await expect(validate("haiku", "high")).rejects.toThrow("Haiku 4.5 doesn’t support");
+    await expect(validate("gone")).rejects.toThrow("Claude Code doesn’t offer gone");
+  });
+
+  it("shows a finished session while Claude is off or missing, without running anything", async () => {
+    const fake = installFakeClaude(root);
+    const env = { HOME: root, ...fake.env };
+    const dataDir = join(root, "data");
+    const id = "50000000-0000-4000-8000-00000000000a";
+    const binding = { sessionId: id, integrationId: "cake.claude", nativeRef: id };
+    const running = claude(env);
+    await running.initialize!({ dataDir });
+    const settled = Promise.withResolvers<void>();
+    const session = await running.open({
+      ...binding,
+      dataDir,
+      workingDirectory: root,
+      host: { resources: async () => ({ instructions: "Be brief." }) },
+      emit: (event) => event.type === "settled" && settled.resolve(),
+    });
+    await session.submit({ turnId: "t", text: "Fix the greeting", delivery: "prompt" });
+    await settled.promise;
+    await session.close();
+    const { parts } = await session.snapshot();
+    const starts = fake.log().length;
+
+    for (const [name, value] of Object.entries({ ...env, CAKE_CLAUDE_EXECUTABLE: "/nowhere" }))
+      vi.stubEnv(name, value);
+    const entry = builtinIntegrations.find((builtin) => builtin.id === "cake.claude");
+    const history = await entry!.readHistory!(dataDir);
+    const shown = await history.inspect(binding, root);
+    expect(shown?.parts?.map((part) => part.id)).toEqual(parts?.map((part) => part.id));
+    expect(shown?.usage?.cost).toBe(0.01);
+    // Nor does opening it while Claude is on: only sending needs the program.
+    const missing = await claude().open({
+      ...binding,
+      dataDir,
+      workingDirectory: root,
+      host: { resources: async () => ({ instructions: "Be brief." }) },
+      emit: () => undefined,
+    });
+    expect((await missing.snapshot()).parts).toHaveLength(parts?.length ?? 0);
+    await expect(
+      missing.submit({ turnId: "u", text: "Hello", delivery: "prompt" }),
+    ).rejects.toThrow("Claude Code isn’t installed");
+    expect(await missing.receipt?.("u")).toBeUndefined();
+    await missing.close();
+    expect(fake.log()).toHaveLength(starts);
+
+    // Claude Code tidies away old transcripts. That is not an empty conversation.
+    rmSync(join(fake.config, "projects"), { recursive: true });
+    expect((await history.inspect(binding, root))?.parts).toEqual([
+      expect.objectContaining({ title: "Claude Code no longer has this conversation" }),
+    ]);
+    // An ID typed into Attach Session that matches nothing is refused.
+    expect(await history.inspect({ ...binding, sessionId: "other", nativeRef: "../x" }, root)).toBe(
+      undefined,
+    );
+  });
+
+  it("names who pays", () => {
+    const subscription = {
+      subscriptionType: "Claude Pro",
+      email: "a@b.c",
+      tokenSource: "claude.ai",
+    };
+    expect(accountLabel(subscription)).toBe("Pro plan · a@b.c");
+    expect(accountLabel({ ...subscription, apiKeySource: "apiKeyHelper" })).toBe(
+      "API key from apiKeyHelper · a@b.c",
+    );
+    expect(accountLabel({ apiProvider: "bedrock" })).toBe("Amazon Bedrock");
+    expect(isSignedOut({ tokenSource: "none", apiKeySource: "none" })).toBe(true);
+    expect(isSignedOut({ tokenSource: "none", apiKeySource: "apiKeyHelper" })).toBe(false);
+    // An older report that leaves the field out proves nothing.
+    expect(isSignedOut({})).toBe(false);
+    // A token is what gets charged, even when Claude Code also knows an email address.
+    expect(accountLabel({ email: "a@b.c", tokenSource: "ANTHROPIC_AUTH_TOKEN" })).toBe(
+      "Token from ANTHROPIC_AUTH_TOKEN · a@b.c",
+    );
+  });
+
+  it("counts only a clear report of a subscription as the plan", () => {
+    const plan = { subscriptionType: "max", email: "a@b.c", tokenSource: "claude.ai" };
+    for (const account of [
+      plan,
+      { ...plan, apiKeySource: "none", apiProvider: "firstParty" as const },
+      { subscriptionType: "Claude Pro" },
+    ])
+      expect(billedToPlan(account), JSON.stringify(account)).toBe(true);
+    for (const account of [
+      {},
+      { email: "a@b.c" },
+      { ...plan, tokenSource: "ANTHROPIC_AUTH_TOKEN" },
+      { ...plan, apiKeySource: "apiKeyHelper" },
+      { ...plan, apiProvider: "gateway" as const },
+      { apiProvider: "bedrock" as const },
+    ])
+      expect(billedToPlan(account), JSON.stringify(account)).toBe(false);
+  });
+});

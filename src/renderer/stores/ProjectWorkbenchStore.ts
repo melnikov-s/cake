@@ -228,6 +228,13 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     );
   }
 
+  readOnlyIntegration(sessionId: string) {
+    return this.props.catalog.readOnlyIntegration(
+      sessionId,
+      this.sessionRegistry.peekSession(sessionId)?.model.integration,
+    );
+  }
+
   canSubmitSession(sessionId: string) {
     if (this.integrationUnavailable(sessionId)) return false;
     if (!this.isActiveSession(sessionId) || this.sessionRegistry.isForkPreview(sessionId))

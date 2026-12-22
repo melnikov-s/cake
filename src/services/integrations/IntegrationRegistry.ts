@@ -1,5 +1,9 @@
-import { Context, Effect, Schema, type Scope } from "effect";
-import type { CakeIntegration, IntegrationDescriptor } from "../../integration-sdk";
+import { Context, Effect, Queue, Schema, Stream, type Scope } from "effect";
+import type {
+  CakeIntegration,
+  IntegrationDescriptor,
+  IntegrationHistory,
+} from "../../integration-sdk";
 import type { CakeSessionRuntimeAcquireOptions } from "../integrations/CakeSessionRuntimes";
 
 export class IntegrationUnavailable extends Schema.TaggedError<IntegrationUnavailable>()(
@@ -14,6 +18,7 @@ type SessionFactory = (
   options: CakeSessionRuntimeAcquireOptions,
   scope: Scope.Scope,
 ) => CakeIntegration;
+export type IntegrationReader = Pick<CakeIntegration, "id" | "capabilities" | "history">;
 interface LiveSessions {
   readonly count: (id: string) => number;
   readonly close: (id: string) => Effect.Effect<void>;
@@ -39,6 +44,15 @@ export class IntegrationRegistry extends Context.Service<
     readonly remove: (id: string) => Effect.Effect<void, IntegrationUnavailable>;
     /** Say why a known ID is not registered, instead of asking the user to reinstall it. */
     readonly explainMissing: (id: string, message: string) => Effect.Effect<void>;
+    /** Whether sessions of this integration can run, now and after every change. */
+    readonly availability: (id: string) => Stream.Stream<boolean>;
+    /** Lets a known ID that is not registered still show its sessions. Loaded on first use. */
+    readonly keepReadable: (
+      id: string,
+      history: () => Promise<IntegrationHistory>,
+    ) => Effect.Effect<void>;
+    /** What can read this integration's sessions, even while they cannot run. */
+    readonly reader: (id: string) => Effect.Effect<IntegrationReader, IntegrationUnavailable>;
     /** Live sessions of the given integration, e.g. for an update warning. */
     readonly activeSessions: (id: string) => Effect.Effect<number>;
     /** The session service reports and closes live sessions of a retired (removed or
@@ -52,6 +66,11 @@ export function makeIntegrationRegistry(
 ) {
   const installed = new Map<string, CakeIntegration>([[builtin.id, builtin]]);
   const missing = new Map<string, string>();
+  const readers = new Map<string, () => Promise<IntegrationHistory>>();
+  const watchers = new Set<() => void>();
+  const changed = () => {
+    for (const notify of watchers) notify();
+  };
   const sessions = new Set<LiveSessions>();
   const get = Effect.fn("IntegrationRegistry.get")(function* (id = builtin.id) {
     const integration = installed.get(id);
@@ -113,6 +132,38 @@ export function makeIntegrationRegistry(
           message: `Invalid or duplicate integration: ${id}`,
         });
       installed.set(id, integration);
+      changed();
+    }),
+    availability: (id) =>
+      Stream.callback<boolean>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const notify = () => Queue.offerUnsafe(queue, installed.has(id));
+            watchers.add(notify);
+            notify();
+            return notify;
+          }),
+          (notify) =>
+            Effect.sync(() => {
+              watchers.delete(notify);
+            }),
+        ),
+      ).pipe(Stream.changes),
+    keepReadable: (id, history) =>
+      Effect.sync(() => {
+        readers.set(id, history);
+      }),
+    reader: Effect.fn("IntegrationRegistry.reader")(function* (id) {
+      const load = installed.has(id) ? undefined : readers.get(id);
+      if (!load) return yield* get(id);
+      return yield* Effect.tryPromise({
+        try: async (): Promise<IntegrationReader> => ({ id, history: await load() }),
+        catch: (error) =>
+          new IntegrationUnavailable({
+            integration: id,
+            message: `This conversation can’t be read: ${String(error)}`,
+          }),
+      });
     }),
     explainMissing: (id, message) =>
       Effect.sync(() => {
@@ -135,12 +186,14 @@ export function makeIntegrationRegistry(
       if (id === builtin.id) return yield* builtinUnchanged(id);
       const previous = installed.get(id);
       installed.set(id, integration);
+      changed();
       if (previous) yield* retire(previous, `Updated ${id}; previous instance`);
     }),
     remove: Effect.fn("IntegrationRegistry.remove")(function* (id) {
       if (id === builtin.id) return yield* builtinUnchanged(id);
       const integration = yield* get(id);
       installed.delete(id);
+      changed();
       yield* retire(integration, `Removed ${id};`);
     }),
   });

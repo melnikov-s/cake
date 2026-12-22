@@ -110,6 +110,8 @@ async function isolated(
         ...process.env,
         CAKE_HOME: cakeHome,
         CAKE_ELECTRON_SMOKE: "1",
+        // Installed integrations only. With no built-in one, Settings has nothing to manage at first.
+        CAKE_SMOKE_BUILTIN_INTEGRATIONS: "[]",
         CAKE_ELECTRON_USER_DATA: join(root, "user-data"),
         CAKE_SCRIPTED_DIRECTORY: native,
         CAKE_RICH_GATE: join(project, "release-report"),

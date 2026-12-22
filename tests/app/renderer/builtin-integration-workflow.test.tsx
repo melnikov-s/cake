@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IntegrationPluginInfo } from "../../../src/contracts/integrations/plugins";
+import type { IntegrationCatalogInfo } from "../../../src/contracts/models/catalog";
 import type { Client } from "../../../src/renderer/client/Client";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -135,6 +136,85 @@ describe("Built-in integrations", () => {
     expect(root.projectSessionObservationTargets.map((entry) => entry.sessionId)).toEqual([
       bound.sessionId,
     ]);
+  });
+
+  it("shows a session that can be read while its integration is off, and turns it on there", async () => {
+    let entries: IntegrationPluginInfo[] = [pi, { ...off, readable: true }];
+    const setEnabled = vi.fn<Client["integrationPlugins"]["setEnabled"]>(async () => {
+      entries = [pi, { ...on, readable: true }];
+      return entries;
+    });
+    using f = createRendererStoreFixture({
+      projects: [project],
+      sessions: [bound],
+      client: { integrationPlugins: { list: async () => entries, setEnabled } },
+    });
+    const { root } = f;
+    await root.navigationStore.openSession(bound.sessionId);
+    using _view = unmountOnDispose(
+      render(
+        <StoreProvider store={root}>
+          <ProjectConversationSurface browserMode={false} />
+        </StoreProvider>,
+      ),
+    );
+    const notice = await screen.findByText(
+      "Fixture is turned off. Turn it on to continue this session.",
+    );
+    // The conversation itself is on screen and is read, but nothing can be sent.
+    expect(screen.queryByText("Turn on Fixture to reopen this session.")).toBeNull();
+    expect(root.projectSessionObservationTargets.map((entry) => entry.sessionId)).toEqual([
+      bound.sessionId,
+    ]);
+    const { conversationSessionStore } = root.sessionRegistry.findSession(bound.sessionId)!;
+    conversationSessionStore.chatStore.setDraft("hello");
+    expect(conversationSessionStore.canSubmit).toBe(false);
+
+    entries = [pi, { ...on, readable: true, error: "No permission" }];
+    await act(async () => root.modelCatalogStore.integrations.load());
+    expect(screen.getByText("Fixture could not start: No permission")).toBeTruthy();
+    entries = [pi, { ...off, readable: true }];
+    await act(async () => root.modelCatalogStore.integrations.load());
+    await userEvent.click(screen.getByRole("button", { name: "Turn on Fixture" }));
+    expect(setEnabled).toHaveBeenCalledWith({ id: off.id, enabled: true }, expect.anything());
+    await waitFor(() => expect(notice.isConnected).toBe(false));
+  });
+
+  it("names the account an integration uses, or says why it cannot run and checks again", async () => {
+    const user = userEvent.setup();
+    const signedIn = {
+      integration: off.id,
+      name: "Fixture",
+      providers: [
+        { id: "fixture", name: "Fixture", authenticated: true, authLabel: "Max plan · a@b.c" },
+      ],
+    };
+    let directory: IntegrationCatalogInfo = {
+      integration: off.id,
+      name: "Fixture",
+      providers: [],
+      error: `${off.id}: Fixture agent is signed out. Run fixture login.`,
+    };
+    using f = createRendererStoreFixture({
+      client: {
+        integrationPlugins: { list: async () => [pi, on] },
+        models: {
+          list: async (options) => {
+            options?.onIntegrations?.([directory]);
+            return [base];
+          },
+        },
+      },
+    });
+    const { root } = f;
+    await root.modelCatalogStore.integrations.load();
+    root.settingsStore.selectPage("integrations");
+    using _view = unmountOnDispose(render(<SettingsPage settings={root.settingsStore} />));
+    expect(await screen.findByText("Fixture agent is signed out. Run fixture login.")).toBeTruthy();
+    directory = signedIn;
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Account: Max plan · a@b.c")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 
   it("says whether a default built-in is off or failed to start, and starts on it once it works", async () => {

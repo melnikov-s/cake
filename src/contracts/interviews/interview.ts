@@ -69,10 +69,14 @@ export const InterviewField = Schema.Struct({
         Schema.Struct({
           value: Schema.String.check(Schema.isMaxLength(256)),
           label: Schema.String.check(Schema.isMaxLength(512)),
+          /** One muted line under the label. */
+          description: Schema.optional(Schema.String.check(Schema.isMaxLength(1_024))),
         }),
       ),
     ).check(Schema.isMaxLength(200)),
   ),
+  /** Lets a select take several options. Its answer is then an array. */
+  multiple: Schema.optional(Schema.Boolean),
 });
 export interface InterviewField extends Schema.Schema.Type<typeof InterviewField> {}
 

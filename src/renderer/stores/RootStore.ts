@@ -964,7 +964,8 @@ export class RootStore extends Store<{
     return this.sessionRegistry.observationRetention.sessions
       .filter(
         (session) =>
-          !this.projectWorkbenchStore.integrationUnavailable(session.sessionId) &&
+          (!this.projectWorkbenchStore.integrationUnavailable(session.sessionId) ||
+            this.projectWorkbenchStore.readOnlyIntegration(session.sessionId)) &&
           this.projectWorkbenchStore.canObserveWorkingDirectory(session.workspacePath),
       )
       .map((session) => {

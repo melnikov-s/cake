@@ -23,7 +23,7 @@ export function createCakeInterviewOperations(
       guidance: [
         "When requirements gathering involves multiple questions or design decisions, use an interview. Present recommended defaults first. Collect independent answers in one structured form.",
         "Ask one question at a time only when later questions depend on earlier answers or the user wants to discuss each decision. Use chat for follow-up questions that depend on submitted answers.",
-        "Fields are optional: schema must accept {}. Selects allow freeform; recommended choice first, no Other option needed.",
+        "Fields are optional: schema must accept {}. Selects allow freeform; recommended choice first, no Other option needed. multiple: true takes several and answers with an array.",
       ],
       inputSchema: Schema.Struct({ request: InterviewDefinition }),
       examples: [

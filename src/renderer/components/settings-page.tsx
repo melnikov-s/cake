@@ -352,10 +352,7 @@ export const SettingsPage = observer(function SettingsPage({
           )}
 
           {activePage === "integrations" && (
-            <SettingsIntegrationsSection
-              integrations={providers.catalog.integrations}
-              browserMode={browserMode}
-            />
+            <SettingsIntegrationsSection catalog={providers.catalog} browserMode={browserMode} />
           )}
           {activePage === "models" && (
             <div className="grid gap-5">

@@ -19,6 +19,9 @@ export default {
     // Bundled dynamically by the scripted integration tests.
     "tests/integration/fixtures/integration-acceptance-backend.ts",
     "tests/integration/fixtures/restart-backend.ts",
+    "tests/integration/fixtures/claude-backend.ts",
+    // Run as the `claude` program by the Claude integration tests.
+    "tests/fixtures/fake-claude.ts",
     // Bundled dynamically by the isolated tooltip lifecycle Electron test.
     "tests/electron/tooltip-lifecycle-fixture.tsx",
     // Bundled dynamically by the isolated user-message overflow Electron test.

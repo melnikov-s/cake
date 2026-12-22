@@ -84,6 +84,20 @@ export class ModelCatalogStore extends Store {
     );
   }
 
+  /** Why an integration has no models, for a place that already names it. */
+  problem(integration: string) {
+    const error = this.catalogs.find((info) => info.integration === integration)?.error;
+    const owner = `${integration}: `;
+    return error?.startsWith(owner) ? error.slice(owner.length) : error;
+  }
+
+  /** The account an integration uses, as it describes it. */
+  account(integration: string) {
+    return this.catalogs
+      .find((info) => info.integration === integration)
+      ?.providers.find((provider) => provider.authenticated && provider.authLabel)?.authLabel;
+  }
+
   get providerAccounts() {
     const owners = new Set([
       "pi",

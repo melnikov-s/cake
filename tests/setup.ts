@@ -1,6 +1,9 @@
 // React's test-only `act` export is absent from the production build.
 process.env.NODE_ENV = "test";
 
+// Never start the `claude` installed on this computer. A test that needs one names the fake.
+process.env.CAKE_CLAUDE_EXECUTABLE = "/nowhere/claude";
+
 // jsdom has no modal top layer. Electron tests verify real stacking and focus.
 if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.showModal) {
   HTMLDialogElement.prototype.showModal = function () {

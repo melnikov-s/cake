@@ -5,7 +5,18 @@ import {
   refreshIntegrationHost,
 } from "../agent/runtime/agent-resources";
 import { subagentCompletionInput } from "../../contracts/subagents/subagent-report";
-import { Clock, Effect, Exit, PubSub, Queue, Schema, Scope, Semaphore, Stream } from "effect";
+import {
+  Clock,
+  Effect,
+  Exit,
+  PubSub,
+  Queue,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+  Struct,
+} from "effect";
 import { ConversationLifecycle, TurnId } from "../../contracts/conversations/conversation-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -46,6 +57,7 @@ import {
   withCardWarning,
   type OpenSessionCards,
 } from "./cards";
+import { snapshotTitle } from "./attach";
 import { trackRunningTurns } from "./running-turns";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
@@ -209,6 +221,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   // Sidebar metadata mirrors the native transcript, including turns Cake did not submit.
   let savedCount = stored?.messageCount;
   let savedModifiedAt = stored?.modifiedAt;
+  let fallbackTitle = stored?.fallbackTitle;
   let savedNewestId: string | undefined;
   /** Transcript state seen by this open session; reopening an idle session is not activity. */
   let observedCount: number | undefined;
@@ -292,23 +305,31 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const journal =
     retain && integration.capabilities?.recover && session.recover ? journalStore : undefined;
   const journalGate = yield* Semaphore.make(1);
-  const editJournal = (
+  /** Reads, decides and saves as one step, so that no two changes overwrite each other. */
+  const changeJournal = <E>(
     store: RuntimeRecoveryStorage["Service"] | undefined,
-    edit: (
+    change: (
       previous: RuntimeRecoveryRecord | undefined,
       now: number,
-    ) => RuntimeRecoveryRecord | undefined,
+    ) => Effect.Effect<RuntimeRecoveryRecord | undefined, E>,
   ) =>
     store
       ? journalGate.withPermit(
           Effect.gen(function* () {
             const previous = yield* store.get(sessionId);
             if (previous && previous.integration !== integrationId) return;
-            const next = edit(previous, yield* Clock.currentTimeMillis);
+            const next = yield* change(previous, yield* Clock.currentTimeMillis);
             if (next) yield* store.update(next);
           }),
         )
       : Effect.void;
+  const editJournal = (
+    store: RuntimeRecoveryStorage["Service"] | undefined,
+    edit: (
+      previous: RuntimeRecoveryRecord | undefined,
+      now: number,
+    ) => RuntimeRecoveryRecord | undefined,
+  ) => changeJournal(store, (previous, now) => Effect.sync(() => edit(previous, now)));
   /** Only a blocked record keeps the issue that explains it. */
   const withState = (
     record: Omit<RuntimeRecoveryRecord, "state">,
@@ -371,11 +392,55 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     editJournal(journal, (previous) => previous && withState(previous, state));
   const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
     effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
+  /**
+   * Restart replays what the user last saw: running messages, then the queue in its order, with
+   * the new text of messages that differ from `before`. A message that is still being accepted
+   * is in neither, and keeps its place.
+   */
+  const journalQueue = (before: readonly IntegrationInput[] = []) =>
+    changeJournal(queue && journal, (previous) =>
+      run("queue", async () => {
+        if (!previous || !queue) return undefined;
+        const listed = await queue.list();
+        // Without its own report, an integration's queued turns count as executing too.
+        const running = new Set(
+          executingIds.filter((id) => !listed.some(({ turnId }) => turnId === id)),
+        );
+        const inputs = new Map(
+          previous.inputs.flatMap((input) =>
+            running.has(input.turnId) ? [] : [[input.turnId, input] as const],
+          ),
+        );
+        const texts = new Map(before.map(({ turnId, text }) => [turnId, text]));
+        const waiting = listed.flatMap(({ turnId, text }) => {
+          const input = inputs.get(turnId);
+          if (!input) return [];
+          const edited = texts.has(turnId) && texts.get(turnId) !== text;
+          // The reminders saved with a message repeat its old text.
+          return [edited ? { ...Struct.omit(input, ["internal"]), text } : input];
+        });
+        const queued = new Set(waiting.map(({ turnId }) => turnId));
+        const next = waiting.values();
+        const ordered = [
+          ...previous.inputs.filter(({ turnId }) => running.has(turnId)),
+          ...[...inputs.values()].map((input) =>
+            queued.has(input.turnId) ? (next.next().value ?? input) : input,
+          ),
+        ];
+        return ordered.every((input, index) => input === previous.inputs[index])
+          ? undefined
+          : { ...previous, inputs: ordered };
+      }),
+    );
+  let queuedIds: readonly string[] = [];
+  /** Running and queued messages when their order was last saved. */
+  let journaledOrder = "";
   /** The row the warning follows: the last one shown when this session opened. */
   let warnAfter: string | undefined;
   const projectLive = async (value: IntegrationSnapshot) => {
     const queued = await queue?.list();
-    runningTurns.queue((queued ?? []).map((item) => item.turnId));
+    queuedIds = (queued ?? []).map((item) => item.turnId);
+    runningTurns.queue(queuedIds);
     const projected = project(value, queued);
     if (cards?.issue === undefined) return projected;
     warnAfter ??= projected.parts.findLast((part) => !("queuedInput" in part))?.id;
@@ -414,13 +479,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         const snapshot = yield* run("snapshot", () => projectLive(event.snapshot));
         running.clear();
         trackRunning(snapshot.parts);
-        if (status.streaming !== snapshot.streaming)
+        const switched = status.streaming !== snapshot.streaming;
+        if (switched)
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
             sessionId,
             streaming: snapshot.streaming,
           });
         hydrate(event.snapshot);
+        // Work can end without a settlement, when an unread message goes back to the queue.
+        if (switched && !snapshot.streaming) yield* activity;
         // A Cake-submitted turn records metadata once, when it settles.
         const external = !event.snapshot.streaming && turns.size === 0;
         yield* PubSub.publish(updates, {
@@ -433,6 +501,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               : null),
           },
         });
+        // An integration can also change the order by itself.
+        const order = [...executingIds, "", ...queuedIds].join("\n");
+        if (order !== journaledOrder) {
+          journaledOrder = order;
+          yield* journalSafely(journalQueue(), "Could not save the queue order for restart");
+        }
         if (external) yield* syncMetadataSafely(event.snapshot);
         else if (event.snapshot.streaming) {
           observed(event.snapshot);
@@ -544,9 +618,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             });
           const current = hydrate(yield* run("snapshot", () => session.snapshot()));
           const messages = integrationMessages(current);
+          fallbackTitle ??= snapshotTitle(current);
           yield* storage.updateMetadata(sessionId, {
             modifiedAt: lastCompletedAt,
             messageCount: messages.length,
+            ...(fallbackTitle === undefined ? null : { fallbackTitle }),
           });
           observedCount = messages.length;
           savedCount = messages.length;
@@ -899,16 +975,46 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.andThen(effect),
       ),
     );
+  /** Saves the user's change before reporting it done, so that a restart cannot undo it. */
+  const edited = <A>(change: Effect.Effect<A, SessionRuntimeError>) =>
+    guarded(
+      Effect.gen(function* () {
+        if (!queue || !journal) return yield* change;
+        const list = run("queue", () => queue.list());
+        const before = yield* list;
+        const result = yield* change;
+        yield* Effect.gen(function* () {
+          yield* journalQueue(before);
+          const left = new Set((yield* list).map(({ turnId }) => turnId));
+          for (const { turnId } of before)
+            if (
+              !left.has(turnId) &&
+              (yield* run("receipt", async () => receipt?.call(session, turnId))) === "canceled"
+            )
+              yield* journalSettled(turnId, "aborted");
+        }).pipe(
+          Effect.mapError((cause) =>
+            runtimeError(
+              "queue",
+              new Error(
+                `The queue changed, but Cake could not save that for a restart. Check the queue before you change it again. ${runtimeError("queue", cause).message}`,
+              ),
+            ),
+          ),
+        );
+        return result;
+      }),
+    );
   const handle: CakeSessionHandle = {
     ...commands,
-    clearQueue: () => guarded(commands.clearQueue()),
-    cancelSteering: () => guarded(commands.cancelSteering()),
-    reorderPendingMessage: (input) => guarded(commands.reorderPendingMessage(input)),
-    updateQueuedMessage: (...args) => guarded(commands.updateQueuedMessage(...args)),
-    removeQueuedMessage: (id) => guarded(commands.removeQueuedMessage(id)),
+    clearQueue: () => edited(commands.clearQueue()),
+    cancelSteering: () => edited(commands.cancelSteering()),
+    reorderPendingMessage: (input) => edited(commands.reorderPendingMessage(input)),
+    updateQueuedMessage: (...args) => edited(commands.updateQueuedMessage(...args)),
+    removeQueuedMessage: (id) => edited(commands.removeQueuedMessage(id)),
     setQueuePaused: (paused) => guarded(commands.setQueuePaused(paused)),
-    steerQueuedMessage: (id) => guarded(commands.steerQueuedMessage(id)),
-    sendQueuedMessageNow: (id) => guarded(commands.sendQueuedMessageNow(id)),
+    steerQueuedMessage: (id) => edited(commands.steerQueuedMessage(id)),
+    sendQueuedMessageNow: (id) => edited(commands.sendQueuedMessageNow(id)),
     executeCommand: (...args) => guarded(commands.executeCommand(...args)),
     queueCommand: (...args) => guarded(commands.queueCommand(...args)),
     editMessage: (...args) => guarded(commands.editMessage(...args)),

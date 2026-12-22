@@ -107,6 +107,14 @@ function displayPart(value: UiPart): UiPart {
       return part;
   }
 }
+/** A message from another session arrives as text in Cake's own envelope. Integrations that
+ * supply parts store it as they received it, so the sender is read from the text, as it is for
+ * plain messages, and never from a field the integration set. */
+function withSender(part: UiPart): UiPart {
+  if (part.kind !== "text" || part.role !== "user") return part;
+  const cross = parseCrossSessionMessage(part.text);
+  return cross ? { ...part, text: cross.text, crossSession: cross.metadata } : part;
+}
 const displayUsage = (usage: SessionUsage) => Struct.pick(usage, ["tokens", "cost", "context"]);
 
 export function projectSnapshot(
@@ -229,7 +237,9 @@ export function projectSnapshot(
   return {
     ...decoded,
     parts: decoded.parts.flatMap((part, index) =>
-      index >= originals.length ? [part] : withCards(displayPart(part), cards, binding.sessionId),
+      index >= originals.length
+        ? [part]
+        : withCards(withSender(displayPart(part)), cards, binding.sessionId),
     ),
   };
 }
@@ -289,7 +299,7 @@ export function projectActivity(
   if (builtin) return decoded;
   switch (decoded.type) {
     case "part-updated":
-      return { ...decoded, part: displayPart(decoded.part) };
+      return { ...decoded, part: withSender(displayPart(decoded.part)) };
     case "usage-updated":
       return { ...decoded, usage: displayUsage(decoded.usage) };
     case "extension-ui":

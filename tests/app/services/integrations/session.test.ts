@@ -10,13 +10,19 @@ import type {
   IntegrationPart,
   IntegrationSnapshot,
 } from "../../../../src/integration-sdk";
+import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import { makeIntegrationRegistry } from "../../../../src/services/integrations/IntegrationRegistry";
 import {
   integrationMessages,
+  projectActivity,
   projectSnapshot,
 } from "../../../../src/services/integrations/projection";
 import { openIntegrationSession } from "../../../../src/services/integrations/session";
 import type { SessionRuntimeUpdate as CakeSessionUpdate } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  RuntimeRecoveryStorageError,
+  type RuntimeRecoveryRecord,
+} from "../../../../src/services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { options } from "../../helpers/piRuntimeFixture";
 
@@ -568,6 +574,33 @@ it("deduplicates queued inputs by turn ID rather than native message ID", () => 
   expect(out.parts).toHaveLength(1);
 });
 
+it("shows who sent a message from another session, only from Cake's own envelope", () => {
+  const metadata = {
+    version: 1,
+    messageId: crypto.randomUUID(),
+    threadId: crypto.randomUUID(),
+    sequence: 1,
+    expectsResponse: true,
+    resultDelivery: "reply",
+    sender: { sessionId: "sender", title: "Project Chat", kind: "cake-chat" },
+  } as const;
+  const part = (id: string, text: string) =>
+    ({ kind: "text", id, role: "user", status: "complete", text }) as const;
+  const parts = [
+    part("real", encodeCrossSessionMessage("Do this", metadata)),
+    // An integration cannot name a sender by itself.
+    { ...part("claimed", "Do that"), crossSession: metadata },
+  ];
+  const out = projectSnapshot(binding, { streaming: false, messages: [], parts });
+  expect(out.parts).toEqual([
+    expect.objectContaining({ id: "real", text: "Do this", crossSession: metadata }),
+    part("claimed", "Do that"),
+  ]);
+  expect(
+    projectActivity(binding.sessionId, { type: "part-updated", part: parts[0]! }, false),
+  ).toMatchObject({ part: { text: "Do this", crossSession: metadata } });
+});
+
 it("the queue retains an unrelated tool sharing its turn ID", () => {
   const queueTurn = crypto.randomUUID();
   const snapshot: IntegrationSnapshot = {
@@ -747,6 +780,115 @@ it.effect(
       });
       expect((yield* handle.snapshot()).queuePaused).toBe(false);
     }).pipe(Effect.provide(metadata)),
+);
+
+/** The queued fixture with everything a restart needs, over a journal that can fail. */
+const openJournaled = Effect.fn("Test.openJournaled")(function* () {
+  const journal: { record?: RuntimeRecoveryRecord; broken?: boolean } = {};
+  const integration: CakeIntegration = {
+    ...queuedIntegration,
+    capabilities: {
+      ...queuedIntegration.capabilities,
+      attachments: true,
+      recover: true,
+      receipts: true,
+    },
+    async open(request) {
+      const session = await queuedIntegration.open(request);
+      const removed = new Set<string>();
+      return {
+        ...session,
+        recover: async () => undefined,
+        receipt: async (id) => (removed.has(id) ? "canceled" : undefined),
+        queue: {
+          ...session.queue!,
+          async remove(id) {
+            await session.queue!.remove(id);
+            removed.add(id);
+          },
+        },
+      };
+    },
+  };
+  const { handle } = yield* openIntegrationSession({
+    integration,
+    binding: { ...binding, integrationId: integration.id },
+    storage: yield* SessionBindingStorage,
+    cleanupScope: yield* Scope.Scope,
+    host,
+    retain: () => Effect.void,
+    options: options(),
+    recovery: {
+      list: () => Effect.succeed([]),
+      get: () => Effect.succeed(journal.record),
+      update: (record) =>
+        journal.broken
+          ? Effect.fail(
+              new RuntimeRecoveryStorageError({ operation: "write", message: "Disk full" }),
+            )
+          : Effect.sync(() => {
+              journal.record = record;
+            }),
+      remove: () => Effect.void,
+    },
+  });
+  return { handle, journal };
+});
+
+it.effect("saves a queue edit for a restart before it reports the edit done", () =>
+  Effect.gen(function* () {
+    const { handle, journal } = yield* openJournaled();
+    const [first, second, third] = [0, 1, 2].map(() => crypto.randomUUID());
+    const reminders = (text: string) => ({
+      _tag: "UserWithReminders" as const,
+      notices: [],
+      text,
+      userText: text,
+    });
+    const file = { kind: "file" as const, name: "a.txt", path: "/tmp/a.txt" };
+    for (const [id, text] of [
+      [first!, "one"],
+      [second!, "two"],
+      [third!, "three"],
+    ] as const)
+      yield* handle.submit({
+        ...input(id, "follow-up", text),
+        attachments: [file],
+        internal: reminders(text),
+      });
+    // This integration does not say which turns are running, so Cake counts the queued ones too.
+    expect((yield* handle.snapshot()).streaming).toBe(true);
+    const saved = () => journal.record?.inputs.map(({ turnId, text }) => [turnId, text]);
+
+    yield* handle.updateQueuedMessage(first!, "changed");
+    expect(saved()).toEqual([
+      [first, "changed"],
+      [second, "two"],
+      [third, "three"],
+    ]);
+    // The reminders repeat the old words, so only the edited message loses them.
+    expect(journal.record?.inputs.map(({ internal }) => internal?._tag)).toEqual([
+      undefined,
+      "UserWithReminders",
+      "UserWithReminders",
+    ]);
+    expect(journal.record?.inputs[0]?.attachments).toEqual([file]);
+
+    yield* handle.removeQueuedMessage(second!);
+    expect(saved()).toEqual([
+      [first, "changed"],
+      [third, "three"],
+    ]);
+    expect(journal.record?.canceledInputIds).toEqual([second]);
+
+    journal.broken = true;
+    const failure = yield* Effect.flip(handle.updateQueuedMessage(third!, "unsaved"));
+    expect(failure.message).toMatch(/could not save that for a restart.*Disk full/);
+    expect(yield* handle.listQueuedMessages()).toEqual({
+      followUp: ["changed", "unsaved"],
+      steering: [],
+    });
+  }).pipe(Effect.provide(metadata)),
 );
 
 const externalOwner = (

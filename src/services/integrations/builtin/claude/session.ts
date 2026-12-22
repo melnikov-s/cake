@@ -1,0 +1,951 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AccountInfo,
+  Query,
+  SDKMessage,
+  SDKResultMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { Option, type Schema } from "effect";
+import type {
+  InputReceipt,
+  IntegrationCommand,
+  IntegrationInput,
+  IntegrationPart,
+  IntegrationQueue,
+  IntegrationSession,
+  IntegrationSnapshot,
+  IntegrationUsage,
+  ModelSelection,
+  OpenSessionRequest,
+} from "../../../../integration-sdk";
+import {
+  claudeSelection,
+  provider,
+  refuseCommand,
+  slashCommands,
+  within,
+  type ClaudeCode,
+} from "./claude";
+import type { Conversation } from "./conversation";
+import { deleted, type SavedConversation } from "./history";
+import { claudeMessage, continuation, fromAnotherSession, nativeId } from "./input";
+import { claudeInstructions, fingerprint } from "./instructions";
+import { contentBlocks, findTranscript, readTranscript, toolReport } from "./native";
+import {
+  accountLabel,
+  agentsFileSettings,
+  billedToPlan,
+  ClaudeUnavailable,
+  signedOut,
+  userChoices,
+} from "./program";
+import { olderPage, pageOf } from "./snapshot";
+import type { Notes, sessionNotes } from "./store";
+import { answerClaude, cakeServer } from "./tools";
+
+/** Cake manages worktrees, and has no plan approval. */
+const unavailableTools = ["EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode"];
+const stopTimeout = 5_000;
+/** Streaming text is redrawn at most this often. */
+const frame = 50;
+const suggestAfter = 500;
+const statusKey = "claude";
+const resumeText =
+  "Cake restarted while you were working on the previous message. Continue from where you stopped. Don’t repeat work that is already done.";
+
+/**
+ * Claude Code keeps the system prompt a conversation started with, so that a resumed one stays
+ * cached. When Cake's instructions change, or the session began outside Cake, the next message
+ * carries them.
+ */
+const changedInstructions = (text: string) =>
+  `These are Cake's current instructions for this session. They replace any earlier ones from Cake.\n\n${text}`;
+
+/** Messages for a running Claude Code, sent as they are pushed. */
+class Inbox implements AsyncIterable<SDKUserMessage> {
+  readonly #messages: SDKUserMessage[] = [];
+  #ended = false;
+  #wake: (() => void) | undefined;
+
+  push(message: SDKUserMessage) {
+    this.#messages.push(message);
+    this.#wake?.();
+  }
+  end() {
+    this.#ended = true;
+    this.#wake?.();
+  }
+  async *[Symbol.asyncIterator]() {
+    while (true) {
+      const message = this.#messages.shift();
+      if (message) yield message;
+      else if (this.#ended) return;
+      else
+        await new Promise<void>((resolve) => {
+          this.#wake = resolve;
+        });
+    }
+  }
+}
+
+interface Live {
+  readonly query: Query;
+  readonly inbox: Inbox;
+}
+/** Claude Code, and Cake's instructions as they are now. */
+interface Ready {
+  readonly live: Live;
+  readonly instructions: string;
+}
+/** What one message in Claude Code stands for. */
+interface Active {
+  readonly turnIds: readonly string[];
+  /** Kept until the turn ends, in case Claude Code never saves it. */
+  readonly input?: IntegrationInput;
+  /** Fingerprint of the changed Cake instructions that travel with it. */
+  readonly instructions?: string;
+}
+class Stopped extends Error {}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const notDelivered = (count: number) =>
+  count === 1
+    ? "A message from another session wasn’t delivered, and won’t be sent later."
+    : `${count} messages from other sessions weren’t delivered, and won’t be sent later.`;
+
+/** What another session is told about its message. */
+const neverRead = (reason: string) =>
+  `Claude never read this message, and Cake won’t send it again. ${reason}`;
+
+/** Each of these is shown once, where it last applied. */
+const accountNotice = "claude-account";
+const unsentNotice = "claude-unsent";
+
+type Outcome = "complete" | "failed" | "aborted";
+
+const milliseconds = (timestamp: string | undefined) => {
+  const parsed = timestamp ? Date.parse(timestamp) : Number.NaN;
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+};
+
+/**
+ * One Cake session on the user's Claude Code. Cake holds the queue and sends one message at a
+ * time, because Claude Code merges waiting messages and cannot give one back for editing. The
+ * program starts with the first message, so looking at a session costs nothing.
+ */
+export class ClaudeSession implements IntegrationSession {
+  readonly #claude: ClaudeCode;
+  readonly #request: OpenSessionRequest;
+  readonly #saved: SavedConversation;
+  readonly #conversation: Conversation;
+  readonly #store: ReturnType<typeof sessionNotes>;
+  #notes: Notes;
+  #selection: ModelSelection | undefined;
+  #commands: readonly IntegrationCommand[] = [];
+  #status: string | undefined;
+
+  #live: Live | undefined;
+  #starting: Promise<Live> | undefined;
+  /** What Claude Code is answering, by its ID for each message. */
+  readonly #active = new Map<string, Active>();
+  readonly #pending: IntegrationInput[] = [];
+  readonly #canceled = new Set<string>();
+  #paused = false;
+  /** A message is on its way to Claude Code, or on its way back. Others wait. */
+  #sending = false;
+  /** Claude is working by itself, for example after a background command finished. */
+  #autonomous = false;
+  #stops = 0;
+  #stopping = false;
+  /** Ends the Cake tool calls and questions of the turn that is stopped. */
+  #calls = new AbortController();
+  #idle: (() => void)[] = [];
+  #compactedFrom: number | undefined;
+  #signedOut = false;
+  #explained = false;
+  #closed = false;
+
+  readonly #changed = new Map<string, IntegrationPart>();
+  #redraw: NodeJS.Timeout | undefined;
+  readonly #suggesting: NodeJS.Timeout;
+
+  constructor(
+    claude: ClaudeCode,
+    request: OpenSessionRequest,
+    saved: SavedConversation,
+    store: ReturnType<typeof sessionNotes>,
+  ) {
+    this.#claude = claude;
+    this.#request = request;
+    this.#saved = saved;
+    this.#conversation = saved.conversation;
+    this.#store = store;
+    this.#notes = saved.notes;
+    this.#selection = request.model;
+    this.#suggesting = setTimeout(() => this.#suggest(), suggestAfter);
+  }
+
+  /**
+   * Finds the slash commands of a session the user is only looking at. One that is about to
+   * start gets them from its own program. If Claude Code is missing, that is said when the user
+   * sends something, not while they read.
+   */
+  #suggest() {
+    if (this.#live || this.#starting) return;
+    void this.#claude.report(this.#request.workingDirectory).then(
+      (report) => {
+        if (this.#closed || this.#live || this.#starting) return;
+        this.#commands = slashCommands(report);
+        // Said before the first message, while it can still be changed.
+        this.#checkAccount(report.account);
+        this.#publish();
+      },
+      () => undefined,
+    );
+  }
+
+  // What Cake shows
+
+  async snapshot(): Promise<IntegrationSnapshot> {
+    return this.#snapshot();
+  }
+
+  #snapshot(): IntegrationSnapshot {
+    const { modelId, options } = this.#selection ?? {};
+    const { model } = claudeSelection(this.#selection);
+    const running = this.#active.size > 0 || this.#autonomous;
+    return {
+      messages: this.#conversation.messages,
+      ...pageOf(this.#conversation.parts),
+      streaming: running,
+      activeTurnIds: [...this.#active.values()].flatMap(({ turnIds }) => turnIds),
+      queuePaused: this.#paused,
+      commands: this.#commands,
+      extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
+      model: {
+        provider,
+        modelId: modelId ?? "default",
+        name: this.#claude.modelName(modelId) ?? model ?? "Default",
+        ...(options ? { options } : null),
+      },
+      ...(this.#notes.usage ? { usage: this.#notes.usage } : null),
+    };
+  }
+
+  #publish() {
+    this.#draw();
+    if (!this.#closed) this.#request.emit({ type: "snapshot", snapshot: this.#snapshot() });
+  }
+
+  #draw() {
+    clearTimeout(this.#redraw);
+    this.#redraw = undefined;
+    const parts = [...this.#changed.values()];
+    this.#changed.clear();
+    if (!this.#closed) for (const part of parts) this.#request.emit({ type: "part-updated", part });
+  }
+
+  #show(parts: readonly IntegrationPart[]) {
+    for (const part of parts) this.#changed.set(part.id, part);
+    this.#draw();
+  }
+
+  /** At once if nothing was drawn lately, otherwise with whatever else changes in this frame. */
+  #showSoon(part: IntegrationPart) {
+    this.#changed.set(part.id, part);
+    if (this.#redraw) return;
+    this.#draw();
+    this.#redraw = setTimeout(() => this.#draw(), frame);
+  }
+
+  #setStatus(text: string | undefined) {
+    if (this.#status === text) return;
+    this.#status = text;
+    this.#request.emit({
+      type: "extension-ui",
+      event: { kind: "status", key: statusKey, ...(text ? { text } : null) },
+    });
+  }
+
+  async history(cursor: string) {
+    return olderPage(this.#conversation, cursor);
+  }
+
+  // Sending
+
+  async submit(input: IntegrationInput) {
+    const { turnId, text, displayText = text, delivery } = input;
+    const stops = this.#stops;
+    if ((await this.receipt(turnId)) !== undefined) return;
+    refuseCommand(displayText.trim());
+    const running = delivery === "steer" ? this.#steerable() : undefined;
+    if (running) return this.#send(running, input, true);
+    // Only a direct prompt may overtake a paused queue.
+    if (this.#active.size || this.#sending || (this.#paused && delivery !== "prompt")) {
+      this.#pending.push({ ...input, delivery: "follow-up" });
+      this.#publish();
+      return;
+    }
+    this.#sending = true;
+    try {
+      this.#send(await this.#ready(stops), input);
+      if (input.metadata?.resumeQueue === true) this.#paused = false;
+    } finally {
+      this.#sending = false;
+      void this.#advance();
+    }
+  }
+
+  /** Everything that takes time before a message can go out. A stop in the meantime wins. */
+  async #ready(stops = this.#stops): Promise<Ready> {
+    const instructions = await this.#instructions();
+    const live = await this.#start();
+    if (this.#stops !== stops) throw new Stopped("Stopped before Claude started");
+    return { live, instructions };
+  }
+
+  /** The running turn, if it can still read a message. It never needs instructions again. */
+  #steerable(): Ready | undefined {
+    const live = this.#active.size && !this.#stopping ? this.#live : undefined;
+    return live && { live, instructions: "" };
+  }
+
+  /** Sends at once, so nothing can come between. A message that fails here stays in the queue. */
+  #send({ live, instructions }: Ready, input: IntegrationInput, steer = false) {
+    const { turnId, metadata } = input;
+    const current = fingerprint(instructions);
+    const updated = !steer && instructions !== "" && current !== this.#notes.instructions;
+    const message = claudeMessage(input, updated ? [changedInstructions(instructions)] : [], steer);
+    const queued = this.#pending.findIndex((other) => other.turnId === turnId);
+    if (queued >= 0) this.#pending.splice(queued, 1);
+    const uuid = nativeId(turnId);
+    this.#active.set(uuid, {
+      turnIds: [turnId],
+      input,
+      ...(updated ? { instructions: current } : null),
+    });
+    this.#explained = false;
+    this.#conversation.clearNotice(unsentNotice);
+    this.#conversation.addUser(
+      {
+        uuid,
+        content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+        timestamp: Date.now(),
+      },
+      turnId,
+      metadata?.markdown === true,
+    );
+    this.#publish();
+    live.inbox.push(message);
+  }
+
+  /** Claude has these messages now, and with them any changed instructions. */
+  #received(uuids: readonly string[]) {
+    for (const uuid of uuids) {
+      const instructions = this.#active.get(uuid)?.instructions;
+      if (instructions !== undefined) this.#note({ instructions });
+    }
+  }
+
+  /**
+   * The user's messages that Claude Code never read go back to the front of the queue, to wait.
+   * Returns those from other sessions. They fail instead, because their senders would neither
+   * know to wait nor learn that a message they gave up on was sent later.
+   */
+  #putBack(uuids: readonly string[]) {
+    const undelivered: string[] = [];
+    const inputs = uuids.flatMap((uuid) => {
+      const input = this.#active.get(uuid)?.input;
+      if (!input) return [];
+      if (fromAnotherSession(input)) {
+        undelivered.push(uuid);
+        return [];
+      }
+      this.#active.delete(uuid);
+      this.#conversation.withdraw(uuid, input.turnId);
+      return [{ ...input, delivery: "follow-up" as const }];
+    });
+    this.#pending.unshift(...inputs);
+    return { returned: inputs.length, undelivered };
+  }
+
+  async #instructions() {
+    const { host, workingDirectory } = this.#request;
+    const { readsAgentsFile } = await userChoices(this.#claude.env);
+    return claudeInstructions(host, workingDirectory, readsAgentsFile);
+  }
+
+  #note(notes: Notes) {
+    this.#notes = { ...this.#notes, ...notes };
+    this.#store.write(this.#notes).catch((error: Error) => {
+      console.error("Could not save Claude session details", error);
+    });
+  }
+
+  #start(): Promise<Live> {
+    if (this.#live) return Promise.resolve(this.#live);
+    this.#starting ??= this.#launch().finally(() => {
+      this.#starting = undefined;
+    });
+    return this.#starting;
+  }
+
+  async #launch(): Promise<Live> {
+    const { env } = this.#claude;
+    const { nativeRef, workingDirectory, host } = this.#request;
+    const [{ thinking }, instructions, transcript] = await Promise.all([
+      userChoices(env),
+      this.#instructions(),
+      findTranscript(env, nativeRef),
+    ]);
+    const tools = {
+      tools: () => host.tools ?? [],
+      stopped: () => this.#calls.signal,
+      rowOf: async (tool: string, input: Schema.Json, named?: string) => {
+        // The call can overtake the message that contains it, by a moment.
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          if (named && this.#conversation.hasCall(named)) return named;
+          const row = named ? undefined : this.#conversation.findCall(tool, input, false);
+          if (row) return row;
+          await new Promise((resolve) => setTimeout(resolve, frame));
+        }
+        return this.#conversation.findCall(tool, input, true);
+      },
+    };
+    const inbox = new Inbox();
+    const { query, report } = await this.#claude.start(inbox, {
+      cwd: workingDirectory,
+      ...(transcript ? { resume: nativeRef } : { sessionId: nativeRef }),
+      ...claudeSelection(this.#selection),
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      canUseTool: answerClaude(tools),
+      disallowedTools: unavailableTools,
+      includePartialMessages: true,
+      ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
+      settings: {
+        pluginConfigs: agentsFileSettings,
+        ...(thinking ? { showThinkingSummaries: true } : null),
+      },
+      systemPrompt: {
+        type: "preset",
+        preset: "claude_code",
+        append: instructions,
+        snapshot: true,
+      },
+      ...(tools.tools().length ? { mcpServers: { cake: cakeServer(tools) } } : null),
+    });
+    if (!transcript) {
+      const lost = this.#notes.turn !== undefined && !this.#notes.lost;
+      if (lost) this.#conversation.notice(deleted);
+      this.#note({ instructions: fingerprint(instructions), ...(lost ? { lost } : null) });
+    }
+    this.#checkAccount(report.account);
+    this.#commands = slashCommands(report);
+    const live = { query, inbox };
+    if (this.#closed) {
+      this.#end(live);
+      throw new Error("The session was closed");
+    }
+    this.#live = live;
+    void this.#listen(live);
+    return live;
+  }
+
+  /** The user chose to pay with their plan. A project's Claude settings can change that. */
+  #checkAccount(account: AccountInfo) {
+    if (billedToPlan(account)) return this.#conversation.clearNotice(accountNotice);
+    this.#conversation.notice({
+      id: accountNotice,
+      tone: "warning",
+      title: "This session isn’t using a Claude plan",
+      detail: `Claude Code reports: ${accountLabel(account) ?? "no plan"}. Work here may be billed separately. This project’s Claude settings or your shell can choose a different account than the one in Cake’s settings.`,
+    });
+  }
+
+  #end(live: Live) {
+    live.inbox.end();
+    live.query.close();
+    if (this.#live === live) this.#live = undefined;
+  }
+
+  // Listening
+
+  async #listen(live: Live) {
+    let reason = "";
+    try {
+      for await (const message of live.query) {
+        if (this.#live !== live) return;
+        this.#receive(live, message);
+      }
+    } catch (error) {
+      reason = messageOf(error);
+    }
+    if (this.#live !== live || this.#closed) return;
+    this.#end(live);
+    this.#autonomous = false;
+    this.#setStatus(undefined);
+    if (!this.#active.size) return this.#publish();
+    if (this.#stopping) return this.#settle([...this.#active.keys()], "aborted");
+    // Claude goes on from its transcript, so it would never see a message that is not there.
+    this.#sending = true;
+    const sent = [...this.#active.keys()];
+    const { nativeRef } = this.#request;
+    const saved = await readTranscript(this.#claude.env, nativeRef).catch(() => null);
+    this.#sending = false;
+    if (this.#closed) return;
+    this.#explained = false;
+    const stopped = reason ? `${reason}. ` : "";
+    if (saved === null)
+      return this.#fail(
+        "Claude Code stopped unexpectedly",
+        `${stopped}Cake couldn’t read Claude’s record of this conversation, so it can’t tell whether Claude started on the last message. Check what was done before you send it again.`,
+        sent,
+      );
+    const unsaved = sent.filter((uuid) => !saved?.hasInput(uuid));
+    this.#received(sent.filter((uuid) => !unsaved.includes(uuid)));
+    const { returned, undelivered } = this.#putBack(unsaved);
+    const details = [
+      ...(returned
+        ? [
+            `${returned === 1 ? "A message" : `${returned} messages`} that Claude hadn’t saved went back to the queue. Resume the queue to continue.`,
+          ]
+        : []),
+      ...(undelivered.length ? [notDelivered(undelivered.length)] : []),
+    ];
+    this.#fail(
+      "Claude Code stopped unexpectedly",
+      `${stopped}${details.join(" ") || "Send a message to continue."}`,
+      sent.filter((uuid) => this.#active.has(uuid) && !undelivered.includes(uuid)),
+    );
+    this.#giveUp(undelivered, "Claude Code stopped unexpectedly.");
+  }
+
+  #receive(live: Live, message: SDKMessage) {
+    switch (message.type) {
+      case "stream_event": {
+        if (message.parent_tool_use_id) return;
+        this.#working();
+        const part = this.#conversation.stream(message.event);
+        if (part) this.#showSoon(part);
+        return;
+      }
+      case "assistant": {
+        if (!message.parent_tool_use_id) {
+          this.#working();
+          this.#began();
+        }
+        if (message.supersedes)
+          for (const partId of this.#conversation.remove(new Set(message.supersedes))) {
+            this.#changed.delete(partId);
+            this.#request.emit({ type: "part-removed", partId });
+          }
+        if (message.error === "authentication_failed") this.#signedOut = true;
+        if (message.error) this.#explained = true;
+        return this.#show(
+          this.#conversation.add({
+            uuid: message.uuid,
+            role: "assistant",
+            messageId: message.message.id,
+            model: message.message.model,
+            content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+            timestamp: milliseconds(message.timestamp),
+            apiError: message.error !== undefined,
+            ...(message.parent_tool_use_id
+              ? { parentToolUseId: message.parent_tool_use_id }
+              : null),
+          }),
+        );
+      }
+      case "user": {
+        const { uuid = randomUUID(), origin, isSynthetic, tool_use_result: result } = message;
+        const compactedFrom = this.#compactedFrom;
+        const summary = compactedFrom !== undefined && isSynthetic === true;
+        if (summary) this.#compactedFrom = undefined;
+        const report = Option.getOrUndefined(toolReport(result));
+        return this.#show(
+          this.#conversation.add({
+            uuid,
+            role: summary ? "compaction" : "user",
+            content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+            timestamp: milliseconds(message.timestamp),
+            synthetic: isSynthetic === true || (origin !== undefined && origin.kind !== "human"),
+            ...(summary ? { tokensBefore: compactedFrom } : null),
+            ...(report ? { report } : null),
+            ...(message.parent_tool_use_id
+              ? { parentToolUseId: message.parent_tool_use_id }
+              : null),
+          }),
+        );
+      }
+      case "system":
+        return this.#receiveSystem(message);
+      case "result":
+        return this.#finishTurn(live, message);
+      default:
+    }
+  }
+
+  #receiveSystem(message: Extract<SDKMessage, { type: "system" }>) {
+    switch (message.subtype) {
+      case "compact_boundary":
+        this.#compactedFrom = message.compact_metadata.pre_tokens;
+        return;
+      case "commands_changed":
+        this.#commands = slashCommands(message);
+        return this.#publish();
+      case "local_command_output":
+        return this.#show(this.#conversation.addOutput(message.uuid, message.content));
+      case "status":
+        return this.#setStatus(message.status === "compacting" ? "Compacting" : undefined);
+      case "api_retry":
+        return this.#setStatus(
+          `Claude is busy. Trying again (${message.attempt} of ${message.max_retries})`,
+        );
+      default:
+    }
+  }
+
+  /** Something arrived that no message of the user's asked for. */
+  #working() {
+    this.#setStatus(undefined);
+    if (this.#active.size || this.#autonomous) return;
+    this.#autonomous = true;
+    this.#publish();
+  }
+
+  /** Remembered so that a transcript which later disappears is not taken for an empty one. */
+  #began() {
+    const turnId = [...this.#active.values()].at(-1)?.turnIds.at(-1);
+    if (turnId === undefined || this.#notes.turn?.uuid === nativeId(turnId)) return;
+    this.#note({ turn: { uuid: nativeId(turnId), complete: false } });
+  }
+
+  #finishTurn(live: Live, message: SDKResultMessage) {
+    this.#count(live, message);
+    const { user_message_uuid: last, user_message_uuids: all, origin } = message;
+    const named = all ?? (last ? [last] : undefined);
+    // A background task or another Claude session can have a turn while a message waits.
+    const other = !named && origin !== undefined && origin.kind !== "human";
+    const finished =
+      this.#stopping || (!all && !other)
+        ? [...this.#active.keys()]
+        : (all ?? []).filter((uuid) => this.#active.has(uuid));
+    this.#autonomous = false;
+    this.#received(finished);
+    if (message.subtype === "success" && !message.is_error)
+      return this.#settle(finished, "complete", message.result);
+    const stopped = this.#stopping || message.terminal_reason?.startsWith("aborted") === true;
+    if (stopped) return this.#settle(finished, "aborted");
+    const reason = this.#signedOut
+      ? signedOut(this.#claude.env).message
+      : message.subtype === "success"
+        ? message.result
+        : message.errors.join("\n") || "Claude Code reported an error";
+    // The next message starts again, and checks the sign-in first.
+    let undelivered: readonly string[] = [];
+    if (this.#signedOut) {
+      this.#signedOut = false;
+      this.#explained = false;
+      this.#end(live);
+      const unread = [...this.#active.keys()].filter((uuid) => !finished.includes(uuid));
+      ({ undelivered } = this.#putBack(unread));
+    }
+    this.#fail("Claude couldn’t finish", reason, finished);
+    this.#giveUp(undelivered, reason);
+  }
+
+  /** Tells other sessions that Claude never read their messages. */
+  #giveUp(uuids: readonly string[], reason: string) {
+    if (uuids.length) this.#settle(uuids, "failed", neverRead(reason));
+  }
+
+  #fail(title: string, reason: string, finished: readonly string[] = [...this.#active.keys()]) {
+    if (!this.#explained)
+      this.#conversation.notice({ id: randomUUID(), tone: "error", title, detail: reason });
+    // Whatever went wrong would most likely happen to the next message too. Only the user can
+    // resume, so messages from other sessions alone are tried, and fail where their senders see it.
+    if (this.#pending.some((input) => !fromAnotherSession(input))) this.#paused = true;
+    this.#settle(finished, "failed", reason);
+  }
+
+  #settle(finished: readonly string[], outcome: Outcome, text = "") {
+    const turnIds = finished.flatMap((uuid) => this.#active.get(uuid)?.turnIds ?? []);
+    const complete = outcome === "complete";
+    const answer = this.#conversation.endTurn(turnIds, complete);
+    const last = turnIds.at(-1);
+    if (last !== undefined) this.#note({ turn: { uuid: nativeId(last), complete } });
+    for (const uuid of finished) this.#active.delete(uuid);
+    if (!this.#active.size && !this.#autonomous) this.#show(this.#conversation.interrupt());
+    this.#publish();
+    for (const turnId of turnIds)
+      this.#request.emit({
+        type: "settled",
+        turnId,
+        outcome,
+        ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
+      });
+    if (this.#active.size) return;
+    for (const resolve of this.#idle.splice(0)) resolve();
+    void this.#advance();
+  }
+
+  #count({ query }: Live, message: SDKResultMessage) {
+    const models = Object.values(message.modelUsage);
+    if (!models.length) return;
+    const sum = (count: (model: (typeof models)[number]) => number) =>
+      models.reduce((total, model) => total + count(model), 0);
+    const tokens = {
+      input: sum((model) => model.inputTokens),
+      output: sum((model) => model.outputTokens),
+      cacheRead: sum((model) => model.cacheReadInputTokens),
+      cacheWrite: sum((model) => model.cacheCreationInputTokens),
+    };
+    const report = (context: IntegrationUsage["context"]) => {
+      const usage: IntegrationUsage = {
+        tokens: {
+          ...tokens,
+          total: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
+        },
+        cost: message.total_cost_usd,
+        ...(context ? { context } : null),
+      };
+      this.#note({ usage });
+      if (!this.#closed) this.#request.emit({ type: "usage-updated", usage });
+    };
+    report(this.#notes.usage?.context);
+    query.getContextUsage({ detail: "summary" }).then(
+      ({ totalTokens, rawMaxTokens, maxTokens, percentage }) =>
+        report({
+          tokens: totalTokens,
+          contextWindow: rawMaxTokens || maxTokens,
+          percent: percentage,
+        }),
+      () => undefined,
+    );
+  }
+
+  // Stopping, and the queue
+
+  async stop() {
+    this.#stops += 1;
+    if (this.#pending.length) this.#paused = true;
+    await this.#interrupt();
+  }
+
+  async #interrupt() {
+    this.#calls.abort(new Error("The turn was stopped"));
+    this.#calls = new AbortController();
+    const live = this.#live;
+    if (!live || (!this.#active.size && !this.#autonomous)) return;
+    this.#stopping = true;
+    const idle = this.#active.size
+      ? new Promise<void>((resolve) => {
+          this.#idle.push(resolve);
+        })
+      : Promise.resolve();
+    // Messages sent to steer this turn stop with it. The SDK's types leave the option out.
+    const interrupt: (options: {
+      readonly cancelQueued: boolean;
+    }) => ReturnType<Query["interrupt"]> = live.query.interrupt.bind(live.query);
+    const stopped = await within(
+      stopTimeout,
+      interrupt({ cancelQueued: true }).then(
+        () => idle.then(() => true),
+        () => false,
+      ),
+    );
+    if (!stopped) {
+      this.#end(live);
+      this.#autonomous = false;
+      this.#settle([...this.#active.keys()], "aborted");
+    }
+    this.#stopping = false;
+  }
+
+  /** Sends the next message. It leaves the queue only once Claude Code can take it. */
+  async #advance() {
+    if (this.#paused || this.#active.size || this.#sending || this.#closed) return;
+    if (!this.#pending.length) return;
+    this.#sending = true;
+    let next: IntegrationInput | undefined;
+    try {
+      const ready = await this.#ready();
+      if (!this.#active.size) [next] = this.#pending;
+      if (next) this.#send(ready, next);
+    } catch (error) {
+      // A closing session keeps its messages for the next start of Cake.
+      if (!this.#closed) this.#notSent(error, next);
+    } finally {
+      this.#sending = false;
+    }
+  }
+
+  /** Claude could not start, or refused the `next` message. The user's messages stay queued. */
+  #notSent(error: unknown, next: IntegrationInput | undefined) {
+    const reason = messageOf(error);
+    const stopped = error instanceof Stopped;
+    const undelivered = stopped ? [] : (next ? [next] : this.#pending).filter(fromAnotherSession);
+    for (const { turnId } of undelivered) this.#take(turnId);
+    this.#paused = this.#pending.length > 0;
+    if (!stopped)
+      this.#conversation.notice({
+        id: unsentNotice,
+        tone: "error",
+        title:
+          error instanceof ClaudeUnavailable
+            ? "Claude couldn’t start"
+            : "The next message wasn’t sent",
+        detail: [
+          reason,
+          ...(undelivered.length ? [notDelivered(undelivered.length)] : []),
+          ...(this.#pending.length ? ["Your messages are still in the queue."] : []),
+        ].join(" "),
+      });
+    this.#publish();
+    for (const { turnId } of undelivered)
+      this.#request.emit({
+        type: "settled",
+        turnId,
+        outcome: "failed",
+        message: neverRead(reason),
+      });
+  }
+
+  #take(turnId: string): IntegrationInput {
+    const index = this.#pending.findIndex((input) => input.turnId === turnId);
+    const [input] = index < 0 ? [] : this.#pending.splice(index, 1);
+    if (!input) throw new Error("That message is no longer queued");
+    return input;
+  }
+
+  readonly queue: IntegrationQueue = {
+    list: async () => [...this.#pending],
+    remove: async (turnId) => {
+      this.#take(turnId);
+      this.#canceled.add(turnId);
+      this.#publish();
+      this.#request.emit({ type: "settled", turnId, outcome: "aborted" });
+    },
+    edit: async (turnId, text) => {
+      const index = this.#pending.findIndex((input) => input.turnId === turnId);
+      const input = this.#pending[index];
+      if (!input) throw new Error("That message is no longer queued");
+      refuseCommand(text.trim());
+      this.#pending[index] = { ...input, text, displayText: text };
+    },
+    move: async (turnId, beforeTurnId) => {
+      const input = this.#take(turnId);
+      const index = this.#pending.findIndex((other) => other.turnId === beforeTurnId);
+      this.#pending.splice(index < 0 ? this.#pending.length : index, 0, input);
+    },
+    pause: async (paused) => {
+      this.#paused = paused;
+      this.#publish();
+      await this.#advance();
+    },
+    steer: async (turnId) => {
+      const input = this.#pending.find((other) => other.turnId === turnId);
+      if (!input) throw new Error("That message is no longer queued");
+      const running = this.#steerable();
+      if (!running) throw new Error("Claude isn’t working now. The message is still queued.");
+      this.#send(running, input, true);
+    },
+    sendNow: async (turnId) => {
+      const paused = this.#paused;
+      this.#pending.unshift(this.#take(turnId));
+      this.#paused = false;
+      await this.#interrupt();
+      await this.#advance();
+      // It stays paused if the message could not be sent.
+      if (paused) this.#paused = true;
+    },
+  };
+
+  // Restarts
+
+  async receipt(turnId: string): Promise<InputReceipt | undefined> {
+    if (this.#canceled.has(turnId)) return "canceled";
+    if (this.#pending.some((input) => input.turnId === turnId)) return "pending";
+    const uuid = nativeId(turnId);
+    const consumed =
+      this.#active.has(uuid) || this.#conversation.hasInput(uuid) || this.#saved.hasInput(uuid);
+    return consumed ? "consumed" : undefined;
+  }
+
+  async recover(inputs: readonly IntegrationInput[], paused: boolean) {
+    const { whole } = this.#saved;
+    const unfinished: string[] = [];
+    for (const input of inputs) {
+      const { turnId } = input;
+      const uuid = nativeId(turnId);
+      // Claude Code saves a message only once it starts to answer. The rest are sent again. If
+      // that must wait for the user, another session is told instead that nobody can tell.
+      const waits = whole || paused || !fromAnotherSession(input);
+      if (!this.#saved.hasInput(uuid) && waits) {
+        this.#pending.push({ ...input, delivery: "follow-up" });
+        continue;
+      }
+      this.#conversation.rename(uuid, turnId);
+      const result = this.#conversation.answerTo(turnId);
+      if (result !== undefined)
+        this.#request.emit({ type: "settled", turnId, outcome: "complete", result });
+      else if (paused) this.#request.emit({ type: "settled", turnId, outcome: "aborted" });
+      else if (whole) unfinished.push(turnId);
+      else
+        this.#request.emit({
+          type: "settled",
+          turnId,
+          outcome: "failed",
+          message:
+            "Cake restarted and can’t read all of this conversation, so it can’t tell whether Claude finished.",
+        });
+    }
+    // Claude may have done the work already if part of the conversation is missing.
+    this.#paused = (paused || !whole) && this.#pending.length > 0;
+    if (unfinished.length) await this.#goOn(unfinished);
+    this.#publish();
+    await this.#advance();
+  }
+
+  /** Continues the turn that a restart interrupted. */
+  async #goOn(turnIds: readonly string[]) {
+    const uuid = randomUUID();
+    this.#active.set(uuid, { turnIds });
+    this.#conversation.resume(turnIds);
+    const stops = this.#stops;
+    try {
+      const { inbox } = await this.#start();
+      if (this.#stops === stops) inbox.push({ ...continuation(resumeText), uuid });
+      else this.#settle([uuid], "aborted");
+    } catch (error) {
+      if (this.#closed) return;
+      this.#notSent(error, undefined);
+      this.#settle([uuid], "failed", messageOf(error));
+    }
+  }
+
+  async configure(model: ModelSelection) {
+    const { model: name, effort } = claudeSelection(model);
+    if (this.#live) {
+      await this.#live.query.setModel(name);
+      await this.#live.query.applyFlagSettings({ effortLevel: effort ?? null });
+    }
+    this.#selection = model;
+    this.#publish();
+  }
+
+  async fork(messageId: string, title: string) {
+    return this.#claude.fork(this.#request.nativeRef, messageId, title, this.#request.dataDir);
+  }
+
+  async close() {
+    this.#closed = true;
+    clearTimeout(this.#redraw);
+    clearTimeout(this.#suggesting);
+    this.#calls.abort(new Error("The session was closed"));
+    if (this.#live) this.#end(this.#live);
+    await this.#store.saved();
+  }
+}

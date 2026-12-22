@@ -1,0 +1,61 @@
+import { randomUUID } from "node:crypto";
+import { Schema } from "effect";
+import type { CakeIntegration } from "../../../../integration-sdk";
+import { ClaudeCode } from "./claude";
+import { claudeHistory, loadConversation } from "./history";
+import { ClaudeSession } from "./session";
+import { sessionNotes } from "./store";
+
+export const claudeId = "cake.claude";
+const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
+
+/** Runs sessions on the user's installed Claude Code. See docs/development/integrations.md. */
+export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegration {
+  const program = new ClaudeCode(env);
+  let dataDir: string | undefined;
+  return {
+    id: claudeId,
+    name: "Claude",
+    capabilities: {
+      tools: true,
+      steer: true,
+      queue: true,
+      fork: true,
+      attachments: true,
+      configure: true,
+      receipts: true,
+      recover: true,
+    },
+    initialize(host) {
+      ({ dataDir } = host);
+    },
+    models: {
+      catalog: (request) => program.catalog(request?.refresh),
+      async validate({ modelId, options }, _signal, catalog) {
+        const { models } = catalog ?? (await program.catalog());
+        const model = models.find(({ id }) => id === modelId);
+        if (modelId && !model)
+          throw new Error(`Claude Code doesn’t offer ${modelId}. Choose another model.`);
+        const effort = options?.effort;
+        const levels = model?.options?.find(({ id }) => id === "effort")?.choices ?? [];
+        if (effort !== undefined && !levels.some((level) => level === effort))
+          throw new Error(`${model?.name ?? "This model"} doesn’t support that effort level.`);
+      },
+      inherit: async (parent) => parent,
+    },
+    history: {
+      ...claudeHistory(env, () => dataDir),
+      fork: ({ nativeRef }, _workingDirectory, { messageId, title }) =>
+        program.fork(nativeRef, messageId, title, dataDir),
+    },
+    // Claude Code creates the conversation when the first message arrives.
+    create: async ({ sessionId }) => (isUuid(sessionId) ? sessionId : randomUUID()),
+    async open(request) {
+      const { sessionId, nativeRef, dataDir: directory = dataDir } = request;
+      // A session that Cake created uses Cake's own ID.
+      const existing = isUuid(sessionId) && nativeRef !== sessionId;
+      const saved = await loadConversation(env, directory, nativeRef, existing);
+      return new ClaudeSession(program, request, saved, sessionNotes(directory, nativeRef));
+    },
+  };
+}

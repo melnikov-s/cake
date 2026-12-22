@@ -34,7 +34,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
             <ErrorNotice
               key={info.integration}
               title={`Could not load ${info.name}`}
-              message={info.error}
+              message={providers.catalog.problem(info.integration) ?? info.error}
             />
           ),
       )}

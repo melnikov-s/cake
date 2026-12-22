@@ -91,6 +91,17 @@ export const historyBinding = Effect.fn("Integrations.history.binding")(function
   } satisfies SessionBinding;
 });
 
+/** Whether a session can run, now and after its integration is turned on or off. */
+export const observeRunnable = Effect.fn("Integrations.history.observeRunnable")(function* (
+  sessionId: string,
+) {
+  const storage = yield* Effect.serviceOption(SessionBindingStorage);
+  const registry = yield* Effect.serviceOption(IntegrationRegistry);
+  const row = Option.isSome(storage) ? yield* storage.value.get(sessionId) : undefined;
+  if (!row || row.integration === "pi" || Option.isNone(registry)) return undefined;
+  return registry.value.availability(row.integration);
+});
+
 /** A resolved preview has no runtime. Continue through the same read-only owner;
  * never acquire a runtime just to fetch old rows or retry a failed live page here. */
 export const readColdPage = Effect.fn("Integrations.history.readColdPage")(function* (
@@ -103,7 +114,7 @@ export const readColdPage = Effect.fn("Integrations.history.readColdPage")(funct
       operation: "history",
       message: "Session history is unavailable",
     });
-  const integration = yield* registry.value.get(row.integration);
+  const integration = yield* registry.value.reader(row.integration);
   const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
   const { cards } = yield* loadSessionCards(Option.getOrUndefined(cardStorage), row.sessionId);
   const binding = {
@@ -170,7 +181,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
     );
     return {
       id: row.sessionId,
-      title: row.name ?? row.sessionId,
+      title: row.name ?? row.fallbackTitle ?? row.sessionId,
       created: new Date(row.createdAt).toISOString(),
       modified: new Date(row.modifiedAt ?? row.createdAt).toISOString(),
       messageCount: row.messageCount ?? 0,
@@ -193,7 +204,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
   const inspect: ColdHistory["inspect"] = Effect.fn("Integrations.history.inspect")(
     function* (target: HistoryTarget, options?: InspectOptions) {
       const binding = yield* historyBinding(storage, target);
-      const integration = yield* registry.get(binding.integrationId);
+      const integration = yield* registry.reader(binding.integrationId);
       const history = integration.history;
       if (!history)
         return yield* new SessionError({
@@ -349,8 +360,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
         const row = yield* storage.get(target.sessionId);
         if (row && !atLocation(row, target)) return false;
         if (!row || row.integration === "pi") return yield* native.hasTranscript(target);
-        const integration = yield* registry.get(row.integration);
-        const history = integration.history;
+        const { history } = yield* registry.reader(row.integration);
         if (!history)
           return yield* new SessionError({
             operation: "hasTranscript",

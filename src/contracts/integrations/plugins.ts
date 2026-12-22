@@ -26,6 +26,8 @@ export const IntegrationPluginInfo = Schema.Struct({
   builtin: Schema.Boolean,
   /** Present only on built-in integrations the user can turn on or off. Others are always on. */
   enabled: Schema.optionalKey(Schema.Boolean),
+  /** Built-in integrations whose sessions can be read even while they cannot run. */
+  readable: Schema.optionalKey(Schema.Boolean),
   /** An installed integration that uses a built-in integration's ID, with that built-in's name.
    * The installed one keeps running; the built-in is available once it is removed. */
   replacesBuiltin: Schema.optionalKey(Schema.NonEmptyString),

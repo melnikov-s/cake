@@ -41,9 +41,19 @@ export class IntegrationsStore extends Store {
     return this.selectable.find((entry) => entry.id === id);
   }
 
+  /** Its name, whether or not it can run. An installed one that failed to load has only an ID. */
+  nameOf(id: string) {
+    return this.entries.find((entry) => entry.id === id)?.name ?? id;
+  }
+
   /** A built-in integration the user has not turned on. */
   turnedOff(id: string | undefined) {
     return this.entries.find((entry) => entry.id === id && entry.enabled === false);
+  }
+
+  /** Its sessions can be read although they cannot run. */
+  readable(id: string | undefined) {
+    return this.entries.find((entry) => entry.id === id && entry.readable === true);
   }
 
   unavailable(id: string | undefined, reported = false) {

@@ -1,4 +1,4 @@
-import type { CakeIntegration } from "../../../integration-sdk";
+import type { CakeIntegration, IntegrationHistory } from "../../../integration-sdk";
 
 /** An official integration that ships inside Cake. Everything except `load` is static, so
  * Cake can list it while it is off without evaluating any of its code. */
@@ -12,8 +12,23 @@ export interface BuiltinIntegration {
    * `import()` of the adapter; a static import would load it for everyone. The adapter exports a
    * factory because Node caches modules: turning it off and on again needs a fresh instance. */
   readonly load: () => Promise<{ readonly default: () => CakeIntegration }>;
+  /** Reads saved sessions while the integration is off or cannot start. Called only when the
+   * user looks at one, so it must not start or load the agent itself. `dataDir` is the
+   * integration's private directory. */
+  readonly readHistory?: (dataDir: string) => Promise<IntegrationHistory>;
 }
 
 /** Official integrations, in the order Settings lists them. All are off until the user turns them
  * on. Add an entry only when its adapter works; see docs/development/integrations.md. */
-export const builtinIntegrations: readonly BuiltinIntegration[] = [];
+export const builtinIntegrations: readonly BuiltinIntegration[] = [
+  {
+    id: "cake.claude",
+    name: "Claude",
+    description: "Runs sessions on your installed Claude Code, with your own sign-in and settings.",
+    load: () => import("./claude/adapter"),
+    readHistory: async (dataDir) => {
+      const { claudeHistory } = await import("./claude/history");
+      return claudeHistory(process.env, () => dataDir);
+    },
+  },
+];

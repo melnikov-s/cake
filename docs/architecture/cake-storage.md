@@ -27,7 +27,8 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── session-metadata/
 │   ├── session-families.json
 │   ├── recovery-intents/
-│   ├── session-bindings/          # Which integration owns each custom session
+│   ├── session-bindings/          # Which integration owns each custom session, and its title
+│   ├── integration-data/<id>/     # Private to one integration; Cake never reads it
 │   ├── session-cards/             # Cards Cake published in those sessions
 │   ├── private-workers/
 │   ├── session-coordination.json
@@ -369,6 +370,12 @@ schedule records into the main chat without changing their timing or provenance.
 Any unreconciled occurrence still checks the old chat's Pi receipt before the worker
 can deliver to the new owner. If the schedule write fails, the Side Chat stays open
 and the transcript import can be retried without duplicating dialogue.
+
+### Titles of custom-integration sessions
+
+A session's binding also keeps the first line of its first message as `fallbackTitle`. The session
+list shows it until the session has a name. Without a Utility model that may be always, and the
+list would otherwise show the session ID.
 
 ### Cards in custom-integration sessions
 

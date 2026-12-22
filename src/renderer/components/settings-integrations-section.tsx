@@ -1,19 +1,28 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { observer } from "r-state-tree/react";
-import type { IntegrationsStore } from "../stores/IntegrationsStore";
+import type { ModelCatalogStore } from "../stores/ModelCatalogStore";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { ErrorNotice } from "./error-notice";
 
 export const SettingsIntegrationsSection = observer(function SettingsIntegrationsSection({
-  integrations,
+  catalog,
   browserMode,
 }: {
   browserMode: boolean;
-  integrations: IntegrationsStore;
+  catalog: ModelCatalogStore;
 }) {
+  const { integrations } = catalog;
   const [path, setPath] = useState("");
+  // Only asking a built-in tells whether the program it needs is here, and whose account it
+  // uses. Without one that is on, this page contacts nothing, so it can manage a broken one.
+  const builtinOn = integrations.entries.some((entry) => entry.enabled === true);
+  useEffect(() => {
+    if (builtinOn) void catalog.revalidate();
+  }, [catalog, builtinOn]);
+  const running = (entry: (typeof integrations.entries)[number]) =>
+    entry.id !== "pi" && entry.enabled !== false && !entry.error;
   return (
     <section className="grid gap-1.5" aria-labelledby="installed-integrations">
       <h2 id="installed-integrations" className="px-0.5 text-xs font-semibold text-foreground">
@@ -44,6 +53,26 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
               )}
               {entry.error && (
                 <p className="break-words text-destructive">Unavailable: {entry.error}</p>
+              )}
+              {running(entry) && catalog.account(entry.id) && (
+                <p className="break-words text-muted-foreground">
+                  Account: {catalog.account(entry.id)}
+                </p>
+              )}
+              {running(entry) && catalog.problem(entry.id) && (
+                <div role="status" className="mt-1.5 grid justify-items-start gap-1.5">
+                  <p className="select-text break-words text-destructive">
+                    {catalog.problem(entry.id)}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={catalog.loading}
+                    onClick={() => void catalog.reload()}
+                  >
+                    Check again
+                  </Button>
+                </div>
               )}
             </div>
             {entry.enabled !== undefined ? (

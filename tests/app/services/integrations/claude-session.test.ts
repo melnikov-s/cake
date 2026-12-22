@@ -1,0 +1,1668 @@
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { it } from "@effect/vitest";
+import { Effect, Fiber, Stream } from "effect";
+import { afterEach, expect, vi } from "vitest";
+import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
+import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
+import type { CakeIntegration, IntegrationInput } from "../../../../src/integration-sdk";
+import claude from "../../../../src/services/integrations/builtin/claude/adapter";
+import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  forkOriginal,
+  listOriginals,
+  readOriginal,
+} from "../../../../src/services/integrations/history-sources";
+import * as sidecar from "../../../../src/services/pi/runtime/sidecar-runtime";
+import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
+import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
+import type { FakeClaudeState } from "../../../fixtures/fake-claude";
+import { pixel } from "../../../fixtures/interactive-integration";
+import { installFakeClaude } from "../../../helpers/fakeClaude";
+import {
+  inBackend,
+  openIntegrationSession,
+  sessionId,
+  temporaryRoot,
+  type ToolPart,
+} from "../../helpers/integrationSession";
+
+// Every way Cake can run a Pi model for a widget. The test fails if any is reached.
+vi.mock("../../../../src/services/pi/runtime/sidecar-runtime", () => {
+  const model = (name: string) =>
+    vi.fn(async () => {
+      throw new Error(`A Pi model ran: ${name}`);
+    });
+  return {
+    runInlineWidgetGeneration: model("generation"),
+    runInlineWidgetRepair: model("repair"),
+    runInlineWidgetVisualReview: model("review"),
+  };
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+const configuration = {
+  integration: "cake.claude",
+  provider: "claude",
+  modelId: "default",
+  thinkingLevel: "off",
+  fastMode: false,
+} as const;
+const openSession = openIntegrationSession({ configuration });
+type Session = Effect.Success<typeof openSession>;
+const directories = (root: string) => ({
+  workingDirectory: root,
+  sessionDirectory: join(root, "sessions"),
+});
+
+/** A project with the fake `claude` installed for it. Each `cake` is one lifetime of Cake. */
+const setup = Effect.fn("Test.setup")(function* (state?: FakeClaudeState) {
+  const root = yield* temporaryRoot;
+  const fake = installFakeClaude(root, state);
+  // A closed program takes a moment to end, and must not write into a directory being removed.
+  yield* Effect.addFinalizer(() => Effect.promise(() => fake.ended()));
+  // The SDK copies a transcript inside Cake's own process, so it reads this from there.
+  vi.stubEnv("CLAUDE_CONFIG_DIR", fake.config);
+  const home = join(root, "home");
+  yield* Effect.promise(() => mkdir(home));
+  const env = { HOME: home, PATH: "/usr/bin:/bin", ANTHROPIC_API_KEY: "sk-secret", ...fake.env };
+  const cake = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const plugin: CakeIntegration = claude(env);
+      const dataDir = join(root, "data");
+      yield* Effect.promise(async () => plugin.initialize?.({ dataDir }));
+      return yield* inBackend(use, root, {
+        ...plugin,
+        open: (request) => plugin.open({ ...request, dataDir }),
+      });
+    });
+  return { root, fake, env, cake };
+});
+
+const controls = (fake: ReturnType<typeof installFakeClaude>, subtype: string) =>
+  fake
+    .log()
+    .flatMap(({ event, request }) =>
+      event === "control" && request.subtype === subtype ? [request] : [],
+    );
+const sent = (fake: ReturnType<typeof installFakeClaude>) =>
+  fake.log().flatMap(({ event, message }) => (event === "user" ? [message.message.content] : []));
+const text = (parts: readonly UiPart[]) =>
+  parts.flatMap((part) =>
+    part.kind === "text" && !part.queuedInput ? [`${part.role}: ${part.text}`] : [],
+  );
+/** The parts of a row that must be the same however the conversation is read. */
+const stable = (parts: readonly UiPart[]) =>
+  parts.map((part) =>
+    part.kind === "tool"
+      ? { ...part, startedAt: null, durationMs: 0 }
+      : part.kind === "text"
+        ? { ...part, renderKey: undefined }
+        : part,
+  );
+const until = Effect.fn("Test.until")(function* <A, R>(
+  read: Effect.Effect<A, unknown, R>,
+  accept: (value: A) => boolean,
+) {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const value = yield* read;
+    if (accept(value)) return value;
+    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+  return yield* Effect.die(new Error("Timed out waiting for the session"));
+});
+const runningTool = (session: Session) =>
+  until(session.rows, (rows) => rows.some((row) => row.state === "running"));
+const notices = (parts: readonly UiPart[]) => parts.filter((part) => part.kind === "notice");
+const queued = (session: Session) =>
+  Effect.map(session.handle.pendingMessages(), ({ items }) => items.map(({ text }) => text));
+const isSession = (arg: string) => /^--(?:session-id|resume)=/.test(arg);
+/** Ends the session's `claude` from outside, as a crash or the system would. */
+const kill = (fake: ReturnType<typeof installFakeClaude>) =>
+  Effect.promise(async () => {
+    const session = fake.log().findLast(({ args }) => args?.some(isSession));
+    process.kill(session?.pid);
+    await fake.ended();
+  });
+const turnId = (index: number) => `20000000-0000-4000-8000-00000000000${index}`;
+/** A message with a known ID, so that a restarted Cake can offer it again. */
+const input = (index: number, text: string) =>
+  ({ turnId: turnId(index), delivery: "prompt", text, attachments: [], markdown: false }) as const;
+/** The same from another session, which is waiting to hear how it went. */
+const delegated = (index: number, text: string) => ({
+  ...input(index, ""),
+  text: encodeCrossSessionMessage(text, {
+    version: 1,
+    messageId: turnId(index),
+    threadId: turnId(9),
+    sequence: 1,
+    expectsResponse: true,
+    sender: { sessionId: "parent", title: "Parent", kind: "project-session" },
+  }),
+});
+/** The words of every message that reached `claude`, without Cake's context. */
+const words = (fake: ReturnType<typeof installFakeClaude>) =>
+  sent(fake).map((content) => String(content.at(-1).text).split("\n\n").at(-1));
+/** The file that Claude Code keeps for the session. */
+const transcriptOf = (fake: ReturnType<typeof installFakeClaude>) =>
+  Effect.promise(async () => {
+    const projects = join(fake.config, "projects");
+    const [directory = ""] = await readdir(projects);
+    return join(projects, directory, `${sessionId}.jsonl`);
+  });
+/** Waits until Cake has recorded that this many turns ended, so that a restart knows it too. */
+const settledCount = ({ settledIds }: { settledIds: readonly string[] }, count: number) =>
+  until(
+    Effect.gen(function* () {
+      const binding = yield* (yield* SessionBindingStorage).get(sessionId);
+      const open = new Set((binding?.pendingTurns ?? []).map((turn) => turn.turnId));
+      return settledIds.filter((id) => !open.has(id)).length;
+    }),
+    (recorded) => recorded >= count,
+  );
+/** The session and what Cake was told about each of its turns. */
+const openWatched = Effect.gen(function* () {
+  const settled: string[] = [];
+  const settledIds: string[] = [];
+  /** Why turns failed, which is what another session gets to read. */
+  const failures = new Map<string, string | undefined>();
+  /** Times that the sidebar was told to look again. */
+  const activity = { count: 0 };
+  const session = yield* openIntegrationSession({
+    configuration,
+    onTurnSettled: ({ turnId, outcome, result, message }) =>
+      Effect.sync(() => {
+        if (outcome === "failed") failures.set(turnId, message);
+        settledIds.push(turnId);
+        settled.push(`${turnId.at(-1)} ${outcome} ${result?.text ?? ""}`.trim());
+      }),
+    onTurnActivityChanged: Effect.sync(() => {
+      activity.count += 1;
+    }),
+  });
+  return { ...session, settled, settledIds, failures, activity };
+});
+
+it.live.each([{ unsaidStops: false }, { unsaidStops: true }])(
+  "streams a turn with thinking, tools and a diff, and shows the same after a restart: %o",
+  (state) =>
+    Effect.gen(function* () {
+      const { root, fake, cake } = yield* setup(state);
+      const live = yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const streamed: UiPart[] = [];
+          yield* session.handle.updates.pipe(
+            Stream.runForEach((update) =>
+              Effect.sync(() => {
+                if (update._tag === "Event" && update.event.type === "part-updated")
+                  streamed.push(update.event.part);
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          expect(yield* session.ask("Fix the greeting")).toMatchObject({
+            outcome: "complete",
+            answer: "The greeting now says **Hello**.",
+          });
+          expect(streamed).toContainEqual(
+            expect.objectContaining({ kind: "reasoning", status: "streaming" }),
+          );
+          expect(streamed).toContainEqual(
+            expect.objectContaining({ kind: "text", role: "assistant", status: "streaming" }),
+          );
+          expect(streamed).toContainEqual(
+            expect.objectContaining({ kind: "tool", name: "bash", state: "running" }),
+          );
+          return yield* until(session.handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+        }),
+      );
+      expect(live.parts.map((part) => (part.kind === "tool" ? part.name : part.kind))).toEqual([
+        "text",
+        "reasoning",
+        "text",
+        "read",
+        "edit",
+        "bash",
+        "text",
+      ]);
+      expect(live.parts.find((part) => part.kind === "tool" && part.name === "edit")).toMatchObject(
+        {
+          state: "success",
+          diff: "@@ -1,1 +1,1 @@\n-Helo\n+Hello",
+          filePath: expect.stringContaining("greeting.txt"),
+        },
+      );
+      expect(live.usage).toEqual({
+        tokens: { input: 100, output: 20, cacheRead: 50, cacheWrite: 10, total: 180 },
+        cost: 0.01,
+        context: { tokens: 1000, contextWindow: 200_000, percent: 0.5 },
+      });
+
+      yield* cake(
+        Effect.gen(function* () {
+          const target = { sessionId, ...directories(root) };
+          const cold = yield* (yield* CakeSessionRuntimes).inspect(target);
+          expect(stable(cold.parts)).toEqual(stable(live.parts));
+          expect(cold.usage).toEqual(live.usage);
+          // Without a Utility model nothing names a session, so its first message does.
+          const listed = yield* (yield* CakeSessionRuntimes).catalogEntry(
+            directories(root),
+            sessionId,
+          );
+          expect(listed).toMatchObject({ title: "Fix the greeting", messageCount: 3 });
+          const originals = yield* listOriginals(target, { sessionId });
+          expect(originals.messages.map(({ role }) => role)).toEqual([
+            "user",
+            "assistant",
+            "assistant",
+          ]);
+          expect(
+            yield* readOriginal(target, { entryId: originals.messages[2]!.entryId }),
+          ).toMatchObject({ text: "The greeting now says **Hello**." });
+
+          // Looking at the session starts nothing except the check that finds its commands.
+          const session = yield* openSession;
+          const reopened = yield* session.handle.snapshot();
+          expect(stable(reopened.parts)).toEqual(stable(live.parts));
+          expect(reopened.usage).toEqual(live.usage);
+          expect(fake.log().filter(({ args }) => args?.includes(`--resume=${sessionId}`))).toEqual(
+            [],
+          );
+          expect(yield* session.ask("And now?")).toMatchObject({ answer: "Echo: And now?" });
+          expect(
+            fake.log().filter(({ args }) => args?.includes(`--resume=${sessionId}`)),
+          ).toHaveLength(1);
+        }),
+      );
+    }),
+);
+
+it.live("runs with full access and the user's settings, never their API key", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    yield* Effect.promise(() => writeFile(join(root, "AGENTS.md"), "Always write tests."));
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Hello");
+        yield* session.ask("Hello again");
+        // A changed instruction reaches Claude once, with the next message.
+        yield* Effect.promise(() => mkdir(join(root, ".agents/skills/board"), { recursive: true }));
+        yield* Effect.promise(() =>
+          writeFile(
+            join(root, ".agents/skills/board/SKILL.md"),
+            "---\nname: board\ndescription: Draw a board\n---\n",
+          ),
+        );
+        yield* session.ask("Draw one");
+        yield* session.ask("Another");
+      }),
+    );
+    const starts = fake.log().filter(({ event }) => event === "start");
+    const session = starts.find(({ args }) => args.includes(`--session-id=${sessionId}`));
+    expect(session?.args).toEqual(
+      expect.arrayContaining([
+        "--permission-mode=bypassPermissions",
+        "--allow-dangerously-skip-permissions",
+        "--include-partial-messages",
+        "--disallowedTools=EnterWorktree,ExitWorktree,EnterPlanMode,ExitPlanMode",
+      ]),
+    );
+    // The user's own settings, hooks, skills and MCP servers all apply.
+    expect(session?.args.join(" ")).not.toMatch(/setting-sources|strict-mcp-config/);
+    expect(fake.log().every(({ apiKey }) => apiKey === undefined || apiKey === null)).toBe(true);
+    expect(JSON.stringify(fake.log())).not.toContain("sk-secret");
+
+    const initialize = controls(fake, "initialize").find((request) => request.sdkMcpServers);
+    expect(initialize.settings.pluginConfigs).toEqual({
+      "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
+    });
+    // Claude Code reads AGENTS.md by itself, so Cake's copy would be a second one.
+    expect(initialize.appendSystemPrompt).toContain("mcp__cake__cake");
+    expect(initialize.appendSystemPrompt).toContain("cake:create-integration");
+    expect(initialize.appendSystemPrompt).not.toContain("Always write tests.");
+    const messages = sent(fake).map((content) => JSON.stringify(content));
+    expect(messages.map((message) => message.includes("Draw a board"))).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+  }),
+);
+
+it.live("keeps Cake's copy of AGENTS.md when the user stopped Claude Code from reading it", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    yield* Effect.promise(async () => {
+      await writeFile(join(root, "AGENTS.md"), "Always write tests.");
+      await writeFile(
+        join(fake.config, "settings.json"),
+        JSON.stringify({ enabledPlugins: { "cc-plugin-agents-md@builtin": false } }),
+      );
+    });
+    yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Hello")));
+    const initialize = controls(fake, "initialize").find((request) => request.sdkMcpServers);
+    expect(initialize.appendSystemPrompt.split("Always write tests.")).toHaveLength(2);
+  }),
+);
+
+it.live("asks Claude's own question on Cake's card, and keeps the answer", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    const rows = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const settled = yield* session.send("Ask me where to deploy");
+        const asked = yield* session.nextQuestion;
+        expect(asked.record.request).toMatchObject({
+          title: "Claude has questions",
+          view: {
+            fields: [
+              {
+                label: "Which region should this deploy to?",
+                type: "select",
+                options: [
+                  { value: "US East", description: "Closest to the database" },
+                  { value: "EU West", description: "Closest to most users" },
+                ],
+              },
+              { label: "What should run afterwards?", multiple: true },
+            ],
+          },
+        });
+        yield* session.respond(asked, {
+          cancelled: false,
+          value: { "question-0": "EU West", "question-1": ["Smoke tests", "a dry run"] },
+        });
+        expect(yield* Fiber.join(settled)).toMatchObject({ outcome: "complete" });
+        const { parts } = yield* session.handle.snapshot();
+        expect(text(parts).at(-1)).toBe(
+          `assistant: Answers: ${JSON.stringify({
+            "Which region should this deploy to?": "EU West",
+            "What should run afterwards?": "Smoke tests, a dry run",
+          })}`,
+        );
+        return yield* session.rows;
+      }),
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({
+        command: "interview.open",
+        state: "success",
+        interview: expect.objectContaining({ sessionId }),
+        interviewResult: expect.objectContaining({ cancelled: false }),
+      }),
+    ]);
+    expect(stable(yield* cake(Effect.flatMap(openSession, (session) => session.rows)))).toEqual(
+      stable(rows),
+    );
+  }),
+);
+
+it.live("tells Claude that a question was skipped, and closes one that is stopped", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const skipped = yield* session.send("Ask me where to deploy");
+        yield* session.respond(yield* session.nextQuestion, { cancelled: true });
+        expect(yield* Fiber.join(skipped)).toMatchObject({ outcome: "complete" });
+        expect(text((yield* session.handle.snapshot()).parts).at(-1)).toBe(
+          "assistant: You skipped the questions.",
+        );
+        const stopped = yield* session.send("Ask me where to deploy");
+        yield* session.nextQuestion;
+        yield* session.handle.abort({ by: "user" });
+        expect(yield* Fiber.join(stopped)).toMatchObject({ outcome: "aborted" });
+        // Claude is stopped first. Told only that its question closed, it would go on without.
+        expect(fake.log().flatMap(({ decision }) => (decision ? [decision.behavior] : []))).toEqual(
+          ["allow"],
+        );
+        expect(yield* session.coordinator.pendingUserInputs()).toEqual([]);
+        expect((yield* session.rows).map((row) => row.state)).toEqual(["success", "interrupted"]);
+        expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
+      }),
+    );
+  }),
+);
+
+it.live.each([{ anonymousCalls: false }, { anonymousCalls: true }])(
+  "shows HTML and a widget that Claude wrote, with calls named: $anonymousCalls",
+  (state) =>
+    Effect.gen(function* () {
+      const { fake, cake } = yield* setup(state);
+      const rows = yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          expect(yield* session.ask("Show the test results")).toMatchObject({
+            outcome: "complete",
+            answer: "Two tests failed.",
+          });
+          expect(yield* session.ask("Build a counter")).toMatchObject({
+            outcome: "complete",
+            answer: "The counter is ready.",
+          });
+          return yield* session.rows;
+        }),
+      );
+      expect(rows.map(({ command, artifactId }) => ({ command, artifactId }))).toEqual([
+        { command: "html.present", artifactId: "test-results" },
+        { command: "widgets.present", artifactId: undefined },
+        { command: "widgets.present", artifactId: "tap-counter" },
+      ]);
+      // Claude looked at the screenshot before it published the widget.
+      expect(rows[1]?.outputContent).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: pixel,
+      });
+      expect(stable(yield* cake(Effect.flatMap(openSession, (session) => session.rows)))).toEqual(
+        stable(rows),
+      );
+      const [cakeTool] = fake.log().find(({ event }) => event === "tools")?.tools ?? [];
+      expect(cakeTool).toMatchObject({
+        name: "cake",
+        _meta: { "anthropic/alwaysLoad": true },
+      });
+      const { sdkMcpServerConfigs } = controls(fake, "initialize").find(
+        (request) => request.sdkMcpServers,
+      );
+      expect(sdkMcpServerConfigs.cake.timeout).toBeGreaterThan(24 * 60 * 60 * 1000);
+      for (const run of [
+        sidecar.runInlineWidgetGeneration,
+        sidecar.runInlineWidgetRepair,
+        sidecar.runInlineWidgetVisualReview,
+      ])
+        expect(run).not.toHaveBeenCalled();
+    }),
+);
+
+it.live("steers a running turn, and settles both messages with one answer", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const settled = yield* session.send("Keep working");
+        yield* runningTool(session);
+        yield* session.handle.steer("Use the other file");
+        expect(yield* Fiber.join(settled)).toMatchObject({ outcome: "complete" });
+        const { parts, streaming } = yield* until(
+          session.handle.snapshot(),
+          (snapshot) => !snapshot.streaming,
+        );
+        expect(streaming).toBe(false);
+        expect(text(parts)).toEqual([
+          "user: Keep working",
+          "assistant: Working on it.",
+          "user: Use the other file",
+          "assistant: Changed course: Use the other file",
+        ]);
+        const answer = parts.at(-1);
+        expect(answer?.kind === "text" && answer.responseToTurnIds).toHaveLength(2);
+        expect(fake.log().at(-1)).toBeDefined();
+      }),
+    );
+    // The same order and grouping when read back.
+    yield* cake(
+      Effect.gen(function* () {
+        const { parts } = yield* (yield* openSession).handle.snapshot();
+        expect(text(parts)).toEqual([
+          "user: Keep working",
+          "assistant: Working on it.",
+          "user: Use the other file",
+          "assistant: Changed course: Use the other file",
+        ]);
+        const answer = parts.at(-1);
+        expect(answer?.kind === "text" && answer.responseToTurnIds).toHaveLength(2);
+      }),
+    );
+  }),
+);
+
+it.live("holds queued messages so they can be edited, moved, removed and sent now", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const { handle } = session;
+        const first = yield* session.send("Keep working");
+        yield* runningTool(session);
+        const ids: string[] = [];
+        for (const message of ["One", "Two", "Three", "Four"])
+          ids.push(yield* handle.followUp(message));
+        const [one, two, three, four] = ids;
+        yield* handle.updateQueuedMessage(two!, "Two, edited");
+        yield* handle.removeQueuedMessage(three!);
+        yield* handle.reorderPendingMessage({ itemId: four!, position: 1 });
+        expect((yield* handle.pendingMessages()).items.map(({ text }) => text)).toEqual([
+          "Four",
+          "One",
+          "Two, edited",
+        ]);
+        // Nothing waits inside Claude Code, which would merge the messages.
+        yield* handle.sendQueuedMessageNow(one!);
+        expect(yield* Fiber.join(first)).toMatchObject({ outcome: "aborted" });
+        const { parts } = yield* until(
+          handle.snapshot(),
+          (snapshot) => !snapshot.streaming && text(snapshot.parts).length >= 8,
+        );
+        expect(text(parts)).toEqual([
+          "user: Keep working",
+          "assistant: Working on it.",
+          "user: One",
+          "assistant: Echo: One",
+          "user: Four",
+          "assistant: Echo: Four",
+          "user: Two, edited",
+          "assistant: Echo: Two, edited",
+        ]);
+      }),
+    );
+  }),
+);
+
+it.live("stops a turn, holds the queue, and goes on when asked", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const { handle } = session;
+        const settled = yield* session.send("Keep working");
+        yield* runningTool(session);
+        yield* handle.followUp("Later");
+        yield* handle.abort({ by: "user" });
+        expect(yield* Fiber.join(settled)).toMatchObject({ outcome: "aborted", stopped: true });
+        expect((yield* session.rows).map((row) => row.state)).toEqual(["interrupted"]);
+        expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+        yield* handle.setQueuePaused(false);
+        const { parts } = yield* until(handle.snapshot(), (snapshot) =>
+          text(snapshot.parts).includes("assistant: Echo: Later"),
+        );
+        expect(parts.some((part) => part.kind === "notice")).toBe(false);
+        // One program served the whole session.
+        expect(
+          fake.log().filter(({ args }) => args?.includes(`--session-id=${sessionId}`)),
+        ).toHaveLength(1);
+      }),
+    );
+  }),
+);
+
+it.live("does not send a message that was stopped while Claude Code was still starting", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup({ startsAfter: 300 });
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, ask } = yield* openSession;
+        const sending = yield* Effect.forkScoped(Effect.flip(handle.prompt("Too late")));
+        yield* until(
+          Effect.sync(() => fake.log()),
+          (log) => log.some(({ args }) => args?.includes(`--session-id=${sessionId}`)),
+        );
+        yield* handle.abort({ by: "user" });
+        expect(String(yield* Fiber.join(sending))).toContain("Stopped before Claude started");
+        expect((yield* handle.snapshot()).streaming).toBe(false);
+        expect(sent(fake)).toEqual([]);
+        expect(yield* ask("Hello")).toMatchObject({ answer: "Echo: Hello" });
+      }),
+    );
+  }),
+);
+
+it.live("stops a message on its way to a running Claude Code", () =>
+  Effect.gen(function* () {
+    const { root, fake, env } = yield* setup();
+    yield* Effect.promise(async () => {
+      const settled: string[] = [];
+      let reading = Promise.resolve();
+      const session = await claude(env).open({
+        sessionId,
+        integrationId: "cake.claude",
+        nativeRef: sessionId,
+        workingDirectory: root,
+        host: {
+          resources: async () => {
+            await reading;
+            return { instructions: "" };
+          },
+        },
+        emit: (event) => {
+          if (event.type === "settled") settled.push(`${event.turnId} ${event.outcome}`);
+        },
+      });
+      const submit = (turnId: string, delivery: IntegrationInput["delivery"] = "prompt") =>
+        session.submit({ turnId, text: turnId, delivery });
+      try {
+        await submit("Hello");
+        await vi.waitFor(() => expect(settled).toEqual(["Hello complete"]));
+
+        let read = Promise.withResolvers<void>();
+        reading = read.promise;
+        const late = submit("Too late");
+        await session.stop();
+        read.resolve();
+        await expect(late).rejects.toThrow("Stopped");
+        expect(await session.receipt?.("Too late")).toBeUndefined();
+
+        // The same for a message that leaves the queue by itself.
+        await submit("Keep working");
+        await vi.waitFor(async () =>
+          expect((await session.snapshot()).parts?.at(-1)).toMatchObject({ state: "running" }),
+        );
+        await submit("Queued", "follow-up");
+        read = Promise.withResolvers<void>();
+        reading = read.promise;
+        const next = session.queue!.sendNow!("Queued");
+        await vi.waitFor(() => expect(settled).toContain("Keep working aborted"));
+        await session.stop();
+        read.resolve();
+        await next;
+        await vi.waitFor(async () => expect((await session.snapshot()).queuePaused).toBe(true));
+        expect((await session.queue!.list()).map(({ text }) => text)).toEqual(["Queued"]);
+        expect(sent(fake).map((content) => content.at(-1).text)).toEqual(["Hello", "Keep working"]);
+      } finally {
+        await session.close();
+      }
+    });
+  }),
+);
+
+it.live("changes model and effort during a session and starts the next one with them", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, ask } = yield* openSession;
+        yield* ask("Hello");
+        yield* handle.applyConfiguration({ ...configuration, options: { effort: "high" } });
+        expect(controls(fake, "apply_flag_settings").at(-1)?.settings).toEqual({
+          effortLevel: "high",
+        });
+        yield* handle.applyConfiguration({ ...configuration, modelId: "haiku" });
+        expect(controls(fake, "set_model").at(-1)?.model).toBe("haiku");
+        expect(controls(fake, "apply_flag_settings").at(-1)?.settings).toEqual({
+          effortLevel: null,
+        });
+        expect((yield* handle.snapshot()).model).toMatchObject({ id: "haiku", name: "Haiku 4.5" });
+        yield* handle.applyConfiguration({ ...configuration, options: { effort: "low" } });
+      }),
+    );
+    yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Hello")));
+    const args: string[] = fake.log().findLast(({ event }) => event === "start")?.args;
+    expect(args).toContain("--effort=low");
+    expect(args.join(" ")).not.toContain("--model");
+  }),
+);
+
+it.live("sends images and Cake's context without changing the message the user sees", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    const submit = (session: Session) =>
+      session.handle.submit({
+        turnId: "20000000-0000-4000-8000-000000000001",
+        delivery: "prompt",
+        text: "<note>Hidden</note>\n\nWhat is this?",
+        attachments: [{ kind: "image", name: "a.png", mimeType: "image/png", data: pixel }],
+        markdown: false,
+        internal: {
+          _tag: "UserWithReminders",
+          text: "<note>Hidden</note>\n\nWhat is this?",
+          notices: [],
+          userText: "What is this?",
+        },
+      });
+    const live = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* submit(session);
+        return yield* until(
+          session.handle.snapshot(),
+          (snapshot) => !snapshot.streaming && text(snapshot.parts).length === 2,
+        );
+      }),
+    );
+    expect(text(live.parts)).toEqual(["user: What is this?", "assistant: Saw 1 image"]);
+    expect(live.parts[1]).toMatchObject({
+      kind: "attachment",
+      attachmentKind: "image",
+      data: pixel,
+    });
+    expect(sent(fake)[0]).toEqual([
+      { type: "text", text: "<cake_context>\n<note>Hidden</note>\n</cake_context>" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: pixel } },
+      { type: "text", text: "What is this?" },
+    ]);
+    const reopened = yield* cake(Effect.flatMap(openSession, ({ handle }) => handle.snapshot()));
+    expect(stable(reopened.parts)).toEqual(stable(live.parts));
+  }),
+);
+
+it.live("suggests Claude's commands, runs them, and keeps history from before a compaction", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    const live = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const { commands } = yield* until(
+          session.handle.snapshot(),
+          (snapshot) => snapshot.commands.length > 0,
+        );
+        // Clearing would leave Cake attached to a conversation that no longer continues.
+        expect(commands.map(({ name, source }) => [name, source])).toEqual([
+          ["compact", "extension"],
+          ["review", "skill"],
+        ]);
+        expect(String(yield* Effect.flip(session.handle.prompt("/clear")))).toContain(
+          "Start another session in Cake instead",
+        );
+        yield* session.ask("Before");
+        yield* session.ask("/compact");
+        yield* session.ask("After");
+        return (yield* session.handle.snapshot()).parts;
+      }),
+    );
+    expect(live.map((part) => (part.kind === "text" ? part.text : part.kind))).toEqual([
+      "Before",
+      "Echo: Before",
+      "/compact",
+      "compaction",
+      "After",
+      "Echo: After",
+    ]);
+    expect(live[3]).toMatchObject({ tokensBefore: 1200 });
+    const reopened = yield* cake(Effect.flatMap(openSession, ({ handle }) => handle.snapshot()));
+    expect(stable(reopened.parts)).toEqual(stable(live));
+  }),
+);
+
+it.live("shows a subagent's calls inside the call that started it", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    const nested = expect.objectContaining({
+      name: "Agent",
+      state: "success",
+      nestedCalls: {
+        calls: [
+          expect.objectContaining({
+            name: "bash",
+            input: "ls",
+            state: "success",
+            output: "greeting.txt",
+          }),
+        ],
+      },
+    });
+    const live = yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Send a subagent")));
+    expect(live.rows).toEqual([nested]);
+    expect(yield* cake(Effect.flatMap(openSession, ({ rows }) => rows))).toEqual([nested]);
+  }),
+);
+
+it.live("puts a message that a crash lost back in the queue, and sends it when resumed", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled, activity } = session;
+        yield* session.ask("Hello");
+        // The fake exits before it saves this message, so Claude would never know of it.
+        yield* handle.submit(input(1, "Crash"));
+        yield* until(handle.snapshot(), (snapshot) => snapshot.streaming);
+        yield* handle.followUp("Later");
+        const before = activity.count;
+        const crashed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        expect(crashed.queuePaused).toBe(true);
+        expect(yield* queued(session)).toEqual(["Crash", "Later"]);
+        expect(text(crashed.parts)).toEqual([
+          "user: Hello",
+          "assistant: Echo: Hello",
+          "assistant: Half a sent",
+        ]);
+        expect(notices(crashed.parts)).toEqual([
+          expect.objectContaining({
+            tone: "error",
+            title: "Claude Code stopped unexpectedly",
+            detail: expect.stringContaining("went back to the queue"),
+          }),
+        ]);
+        yield* settledCount(session, 1);
+        expect(settled).toHaveLength(1);
+        // No turn settled, but the sidebar must stop saying that Claude is working.
+        yield* until(
+          Effect.sync(() => activity.count),
+          (count) => count > before,
+        );
+
+        yield* handle.updateQueuedMessage(turnId(1), "Try again");
+        yield* handle.setQueuePaused(false);
+        yield* settledCount(session, 3);
+        expect(settled.slice(1)).toEqual([
+          "1 complete Echo: Try again",
+          expect.stringMatching(/complete Echo: Later$/),
+        ]);
+        expect(
+          fake.log().filter(({ args }) => args?.includes(`--resume=${sessionId}`)),
+        ).toHaveLength(1);
+      }),
+    );
+  }),
+);
+
+it.live("puts only the unsaved messages of a crashed turn back in the queue", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        yield* handle.submit(input(1, "Crash when steered"));
+        yield* until(handle.snapshot(), (snapshot) =>
+          text(snapshot.parts).includes("assistant: Working on it."),
+        );
+        yield* handle.submit({ ...input(2, "Use the other file"), delivery: "steer" });
+        const crashed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        expect(text(crashed.parts)).toEqual([
+          "user: Crash when steered",
+          "assistant: Working on it.",
+        ]);
+        expect(crashed.queuePaused).toBe(true);
+        expect(yield* queued(session)).toEqual(["Use the other file"]);
+        yield* settledCount(session, 1);
+        expect(settled).toEqual(["1 failed"]);
+        yield* handle.setQueuePaused(false);
+        yield* settledCount(session, 2);
+        expect(settled[1]).toBe("2 complete Echo: Use the other file");
+
+        // A message that was saved stays where it is.
+        yield* handle.submit(input(3, "Keep working"));
+        yield* runningTool(session);
+        yield* kill(fake);
+        const killed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        expect(yield* queued(session)).toEqual([]);
+        expect(notices(killed.parts).at(-1)).toMatchObject({
+          detail: expect.stringContaining("Send a message to continue."),
+        });
+        yield* settledCount(session, 3);
+        expect(settled[2]).toBe("3 failed");
+      }),
+    );
+    const { parts } = yield* cake(Effect.flatMap(openSession, ({ handle }) => handle.snapshot()));
+    expect(text(parts).filter((line) => line.startsWith("user"))).toEqual([
+      "user: Crash when steered",
+      "user: Use the other file",
+      "user: Keep working",
+    ]);
+  }),
+);
+
+it.live("keeps queued messages when Claude can't start, and sends them after signing in", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* handle.submit({ ...input(2, "One"), delivery: "follow-up" });
+        yield* handle.submit({ ...input(3, "Two"), delivery: "follow-up" });
+        yield* handle.abort({ by: "user" });
+        yield* kill(fake);
+        fake.set({ signedIn: false });
+        // Trying twice says it once.
+        for (const _ of [1, 2]) {
+          yield* handle.setQueuePaused(false);
+          const failed = yield* until(
+            handle.snapshot(),
+            (snapshot) => snapshot.queuePaused === true,
+          );
+          expect(yield* queued(session)).toEqual(["One", "Two"]);
+          expect(failed.streaming).toBe(false);
+          expect(text(failed.parts)).not.toContain("user: One");
+          expect(notices(failed.parts)).toEqual([
+            expect.objectContaining({
+              title: "Claude couldn’t start",
+              detail: expect.stringMatching(/signed out.*still in the queue\.$/),
+            }),
+          ]);
+        }
+        yield* settledCount(session, 1);
+        expect(settled).toEqual(["1 aborted"]);
+
+        fake.set({});
+        yield* handle.setQueuePaused(false);
+        yield* settledCount(session, 3);
+        expect(settled.slice(1)).toEqual(["2 complete Echo: One", "3 complete Echo: Two"]);
+        expect(notices((yield* handle.snapshot()).parts)).toEqual([]);
+      }),
+    );
+
+    // Messages that were never sent also survive a restart into a signed-out Claude.
+    fake.set({ signedIn: false });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        yield* handle.recover([input(4, "Three"), input(5, "Four")]);
+        expect(yield* queued(session)).toEqual(["Three", "Four"]);
+        expect((yield* handle.snapshot()).queuePaused).toBe(true);
+        fake.set({});
+        yield* handle.setQueuePaused(false);
+        yield* settledCount(session, 2);
+        expect(settled).toEqual(["4 complete Echo: Three", "5 complete Echo: Four"]);
+      }),
+    );
+  }),
+);
+
+it.live("replays the queue after a restart as the user last edited, ordered and trimmed it", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        const add = (index: number, text: string) =>
+          handle.submit({ ...input(index, text), delivery: "follow-up" });
+        // Reminders repeat the words of the message, so they must not bring the old ones back.
+        const old = "<note>Hidden</note>\n\nDelete the old files";
+        yield* handle.submit({
+          ...input(2, old),
+          delivery: "follow-up",
+          internal: {
+            _tag: "UserWithReminders",
+            text: old,
+            notices: [],
+            userText: "Delete the old files",
+          },
+        });
+        yield* add(3, "Second");
+        yield* add(4, "Third");
+        yield* add(5, "Not needed");
+        yield* handle.updateQueuedMessage(turnId(2), "Keep the old files");
+        yield* handle.reorderPendingMessage({ itemId: turnId(4), position: 1 });
+        yield* handle.removeQueuedMessage(turnId(5));
+        expect(yield* queued(session)).toEqual(["Third", "Keep the old files", "Second"]);
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* settledCount(session, 4);
+        expect(session.settled.map((line) => line.slice(0, 10))).toEqual([
+          "1 complete",
+          "4 complete",
+          "2 complete",
+          "3 complete",
+        ]);
+        expect(words(fake).slice(2)).toEqual(["Third", "Keep the old files", "Second"]);
+        expect(JSON.stringify(sent(fake))).not.toMatch(/Delete the old files|Not needed/);
+      }),
+    );
+  }),
+);
+
+it.live("replays messages that a crash returned in the order and with the text last seen", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Crash when steered"));
+        yield* until(handle.snapshot(), (snapshot) =>
+          text(snapshot.parts).includes("assistant: Working on it."),
+        );
+        yield* handle.submit({ ...input(2, "Later"), delivery: "follow-up" });
+        yield* handle.submit({ ...input(3, "Use the other file"), delivery: "steer" });
+        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        expect(yield* queued(session)).toEqual(["Use the other file", "Later"]);
+        yield* settledCount(session, 1);
+      }),
+    );
+    // Another crash, and this time the user changes the message that came back.
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* session.replay;
+        yield* settledCount(session, 2);
+        expect(words(fake).slice(2)).toEqual(["Use the other file", "Later"]);
+        yield* handle.submit(input(4, "Crash"));
+        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* handle.updateQueuedMessage(turnId(4), "Try again");
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* settledCount(session, 1);
+        expect(session.settled).toEqual(["4 complete Echo: Try again"]);
+        expect(words(fake).slice(4)).toEqual(["Crash", "Try again"]);
+      }),
+    );
+  }),
+);
+
+it.live("tells another session when a crash loses its message, and never sends it later", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled, failures } = session;
+        yield* handle.submit(input(1, "Crash when steered"));
+        yield* until(handle.snapshot(), (snapshot) =>
+          text(snapshot.parts).includes("assistant: Working on it."),
+        );
+        yield* handle.submit({ ...delegated(2, "Theirs"), delivery: "steer" });
+        yield* settledCount(session, 2);
+        expect(settled).toEqual(["1 failed", "2 failed"]);
+        expect(failures.get(turnId(2))).toBe(
+          "Claude never read this message, and Cake won’t send it again. Claude Code stopped unexpectedly.",
+        );
+        expect(yield* queued(session)).toEqual([]);
+        const { parts, queuePaused } = yield* handle.snapshot();
+        expect(queuePaused).toBe(false);
+        expect(notices(parts).at(-1)).toMatchObject({
+          detail: expect.stringContaining("A message from another session wasn’t delivered"),
+        });
+
+        // One that was only waiting gets its turn, because nobody else would resume the queue.
+        yield* handle.submit(input(3, "Keep working"));
+        yield* runningTool(session);
+        yield* handle.submit({ ...delegated(4, "Waiting"), delivery: "follow-up" });
+        yield* kill(fake);
+        yield* settledCount(session, 4);
+        expect(settled.slice(2)).toEqual([
+          "3 failed",
+          expect.stringMatching(/^4 complete Echo: [\s\S]*Waiting$/),
+        ]);
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, replay } = yield* openWatched;
+        yield* replay;
+        expect((yield* handle.snapshot()).streaming).toBe(false);
+      }),
+    );
+    expect(words(fake).filter((line) => line === "Theirs")).toHaveLength(1);
+  }),
+);
+
+it.live.each([{ interrupted: true }, { interrupted: false }])(
+  "tells another session when Claude can't start after a restart: %o",
+  ({ interrupted }) =>
+    Effect.gen(function* () {
+      const { fake, cake } = yield* setup();
+      const inputs = [
+        input(2, "Mine"),
+        delegated(3, "Theirs"),
+        ...(interrupted ? [] : [input(4, "Mine too")]),
+      ];
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          if (!interrupted) {
+            yield* session.handle.submit(input(1, "Hello"));
+            return yield* settledCount(session, 1);
+          }
+          yield* session.handle.submit(input(1, "Keep working"));
+          yield* runningTool(session);
+          for (const item of inputs)
+            yield* session.handle.submit({ ...item, delivery: "follow-up" });
+        }),
+      );
+      yield* Effect.promise(() => fake.ended());
+      fake.set({ signedIn: false });
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          const { handle, settled, failures } = session;
+          yield* interrupted ? session.replay : handle.recover(inputs);
+          yield* settledCount(session, interrupted ? 2 : 1);
+          expect(settled.toSorted()).toEqual([...(interrupted ? ["1 failed"] : []), "3 failed"]);
+          expect(failures.get(turnId(3))).toMatch(
+            /^Claude never read this message, and Cake won’t send it again\. Claude Code is signed out/,
+          );
+          expect(yield* queued(session)).toEqual(interrupted ? ["Mine"] : ["Mine", "Mine too"]);
+          const { parts, queuePaused } = yield* handle.snapshot();
+          expect(queuePaused).toBe(true);
+          expect(notices(parts)).toEqual([
+            expect.objectContaining({
+              title: "Claude couldn’t start",
+              detail: expect.stringMatching(/another session wasn’t delivered.*still in the queue/),
+            }),
+          ]);
+          fake.set({});
+          yield* handle.setQueuePaused(false);
+          yield* settledCount(session, 3);
+          expect(words(fake)).not.toContain("Theirs");
+        }),
+      );
+    }),
+);
+
+it.live("does not claim to know what Claude saved when it can't read the file after a crash", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        const file = yield* transcriptOf(fake);
+        yield* Effect.promise(() => chmod(file, 0o000));
+        yield* kill(fake);
+        const crashed = yield* until(handle.snapshot(), (snapshot) => !snapshot.streaming);
+        yield* Effect.promise(() => chmod(file, 0o600));
+        // Claude had started on it. Resuming a queue must not start it again.
+        expect(yield* queued(session)).toEqual([]);
+        yield* settledCount(session, 1);
+        expect(settled).toEqual(["1 failed"]);
+        expect(text(crashed.parts)).toContain("user: Keep working");
+        expect(notices(crashed.parts)).toEqual([
+          expect.objectContaining({
+            title: "Claude Code stopped unexpectedly",
+            detail: expect.stringContaining("can’t tell whether Claude started"),
+          }),
+        ]);
+      }),
+    );
+  }),
+);
+
+it.live("sends changed instructions again when the message that carried them was lost", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const describeBoard = (description: string) =>
+      Effect.promise(async () => {
+        const directory = join(root, ".agents/skills/board");
+        await mkdir(directory, { recursive: true });
+        await writeFile(
+          join(directory, "SKILL.md"),
+          `---\nname: board\ndescription: ${description}\n---\n`,
+        );
+      });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, ask } = session;
+        yield* ask("Hello");
+        yield* describeBoard("Draw a board");
+        yield* handle.submit(input(1, "Crash"));
+        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* handle.updateQueuedMessage(turnId(1), "Try again");
+        yield* handle.setQueuePaused(false);
+        yield* settledCount(session, 2);
+        yield* ask("Another");
+        // The same when Cake restarts instead of resuming.
+        yield* describeBoard("Paint a board");
+        yield* handle.submit(input(2, "Crash"));
+        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* handle.updateQueuedMessage(turnId(2), "Try once more");
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* settledCount(session, 1);
+      }),
+    );
+    expect(
+      sent(fake).map((content) => [
+        content.at(-1).text,
+        /(Draw|Paint) a board/.exec(JSON.stringify(content))?.[1],
+      ]),
+    ).toEqual([
+      ["Hello", undefined],
+      ["Crash", "Draw"],
+      ["Try again", "Draw"],
+      ["Another", undefined],
+      ["Crash", "Paint"],
+      ["Try once more", "Paint"],
+    ]);
+  }),
+);
+
+it.live("queues a steering message that arrives after a crash, behind the returned one", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Crash"));
+        yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
+        yield* handle.submit({ ...input(2, "Also this"), delivery: "steer" });
+        expect(yield* queued(session)).toEqual(["Crash", "Also this"]);
+        // Nothing runs, so neither can be used to steer.
+        expect(String(yield* Effect.flip(handle.steerQueuedMessage(turnId(2))))).toContain(
+          "The message is still queued",
+        );
+        expect(words(fake)).toEqual(["Crash"]);
+        yield* handle.updateQueuedMessage(turnId(1), "Try again");
+        yield* handle.setQueuePaused(false);
+        yield* settledCount(session, 2);
+        expect(words(fake).slice(1)).toEqual(["Try again", "Also this"]);
+      }),
+    );
+  }),
+);
+
+it.live("answers a message sent just after Stop, instead of stopping it too", () =>
+  Effect.gen(function* () {
+    const { root, env } = yield* setup();
+    yield* Effect.promise(async () => {
+      const settled: string[] = [];
+      const session = await claude(env).open({
+        sessionId,
+        integrationId: "cake.claude",
+        nativeRef: sessionId,
+        workingDirectory: root,
+        host: { resources: async () => ({ instructions: "" }) },
+        emit: (event) => {
+          if (event.type === "settled")
+            settled.push(`${event.turnId}: ${event.outcome} ${event.result ?? ""}`.trim());
+        },
+      });
+      try {
+        await session.submit({ turnId: "first", text: "Keep working", delivery: "prompt" });
+        await vi.waitFor(async () =>
+          expect((await session.snapshot()).parts?.at(-1)).toMatchObject({ state: "running" }),
+        );
+        const stopping = session.stop();
+        await session.submit({ turnId: "second", text: "Do this instead", delivery: "steer" });
+        await stopping;
+        await vi.waitFor(() =>
+          expect(settled).toEqual(["first: aborted", "second: complete Echo: Do this instead"]),
+        );
+      } finally {
+        await session.close();
+      }
+    });
+  }),
+);
+
+it.live("asks Claude to go on when a restart cut a turn off, however its text was saved", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    const message = input(1, "Write a long file");
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle } = yield* openWatched;
+        yield* handle.submit(message);
+        yield* until(handle.snapshot(), ({ parts }) =>
+          parts.some((part) => part.kind === "tool" && part.inputStreaming === true),
+        );
+      }),
+    );
+    yield* Effect.promise(() => fake.ended());
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        expect(text((yield* handle.snapshot()).parts)).toEqual([
+          "user: Write a long file",
+          "assistant: I’ll write the new module now.",
+        ]);
+        yield* handle.recover([message]);
+        yield* settledCount(session, 1);
+        // The fake answers with what it was asked. The sentence from before is not the answer.
+        expect(settled).toEqual([expect.stringMatching(/^1 complete Echo: <cake_context>/)]);
+        expect(sent(fake)).toHaveLength(2);
+      }),
+    );
+  }),
+);
+
+it.live("does not ask again for a turn that finished without a saved stop reason", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup({ unsaidStops: true });
+    const message = input(1, "Hello");
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        yield* handle.submit(message);
+        yield* settledCount(session, 1);
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle, settled } = session;
+        yield* handle.recover([message]);
+        yield* settledCount(session, 1);
+        expect(settled).toEqual(["1 complete Echo: Hello"]);
+        expect(sent(fake)).toHaveLength(1);
+      }),
+    );
+  }),
+);
+
+it.live("warns when a session is not billed to the plan, although Settings shows one", () =>
+  Effect.gen(function* () {
+    const email = "ada@example.com";
+    const { fake, env, cake } = yield* setup({
+      projectAccount: { tokenSource: "ANTHROPIC_AUTH_TOKEN", email },
+    });
+    const { providers } = yield* Effect.promise(async () => claude(env).models!.catalog());
+    expect(providers[0]?.authLabel).toBe("Max plan · ada@example.com");
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, ask } = yield* openSession;
+        // Said while the user is only looking, and again by the session itself.
+        const warning = expect.objectContaining({
+          tone: "warning",
+          title: "This session isn’t using a Claude plan",
+          detail: expect.stringContaining("Token from ANTHROPIC_AUTH_TOKEN · ada@example.com"),
+        });
+        const { parts } = yield* until(handle.snapshot(), (snapshot) => snapshot.parts.length > 0);
+        expect(parts).toEqual([warning]);
+        fake.set({ projectAccount: { apiKeySource: "apiKeyHelper", tokenSource: "none", email } });
+        expect(yield* ask("Hello")).toMatchObject({ outcome: "complete" });
+        expect(notices((yield* handle.snapshot()).parts)).toEqual([
+          expect.objectContaining({
+            detail: expect.stringContaining("API key from apiKeyHelper · ada@example.com"),
+          }),
+        ]);
+        // Back on the plan.
+        yield* kill(fake);
+        fake.set({});
+        yield* ask("Hello again");
+        expect(notices((yield* handle.snapshot()).parts)).toEqual([]);
+      }),
+    );
+  }),
+);
+
+/** What can happen to Claude Code's file between two starts of Cake. */
+const damages: Record<string, (lines: string[]) => string[] | undefined> = {
+  "a line is damaged": (lines) => lines.with(2, lines[2]!.slice(0, 40)),
+  "a line is missing": (lines) => lines.toSpliced(2, 1),
+  "its format changed": (lines) =>
+    lines.map((line) => line.replaceAll('"message":', '"payload":').replaceAll('"type":', '"t":')),
+  "the format of its messages changed": (lines) =>
+    lines.map((line) => line.replaceAll('"content":', '"body":')),
+  "it was deleted": () => undefined,
+};
+it.live.each(Object.keys(damages))(
+  "warns and sends nothing by itself when Claude Code's file can't be trusted: %s",
+  (name) =>
+    Effect.gen(function* () {
+      const { root, fake, cake } = yield* setup();
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          const { handle } = session;
+          for (const [index, message] of ["Hello", "And now?", "Last"].entries()) {
+            yield* handle.submit(input(index + 1, message));
+            yield* settledCount(session, index + 1);
+          }
+        }),
+      );
+      const file = yield* transcriptOf(fake);
+      yield* Effect.promise(async () => {
+        await fake.ended();
+        const lines = (await readFile(file, "utf8")).trimEnd().split("\n");
+        const changed = damages[name]!(lines);
+        if (changed) await writeFile(file, `${changed.join("\n")}\n`);
+        else await rm(join(fake.config, "projects"), { recursive: true });
+      });
+      const title =
+        name === "it was deleted"
+          ? "Claude Code no longer has this conversation"
+          : "Part of this conversation can’t be read";
+      const warning = expect.objectContaining({ kind: "notice", tone: "warning", title });
+      yield* cake(
+        Effect.gen(function* () {
+          const target = { sessionId, ...directories(root) };
+          const cold = yield* (yield* CakeSessionRuntimes).inspect(target);
+          expect(notices(cold.parts)).toEqual([warning]);
+          const session = yield* openWatched;
+          const { handle, settled, failures } = session;
+          const { parts } = yield* handle.snapshot();
+          expect(notices(parts)).toEqual([warning]);
+          // Everything that can be read is still shown, not only the end.
+          if (name.startsWith("a line")) expect(text(parts)).toContain("user: Hello");
+
+          // Claude answered the first of these. Cake must not have it done twice.
+          const theirs = delegated(5, "Theirs");
+          yield* handle.recover([input(2, "And now?"), input(4, "New"), theirs]);
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 300)));
+          expect(sent(fake)).toHaveLength(3);
+          expect(yield* queued(session)).toContain("New");
+          expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+          // Another session cannot see that queue, so it is told.
+          expect((yield* queued(session)).join()).not.toContain("Theirs");
+          yield* until(
+            Effect.sync(() => settled),
+            (all) => all.includes("5 failed"),
+          );
+          expect(settled.some((line) => line.startsWith("4 "))).toBe(false);
+          expect(failures.get(turnId(5))).toContain("can’t tell whether Claude finished");
+        }),
+      );
+    }),
+);
+
+it.live("starts over in a conversation that Claude Code deleted, and keeps saying so", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Hello")));
+    yield* Effect.promise(async () => {
+      await fake.ended();
+      await rm(join(fake.config, "projects"), { recursive: true });
+    });
+    const shown = [
+      expect.objectContaining({ title: "Claude Code no longer has this conversation" }),
+      expect.objectContaining({ text: "Anyone there?" }),
+      expect.objectContaining({ text: "Echo: Anyone there?" }),
+    ];
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, ask } = yield* openSession;
+        yield* ask("Anyone there?");
+        expect((yield* handle.snapshot()).parts).toEqual(shown);
+      }),
+    );
+    const { parts } = yield* cake(Effect.flatMap(openSession, ({ handle }) => handle.snapshot()));
+    expect(parts).toEqual(shown);
+  }),
+);
+
+it.live.each([{ anonymousCalls: false }, { anonymousCalls: true }])(
+  "refuses a visual that has no row to appear on, and still does other work: %o",
+  (state) =>
+    Effect.gen(function* () {
+      const { cake } = yield* setup({ ...state, unseenCalls: true });
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const settled = yield* Fiber.join(yield* session.send("Show the test results"));
+          expect(settled).toMatchObject({
+            outcome: "failed",
+            message: expect.stringContaining("could not find the call in the conversation"),
+          });
+          const help = yield* session.ask(`Call ${JSON.stringify({ command: "interview" })}`);
+          expect(help.answer).toContain("interview.open");
+        }),
+      );
+    }),
+);
+
+it.live("says that Claude Code is signed out, during a turn and before one", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const settled = yield* Fiber.join(yield* session.send("Lose the sign-in"));
+        expect(settled).toMatchObject({
+          outcome: "failed",
+          message: expect.stringContaining("Run claude auth login in Terminal"),
+        });
+        fake.set({ signedIn: false });
+        // Nothing is accepted, so the composer keeps the message.
+        const refused = yield* Effect.flip(session.handle.prompt("Hello"));
+        expect(String(refused)).toContain("Claude Code is signed out");
+        expect((yield* session.handle.snapshot()).streaming).toBe(false);
+        fake.set({});
+        expect(yield* session.ask("Hello")).toMatchObject({ answer: "Echo: Hello" });
+      }),
+    );
+  }),
+);
+
+it.live.each([{ source: "open" }, { source: "closed" }])(
+  "forks a session that is $source, into a new worktree when it is closed",
+  ({ source }) =>
+    Effect.gen(function* () {
+      const { root, fake, cake } = yield* setup();
+      const worktree = join(root, "worktree");
+      yield* Effect.promise(() => mkdir(worktree));
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const { rows } = yield* session.ask("Show the test results");
+          const answer = (yield* session.handle.snapshot()).parts.at(-1);
+          yield* session.ask("Something later");
+          const entryId = (answer?.kind === "text" && answer.entryId) || "";
+          const fork =
+            source === "open"
+              ? yield* session.handle.fork(entryId, "Branch")
+              : yield* forkOriginal(
+                  { sessionId, ...directories(root) },
+                  { messageId: entryId, title: "Branch", destinationWorkingDirectory: worktree },
+                );
+          expect(fork.artifactPointers.map(({ lineageId }) => lineageId)).toEqual(["test-results"]);
+          const saved = yield* (yield* SessionCardStorage).get(fork.sessionId);
+          expect(saved.map(({ callId }) => callId)).toEqual(rows.map(({ id }) => id));
+          const cold = yield* (yield* CakeSessionRuntimes).inspect({
+            sessionId: fork.sessionId,
+            ...directories(root),
+            workingDirectory: source === "open" ? root : worktree,
+          });
+          expect(text(cold.parts)).toEqual([
+            "user: Show the test results",
+            "assistant: Two tests failed.",
+          ]);
+          expect(
+            stable(cold.parts.filter((part): part is ToolPart => part.kind === "tool")),
+          ).toEqual(stable(rows));
+        }),
+      );
+      if (source === "open") return;
+      // The copy also continues there.
+      const { nativeRef } = yield* Effect.promise(async () => {
+        const { readdirSync } = await import("node:fs");
+        const projects = join(fake.config, "projects");
+        const files = readdirSync(projects, { recursive: true }).map(String);
+        const file = files.find((name) => name.endsWith(".jsonl") && !name.includes(sessionId));
+        return { nativeRef: file!.split("/").at(-1)!.replace(".jsonl", "") };
+      });
+      const events: string[] = [];
+      yield* Effect.promise(async () => {
+        const plugin = claude({ HOME: root, PATH: "/usr/bin:/bin", ...fake.env });
+        const session = await plugin.open({
+          sessionId: "fork",
+          integrationId: plugin.id,
+          nativeRef,
+          workingDirectory: worktree,
+          host: { resources: async () => ({ instructions: "" }) },
+          emit: (event) => {
+            if (event.type === "settled")
+              events.push(event.result ?? event.message ?? event.outcome);
+          },
+        });
+        await session.submit({ turnId: "x", text: "Here", delivery: "prompt" });
+        await vi.waitFor(() => expect(events).toHaveLength(1), 5000);
+        await session.close();
+      });
+      expect(events).toEqual(["Echo: Here"]);
+      expect(fake.log().find(({ args }) => args?.includes(`--resume=${nativeRef}`))).toMatchObject({
+        cwd: expect.stringMatching(/worktree$/),
+      });
+    }),
+);
+
+it.live("recovers after Cake restarts: answered, interrupted and unsent messages", () =>
+  Effect.gen(function* () {
+    const { root, fake } = yield* setup();
+    const env = { HOME: root, PATH: "/usr/bin:/bin", ...fake.env };
+    const id = "30000000-0000-4000-8000-00000000000a";
+    const turn = (index: number) => `40000000-0000-4000-8000-00000000000${index}`;
+    const open = async (settled: string[]) =>
+      claude(env).open({
+        sessionId: id,
+        integrationId: "cake.claude",
+        nativeRef: id,
+        workingDirectory: root,
+        host: { resources: async () => ({ instructions: "" }) },
+        emit: (event) => {
+          if (event.type === "settled")
+            settled.push(`${event.turnId.at(-1)} ${event.outcome} ${event.result ?? ""}`.trim());
+        },
+      });
+    const input = (index: number, text: string) =>
+      ({ turnId: turn(index), text, delivery: "prompt" }) as const;
+    yield* Effect.promise(async () => {
+      const before: string[] = [];
+      const first = await open(before);
+      await first.submit(input(1, "Hello"));
+      await vi.waitFor(() => expect(before).toEqual(["1 complete Echo: Hello"]));
+      await first.submit(input(2, "Keep working"));
+      await vi.waitFor(async () =>
+        expect((await first.snapshot()).parts?.at(-1)).toMatchObject({ state: "running" }),
+      );
+      await first.close();
+
+      const inputs = [input(1, "Hello"), input(2, "Keep working"), input(3, "Never sent")];
+      const after: string[] = [];
+      const second = await open(after);
+      expect(await second.receipt?.(turn(1))).toBe("consumed");
+      expect(await second.receipt?.(turn(3))).toBeUndefined();
+      await second.recover?.(inputs, false);
+      await vi.waitFor(() => expect(after).toHaveLength(3), 5000);
+      expect(after[0]).toBe("1 complete Echo: Hello");
+      expect(after[1]).toMatch(/^2 complete/);
+      expect(after[2]).toBe("3 complete Echo: Never sent");
+      const { parts = [] } = await second.snapshot();
+      // The request to continue is Cake's, so it does not look like something the user typed.
+      expect(parts.filter((part) => part.kind === "text" && part.role === "user")).toHaveLength(3);
+      await second.close();
+
+      // After a Stop, nothing starts again by itself.
+      const paused: string[] = [];
+      const third = await open(paused);
+      const starts = fake.log().filter(({ event }) => event === "start").length;
+      await third.recover?.([input(4, "Held")], true);
+      expect((await third.queue?.list())?.map(({ text }) => text)).toEqual(["Held"]);
+      expect(await third.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+      expect(paused).toEqual([]);
+      expect(
+        fake
+          .log()
+          .filter(({ event, args }) => event === "start" && args.includes(`--resume=${id}`)),
+      ).toHaveLength(1);
+      expect(starts).toBeGreaterThan(0);
+      await third.close();
+    });
+  }),
+);

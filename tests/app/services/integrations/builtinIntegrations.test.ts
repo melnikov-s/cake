@@ -1,11 +1,11 @@
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
-import { Effect, FileSystem, Layer } from "effect";
+import { Effect, Fiber, FileSystem, Layer, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { expect } from "vitest";
 import { listIntegrationModels } from "../../../../src/domain/model-preferences/integration-models";
 import { requireLaunchModel } from "../../../../src/domain/model-presets/launch-model";
-import type { CakeIntegration } from "../../../../src/integration-sdk";
+import type { CakeIntegration, IntegrationHistory } from "../../../../src/integration-sdk";
 import { IntegrationPluginsRpc } from "../../../../src/ipc/protocol/IntegrationPluginsRpc";
 import { RendererConnection } from "../../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { integrationPluginsHandlers } from "../../../../src/ipc/server/IntegrationPluginsHandlers";
@@ -139,6 +139,68 @@ it.effect(
       expect(calls).toEqual([]);
       expect(yield* fs.readFileString(`${dataDir}/native-history`)).toBe("kept");
     }).pipe(Effect.provide(platform)),
+);
+
+it.effect(
+  "reads saved sessions while it is off, without loading it, and says when it can run",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const calls: string[] = [];
+      const saved = (from: string): IntegrationHistory => ({
+        inspect: async () => ({
+          messages: [{ id: "1", role: "user", text: from }],
+          streaming: false,
+        }),
+      });
+      const readable: BuiltinIntegration = {
+        ...fixture(calls, { history: saved("running") }),
+        readHistory: async (dataDir) => saved(dataDir),
+      };
+      const read = Effect.gen(function* () {
+        const { history } = yield* (yield* IntegrationRegistry).reader(id);
+        const snapshot = yield* Effect.promise(async () =>
+          history?.inspect({ sessionId: "s", integrationId: id, nativeRef: "s" }, "/project"),
+        );
+        return snapshot?.messages[0]?.text;
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* IntegrationPlugins;
+        const registry = yield* IntegrationRegistry;
+        expect(yield* entry).toEqual({ ...off, readable: true });
+        expect(yield* read).toBe(`${directory}/data/${id}`);
+        expect(calls).toEqual([]);
+        const states: boolean[] = [];
+        const watching = yield* registry.availability(id).pipe(
+          Stream.take(3),
+          Stream.runForEach((runs) => Effect.sync(() => states.push(runs))),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* service.setEnabled({ id, enabled: true }, unasked);
+        expect(yield* read).toBe("running");
+        yield* service.setEnabled({ id, enabled: false }, unasked);
+        yield* Fiber.join(watching);
+        expect(states).toEqual([false, true, false]);
+        expect(yield* read).toBe(`${directory}/data/${id}`);
+      }).pipe(Effect.provide(cake(directory, [readable])));
+
+      // An integration that cannot start is as readable as one that is off.
+      yield* Effect.gen(function* () {
+        yield* (yield* IntegrationPlugins).setEnabled({ id, enabled: true }, unasked);
+      }).pipe(Effect.provide(cake(directory, [readable])));
+      const load = async () => {
+        throw new Error("Agent not found");
+      };
+      expect(yield* read.pipe(Effect.provide(cake(directory, [{ ...readable, load }])))).toBe(
+        `${directory}/data/${id}`,
+      );
+      // Others still say why they are unavailable.
+      expect(
+        (yield* Effect.flip(read.pipe(Effect.provide(cake(directory, [{ ...fixture([]), load }])))))
+          .message,
+      ).toContain("could not start");
+    }).pipe(Effect.scoped, Effect.provide(platform)),
 );
 
 it.effect("keeps the choice when an app update changes the catalogue", () =>

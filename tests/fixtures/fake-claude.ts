@@ -1,0 +1,804 @@
+// A stand-in for the `claude` program. It speaks the Agent SDK's line protocol and writes the
+// same transcript files, but has no model, network or credentials. Tests must use this: the real
+// program is never run. Message shapes follow recordings of Claude Code 2.1.
+import { randomUUID } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
+
+export interface FakeClaudeState {
+  version?: string;
+  signedIn?: boolean;
+  /** Leave out the tool-call ID that Claude Code passes to an MCP server, and give the
+   * arguments in another order. */
+  anonymousCalls?: boolean;
+  /** Never report the calls to an MCP server as messages. */
+  unseenCalls?: boolean;
+  /** Save no stop reason with finished text. The SDK's types allow this for streamed blocks. */
+  unsaidStops?: boolean;
+  /** Fail to start, with this on stderr. */
+  broken?: string;
+  /** The account it reports, instead of a Max plan. */
+  account?: AccountInfo;
+  /** The account it reports outside the home directory, as a project's settings can cause. */
+  projectAccount?: AccountInfo;
+  /** How long it takes to start, in milliseconds. */
+  startsAfter?: number;
+}
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Fields = Record<string, any>;
+
+const args = process.argv.slice(2);
+const read = (path: string | undefined): FakeClaudeState =>
+  path && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+const state = read(process.env.FAKE_CLAUDE_STATE);
+const version = state.version ?? "2.1.347";
+const log = (entry: Fields) => {
+  if (process.env.FAKE_CLAUDE_LOG)
+    appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(entry)}\n`);
+};
+if (args.includes("--version")) {
+  log({ event: "version", apiKey: process.env.ANTHROPIC_API_KEY ?? null });
+  console.log(`${version} (Claude Code)`);
+  process.exit(0);
+}
+if (state.broken) {
+  console.error(state.broken);
+  process.exit(1);
+}
+
+const option = (name: string) => {
+  const inline = args.find((arg) => arg.startsWith(`${name}=`));
+  if (inline) return inline.slice(name.length + 1);
+  const index = args.indexOf(name);
+  return index < 0 ? undefined : args[index + 1];
+};
+const resumed = option("--resume");
+const sessionId = resumed ?? option("--session-id") ?? randomUUID();
+const saves = !args.includes("--no-session-persistence");
+let model = option("--model") ?? "claude-opus-5-5";
+let effort: Json = option("--effort") ?? null;
+const cwd = realpathSync(process.cwd());
+const projects = join(process.env.CLAUDE_CONFIG_DIR ?? "", "projects");
+const directory = join(projects, cwd.replaceAll(/[^A-Za-z0-9]/g, "-"));
+const transcript = join(directory, `${sessionId}.jsonl`);
+/** The file being continued. A session forked into another directory stays where it was made. */
+let file = transcript;
+let parent: string | null = null;
+if (resumed) {
+  const { readdirSync } = await import("node:fs");
+  const found = readdirSync(projects)
+    .map((name) => join(projects, name, `${resumed}.jsonl`))
+    .find((path) => existsSync(path));
+  if (!found) {
+    console.error(`No conversation found with session ID: ${resumed}`);
+    process.exit(1);
+  }
+  file = found;
+  for (const line of readFileSync(found, "utf8").split("\n").filter(Boolean)) {
+    const entry = JSON.parse(line);
+    if (entry.uuid) parent = entry.uuid;
+  }
+}
+
+log({
+  event: "start",
+  args,
+  cwd,
+  pid: process.pid,
+  apiKey: process.env.ANTHROPIC_API_KEY ?? null,
+  backgroundMcp: process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS ?? null,
+});
+
+const send = (message: Fields) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const save = (entry: Fields) => {
+  if (!saves) return;
+  mkdirSync(directory, { recursive: true });
+  const uuid = entry.uuid ?? randomUUID();
+  appendFileSync(
+    file,
+    `${JSON.stringify({
+      parentUuid: parent,
+      isSidechain: false,
+      userType: "external",
+      cwd,
+      sessionId,
+      version,
+      timestamp: new Date().toISOString(),
+      ...entry,
+      uuid,
+    })}\n`,
+  );
+  parent = uuid;
+};
+
+// Control requests, both ways.
+const waiting = new Map<string, { resolve(value: Fields): void; reject(error: Error): void }>();
+function ask(request: Fields, signal?: AbortSignal): Promise<Fields> {
+  const request_id = randomUUID();
+  send({ type: "control_request", request_id, request });
+  return new Promise((resolve, reject) => {
+    waiting.set(request_id, { resolve, reject });
+    signal?.addEventListener("abort", () => {
+      if (!waiting.delete(request_id)) return;
+      send({ type: "control_cancel_request", request_id });
+      reject(new Error("interrupted"));
+    });
+  });
+}
+let rpc = 0;
+let connected: Promise<Fields> | undefined;
+async function mcp(method: string, params: Fields, signal?: AbortSignal) {
+  const id = (rpc += 1);
+  const { mcp_response: response } = await ask(
+    {
+      subtype: "mcp_message",
+      server_name: "cake",
+      message: { jsonrpc: "2.0", id, method, params },
+    },
+    signal,
+  );
+  if (response.error) throw new Error(response.error.message);
+  return response.result as Fields;
+}
+const connect = () =>
+  (connected ??= (async () => {
+    await mcp("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "claude-code", version },
+    });
+    void ask({
+      subtype: "mcp_message",
+      server_name: "cake",
+      message: { jsonrpc: "2.0", method: "notifications/initialized" },
+    });
+    const listed = await mcp("tools/list", {});
+    log({ event: "tools", tools: listed.tools });
+    return listed;
+  })());
+
+const commands = [
+  { name: "compact", description: "Shorten the conversation", argumentHint: "", builtin: true },
+  { name: "clear", description: "Start over", argumentHint: "", builtin: true },
+  { name: "review", description: "Review the current changes", argumentHint: "[path]" },
+];
+const models = [
+  {
+    value: "default",
+    displayName: "Default (recommended)",
+    description: "Opus 5.5",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high"],
+  },
+  { value: "haiku", displayName: "Haiku 4.5", description: "Fast" },
+];
+const home = process.env.HOME && existsSync(process.env.HOME) && realpathSync(process.env.HOME);
+const account =
+  state.signedIn === false
+    ? { tokenSource: "none" }
+    : ((cwd === home ? undefined : state.projectAccount) ??
+      state.account ?? {
+        tokenSource: "claude.ai",
+        subscriptionType: "max",
+        email: "ada@example.com",
+      });
+
+// One turn at a time.
+interface Turn {
+  readonly uuid: string;
+  readonly text: string;
+  readonly controller: AbortController;
+  readonly consumed: string[];
+  steered?: (text: string) => void;
+}
+let turn: Turn | undefined;
+const queued: Fields[] = [];
+let cost = 0;
+let turns = 0;
+const interruptedText = "[Request interrupted by user]";
+const usage = { input_tokens: 10, output_tokens: 5 };
+
+const assistantMessage = (id: string, block: Fields, stop_reason: Json = null) => ({
+  id,
+  type: "message",
+  role: "assistant",
+  model,
+  content: [block],
+  stop_reason,
+  usage,
+});
+function assistant(id: string, block: Fields, extra: Fields = {}, stop: Json = null) {
+  const uuid = randomUUID();
+  if (!extra.parent_tool_use_id)
+    save({ type: "assistant", uuid, message: assistantMessage(id, block, stop), ...extra.saved });
+  const { saved: _, ...sent } = extra;
+  send({
+    type: "assistant",
+    uuid,
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    timestamp: new Date().toISOString(),
+    message: assistantMessage(id, block),
+    ...sent,
+  });
+  return uuid;
+}
+const event = (value: Fields) =>
+  send({
+    type: "stream_event",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    event: value,
+  });
+const pause = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+const messageId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+
+/** Streams blocks of one message, then sends each finished block, as Claude Code does. */
+async function say(...blocks: Fields[]) {
+  const id = messageId();
+  event({ type: "message_start", message: { id, type: "message", role: "assistant", model } });
+  for (const [index, block] of blocks.entries()) {
+    const thinking = block.type === "thinking";
+    const field = thinking ? "thinking" : "text";
+    event({
+      type: "content_block_start",
+      index,
+      content_block: { type: block.type, [field]: "" },
+    });
+    for (const word of String(block[field]).match(/\S+\s*/g) ?? []) {
+      event({
+        type: "content_block_delta",
+        index,
+        delta: { type: thinking ? "thinking_delta" : "text_delta", [field]: word },
+      });
+      await pause();
+    }
+    assistant(id, block, {}, state.unsaidStops ? null : "end_turn");
+    event({ type: "content_block_stop", index });
+  }
+  event({ type: "message_stop" });
+}
+const text = (value: string) => ({ type: "text", text: value });
+const thinking = (value: string) => ({ type: "thinking", thinking: value, signature: "s" });
+
+function result(id: string, content: Json, extra: Fields = {}, failed = false) {
+  const uuid = randomUUID();
+  const block = {
+    type: "tool_result",
+    tool_use_id: id,
+    content,
+    ...(failed ? { is_error: true } : {}),
+  };
+  const message = { role: "user", content: [block] };
+  if (!extra.parent_tool_use_id)
+    save({
+      type: "user",
+      uuid,
+      message,
+      ...(extra.tool_use_result ? { toolUseResult: extra.tool_use_result } : {}),
+    });
+  send({
+    type: "user",
+    uuid,
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    timestamp: new Date().toISOString(),
+    message,
+    ...extra,
+  });
+}
+/** A tool that Claude Code runs itself. */
+async function tool(name: string, input: Fields, output: Json, report?: Fields) {
+  const id = `toolu_${randomUUID().slice(0, 12)}`;
+  assistant(messageId(), { type: "tool_use", id, name, input }, {}, "tool_use");
+  await pause();
+  result(id, output, report ? { tool_use_result: report } : {});
+  return id;
+}
+/** The same value with the keys of every object the other way round. */
+const reordered = (value: Json): Json =>
+  Array.isArray(value)
+    ? value.map(reordered)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .toReversed()
+            .map(([key, item]) => [key, reordered(item)]),
+        )
+      : value;
+async function cake(command: string, input: Fields, { controller }: Turn): Promise<Fields> {
+  await connect();
+  const id = `toolu_${randomUUID().slice(0, 12)}`;
+  const call = { command, input };
+  if (!state.unseenCalls)
+    assistant(
+      messageId(),
+      { type: "tool_use", id, name: "mcp__cake__cake", input: call },
+      {},
+      "tool_use",
+    );
+  try {
+    const answer = await mcp(
+      "tools/call",
+      {
+        name: "cake",
+        arguments: state.anonymousCalls ? reordered(call) : call,
+        ...(state.anonymousCalls ? {} : { _meta: { "claudecode/toolUseId": id } }),
+      },
+      controller.signal,
+    );
+    const content = answer.content.map((block: Fields) =>
+      block.type === "image"
+        ? {
+            type: "image",
+            source: { type: "base64", media_type: block.mimeType, data: block.data },
+          }
+        : block,
+    );
+    result(id, content, {}, answer.isError === true);
+    if (answer.isError) throw new Error(answer.content[0].text);
+    return answer;
+  } catch (error) {
+    if (controller.signal.aborted) result(id, `${interruptedText} for tool use]`, {}, true);
+    throw error;
+  }
+}
+
+const visual = `<style>main{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:20px;
+  font:14px/1.5 system-ui}section{padding:14px;border:1px solid #d9d3c7;border-radius:10px}
+  b{display:block;font-size:24px}</style><main><section>Passed<b>128</b></section>
+  <section>Failed<b>2</b></section><section>Skipped<b>5</b></section></main>`;
+const counter = `<!doctype html><html><head><style>
+  main{display:flex;align-items:center;gap:16px;padding:24px;font-family:var(--font-sans);color:var(--foreground)}
+  button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid var(--border)}
+</style></head><body><main><button id="add">Add one</button><output id="count">Loading</output></main><script>
+  const add=document.querySelector("#add"),count=document.querySelector("#count"),state=globalThis.cakeArtifact;
+  state.subscribe(()=>{const now=state.getSnapshot();if(now.hydrated)count.textContent="Count "+now.value.count});
+  add.onclick=()=>{const now=state.getSnapshot();return state.replace({count:now.value.count+1},now.version)};
+</script></body></html>`;
+
+const scripts: Record<string, (turn: Turn) => Promise<void>> = {
+  async "Fix the greeting"() {
+    await say(thinking("The greeting has a typo."), text("I’ll fix the typo first."));
+    await tool("Read", { file_path: join(cwd, "greeting.txt") }, "1\tHelo");
+    await tool(
+      "Edit",
+      { file_path: join(cwd, "greeting.txt"), old_string: "Helo", new_string: "Hello" },
+      "The file has been updated.",
+      {
+        filePath: join(cwd, "greeting.txt"),
+        structuredPatch: [
+          { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-Helo", "+Hello"] },
+        ],
+      },
+    );
+    await tool("Bash", { command: "cat greeting.txt" }, "Hello");
+    await say(text("The greeting now says **Hello**."));
+  },
+  async "Ask me where to deploy"({ controller }) {
+    const id = `toolu_${randomUUID().slice(0, 12)}`;
+    const input = {
+      questions: [
+        {
+          question: "Which region should this deploy to?",
+          header: "Region",
+          multiSelect: false,
+          options: [
+            { label: "US East", description: "Closest to the database" },
+            { label: "EU West", description: "Closest to most users" },
+          ],
+        },
+        {
+          question: "What should run afterwards?",
+          header: "Checks",
+          multiSelect: true,
+          options: [
+            { label: "Smoke tests", description: "About two minutes" },
+            { label: "Load test", description: "About ten minutes" },
+          ],
+        },
+      ],
+    };
+    const block = { type: "tool_use", id, name: "AskUserQuestion", input };
+    assistant(messageId(), block, {}, "tool_use");
+    const decision = await ask(
+      { subtype: "can_use_tool", tool_name: "AskUserQuestion", input, tool_use_id: id },
+      controller.signal,
+    ).catch((error) => {
+      result(id, `${interruptedText} for tool use]`, {}, true);
+      throw error;
+    });
+    log({ event: "decision", decision });
+    if (decision.behavior === "deny") {
+      result(id, decision.message, {}, true);
+      return say(text(`No answer: ${decision.message}`));
+    }
+    const { answers, response } = decision.updatedInput;
+    result(id, response ?? JSON.stringify(answers));
+    await say(
+      text(response ? "You skipped the questions." : `Answers: ${JSON.stringify(answers)}`),
+    );
+  },
+  async "Show the test results"(current) {
+    await cake(
+      "html.present",
+      { id: "test-results", title: "Test results", html: visual, height: 140 },
+      current,
+    );
+    await say(text("Two tests failed."));
+  },
+  async "Build a counter"(current) {
+    const candidate = await cake(
+      "widgets.present",
+      {
+        widget: {
+          id: "tap-counter",
+          title: "Tap counter",
+          language: "html",
+          brief: "A counter that keeps its value.",
+          source: counter,
+          initialState: { count: 3 },
+          fallback: { markdown: "A counter." },
+        },
+      },
+      current,
+    );
+    if (!candidate.content.some((block: Fields) => block.type === "image"))
+      throw new Error("Claude was not given a screenshot to check");
+    const report = candidate.content.find((block: Fields) => block.type === "text");
+    await cake("widgets.present", { accept: JSON.parse(report.text).candidate }, current);
+    await say(text("The counter is ready."));
+  },
+  async "Send a subagent"() {
+    const id = `toolu_${randomUUID().slice(0, 12)}`;
+    const inner = `toolu_${randomUUID().slice(0, 12)}`;
+    const input = { description: "Look around", prompt: "List the files" };
+    assistant(messageId(), { type: "tool_use", id, name: "Agent", input }, {}, "tool_use");
+    const nested = { parent_tool_use_id: id };
+    const step = { type: "tool_use", id: inner, name: "Bash", input: { command: "ls" } };
+    assistant(messageId(), step, nested);
+    result(inner, "greeting.txt", nested);
+    mkdirSync(join(file.replace(/\.jsonl$/, ""), "subagents"), { recursive: true });
+    const lines = [
+      { type: "assistant", message: assistantMessage("msg_inner", step) },
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: inner, content: "greeting.txt" }],
+        },
+      },
+    ].map((line) => JSON.stringify({ ...line, uuid: randomUUID(), isSidechain: true }));
+    appendFileSync(
+      join(file.replace(/\.jsonl$/, ""), "subagents", "agent-a1.jsonl"),
+      `${lines.join("\n")}\n`,
+    );
+    result(id, [text("One file")], { tool_use_result: { agentId: "a1" } });
+    await say(text("There is one file."));
+  },
+  async "Keep working"(current) {
+    await say(text("Working on it."));
+    const id = `toolu_${randomUUID().slice(0, 12)}`;
+    const input = { command: "sleep 60" };
+    assistant(messageId(), { type: "tool_use", id, name: "Bash", input }, {}, "tool_use");
+    const steered = await new Promise<string>((resolve, reject) => {
+      current.steered = resolve;
+      current.controller.signal.addEventListener("abort", () => {
+        result(id, "[Request interrupted by user for tool use]", {}, true);
+        reject(new Error("interrupted"));
+      });
+    });
+    result(id, "done");
+    await say(text(`Changed course: ${steered}`));
+  },
+  /** A long file: its text is saved, but the call that writes it never finishes. */
+  async "Write a long file"({ controller }) {
+    const id = messageId();
+    const block = text("I’ll write the new module now.");
+    event({ type: "message_start", message: { id, type: "message", role: "assistant", model } });
+    event({ type: "content_block_start", index: 0, content_block: text("") });
+    event({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: block.text },
+    });
+    assistant(id, block);
+    event({ type: "content_block_stop", index: 0 });
+    const call = { type: "tool_use", id: `toolu_${randomUUID().slice(0, 12)}`, name: "Write" };
+    event({ type: "content_block_start", index: 1, content_block: { ...call, input: {} } });
+    event({
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "input_json_delta", partial_json: '{"file_path":"module.ts","content":"' },
+    });
+    await new Promise((_, reject) =>
+      controller.signal.addEventListener("abort", () => reject(new Error("interrupted"))),
+    );
+  },
+  /** Exits as soon as another message arrives, before it saves that one. */
+  async "Crash when steered"(current) {
+    // It listens from the start, because a message can arrive while it is still speaking.
+    const steered = new Promise<string>((resolve) => {
+      current.steered = resolve;
+    });
+    await say(text("Working on it."));
+    await steered;
+    process.exit(1);
+  },
+  async Crash() {
+    const id = messageId();
+    event({ type: "message_start", message: { id, type: "message", role: "assistant", model } });
+    event({ type: "content_block_start", index: 0, content_block: text("") });
+    event({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "Half a sent" },
+    });
+    await pause(80);
+    process.exit(1);
+  },
+  async "Lose the sign-in"() {
+    assistant(messageId(), text("Not logged in · Please run /login"), {
+      error: "authentication_failed",
+      saved: { isApiErrorMessage: true },
+    });
+    throw new Error("Not logged in · Please run /login");
+  },
+  async "/compact"() {
+    const before = parent;
+    parent = null;
+    save({
+      type: "system",
+      subtype: "compact_boundary",
+      logicalParentUuid: before,
+      compactMetadata: { trigger: "manual", preTokens: 1200 },
+    });
+    send({
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: parent,
+      session_id: sessionId,
+      compact_metadata: { trigger: "manual", pre_tokens: 1200 },
+    });
+    const uuid = randomUUID();
+    const message = {
+      role: "user",
+      content: "This session is being continued. Summary: greeting.",
+    };
+    save({ type: "user", uuid, message, isCompactSummary: true, isVisibleInTranscriptOnly: true });
+    send({
+      type: "user",
+      uuid,
+      message,
+      isSynthetic: true,
+      session_id: sessionId,
+      parent_tool_use_id: null,
+    });
+  },
+};
+
+/** A delegated worktree task: change a file, commit it, and tell Cake it is ready. */
+async function finishTask(current: Turn) {
+  const { execFileSync } = await import("node:child_process");
+  const git = (...command: string[]) => execFileSync("git", command, { cwd, encoding: "utf8" });
+  await tool("Write", { file_path: join(cwd, "feature.txt"), content: "done\n" }, "Written");
+  writeFileSync(join(cwd, "feature.txt"), "done\n");
+  git("add", "feature.txt");
+  git("commit", "-m", "Claude's change");
+  await tool("Bash", { command: "git commit" }, git("log", "-1", "--format=%s"));
+  const ready = { readyToMerge: true, taskCompleted: true, validationPassed: true };
+  await cake("worktrees.reportReadiness", ready, current);
+  await say(text("The change is committed and checked."));
+}
+
+const plain = (content: Json) =>
+  typeof content === "string"
+    ? content
+    : (content as Fields[])
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .at(-1);
+
+function read_(message: Fields) {
+  save({ type: "user", uuid: message.uuid, message: message.message });
+}
+async function run(message: Fields) {
+  const current: Turn = {
+    uuid: message.uuid,
+    text: plain(message.message.content),
+    controller: new AbortController(),
+    consumed: [message.uuid],
+  };
+  turn = current;
+  turns += 1;
+  cost += 0.01;
+  send({
+    type: "system",
+    subtype: "init",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    model,
+    claude_code_version: version,
+    cwd,
+    tools: [],
+    mcp_servers: [],
+    slash_commands: [],
+    permissionMode: "bypassPermissions",
+    apiKeySource: "none",
+    output_style: "default",
+    skills: [],
+    plugins: [],
+  });
+  const script = scripts[current.text];
+  const images = Array.isArray(message.message.content)
+    ? message.message.content.filter((block: Fields) => block.type === "image").length
+    : 0;
+  // The real program saves a message when it starts to answer, so a crash can lose it.
+  if (current.text !== "Crash") read_(message);
+  let failure: Error | undefined;
+  try {
+    if (script) await script(current);
+    else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
+    else if (current.text.startsWith("Call ")) {
+      const { command, input } = JSON.parse(current.text.slice("Call ".length));
+      const answer = await cake(command, input ?? {}, current);
+      await say(text(answer.content.map((block: Fields) => block.text ?? "").join("")));
+    } else await say(text(images ? `Saw ${images} image` : `Echo: ${current.text}`));
+  } catch (error) {
+    failure = error as Error;
+  }
+  const stopped = current.controller.signal.aborted;
+  if (stopped) save({ type: "user", message: { role: "user", content: [text(interruptedText)] } });
+  turn = undefined;
+  send({
+    type: "result",
+    ...(failure && stopped
+      ? {
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: ["Request was aborted."],
+          terminal_reason: "aborted_tools",
+        }
+      : {
+          subtype: "success",
+          is_error: failure !== undefined,
+          result: failure?.message ?? "done",
+          terminal_reason: failure ? "api_error" : "completed",
+        }),
+    uuid: randomUUID(),
+    session_id: sessionId,
+    duration_ms: 10,
+    duration_api_ms: 5,
+    num_turns: 1,
+    stop_reason: null,
+    total_cost_usd: cost,
+    usage,
+    modelUsage: {
+      [model]: {
+        inputTokens: 100 * turns,
+        outputTokens: 20 * turns,
+        cacheReadInputTokens: 50 * turns,
+        cacheCreationInputTokens: 10 * turns,
+        webSearchRequests: 0,
+        costUSD: cost,
+        contextWindow: 200000,
+        maxOutputTokens: 32000,
+      },
+    },
+    permission_denials: [],
+    user_message_uuid: current.consumed.at(-1),
+    user_message_uuids: current.consumed,
+    queued_turn_count: queued.length,
+  });
+  const next = queued.shift();
+  if (next) void run(next);
+}
+
+function control(request_id: string, request: Fields): Fields | undefined {
+  log({ event: "control", request });
+  switch (request.subtype) {
+    case "initialize":
+      return {
+        commands,
+        agents: [],
+        output_style: "default",
+        available_output_styles: ["default"],
+        models,
+        account,
+        claude_code_version: version,
+        ...(request.settings ? { settings_applied: true } : {}),
+      };
+    case "interrupt": {
+      const cancelled = request.cancel_queued
+        ? queued.splice(0).map((message) => message.uuid)
+        : [];
+      return { still_queued: queued.map((message) => message.uuid), cancelled };
+    }
+    case "set_model":
+      model = request.model ?? "claude-opus-5-5";
+      return {};
+    case "apply_flag_settings":
+      if ("effortLevel" in request.settings) effort = request.settings.effortLevel;
+      return {};
+    case "get_context_usage":
+      return {
+        categories: [],
+        totalTokens: 1000 * turns,
+        maxTokens: 160000,
+        rawMaxTokens: 200000,
+        percentage: turns / 2,
+        gridRows: [],
+        model,
+        effort,
+        memoryFiles: [],
+        mcpTools: [],
+        agents: [],
+        isAutoCompactEnabled: true,
+        apiUsage: null,
+      };
+    default:
+      return {};
+  }
+}
+
+const input = createInterface({ input: process.stdin });
+input.on("line", (line) => {
+  if (!line.trim()) return;
+  const message: Fields = JSON.parse(line);
+  switch (message.type) {
+    case "control_request": {
+      const { request_id } = message;
+      const response = control(request_id, message.request);
+      const wait = message.request.subtype === "initialize" ? (state.startsAfter ?? 0) : 0;
+      const answer = {
+        type: "control_response",
+        response: { subtype: "success", request_id, response },
+      };
+      if (wait) setTimeout(() => send(answer), wait);
+      else send(answer);
+      // At once, so that nothing which arrives after an interrupt can still affect the turn.
+      if (message.request.subtype === "interrupt") turn?.controller.abort();
+      return;
+    }
+    case "control_response": {
+      const { request_id, subtype, response, error } = message.response;
+      const pending = waiting.get(request_id);
+      waiting.delete(request_id);
+      if (subtype === "success") pending?.resolve(response ?? {});
+      else pending?.reject(new Error(error));
+      return;
+    }
+    case "user": {
+      log({ event: "user", message });
+      if (!turn) return void run(message);
+      if (message.priority !== "next" || !turn.steered) return void queued.push(message);
+      const steering = turn;
+      if (steering.text === "Crash when steered") return void steering.steered?.("");
+      steering.consumed.push(message.uuid);
+      save({
+        type: "attachment",
+        attachment: {
+          type: "queued_command",
+          prompt: message.message.content,
+          source_uuid: message.uuid,
+          commandMode: "prompt",
+        },
+      });
+      steering.steered?.(plain(message.message.content));
+    }
+  }
+});
+input.on("close", () => {
+  log({ event: "end", pid: process.pid });
+  process.exit(0);
+});

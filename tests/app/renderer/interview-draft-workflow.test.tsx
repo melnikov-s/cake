@@ -93,6 +93,77 @@ function setup(client: TestClientOverrides = {}) {
 const responder = () => vi.fn<Client["interviews"]["respond"]>(async () => {});
 afterEach(cleanup);
 
+it("takes several options at once, explains each, and submits them with what was typed", async () => {
+  const respond = responder();
+  using fixture = setup({ interviews: { respond } });
+  const base = interview();
+  const record: InterviewRecord = {
+    ...base,
+    request: {
+      ...base.request,
+      view: {
+        type: "form",
+        fields: [
+          {
+            id: "checks",
+            label: "What should run?",
+            type: "select",
+            multiple: true,
+            options: [
+              { value: "smoke", label: "Smoke tests", description: "About two minutes" },
+              { value: "load", label: "Load test" },
+              { value: "lint", label: "Lint" },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  fixture.receive(record);
+  fixture.project(record);
+  const surface = () => (
+    <TranscriptPart
+      part={fixture.session.canonicalParts[0]!}
+      behavior={{
+        store: fixture.session.conversationSessionStore.chatStore,
+        interviews: fixture.session.conversationSessionStore.interviewStore.interviews,
+      }}
+    />
+  );
+  const view = render(surface());
+  const box = (name: RegExp) => screen.getByRole<HTMLInputElement>("checkbox", { name });
+  // Nothing is recommended, because a preselected option would be easy to send by mistake.
+  expect([box(/Smoke/), box(/Load/), box(/Lint/)].map(({ checked }) => checked)).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect(screen.getByText("About two minutes")).toBeDefined();
+  await fixture.user.click(box(/Smoke/));
+  await fixture.user.click(box(/Load/));
+  await fixture.user.click(box(/Lint/));
+  await fixture.user.click(box(/Load/));
+  await fixture.user.type(
+    screen.getByRole("textbox", { name: "What should run? other option" }),
+    "A dry run",
+  );
+  await fixture.click("Submit");
+  const value = { checks: ["smoke", "lint", "A dry run"] };
+  expect(respond).toHaveBeenCalledWith(
+    expect.objectContaining({ value, cancelled: false }),
+    expect.anything(),
+  );
+  act(() => fixture.project(record, { interviewId: record.id, cancelled: false, value }));
+  view.rerender(surface());
+  expect([box(/Smoke/), box(/Load/), box(/Lint/)].map(({ checked }) => checked)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  expect(screen.getByDisplayValue("A dry run")).toBeDefined();
+  view.unmount();
+});
+
 it("restores all answers, blank Other selection, and review step after unmount, with distinct invocation and session identities", async () => {
   const respond = responder();
   using fixture = setup({ interviews: { respond } });
