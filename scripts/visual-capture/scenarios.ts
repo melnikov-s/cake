@@ -93,6 +93,7 @@ import { subagentTaskTitle } from "../../src/contracts/subagents/subagent-presen
 import { expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import type { VisualCaptureTheme } from "./arguments.ts";
 import type { CakeArtifactV1 } from "../../src/contracts/artifacts/artifact-contract.ts";
+import { INITIAL_WIDGET_PREVIEW_LABEL } from "../../src/contracts/widgets/widget-view-evidence.ts";
 import { Effect, Layer, Schema } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
@@ -2095,9 +2096,10 @@ export async function seedArtifactScenario(
 
 const inlineArtifactScenario: VisualCaptureScenario = {
   name: "inline-artifact",
-  description: "One saved visualization, expanded inline by default with collapse and fullscreen",
+  description: "One saved visualization with an inline footer, collapse, and fullscreen",
   states: [
     "default",
+    "footer",
     "collapsed",
     "reexpanded",
     "fullscreen",
@@ -2139,6 +2141,10 @@ export default function Visual() {
           generationSessionId: "visual-inline-generation",
           source,
           browser: await retainArtifactBrowser(paths, "react", source),
+          preview: {
+            mimeType: "image/png",
+            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+          },
         },
         fallback: {
           markdown: "One durable artifact can appear in the conversation and in the library.",
@@ -2156,7 +2162,10 @@ export default function Visual() {
       .evaluate((element) => {
         element.scrollTop = 0;
       });
-    const disclosure = page.locator('[data-slot="artifact-disclosure"]').first();
+    const disclosure =
+      state === "footer"
+        ? page.locator(inlineArtifactEmbed)
+        : page.locator('[data-slot="artifact-disclosure"]').first();
     await expect(disclosure).toBeVisible();
     await expect(
       disclosure
@@ -2164,6 +2173,35 @@ export default function Visual() {
         .contentFrame()
         .getByRole("heading", { name: "One artifact, two views" }),
     ).toBeVisible();
+    if (state === "footer") {
+      const resize = disclosure.getByRole("separator", { name: "Resize Inline visualization" });
+      const preview = disclosure.getByRole("button", {
+        name: `${INITIAL_WIDGET_PREVIEW_LABEL} Retained · r1`,
+        exact: true,
+      });
+      const image = disclosure.getByRole("img", { name: INITIAL_WIDGET_PREVIEW_LABEL });
+      await expect(preview).toHaveAttribute("aria-expanded", "false");
+      const gripColor = () =>
+        resize.evaluate((element) => getComputedStyle(element, "::after").backgroundColor);
+      const restingGripColor = await gripColor();
+      await resize.focus();
+      await resize.press("Shift+ArrowDown");
+      await expect(resize).toHaveAttribute("aria-valuenow", "648");
+      await expect.poll(gripColor).not.toBe(restingGripColor);
+      await resize.press("Shift+ArrowUp");
+      await expect(resize).toHaveAttribute("aria-valuenow", "600");
+      await preview.focus();
+      await expect(preview).toBeFocused();
+      await expect(preview).toHaveCSS("outline-style", "solid");
+      await preview.press("Enter");
+      await expect(preview).toHaveAttribute("aria-expanded", "true");
+      await expect(image).toBeVisible();
+      await expect(image).toHaveJSProperty("naturalWidth", 1);
+      await preview.press("Space");
+      await expect(preview).toHaveAttribute("aria-expanded", "false");
+      await expect(image).toHaveCount(0);
+      await preview.blur();
+    }
     if (state === "popup") {
       await page.getByRole("button", { name: "1 artifacts" }).click();
       await expect(
@@ -2223,6 +2261,7 @@ export default function Visual() {
     await page.mouse.move(1, 1);
   },
   region(page, state) {
+    if (state === "footer") return page.locator(inlineArtifactEmbed);
     return state === "menu-fullscreen" ||
       state === "popup" ||
       state === "fullscreen" ||

@@ -7,15 +7,17 @@ import { ImagePreview } from "./image-preview";
 /** Immutable publication evidence, intentionally separate from the live sandbox above it. */
 export function WidgetInitialPreview({
   artifact,
+  inline,
 }: {
   artifact: Extract<CakeArtifactV1, { kind: "widget" }>;
+  inline: boolean;
 }) {
   const [open, setOpen] = useState(false);
   if (!artifact.payload.preview) return null;
   return (
     <section
       aria-label="Retained initial-state preview"
-      className="mt-2 border-t border-border/60 pt-2"
+      className={inline ? "mt-2" : "mt-2 border-t border-border/60 pt-2"}
     >
       <DisclosureTrigger
         title={INITIAL_WIDGET_PREVIEW_LABEL}

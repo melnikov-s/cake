@@ -202,6 +202,7 @@ export const ArtifactHost = observer(function ArtifactHost({
       {artifact.kind === "widget" ? (
         <ResizableSurface
           label={title}
+          subtleGrip={presentation === "inline"}
           renderExpanded={
             fullscreen
               ? (targetRef) => (
@@ -228,7 +229,9 @@ export const ArtifactHost = observer(function ArtifactHost({
       ) : (
         renderArtifact()
       )}
-      {artifact.kind === "widget" && <WidgetInitialPreview artifact={artifact} />}
+      {artifact.kind === "widget" && (
+        <WidgetInitialPreview artifact={artifact} inline={presentation === "inline"} />
+      )}
       {fullscreen && artifact.kind !== "widget" && (
         <ArtifactPresentationSurface
           record={record}

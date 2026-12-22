@@ -8,11 +8,14 @@ export function ResizableSurface({
   label,
   renderExpanded,
   fill = false,
+  subtleGrip = false,
 }: {
   children: ReactNode;
   label: string;
   /** Fill an accessory pane instead of using an inline height/resize grip. */
   fill?: boolean;
+  /** Let the resize affordance serve as the only rule at the inline edge. */
+  subtleGrip?: boolean;
   renderExpanded?: (targetRef: (node: HTMLDivElement | null) => void) => ReactNode;
 }) {
   const [height, setHeight] = useState(600);
@@ -55,14 +58,18 @@ export function ResizableSurface({
       {createPortal(children, mount)}
       {renderExpanded?.(expandedRef)}
       {!fill && !renderExpanded && (
-        <div className="relative h-7 border-t border-border">
+        <div className={subtleGrip ? "relative h-7" : "relative h-7 border-t border-border"}>
           <ResizeHandle
             label={`Resize ${label}`}
             value={height}
             min={240}
             max={1200}
             edge="top"
-            className="inset-0 h-full after:bg-border"
+            className={
+              subtleGrip
+                ? "inset-0 h-full after:top-1/2 after:bg-border/60"
+                : "inset-0 h-full after:bg-border"
+            }
             onChange={setHeight}
           />
         </div>
