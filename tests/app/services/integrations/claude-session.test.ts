@@ -1348,6 +1348,9 @@ it.live("replays messages that a crash returned in the order and with the text l
         const session = yield* openWatched;
         const { handle } = session;
         yield* session.replay;
+        // The crash paused the queue, and the restart did not resume it.
+        expect(yield* queued(session)).toEqual(["Use the other file", "Later"]);
+        yield* handle.setQueuePaused(false);
         yield* settledCount(session, 2);
         expect(words(fake).slice(2)).toEqual(["Use the other file", "Later"]);
         yield* handle.submit(input(4, "Crash"));
@@ -1359,6 +1362,8 @@ it.live("replays messages that a crash returned in the order and with the text l
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.replay;
+        expect(yield* queued(session)).toEqual(["Try again"]);
+        yield* session.handle.setQueuePaused(false);
         yield* settledCount(session, 1);
         expect(session.settled).toEqual(["4 complete Echo: Try again"]);
         expect(words(fake).slice(4)).toEqual(["Crash", "Try again"]);
@@ -1521,7 +1526,7 @@ it.live("sends changed instructions again when the message that carried them was
         yield* handle.setQueuePaused(false);
         yield* settledCount(session, 2);
         yield* ask("Another");
-        // The same when Cake restarts instead of resuming.
+        // The same when Cake restarts before the user resumes.
         yield* describeBoard("Paint a board");
         yield* handle.submit(input(2, "Crash"));
         yield* until(handle.snapshot(), (snapshot) => snapshot.queuePaused === true);
@@ -1532,6 +1537,7 @@ it.live("sends changed instructions again when the message that carried them was
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.replay;
+        yield* session.handle.setQueuePaused(false);
         yield* settledCount(session, 1);
       }),
     );
@@ -2547,4 +2553,155 @@ it.live("keeps what an original session does after a prune out of the pruned one
     const source = yield* Effect.promise(() => readFile(first.original, "utf8"));
     for (const index of [1, 2, 5, 7, 8]) expect(source).toContain(turnId(index));
   }),
+);
+
+/** Restarts Cake twice, which must run nothing that waits, and then resumes the queue. */
+const expectHeldUntilResumed = Effect.fn("Test.expectHeldUntilResumed")(function* (
+  { fake, cake }: Effect.Success<ReturnType<typeof setup>>,
+  before: readonly string[],
+) {
+  for (let restart = 0; restart < 2; restart += 1)
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* Effect.sleep("300 millis");
+        expect(yield* session.handle.snapshot()).toMatchObject({
+          queuePaused: true,
+          streaming: false,
+        });
+        expect(yield* queued(session)).toEqual(["Held", "/toolprune", "Last"]);
+        expect(session.settled).toEqual([]);
+        expect(words(fake)).toEqual(before);
+      }),
+    );
+  yield* cake(
+    Effect.gen(function* () {
+      const session = yield* openWatched;
+      yield* session.replay;
+      yield* session.handle.setQueuePaused(false);
+      yield* settledCount(session, 3);
+      expect(session.settledIds[0]).toBe(turnId(2));
+      expect(session.settledIds[2]).toBe(turnId(3));
+      expect(session.failures.size).toBe(0);
+      expect(words(fake)).toEqual([...before, "Held", "Last"]);
+    }),
+  );
+  yield* cake(
+    Effect.gen(function* () {
+      const session = yield* openWatched;
+      yield* session.replay;
+      yield* Effect.sleep("300 millis");
+      expect(words(fake)).toEqual([...before, "Held", "Last"]);
+    }),
+  );
+});
+const hold = ({ handle }: Session) =>
+  Effect.gen(function* () {
+    yield* handle.submit({ ...input(2, "Held"), delivery: "follow-up" });
+    yield* handle.queueCommand("/toolprune");
+    yield* handle.submit({ ...input(3, "Last"), delivery: "follow-up" });
+  });
+
+it.live("holds what waits after a crash through a restart, until the queue is resumed", () =>
+  Effect.gen(function* () {
+    const context = yield* setup();
+    const { fake, cake } = context;
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* hold(session);
+        yield* kill(fake);
+        yield* settledCount(session, 1);
+        expect(session.settled).toEqual(["1 failed"]);
+      }),
+    );
+    yield* expectHeldUntilResumed(context, ["Keep working"]);
+  }),
+);
+
+it.live("answers a direct prompt past a paused queue, and still holds that after a restart", () =>
+  Effect.gen(function* () {
+    const context = yield* setup();
+    const { fake, cake } = context;
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* hold(session);
+        yield* handle.abort();
+        yield* settledCount(session, 1);
+        yield* handle.submit(input(4, "Direct"));
+        yield* settledCount(session, 2);
+        expect(session.settled.at(-1)).toBe("4 complete Echo: Direct");
+        expect((yield* handle.snapshot()).queuePaused).toBe(true);
+        // One that was meant to resume the queue, but never reached Claude, did not resume it.
+        yield* kill(fake);
+        fake.set({ signedIn: false });
+        yield* Effect.flip(handle.submit({ ...input(5, "Go on"), resumeQueue: true }));
+        expect((yield* handle.snapshot()).queuePaused).toBe(true);
+        fake.set({});
+      }),
+    );
+    yield* expectHeldUntilResumed(context, ["Keep working", "Direct"]);
+  }),
+);
+
+it.live("holds what a restart could not send because Claude was signed out", () =>
+  Effect.gen(function* () {
+    const context = yield* setup();
+    const { fake, cake } = context;
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* hold(session);
+      }),
+    );
+    yield* Effect.promise(() => fake.ended());
+    fake.set({ signedIn: false });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* settledCount(session, 1);
+        expect((yield* session.handle.snapshot()).queuePaused).toBe(true);
+      }),
+    );
+    fake.set({});
+    yield* expectHeldUntilResumed(context, ["Keep working"]);
+  }),
+);
+
+it.live.each(["moved", "edited"] as const)(
+  "never sends a prune to Claude that was %s to the front while Claude was starting",
+  (change) =>
+    Effect.gen(function* () {
+      const context = yield* setup({ startsAfter: 500 });
+      const { fake } = context;
+      const { session, settled } = yield* openAlone(context, sessionId, async () => undefined);
+      yield* Effect.promise(async () => {
+        const queue = session.queue!;
+        await queue.pause!(true);
+        await session.submit(waiting(1, "First"));
+        await session.submit(waiting(2, change === "moved" ? "/toolprune" : "Second"));
+        const resumed = queue.pause!(false);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(sent(fake)).toEqual([]);
+        if (change === "moved") await queue.move!(turnId(2), turnId(1));
+        else await queue.edit!(turnId(1), "/toolprune");
+        await resumed;
+        await vi.waitFor(() => expect(settled).toHaveLength(2), 5000);
+        const [prune, message] = change === "moved" ? [2, 1] : [1, 2];
+        expect(settled.map((entry) => entry[0])).toEqual([`${prune}`, `${message}`]);
+        expect(settled[1]).toBe(`${message} complete`);
+        expect(words(fake)).toEqual([change === "moved" ? "First" : "Second"]);
+        await session.close();
+      });
+    }),
 );

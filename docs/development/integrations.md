@@ -105,7 +105,7 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 
 If a step before the switch fails, the session stays with the original. Cake never changes the original, and the notice at the prune names its ID, so it can be opened with `claude --resume` or attached to Cake. Earlier rows, with their tool activity, are still read from it, but only up to the prune: `store.ts` keeps the original's last line at that time (`prunedFrom.through`), so what the original does later by itself never shows up in the pruned session, nor counts as received there.
 
-Pruning needs an idle session without a running background agent. `/toolprune` can also wait in the queue. If it fails there, the conversation says so and the next message goes out anyway. In a paused queue it waits like any message, also after a restart, until the queue is resumed. Once it runs, it can't be edited, moved or removed.
+Pruning needs an idle session without a running background agent. `/toolprune` can also wait in the queue. If it fails there, the conversation says so and the next message goes out anyway. In a paused queue it waits like any message, also after a restart, until the queue is resumed. The same goes for a queue that Cake paused because `claude` crashed or couldn't start, and for one that a direct prompt went past. `/toolprune` itself is never sent to Claude. Once it runs, it can't be edited, moved or removed.
 
 The transcript format is Claude Code's own and undocumented. After a new Claude Code version, check that it still continues a pruned file, against a local stand-in for the API and never a real account.
 

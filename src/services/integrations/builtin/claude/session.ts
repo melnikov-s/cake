@@ -858,13 +858,16 @@ export class ClaudeSession implements IntegrationSession {
     try {
       const ready = await this.#ready();
       if (!this.#active.size) [next] = this.#pending;
-      if (next) this.#send(ready, next);
+      // The user can put a prune first while Claude starts. That is never a message to Claude.
+      if (next && !asksToPrune(next)) return this.#send(ready, next);
     } catch (error) {
       // A closing session keeps its messages for the next start of Cake.
       if (!this.#closed) this.#notSent(error, next);
+      return;
     } finally {
       this.#sending = false;
     }
+    if (next) await this.#advance();
   }
 
   /** Claude could not start, or refused the `next` message. The user's messages stay queued. */

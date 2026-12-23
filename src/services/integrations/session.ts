@@ -439,15 +439,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ? { ...rest, state, issue }
       : { ...rest, state };
   };
+  /** Whether the queue is paused now, and with messages that wait for the user to resume it. */
+  const readPause = async () => {
+    const { queuePaused } = await session.snapshot();
+    const paused = queuePaused === true;
+    return { paused, holds: paused && !!(await queue?.list())?.length };
+  };
   /** Saved before native admission, so a crash before the acknowledgment can still replay it. */
   const journalInput = (input: Admission) =>
     changeJournal(journal, (previous) =>
       Effect.gen(function* () {
-        // What only joins a paused queue does not continue the session.
+        // Only the user resumes a queue. A message that joins it, or that goes out past it, does not.
         const waits =
-          input.delivery === "follow-up" &&
-          (yield* run("queue", () => session.snapshot()).pipe(
-            Effect.map(({ queuePaused }) => queuePaused === true),
+          input.resumeQueue !== true &&
+          (yield* run("queue", readPause).pipe(
+            Effect.map(({ paused, holds }) => (input.delivery === "follow-up" ? paused : holds)),
             Effect.orElseSucceed(() => previous?.state === "stopped"),
           ));
         return withState(
@@ -511,6 +517,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
    * Restart replays what the user last saw: running messages, then the queue in its order, each
    * with its edited text. An edit counts even if its message has just left the queue. A message
    * that is still being accepted is in neither, and keeps its place.
+   *
+   * An integration can also pause the queue by itself, for example when its agent crashed. What
+   * waits then must not run after a restart either. Resuming is only ever saved by the user's act.
    */
   const journalQueue = Effect.fn("Integrations.journalQueue")(function* () {
     let edits: ReadonlyMap<string, string> = new Map();
@@ -542,9 +551,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             queued.has(input.turnId) ? (next.next().value ?? input) : input,
           ),
         ];
-        return ordered.every((input, index) => input === previous.inputs[index])
+        const { holds } = await readPause();
+        const state = holds ? "stopped" : previous.state;
+        return state === previous.state &&
+          ordered.every((input, index) => input === previous.inputs[index])
           ? undefined
-          : { ...previous, inputs: ordered };
+          : withState({ ...previous, inputs: ordered }, state);
       }),
     );
     // After a failed save they stay, so that whatever is saved next includes them.
@@ -552,7 +564,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       if (unsavedEdits.get(turnId) === text) unsavedEdits.delete(turnId);
   });
   let queuedIds: readonly string[] = [];
-  /** Running and queued messages when their order was last saved. */
+  /** Running and queued messages, and the pause, when they were last saved. */
   let journaledOrder = "";
   /** The row the warning follows: the last one shown when this session opened. */
   let warnAfter: string | undefined;
@@ -626,7 +638,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           },
         });
         // An integration can also change the order by itself.
-        const order = [...executingIds, "", ...queuedIds].join("\n");
+        const pause = event.snapshot.queuePaused === true ? "paused" : "";
+        const order = [...executingIds, pause, ...queuedIds].join("\n");
         if (order !== journaledOrder) {
           journaledOrder = order;
           yield* journalSafely(journalQueue(), "Could not save the queue order for restart");
@@ -995,6 +1008,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                   journalSettled(turnId, "rejected"),
                   "Could not remove a rejected input from the restart journal",
                 );
+                // A message that was refused did not resume the queue it was meant to resume.
+                yield* journalSafely(journalQueue(), "Could not save the queue for restart");
               }
               yield* Scope.close(lease, Exit.void);
             })
@@ -1095,6 +1110,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           journalState(paused ? "stopped" : "active"),
           "Could not persist recovered journal state",
         );
+        // It can have paused what it was just given, for example because its agent can't start.
+        yield* journalSafely(journalQueue(), "Could not save the recovered queue for restart");
         for (const turnId of added) {
           const delivery = replay.find((input) => input.turnId === turnId)?.delivery ?? "prompt";
           yield* PubSub.publish(updates, {
