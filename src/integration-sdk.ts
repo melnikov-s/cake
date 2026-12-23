@@ -579,6 +579,15 @@ export interface IntegrationSnapshot {
   /** The complete list for this session. Emit a new snapshot when it changes. */
   readonly commands?: readonly IntegrationCommand[];
   readonly title?: string;
+  /**
+   * This session's own web page, for example `https://agents.example.com/sessions/42?team=a`.
+   * For a `remoteWorkspace` session, Cake turns the cloud marker above the composer into a link
+   * to it and offers to copy it. Set it as soon as the remote session exists, on this and later
+   * snapshots. Cake saves it: leaving it out keeps the last one, and `null` removes it.
+   * Only `https:` URLs of at most 2,048 characters, without spaces; Cake ignores anything else.
+   * Users share it, so never include a token or other credential.
+   */
+  readonly webUrl?: string | null;
   readonly model?: ModelSelection & {
     readonly name?: string;
     /**

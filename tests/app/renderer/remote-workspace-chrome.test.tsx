@@ -1,12 +1,15 @@
 /** @vitest-environment jsdom */
 import { StoreProvider } from "r-state-tree/react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "../../../src/renderer/client/Client";
 import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { ProjectComposerHeader } from "../../../src/renderer/components/project-composer-header";
 import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
+import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { projectSnapshot } from "../../../src/services/integrations/projection";
 import {
   WorktreePill,
@@ -28,6 +31,9 @@ const cloud = {
 };
 const local = { id: "scripted", name: "Scripted", builtin: false, capabilities: { tools: true } };
 const project = projectRecord({ path: "/project" });
+
+const sessionPage =
+  "https://agents.example.com/sessions/sess_1?team=a.example.com&q=a%20b+c&empty=";
 
 type Evidence = "summary" | "catalog" | "snapshot";
 
@@ -63,6 +69,22 @@ async function renderSession(integration: typeof cloud | typeof local, evidence:
     </StoreProvider>,
   );
   return {
+    /** The always-on session feed. The Sessions list may never have been opened. */
+    signal: (webUrl?: string) =>
+      act(async () =>
+        applySessionSignalsUpdate(fixture.models.sessionCatalog, {
+          _tag: "Upserted",
+          session: {
+            sessionId: "bound",
+            integration: integration.id,
+            projectPath: project.path,
+            workingDirectory: project.path,
+            running: false,
+            unread: false,
+            ...(webUrl ? { webUrl } : null),
+          },
+        }),
+      ),
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();
@@ -97,6 +119,20 @@ describe("Remote workspace chrome", () => {
     expect(controls.vscode).toBeTruthy();
     expect(controls.terminal).toBeTruthy();
     expect(controls.changes).toBeTruthy();
+  });
+
+  it("turns the marker into a link when its page becomes known, and back when it is removed", async () => {
+    using session = await renderSession(cloud, "summary");
+    const marker = () => screen.getByTestId("cloud-workspace-badge");
+    await waitFor(() => expect(marker().textContent).toBe("Cloud workspace · Aquifer"));
+    expect(marker().tagName).toBe("SPAN");
+    await session.signal(sessionPage);
+    expect(marker()).toBe(screen.getByRole("link", { name: /^Open Cloud workspace · / }));
+    expect(marker().getAttribute("href")).toBe(sessionPage);
+    expect(marker().textContent).toBe("Cloud workspace · Aquifer");
+    await session.signal();
+    expect(marker().tagName).toBe("SPAN");
+    expect(screen.queryByRole("button", { name: "Copy session link" })).toBeNull();
   });
 });
 
@@ -156,6 +192,33 @@ describe("WorktreePill", () => {
     );
     expect(screen.queryByText("local-branch")).toBeNull();
     expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("opens and copies the session's page exactly, by mouse and by keyboard", async () => {
+    const openExternalUrl = vi.fn();
+    using _view = unmountOnDispose(
+      render(
+        <MarkdownLinkProvider actions={{ openExternalUrl, openSession: vi.fn() }}>
+          {pill({ cloudWorkspaceUrl: sessionPage })}
+        </MarkdownLinkProvider>,
+      ),
+    );
+    const user = userEvent.setup();
+    const copied = vi.spyOn(navigator.clipboard, "writeText");
+    const link = screen.getByRole("link", { name: "Open Cloud workspace · Aquifer in browser" });
+    expect(link.textContent).toBe("Cloud workspace · Aquifer");
+    await user.click(link);
+    expect(openExternalUrl.mock.calls).toEqual([[sessionPage]]);
+    link.blur();
+    await user.tab();
+    expect(document.activeElement).toBe(link);
+    await user.keyboard("{Enter}");
+    expect(openExternalUrl.mock.calls).toEqual([[sessionPage], [sessionPage]]);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy session link" }));
+    await user.keyboard("{Enter}");
+    expect(copied.mock.calls).toEqual([[sessionPage]]);
+    expect(screen.getByRole("button", { name: "Copied session link" })).toBeTruthy();
   });
 
   it("offers no checkout choices at session start, only Draft", () => {

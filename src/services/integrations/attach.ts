@@ -2,6 +2,7 @@ import { Clock, Effect, Option, Schema } from "effect";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
+import { readSessionWebUrl } from "../../contracts/integrations/session-web-url";
 import type { IntegrationSnapshot } from "../../integration-sdk";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import type { CakeSessionRuntimes } from "./CakeSessionRuntimes";
@@ -32,6 +33,7 @@ function attachedMetadata(integration: string, nativeRef: string, value: Integra
     .filter((time): time is number => time !== undefined && Number.isFinite(time) && time > 0)
     .map(Math.floor);
   const model = value.model;
+  const webUrl = readSessionWebUrl(value.webUrl);
   // A named integration's model is recorded only when the snapshot names one exactly.
   const configuration =
     model?.provider && model.modelId
@@ -47,6 +49,7 @@ function attachedMetadata(integration: string, nativeRef: string, value: Integra
   return {
     name: snapshotTitle(value) ?? title(nativeRef) ?? nativeRef,
     messageCount: messages.length,
+    ...(webUrl ? { webUrl } : null),
     ...(times.length ? { createdAt: Math.min(...times), modifiedAt: Math.max(...times) } : null),
     ...(Option.isSome(configuration) ? { configuration: configuration.value } : null),
   };

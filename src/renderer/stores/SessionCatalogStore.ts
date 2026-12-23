@@ -186,6 +186,11 @@ export class SessionCatalogStore extends Store<{
     );
   }
 
+  /** The session's own web page. The Sessions list may never have been opened. */
+  webUrlOf(sessionId: string) {
+    return this.props.model.signals.find(sessionId)?.webUrl;
+  }
+
   integrationUnavailable(sessionId: string, liveIntegration?: string) {
     const summary = this.find(sessionId);
     const integration = summary?.integration ?? liveIntegration;

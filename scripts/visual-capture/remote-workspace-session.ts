@@ -17,6 +17,7 @@ const aquiferStatuses = [
 ];
 const statuses = {
   default: aquiferStatuses,
+  link: aquiferStatuses,
   long: [
     ...aquiferStatuses,
     {
@@ -34,9 +35,15 @@ const statuses = {
   ],
 };
 const branch = "agent/index-the-project";
+const sessionPage = "https://agents.example.com/sessions/sess_1?team=a.example.com";
 type Fixture = keyof typeof statuses;
 const fixtures: Record<Fixture, { sessionId: string; integration: string; title: string }> = {
   default: { sessionId: "visual-cloud-session", integration: "aquifer", title },
+  link: {
+    sessionId: "visual-cloud-link",
+    integration: "aquifer",
+    title: "Review the rollout plan",
+  },
   long: {
     sessionId: "visual-cloud-reconnecting",
     integration: "aquifer",
@@ -60,6 +67,7 @@ const snapshot = (nativeRef) => ({
   messages: ${JSON.stringify(messages)},
   streaming: false,
   extensionUi: { statuses: statuses[nativeRef] },
+  ...(nativeRef === "link" ? { webUrl: ${JSON.stringify(sessionPage)} } : {}),
 });
 export default {
   id: ${JSON.stringify(id)},
@@ -88,8 +96,17 @@ export function createRemoteWorkspaceSessionScenario(
   return {
     name: "remote-workspace-session",
     description:
-      "Integration sessions: cloud badge with one-line statuses, their overflow and tooltip, and the same statuses without a cloud workspace",
-    states: ["default", "tooltip", "long", "long-tooltip", "local", "worktree"],
+      "Integration sessions: cloud badge, plain and as a link to the session's page, with one-line statuses, their overflow and tooltip, and the same statuses without a cloud workspace",
+    states: [
+      "default",
+      "tooltip",
+      "link",
+      "link-hover",
+      "long",
+      "long-tooltip",
+      "local",
+      "worktree",
+    ],
     async seed(paths, theme) {
       const cleanup = await base.seed(paths, theme);
       const state = join(paths.cakeHome, "state");
@@ -161,7 +178,9 @@ export function createRemoteWorkspaceSessionScenario(
           ? state
           : state.startsWith("long")
             ? "long"
-            : "default";
+            : state.startsWith("link")
+              ? "link"
+              : "default";
       await page
         .getByRole("button", { name: "Open Project Chat for visual-capture-project" })
         .click();
@@ -200,6 +219,21 @@ export function createRemoteWorkspaceSessionScenario(
         await expect(pane.getByTestId("cloud-workspace-badge")).toHaveText(
           "Cloud workspace · Aquifer",
         );
+        // The saved session predates links; opening it is enough to get one.
+        const link = bar.getByRole("link", { name: "Open Cloud workspace · Aquifer in browser" });
+        const copy = bar.getByRole("button", { name: "Copy session link" });
+        if (fixture === "link") {
+          await expect(link).toHaveAttribute("href", sessionPage);
+          await expect(copy).toBeVisible();
+        } else {
+          await expect(link).toHaveCount(0);
+          await expect(copy).toHaveCount(0);
+        }
+        // Even the narrowest pane shows the integration's whole name.
+        const name = pane.getByTestId("cloud-workspace-badge").locator(".truncate");
+        expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true,
+        );
         await expect(bar.getByRole("status")).toHaveCount(1);
         // The badge row (30px) plus the cap's own padding and border: never a second row.
         expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(44);
@@ -213,6 +247,11 @@ export function createRemoteWorkspaceSessionScenario(
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
       await page.mouse.move(1, 1);
+      if (state === "link-hover") {
+        await pane.getByTestId("cloud-workspace-badge").hover();
+        await expect(page.getByRole("tooltip")).toHaveText(sessionPage);
+        return;
+      }
       if (!state.endsWith("tooltip")) return;
       // Keyboard only: the strip is the stop before the composer.
       await pane.getByRole("combobox", { name: "Message" }).focus();

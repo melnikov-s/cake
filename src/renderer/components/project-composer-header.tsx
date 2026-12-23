@@ -109,6 +109,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
         configurationMode={worktreeConfigurationMode}
         integration={integration}
         cloudWorkspace={remote ? configuration.integrationName : undefined}
+        cloudWorkspaceUrl={root.sessionCatalogStore.webUrlOf(session.sessionId)}
         onConfigured={() =>
           session.conversationSessionStore.composerStore.draftStore.requestFocus()
         }

@@ -7,6 +7,7 @@ import { visualCaptureResultPrefix } from "../../scripts/visual-capture/result";
 // The scenario itself asserts one line, overflow, keyboard reach and complete tooltip values.
 for (const [state, width] of [
   ["default", 1280],
+  ["link", 760],
   ["long-tooltip", 760],
   ["worktree", 760],
   ["local", 1280],

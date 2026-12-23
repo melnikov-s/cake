@@ -34,7 +34,8 @@ scripted turns. It shows the active directory (`default`), linked originals (`op
 
 `remote-workspace-session` opens sessions bound to installed fixture integrations. Its
 `default`, `tooltip`, `long` and `long-tooltip` states show statuses in the cloud workspace
-bar; `local` and `worktree` show them without one. Use `--width 760` for the narrowest pane
+bar; `link` and `link-hover` show its marker as a link to the session's web page; `local` and
+`worktree` show statuses without a cloud workspace. Use `--width 760` for the narrowest pane
 and `--capture window` for a tooltip that extends past it.
 
 Useful deterministic controls include:

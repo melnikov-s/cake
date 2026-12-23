@@ -1053,6 +1053,7 @@ describe("Project Sessions domain", () => {
     "background signals read filename/recovery facts, never list details, and stream targeted changes",
     () => {
       let membershipReads = 0;
+      let savedWebUrl = "https://agents.example.com/sessions/1?team=a%20b";
       const catalogRead = vi.fn();
       const titleRead = vi.fn(() => Effect.succeed(undefined));
       return Effect.gen(function* () {
@@ -1088,6 +1089,10 @@ describe("Project Sessions domain", () => {
           initial.sessions.map((session) => session.integration),
           [undefined, "aquifer"],
         );
+        assert.deepEqual(
+          initial.sessions.map((session) => session.webUrl),
+          [undefined, "https://agents.example.com/sessions/1?team=a%20b"],
+        );
         assert.equal(membershipReads, 1);
         assert.equal(catalogRead.mock.calls.length, 0);
         assert.equal(titleRead.mock.calls.length, 0);
@@ -1103,6 +1108,24 @@ describe("Project Sessions domain", () => {
         assert.equal(activity._tag, "Upserted");
         if (activity._tag === "Upserted") assert.equal(activity.session.sessionId, "idle");
         assert.equal(membershipReads, 1);
+        // A changed link reaches windows that never opened the Sessions list. A damaged one is not shown.
+        for (const [next, shown] of [
+          ["https://agents.example.com/sessions/2", "https://agents.example.com/sessions/2"],
+          ["javascript:alert(1)", undefined],
+        ] as const) {
+          savedWebUrl = next;
+          yield* changes.publish({
+            _tag: "ProjectSessionChanged",
+            sessionId: "idle",
+            projectPath: "/project",
+            workingDirectory: "/project",
+            resolved: false,
+          });
+          const changed = yield* Queue.take(received);
+          if (changed._tag !== "Reconciled") return assert.fail("Expected a reconciled signal");
+          assert.equal(changed.entries[0]?.session?.integration, "aquifer");
+          assert.equal(changed.entries[0]?.session?.webUrl, shown);
+        }
         yield* changes.publish({
           _tag: "ProjectSessionStatusChanged",
           sessionId: "idle",
@@ -1133,6 +1156,7 @@ describe("Project Sessions domain", () => {
                     sessionId,
                     integration: "aquifer",
                     nativeRef: "ref",
+                    webUrl: savedWebUrl,
                     workingDirectory: "/project",
                     sessionDirectory: "/sessions",
                     createdAt: 1,

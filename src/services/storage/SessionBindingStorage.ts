@@ -1,5 +1,5 @@
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
-import { Context, Effect, Layer, Path, Schema, Semaphore } from "effect";
+import { Context, Effect, Layer, Path, Schema, Semaphore, Struct } from "effect";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
 
@@ -20,6 +20,8 @@ export const SessionBinding = Schema.Struct({
   fallbackTitle: Schema.optionalKey(Schema.String),
   modifiedAt: Schema.optionalKey(epochMillis),
   messageCount: Schema.optionalKey(Schema.Int),
+  /** The session's own web page, as its integration last reported it. */
+  webUrl: Schema.optionalKey(Schema.String),
   /** Acceptance receipts only. Input text and queue ordering stay native. */
   pendingTurns: Schema.optionalKey(
     Schema.Array(
@@ -47,7 +49,10 @@ type SessionMetadata = Pick<
   | "pendingTurns"
   | "withdrawnInputs"
   | "configuration"
->;
+> & {
+  /** `null` removes the saved one. */
+  readonly webUrl?: string | null;
+};
 type SessionOwner = Pick<SessionBinding, "integration" | "nativeRef">;
 /** One external session at one location. Only one live Cake binding may own it. */
 export type AttachedSessionKey = Pick<
@@ -167,9 +172,11 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           pendingTurns,
           withdrawnInputs,
           configuration,
+          webUrl = current.webUrl,
         } = patch;
         const next = {
-          ...current,
+          ...Struct.omit(current, ["webUrl"]),
+          ...(webUrl == null ? null : { webUrl }),
           ...(configuration !== undefined ? { configuration } : null),
           ...(name !== undefined ? { name } : null),
           ...(fallbackTitle !== undefined ? { fallbackTitle } : null),
@@ -193,7 +200,8 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           current.name === next.name &&
           current.fallbackTitle === next.fallbackTitle &&
           current.messageCount === next.messageCount &&
-          current.modifiedAt === next.modifiedAt
+          current.modifiedAt === next.modifiedAt &&
+          current.webUrl === next.webUrl
         )
           return;
         yield* records.update(Object.freeze(next));

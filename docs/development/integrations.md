@@ -164,6 +164,7 @@ Write one standalone `.ts` module that default-exports a `CakeIntegration`. The 
 - Choose a permanent ID matching `[a-z][a-z0-9._-]{0,127}`. `pi` is reserved. Reusing an ID grants access to that integration's existing sessions.
 - Export a static `id`, `name`, optional [`icon`](#icons) and `capabilities`, and an `open` method. Keep module initialization free of side effects: Cake loads descriptors on startup. Connect only on demand; never authenticate, fetch a catalog, read a transcript, or start a session at import time.
 - A cloud agent declares `capabilities.remoteWorkspace: true` (implied by implementing `workspace()`). Its sessions stay under their Project but never get a local worktree, host-local paths, or local git, changes, Terminal and VS Code controls; the composer shows a read-only cloud workspace badge instead.
+- If each session has its own web page, report it as [`webUrl`](#link-to-the-sessions-web-page). The cloud badge then opens it.
 - Report short live statuses through `extensionUi.statuses` and `extension-ui` status events; omit `text` to clear one. They share one line above the composer. Prefix keys with your ID or name (`acme.env`): Cake shows `env` on the line and the full key and value in its tooltip.
 - Own the native transcript and treat `nativeRef` as the reference to it. Implement only supported optional capabilities. Close session resources in `close` and integration resources in `dispose`. Cake closes a session as soon as its last turn ends and no pane shows it, and opens it again for the next message. It waits up to 10 seconds for `close` to resolve before it reopens the same session, so finish saving there.
 - Keep local state (for example an OIDC token cache) in the private directory Cake provides. Implement `initialize({ dataDir })`: Cake calls it once per loaded instance, after import and before registration, on install, on every start and on update. `dataDir` is `state/integration-data/<id>` under Cake home, created with mode `0700`. `OpenSessionRequest.dataDir` and the `create` request carry the same path. Cake keeps the directory across updates and removal. A throwing `initialize` cancels the install or update.
@@ -199,6 +200,18 @@ Results from `tool.call` include images, such as that screenshot or `artifacts.p
 A question waits as long as the user needs. The five-minute limit on Cake commands pauses while a person is deciding; see [headless backend](headless-backend.md). It belongs to the turns that were running when it was asked. Once they have all settled, by any outcome, Cake closes it and the call rejects. Otherwise an answer would be accepted with nobody to read it. One narrow case remains: if the user answers in the same instant the turn ends, `call` keeps the answer on its row, but `execute` has no row, so that answer is lost. Other calls keep running after a normal settlement; only Stop ends them.
 
 Where this lives: the contract is in `src/integration-sdk.ts`, the tools in `src/layers/IntegrationTools.ts`, the row matching in `src/services/integrations/cards.ts`, which turns are running in `src/services/integrations/running-turns.ts`, the saved records in `src/services/storage/SessionCardStorage.ts`, and widget candidates in `src/domain/widgets/authoredWidgets.ts`.
+
+## Link to the session's web page
+
+A cloud agent's sessions often have a page of their own, which people open in a browser or send to a colleague. `IntegrationSnapshot.webUrl` tells Cake its address.
+
+1. **The integration reports it** on any snapshot, for example `webUrl: "https://agents.example.com/sessions/42?team=a"`. That can be the first one or one that comes later, such as when the first message creates the remote session. Sessions from before the integration had this get a link the next time they are opened.
+2. **Cake checks and saves it** with the session's own record in `state/session-bindings`, not in the transcript. So it is there after a restart, before the integration has reconnected. A snapshot without `webUrl` keeps the saved one; `webUrl: null` removes it.
+3. **The marker becomes a link.** The cloud badge above the composer opens the page in the browser, like any other link in Cake, and a button beside it copies the address. Without a link the badge looks as it always did.
+
+**The address is not trusted.** Cake accepts only `https:` URLs of at most 2,048 characters, without spaces, backslashes or invisible characters. It never rewrites one: the address you copy is exactly what the integration sent. Anything else is ignored, with one warning in the log, and the session goes on. Only sessions with `remoteWorkspace` have this badge, so others show no link.
+
+Where this lives: the contract is in `src/integration-sdk.ts`, the check in `src/contracts/integrations/session-web-url.ts`, saving in `syncWebUrl` in `src/services/integrations/session.ts`, delivery to every window in `src/domain/project-sessions/projectSessionSignals.ts`, and the badge in `src/renderer/components/cloud-workspace-badge.tsx`.
 
 ## Sessions that several people use
 

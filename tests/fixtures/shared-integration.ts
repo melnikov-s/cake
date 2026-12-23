@@ -36,6 +36,13 @@ export class Room {
   moveOn() {
     if (this.run) this.run = { ...this.run, id: `run-${++this.runs}` };
   }
+  /** The room's own page. Like a real service, it has none until someone sets it. */
+  webUrl: IntegrationSnapshot["webUrl"];
+  /** Reports the page, `null` for none, or whatever a broken integration might send. */
+  publish(webUrl: IntegrationSnapshot["webUrl"]) {
+    this.webUrl = webUrl;
+    this.changed();
+  }
   /** Off for an integration that never says who its people are. */
   reportsPeople = true;
   private turns: string[] = [];
@@ -122,6 +129,7 @@ export class Room {
       streaming: this.run !== undefined,
       activeTurnIds: [...this.turns],
       ...(this.run && this.reportsPeople ? { run: this.run } : null),
+      ...(this.webUrl !== undefined ? { webUrl: this.webUrl } : null),
       ...(start > 0 ? { cursor: String(start) } : null),
     };
   }
@@ -129,7 +137,7 @@ export class Room {
   readonly integration: CakeIntegration = {
     id: "shared-fixture",
     name: "Shared",
-    capabilities: { queue: true, steer: true },
+    capabilities: { queue: true, steer: true, remoteWorkspace: true },
     models: {
       catalog: async () => ({
         providers: [{ id: model.provider, name: "Shared", authenticated: true }],
@@ -174,7 +182,8 @@ export class Room {
 
 /**
  * The installed copy has no test in its process. A test writes what colleagues do to a file, one
- * JSON line each: `{"from":{…},"text":"…"}` to write a message, or `{"finish":"…"}` to answer.
+ * JSON line each: `{"from":{…},"text":"…"}` to write a message, `{"finish":"…"}` to answer, or
+ * `{"webUrl":"…"}` to give the room a page.
  */
 function remoteRoom(directory: string) {
   const room = new Room(join(directory, "messages.json"));
@@ -184,8 +193,9 @@ function remoteRoom(directory: string) {
     const lines = existsSync(inbox) ? readFileSync(inbox, "utf8").split("\n").slice(0, -1) : [];
     for (const line of lines.slice(read)) {
       read += 1;
-      const { from, text, finish } = JSON.parse(line);
-      if (finish) room.finish(finish);
+      const { from, text, finish, webUrl } = JSON.parse(line);
+      if (webUrl) room.publish(webUrl);
+      else if (finish) room.finish(finish);
       else room.say(from, text);
     }
   }, 50).unref();

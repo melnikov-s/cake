@@ -14,6 +14,7 @@ import {
   ConfirmationDescription,
   ConfirmationTitle,
 } from "./ai-elements/confirmation";
+import { CloudWorkspaceBadge } from "./cloud-workspace-badge";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { IconSizeProvider } from "./ui/icon-size";
@@ -22,7 +23,6 @@ import {
   CautionIcon,
   ChevronDownIcon,
   CloseIcon,
-  CloudIcon,
   FolderIcon,
   MergeIcon,
   MergeResolveIcon,
@@ -83,6 +83,8 @@ export interface WorktreePillProps {
   status?: ReactNode;
   /** Integration name of a cloud/remote workspace session; replaces all local git controls. */
   cloudWorkspace?: string;
+  /** That session's own web page, if its integration supplied one. */
+  cloudWorkspaceUrl?: string;
 }
 
 /** Horizontal session-start choices and deterministic worktree actions for running sessions. */
@@ -101,6 +103,7 @@ export const WorktreePill = observer(function WorktreePill({
   integration,
   status: sessionStatus,
   cloudWorkspace,
+  cloudWorkspaceUrl,
 }: WorktreePillProps) {
   const [existingOpen, setExistingOpen] = useState(false);
   const [discardConfirmationOpen, setDiscardConfirmationOpen] = useState(false);
@@ -172,23 +175,11 @@ export const WorktreePill = observer(function WorktreePill({
       >
         {header}
         <div className="flex min-w-0 items-center gap-1">
-          <span
-            data-testid="cloud-workspace-badge"
-            className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-foreground"
-          >
-            {integration ? (
-              <IntegrationIcon integration={integration} decorative className="size-[18px]" />
-            ) : (
-              <span className="flex shrink-0 text-muted-foreground">
-                <CloudIcon />
-              </span>
-            )}
-            {/* The narrowest panes shorten the generic words before the integration's name. */}
-            <span className="min-w-0 truncate">
-              Cloud<span className="@max-[15.5rem]/worktree:sr-only"> workspace</span> ·{" "}
-              {cloudWorkspace}
-            </span>
-          </span>
+          <CloudWorkspaceBadge
+            name={cloudWorkspace}
+            integration={integration}
+            url={cloudWorkspaceUrl}
+          />
           {sessionStatus}
           {draftChoice}
         </div>

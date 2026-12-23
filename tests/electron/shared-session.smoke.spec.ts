@@ -16,6 +16,7 @@ import {
 } from "./fixtures/workspace-navigation";
 
 const repository = resolve(import.meta.dirname, "../..");
+const sessionPage = "https://agents.example.com/sessions/sess_1?team=a.example.com&q=a%20b";
 const preset = {
   ...pi,
   id: "00000000-0000-4000-8000-0000000000f5",
@@ -64,6 +65,14 @@ test("a session several people use names them, and asks before stopping their wo
         PI_CODING_AGENT_SESSION_DIR: "",
       },
     });
+    // Replace only the OS boundary. Cake's own check of the address still runs.
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      Object.assign(globalThis, { openedExternally: opened });
+      Object.defineProperty(shell, "openExternal", {
+        value: async (url: string) => void opened.push(url),
+      });
+    });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1180, height: 820 });
     return page;
@@ -111,9 +120,35 @@ test("a session several people use names them, and asks before stopping their wo
       await composer().press("Enter");
     };
 
+    // The marker opens the session's page, once the service has given it one.
+    const marker = () => page.getByTestId("cloud-workspace-badge");
+    const link = () =>
+      page.getByRole("link", { name: "Open Cloud workspace · Shared in browser", exact: true });
+    const opensPage = async () => {
+      await link().focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(() => app!.evaluate(() => Reflect.get(globalThis, "openedExternally")))
+        .toEqual([sessionPage]);
+    };
+
     // The user's own run stops at once.
     await send("Why does the build fail?");
     await expect(stop()).toBeVisible();
+    await expect(marker()).toHaveText("Cloud workspace · Shared");
+    await expect(link()).toHaveCount(0);
+    await colleague({ webUrl: sessionPage });
+    await expect(link()).toHaveText("Cloud workspace · Shared");
+    await opensPage();
+    // Leave the clipboard of whoever runs this test alone.
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => {
+        document.body.dataset.copied = text;
+      };
+    });
+    await page.getByRole("button", { name: "Copy session link", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Copied session link" })).toBeVisible();
+    await expect(page.locator("body")).toHaveAttribute("data-copied", sessionPage);
     await stop().click();
     await expect(stop()).toHaveCount(0);
     await expect(question()).toHaveCount(0);
@@ -175,6 +210,8 @@ test("a session several people use names them, and asks before stopping their wo
     await openSessionById(page, sessionId);
     await expect(label("slow tests")).toHaveText("Carol Diaz");
     await expect(label("full suite")).toHaveText("Bob Lee");
+    // Nobody has told this Cake about the page: it remembers.
+    await opensPage();
     await capture(page, "shared-session-after-restart");
   } catch (error) {
     const page = app?.windows()[0];

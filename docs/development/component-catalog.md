@@ -322,6 +322,10 @@ keyboard activation and focus, and supports `aria-pressed` selection and tempora
 and selection drags do not activate the row or nested controls; ordinary clicks and
 keyboard activation remain independent.
 
+[`CloudWorkspaceBadge`](../../src/renderer/components/cloud-workspace-badge.tsx) marks a cloud
+session above the composer. With the session's web page it becomes a `MarkdownLink` with a
+`CopyButton` beside it.
+
 Structured work/source links reuse `MarkdownLink` from
 [`Markdown`](../../src/renderer/components/ai-elements/markdown.tsx), the same destination
 handler as conversation prose (sessions/messages/attachments, artifact references,

@@ -11,3 +11,19 @@ Declare an `icon` so users can tell your sessions from others at a glance: one o
 Advertise only supported capabilities. Pair configure with configure(model), attachments with verified input mapping (images also need the active model's `input` to include `"image"`, see [models](models.md)), and fork with native branching. Treat explicit unsupported operations as errors. Use [typed rich messages](rich.md) for visible activity. Neither extensions nor invoke is required for rendering.
 
 Declare `remoteWorkspace: true` when the agent works in a cloud or remote workspace rather than the backend's local checkout. Implementing `workspace()` implies it. Remote sessions still belong to a Project for organization, but Cake creates no local worktree (`sessions.create` with `worktreeName` is rejected), passes no host-local paths (see [tools](tools.md)), and replaces the local branch, changes, Terminal and VS Code controls with a read-only `Cloud workspace · <name>` badge.
+
+If each remote session has its own web page, put its address on the snapshot as `webUrl`. The badge then opens that page, and users can copy the address to share it:
+
+```ts
+const snapshot = (): IntegrationSnapshot => ({
+  messages,
+  streaming,
+  // Undefined until the service has created the session. Cake keeps what it already knows.
+  webUrl: remote && `https://agents.example.com/sessions/${encodeURIComponent(remote.id)}`,
+});
+```
+
+- **When:** return it from `snapshot()` whenever you know it. That also gives existing sessions their link when they are opened. If it becomes known later, emit a snapshot at that moment, even during a turn. Return it from `history.inspect` too, so that attached sessions start with it.
+- **Cake saves it.** Leaving it out keeps the last one, also after a restart. `null` removes it.
+- **`https:` only,** at most 2,048 characters, without spaces, and already encoded. Cake shows, copies and opens it unchanged, and ignores anything else.
+- **Users share it.** Never put a token or other credential in it.

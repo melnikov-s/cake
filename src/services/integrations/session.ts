@@ -26,6 +26,7 @@ import type {
   UiPart,
 } from "../../contracts/conversations/session-contract";
 import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contract";
+import { readSessionWebUrl } from "../../contracts/integrations/session-web-url";
 import type {
   CakeIntegration,
   IntegrationObservation,
@@ -330,6 +331,28 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.logError("Could not update integration session metadata", error),
       ),
     );
+  let savedWebUrl = stored?.webUrl;
+  let warnedWebUrl = false;
+  /** A link is saved as soon as it is reported, also while a turn is running. */
+  const syncWebUrl = Effect.fn("Integrations.syncWebUrl")(
+    function* ({ webUrl }: IntegrationSnapshot) {
+      if (!retain || webUrl === undefined) return;
+      const next = webUrl === null ? undefined : readSessionWebUrl(webUrl);
+      if (webUrl !== null && next === undefined) {
+        if (!warnedWebUrl)
+          yield* Effect.logWarning(
+            `Integration ${integrationId} reported a webUrl that is not a valid https URL; ignoring it`,
+          );
+        warnedWebUrl = true;
+        return;
+      }
+      if (next === savedWebUrl) return;
+      yield* storage.updateMetadata(sessionId, { webUrl: next ?? null });
+      savedWebUrl = next;
+      yield* changed;
+    },
+    Effect.catch((error) => Effect.logError("Could not save the session's web link", error)),
+  );
   const activity = options.onTurnActivityChanged ?? Effect.void;
   const session = yield* Effect.acquireRelease(
     run("open", () =>
@@ -524,10 +547,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   };
   const snapshot = () =>
     run("snapshot", async () => {
-      const value = await projectLive(hydrate(observed(await session.snapshot())));
-      trackRunning(value.parts);
-      return value;
-    });
+      const value = observed(await session.snapshot());
+      const projected = await projectLive(hydrate(value));
+      trackRunning(projected.parts);
+      return { value, projected };
+    }).pipe(
+      Effect.tap(({ value }) => syncWebUrl(value)),
+      Effect.map(({ projected }) => projected),
+    );
   const refreshQueue = queue
     ? run("queueSnapshot", () => session.snapshot()).pipe(
         Effect.flatMap((snapshot) => Queue.offer(events, { type: "snapshot" as const, snapshot })),
@@ -583,6 +610,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           journaledOrder = order;
           yield* journalSafely(journalQueue(), "Could not save the queue order for restart");
         }
+        yield* syncWebUrl(event.snapshot);
         if (external) yield* syncMetadataSafely(event.snapshot);
         else if (event.snapshot.streaming) {
           observed(event.snapshot);

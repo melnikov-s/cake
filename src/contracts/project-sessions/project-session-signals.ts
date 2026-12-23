@@ -8,6 +8,8 @@ export const ProjectSessionSignal = Schema.Struct({
   sessionId: Schema.String,
   /** What it runs on, when that is not Pi. */
   integration: ProjectSessionSummary.fields.integration,
+  /** The session's own web page, supplied by its integration. */
+  webUrl: Schema.optionalKey(Schema.String),
   projectPath: Schema.String,
   workingDirectory: Schema.String,
   running: Schema.Boolean,
