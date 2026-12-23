@@ -1,28 +1,28 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { observer } from "r-state-tree/react";
-import type { ModelReferenceStore } from "../stores/ModelReferenceStore";
+import type { ModelBrowserStore } from "../stores/ModelBrowserStore";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { ChevronDownIcon } from "./ui/icons";
 import { IntegrationIcon } from "./ui/integration-icon";
 
 /**
- * Which integration the # picker lists. A native select can't draw icons, and pressing inside a
+ * Which integration a model picker lists. A native select can't draw icons, and pressing inside a
  * second popover would dismiss the picker, so the list lies over the picker's own content. It
  * works like a select: focus stays on the button, and arrows, Enter, Space and Escape do what they
  * do there.
  */
-export const ModelReferenceIntegrations = observer(function ModelReferenceIntegrations({
-  references,
+export const ModelIntegrationFilter = observer(function ModelIntegrationFilter({
+  browser,
   onChange,
 }: {
-  references: ModelReferenceStore;
+  browser: ModelBrowserStore;
   onChange(integration: string): void;
 }) {
   const id = useId();
   const active = useRef<HTMLButtonElement>(null);
   const [activeIndex, setActiveIndex] = useState<number>();
-  const { choices, selected } = references;
+  const { choices, selected } = browser;
   const open = activeIndex !== undefined;
   useLayoutEffect(() => {
     active.current?.scrollIntoView?.({ block: "nearest" });
@@ -95,7 +95,7 @@ export const ModelReferenceIntegrations = observer(function ModelReferenceIntegr
         <div
           id={`${id}-list`}
           role="listbox"
-          data-slot="model-reference-integrations"
+          data-slot="model-integration-filter"
           aria-labelledby={`${id}-label`}
           className="absolute top-full right-0 z-10 mt-1 max-h-40 w-52 scroll-py-1 overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 shadow-lg"
         >

@@ -137,11 +137,16 @@ export async function modelChoice(
   await expect(picker).toBeVisible();
   const choice = picker.getByRole("combobox", { name: "Integration" });
   if (kind === "mixed-draft") {
-    await expect(choice.locator("option")).toHaveText(["Pi", "Rich fixture"]);
-    await expect(choice).toHaveValue("pi");
+    await expect(choice).toHaveText("All");
     await capture(page, "new-session-pi");
-    await choice.selectOption(rich.integration);
-    const model = picker.getByRole("button", { name: /Activity model/ });
+    await picker.getByRole("button", { name: /Change model/ }).click();
+    const model = picker.getByRole("button", { name: /^Activity model/ });
+    await expect(model).toBeAttached();
+    await expect(picker.getByRole("button", { name: /^Fixture model/ })).toBeAttached();
+    await capture(page, "new-session-all");
+    await choice.click();
+    await expect(picker.getByRole("option")).toHaveText(["All", "Pi", "Rich fixture"]);
+    await picker.getByRole("option", { name: "Rich fixture", exact: true }).click();
     await expect(model).toBeVisible();
     await expect(picker.getByRole("button", { name: /Fixture model|Local Pi/ })).toHaveCount(0);
     await capture(page, "new-session-picker");

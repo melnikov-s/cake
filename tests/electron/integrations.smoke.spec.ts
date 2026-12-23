@@ -389,9 +389,8 @@ test("the first install and last removal change ordinary sessions but never perm
       await expect(selection).toContainText("Unavailable");
       await selection.click();
       const draftPicker = page.getByRole("dialog", { name: "Model configuration" });
-      await expect(draftPicker.getByRole("combobox", { name: "Integration" })).toHaveValue(
-        rich.integration,
-      );
+      await expect(draftPicker.getByRole("alert")).toContainText("rich-fixture is unavailable");
+      await expect(draftPicker.getByRole("button", { name: /Fixture model/ })).toBeVisible();
       await page.keyboard.press("Escape");
       await plainSettings(page, "removed");
       await createSessionInProject(page, /^Project\b/i);

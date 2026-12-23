@@ -150,7 +150,13 @@ describe("integration model image input", () => {
     await f.root.modelCatalogStore.ensureLoaded();
     const session = f.root.sessionRegistry.pendingSessions.prepareStaged("/project", "draft");
     const config = session.conversationSessionStore.configurationStore;
-    await config.selectIntegration(plugin.id);
+    await config.selectConfiguration({
+      integration: plugin.id,
+      provider: "",
+      modelId: "",
+      thinkingLevel: "off",
+      fastMode: false,
+    });
     expect(config.effectiveConfiguration).toMatchObject({
       integration: plugin.id,
       provider: "",

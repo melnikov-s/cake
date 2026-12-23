@@ -339,9 +339,10 @@ export const ModelPicker = observer(function ModelPicker({
         fastMode: false,
         active: utilityActive,
       });
-    const available = integrationOptions
-      ? entries
-      : entries.filter((entry) => !isRetiredModel(entry));
+    const available =
+      integrationOptions && !ownerInfo
+        ? entries
+        : entries.filter((entry) => !isRetiredModel(entry));
     return searchTerms.length
       ? rankModelMatches(available, searchTerms, (entry) => ({
           names: [entry.name, entry.modelId],
@@ -596,7 +597,7 @@ export const ModelPicker = observer(function ModelPicker({
       >
         <div
           // A short view makes room for the integration list, which would otherwise be cut off.
-          className="p-3.5 space-y-3 has-[[data-slot=model-reference-integrations]]:min-h-56"
+          className="p-3.5 space-y-3 has-[[data-slot=model-integration-filter]]:min-h-56"
           key={view}
         >
           {view !== "configure" && integrationChoice?.(showModels)}

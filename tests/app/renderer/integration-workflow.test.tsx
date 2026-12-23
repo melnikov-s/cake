@@ -51,6 +51,9 @@ const bound = {
   integration: plugin.id,
 };
 const list = async () => [pi, plugin];
+/** The picker focuses its search field in the frame after a view opens. */
+const focusSettled = () =>
+  act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 afterEach(cleanup);
 
 /** A visible, unsent draft while the integration's preset is the default for new sessions. */
@@ -373,15 +376,19 @@ describe("Integration settings and project sessions", () => {
     await user.click(trigger);
     expect(screen.getByRole("alert").textContent).toContain("scripted is unavailable");
     expect(conversation.configurationStore.integration).toBe(plugin.id);
-    await user.selectOptions(screen.getByLabelText("Integration"), "pi");
+    // With only Pi left there is nothing to narrow, and its models are the way out.
+    expect(screen.queryByLabelText("Integration")).toBeNull();
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${base.name}`) }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(conversation.configurationStore.integration).toBe("pi");
     expect(conversation.canSubmit).toBe(true);
+    await user.click(trigger);
     expect(screen.queryByLabelText("Integration")).toBeNull();
     expect(within(screen.getByRole("dialog")).queryByText("Pi")).toBeNull();
     expect(trigger.hasAttribute("aria-description")).toBe(false);
   });
 
-  it("keeps unverified drafts blocked and reports why switching to Pi failed", async () => {
+  it("keeps unverified drafts blocked and reports why", async () => {
     const user = userEvent.setup();
     using f = createRendererStoreFixture({
       projects: [project],
@@ -407,8 +414,8 @@ describe("Integration settings and project sessions", () => {
     await waitFor(() => expect(trigger.textContent).toContain("Not verified"));
     expect(conversation.canSubmit).toBe(false);
     await user.click(trigger);
-    await user.selectOptions(screen.getByLabelText("Integration"), "pi");
-    expect(screen.getByRole("alert").textContent).toContain("Connect a Pi provider");
+    expect(screen.getByRole("alert").textContent).toContain("Descriptor lookup failed");
+    expect(screen.queryByRole("button", { name: new RegExp(`^${base.name}`) })).toBeNull();
     expect(conversation.configurationStore.integration).toBe(plugin.id);
     expect(conversation.canSubmit).toBe(false);
   });
@@ -638,12 +645,18 @@ describe("Integration settings and project sessions", () => {
     act(() => root.settingsStore.applyApplicationState(2, defaultApplicationState()));
     expect(conversation.canSubmit).toBe(false);
     await user.click(trigger);
-    const choice = screen.getByLabelText("Integration");
-    expect(choice).toHaveProperty("value", "");
-    await user.selectOptions(choice, "pi");
-    expect(choice).toHaveProperty("value", "pi");
-    expect(conversation.canSubmit).toBe(false);
-    await user.selectOptions(choice, other.id);
+    const choice = screen.getByRole("combobox", { name: "Integration" });
+    expect(choice.textContent).toBe("All");
+    await focusSettled();
+    // Narrowing the list is not a choice of owner.
+    for (const name of ["Pi", other.name]) {
+      await user.click(choice);
+      await user.click(screen.getByRole("option", { name }));
+      expect(choice.textContent).toBe(name);
+      expect(conversation.canSubmit).toBe(false);
+    }
+    await user.click(screen.getByRole("button", { name: /^Default model/ }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(conversation.canSubmit).toBe(true);
     expect(root.projectSessionCreationStore.request("empty")?.configuration?.integration).toBe(
       other.id,
@@ -991,14 +1004,57 @@ describe("Integration settings and project sessions", () => {
     const config = session.conversationSessionStore.configurationStore;
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
-    expect(screen.getByText("Change model")).toBeTruthy();
-    await user.selectOptions(await screen.findByLabelText("Integration"), plugin.id);
-    expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toContain(
-      plugin.name,
+    const trigger = screen.getByRole("button", { name: "Model configuration" });
+    const choice = () => screen.getByRole("combobox", { name: "Integration" });
+    const sections = () =>
+      screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
+    const show = async (name: string) => {
+      await focusSettled();
+      await user.click(choice());
+      await user.click(screen.getByRole("option", { name }));
+    };
+    await waitFor(() => expect(choice().textContent).toBe("All"));
+    await user.click(screen.getByText("Change model"));
+    await waitFor(() => expect(sections()).toEqual(["Model presets", "OpenAI", plugin.name]));
+
+    // Narrowing the list leaves the draft as it is, and lasts until the picker closes.
+    const before = root.projectSessionCreationStore.request("draft")?.configuration;
+    await show(plugin.name);
+    expect(sections()).toEqual(["Model presets", plugin.name]);
+    await show("Pi");
+    expect(sections()).toEqual(["OpenAI"]);
+    expect(root.projectSessionCreationStore.request("draft")?.configuration).toEqual(before);
+    await user.keyboard("{Escape}");
+    await user.click(trigger);
+    expect(choice().textContent).toBe("All");
+
+    // Both owners offer openai/gpt-5; the row decides which one runs it.
+    await user.click(screen.getByText("Change model"));
+    await user.click(screen.getByRole("button", { name: /^Scripted model/ }));
+    await user.selectOptions(screen.getByLabelText("Tone"), "long");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(root.projectSessionCreationStore.request("draft")?.configuration).toEqual({
+      integration: plugin.id,
+      options: { tone: "long" },
+      provider: model.provider,
+      modelId: model.id,
+      thinkingLevel: "off",
+      fastMode: false,
+    });
+    expect(trigger.textContent).toContain(plugin.name);
+    await user.click(trigger);
+    expect(choice().textContent).toBe("All");
+    await user.click(screen.getByText("Change model"));
+    await user.click(
+      within(screen.getByRole("region", { name: "OpenAI" })).getByRole("button", {
+        name: /^GPT-5/,
+      }),
     );
-    expect(config.connectedModelsByProvider[0]?.models.map((entry) => entry.name)).toEqual([
-      model.name,
-    ]);
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(config.integration).toBe("pi");
+
+    await user.click(trigger);
+    await user.click(screen.getByText("Change model"));
     await user.click(screen.getByText(preset.name));
     expect(root.projectSessionCreationStore.request("draft")?.configuration).toEqual({
       integration: plugin.id,

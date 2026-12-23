@@ -15,6 +15,7 @@ import { describeError } from "../lib/error-details";
 import { modelAcceptsImages } from "../../contracts/models/model-input";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
+import { ModelBrowserStore } from "./ModelBrowserStore";
 import { ModelReferenceStore } from "./ModelReferenceStore";
 
 export interface ChatConfigurationStoreProps {
@@ -51,7 +52,6 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   error: string | undefined;
   errorDetails: string | undefined;
   private fastModeOverride: boolean | undefined;
-  private browsingPi = false;
 
   get catalog() {
     return ModelCatalogContext.consume(this)!;
@@ -93,10 +93,6 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return directory.unavailable(this.integration) ? "Unavailable" : undefined;
   }
 
-  get pickerIntegration() {
-    return this.needsModelSelection && !this.browsingPi ? "" : this.integration;
-  }
-
   get showIntegrationChoice() {
     return (
       this.canSelectIntegration &&
@@ -117,11 +113,21 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   openModelPicker() {
+    this.browser.show("");
     if (this.props.coordinator) {
       if (!this.runtimeModelOptions?.length) void this.directory.ensureLoaded();
     } else if (this.deferred || this.integration !== "pi") void this.directory.ensureLoaded();
     else if (this.props.allowIntegrationSelection && !this.catalog.integrations.loaded)
       void this.catalog.integrations.load();
+  }
+
+  /** Lists every integration's models while a draft can still choose its integration. */
+  @child
+  get browser(): ModelBrowserStore {
+    return createStore(ModelBrowserStore, {
+      piGroups: () => this.piModelsByProvider,
+      presets: () => this.props.presets(),
+    });
   }
 
   @child
@@ -306,39 +312,6 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   get effectiveConfiguration() {
     return this.props.effectiveConfiguration?.();
-  }
-
-  async selectIntegration(integration: string) {
-    if (!this.canSelectIntegration || integration === this.pickerIntegration) return;
-    if (this.needsModelSelection && integration === "pi") {
-      // Browsing Pi isn't consent to use the first connected model.
-      this.browsingPi = true;
-      return;
-    }
-    if (integration === "pi") {
-      const model = this.catalog.models.find(
-        (model) =>
-          (model.integration ?? "pi") === "pi" && model.authenticated && model.available !== false,
-      );
-      if (!model) {
-        this.reportError(new Error("Connect a Pi provider in Settings to select a model."));
-        return;
-      }
-      await this.selectConfiguration({
-        provider: model.provider,
-        modelId: model.id,
-        thinkingLevel: "off",
-        fastMode: false,
-      });
-    } else if (this.catalog.integrations.available(integration)) {
-      await this.selectConfiguration({
-        integration,
-        provider: "",
-        modelId: "",
-        thinkingLevel: "off",
-        fastMode: false,
-      });
-    }
   }
 
   async selectModel(value: string) {

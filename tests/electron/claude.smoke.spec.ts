@@ -124,8 +124,9 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(configuration).toHaveText("Local Pi");
     await capture(page, "pi-button");
     await configuration.click();
-    await picker.getByRole("combobox", { name: "Integration" }).selectOption("cake.claude");
-    await picker.getByRole("button", { name: /Default \(recommended\)/ }).click();
+    await picker.getByRole("combobox", { name: "Integration" }).click();
+    await picker.getByRole("option", { name: "Claude", exact: true }).click();
+    await picker.getByRole("button", { name: /^Default \(recommended\)/ }).click();
     await capture(page, "claude-model-picker");
     const apply = picker.getByRole("button", { name: "Apply", exact: true });
     if (await apply.isVisible()) await apply.click();

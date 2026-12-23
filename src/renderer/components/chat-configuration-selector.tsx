@@ -7,7 +7,7 @@ import type {
 } from "../../contracts/conversations/session-contract";
 import { isEffortOption, isSecretOption } from "../../contracts/models/model-options";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
-import { IntegrationChoice } from "./integration-choice";
+import { ModelIntegrationFilter } from "./model-integration-filter";
 import { ModelPicker, modelChipClassName } from "./model-picker";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
 
@@ -157,6 +157,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   const session = configuration.session;
   const integration = configuration.integration;
   const plugin = integration !== "pi";
+  const browser = configuration.showIntegrationChoice ? configuration.browser : undefined;
   const selectedModel = session?.model;
   const checkDraftOwner =
     configuration.needsModelSelection || (plugin && configuration.canSelectIntegration);
@@ -216,13 +217,12 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       effort={effort?.text}
       facts={agent ? facts : undefined}
       integrationChoice={(showModels) =>
-        configuration.showIntegrationChoice ? (
-          <IntegrationChoice
-            integrations={configuration.catalog.integrations}
-            value={configuration.pickerIntegration}
+        browser ? (
+          <ModelIntegrationFilter
+            browser={browser}
             onChange={(next) => {
               showModels();
-              void configuration.selectIntegration(next);
+              browser.show(next);
             }}
           />
         ) : owner ? (
@@ -233,19 +233,29 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
         ) : null
       }
       placeholder={status ?? (plugin ? "Default model" : undefined)}
-      groups={() => configuration.connectedModelsByProvider}
+      owner={browser?.ownerOf}
+      loading={browser?.loading}
+      groups={() => browser?.groups ?? configuration.connectedModelsByProvider}
       currentModelName={modelName}
       onOpen={() => configuration.openModelPicker()}
-      presets={configuration.presets}
+      presets={browser?.presets ?? configuration.presets}
       activePreset={configuration.activePreset}
-      utilityModel={configuration.utilityModel}
+      utilityModel={
+        browser
+          ? browser.offersUtilityModel
+            ? configuration.configuredUtilityModel
+            : undefined
+          : configuration.utilityModel
+      }
       value={status ? undefined : effectiveConfiguration}
       error={configuration.pickerError}
       openPresetSettings={
         configuration.canOpenPresetSettings ? () => configuration.openPresetSettings() : undefined
       }
       onSelect={(next) => {
-        if (plugin) {
+        if (browser) {
+          void configuration.selectConfiguration(next);
+        } else if (plugin) {
           void configuration.selectConfiguration({ ...next, integration });
         } else if (
           selectedModel &&

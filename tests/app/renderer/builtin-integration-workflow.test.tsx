@@ -76,8 +76,6 @@ describe("Built-in integrations", () => {
     await user.click(picker);
     expect(screen.queryByLabelText("Integration")).toBeNull();
     expect(root.projectSessionAttachStore.integrations).toEqual([]);
-    await config.selectIntegration(off.id);
-    expect(config.integration).toBe("pi");
     await user.keyboard("{Escape}");
 
     await user.click(toggle);
@@ -92,12 +90,15 @@ describe("Built-in integrations", () => {
     expect(row.getByText("On")).toBeTruthy();
     expect(root.projectSessionAttachStore.integrations.map((entry) => entry.id)).toEqual([off.id]);
     await user.click(picker);
+    // The picker focuses its search field in the frame after it opens.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    await user.click(screen.getByRole("combobox", { name: "Integration" }));
     expect(
-      within(screen.getByLabelText("Integration"))
+      within(screen.getByRole("listbox", { name: "Integration" }))
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Pi", "Fixture"]);
-    await user.keyboard("{Escape}");
+    ).toEqual(["All", "Pi", "Fixture"]);
+    await user.keyboard("{Escape}{Escape}");
 
     await user.click(toggle);
     await waitFor(() => expect(directory.available(off.id)).toBeUndefined());

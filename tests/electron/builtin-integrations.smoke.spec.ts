@@ -133,8 +133,11 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     await page.keyboard.press("Escape");
     await back(page);
     await configuration.click();
-    await picker.getByRole("combobox", { name: "Integration" }).selectOption(builtin.id);
-    await picker.getByRole("button", { name: /Scripted model/ }).click();
+    const owner = picker.getByRole("combobox", { name: "Integration" });
+    await expect(owner).toHaveText("All");
+    await owner.click();
+    await picker.getByRole("option", { name: builtin.name, exact: true }).click();
+    await picker.getByRole("button", { name: /^Scripted model/ }).click();
     const apply = picker.getByRole("button", { name: "Apply", exact: true });
     if (await apply.isVisible()) await apply.click();
     else await page.keyboard.press("Escape");

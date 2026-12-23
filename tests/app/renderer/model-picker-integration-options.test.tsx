@@ -116,14 +116,22 @@ describe("Model picker integration options", () => {
     await root.modelCatalogStore.ensureLoaded();
     const session = root.sessionRegistry.pendingSessions.prepareStaged(project.path, "draft");
     const config = session.conversationSessionStore.configurationStore;
-    await act(() => config.selectIntegration(plugin.id));
+    await act(() =>
+      config.selectConfiguration({
+        integration: plugin.id,
+        provider: "",
+        modelId: "",
+        thinkingLevel: "off",
+        fastMode: false,
+      }),
+    );
     const request = () => root.projectSessionCreationStore.request("draft")?.configuration;
     expect(request()).toMatchObject({ integration: plugin.id, provider: "", modelId: "" });
 
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText("Integration default")).toBeTruthy();
+    expect(dialog.getByText("Scripted · Integration default")).toBeTruthy();
     expect(dialog.getByText("Change model")).toBeTruthy();
     // Catalog-level fields, not the first model's own fields.
     expect(dialog.queryByLabelText("Environment")).toBeNull();

@@ -148,6 +148,8 @@ These places cannot use an integration default. Settings and each surface say so
 - Project icon generation disables **Default model**.
 - **Subagent default model** set to **Default preset** follows the integration.
 
+**Choosing an integration for a new session.** Until the first message is sent, the model picker lists Pi's models and every turned-on integration's together, under **All**. The **Integration** selector narrows the list; the session's integration changes only when the user picks a model or preset. Each integration's **Default model** leaves the model to the integration.
+
 **Naming an integration in a message.** Typing `#` in any composer, or choosing **Insert model reference**, opens the model picker with Pi's models followed by one section for each integration that is turned on. Search matches the integration's name, its ID and its models. This also works in Global Chat and Project Chats: a reference changes nothing about the chat itself, so it does not have to be a Pi model.
 
 1. The user picks Harbor Deep and sets Effort to high. The composer inserts a chip that reads "Harbor · harbor-deep · high".

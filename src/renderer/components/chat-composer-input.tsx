@@ -7,7 +7,7 @@ import { DictationStore } from "../stores/DictationStore";
 import { RootStore } from "../stores/RootStore";
 import { useChatPickerShortcuts } from "../hooks/use-chat-picker-shortcuts";
 import { ModelPicker } from "./model-picker";
-import { ModelReferenceIntegrations } from "./model-reference-integrations";
+import { ModelIntegrationFilter } from "./model-integration-filter";
 import {
   modelPresetConfiguration,
   type ModelReferenceSelection,
@@ -219,23 +219,23 @@ export const ChatComposerInput = observer(function ChatComposerInput({
             }
           }}
           ariaLabel="Model reference"
-          groups={() => references.groups}
-          owner={references.ownerOf}
+          groups={() => references.browser.groups}
+          owner={references.browser.ownerOf}
           integrationChoice={(showModels) => (
-            <ModelReferenceIntegrations
-              references={references}
+            <ModelIntegrationFilter
+              browser={references.browser}
               onChange={(next) => {
                 showModels();
-                references.show(next);
+                references.browser.show(next);
               }}
             />
           )}
-          loading={references.loading}
-          presets={references.presets}
+          loading={references.browser.loading}
+          presets={references.browser.presets}
           utilityModel={
-            references.offersUtilityModel ? configuration.configuredUtilityModel : undefined
+            references.browser.offersUtilityModel ? configuration.configuredUtilityModel : undefined
           }
-          activePreset={references.presets.find(
+          activePreset={references.browser.presets.find(
             (preset) => preset.id === reference.model?.preset?.id,
           )}
           value={reference.model}
