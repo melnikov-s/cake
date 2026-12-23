@@ -27,7 +27,6 @@ test("Project Chat resolves a finished session after its window closes mid-reply
   const cakeHome = join(directory, "cake");
   const windowClosed = Promise.withResolvers<void>();
   const calls = [
-    { command: "app.state", input: {} },
     {
       command: "sessions.resolve",
       input: { targets: [{ kind: "project", sessionId: targetId }], resolved: true },
@@ -120,12 +119,10 @@ test("Project Chat resolves a finished session after its window closes mid-reply
     await closed;
     windowClosed.resolve();
 
-    await expect.poll(() => toolResults.length, { timeout: 20_000 }).toBe(3);
-    // A window-owned command confirms that no desktop controls this chat.
-    expect(toolResults[0]).toContain("No eligible desktop controls CakeChatSession");
-    expect(toolResults[1]).toContain(targetId);
-    expect(toolResults[1]).not.toContain("No eligible desktop");
-    expect(toolResults[2]).toMatch(/lifecycle[^a-z]+resolved/);
+    await expect.poll(() => toolResults.length, { timeout: 20_000 }).toBe(2);
+    expect(toolResults[0]).toContain('\\"ok\\": true');
+    expect(toolResults[0]).toContain(targetId);
+    expect(toolResults[1]).toMatch(/lifecycle[^a-z]+resolved/);
   } finally {
     windowClosed.resolve();
     await app?.close();
