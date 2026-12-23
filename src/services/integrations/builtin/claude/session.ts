@@ -176,6 +176,8 @@ export class ClaudeSession implements IntegrationSession {
   #paused = false;
   /** A message is on its way to Claude Code, or on its way back. Others wait. */
   #sending = false;
+  /** The queued prune that is running. It can no longer be changed, moved or removed. */
+  #pruning: string | undefined;
   /** Claude is working by itself, for example after a background command finished. */
   #autonomous = false;
   /** An agent that Claude started in the background is running, with or without a turn. */
@@ -923,8 +925,8 @@ export class ClaudeSession implements IntegrationSession {
     if (!replaceNativeRef) throw new Error("This session can’t continue in another one.");
     const from = this.#nativeRef;
     const to = randomUUID();
-    const pruned = await writePruned(this.#claude.env, from, to, this.#latest());
-    if (!pruned) return "unchanged";
+    const through = await writePruned(this.#claude.env, from, to, this.#latest());
+    if (through === undefined) return "unchanged";
     const { usage, instructions, turn } = this.#notes;
     const notes: Notes = {
       ...(instructions === undefined ? null : { instructions }),
@@ -933,6 +935,8 @@ export class ClaudeSession implements IntegrationSession {
       ...(usage ? { usage: { tokens: usage.tokens, cost: usage.cost } } : null),
       prunedFrom: {
         sessionId: from,
+        through,
+        at: Date.now(),
         ...(usage ? { spent: { tokens: usage.tokens, cost: usage.cost } } : null),
       },
     };
@@ -972,6 +976,7 @@ export class ClaudeSession implements IntegrationSession {
   /** Prunes at an input's place in the queue. What follows goes on even if that fails. */
   async #pruneInTurn({ turnId }: IntegrationInput) {
     this.#sending = true;
+    this.#pruning = turnId;
     let failure: string | undefined;
     try {
       if (!this.#quiet() || (await this.#prune()) === "busy")
@@ -980,29 +985,32 @@ export class ClaudeSession implements IntegrationSession {
       failure = messageOf(error);
     }
     this.#sending = false;
+    this.#pruning = undefined;
     // A closing session keeps it, and finds nothing left to remove if it was done.
     if (this.#closed) return;
-    const queued = this.#pending.findIndex((input) => input.turnId === turnId);
-    // The user removed it meanwhile, which already settled it.
-    if (queued >= 0) {
-      this.#pending.splice(queued, 1);
-      if (failure !== undefined)
-        this.#conversation.notice({
-          id: randomUUID(),
-          tone: "error",
-          title: "Tool activity wasn’t removed",
-          detail: `${failure} Claude still has the whole conversation.`,
-        });
-      this.#publish();
-      this.#request.emit({
-        type: "settled",
-        turnId,
-        ...(failure === undefined
-          ? { outcome: "complete", result: "Tool activity is out of Claude’s context." }
-          : { outcome: "failed", message: `Tool Prune failed. ${failure}` }),
+    this.#take(turnId);
+    if (failure !== undefined)
+      this.#conversation.notice({
+        id: randomUUID(),
+        tone: "error",
+        title: "Tool activity wasn’t removed",
+        detail: `${failure} Claude still has the whole conversation.`,
       });
-    }
+    this.#publish();
+    this.#request.emit({
+      type: "settled",
+      turnId,
+      ...(failure === undefined
+        ? { outcome: "complete", result: "Tool activity is out of Claude’s context." }
+        : { outcome: "failed", message: `Tool Prune failed. ${failure}` }),
+    });
     await this.#advance();
+  }
+
+  /** Refuses a change to the queue that would touch the prune that is running. */
+  #refuseWhilePruning(...turnIds: readonly (string | undefined)[]) {
+    if (this.#pruning !== undefined && turnIds.includes(this.#pruning))
+      throw new Error("Tool Prune is already running. Change the queue when it has finished.");
   }
 
   #take(turnId: string): IntegrationInput {
@@ -1015,12 +1023,14 @@ export class ClaudeSession implements IntegrationSession {
   readonly queue: IntegrationQueue = {
     list: async () => [...this.#pending],
     remove: async (turnId) => {
+      this.#refuseWhilePruning(turnId);
       this.#take(turnId);
       this.#canceled.add(turnId);
       this.#publish();
       this.#request.emit({ type: "settled", turnId, outcome: "aborted" });
     },
     edit: async (turnId, text) => {
+      this.#refuseWhilePruning(turnId);
       const index = this.#pending.findIndex((input) => input.turnId === turnId);
       const input = this.#pending[index];
       if (!input) throw new Error("That message is no longer queued");
@@ -1028,6 +1038,7 @@ export class ClaudeSession implements IntegrationSession {
       this.#pending[index] = { ...input, text, displayText: text };
     },
     move: async (turnId, beforeTurnId) => {
+      this.#refuseWhilePruning(turnId, beforeTurnId);
       const input = this.#take(turnId);
       const index = this.#pending.findIndex((other) => other.turnId === beforeTurnId);
       this.#pending.splice(index < 0 ? this.#pending.length : index, 0, input);
@@ -1046,6 +1057,7 @@ export class ClaudeSession implements IntegrationSession {
       this.#send(running, input, true);
     },
     sendNow: async (turnId) => {
+      this.#refuseWhilePruning(turnId);
       const paused = this.#paused;
       this.#pending.unshift(this.#take(turnId));
       this.#paused = false;

@@ -968,6 +968,25 @@ it.effect("saves a queue edit for a restart before it reports the edit done", ()
   }).pipe(Effect.provide(metadata)),
 );
 
+it.effect("keeps a queue paused for a restart until the user resumes it", () =>
+  Effect.gen(function* () {
+    const { handle, journal } = yield* openJournaled();
+    const add = (delivery: "follow-up" | "prompt") =>
+      handle.submit(input(crypto.randomUUID(), delivery, "More"));
+    yield* add("follow-up");
+    expect(journal.record?.state).toBe("active");
+    yield* handle.setQueuePaused(true);
+    yield* add("follow-up");
+    expect(journal.record?.state).toBe("stopped");
+    yield* handle.setQueuePaused(false);
+    expect(journal.record?.state).toBe("active");
+    yield* handle.abort();
+    expect(journal.record?.state).toBe("stopped");
+    yield* add("prompt");
+    expect(journal.record?.state).toBe("active");
+  }).pipe(Effect.provide(metadata)),
+);
+
 it.effect("saves an edit that could not be saved together with the next change", () =>
   Effect.gen(function* () {
     const { handle, journal } = yield* openJournaled();

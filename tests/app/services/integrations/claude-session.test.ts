@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
@@ -2197,11 +2197,27 @@ it.live("keeps a paused queue as it is while pruning, and finishes a queued prun
         expect(yield* queued(session)).toEqual(["Later", "/toolprune"]);
       }),
     );
-    // A restart finishes both. Pruning again has nothing left to remove, and still settles.
+    // Asking for a prune was not asking to go on, however often Cake restarts.
+    for (let restart = 0; restart < 2; restart += 1)
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          yield* session.replay;
+          expect(yield* session.handle.snapshot()).toMatchObject({
+            queuePaused: true,
+            streaming: false,
+          });
+          expect(yield* queued(session)).toEqual(["Later", "/toolprune"]);
+          expect(session.settled).toEqual([]);
+          expect(words(fake)).toEqual(["Keep working"]);
+        }),
+      );
+    // Resuming finishes both. Pruning again has nothing left to remove, and still settles.
     yield* cake(
       Effect.gen(function* () {
         const session = yield* openWatched;
         yield* session.replay;
+        yield* session.handle.setQueuePaused(false);
         yield* settledCount(session, 2);
         expect(session.settled[0]).toBe("2 complete Echo: Later");
         expect(session.failures.size).toBe(0);
@@ -2278,5 +2294,197 @@ it.live("doesn't prune while an agent that Claude started is still running", () 
         expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
       }),
     );
+  }),
+);
+
+/** The integration alone, where the test decides when and whether the switch is saved. */
+const openAlone = (
+  { root, env }: { root: string; env: Record<string, string> },
+  nativeRef: string,
+  replaceNativeRef?: (next: string) => Promise<void>,
+) =>
+  Effect.promise(async () => {
+    const plugin = claude(env);
+    const dataDir = join(root, "data");
+    await plugin.initialize?.({ dataDir });
+    const settled: string[] = [];
+    const session = await plugin.open({
+      sessionId,
+      integrationId: plugin.id,
+      nativeRef,
+      dataDir,
+      workingDirectory: root,
+      host: { resources: async () => ({ instructions: "" }) },
+      emit: (event) => {
+        if (event.type === "settled") settled.push(`${event.turnId.at(-1)} ${event.outcome}`);
+      },
+      ...(replaceNativeRef ? { replaceNativeRef } : {}),
+    });
+    return { session, settled };
+  });
+const waiting = (index: number, text: string) =>
+  ({ turnId: turnId(index), text, delivery: "follow-up" }) as const;
+
+it.live.each(["saved", "failed", "restarted"] as const)(
+  "refuses to change a queued prune that is running, until it has %s",
+  (ending) =>
+    Effect.gen(function* () {
+      const context = yield* setup();
+      const { fake } = context;
+      const reached = Promise.withResolvers<string>();
+      const gate = Promise.withResolvers<void>();
+      const { session, settled } = yield* openAlone(context, sessionId, async (next) => {
+        reached.resolve(next);
+        await gate.promise;
+      });
+      yield* Effect.promise(async () => {
+        const queue = session.queue!;
+        const list = async () => (await queue.list()).map(({ text }) => text);
+        const refuses = async () => {
+          for (const change of [
+            () => queue.edit!(turnId(2), "Do this instead"),
+            () => queue.remove(turnId(2)),
+            () => queue.move!(turnId(2)),
+            () => queue.move!(turnId(3), turnId(2)),
+            () => queue.sendNow!(turnId(2)),
+            () => queue.steer!(turnId(2)),
+          ])
+            await expect(change()).rejects.toThrow(/Tool Prune/);
+          expect(await session.receipt?.(turnId(2))).toBe("pending");
+        };
+        await session.submit({ ...waiting(1, "Fix the greeting"), delivery: "prompt" });
+        await vi.waitFor(() => expect(settled).toEqual(["1 complete"]), 5000);
+        await session.submit(waiting(2, "/toolprune"));
+        // Already before it has read anything, and still when all that is left is to switch.
+        await refuses();
+        await session.submit(waiting(3, "After"));
+        await session.submit(waiting(4, "Last"));
+        const next = await reached.promise;
+        await refuses();
+        expect(await list()).toEqual(["/toolprune", "After", "Last"]);
+        // The rest of the queue is still the user's.
+        await queue.edit!(turnId(3), "Changed");
+        await queue.move!(turnId(4), turnId(3));
+        expect(await list()).toEqual(["/toolprune", "Last", "Changed"]);
+        expect(settled).toEqual(["1 complete"]);
+
+        if (ending === "restarted") {
+          const left = await queue.list();
+          await session.close();
+          gate.resolve();
+          const again = await Effect.runPromise(openAlone(context, next, async () => undefined));
+          await again.session.recover?.(left, false);
+          await vi.waitFor(() => expect(again.settled).toHaveLength(3), 5000);
+          expect(again.settled).toEqual(["2 complete", "4 complete", "3 complete"]);
+          expect(settled).toEqual(["1 complete"]);
+          await again.session.close();
+        } else {
+          if (ending === "saved") gate.resolve();
+          else gate.reject(new Error("Disk full"));
+          await vi.waitFor(() => expect(settled).toHaveLength(4), 5000);
+          expect(settled).toEqual([
+            "1 complete",
+            ending === "saved" ? "2 complete" : "2 failed",
+            "4 complete",
+            "3 complete",
+          ]);
+          await expect(queue.remove(turnId(2))).rejects.toThrow("no longer queued");
+          await session.close();
+        }
+        expect(words(fake)).toEqual(["Fix the greeting", "Last", "Changed"]);
+      });
+    }),
+);
+
+it.live("keeps what an original session does after a prune out of the pruned one", () =>
+  Effect.gen(function* () {
+    const context = yield* setup();
+    const { root, fake, cake } = context;
+    /** Goes on with a Claude session by itself, as in a terminal or another Cake session. */
+    const goOn = (nativeRef: string, index: number, text: string) =>
+      Effect.gen(function* () {
+        const { session, settled } = yield* openAlone(context, nativeRef);
+        yield* Effect.promise(async () => {
+          await session.submit({ ...waiting(index, text), delivery: "prompt" });
+          await vi.waitFor(() => expect(settled).toHaveLength(1), 5000);
+          expect(await session.receipt?.(turnId(index))).toBe("consumed");
+          await session.close();
+        });
+      });
+    const expectSame = (parts: readonly UiPart[], later: readonly number[]) =>
+      cake(
+        Effect.gen(function* () {
+          const target = { sessionId, ...directories(root) };
+          const cold = yield* (yield* CakeSessionRuntimes).inspect(target);
+          expect(stable(cold.parts)).toEqual(stable(parts));
+          const { handle } = yield* openSession;
+          expect(stable((yield* handle.snapshot()).parts)).toEqual(stable(parts));
+          for (const index of later)
+            expect(yield* handle.inputReceipt!(turnId(index))).toBeUndefined();
+          for (const index of [1, 2])
+            expect(yield* handle.inputReceipt!(turnId(index))).toBe("consumed");
+        }),
+      );
+    const pruneAfter = (index: number, text: string) =>
+      cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          yield* session.handle.submit(input(index, text));
+          yield* settledCount(session, 1);
+          expect(yield* session.handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+          return {
+            parts: (yield* session.handle.snapshot()).parts,
+            original: yield* transcriptOf(fake),
+            nativeRef: yield* nativeRefOf,
+          };
+        }),
+      );
+
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.handle.submit(input(1, "Send a subagent"));
+        yield* settledCount(session, 1);
+      }),
+    );
+    const first = yield* pruneAfter(2, "Fix the greeting");
+    yield* goOn(sessionId, 5, "Fix the greeting");
+    // The original can also ask its subagent for more, which goes to the subagent's own file.
+    const step = { type: "tool_use", id: "toolu_later", name: "Bash", input: { command: "rm x" } };
+    yield* Effect.promise(() =>
+      appendFile(
+        join(first.original.replace(/\.jsonl$/, ""), "subagents", "agent-a1.jsonl"),
+        `${JSON.stringify({
+          type: "assistant",
+          uuid: "later",
+          isSidechain: true,
+          timestamp: new Date(Date.now() + 1000).toISOString(),
+          message: { role: "assistant", content: [step] },
+        })}\n`,
+      ),
+    );
+    yield* expectSame(first.parts, [5]);
+
+    // Pruned again, both of the sessions before it can go on.
+    const second = yield* pruneAfter(3, "Fix the greeting");
+    expect(second.nativeRef).not.toBe(first.nativeRef);
+    yield* goOn(first.nativeRef, 6, "Fix the greeting");
+    yield* goOn(sessionId, 7, "/compact");
+    yield* expectSame(second.parts, [5, 6, 7]);
+
+    // A session that was pruned before Cake noted the place, or whose original was rewritten.
+    const file = join(root, "data", "sessions", `${second.nativeRef}.json`);
+    const notes = JSON.parse(yield* Effect.promise(() => readFile(file, "utf8")));
+    const { through, ...prunedFrom } = notes.prunedFrom;
+    expect(through).toEqual(expect.any(String));
+    for (const known of [prunedFrom, { ...prunedFrom, through: "gone" }]) {
+      yield* Effect.promise(() => writeFile(file, JSON.stringify({ ...notes, prunedFrom: known })));
+      yield* expectSame(second.parts, [5, 6, 7]);
+    }
+
+    // The original still has everything, and goes on with it.
+    yield* goOn(sessionId, 8, "Hello");
+    const source = yield* Effect.promise(() => readFile(first.original, "utf8"));
+    for (const index of [1, 2, 5, 7, 8]) expect(source).toContain(turnId(index));
   }),
 );

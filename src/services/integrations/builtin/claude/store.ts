@@ -34,7 +34,13 @@ const Notes = Schema.Struct({
   turn: Schema.optionalKey(Schema.Struct({ uuid: Schema.String, complete: Schema.Boolean })),
   /** The Claude session this one continues without its tool activity, and what that one used. */
   prunedFrom: Schema.optionalKey(
-    Schema.Struct({ sessionId: Schema.String, spent: Schema.optionalKey(Spent) }),
+    Schema.Struct({
+      sessionId: Schema.String,
+      /** Its last line at that time, and when that was. It can go on by itself. */
+      through: Schema.optionalKey(Schema.String),
+      at: Schema.optionalKey(Schema.Number),
+      spent: Schema.optionalKey(Spent),
+    }),
   ),
   /** Claude Code deleted an earlier conversation in this session. */
   lost: Schema.optionalKey(Schema.Boolean),

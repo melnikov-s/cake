@@ -91,16 +91,16 @@ function dialogueLines(messages: readonly ActiveMessage[], sessionId: string): r
 
 /**
  * Writes the dialogue of a Claude session to a new one that `claude --resume` can continue.
- * Claude Code has no command for this. The original file is only read. Returns `false` if there
- * is no tool activity to remove. `known` are messages that must be there: Claude Code can take a
- * moment to save the latest.
+ * Claude Code has no command for this. The original file is only read. Returns the last line that
+ * was read from it, or `undefined` if there is no tool activity to remove. `known` are messages
+ * that must be there: Claude Code can take a moment to save the latest.
  */
 export async function writePruned(
   env: NodeJS.ProcessEnv,
   from: string,
   to: string,
   known: readonly string[],
-): Promise<boolean> {
+): Promise<string | undefined> {
   let active = await readActive(env, from);
   const saved = () => known.every((id) => active?.hasSaved(id));
   for (let attempt = 0; attempt < 20 && !saved(); attempt += 1) {
@@ -108,7 +108,7 @@ export async function writePruned(
     active = await readActive(env, from);
   }
   if (!saved()) throw new Error("Claude Code hasn’t saved the latest messages.");
-  if (!active?.messages.some(usesTools)) return false;
+  if (!active?.last || !active.messages.some(usesTools)) return undefined;
   const lines = dialogueLines(active.messages, to);
   if (lines[0]?.type !== "user")
     throw new Error("The conversation has no message from you to start with.");
@@ -117,5 +117,5 @@ export async function writePruned(
   const source = lines.map((line) => `${JSON.stringify(line)}\n`).join("");
   await writeFile(`${path}.new`, source, { mode: 0o600, flush: true });
   await rename(`${path}.new`, path);
-  return true;
+  return active.last;
 }

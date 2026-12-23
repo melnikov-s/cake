@@ -307,14 +307,44 @@ export async function findTranscript(env: NodeJS.ProcessEnv, sessionId: string) 
 const savedIds = (lines: readonly Line[]) =>
   new Set(lines.map((line) => (line.attachment?.prompt ? line.attachment.source_uuid : line.uuid)));
 
-/** Reads a session without starting Claude Code. `undefined` when it has no transcript. */
+/** Where one session went on from another. What the other one did later is not part of it. */
+export interface Departure {
+  /** The last line that the other session had. */
+  readonly through?: string;
+  readonly at?: number;
+  /** Messages that both have. They tell the place if `through` is unknown or gone. */
+  readonly shared: ReadonlySet<string>;
+}
+
+function upTo(source: string, { through, shared }: Departure) {
+  const lines = source.split("\n");
+  const idOf = (line: string) => Option.getOrUndefined(decodeFields(line))?.uuid;
+  let last =
+    through === undefined
+      ? -1
+      : lines.findIndex((line) => line.includes(through) && idOf(line) === through);
+  if (last < 0)
+    last = lines.findLastIndex((line) => {
+      const id = idOf(line);
+      return Schema.is(Schema.String)(id) && shared.has(id);
+    });
+  return lines.slice(0, last + 1).join("\n");
+}
+
+/**
+ * Reads a session without starting Claude Code, or only what it was until another one went on from
+ * it. `undefined` when there is no such transcript.
+ */
 export async function readTranscript(
   env: NodeJS.ProcessEnv,
   sessionId: string,
+  until?: Departure,
 ): Promise<Transcript | undefined> {
   const path = await findTranscript(env, sessionId);
   if (!path) return undefined;
-  const source = await readFile(path, "utf8");
+  const all = await readFile(path, "utf8");
+  const source = until ? upTo(all, until) : all;
+  if (!source) return undefined;
   const { lines, whole } = parse(source);
   const chain = whole ? conversationLines(lines) : undefined;
   const entries: NativeEntry[] = [];
@@ -331,6 +361,8 @@ export async function readTranscript(
     const agent = join(path.replace(/\.jsonl$/, ""), "subagents", `agent-${report.agentId}.jsonl`);
     for (const nested of parse((await readFile(agent, "utf8").catch(absent)) ?? "").lines) {
       const step = entryOf(nested, undefined);
+      // A subagent can be asked to go on later, in the same file.
+      if (until?.at !== undefined && (step?.timestamp ?? 0) > until.at) continue;
       if (step) entries.push({ ...step, parentToolUseId: call.tool_use_id });
     }
   }
@@ -404,6 +436,8 @@ export async function readActive(env: NodeJS.ProcessEnv, sessionId: string) {
   const saved = savedIds(lines);
   return {
     path,
+    /** The last line there is, shown or not. */
+    last: lines.at(-1)?.uuid,
     hasSaved: (uuid: string) => saved.has(uuid),
     messages: active.flatMap((line): ActiveMessage[] => {
       const entry = entryOf(line, undefined);

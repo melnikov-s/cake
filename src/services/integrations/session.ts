@@ -441,25 +441,34 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   };
   /** Saved before native admission, so a crash before the acknowledgment can still replay it. */
   const journalInput = (input: Admission) =>
-    editJournal(journal, (previous) =>
-      withState(
-        {
-          canceledInputIds: [],
-          ...previous,
-          sessionId,
-          workingDirectory: runtime.cwd,
-          sessionDirectory: runtime.sessionDir,
-          profile: "ProjectSession",
-          integration: integrationId,
-          transcriptPersisted: true,
-          inputs: [
-            ...(previous?.inputs ?? []).filter((item) => item.turnId !== input.turnId),
-            recoveryInput(input),
-          ],
-        },
-        // Continuing the session explicitly supersedes an earlier stop or failed recovery.
-        "active",
-      ),
+    changeJournal(journal, (previous) =>
+      Effect.gen(function* () {
+        // What only joins a paused queue does not continue the session.
+        const waits =
+          input.delivery === "follow-up" &&
+          (yield* run("queue", () => session.snapshot()).pipe(
+            Effect.map(({ queuePaused }) => queuePaused === true),
+            Effect.orElseSucceed(() => previous?.state === "stopped"),
+          ));
+        return withState(
+          {
+            canceledInputIds: [],
+            ...previous,
+            sessionId,
+            workingDirectory: runtime.cwd,
+            sessionDirectory: runtime.sessionDir,
+            profile: "ProjectSession",
+            integration: integrationId,
+            transcriptPersisted: true,
+            inputs: [
+              ...(previous?.inputs ?? []).filter((item) => item.turnId !== input.turnId),
+              recoveryInput(input),
+            ],
+          },
+          // Continuing the session explicitly supersedes an earlier stop or failed recovery.
+          waits ? "stopped" : "active",
+        );
+      }),
     );
   /** Settled, withdrawn and rejected inputs leave the journal; restart never replays them.
    * A rejected input was never admitted, so it is neither a cancellation nor a completion. */
@@ -489,6 +498,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     });
   const journalState = (state: "active" | "stopped") =>
     editJournal(journal, (previous) => previous && withState(previous, state));
+  /** What was waiting can already be done. Then there is nothing to go on with. */
+  const journalResumed = editJournal(journal, (previous) =>
+    previous?.inputs.length ? withState(previous, "active") : undefined,
+  );
   const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
     effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
   /** New texts that the queue has taken, by message, until the journal holds them too. */
@@ -1170,7 +1183,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     updateQueuedMessage: (turnId, text) =>
       edited(commands.updateQueuedMessage(turnId, text), { turnId, text }),
     removeQueuedMessage: (id) => edited(commands.removeQueuedMessage(id)),
-    setQueuePaused: (paused) => guarded(commands.setQueuePaused(paused)),
+    setQueuePaused: (paused) =>
+      guarded(
+        commands
+          .setQueuePaused(paused)
+          .pipe(
+            Effect.tap(() =>
+              paused
+                ? Effect.void
+                : journalSafely(
+                    journalResumed,
+                    "Could not save for restart that the queue resumed",
+                  ),
+            ),
+          ),
+      ),
     steerQueuedMessage: (id) => edited(commands.steerQueuedMessage(id)),
     sendQueuedMessageNow: (...args) => edited(commands.sendQueuedMessageNow(...args)),
     executeCommand: (...args) => guarded(commands.executeCommand(...args)),

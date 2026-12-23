@@ -31,7 +31,8 @@ export const prunedEntry = (from: string, to: string): NativeEntry => ({
 
 /**
  * A pruned session repeats the dialogue of the one it continues. Cake shows that one, which has
- * the tool activity too, for as long as Claude Code keeps it.
+ * the tool activity too, for as long as Claude Code keeps it. That one can also go on by itself,
+ * outside Cake or in another session. Nothing it did after the prune belongs here.
  */
 async function withOriginal(
   env: NodeJS.ProcessEnv,
@@ -41,9 +42,10 @@ async function withOriginal(
   transcript: Transcript,
 ): Promise<Pick<Transcript, "entries" | "hasInput">> {
   if (!prunedFrom) return transcript;
-  const from = prunedFrom.sessionId;
+  const { sessionId: from, ...departure } = prunedFrom;
+  const shared = new Set(transcript.entries.map(({ uuid }) => uuid));
   const [saved, notes] = await Promise.all([
-    readTranscript(env, from),
+    readTranscript(env, from, { ...departure, shared }),
     sessionNotes(dataDir, from).read(),
   ]);
   const marker = prunedEntry(from, nativeRef);
