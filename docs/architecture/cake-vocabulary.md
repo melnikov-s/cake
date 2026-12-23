@@ -431,6 +431,12 @@ substituting another model. A preset may name an integration; as the default, it
 selects that integration for new Project Sessions. A launch fails, and names the
 preset, when the integration is off or no longer offers the model.
 
+The default preset is the newest unexpired **temporary default**, or else the
+user's permanent choice, their **go-to**. Temporary defaults stack: each one may
+have an expiry, and removing or outliving one reveals the next. Cake stores the
+stack and derives the default, so expiry needs no write. Sessions that exist
+keep their own model. Choosing a new go-to ends every temporary default.
+
 Public Cake operations accept a model as either a configured preset name or an
 explicit provider, model ID, thinking level, and optional Fast mode setting. A
 string always names a preset; it is never interpreted as a raw model ID. Cake

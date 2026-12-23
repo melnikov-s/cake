@@ -201,7 +201,7 @@ for (const retired of [false, true])
         await expect(configuration).not.toContainText(model.name);
         await openPicker();
         await search.fill("Refreshed preset");
-        await dialog.getByRole("button", { name: /Refreshed preset/ }).click();
+        await dialog.getByRole("button", { name: /^Refreshed preset / }).click();
         await expect(configuration).toContainText("Refreshed preset");
         await expect(originalPrompt).toBeVisible();
         await page.screenshot({ path: info.outputPath("refreshed-preset-applied.png") });

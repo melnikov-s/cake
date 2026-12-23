@@ -14,20 +14,36 @@ import type {
   CakeModelChoice,
 } from "../../contracts/model-presets/cake-model-selection";
 import type { ApplicationState } from "../../contracts/application/application-data";
+import { defaultPresetOrder } from "../../contracts/model-presets/default-presets";
 import { cakeChatModelSettingDefaults } from "../../contracts/cake-chats/cake-chat-preferences";
 
 /** Snapshots the application's model configuration for execution-time resolution. */
 export const cakeModelCatalog = (
   state: Pick<
     ApplicationState,
-    "modelPresets" | "defaultModelPresetId" | "utilityModel" | "cakeChatPreferences"
+    | "modelPresets"
+    | "defaultModelPresetId"
+    | "temporaryModelDefaults"
+    | "utilityModel"
+    | "cakeChatPreferences"
   >,
-): CakeModelPresetCatalog => ({
-  presets: state.modelPresets.map((preset) => ({ ...preset })),
-  defaultPresetId: state.defaultModelPresetId,
-  utilityModel: state.utilityModel,
-  subagentDefaultModel: state.cakeChatPreferences?.subagentDefaultModel,
-});
+  now = Date.now(),
+): CakeModelPresetCatalog => {
+  const order = defaultPresetOrder(
+    {
+      defaultPresetId: state.defaultModelPresetId,
+      temporaryDefaults: state.temporaryModelDefaults,
+    },
+    now,
+  );
+  return {
+    presets: state.modelPresets.map((preset) => ({ ...preset })),
+    defaultPresetId: order[0],
+    ...(order.length > 1 ? { defaultPresetOrder: order } : null),
+    utilityModel: state.utilityModel,
+    subagentDefaultModel: state.cakeChatPreferences?.subagentDefaultModel,
+  };
+};
 
 const DEFAULT: CakeModelChoice = { source: "default" };
 

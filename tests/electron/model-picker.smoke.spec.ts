@@ -287,7 +287,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await search.pressSequentially("Fixture");
     await expect(search).toHaveValue("Fixture");
     await expect(search).toBeFocused();
-    await expect(dialog.getByRole("button", { name: /Fixture preset/ })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^Fixture preset / })).toBeVisible();
     await expect(dialog.getByRole("button", { name: fixtureSearchHit, exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: /Locked fixture model/ })).toHaveCount(0);
     await search.press("Escape");
@@ -329,7 +329,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await search.pressSequentially("Fixture preset");
     await expect(search).toHaveValue("Fixture preset");
     await expect(search).toBeFocused();
-    await dialog.getByRole("button", { name: /Fixture preset/ }).click();
+    await dialog.getByRole("button", { name: /^Fixture preset / }).click();
     await expect(dialog).toBeHidden();
     await expect(configuration).toContainText("Fixture preset");
 

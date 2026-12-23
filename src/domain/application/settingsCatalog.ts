@@ -27,6 +27,7 @@ import {
 } from "../../contracts/application/settings-catalog";
 import {
   CakeChatPreferences,
+  TemporaryModelDefault,
   UtilityModel,
   type ApplicationState as ApplicationStateValue,
 } from "../../contracts/application/application-data";
@@ -40,6 +41,7 @@ import {
   defaultCakeChatPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
 import { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
+import { isActiveDefault } from "../../contracts/model-presets/default-presets";
 import { NonChatModelReference } from "../../contracts/models/non-chat-model-data";
 import {
   piSettingUpdateSchema,
@@ -110,6 +112,10 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return chat.subagentDefaultModel ?? cakeChatModelSettingDefaults.subagentDefaultModel;
     case "models.defaultPreset":
       return state.defaultModelPresetId ?? null;
+    case "models.temporaryDefaults":
+      return (state.temporaryModelDefaults ?? []).filter((entry) =>
+        isActiveDefault(entry, Date.now()),
+      );
     case "dictation.cleanupMinimumCharacters":
       return state.dictationCleanupMinimumCharacters;
     case "models.utility":
@@ -350,6 +356,11 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
       yield* modelPresets.setDefault(id ?? undefined);
       return;
     }
+    case "models.temporaryDefaults":
+      yield* modelPresets.setTemporaryDefaults(
+        yield* typed(Schema.Array(TemporaryModelDefault), key, value),
+      );
+      return;
     case "dictation.cleanupMinimumCharacters":
       yield* application.setDictationCleanupMinimumCharacters(
         yield* typed(DictationCleanupMinimumCharacters, key, value),

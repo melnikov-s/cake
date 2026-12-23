@@ -10,6 +10,7 @@ import {
   ModelPresetProjection,
   ModelPresetPrompt,
   ModelPresetUpdateInput,
+  TemporaryModelDefaultsInput,
   ModelPresetValidationError,
 } from "../../contracts/model-presets/model-preset-data";
 import { PiNonChatModel } from "../../contracts/pi/model-data";
@@ -82,6 +83,11 @@ export const ModelRpc = RpcGroup.make(
   }),
   Rpc.make("modelPresets.setDefault", {
     payload: { id: Schema.optional(Schema.String.check(Schema.isUUID(4))) },
+    success: ModelPresetProjection,
+    error: ModelPresetMutationError,
+  }),
+  Rpc.make("modelPresets.setTemporaryDefaults", {
+    payload: TemporaryModelDefaultsInput,
     success: ModelPresetProjection,
     error: ModelPresetMutationError,
   }),

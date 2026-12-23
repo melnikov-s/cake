@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { ModelPreset } from "../application/application-data";
+import { ModelPreset, TemporaryModelDefault } from "../application/application-data";
 
 export const ModelPresetCreateInput = Schema.Struct({
   name: Schema.String.check(Schema.isMaxLength(80)),
@@ -29,10 +29,18 @@ export const ModelPresetOrderInput = Schema.Struct({
   ids: Schema.Array(Schema.String.check(Schema.isUUID(4))).check(Schema.isMaxLength(100)),
 });
 
+/** Replaces the whole stack of temporary defaults, newest first. */
+export const TemporaryModelDefaultsInput = Schema.Struct({
+  defaults: Schema.Array(TemporaryModelDefault).check(Schema.isMaxLength(100)),
+});
+
 export const ModelPresetProjection = Schema.Struct({
   presets: Schema.Array(ModelPreset).check(Schema.isMaxLength(100)),
   // Projection constructors always include this key; undefined means no default.
   defaultPresetId: Schema.optional(Schema.String.check(Schema.isUUID(4))),
+  temporaryDefaults: Schema.optionalKey(
+    Schema.Array(TemporaryModelDefault).check(Schema.isMaxLength(100)),
+  ),
 }).check(
   Schema.makeFilter(
     (state) => {
@@ -76,5 +84,9 @@ export interface ModelPresetCreateInput extends Schema.Schema.Type<typeof ModelP
 export interface ModelPresetUpdateInput extends Schema.Schema.Type<typeof ModelPresetUpdateInput> {}
 
 export interface ModelPresetOrderInput extends Schema.Schema.Type<typeof ModelPresetOrderInput> {}
+
+export interface TemporaryModelDefaultsInput extends Schema.Schema.Type<
+  typeof TemporaryModelDefaultsInput
+> {}
 
 export interface ModelPresetProjection extends Schema.Schema.Type<typeof ModelPresetProjection> {}

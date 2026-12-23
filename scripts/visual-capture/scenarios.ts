@@ -908,9 +908,13 @@ const conversationEntryScenario: VisualCaptureScenario = {
 
 const modelPickerScenario: VisualCaptureScenario = {
   name: "model-picker",
-  description: "Project Session model picker with saved presets followed by the utility model",
+  description:
+    "Project Session model picker with saved presets, their defaults for new sessions and the utility model",
   states: [
     "default",
+    "default-menu",
+    "temporary-default",
+    "stacked-defaults",
     "utility-selected",
     "references",
     "session-references",
@@ -984,7 +988,16 @@ const modelPickerScenario: VisualCaptureScenario = {
             thinkingLevel: "low",
             fastMode: false,
           },
+          {
+            id: "00000000-0000-4000-8000-000000000003",
+            name: "Everyday",
+            provider: "visual-models",
+            modelId: "claude-opus",
+            thinkingLevel: "medium",
+            fastMode: false,
+          },
         ],
+        defaultModelPresetId: "00000000-0000-4000-8000-000000000003",
         utilityModel: {
           provider: "visual-models",
           modelId: "deepseek-v4p1-flash",
@@ -1024,6 +1037,15 @@ const modelPickerScenario: VisualCaptureScenario = {
     );
   },
   async prepare(page, state) {
+    await page.getByRole("button", { name: /^Open Project Chat for / }).click();
+    await page
+      .getByRole("group", { name: "Workspace content" })
+      .getByRole("button", { name: /^Project Sessions ·/ })
+      .click();
+    await page
+      .getByLabel("Session conversations", { exact: true })
+      .getByText("Composer reference review", { exact: true })
+      .click();
     await expect(page.getByLabel("Message", { exact: true }).first()).toBeVisible({
       timeout: 20_000,
     });
@@ -1036,6 +1058,7 @@ const modelPickerScenario: VisualCaptureScenario = {
       await expect(search.or(change)).toBeVisible();
       if (await change.isVisible()) await change.click();
       await expect(dialog.getByRole("region", { name: "Model presets" })).toBeVisible();
+      await expect(search).toBeFocused();
     };
     if (state === "session-references" || state === "session-reference-picker") {
       await page
@@ -1074,6 +1097,25 @@ const modelPickerScenario: VisualCaptureScenario = {
       return;
     }
     await openModels();
+    const openDefaultMenu = async (preset: string) => {
+      await dialog.getByRole("button", { name: `${preset}: Use as default`, exact: true }).click();
+      await expect(page.getByRole("menuitem", { name: /^For 5 hours/ })).toBeFocused();
+    };
+    if (state === "default-menu") await openDefaultMenu("Quick edit");
+    if (state === "temporary-default" || state === "stacked-defaults") {
+      await openDefaultMenu("Quick edit");
+      await page.getByRole("menuitem", { name: "Until I switch back" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toContainText("Quick edit");
+      if (state === "temporary-default") await trigger.click();
+      else {
+        await openModels();
+        await openDefaultMenu("Deep review");
+        await page.getByRole("menuitem", { name: /^For 5 hours/ }).click();
+        await expect(trigger).toContainText("Deep review");
+        await openModels();
+      }
+    }
     if (state === "utility-selected") {
       await dialog.getByRole("button", { name: /^Utility/ }).click();
       await expect(dialog).toBeHidden();

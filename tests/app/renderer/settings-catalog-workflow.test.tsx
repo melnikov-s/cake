@@ -484,6 +484,10 @@ describe("settings catalog through the cake tool", () => {
       { key: "experimental.dynamicWorkflows", value: true },
       { key: "cakeChat.subagentDefaultModel", value: { source: "telepathy" } },
       { key: "models.defaultPreset", value: "00000000-0000-4000-8000-000000000001" },
+      {
+        key: "models.temporaryDefaults",
+        value: [{ presetId: "00000000-0000-4000-8000-000000000001" }],
+      },
       { key: "providers.openai.apiKey", value: "sk-never" },
     ])
       await expect(h.call("settings.update", input)).rejects.toThrow();

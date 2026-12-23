@@ -80,7 +80,10 @@ export type CakeModelLaunch = "session" | "subagent";
 /** Cake-owned model configuration snapshot read at operation execution time. */
 export interface CakeModelPresetCatalog {
   readonly presets: readonly ModelPreset[];
+  /** The default that applies now, temporary or not. */
   readonly defaultPresetId?: string;
+  /** Present while temporary defaults apply: that default, then the ones it falls back to. */
+  readonly defaultPresetOrder?: readonly string[];
   readonly utilityModel?: UtilityModel;
   readonly subagentDefaultModel?: CakeModelChoice;
 }
@@ -92,11 +95,16 @@ export const isPiSelection = (selection?: { readonly integration?: string }) =>
 export function coordinatorModelCatalog(catalog?: CakeModelPresetCatalog): CakeModelPresetCatalog {
   if (!catalog) return { presets: [] };
   const presets = catalog.presets.filter(isPiSelection);
-  const configured = catalog.presets.find((preset) => preset.id === catalog.defaultPresetId);
+  const { defaultPresetOrder, ...rest } = catalog;
+  const defaults = (defaultPresetOrder ?? [catalog.defaultPresetId]).flatMap(
+    (id) => catalog.presets.find((preset) => preset.id === id) ?? [],
+  );
   return {
-    ...catalog,
+    ...rest,
     presets,
-    defaultPresetId: isPiSelection(configured) ? configured?.id : presets[0]?.id,
+    defaultPresetId: defaults.length
+      ? (defaults.find((preset) => isPiSelection(preset)) ?? presets[0])?.id
+      : undefined,
   };
 }
 

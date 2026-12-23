@@ -1,10 +1,12 @@
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
-import { Effect, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 import {
   ModelPreset,
   type ApplicationState,
   type ModelPreset as ModelPresetValue,
+  type TemporaryModelDefault,
 } from "../../contracts/application/application-data";
+import { isActiveDefault } from "../../contracts/model-presets/default-presets";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import {
   isPiSelection,
@@ -37,6 +39,15 @@ type ModelPresetDomainError =
 const project = (state: ApplicationState): ModelPresetProjection => ({
   presets: state.modelPresets,
   defaultPresetId: state.defaultModelPresetId,
+  ...(state.temporaryModelDefaults ? { temporaryDefaults: state.temporaryModelDefaults } : null),
+});
+
+const withTemporaryDefaults = (
+  { temporaryModelDefaults: _previous, ...state }: ApplicationState,
+  defaults: readonly TemporaryModelDefault[],
+): ApplicationState => ({
+  ...state,
+  ...(defaults.length ? { temporaryModelDefaults: defaults } : null),
 });
 
 const duplicateId = (presets: ReadonlyArray<ModelPresetValue>): string | undefined => {
@@ -169,14 +180,20 @@ export const remove = Effect.fn("ModelPresets.remove")(function* (id: string) {
     const { defaultModelPresetId, ...withoutDefault } = current;
     const modelPresets = current.modelPresets.filter((preset) => preset.id !== id);
     const nextDefault = defaultModelPresetId === id ? modelPresets[0]?.id : defaultModelPresetId;
-    return Effect.succeed({
-      ...withoutDefault,
-      modelPresets,
-      ...(nextDefault ? { defaultModelPresetId: nextDefault } : null),
-    });
+    return Effect.succeed(
+      withTemporaryDefaults(
+        {
+          ...withoutDefault,
+          modelPresets,
+          ...(nextDefault ? { defaultModelPresetId: nextDefault } : null),
+        },
+        (current.temporaryModelDefaults ?? []).filter((entry) => entry.presetId !== id),
+      ),
+    );
   });
 });
 
+/** Sets the go-to default. It applies right away, so temporary defaults end. */
 export const setDefault = Effect.fn("ModelPresets.setDefault")(function* (id: string | undefined) {
   return yield* transact((current) => {
     const preset = current.modelPresets.find((preset) => preset.id === id);
@@ -193,8 +210,41 @@ export const setDefault = Effect.fn("ModelPresets.setDefault")(function* (id: st
             }),
           )
         : Effect.succeed(current);
-    return Effect.succeed({ ...current, defaultModelPresetId: id });
+    return Effect.succeed(withTemporaryDefaults({ ...current, defaultModelPresetId: id }, []));
   });
+});
+
+/** Replaces the temporary defaults, newest first. Entries that have expired are dropped. */
+export const setTemporaryDefaults = Effect.fn("ModelPresets.setTemporaryDefaults")(function* (
+  defaults: readonly TemporaryModelDefault[],
+) {
+  const now = yield* Clock.currentTimeMillis;
+  return yield* transact(
+    Effect.fn("ModelPresets.setTemporaryDefaultsTransition")(function* (current) {
+      if (new Set(defaults.map((entry) => entry.presetId)).size !== defaults.length)
+        return yield* new ModelPresetValidationError({
+          message: "A preset can only be a temporary default once.",
+        });
+      for (const entry of defaults) {
+        const preset = current.modelPresets.find(({ id }) => id === entry.presetId);
+        if (!preset) return yield* new DefaultModelPresetNotFoundError({ id: entry.presetId });
+        if (isRetiredModel(preset))
+          return yield* new ModelPresetValidationError({ message: retiredModelMessage });
+        // An entry that was already saved may expire while the user changes another one.
+        const saved = current.temporaryModelDefaults?.some(
+          (known) => known.presetId === entry.presetId && known.until === entry.until,
+        );
+        if (!saved && !isActiveDefault(entry, now))
+          return yield* new ModelPresetValidationError({
+            message: `Choose a future time for “${preset.name}”.`,
+          });
+      }
+      return withTemporaryDefaults(
+        current,
+        defaults.filter((entry) => isActiveDefault(entry, now)),
+      );
+    }),
+  );
 });
 
 export const resolve = Effect.fn("ModelPresets.resolve")(function* (id: string) {

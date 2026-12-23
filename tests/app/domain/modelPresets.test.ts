@@ -11,8 +11,10 @@ import {
   resolve,
   readPrompt,
   setDefault,
+  setTemporaryDefaults,
   update,
 } from "../../../src/domain/model-presets/modelPresets";
+import { cakeModelCatalog } from "../../../src/domain/model-presets/cake-model-selection";
 import {
   defaultApplicationState,
   type ApplicationState as ApplicationStateValue,
@@ -290,6 +292,62 @@ describe("Model Presets domain", () => {
       return effect;
     },
   );
+
+  it.effect("stacks temporary defaults, drops expired ones, and falls back to the go-to", () => {
+    const at = (hours: number) => new Date(hours * 60 * 60_000).toISOString();
+    const { effect } = run(
+      Effect.gen(function* () {
+        const goTo = (yield* create(input("GPT Fast"))).presets[0]!.id;
+        const plain = (yield* create(input("GPT"))).presets[1]!.id;
+        const claude = (yield* create(input("Claude"))).presets[2]!.id;
+        const stack = [
+          { presetId: claude, until: at(5) },
+          { presetId: plain, until: at(200) },
+        ];
+        const saved = yield* setTemporaryDefaults(stack);
+        assert.equal(saved.defaultPresetId, goTo);
+        assert.deepEqual(saved.temporaryDefaults, stack);
+
+        const state = (yield* ApplicationState).snapshot();
+        const defaultAt = (hours: number) =>
+          cakeModelCatalog(state, hours * 60 * 60_000).defaultPresetId;
+        assert.deepEqual([4, 5, 199, 200].map(defaultAt), [claude, plain, plain, goTo]);
+
+        // A saved entry may expire while another changes; a new one must end in the future.
+        yield* TestClock.adjust("6 hours");
+        const past = yield* Effect.flip(setTemporaryDefaults([{ presetId: plain, until: at(1) }]));
+        assert.equal(past._tag, "ModelPresetValidationError");
+        assert.deepEqual((yield* setTemporaryDefaults(stack)).temporaryDefaults, [stack[1]]);
+      }),
+    );
+    return effect;
+  });
+
+  it.effect("rejects unusable temporary defaults and removes them with their preset", () => {
+    const { effect } = run(
+      Effect.gen(function* () {
+        const goTo = (yield* create(input("GPT Fast"))).presets[0]!.id;
+        const plain = (yield* create(input("GPT"))).presets[1]!.id;
+        const claude = (yield* create(input("Claude"))).presets[2]!.id;
+        const twice = yield* Effect.flip(
+          setTemporaryDefaults([{ presetId: plain }, { presetId: plain }]),
+        );
+        assert.equal(twice._tag, "ModelPresetValidationError");
+        const unknown = yield* Effect.flip(
+          setTemporaryDefaults([{ presetId: "00000000-0000-4000-8000-000000000099" }]),
+        );
+        assert.equal(unknown._tag, "DefaultModelPresetNotFoundError");
+        assert.equal((yield* list()).temporaryDefaults, undefined);
+
+        yield* setTemporaryDefaults([{ presetId: claude }, { presetId: plain }]);
+        assert.deepEqual((yield* remove(claude)).temporaryDefaults, [{ presetId: plain }]);
+        const always = yield* setDefault(goTo);
+        assert.equal(always.defaultPresetId, goTo);
+        assert.equal(always.temporaryDefaults, undefined);
+      }),
+    );
+    return effect;
+  });
 
   it.effect("rejects duplicate IDs and the 100-preset limit", () =>
     Effect.gen(function* () {

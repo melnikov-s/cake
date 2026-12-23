@@ -85,7 +85,7 @@ describe("Chat configuration workflow", () => {
       await fixture.user.click(picker());
       await fixture.user.click(screen.getByRole("button", { name: "Change model" }));
       await fixture.user.click(
-        screen.getByRole("button", { name: `${selected.name} anthropic/claude-opus` }),
+        screen.getByRole("button", { name: `${selected.name} Max · Fast · anthropic/claude-opus` }),
       );
       await waitFor(() => expect(picker().textContent).toContain(selected.name));
       expect(applyConfiguration).toHaveBeenLastCalledWith(
@@ -254,7 +254,7 @@ describe("Chat configuration workflow", () => {
     await fixture.user.click(picker());
     await fixture.user.click(screen.getByRole("button", { name: "Change model" }));
     await fixture.user.click(
-      screen.getByRole("button", { name: "Deep review anthropic/claude-opus" }),
+      screen.getByRole("button", { name: "Deep review Max · Fast · anthropic/claude-opus" }),
     );
     await waitFor(() => expect(applyConfiguration).toHaveBeenCalledTimes(2));
     expect(applyConfiguration).toHaveBeenLastCalledWith(
@@ -276,7 +276,7 @@ describe("Chat configuration workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Change model" }));
     expect(
       screen
-        .getByRole("button", { name: "Deep review anthropic/claude-opus" })
+        .getByRole("button", { name: "Deep review Max · Fast · anthropic/claude-opus" })
         .getAttribute("aria-current"),
     ).toBe("page");
     expect(list).not.toHaveBeenCalled();
@@ -328,15 +328,18 @@ describe("Chat configuration workflow", () => {
       const group = within(screen.getByRole("region", { name: "Model presets" }));
       return {
         all: group.getAllByRole("button"),
-        deepReview: group.getByRole("button", { name: "Deep review anthropic/claude-opus" }),
-        utility: group.getByRole("button", { name: "Utility openai/gpt-5" }),
+        deepReview: group.getByRole("button", {
+          name: "Deep review Max · Fast · anthropic/claude-opus",
+        }),
+        utility: group.getByRole("button", { name: "Utility Medium · openai/gpt-5" }),
       };
     };
 
     let entries = await presetEntries();
-    expect(entries.all).toHaveLength(2);
+    // Each preset also has a button for making it the default; the utility model does not.
+    expect(entries.all).toHaveLength(3);
     expect(entries.all[0]).toBe(entries.deepReview);
-    expect(entries.all[1]).toBe(entries.utility);
+    expect(entries.all[2]).toBe(entries.utility);
     expect(entries.deepReview.getAttribute("aria-current")).toBe("page");
     expect(entries.utility.getAttribute("aria-current")).toBeNull();
 
@@ -344,8 +347,10 @@ describe("Chat configuration workflow", () => {
       screen.getByRole("textbox", { name: "Search presets and models" }),
       "med utlity",
     );
-    expect(screen.queryByRole("button", { name: "Deep review anthropic/claude-opus" })).toBeNull();
-    await fixture.user.click(screen.getByRole("button", { name: "Utility openai/gpt-5" }));
+    expect(
+      screen.queryByRole("button", { name: "Deep review Max · Fast · anthropic/claude-opus" }),
+    ).toBeNull();
+    await fixture.user.click(screen.getByRole("button", { name: "Utility Medium · openai/gpt-5" }));
     await waitFor(() => expect(applyConfiguration).toHaveBeenCalledOnce());
     expect(applyConfiguration).toHaveBeenCalledWith(
       {
@@ -420,7 +425,7 @@ describe("Chat configuration workflow", () => {
 
     await fixture.user.click(picker());
     await fixture.user.click(
-      screen.getByRole("button", { name: "Deep review anthropic/claude-opus" }),
+      screen.getByRole("button", { name: "Deep review Max · Fast · anthropic/claude-opus" }),
     );
     expect(picker().textContent).toContain("Deep review");
     expect(picker().textContent).toContain("Max");

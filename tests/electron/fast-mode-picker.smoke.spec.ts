@@ -77,7 +77,7 @@ test("the Codex GPT-6.2 Sol preset offers Fast mode without enabling it by defau
       await search.fill("gpt-6.2-sol");
       await dialog
         .getByRole("region", { name: "Model presets" })
-        .getByRole("button", { name: "Sol openai-codex/gpt-6.2-sol", exact: true })
+        .getByRole("button", { name: "Sol High · openai-codex/gpt-6.2-sol", exact: true })
         .click();
       await expect(dialog).toBeHidden();
       await expect(configuration).toContainText("Sol");

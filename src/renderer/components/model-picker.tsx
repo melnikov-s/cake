@@ -24,6 +24,8 @@ import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { IconSizeProvider } from "./ui/icon-size";
 import { NavItem } from "./ui/nav-item";
+import { PresetDefaultButton, PresetDefaultMenu } from "./preset-default-menu";
+import type { ModelPresetSettingsStore } from "../stores/ModelPresetSettingsStore";
 import { Badge } from "./ui/badge";
 import { Callout } from "./ui/callout";
 import { SegmentedControlGroup, SegmentedControlButton } from "./ui/segmented-control";
@@ -78,6 +80,8 @@ export interface ModelPickerProps {
   value?: ModelConfigurationValue;
   presets?: readonly ModelPreset[];
   activePreset?: ModelPreset;
+  /** Lets each preset be made the default for new sessions. */
+  presetDefaults?: ModelPresetSettingsStore;
   /** Listed as "Utility" after the presets; selecting it applies this configuration via onSelect. */
   utilityModel?: UtilityModel;
   /** An integration's name, and what IntegrationIcon shows for it once that is known. Pass it
@@ -183,6 +187,7 @@ export const ModelPicker = observer(function ModelPicker({
   value,
   presets = [],
   activePreset,
+  presetDefaults,
   utilityModel,
   onSelect,
   onSelectPreset,
@@ -219,6 +224,7 @@ export const ModelPicker = observer(function ModelPicker({
   const [draftOptions, setDraftOptions] = useState<ChatConfiguration["options"]>();
   // Unapplied option edits in the current view; undefined until the user changes one.
   const [editedOptions, setEditedOptions] = useState<ChatConfiguration["options"]>();
+  const [defaultMenu, setDefaultMenu] = useState<{ entry: PresetEntry; anchor: HTMLElement }>();
   const searchRef = useRef<HTMLInputElement>(null);
   const configureBackRef = useRef<HTMLButtonElement>(null);
 
@@ -314,21 +320,24 @@ export const ModelPicker = observer(function ModelPicker({
     !configuration.fastMode,
   );
 
+  const presetEntry = (preset: ModelPreset): PresetEntry => ({
+    key: preset.id,
+    name: preset.name,
+    ...(preset.integration ? { integration: preset.integration } : null),
+    provider: preset.provider,
+    modelId: preset.modelId,
+    thinkingLevel: preset.thinkingLevel,
+    fastMode: preset.fastMode,
+    active: activePreset?.id === preset.id,
+    preset,
+  });
+  const currentEntry = activePreset && presetEntry(activePreset);
+
   const searchTerms = useMemo(() => modelSearchTerms(query), [query]);
   const searching = searchTerms.length > 0;
   const filteredPresets = useMemo((): PresetEntry[] => {
     if (!open || view !== "models") return [];
-    const entries: PresetEntry[] = presets.map((preset) => ({
-      key: preset.id,
-      name: preset.name,
-      ...(preset.integration ? { integration: preset.integration } : null),
-      provider: preset.provider,
-      modelId: preset.modelId,
-      thinkingLevel: preset.thinkingLevel,
-      fastMode: preset.fastMode,
-      active: activePreset?.id === preset.id,
-      preset,
-    }));
+    const entries = presets.map(presetEntry);
     if (utilityModel)
       entries.push({
         key: "utility",
@@ -428,6 +437,7 @@ export const ModelPicker = observer(function ModelPicker({
   }, [focusOnOpen, open, preview, view]);
 
   const reset = () => {
+    setDefaultMenu(undefined);
     setView(hasCurrent ? "current" : "models");
     setEditedOptions(undefined);
     setQuery("");
@@ -442,7 +452,41 @@ export const ModelPicker = observer(function ModelPicker({
     restoreFocus?.();
   };
 
+  const selectPreset = (entry: PresetEntry) => {
+    const { preset } = entry;
+    if (preset && onSelectPreset) onSelectPreset(preset);
+    else
+      onSelect({
+        provider: entry.provider,
+        modelId: entry.modelId,
+        thinkingLevel: entry.thinkingLevel,
+        fastMode: entry.fastMode,
+        ...(preset
+          ? {
+              preset: {
+                id: preset.id,
+                ...(preset.promptFile === undefined ? null : { promptFile: preset.promptFile }),
+              },
+            }
+          : null),
+      });
+  };
+
+  const defaultButton = (entry: PresetEntry) =>
+    presetDefaults &&
+    entry.preset && (
+      <PresetDefaultButton
+        preset={entry.preset}
+        defaults={presetDefaults}
+        open={defaultMenu?.entry.key === entry.key}
+        onOpen={(anchor) =>
+          setDefaultMenu((menu) => (menu?.entry.key === entry.key ? undefined : { entry, anchor }))
+        }
+      />
+    );
+
   const showModels = () => {
+    setDefaultMenu(undefined);
     setView("models");
     setQuery("");
   };
@@ -564,7 +608,10 @@ export const ModelPicker = observer(function ModelPicker({
         restoreFocus={restoreFocus}
         side="top"
         align="start"
-        className="w-[360px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-2xl"
+        className={cn(
+          "w-[360px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-2xl",
+          defaultMenu && "overflow-visible",
+        )}
         aria-label={ariaLabel}
         data-slot="model-picker"
         onKeyDown={(event) => {
@@ -698,6 +745,22 @@ export const ModelPicker = observer(function ModelPicker({
                   />
                 </section>
               )}
+              {currentEntry && presetDefaults && (
+                <section
+                  className="mt-3 flex items-center justify-between gap-2"
+                  aria-label="Default for new sessions"
+                >
+                  <span className="min-w-0">
+                    <strong className="block text-xs font-medium text-foreground">
+                      New sessions
+                    </strong>
+                    <small className="block truncate text-xs text-muted-foreground">
+                      {currentEntry.name}
+                    </small>
+                  </span>
+                  {defaultButton(currentEntry)}
+                </section>
+              )}
               {Boolean(currentFields?.length) && (
                 <>
                   <section
@@ -795,31 +858,24 @@ export const ModelPicker = observer(function ModelPicker({
                             {entry.name}
                           </span>
                         }
-                        description={describe(entry)}
+                        description={
+                          presetDefaults ? (
+                            <span className="block truncate">
+                              {!runsOnPlugin(entry) &&
+                                `${reasoningLabel(entry.thinkingLevel)}${entry.fastMode ? " · Fast" : ""} · `}
+                              {describe(entry)}
+                            </span>
+                          ) : (
+                            describe(entry)
+                          )
+                        }
                         onClick={() => {
                           close();
-                          const preset = entry.preset;
-                          if (preset && onSelectPreset) onSelectPreset(preset);
-                          else
-                            onSelect({
-                              provider: entry.provider,
-                              modelId: entry.modelId,
-                              thinkingLevel: entry.thinkingLevel,
-                              fastMode: entry.fastMode,
-                              ...(preset
-                                ? {
-                                    preset: {
-                                      id: preset.id,
-                                      ...(preset.promptFile === undefined
-                                        ? null
-                                        : { promptFile: preset.promptFile }),
-                                    },
-                                  }
-                                : null),
-                            });
+                          selectPreset(entry);
                         }}
                         trailing={
-                          !runsOnPlugin(entry) && (
+                          defaultButton(entry) ??
+                          (!presetDefaults && !runsOnPlugin(entry) && (
                             <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
                               <Badge variant="outline" className="text-xs font-medium">
                                 {reasoningLabel(entry.thinkingLevel)}
@@ -830,7 +886,7 @@ export const ModelPicker = observer(function ModelPicker({
                                 </Badge>
                               )}
                             </div>
-                          )
+                          ))
                         }
                       />
                     ))}
@@ -1035,6 +1091,20 @@ export const ModelPicker = observer(function ModelPicker({
             </p>
           )}
         </div>
+        {defaultMenu?.entry.preset && presetDefaults && (
+          <PresetDefaultMenu
+            key={defaultMenu.entry.key}
+            preset={defaultMenu.entry.preset}
+            defaults={presetDefaults}
+            anchor={defaultMenu.anchor}
+            onUse={() => {
+              const { entry } = defaultMenu;
+              close();
+              if (!entry.active) selectPreset(entry);
+            }}
+            onClose={() => setDefaultMenu(undefined)}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );

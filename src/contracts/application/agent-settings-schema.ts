@@ -14,7 +14,13 @@ import {
 } from "../widgets/widget-packages";
 import { piSettingsSchema, modelOptionSchema } from "../conversations/session-contract";
 import { jsonValueSchema } from "../serialization/json-contract";
-import { ModelPreset, UtilityModel, SessionLabelMutation, SessionLabel } from "./application-data";
+import {
+  ModelPreset,
+  TemporaryModelDefault,
+  UtilityModel,
+  SessionLabelMutation,
+  SessionLabel,
+} from "./application-data";
 import { NonChatModelPreferences } from "../models/non-chat-model-data";
 import { McpSettingsSnapshot, McpSettingsMutation } from "../pi/mcp-settings-data";
 import { IntegrationCatalogInfo } from "../models/catalog";
@@ -70,6 +76,7 @@ const provider = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2
 const presetProjection = Schema.Struct({
   presets: Schema.Array(ModelPreset),
   defaultPresetId: Schema.optionalKey(id),
+  temporaryDefaults: Schema.optionalKey(Schema.Array(TemporaryModelDefault)),
 });
 const providerModelType = Schema.Literals(["chat", "image", "classifier"]);
 const integration = Schema.optionalKey(IntegrationId);
@@ -106,6 +113,7 @@ const widgetPackageList = Schema.Struct({
 const modelsView = Schema.Struct({
   presets: Schema.Array(ModelPreset),
   defaultPresetId: Schema.NullOr(id),
+  temporaryDefaults: Schema.Array(TemporaryModelDefault),
   utilityModel: Schema.NullOr(UtilityModel),
   nonChatPreferences: NonChatModelPreferences,
 });

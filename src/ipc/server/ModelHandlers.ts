@@ -21,5 +21,7 @@ export const modelHandlers = ModelRpc.of({
   "modelPresets.reorder": (input) => modelPresets.reorder(input),
   "modelPresets.remove": ({ id }) => modelPresets.remove(id),
   "modelPresets.setDefault": ({ id }) => modelPresets.setDefault(id),
+  "modelPresets.setTemporaryDefaults": ({ defaults }) =>
+    modelPresets.setTemporaryDefaults(defaults),
   "modelPresets.resolve": ({ id }) => modelPresets.resolve(id),
 });

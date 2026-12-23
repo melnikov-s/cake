@@ -63,6 +63,7 @@ export function renderChatConfiguration(options: {
   secondaryModels?: readonly ModelOption[];
   sessionTitles?: Readonly<Record<string, string>>;
   presets?: readonly ModelPreset[];
+  defaultPresetId?: string;
   utilityModel?: UtilityModel;
   snapshot?: StoreSnapshot;
 }) {
@@ -90,6 +91,7 @@ export function renderChatConfiguration(options: {
   fixture.root.settingsStore.applyApplicationState(0, {
     ...defaultApplicationState(),
     modelPresets: [...(options.presets ?? [])],
+    ...(options.defaultPresetId ? { defaultModelPresetId: options.defaultPresetId } : null),
     ...(options.utilityModel ? { utilityModel: options.utilityModel } : null),
   });
   const session = options.deferred

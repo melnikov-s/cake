@@ -4,12 +4,14 @@ import {
   isCoordinatorSelection,
   isPiSelection,
 } from "../../contracts/model-presets/cake-model-selection";
+import { defaultPresetOrder, isActiveDefault } from "../../contracts/model-presets/default-presets";
 import { Store, batch, observable, snapshot } from "r-state-tree";
 import type {
   ApplicationState,
   ChatConfiguration,
   ModelPreset,
 } from "../../contracts/conversations/session-contract";
+import type { TemporaryModelDefault } from "../../contracts/application/application-data";
 import type {
   ModelPresetCreateInput,
   ModelPresetUpdateInput,
@@ -23,10 +25,23 @@ import { integrationOff } from "../lib/integration-off";
 interface ModelPresetProjection {
   readonly presets: readonly ModelPreset[];
   readonly defaultPresetId?: string;
+  readonly temporaryDefaults?: readonly TemporaryModelDefault[];
 }
+
+/** Where a preset stands among the defaults; undefined when it is not one of them. */
+export type PresetDefaultStatus =
+  /** New sessions use it now. `until` is missing for the go-to and for an open-ended default. */
+  | { readonly kind: "current"; readonly goTo: boolean; readonly until?: string }
+  /** Applies once the defaults before it have ended. */
+  | { readonly kind: "next"; readonly until?: string }
+  /** Ends before its turn comes, unless a default before it is removed. */
+  | { readonly kind: "covered"; readonly until: string }
+  /** The go-to, waiting for the temporary defaults to end. */
+  | { readonly kind: "go-to" };
 
 const samePresetProjection = (left: ModelPresetProjection, right: ModelPresetProjection): boolean =>
   left.defaultPresetId === right.defaultPresetId &&
+  JSON.stringify(left.temporaryDefaults ?? []) === JSON.stringify(right.temporaryDefaults ?? []) &&
   left.presets.length === right.presets.length &&
   left.presets.every((preset, index) => {
     const candidate = right.presets[index];
@@ -64,7 +79,12 @@ export type ModelPresetResolutionStatus =
  */
 export class ModelPresetSettingsStore extends Store {
   readonly presets: ModelPreset[] = observable([]);
-  defaultPresetId: string | undefined;
+  /** The user's permanent default. {@link defaultPresetId} is the one that applies now. */
+  goToPresetId: string | undefined;
+  /** Newest first, and may include expired entries; read {@link activeTemporaryDefaults}. */
+  private readonly temporaryDefaults: TemporaryModelDefault[] = observable([]);
+  /** Moves only when a temporary default expires, so nothing recomputes in between. */
+  private now = Date.now();
   @snapshot lastUsedConfiguration: ChatConfiguration | undefined;
   saving = false;
   sectionRequestRevision = 0;
@@ -72,15 +92,67 @@ export class ModelPresetSettingsStore extends Store {
   errorDetails: string | undefined;
   private commandRevision = 0;
   private commandQueue: Promise<unknown> = Promise.resolve();
-  private persistedPresets: ModelPreset[] = [];
-  private persistedDefaultPresetId: string | undefined;
+  private persisted: ModelPresetProjection = { presets: [] };
   private applicationRevision = -1;
   private presetProjectionRevision = -1;
   private readonly authoritativeIds = observable(new Map<string, string>());
   private integrationDefaultCheck: { request: string; problem?: string } | undefined;
 
+  constructor(props: ModelPresetSettingsStore["props"]) {
+    super(props);
+    // Compares wall-clock time each second: one long timer would run late after the Mac sleeps.
+    this.effect(() => {
+      const expiry = this.nextExpiry;
+      if (expiry === undefined) return;
+      const timer = setInterval(() => {
+        if (Date.now() >= expiry) this.now = Date.now();
+      }, 1_000);
+      return () => clearInterval(timer);
+    });
+  }
+
   get client() {
     return ClientContext.consume(this)!;
+  }
+
+  get activeTemporaryDefaults() {
+    return this.temporaryDefaults.filter((entry) => isActiveDefault(entry, this.now));
+  }
+
+  private get nextExpiry() {
+    const times = this.activeTemporaryDefaults.flatMap(({ until }) =>
+      until === undefined ? [] : [Date.parse(until)],
+    );
+    return times.length ? Math.min(...times) : undefined;
+  }
+
+  private get defaultOrder() {
+    return defaultPresetOrder(
+      { defaultPresetId: this.goToPresetId, temporaryDefaults: this.temporaryDefaults },
+      this.now,
+    );
+  }
+
+  /** The default that new sessions use now. */
+  get defaultPresetId(): string | undefined {
+    return this.defaultOrder[0];
+  }
+
+  defaultStatus(presetId: string): PresetDefaultStatus | undefined {
+    const active = this.activeTemporaryDefaults;
+    const index = active.findIndex((entry) => entry.presetId === presetId);
+    const entry = active[index];
+    if (!entry) {
+      if (presetId !== this.goToPresetId) return undefined;
+      return active.length ? { kind: "go-to" } : { kind: "current", goTo: true };
+    }
+    const { until } = entry;
+    if (index === 0) return { kind: "current", goTo: false, ...(until ? { until } : null) };
+    if (until === undefined) return { kind: "next" };
+    const covered = active
+      .slice(0, index)
+      .some((before) => before.until && Date.parse(before.until) >= Date.parse(until));
+    return covered ? { kind: "covered", until } : { kind: "next", until };
   }
 
   get catalog() {
@@ -93,14 +165,9 @@ export class ModelPresetSettingsStore extends Store {
     const projection = {
       presets: state.modelPresets,
       defaultPresetId: state.defaultModelPresetId,
+      temporaryDefaults: state.temporaryModelDefaults,
     };
-    if (
-      !samePresetProjection(projection, {
-        presets: this.persistedPresets,
-        defaultPresetId: this.persistedDefaultPresetId,
-      })
-    )
-      this.presetProjectionRevision = revision;
+    if (!samePresetProjection(projection, this.persisted)) this.presetProjectionRevision = revision;
     this.acceptAuthoritative(projection);
     if (!this.saving) this.restorePersisted();
   }
@@ -178,6 +245,7 @@ export class ModelPresetSettingsStore extends Store {
     return coordinatorModelCatalog({
       presets: this.presets,
       defaultPresetId: this.defaultPresetId,
+      defaultPresetOrder: this.defaultOrder,
     });
   }
 
@@ -247,12 +315,13 @@ export class ModelPresetSettingsStore extends Store {
     const configuration = { ...preset };
     delete configuration.prompt;
     const optimisticId = crypto.randomUUID();
-    const revision = this.beginOptimistic(
-      [...this.presets, { ...configuration, id: optimisticId }],
-      this.defaultPresetId ?? optimisticId,
-    );
+    const revision = this.beginOptimistic({
+      ...this.current,
+      presets: [...this.presets, { ...configuration, id: optimisticId }],
+      defaultPresetId: this.goToPresetId ?? optimisticId,
+    });
     return this.enqueue(revision, async () => {
-      const knownIds = new Set(this.persistedPresets.map((candidate) => candidate.id));
+      const knownIds = new Set(this.persisted.presets.map((candidate) => candidate.id));
       const state = await this.client.modelPresets.create(preset, {
         signal: this.signal,
       });
@@ -268,10 +337,10 @@ export class ModelPresetSettingsStore extends Store {
   updatePreset(preset: ModelPresetUpdateInput) {
     const configuration = { ...preset };
     delete configuration.prompt;
-    const revision = this.beginOptimistic(
-      this.presets.map((current) => (current.id === preset.id ? configuration : current)),
-      this.defaultPresetId,
-    );
+    const revision = this.beginOptimistic({
+      ...this.current,
+      presets: this.presets.map((current) => (current.id === preset.id ? configuration : current)),
+    });
     return this.enqueue(revision, () =>
       this.client.modelPresets.update(
         {
@@ -308,7 +377,7 @@ export class ModelPresetSettingsStore extends Store {
     const [source] = reordered.splice(sourceIndex, 1);
     if (!source) return Promise.resolve();
     reordered.splice(targetIndex, 0, source);
-    const revision = this.beginOptimistic(reordered, this.defaultPresetId);
+    const revision = this.beginOptimistic({ ...this.current, presets: reordered });
     return this.enqueue(revision, () =>
       this.client.modelPresets.reorder(
         { ids: reordered.map((preset) => this.resolveAuthoritativeId(preset.id)) },
@@ -319,10 +388,11 @@ export class ModelPresetSettingsStore extends Store {
 
   deletePreset(id: string) {
     const remaining = this.presets.filter((preset) => preset.id !== id);
-    const revision = this.beginOptimistic(
-      remaining,
-      this.defaultPresetId === id ? remaining[0]?.id : this.defaultPresetId,
-    );
+    const revision = this.beginOptimistic({
+      presets: remaining,
+      defaultPresetId: this.goToPresetId === id ? remaining[0]?.id : this.goToPresetId,
+      temporaryDefaults: this.temporaryDefaults.filter((entry) => entry.presetId !== id),
+    });
     return this.enqueue(revision, () =>
       this.client.modelPresets.remove(this.resolveAuthoritativeId(id), {
         signal: this.signal,
@@ -330,8 +400,9 @@ export class ModelPresetSettingsStore extends Store {
     );
   }
 
+  /** Sets the go-to default, which applies right away: temporary defaults end. */
   setDefaultPreset(id: string | undefined) {
-    const revision = this.beginOptimistic(this.presets, id);
+    const revision = this.beginOptimistic({ presets: this.presets, defaultPresetId: id });
     return this.enqueue(revision, () =>
       this.client.modelPresets.setDefault(
         id === undefined ? undefined : this.resolveAuthoritativeId(id),
@@ -340,11 +411,60 @@ export class ModelPresetSettingsStore extends Store {
     );
   }
 
-  private beginOptimistic(presets: readonly ModelPreset[], defaultPresetId: string | undefined) {
+  /** Puts a preset before every other default. Without `until` it stays until it is removed. */
+  useAsDefault(id: string, until?: string) {
+    return this.setTemporaryDefaults([
+      { presetId: id, ...(until ? { until } : null) },
+      ...this.otherTemporaryDefaults(id),
+    ]);
+  }
+
+  removeTemporaryDefault(id: string) {
+    return this.setTemporaryDefaults(this.otherTemporaryDefaults(id));
+  }
+
+  private otherTemporaryDefaults(id: string) {
+    return this.temporaryDefaults.filter(
+      (entry) => entry.presetId !== id && isActiveDefault(entry, Date.now()),
+    );
+  }
+
+  private setTemporaryDefaults(defaults: readonly TemporaryModelDefault[]) {
+    const revision = this.beginOptimistic({ ...this.current, temporaryDefaults: defaults });
+    return this.enqueue(revision, () =>
+      this.client.modelPresets.setTemporaryDefaults(
+        {
+          defaults: defaults.map((entry) => ({
+            ...entry,
+            presetId: this.resolveAuthoritativeId(entry.presetId),
+          })),
+        },
+        { signal: this.signal },
+      ),
+    );
+  }
+
+  private get current(): ModelPresetProjection {
+    return {
+      presets: this.presets,
+      defaultPresetId: this.goToPresetId,
+      temporaryDefaults: this.temporaryDefaults,
+    };
+  }
+
+  private show({ presets, defaultPresetId, temporaryDefaults = [] }: ModelPresetProjection) {
+    const nextPresets = presets.map((preset) => ({ ...preset }));
+    const nextDefaults = temporaryDefaults.map((entry) => ({ ...entry }));
+    this.presets.splice(0, this.presets.length, ...nextPresets);
+    this.goToPresetId = defaultPresetId;
+    this.temporaryDefaults.splice(0, this.temporaryDefaults.length, ...nextDefaults);
+    this.now = Date.now();
+  }
+
+  private beginOptimistic(next: ModelPresetProjection) {
     const revision = ++this.commandRevision;
     batch(() => {
-      this.presets.splice(0, this.presets.length, ...presets.map((preset) => ({ ...preset })));
-      this.defaultPresetId = defaultPresetId;
+      this.show(next);
       this.saving = true;
       this.error = undefined;
       this.errorDetails = undefined;
@@ -378,8 +498,7 @@ export class ModelPresetSettingsStore extends Store {
   }
 
   private acceptAuthoritative(state: ModelPresetProjection) {
-    this.persistedPresets = state.presets.map((preset) => ({ ...preset }));
-    this.persistedDefaultPresetId = state.defaultPresetId;
+    this.persisted = state;
   }
 
   private resolveAuthoritativeId(id: string) {
@@ -387,14 +506,7 @@ export class ModelPresetSettingsStore extends Store {
   }
 
   private restorePersisted() {
-    batch(() => {
-      this.presets.splice(
-        0,
-        this.presets.length,
-        ...this.persistedPresets.map((preset) => ({ ...preset })),
-      );
-      this.defaultPresetId = this.persistedDefaultPresetId;
-    });
+    batch(() => this.show(this.persisted));
   }
 
   private setError(error: unknown) {

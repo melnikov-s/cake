@@ -25,6 +25,9 @@ The command builds Cake before launching it. **Electron captures default to slim
 
 `integration-icons` puts sessions on a declared icon, a built-in icon and no icon beside Pi sessions. `my-sessions` checks that a row's project and integration icons line up with their text; `sessions`, `local-session` and `worktree-session` cover the session list and composer bar; `settings`, `picker` and `chosen` cover the setting.
 
+`model-picker` covers the default for new sessions in `default-menu`, `temporary-default` and
+`stacked-defaults`. Capture `default-menu` with `--capture window`, because the menu extends past the picker.
+
 Named scenarios define their own fixture, readiness checks, allowed states, interactions, and capture region. Add scenarios under `scripts/visual-capture/`; do not add an arbitrary selector/action command language. The `inline-links` scenario covers artifact, workspace, website, session, and exact
 message/attachment links in prose. Its `default`/`hover` states show link presentation;
 `message` reveals and marks an exact visible message, `original` opens a previous-branch

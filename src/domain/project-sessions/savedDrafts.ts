@@ -230,7 +230,7 @@ export const activate = Effect.fn("SavedDrafts.activate")(function* (input: {
   const configuration =
     existing.configuration ??
     integrationDefault(models) ??
-    state.modelPresets.find((preset) => preset.id === state.defaultModelPresetId);
+    models.presets.find((preset) => preset.id === models.defaultPresetId);
   if (isRetiredModel(configuration))
     return yield* new SavedDraftError({ operation: "activate", message: retiredModelMessage });
   // A missing owner or model is a deterministic pre-admission failure. Leave the draft

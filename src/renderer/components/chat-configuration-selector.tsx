@@ -240,6 +240,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       onOpen={() => configuration.openModelPicker()}
       presets={browser?.presets ?? configuration.presets}
       activePreset={configuration.activePreset}
+      presetDefaults={configuration.presetDefaults}
       utilityModel={
         browser
           ? browser.offersUtilityModel
@@ -248,7 +249,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
           : configuration.utilityModel
       }
       value={status ? undefined : effectiveConfiguration}
-      error={configuration.pickerError}
+      error={configuration.pickerError ?? configuration.presetDefaults?.error}
       openPresetSettings={
         configuration.canOpenPresetSettings ? () => configuration.openPresetSettings() : undefined
       }

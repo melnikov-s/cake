@@ -466,6 +466,10 @@ describe("ApplicationStorage", () => {
               { key: "prompts.postProcessOnSend", value: true },
               { key: "models.defaultPreset", value: preset.id },
               {
+                key: "models.temporaryDefaults",
+                value: [{ presetId: preset.id, until: "2999-01-01T00:00:00.000Z" }],
+              },
+              {
                 key: "models.utility",
                 value: { provider: "example", modelId: "utility", thinkingLevel: "low" },
               },

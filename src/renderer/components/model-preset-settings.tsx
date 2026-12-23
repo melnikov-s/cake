@@ -9,6 +9,7 @@ import { integrationName, modelEligibility } from "./settings-model-eligibility"
 import { IntegrationChoice } from "./integration-choice";
 import { IntegrationOptions } from "./integration-options";
 import { ModelPicker, reasoningLabel } from "./model-picker";
+import { presetDefaultLabel } from "../lib/preset-default-label";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
@@ -175,7 +176,9 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
             : retired
               ? retiredModelName
               : unresolvedLabel(status);
-          const isDefault = settings.defaultPresetId === preset.id;
+          const isGoTo = settings.goToPresetId === preset.id;
+          const defaultStatus = settings.defaultStatus(preset.id);
+          const isDefault = isGoTo && settings.activeTemporaryDefaults.length === 0;
           return (
             <article
               key={preset.id}
@@ -245,11 +248,22 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                       {preset.fastMode ? " · Fast" : ""}
                     </small>
                   )}
-                  {hasCustom && !isDefault && preset.id === permanentDefault && (
-                    <Badge size="xs" className="mt-1">
-                      Permanent chat default
+                  {defaultStatus && !isDefault && (
+                    <Badge
+                      size="xs"
+                      variant={defaultStatus.kind === "current" ? "accent" : "outline"}
+                      className="mt-1"
+                    >
+                      {presetDefaultLabel(defaultStatus)}
                     </Badge>
                   )}
+                  {hasCustom &&
+                    preset.id !== settings.defaultPresetId &&
+                    preset.id === permanentDefault && (
+                      <Badge size="xs" className="mt-1">
+                        Permanent chat default
+                      </Badge>
+                    )}
                   {unavailable && (
                     <Badge variant="destructive" size="xs" className="mt-1">
                       {unavailable}
@@ -273,7 +287,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                   }
                   onClick={() => void settings.setDefaultPreset(preset.id)}
                 >
-                  {isDefault ? "Default" : "Set default"}
+                  {isDefault ? "Default" : isGoTo ? "Switch back" : "Set default"}
                 </Button>
                 <Button
                   variant="ghost"

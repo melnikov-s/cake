@@ -109,6 +109,7 @@ import { ProjectSessionAttachStore } from "./ProjectSessionAttachStore";
 import { ModelCatalogStore } from "./ModelCatalogStore";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
+import { PresetDefaultsContext } from "./context/PresetDefaultsContext";
 import { ArtifactNavigationContext } from "./context/ArtifactNavigationContext";
 import type { ArtifactNavigationContext as NavigationContext } from "../../contracts/artifacts/artifact-navigation-context";
 
@@ -309,6 +310,10 @@ export class RootStore extends Store<{
 
   [ModelCatalogContext.provide]() {
     return this.modelCatalogStore;
+  }
+
+  [PresetDefaultsContext.provide]() {
+    return () => this.settingsStore.modelPresets;
   }
 
   [UtilityModelContext.provide]() {

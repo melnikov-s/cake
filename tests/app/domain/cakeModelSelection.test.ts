@@ -51,6 +51,22 @@ describe("Cake model selection", () => {
     assert.deepEqual(coordinatorModelCatalog(catalog), catalog);
   });
 
+  it("gives permanent chats the first local default behind a temporary plugin default", () => {
+    const [first, goTo] = catalog.presets;
+    const plugin = {
+      ...first!,
+      id: "00000000-0000-4000-8000-000000000003",
+      integration: "offline",
+    };
+    const stacked = {
+      presets: [first!, plugin, goTo!],
+      defaultPresetId: plugin.id,
+      defaultPresetOrder: [plugin.id, goTo!.id],
+    };
+    assert.equal(cakeDefaultModelConfiguration(stacked)?.preset?.id, plugin.id);
+    assert.equal(coordinatorModelCatalog(stacked).defaultPresetId, goTo!.id);
+  });
+
   it("keeps different prompts on presets of the exact same model configuration", () => {
     const first = { ...catalog.presets[0]!, promptFile: "/cake/prompts/concise.md" };
     const second = {

@@ -258,6 +258,13 @@ export const defaultProjectSettings = (): ProjectSettings => ({
   projectChatInstructions: "",
 });
 
+/** A preset that replaces the go-to default until it expires, or until the user removes it. */
+export const TemporaryModelDefault = Schema.Struct({
+  presetId: Schema.String.check(Schema.isUUID(4)),
+  until: Schema.optionalKey(IsoTimestamp),
+});
+export interface TemporaryModelDefault extends Schema.Schema.Type<typeof TemporaryModelDefault> {}
+
 export const ProjectRecord = Schema.Struct({
   path: nonEmptyBoundedString(4_096),
   name: nonEmptyBoundedString(512),
@@ -284,7 +291,10 @@ const RendererApplicationFields = {
   todoListLayout: Schema.optionalKey(TodoListLayout),
   vscodeServerPath: Schema.optionalKey(boundedString(4_096)),
   modelPresets: boundedArray(ModelPreset, 100),
+  /** The go-to default. Temporary defaults apply before it. */
   defaultModelPresetId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
+  /** Newest first. Expired entries are ignored, and dropped by the next change. */
+  temporaryModelDefaults: Schema.optionalKey(boundedArray(TemporaryModelDefault, 100)),
   cakePrompts: CakePromptOverrides,
   // Older installations only opted into speech cleanup, not rewriting typed prompts.
   postProcessPromptsOnSend: Schema.Boolean.pipe(
@@ -320,6 +330,7 @@ const CurrentApplicationState = Schema.Struct(RendererApplicationFields).check(
       const projectPaths = state.projects.map((project) => project.path);
       const presetIds = state.modelPresets.map((preset) => preset.id);
       const globalLabelIds = state.globalSessionLabels.map((label) => label.id);
+      const temporaryIds = (state.temporaryModelDefaults ?? []).map((entry) => entry.presetId);
       return (
         new Set(projectPaths).size === projectPaths.length &&
         new Set(presetIds).size === presetIds.length &&
@@ -339,6 +350,8 @@ const CurrentApplicationState = Schema.Struct(RendererApplicationFields).check(
         }) &&
         (state.defaultModelPresetId === undefined ||
           presetIds.includes(state.defaultModelPresetId)) &&
+        new Set(temporaryIds).size === temporaryIds.length &&
+        temporaryIds.every((id) => presetIds.includes(id)) &&
         new Set(state.widgetAttachments.map((attachment) => attachment.id)).size ===
           state.widgetAttachments.length &&
         new Set(state.sessionPlugins.map((plugin) => `${plugin.sessionId}\u0000${plugin.id}`))

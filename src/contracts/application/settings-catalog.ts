@@ -5,6 +5,7 @@ import { CakeModelChoice } from "../model-presets/cake-model-selection";
 import { NonChatModelReference } from "../models/non-chat-model-data";
 import { CakePrompts } from "./cake-prompt-data";
 import {
+  TemporaryModelDefault,
   UtilityModel,
   DictationCleanupMinimumCharacters,
   TodoListLayout,
@@ -291,8 +292,17 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Models",
     label: "Default model preset",
     description:
-      "Preset ID (from settings.models.get) used for new chats and sessions. Null is only valid when there are no presets.",
+      "Preset ID (from settings.models.get) used for new chats and sessions. Changing it ends any temporary defaults. Null is only valid when there are no presets.",
     value: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
+  }),
+  setting({
+    key: "models.temporaryDefaults",
+    category: "Models",
+    label: "Temporary default presets",
+    description:
+      "Presets used instead of the default for a while, newest first. The first one that has not expired applies; the default returns after the last. Omit until to keep one until it is removed. Writes replace the whole list, so include the entries to keep; [] returns to the default now.",
+    value: Schema.Array(TemporaryModelDefault).check(Schema.isMaxLength(100)),
+    type: "[{presetId,until?}], until is an ISO timestamp in the future",
   }),
   setting({
     key: "dictation.cleanupMinimumCharacters",

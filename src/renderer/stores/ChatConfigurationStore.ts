@@ -15,6 +15,7 @@ import { describeError } from "../lib/error-details";
 import { modelAcceptsImages } from "../../contracts/models/model-input";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
+import { PresetDefaultsContext } from "./context/PresetDefaultsContext";
 import { ModelBrowserStore } from "./ModelBrowserStore";
 import { ModelReferenceStore } from "./ModelReferenceStore";
 
@@ -219,6 +220,10 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   get activePreset() {
     const id = this.deferred ? this.effectiveConfiguration?.preset?.id : this.session?.preset?.id;
     return this.presets.find((preset) => preset.id === id);
+  }
+  /** What new sessions start on, so the picker can make a preset the default. */
+  get presetDefaults() {
+    return PresetDefaultsContext.consume(this)?.();
   }
   /** Offered after the presets; choosing it applies the configuration to this chat only. */
   get utilityModel() {

@@ -137,13 +137,13 @@ An integration runs inside the Cake backend, **not in a sandbox**. Review the co
 
 Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices use Pi only. Both use the same topic recall without a summary model. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
 
-To make an integration the default for new sessions, save a Model Preset with that integration in **Settings → Models** and choose **Set default** (or update `models.defaultPreset` with `settings.update`). New Project Sessions, saved drafts and `sessions.create` without a model then start on that preset's integration and model. The choice survives a restart.
+To make an integration the default for new sessions, save a Model Preset with that integration in **Settings → Models** and choose **Set default** (or update `models.defaultPreset` with `settings.update`). New Project Sessions, saved drafts and `sessions.create` without a model then start on that preset's integration and model. The choice survives a restart. **Use as default** in the model picker, or `models.temporaryDefaults`, does the same for a limited time, over the permanent default.
 
 Cake never replaces an unusable default, because another model or provider can change who gets billed. Before it creates a session, Cake asks the integration: `models.validate` decides when it exists; otherwise `models.catalog` must list the model as available. `sessions.create`, child sessions and saved drafts ask before reserving a worktree or report. If the integration is off or missing, or refuses the model, the launch fails and names the preset and the reason. An open draft shows the same reason with Send disabled until the default works again or the user chooses a model. It never adopts a different default on its own. Throw a short, plain reason from `validate`: users see it as written.
 
 These places cannot use an integration default. Settings and each surface say so:
 
-- Global Chat and Project Chats use the first Pi preset. A Side Chat of an integration session does too. Without a Pi preset they ask for a model.
+- Global Chat and Project Chats use the next default that runs on Pi: the newest temporary one, else the permanent one, else the first Pi preset. A Side Chat of an integration session does too. Without a Pi preset they ask for a model.
 - New automations start with no model selected.
 - Project icon generation disables **Default model**.
 - **Subagent default model** set to **Default preset** follows the integration.
