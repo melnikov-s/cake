@@ -58,11 +58,14 @@ export function createConversationIdentityScenario(
             : "long-title",
         application,
       );
-      // The title scenario ends over the dynamic rail; dismiss its intentional overlay before hit tests.
-      await page.mouse.move(500, 80);
-      await expect
-        .poll(async () => (await page.locator('[data-slot="project-rail"]').boundingBox())?.width)
-        .toBe(54);
+      // Hovering the dynamic rail intentionally overlays the chat header; leave it before hit tests.
+      const leaveRail = async () => {
+        await page.mouse.move(500, 80);
+        await expect
+          .poll(async () => (await page.locator('[data-slot="project-rail"]').boundingBox())?.width)
+          .toBe(54);
+      };
+      await leaveRail();
       const identity = page.getByRole("navigation", { name: "Conversation identity" });
       if (state === "subagent") {
         await page.getByRole("link", { name: "Inspect header worker", exact: true }).click();
@@ -147,6 +150,7 @@ export function createConversationIdentityScenario(
       if (state === "global-chat") {
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
         await expect(identity).toHaveText("Cake Chat");
+        await leaveRail();
       } else if (state === "browser") {
         await page.getByRole("button", { name: "Browser", exact: true }).click();
         await expect(
