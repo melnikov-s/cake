@@ -711,48 +711,29 @@ describe("App shell navigation workflow", () => {
     );
   });
 
-  it.each(["agent", "automatic"] as const)(
-    "%s live resolution returns to the owning local chat and removes retired selection",
-    async (origin) => {
-      const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async () => undefined);
-      using fixture = renderAppShellNavigation({ projectSessions: { resolve } });
-      await selectProjectSession(fixture, "beta");
-      await fixture.user.type(screen.getByRole("combobox", { name: "Message" }), "Keep my draft");
-      const localId = registerLocalChats(fixture);
-      const session = fixture.root.sessionRegistry.findSession("beta");
-      if (origin === "agent") {
-        await act(async () => {
-          expect(
-            await fixture.root.sessionRetirementStore.setProjectSessionsResolved(
-              ["beta"],
-              true,
-              "agent",
-            ),
-          ).toBe(1);
-        });
-        expect(resolve).toHaveBeenCalledWith(
-          { sessionId: "beta", workingDirectory: "/beta", userInitiated: false },
-          expect.objectContaining({ signal: expect.any(AbortSignal) }),
-        );
-      }
-      await fixture.publishResolved("beta");
-      await waitFor(() =>
-        expect(fixture.root.appShellStore.activeConversation).toEqual({
-          kind: "cake-chat",
-          sessionId: localId,
-        }),
-      );
-      expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
-      expect(screen.queryByTestId("resolved-session-notice")).toBeNull();
-      expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toBe(
-        "beta",
-      );
-      expect(fixture.root.sessionLayoutStore.history).not.toContain("beta");
-      // Retained observers can finish landing receipts; their composer is no longer displayed.
-      expect(fixture.root.sessionRegistry.findSession("beta")).toBe(session);
-      expect(session?.conversationSessionStore.composerStore.draftStore.text).toBe("Keep my draft");
-    },
-  );
+  it("live resolution returns to the owning local chat and removes retired selection", async () => {
+    using fixture = renderAppShellNavigation();
+    await selectProjectSession(fixture, "beta");
+    await fixture.user.type(screen.getByRole("combobox", { name: "Message" }), "Keep my draft");
+    const localId = registerLocalChats(fixture);
+    const session = fixture.root.sessionRegistry.findSession("beta");
+    await fixture.publishResolved("beta");
+    await waitFor(() =>
+      expect(fixture.root.appShellStore.activeConversation).toEqual({
+        kind: "cake-chat",
+        sessionId: localId,
+      }),
+    );
+    expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
+    expect(screen.queryByTestId("resolved-session-notice")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toBe(
+      "beta",
+    );
+    expect(fixture.root.sessionLayoutStore.history).not.toContain("beta");
+    // Retained observers can finish landing receipts; their composer is no longer displayed.
+    expect(fixture.root.sessionRegistry.findSession("beta")).toBe(session);
+    expect(session?.conversationSessionStore.composerStore.draftStore.text).toBe("Keep my draft");
+  });
 
   it.each(["Resolved", "Snapshot"] as const)(
     "routes a selected session's %s signal without list details using its owning project",

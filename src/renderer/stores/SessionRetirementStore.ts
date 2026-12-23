@@ -39,33 +39,6 @@ export class SessionRetirementStore extends Store<SessionRetirementStoreProps> {
     });
   }
 
-  async setProjectSessionsResolved(
-    sessionIds: readonly string[],
-    resolved: boolean,
-    origin: "user" | "agent" = "user",
-    onFailure?: (sessionId: string, reason: string) => void,
-  ) {
-    const activeId = this.props.shell.activeConversation?.sessionId;
-    const visit = this.props.shell.projectVisitVersion;
-    const projectPath = activeId ? this.props.catalog.find(activeId)?.projectPath : undefined;
-    return this.management.resolveSessionsById(
-      sessionIds,
-      resolved,
-      origin === "user"
-        ? async (ids) => {
-            if (!this.signal.aborted)
-              await this.forgetProjectSessions(
-                ids,
-                projectPath,
-                visit === this.props.shell.projectVisitVersion ? activeId : undefined,
-              );
-          }
-        : undefined,
-      origin,
-      onFailure,
-    );
-  }
-
   async deleteProjectSession(sessionId: string) {
     const session = this.props.catalog.find(sessionId);
     const wasSelected = this.props.shell.activeConversation?.sessionId === sessionId;

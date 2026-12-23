@@ -28,8 +28,6 @@ const crossSessionCommands = new Set<SuccessfulResult["command"]>([
  */
 function isCakeChatCoordination(result: SuccessfulResult, source: AgentControlSource) {
   if (source.kind !== "cake-chat") return false;
-  if (result.command === "sessions.resolve")
-    return !result.targets.some((target) => target.sessionId === source.sessionId);
   return crossSessionCommands.has(result.command);
 }
 
@@ -53,28 +51,6 @@ export function agentActionReceipt(
     }>,
   ) =>
     `resolve:${targets.map((target) => `${target.kind}:${target.sessionId}`).join(",")}:${resolved}`;
-  const resolutionReceipt = (
-    message: string,
-    resolved: boolean,
-    targets: ReadonlyArray<{
-      sessionId: string;
-      kind: "project-session" | "cake-chat";
-    }>,
-    target?: {
-      sessionId: string;
-      kind: "project-session" | "cake-chat";
-    },
-  ) => {
-    const receipt: AgentActionReceipt = {
-      message,
-      coalesceKey: resolutionKey(resolved, targets),
-    };
-    if (target) {
-      receipt.targetSessionId = target.sessionId;
-      receipt.targetKind = target.kind;
-    }
-    return receipt;
-  };
   if (result.command === "agent.action") {
     const messages = {
       compact: "Compacted this session",
@@ -197,18 +173,5 @@ export function agentActionReceipt(
       message: `Reordered session label “${result.label.name}”`,
       coalesceKey: `label:reorder:${result.label.id}`,
     };
-  if (result.command === "sessions.resolve") {
-    const target = result.targets.length === 1 ? result.targets[0] : undefined;
-    const targets = result.targets.map((item) => ({
-      sessionId: item.sessionId,
-      kind: item.kind === "cake-chat" ? ("cake-chat" as const) : ("project-session" as const),
-    }));
-    return resolutionReceipt(
-      `${result.resolved ? "Resolved" : "Restored"} ${result.sessionCount} ${result.sessionCount === 1 ? "session" : "sessions"}`,
-      result.resolved,
-      targets,
-      target ? targets[0] : undefined,
-    );
-  }
   return undefined;
 }

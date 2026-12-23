@@ -37,7 +37,6 @@ import {
 } from "../model-presets/cake-model-selection";
 import { SessionNavigationInput, sessionNavigationHelp } from "./session-navigation";
 import { SessionReviewInput, sessionReviewHelp } from "./session-review";
-import { PROJECT_TODO_AUTO_COMPLETION_RULE } from "../projects/project-todos";
 import {
   AgentPendingListInput,
   AgentPendingReadInput,
@@ -417,26 +416,6 @@ export const windowControlDefinitions = {
     discovery: {
       topic: "sessions",
       summary: "Rename target",
-    },
-  },
-  "sessions.resolve": {
-    command: "sessions.resolve",
-    args: Schema.Struct({
-      targets: Schema.Array(
-        Schema.Struct({
-          kind: Schema.Literal("project"),
-          sessionId: bounded(1, 256),
-        }),
-      ).check(Schema.isMinLength(1), Schema.isMaxLength(10000)),
-      resolved: Schema.Boolean,
-    }),
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "Resolve/restore explicit targets",
-      guidance: [
-        `${PROJECT_TODO_AUTO_COMPLETION_RULE} Resolving all actual session associations completes linked to-dos in Project Chat and global Cake Chat lists. Source/report links do not block completion; source-only items stay open. Restore reopens session-linked Done, except Human Done. Human Mark done resolves required linked sessions first; agent to-do edits never resolve sessions.`,
-      ],
     },
   },
   "sessions.open": {

@@ -74,9 +74,11 @@ import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
+import { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-worktrees-errors";
 import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { backendAgentTools } from "../../../src/contracts/application/backend-agent-tools";
+import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
   coordinatorCakeOperations,
@@ -248,6 +250,8 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
   const worktreeRecords: WorktreeRecord[] = [];
   const contextBySession = new Map<string, SessionContextMetadata>();
   const requestCalls: unknown[] = [];
+  const cleanups: string[] = [];
+  let cleanupFailure: string | undefined;
   const project = {
     path: "/project",
     name: "Project",
@@ -517,6 +521,12 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
           drafts[index] = updated;
           return updated;
         }),
+      remove: (sessionId, revision) =>
+        Effect.sync(() => {
+          const index = drafts.findIndex((item) => item.sessionId === sessionId);
+          expect(drafts[index]?.revision).toBe(revision);
+          drafts.splice(index, 1);
+        }),
     }),
     makeHeadlessProjectSessionRuntimeMechanismTestLayer({
       requestUi: async () => undefined,
@@ -572,6 +582,16 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
           return worktreeRecords;
         }),
       awaitSetup: () => Effect.void,
+      cleanupResolved: (directory) =>
+        Effect.gen(function* () {
+          cleanups.push(directory);
+          if (cleanupFailure)
+            return yield* new ManagedWorktreeError({
+              operation: "cleanupResolved",
+              message: cleanupFailure,
+            });
+          return false;
+        }),
     }),
     fakeSessionArchiveStorage({
       resolvedProjectEntry: (id) => Effect.succeed(archivedEntries.get(id)),
@@ -598,11 +618,28 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
                 : ("active" as const),
         );
       },
-      restoreProject: () =>
+      resolveProject: (sessionId, at, context) =>
+        Effect.sync(() => {
+          archivedEntries.set(sessionId, {
+            version: 2,
+            projectPath: context.projectPath,
+            projectName: context.projectName,
+            sessionId,
+            workingDirectory: at.cwd,
+            activeRoot: at.activeRoot,
+            resolvedRoot: at.resolvedRoot,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            modifiedAt: "2026-01-04T00:00:00.000Z",
+          });
+          return true;
+        }),
+      restoreProject: (sessionId) =>
         Effect.sync(() => {
           restored++;
           resolved = false;
-          return undefined;
+          const entry = archivedEntries.get(sessionId);
+          archivedEntries.delete(sessionId);
+          return entry;
         }),
     }),
     fakeTaskInputStorage({
@@ -730,6 +767,10 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     sessionsByDirectory,
     archivedEntries,
     worktreeRecords,
+    cleanups,
+    failCleanup: (message: string) => {
+      cleanupFailure = message;
+    },
     saves,
     saveRelease,
     call: (command: string, input: JsonObject = {}, sourceEntryId?: string) =>
@@ -6196,4 +6237,184 @@ it.effect(
       expect(yield* storage.get(target)).toEqual(record);
       expect(f.runtimeCreates).not.toContain(target);
     }),
+);
+
+/** The production Project Chat boundary: tool discovery, routing and the renderer fallback. */
+const chatControl = (f: Effect.Success<ReturnType<typeof fixture>>, sessionId: string) =>
+  cakeChatRuntime
+    .acquireOptions({
+      configuration: {
+        location: { workingDirectory: "/project", sessionDirectory: "/cake/project" },
+        agentDirectory: "/cake",
+      },
+      target: { sessionId, tools: cakeChatControlTools() },
+      newSession: false,
+    })
+    .pipe(
+      Effect.provide(f.context),
+      Effect.map((options) => {
+        const control = options.runtime.globalControl;
+        assert.ok(control);
+        expect(control.tools.map((tool) => tool.command)).toContain("sessions.resolve");
+        return (name: string, input: JsonObject) =>
+          Effect.promise(() => control.invoke({ name, arguments: input }, signal()));
+      }),
+    );
+const resolution = (resolved: boolean, ...ids: string[]) => ({
+  targets: ids.map((sessionId) => ({ kind: "project", sessionId })),
+  resolved,
+});
+
+it.effect("Project Chat resolves a finished session with no desktop bound to the chat", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const chat = projectChatSessionId("/project");
+    const call = yield* chatControl(f, chat);
+    // Window-owned commands still fail here, which proves this chat has no desktop.
+    const windowOwned = yield* f.requests
+      .requestCakeChatControl(chat, { name: "app.state", arguments: {} }, signal())
+      .pipe(Effect.flip);
+    expect(windowOwned.message).toContain(`No eligible desktop controls CakeChatSession ${chat}`);
+
+    // The target is open and still replying: nothing is stopped and nothing changes.
+    const options = yield* acquireOptions({ location, sessionId: target, newSession: false }).pipe(
+      Effect.provide(f.context),
+    );
+    yield* Context.get(f.context, CakeSessionRuntimes).acquire(options);
+    f.active.add(target);
+    expect(yield* call("sessions.resolve", resolution(true, target))).toMatchObject({
+      ok: false,
+      command: "sessions.resolve",
+      sessionCount: 0,
+      failures: [{ sessionId: target, reason: expect.stringContaining("work is still active") }],
+    });
+    expect(f.archivedEntries.has(target)).toBe(false);
+    expect(f.active.has(target)).toBe(true);
+
+    // The same request succeeds once the reply has finished.
+    f.active.delete(target);
+    expect(yield* call("sessions.resolve", resolution(true, target))).toEqual({
+      ok: true,
+      command: "sessions.resolve",
+      targets: [{ kind: "project", sessionId: target }],
+      resolved: true,
+      sessionCount: 1,
+    });
+    expect(yield* call("sessions.info", { sessionId: target })).toMatchObject({
+      session: { resolved: true, lifecycle: "resolved" },
+    });
+    expect(yield* call("sessions.resolve", resolution(false, target))).toMatchObject({
+      ok: true,
+      resolved: false,
+      sessionCount: 1,
+    });
+    expect(f.archivedEntries.has(target)).toBe(false);
+    expect(f.stops).toEqual([]);
+    expect(f.received).toEqual([]);
+  }),
+);
+
+it.effect("agent resolution keeps project scope and reports each rejected target", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const resolveFrom = (sender: agentControl.AgentControlCaller, ...ids: string[]) =>
+      f.direct("sessions.resolve", resolution(true, ...ids), sender);
+    const chat = (path: string) => ({
+      kind: "cake-chat" as const,
+      sessionId: projectChatSessionId(path),
+      title: "Project Chat",
+      projectPath: path,
+    });
+    expect(yield* resolveFrom(chat("/other"), target)).toMatchObject({
+      ok: false,
+      failures: [{ sessionId: target, reason: expect.stringContaining("project scope") }],
+    });
+    // Neither an ordinary Project Session nor an unattended artifact gains lifecycle authority.
+    expect(yield* resolveFrom(caller, target)).toMatchObject({ ok: false });
+    expect(yield* f.background("sessions.resolve", resolution(true, target))).toMatchObject({
+      ok: false,
+    });
+    expect(f.archivedEntries.size).toBe(0);
+
+    const unknown = "00000000-0000-4000-8000-000000000099";
+    expect(yield* resolveFrom(chat("/project"), unknown, target)).toMatchObject({
+      ok: true,
+      sessionCount: 1,
+      targets: [{ kind: "project", sessionId: target }],
+      failures: [{ sessionId: unknown, reason: expect.stringContaining("could not find") }],
+    });
+    f.deny("/project");
+    expect(yield* resolveFrom(chat("/project"), third)).toMatchObject({ ok: false });
+    expect([...f.archivedEntries.keys()]).toEqual([target]);
+  }),
+);
+
+it.effect("agent resolution addresses the family root and reports retained checkouts", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const call = yield* chatControl(f, projectChatSessionId("/project"));
+    f.worktreeRecords.push({
+      worktreePath: "/tree",
+      projectPath: "/project",
+      branch: "agent/tree",
+      baseBranch: "main",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      state: "landed",
+    });
+    f.sessionsByDirectory.set("/project", [source, third]);
+    f.sessionsByDirectory.set("/tree", [target]);
+    yield* Context.get(f.context, SessionFamilyStorage).addChild({
+      familyId: crypto.randomUUID(),
+      parentSessionId: target,
+      parentWorkingDirectory: "/tree",
+      childSessionId: third,
+      childWorkingDirectory: "/project",
+      requestId: crypto.randomUUID(),
+      projectPath: "/project",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(yield* call("sessions.resolve", resolution(true, third))).toMatchObject({
+      ok: false,
+      failures: [{ sessionId: third, reason: expect.stringContaining(`parent ${target}`) }],
+    });
+    f.failCleanup("Uncommitted changes");
+    expect(yield* call("sessions.resolve", resolution(true, third, target))).toMatchObject({
+      ok: true,
+      sessionCount: 2,
+      cleanupFailures: [{ workingDirectory: "/tree", message: "Uncommitted changes" }],
+    });
+    expect([...f.archivedEntries.keys()]).toEqual([target]);
+    expect(f.cleanups).toEqual(["/tree"]);
+  }),
+);
+
+it.effect("agent resolution discards an unsent Draft but never one being started", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const call = yield* chatControl(f, projectChatSessionId("/project"));
+    const draft = (sessionId: string, status: "saved" | "activating"): SavedDraft => ({
+      sessionId,
+      projectPath: "/project",
+      workingDirectory: "/project",
+      title: "Unsent plan",
+      text: "Keep this unsent",
+      attachments: [],
+      labelIds: [],
+      resolved: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      modifiedAt: "2026-01-01T00:00:00.000Z",
+      revision: 1,
+      status,
+    });
+    const saved = "00000000-0000-4000-8000-000000000044";
+    const starting = "00000000-0000-4000-8000-000000000055";
+    f.drafts.push(draft(saved, "saved"), draft(starting, "activating"));
+    expect(yield* call("sessions.resolve", resolution(true, saved, starting))).toMatchObject({
+      ok: true,
+      sessionCount: 1,
+      failures: [{ sessionId: starting }],
+    });
+    expect(f.drafts.map((item) => item.sessionId)).toEqual([starting]);
+    expect(f.archivedEntries.size).toBe(0);
+  }),
 );

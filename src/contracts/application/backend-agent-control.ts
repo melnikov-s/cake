@@ -29,6 +29,7 @@ import {
   ProjectSettingsUpdateInput,
 } from "../projects/project-settings-schema";
 import { SessionHistoryQuery } from "../conversations/session-query-data";
+import { SessionResolveInput } from "../project-sessions/session-resolve-control";
 import { SessionPurposeSetInput } from "../project-sessions/session-purpose-control";
 import { inputRefsSchema } from "../conversations/task-input";
 import { promptFilesSchema } from "../conversations/prompt-files";
@@ -118,6 +119,7 @@ export const BackendAgentInvocation = Schema.Union([
   operation("sessions.compact-batch", SessionCompactBatchInput),
   operation("sessions.list-family", AgentListInput),
   operation("sessions.set-purpose", SessionPurposeSetInput),
+  operation("sessions.resolve", SessionResolveInput),
   operation("sessions.release-review", Schema.Struct(target)),
   operation(
     "sessions.set-labels",
@@ -186,6 +188,7 @@ export const backendAgentCommands: ReadonlySet<string> = new Set([
   "sessions.list-family",
   "sessions.set-labels",
   "sessions.set-purpose",
+  "sessions.resolve",
   "sessions.release-review",
   "sessions.info",
   "sessions.abort",

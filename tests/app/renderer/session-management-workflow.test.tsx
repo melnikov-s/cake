@@ -510,77 +510,53 @@ describe("Session management workflow", () => {
     expect(deleteSession).not.toHaveBeenCalled();
   });
 
-  it.each(["button", "former-resolve"] as const)(
-    "deletes a selected draft via %s without resolving real sessions or redirecting agent commands",
-    async (action) => {
-      const drafts = fakeSavedDrafts();
-      const id = "10000000-0000-4000-8000-000000000001";
-      drafts.records.set(id, {
-        sessionId: id,
-        projectPath,
-        workingDirectory: projectPath,
-        title: "Unsent plan",
-        text: "Keep this unsent",
-        attachments: [],
-        labelIds: [],
-        resolved: false,
-        createdAt: fixtureTimestamp,
-        modifiedAt: fixtureTimestamp,
-        revision: 1,
-        status: "saved",
-      });
-      const remove = vi.fn(drafts.client.remove);
-      const resolve = vi.fn<Client["projectSessions"]["resolve"]>();
-      const deleteSession = vi.fn<Client["workspaces"]["deleteSession"]>();
-      using fixture = await renderManagement({
-        client: {
-          savedDrafts: { ...drafts.client, remove },
-          projectSessions: { resolve },
-          workspaces: { deleteSession },
-        },
-        history: [id],
-      });
-      expect(region().queryByRole("button", { name: "Resolve Unsent plan" })).toBeNull();
-      if (action === "button") {
-        await fixture.user.click(region().getByRole("button", { name: "Delete Unsent plan" }));
-      } else {
-        await act(async () => {
-          expect(
-            await fixture.root.sessionRetirementStore.setProjectSessionsResolved(
-              [id],
-              true,
-              "agent",
-            ),
-          ).toBe(1);
-        });
-      }
-      await waitFor(() => expect(region().queryByText("Unsent plan")).toBeNull());
-      expect(region(true).queryByText("Unsent plan")).toBeNull();
-      expect(drafts.records.has(id)).toBe(false);
-      expect(remove).toHaveBeenCalledExactlyOnceWith(
-        id,
-        1,
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      );
-      expect(resolve).not.toHaveBeenCalled();
-      expect(deleteSession).not.toHaveBeenCalled();
-      if (action === "button") {
-        expect(fixture.root.sessionRegistry.findSession(id)).toBeUndefined();
-        expect(fixture.root.appShellStore.activeConversation).toEqual({
-          kind: "cake-chat",
-          sessionId: `project-chat:${"c".repeat(64)}`,
-        });
-        expect(fixture.root.sessionLayoutStore.history).not.toContain(id);
-      } else {
-        expect(fixture.root.sessionRegistry.findSession(id)).toBeUndefined();
-        expect(fixture.root.appShellStore.activeConversation).toEqual({
-          kind: "project-session",
-          sessionId: id,
-        });
-        expect(fixture.root.sessionLayoutStore.history).toContain(id);
-      }
-    },
-  );
+  it("deletes a selected draft without resolving real sessions", async () => {
+    const drafts = fakeSavedDrafts();
+    const id = "10000000-0000-4000-8000-000000000001";
+    drafts.records.set(id, {
+      sessionId: id,
+      projectPath,
+      workingDirectory: projectPath,
+      title: "Unsent plan",
+      text: "Keep this unsent",
+      attachments: [],
+      labelIds: [],
+      resolved: false,
+      createdAt: fixtureTimestamp,
+      modifiedAt: fixtureTimestamp,
+      revision: 1,
+      status: "saved",
+    });
+    const remove = vi.fn(drafts.client.remove);
+    const resolve = vi.fn<Client["projectSessions"]["resolve"]>();
+    const deleteSession = vi.fn<Client["workspaces"]["deleteSession"]>();
+    using fixture = await renderManagement({
+      client: {
+        savedDrafts: { ...drafts.client, remove },
+        projectSessions: { resolve },
+        workspaces: { deleteSession },
+      },
+      history: [id],
+    });
+    expect(region().queryByRole("button", { name: "Resolve Unsent plan" })).toBeNull();
+    await fixture.user.click(region().getByRole("button", { name: "Delete Unsent plan" }));
+    await waitFor(() => expect(region().queryByText("Unsent plan")).toBeNull());
+    expect(region(true).queryByText("Unsent plan")).toBeNull();
+    expect(drafts.records.has(id)).toBe(false);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(
+      id,
+      1,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(resolve).not.toHaveBeenCalled();
+    expect(deleteSession).not.toHaveBeenCalled();
+    expect(fixture.root.sessionRegistry.findSession(id)).toBeUndefined();
+    expect(fixture.root.appShellStore.activeConversation).toEqual({
+      kind: "cake-chat",
+      sessionId: `project-chat:${"c".repeat(64)}`,
+    });
+    expect(fixture.root.sessionLayoutStore.history).not.toContain(id);
+  });
 
   it("excludes historical resolved drafts without deleting their saved content", async () => {
     const drafts = fakeSavedDrafts();

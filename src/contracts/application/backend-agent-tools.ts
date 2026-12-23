@@ -4,6 +4,7 @@ import { sessionMessageDeliveryGuidance } from "../conversations/session-message
 import { promptFilesGuidance } from "../conversations/prompt-files";
 import { sessionModelSwitchDefinitions } from "../conversations/session-model-switch";
 import { sessionCompactionDefinitions } from "../project-sessions/session-compaction";
+import { sessionResolveDefinition } from "../project-sessions/session-resolve-control";
 import { sessionPurposeSetDefinition } from "../project-sessions/session-purpose-control";
 import { resultDeliveryGuidance } from "../conversations/result-delivery";
 import { compactDiscoveryGuidance } from "../agent/discovery-result-text";
@@ -444,6 +445,15 @@ const definitions = [
       guidance: sessionPurposeSetDefinition.guidance,
       examples: sessionPurposeSetDefinition.examples,
       result: sessionPurposeSetDefinition.result,
+    },
+  },
+  {
+    command: sessionResolveDefinition.command,
+    scope: "global",
+    discovery: {
+      topic: sessionResolveDefinition.topic,
+      summary: sessionResolveDefinition.summary,
+      guidance: sessionResolveDefinition.guidance,
     },
   },
   {

@@ -257,7 +257,9 @@ or rearms notices.
 Sidebar Resolve, `sessions.resolve`, fork-and-resolve, to-do Done, working-directory Resolve,
 merge-and-resolve and auto-merge all use the same Project Session resolution authority. Only
 executing work in the target, a Session Family descendant, or a private worker blocks Resolve.
-Resolve never issues Stop. Queue contents, incomplete handoffs and open review decisions do not
+Resolve never issues Stop. `sessions.resolve` runs in the backend, so Cake Chat and Project Chat
+can use it with no desktop window connected. A Project Chat can only target its own Project.
+Queue contents, incomplete handoffs and open review decisions do not
 veto the archive. Only the family root may move the family; Git landing and checkout retirement
 still have their separate admission and safety checks.
 

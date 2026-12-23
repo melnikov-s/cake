@@ -10,7 +10,6 @@ export const SessionManagementContext =
       | "setSessionPurpose"
       | "ensureSessionActive"
       | "resolveSession"
-      | "resolveSessionsById"
       | "deleteSession"
       | "setSessionLabels"
       | "setSessionUnread"

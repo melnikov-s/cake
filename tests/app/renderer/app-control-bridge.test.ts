@@ -20,32 +20,6 @@ import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data
 import { workerMetadataFixture } from "./fixtures/subagent-projection-fixture";
 
 describe("AppControlRegistry", () => {
-  it("reports each sessions.resolve rejection and never claims success for zero changes", async () => {
-    const resolve = vi.fn<Client["projectSessions"]["resolve"]>(async (target) => {
-      if (target.sessionId === "target") throw new Error("Session target has pending input");
-    });
-    using fixture = createCommandClientFinishFixture({ projectSessions: { resolve } });
-    const invoke = (...ids: string[]) =>
-      fixture.invoke("sessions.resolve", {
-        targets: ids.map((sessionId) => ({ kind: "project", sessionId })),
-        resolved: true,
-      });
-    const failures = [{ sessionId: "target", reason: "Session target has pending input" }];
-    expect(await invoke("target")).toMatchObject({
-      ok: false,
-      sessionCount: 0,
-      failures,
-      error: expect.stringContaining("pending input"),
-    });
-    expect(await invoke("target", "calling")).toMatchObject({
-      ok: true,
-      sessionCount: 1,
-      failures,
-      targets: [{ kind: "project", sessionId: "calling" }],
-    });
-    for (const [target] of resolve.mock.calls) expect(target.userInitiated).toBe(false);
-  });
-
   it("records accepted agent notifications independently of muted toast delivery", async () => {
     vi.useFakeTimers();
     try {

@@ -23,6 +23,8 @@ const Result = Schema.Struct({
   messageNumber: Schema.optionalKey(Schema.Number),
   maxMessages: Schema.optionalKey(Schema.Number),
   status: Schema.optionalKey(Schema.String),
+  resolved: Schema.optionalKey(Schema.Boolean),
+  sessionCount: Schema.optionalKey(Schema.Number),
   thread: Schema.optionalKey(
     Schema.Struct({ threadId: Schema.String, messageCount: Schema.Number }),
   ),
@@ -90,6 +92,11 @@ export const present = Effect.fn("AgentActionNotices.present")(function* (
         targetSessionId: result.target.sessionId,
         targetKind: isCakeChatSessionId(result.target.sessionId) ? "cake-chat" : "project-session",
         coalesceKey: `schedule:${result.target.sessionId}`,
+      };
+    if (result.command === "sessions.resolve" && result.sessionCount)
+      notice = {
+        message: `${result.resolved ? "Resolved" : "Restored"} ${result.sessionCount} ${result.sessionCount === 1 ? "session" : "sessions"}`,
+        coalesceKey: `resolve:${source.sessionId}:${result.resolved}`,
       };
     if (result.command === "sessions.cancel-scheduled" && result.id && !targetsCaller)
       notice = { message: "Cancelled a scheduled message", coalesceKey: `cancel:${result.id}` };

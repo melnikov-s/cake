@@ -6,9 +6,6 @@ export const SessionRetirementContext =
   createContext<
     Pick<
       SessionRetirementStore,
-      | "setProjectSessionResolved"
-      | "setProjectSessionsResolved"
-      | "deleteProjectSession"
-      | "returnToProjectChatAfterResolution"
+      "setProjectSessionResolved" | "deleteProjectSession" | "returnToProjectChatAfterResolution"
     >
   >();

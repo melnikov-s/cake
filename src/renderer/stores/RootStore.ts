@@ -1426,7 +1426,6 @@ export class RootStore extends Store<{
         prepareSessionChat: (sessionId) => this.prepareSessionChat(sessionId),
         openReview: (sessionId) => this.semanticReviewStore.open(sessionId),
         navigationStore: this.navigationStore,
-        sessionRetirementStore: this.sessionRetirementStore,
       }),
       operations: this.sessionOperationCoordinator,
       cakeChatRequests: () =>

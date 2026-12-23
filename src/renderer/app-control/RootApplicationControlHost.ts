@@ -21,7 +21,6 @@ import type { SessionRegistryStore } from "../stores/SessionRegistryStore";
 import type { SettingsStore } from "../stores/SettingsStore";
 import type { ToastStore } from "../stores/ToastStore";
 import type { SessionMetadataStore } from "../stores/SessionMetadataStore";
-import type { SessionRetirementStore } from "../stores/SessionRetirementStore";
 import type { NavigationStore } from "../stores/NavigationStore";
 
 export interface RootApplicationControlCapabilities {
@@ -51,7 +50,6 @@ export interface RootApplicationControlCapabilities {
   prepareSessionChat(sessionId: string): Promise<void>;
   openReview: AppControlHost["sessions"]["openReview"];
   navigationStore: NavigationStore;
-  sessionRetirementStore: SessionRetirementStore;
 }
 
 /** Adapts focused renderer owners to the application-control protocol host. */
@@ -362,13 +360,6 @@ export function createRootApplicationControlHost(
         }),
       rename: (sessionId, title) =>
         capabilities.sessionManagementStore.renameSession(sessionId, title),
-      setProjectSessionsResolved: (sessionIds, resolved, onFailure) =>
-        capabilities.sessionRetirementStore.setProjectSessionsResolved(
-          sessionIds,
-          resolved,
-          "agent",
-          onFailure,
-        ),
     },
     presentation: {
       goUpOneLevel: () => capabilities.navigationStore.goUpOneLevel(),

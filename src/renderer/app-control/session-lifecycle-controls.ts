@@ -1,12 +1,10 @@
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
-import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { AppControlResult } from "./app-control-data";
 import { describeError } from "../lib/error-details";
 
 import { defineControl, defineSessionControl } from "./control-definition";
-import { toStrictJson } from "./control-json";
 
 export const sessionLifecycleControls = [
   defineControl({
@@ -109,47 +107,6 @@ export const sessionLifecycleControls = [
       const target = { workspacePath, sessionId };
       await host.sessions.rename(sessionId, input.title);
       return { ok: true, command, target, title: input.title };
-    },
-  }),
-
-  defineControl({
-    ...windowControlDefinitions["sessions.resolve"],
-    run: async (input, { host }, command): Promise<AppControlResult> => {
-      const ids = host.state.sessions().map((session) => session.sessionId);
-      const projectIds: string[] = [];
-      for (const target of input.targets) {
-        const resolved = resolveSessionReference(target.sessionId, ids);
-        if (!resolved.ok) return { ok: false, command, error: resolved.error };
-        projectIds.push(resolved.sessionId);
-      }
-      const failures: { sessionId: string; reason: string }[] = [];
-      const requested = [...new Set(projectIds)];
-      const projectCount = await host.sessions.setProjectSessionsResolved(
-        requested,
-        input.resolved,
-        (sessionId, reason) => failures.push({ sessionId, reason }),
-      );
-      if (!projectCount)
-        return {
-          ok: false,
-          command,
-          sessionCount: 0,
-          failures,
-          error:
-            failures.map(({ sessionId, reason }) => `${sessionId}: ${reason}`).join("; ") ||
-            "No sessions changed.",
-        };
-      const failed = new Set(failures.map((item) => item.sessionId));
-      return toStrictJson({
-        ok: true,
-        command,
-        ...(failures.length ? { failures } : null),
-        targets: requested
-          .filter((id) => !failed.has(id))
-          .map((sessionId) => ({ kind: "project", sessionId })),
-        resolved: input.resolved,
-        sessionCount: projectCount,
-      });
     },
   }),
 ];

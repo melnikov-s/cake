@@ -86,11 +86,8 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     sessionId: string,
     resolved: boolean,
     onResolved?: (sessionIds: readonly string[]) => Promise<void> | void,
-    origin: "user" | "agent" = "user",
-    onFailure?: (reason: string) => void,
   ) {
-    // The Sessions list loads on demand; agent resolution must also reach sessions that only
-    // the background signals know, such as from a window showing To-dos.
+    // The Sessions list loads on demand; background signals can know a session before it does.
     const session =
       this.props.catalog.find(sessionId) ?? this.props.catalog.backgroundSession(sessionId);
     if (!session || this.signal.aborted) return false;
@@ -105,10 +102,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       await onResolved?.([sessionId]);
       return !this.signal.aborted;
     }
-    if (session.familyParentSessionId && session.familyParentSessionId !== sessionId) {
-      onFailure?.(`Use the family parent ${session.familyParentSessionId}.`);
-      return false;
-    }
+    if (session.familyParentSessionId && session.familyParentSessionId !== sessionId) return false;
     const transitionSessionId = session.sessionId;
     if (
       this.transitioningSessionIds.has(transitionSessionId) ||
@@ -123,13 +117,12 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
         )
       : undefined;
     const resolutionSessionIds = family?.map((member) => member.sessionId) ?? [sessionId];
-    const optimistic = resolved && origin === "user";
-    if (optimistic) this.props.catalog.beginResolution(resolutionSessionIds);
+    if (resolved) this.props.catalog.beginResolution(resolutionSessionIds);
     // An authoritative resolve followed by a restore can precede the RPC reply.
     // Don't retire the new live visit on behalf of the old command.
     const retire = async (ids: readonly string[]) => {
       if (
-        optimistic &&
+        resolved &&
         !this.props.catalog.isResolving(sessionId) &&
         this.props.catalog.resolutionState(sessionId) === false
       )
@@ -139,7 +132,6 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     let committedIds: readonly string[] | undefined;
     const resolvingStoppedFamily =
       resolved &&
-      origin === "user" &&
       family?.some(
         (member) => "latestTurnOutcome" in member && member.latestTurnOutcome === "aborted",
       );
@@ -148,7 +140,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       const target = {
         sessionId: transitionSessionId,
         workingDirectory: session.workingDirectory,
-        userInitiated: origin === "user",
+        userInitiated: true,
       };
       if (resolved) await this.client.projectSessions.resolve(target, { signal: this.signal });
       else await this.client.projectSessions.restore(target, { signal: this.signal });
@@ -186,8 +178,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       // is open. A workbench error bound to the displayed session may never render.
       const message =
         failure?._tag === "ResolutionRejected" ? failure.message : describeError(error).message;
-      if (onFailure) onFailure(message);
-      else if (resolved && origin === "user")
+      if (resolved)
         ToastContext.consume(this)!.show({
           tone: "error",
           title: "Could not resolve session",
@@ -197,7 +188,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
       else this.props.reportError(error);
       return false;
     } finally {
-      if (optimistic && !this.signal.aborted)
+      if (resolved && !this.signal.aborted)
         this.props.catalog.finishResolution(resolutionSessionIds, committedIds);
       this.transitioningSessionIds.delete(transitionSessionId);
     }
@@ -290,48 +281,5 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     } catch (error) {
       if (!this.signal.aborted) this.props.reportError(error);
     }
-  }
-
-  async resolveSessionsById(
-    sessionIds: readonly string[],
-    resolved: boolean,
-    onResolved?: (sessionIds: readonly string[]) => Promise<void> | void,
-    origin: "user" | "agent" = "user",
-    onFailure?: (sessionId: string, reason: string) => void,
-  ) {
-    if (this.signal.aborted) return 0;
-    const requestedIds = new Set(sessionIds);
-    const plans = new Map<string, string[]>();
-    for (const sessionId of requestedIds) {
-      const session = this.props.catalog.find(sessionId);
-      const parentSessionId = session?.familyParentSessionId;
-      const targetSessionId =
-        parentSessionId && parentSessionId !== sessionId && requestedIds.has(parentSessionId)
-          ? parentSessionId
-          : sessionId;
-      const members = plans.get(targetSessionId) ?? [];
-      members.push(sessionId);
-      plans.set(targetSessionId, members);
-    }
-    let resolvedCount = 0;
-    for (const [sessionId, members] of plans) {
-      let reason = "Session unavailable or already changing. Refresh and retry.";
-      if (
-        await this.resolveSession(
-          sessionId,
-          resolved,
-          onResolved,
-          origin,
-          onFailure
-            ? (message) => {
-                reason = message;
-              }
-            : undefined,
-        )
-      )
-        resolvedCount += members.length;
-      else for (const id of members) onFailure?.(id, reason);
-    }
-    return resolvedCount;
   }
 }

@@ -82,6 +82,7 @@ import * as metadata from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as projectSessions from "../project-sessions/projectSessionOperations";
+import * as agentSessionResolution from "../project-sessions/agentSessionResolution";
 import * as sessionCompaction from "../project-sessions/sessionCompaction";
 import * as savedDrafts from "../project-sessions/savedDrafts";
 import * as projects from "../projects/projects";
@@ -587,6 +588,37 @@ export const invoke: (
               invocation.arguments.resultDelivery,
             ),
           );
+        }
+        case "sessions.resolve": {
+          // Coordinators, or an artifact the user is operating in a window. Unattended
+          // artifacts and ordinary Project Sessions have no lifecycle authority over sessions.
+          if (caller?.kind !== "cake-chat" && windowConnectionId === undefined)
+            return fail("Only Cake Chat or Project Chat can resolve or restore sessions.");
+          const { resolved } = invocation.arguments;
+          const { changed, failures, cleanupFailures } = yield* agentSessionResolution.setResolved(
+            invocation.arguments,
+            {
+              ...(caller ? { callingSessionId: caller.sessionId } : null),
+              ...(caller?.projectPath ? { projectPath: caller.projectPath } : null),
+            },
+          );
+          if (!changed.length)
+            return toJsonValue({
+              ok: false,
+              command,
+              sessionCount: 0,
+              failures,
+              error: failures.map(({ sessionId, reason }) => `${sessionId}: ${reason}`).join("; "),
+            });
+          return toJsonValue({
+            ok: true,
+            command,
+            targets: changed.map((sessionId) => ({ kind: "project", sessionId })),
+            resolved,
+            sessionCount: changed.length,
+            ...(failures.length ? { failures } : null),
+            ...(cleanupFailures.length ? { cleanupFailures } : null),
+          });
         }
         case "sessions.list": {
           if (invocation.arguments.projection === "workflow")
