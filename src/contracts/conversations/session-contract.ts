@@ -577,6 +577,8 @@ export const sessionUsageSchema = Schema.Struct({
       percent: Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
     }),
   ),
+  /** Reported by an integration. Pi's estimate comes from each part's `response` instead. */
+  cache: Schema.optional(Schema.Struct({ expiresAt: nonNegativeInt, lifetimeMs: positiveInt })),
 });
 
 const sessionTreeEntrySchema = Schema.Struct({

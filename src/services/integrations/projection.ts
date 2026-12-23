@@ -131,7 +131,8 @@ function withCrossSession(part: UiPart): UiPart {
   const cross = parseCrossSessionMessage(part.text);
   return cross ? { ...part, text: cross.text, crossSession: cross.metadata } : part;
 }
-const displayUsage = (usage: SessionUsage) => Struct.pick(usage, ["tokens", "cost", "context"]);
+const displayUsage = (usage: SessionUsage) =>
+  Struct.pick(usage, ["tokens", "cost", "context", "cache"]);
 
 export function projectSnapshot(
   binding: SessionBinding,

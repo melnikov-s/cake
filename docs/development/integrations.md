@@ -112,6 +112,7 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 - Claude Code deletes conversations after 30 days without use, unless `cleanupPeriodDays` in its settings is higher. Cake then says that the conversation is gone.
 - `/clear` and similar commands are refused, because they would move Claude to a different conversation than the one Cake shows.
 - Cost is Claude Code's estimate, not a bill.
+- The prompt cache countdown uses the lifetime Anthropic reports with each reply: 1 hour on a plan, or 5 minutes when Claude Code chooses that. After a restart it doesn't know that the model was changed without a new message.
 - Fast mode, plan mode, importing past sessions and plan limits are not supported.
 
 **Where it lives:** `src/services/integrations/builtin/claude/`.

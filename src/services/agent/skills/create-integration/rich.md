@@ -37,7 +37,7 @@ emit({
 
 - Map public progress summaries to `reasoning` with status `streaming` or `complete`. Never request or expose private chain of thought.
 - For an `attachment` image use `attachmentKind: "image"`, `name`, `mediaType` and base64 `data` without a data URL prefix. Tool image content uses `type: "image"` and `mimeType`. Showing output images is distinct from supporting attachment inputs.
-- Send `usage-updated` with cumulative `usage`, not token deltas. Include input, output, cache read/write and total tokens plus cumulative USD cost. Preserve usage in snapshots. Omit unavailable optional measurements rather than inventing them.
+- Send `usage-updated` with cumulative `usage`, not token deltas. Include input, output, cache read/write and total tokens plus cumulative USD cost. Preserve usage in snapshots. Omit unavailable optional measurements rather than inventing them. If the provider reports how long its prompt cache lasts, set `cache: { expiresAt, lifetimeMs }` after each model request; Cake counts down to it beside the context gauge. Drop it after a compaction or a model change.
 - Use `extension-ui` events for a title or keyed status, e.g. `{ type: "extension-ui", event: { kind: "status", key: "build", text: "Checking" } }`. Retain current values in `extensionUi` on snapshots. Don't depend on executable UI, internal commands or privileged Cake actions. For questions, HTML and widgets, call Cake's tool as in [interactive](interactive.md).
 
 Test a running call, its result, a stop and a reconnect. Compare IDs, contents, usage and event counts across live display, cold inspection and reopen. Check that there is only one row per call and no duplicate answer.

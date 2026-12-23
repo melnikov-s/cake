@@ -29,6 +29,8 @@ export interface FakeClaudeState {
   effortLimit?: string;
   /** Refuse to say what is in use, like a version that does not know the request. */
   silentAboutUse?: boolean;
+  /** How long what a request writes to the prompt cache lasts, or that it does not say. */
+  cacheLasts?: "5m" | "1h" | "unsaid";
   /** Never answer when it is given settings. */
   ignoresSettings?: boolean;
 }
@@ -235,7 +237,22 @@ const queued: Fields[] = [];
 let cost = 0;
 let turns = 0;
 const interruptedText = "[Request interrupted by user]";
-const usage = { input_tokens: 10, output_tokens: 5 };
+const lasts = state.cacheLasts ?? "1h";
+const cacheUsage = (written: number) => ({
+  input_tokens: 10,
+  output_tokens: 5,
+  cache_read_input_tokens: 1000,
+  cache_creation_input_tokens: written,
+  ...(lasts === "unsaid"
+    ? {}
+    : {
+        cache_creation: {
+          ephemeral_5m_input_tokens: lasts === "5m" ? written : 0,
+          ephemeral_1h_input_tokens: lasts === "1h" ? written : 0,
+        },
+      }),
+});
+let usage = cacheUsage(200);
 
 const assistantMessage = (id: string, block: Fields, stop_reason: Json = null) => ({
   id,
@@ -248,15 +265,22 @@ const assistantMessage = (id: string, block: Fields, stop_reason: Json = null) =
 });
 function assistant(id: string, block: Fields, extra: Fields = {}, stop: Json = null) {
   const uuid = randomUUID();
+  const timestamp = new Date().toISOString();
   if (!extra.parent_tool_use_id)
-    save({ type: "assistant", uuid, message: assistantMessage(id, block, stop), ...extra.saved });
+    save({
+      type: "assistant",
+      uuid,
+      timestamp,
+      message: assistantMessage(id, block, stop),
+      ...extra.saved,
+    });
   const { saved: _, ...sent } = extra;
   send({
     type: "assistant",
     uuid,
     session_id: sessionId,
     parent_tool_use_id: null,
-    timestamp: new Date().toISOString(),
+    timestamp,
     message: assistantMessage(id, block),
     ...sent,
   });
@@ -596,6 +620,11 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
       saved: { isApiErrorMessage: true },
     });
     throw new Error("Not logged in · Please run /login");
+  },
+  async "Only read the cache"() {
+    usage = cacheUsage(0);
+    await say(text("Read."));
+    usage = cacheUsage(200);
   },
   async "/compact"() {
     const before = parent;

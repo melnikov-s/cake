@@ -25,11 +25,29 @@ const Block = Schema.Struct({
 export interface Block extends Schema.Schema.Type<typeof Block> {}
 const Content = Schema.Union([Schema.String, Schema.Array(Block)]);
 
+/** What one request read from and wrote to the prompt cache. */
+const CacheUse = Schema.Struct({
+  cache_read_input_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
+  cache_creation_input_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
+  cache_creation: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        ephemeral_5m_input_tokens: Schema.optional(Schema.Int),
+        ephemeral_1h_input_tokens: Schema.optional(Schema.Int),
+      }),
+    ),
+  ),
+});
+export interface CacheUse extends Schema.Schema.Type<typeof CacheUse> {}
+export const cacheUse = Schema.decodeUnknownOption(CacheUse);
+
 const Message = Schema.Struct({
   id: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
   content: Content,
   stop_reason: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Decoded apart, so that an unknown format cannot cost the message. */
+  usage: Schema.optional(Schema.Unknown),
 });
 /** What an edit reports. Other tools report other fields. */
 const ToolReport = Schema.Struct({
@@ -91,6 +109,7 @@ export interface NativeEntry {
   readonly model?: string;
   readonly content: string | readonly Block[];
   readonly timestamp?: number;
+  readonly cacheUse?: CacheUse;
   /** Written by Claude Code, not by the user. */
   readonly synthetic?: boolean;
   readonly apiError?: boolean;
@@ -134,6 +153,7 @@ function entryOf(line: Line, tokensBefore: number | undefined): NativeEntry | un
       ...at,
     };
   const report = Option.getOrUndefined(toolReport(line.toolUseResult));
+  const used = Option.getOrUndefined(cacheUse(message.usage));
   return {
     uuid,
     role: line.type,
@@ -144,6 +164,7 @@ function entryOf(line: Line, tokensBefore: number | undefined): NativeEntry | un
     ...(message.id ? { messageId: message.id } : null),
     ...(message.model ? { model: message.model } : null),
     ...(report ? { report } : null),
+    ...(used ? { cacheUse: used } : null),
     ...at,
   };
 }

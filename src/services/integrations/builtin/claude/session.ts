@@ -33,7 +33,14 @@ import type { Conversation } from "./conversation";
 import { deleted, type SavedConversation } from "./history";
 import { claudeMessage, continuation, fromAnotherSession, nativeId } from "./input";
 import { claudeInstructions, fingerprint } from "./instructions";
-import { contentBlocks, findTranscript, readTranscript, toolReport } from "./native";
+import {
+  cacheUse,
+  contentBlocks,
+  findTranscript,
+  readTranscript,
+  toolReport,
+  type NativeEntry,
+} from "./native";
 import {
   accountLabel,
   agentsFileSettings,
@@ -42,7 +49,7 @@ import {
   signedOut,
   userChoices,
 } from "./program";
-import { olderPage, pageOf } from "./snapshot";
+import { olderPage, pageOf, usageOf } from "./snapshot";
 import type { Notes, sessionNotes } from "./store";
 import { answerClaude, cakeServer } from "./tools";
 
@@ -242,6 +249,7 @@ export class ClaudeSession implements IntegrationSession {
     const { model } = claudeSelection(this.#selection);
     const running = this.#active.size > 0 || this.#autonomous;
     const hasEffort = this.#claude.hasEffort(modelId) ?? this.#inUse !== undefined;
+    const usage = usageOf(this.#conversation, this.#notes.usage);
     return {
       messages: this.#conversation.messages,
       ...pageOf(this.#conversation.parts),
@@ -258,7 +266,7 @@ export class ClaudeSession implements IntegrationSession {
         ...(options ? { options } : null),
         effectiveOptions: hasEffort ? { effort: this.#inUse?.effort ?? null } : {},
       },
-      ...(this.#notes.usage ? { usage: this.#notes.usage } : null),
+      ...(usage ? { usage } : null),
     };
   }
 
@@ -278,6 +286,18 @@ export class ClaudeSession implements IntegrationSession {
   #show(parts: readonly IntegrationPart[]) {
     for (const part of parts) this.#changed.set(part.id, part);
     this.#draw();
+  }
+
+  /** Adds a finished message. A reply renews the prompt cache, and a compaction ends it. */
+  #add(entry: NativeEntry) {
+    const { cache } = this.#conversation;
+    this.#show(this.#conversation.add(entry));
+    if (this.#conversation.cache !== cache) this.#showUsage();
+  }
+
+  #showUsage() {
+    const usage = usageOf(this.#conversation, this.#notes.usage);
+    if (usage && !this.#closed) this.#request.emit({ type: "usage-updated", usage });
   }
 
   /** At once if nothing was drawn lately, otherwise with whatever else changes in this frame. */
@@ -571,20 +591,18 @@ export class ClaudeSession implements IntegrationSession {
           }
         if (message.error === "authentication_failed") this.#signedOut = true;
         if (message.error) this.#explained = true;
-        return this.#show(
-          this.#conversation.add({
-            uuid: message.uuid,
-            role: "assistant",
-            messageId: message.message.id,
-            model: message.message.model,
-            content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
-            timestamp: milliseconds(message.timestamp),
-            apiError: message.error !== undefined,
-            ...(message.parent_tool_use_id
-              ? { parentToolUseId: message.parent_tool_use_id }
-              : null),
-          }),
-        );
+        const used = Option.getOrUndefined(cacheUse(message.message.usage));
+        return this.#add({
+          uuid: message.uuid,
+          role: "assistant",
+          messageId: message.message.id,
+          model: message.message.model,
+          content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+          timestamp: milliseconds(message.timestamp),
+          apiError: message.error !== undefined,
+          ...(used ? { cacheUse: used } : null),
+          ...(message.parent_tool_use_id ? { parentToolUseId: message.parent_tool_use_id } : null),
+        });
       }
       case "user": {
         const { uuid = randomUUID(), origin, isSynthetic, tool_use_result: result } = message;
@@ -592,20 +610,16 @@ export class ClaudeSession implements IntegrationSession {
         const summary = compactedFrom !== undefined && isSynthetic === true;
         if (summary) this.#compactedFrom = undefined;
         const report = Option.getOrUndefined(toolReport(result));
-        return this.#show(
-          this.#conversation.add({
-            uuid,
-            role: summary ? "compaction" : "user",
-            content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
-            timestamp: milliseconds(message.timestamp),
-            synthetic: isSynthetic === true || (origin !== undefined && origin.kind !== "human"),
-            ...(summary ? { tokensBefore: compactedFrom } : null),
-            ...(report ? { report } : null),
-            ...(message.parent_tool_use_id
-              ? { parentToolUseId: message.parent_tool_use_id }
-              : null),
-          }),
-        );
+        return this.#add({
+          uuid,
+          role: summary ? "compaction" : "user",
+          content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+          timestamp: milliseconds(message.timestamp),
+          synthetic: isSynthetic === true || (origin !== undefined && origin.kind !== "human"),
+          ...(summary ? { tokensBefore: compactedFrom } : null),
+          ...(report ? { report } : null),
+          ...(message.parent_tool_use_id ? { parentToolUseId: message.parent_tool_use_id } : null),
+        });
       }
       case "system":
         return this.#receiveSystem(message);
@@ -753,7 +767,7 @@ export class ClaudeSession implements IntegrationSession {
         ...(context ? { context } : null),
       };
       this.#note({ usage });
-      if (!this.#closed) this.#request.emit({ type: "usage-updated", usage });
+      this.#showUsage();
     };
     report(this.#notes.usage?.context);
     query.getContextUsage({ detail: "summary" }).then(
@@ -974,6 +988,8 @@ export class ClaudeSession implements IntegrationSession {
       await live.query.setModel(name);
       await live.query.applyFlagSettings({ effortLevel: effort ?? null });
     }
+    // Each model has its own cache.
+    if (name !== claudeSelection(this.#selection).model) this.#conversation.cache = undefined;
     this.#selection = model;
     this.#inUse = undefined;
     if (live) return this.#readInUse(live);

@@ -62,6 +62,7 @@ export const WorktreeLandingAgentLive = Layer.effect(
             preview.parts,
             preview.currentModel,
             yield* Clock.currentTimeMillis,
+            preview.usage?.cache,
           );
           return {
             estimatedTokens: preview.contextMetadata?.estimatedTokens,

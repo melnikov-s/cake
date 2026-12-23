@@ -8,7 +8,13 @@ import type {
   IntegrationToolActivity,
 } from "../../../../integration-sdk";
 import { isContinuation, userParts } from "./input";
-import { contentBlocks, type Block, type NativeEntry, type ToolReport } from "./native";
+import {
+  contentBlocks,
+  type Block,
+  type CacheUse,
+  type NativeEntry,
+  type ToolReport,
+} from "./native";
 
 type ToolPart = Extract<IntegrationPart, { kind: "tool" }>;
 type StreamEvent = SDKPartialAssistantMessage["event"];
@@ -110,6 +116,32 @@ function outputContent(value: Schema.Json | undefined): readonly IntegrationOutp
   );
 }
 
+/** The prompt cache after the latest request. */
+export interface PromptCache {
+  /** The reply that used it. Its blocks arrive one by one with the same counts. */
+  readonly messageId: string;
+  readonly usedAt: number;
+  readonly lifetimeMs: number;
+  readonly readTokens: number;
+  readonly writeTokens: number;
+  readonly write1hTokens: number;
+}
+
+/**
+ * Anthropic says how long what it wrote will last. That depends on the user's plan, its limits
+ * and their settings, so it is never assumed. A request that only read says nothing, and renews
+ * what is there.
+ */
+function cacheLifetime(
+  { cache_creation: written }: CacheUse,
+  writeTokens: number,
+  before: PromptCache | undefined,
+) {
+  if (writeTokens === 0) return before?.lifetimeMs;
+  if (written?.ephemeral_5m_input_tokens) return 5 * 60_000;
+  return written?.ephemeral_1h_input_tokens ? 60 * 60_000 : undefined;
+}
+
 export type Notice = Omit<Extract<IntegrationPart, { kind: "notice" }>, "kind">;
 
 interface Call {
@@ -148,6 +180,8 @@ export class Conversation {
   #answered = false;
   /** The exact model that wrote the latest reply. */
   model: string | undefined;
+  /** `undefined` when nothing is known to be cached. */
+  cache: PromptCache | undefined;
 
   get parts(): readonly IntegrationPart[] {
     return [...this.#parts.values()];
@@ -275,6 +309,8 @@ export class Conversation {
     if (entry.parentToolUseId) return this.#addNested(entry, entry.parentToolUseId);
     switch (entry.role) {
       case "compaction":
+        // The next request starts with the summary, which was never cached.
+        this.cache = undefined;
         return [
           this.#put({
             kind: "compaction",
@@ -361,6 +397,8 @@ export class Conversation {
     if (model === "<synthetic>" && blocks.every(({ text }) => text === "No response requested."))
       return [];
     if (model && model !== "<synthetic>") this.model = model;
+    if (entry.cacheUse && timestamp !== undefined)
+      this.#useCache(entry.cacheUse, messageId, timestamp);
     return blocks.flatMap((block): IntegrationPart[] => {
       if (block.type === "tool_use" && block.id && block.name) {
         this.#answer = undefined;
@@ -391,6 +429,25 @@ export class Conversation {
         }),
       ];
     });
+  }
+
+  #useCache(use: CacheUse, messageId: string, usedAt: number) {
+    if (this.cache?.messageId === messageId) return;
+    const readTokens = use.cache_read_input_tokens ?? 0;
+    const writeTokens = use.cache_creation_input_tokens ?? 0;
+    const lifetimeMs =
+      readTokens + writeTokens > 0 ? cacheLifetime(use, writeTokens, this.cache) : undefined;
+    this.cache =
+      lifetimeMs === undefined
+        ? undefined
+        : {
+            messageId,
+            usedAt,
+            lifetimeMs,
+            readTokens,
+            writeTokens,
+            write1hTokens: use.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+          };
   }
 
   #name(messageId: string, kind: "text" | "thinking") {

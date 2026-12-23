@@ -483,6 +483,18 @@ export interface IntegrationUsage {
     readonly contextWindow: number;
     readonly percent: number | null;
   };
+  /**
+   * The provider's prompt cache for this conversation, as of the latest model request. Cake
+   * counts down to `expiresAt` beside the context gauge. Report it again after each request, and
+   * leave it out when you don't know, or when the next request can't reuse the cache, such as
+   * after a compaction or a change of model.
+   */
+  readonly cache?: {
+    /** Milliseconds since the epoch. */
+    readonly expiresAt: number;
+    /** How long the cache lasts after each use, in milliseconds. */
+    readonly lifetimeMs: number;
+  };
 }
 export interface IntegrationExtensionUi {
   readonly title?: string;

@@ -1,5 +1,5 @@
 import { Store, untracked } from "r-state-tree";
-import type { UiPart } from "../../contracts/conversations/session-contract";
+import type { SessionUsage, UiPart } from "../../contracts/conversations/session-contract";
 
 import {
   promptCachePrediction,
@@ -10,6 +10,7 @@ import {
 export class PromptCacheStore extends Store<{
   parts(): readonly UiPart[];
   model(): { provider: string; modelId: string } | undefined;
+  reported(): SessionUsage["cache"];
 }> {
   private now = Date.now();
   private tickInterval: ReturnType<typeof setInterval> | undefined;
@@ -25,8 +26,12 @@ export class PromptCacheStore extends Store<{
   }
 
   get prediction(): PromptCachePrediction | undefined {
-    const model = this.props.model();
-    return model ? promptCachePrediction(this.props.parts(), model, this.now) : undefined;
+    return promptCachePrediction(
+      this.props.parts(),
+      this.props.model(),
+      this.now,
+      this.props.reported(),
+    );
   }
 
   private get shouldTick() {

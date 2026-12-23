@@ -5,7 +5,7 @@ import { listMessages, MessageQuery, readMessage } from "../../history-sources";
 import { Conversation, type Notice } from "./conversation";
 import { nativeId } from "./input";
 import { readTranscript } from "./native";
-import { olderPage, pageOf } from "./snapshot";
+import { contextOf, olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 
 export const deleted: Notice = {
@@ -89,11 +89,14 @@ export function claudeHistory(
       if (!loaded) return undefined;
       const { conversation, notes } = loaded;
       const { model } = conversation;
+      const usage = usageOf(conversation, notes.usage);
+      const contextMetadata = contextOf(conversation, notes.usage);
       return {
         messages: conversation.messages,
         streaming: false,
         ...pageOf(conversation.parts),
-        ...(notes.usage ? { usage: notes.usage } : null),
+        ...(usage ? { usage } : null),
+        ...(contextMetadata ? { contextMetadata } : null),
         ...(model ? { model: { provider: "claude", modelId: model, name: model } } : null),
       };
     },

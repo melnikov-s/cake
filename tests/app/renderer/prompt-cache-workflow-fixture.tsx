@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
-import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import type { SessionUsage, UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -33,7 +33,11 @@ export function cacheResponse(
   };
 }
 
-export function renderPromptCache(response: CacheResponse, client: TestClientOverrides = {}) {
+export function renderPromptCache(
+  response: CacheResponse,
+  client: TestClientOverrides = {},
+  reported?: SessionUsage["cache"],
+) {
   const fixture = createRendererStoreFixture({
     client,
     projects: [projectRecord({ path: "/project", name: "Project" })],
@@ -71,6 +75,7 @@ export function renderPromptCache(response: CacheResponse, client: TestClientOve
         tokens: { input, output: 10, cacheRead, cacheWrite, total: totalInput + 10 },
         cost: 0,
         context: { tokens: totalInput, contextWindow: 200_000, percent: totalInput / 2_000 },
+        ...(reported ? { cache: reported } : null),
       },
       thinkingLevel: "off",
       availableThinkingLevels: ["off"],

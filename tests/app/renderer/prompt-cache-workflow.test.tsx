@@ -100,6 +100,22 @@ describe("Prompt cache advisory in shared Chat", () => {
     },
   );
 
+  it("counts down and expires the cache that an integration reports, whatever its model is called", () => {
+    using fixture = renderPromptCache(
+      cacheResponse({ provider: "claude", modelId: "default", requestedAt: cacheNow }).response,
+      {},
+      { expiresAt: cacheNow + 59 * 60_000, lifetimeMs: 60 * 60_000 },
+    );
+    void fixture;
+    expect(gauge().getAttribute("aria-label")).toContain(
+      "Cache estimated 59:00. Likely cached. The 1-hour cache window refreshes on use.",
+    );
+    expect(gauge().getAttribute("data-cache-state")).toBe("likely-warm");
+    act(() => vi.advanceTimersByTime(59 * 60_000));
+    expect(gauge().getAttribute("aria-label")).toContain("Cache expired");
+    expect(gauge().getAttribute("data-cache-state")).toBe("likely-cold");
+  });
+
   it("explains the uncertain eviction window for earlier OpenAI models", () => {
     using fixture = renderPromptCache(
       cacheResponse({

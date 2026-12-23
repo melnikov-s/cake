@@ -1,4 +1,4 @@
-import type { UiPart } from "../contracts/conversations/session-contract";
+import type { SessionUsage, UiPart } from "../contracts/conversations/session-contract";
 
 const ANTHROPIC_SHORT_TTL_MS = 5 * 60 * 1_000;
 const ANTHROPIC_LONG_TTL_MS = 60 * 60 * 1_000;
@@ -21,7 +21,9 @@ export function promptCachePrediction(
   parts: readonly UiPart[],
   model: { provider: string; modelId: string } | undefined,
   now: number,
+  reported?: SessionUsage["cache"],
 ): PromptCachePrediction | undefined {
+  if (reported) return reportedCachePrediction(reported, now);
   if (!model) return undefined;
   const response = latestResponse(parts, model);
   if (!response) return undefined;
@@ -94,6 +96,28 @@ export function promptCachePrediction(
   }
 
   return undefined;
+}
+
+/** An integration knows its provider's rules, so its model names are not interpreted here. */
+function reportedCachePrediction(
+  { expiresAt, lifetimeMs }: NonNullable<SessionUsage["cache"]>,
+  now: number,
+): PromptCachePrediction {
+  const minutes = Math.round(lifetimeMs / 60_000);
+  const lifetime = minutes % 60 === 0 ? `${minutes / 60}-hour` : `${minutes}-minute`;
+  const remainingMs = expiresAt - now;
+  return remainingMs <= 0
+    ? {
+        state: "likely-cold",
+        label: "Cache expired",
+        detail: `The provider’s ${lifetime} prompt-cache window has elapsed.`,
+      }
+    : {
+        state: "likely-warm",
+        label: `Cache estimated ${formatRemaining(remainingMs)}`,
+        detail: `Likely cached. The ${lifetime} cache window refreshes on use.`,
+        remainingMs,
+      };
 }
 
 function latestResponse(

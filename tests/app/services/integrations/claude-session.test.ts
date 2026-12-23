@@ -16,6 +16,7 @@ import {
 import * as sidecar from "../../../../src/services/pi/runtime/sidecar-runtime";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
+import { sessionContextCost } from "../../../../src/utils/session-context-cost";
 import type { FakeClaudeState } from "../../../fixtures/fake-claude";
 import { pixel } from "../../../fixtures/interactive-integration";
 import { installFakeClaude } from "../../../helpers/fakeClaude";
@@ -235,6 +236,7 @@ it.live.each([{ unsaidStops: false }, { unsaidStops: true }])(
         tokens: { input: 100, output: 20, cacheRead: 50, cacheWrite: 10, total: 180 },
         cost: 0.01,
         context: { tokens: 1000, contextWindow: 200_000, percent: 0.5 },
+        cache: { expiresAt: expect.any(Number), lifetimeMs: 60 * 60_000 },
       });
 
       yield* cake(
@@ -864,6 +866,89 @@ it.live("suggests Claude's commands, runs them, and keeps history from before a 
     expect(live[3]).toMatchObject({ tokensBefore: 1200 });
     const reopened = yield* cake(Effect.flatMap(openSession, ({ handle }) => handle.snapshot()));
     expect(stable(reopened.parts)).toEqual(stable(live));
+  }),
+);
+
+const cacheOf = (session: Session) =>
+  Effect.map(session.handle.snapshot(), ({ usage }) => usage?.cache);
+
+it.live.each([
+  { cacheLasts: "1h", lifetimeMs: 60 * 60_000 },
+  { cacheLasts: "5m", lifetimeMs: 5 * 60_000 },
+] as const)(
+  "tells when the prompt cache ends, as Anthropic reported it: $cacheLasts",
+  ({ cacheLasts, lifetimeMs }) =>
+    Effect.gen(function* () {
+      const { root, cake } = yield* setup({ cacheLasts });
+      const live = yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const before = Date.now();
+          yield* session.ask("Hello");
+          const first = yield* cacheOf(session);
+          expect(first?.lifetimeMs).toBe(lifetimeMs);
+          expect(first?.expiresAt).toBeGreaterThanOrEqual(before + lifetimeMs);
+          expect(first?.expiresAt).toBeLessThanOrEqual(Date.now() + lifetimeMs);
+
+          // A request that writes nothing does not say how long the cache lasts, but renews it.
+          yield* session.ask("Only read the cache");
+          const renewed = yield* cacheOf(session);
+          expect(renewed?.lifetimeMs).toBe(lifetimeMs);
+          expect(renewed?.expiresAt).toBeGreaterThan(first!.expiresAt);
+
+          yield* session.ask("And again");
+          yield* until(session.handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+          return yield* cacheOf(session);
+        }),
+      );
+      yield* cake(
+        Effect.gen(function* () {
+          const target = { sessionId, ...directories(root) };
+          const cold = yield* (yield* CakeSessionRuntimes).inspect(target);
+          expect(cold.usage?.cache).toEqual(live);
+          const at = live!.expiresAt - lifetimeMs;
+          expect(sessionContextCost(cold.contextMetadata, at)).toEqual({
+            estimatedTokens: cold.usage?.context?.tokens,
+            lastModelActivityAt: new Date(at).toISOString(),
+            cache: "warm",
+            estimatedExpiresAt: new Date(live!.expiresAt).toISOString(),
+          });
+        }),
+      );
+    }),
+);
+
+it.live("forgets the prompt cache when the next message cannot use it", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Hello");
+        expect(yield* cacheOf(session)).toBeDefined();
+        yield* session.ask("/compact");
+        expect(yield* cacheOf(session)).toBeUndefined();
+        yield* session.ask("Hello again");
+        expect(yield* cacheOf(session)).toBeDefined();
+        yield* session.handle.applyConfiguration({ ...configuration, modelId: "haiku" });
+        expect(yield* cacheOf(session)).toBeUndefined();
+      }),
+    );
+  }),
+);
+
+it.live("does not guess how long the prompt cache lasts", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup({ cacheLasts: "unsaid" });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Hello");
+        const { usage } = yield* session.handle.snapshot();
+        expect(usage).toBeDefined();
+        expect(usage?.cache).toBeUndefined();
+      }),
+    );
   }),
 );
 

@@ -420,6 +420,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     return createStore(PromptCacheStore, {
       parts: this.props.parts,
       model: () => this.props.promptCacheModel?.(),
+      reported: () => this.usage?.cache,
     });
   }
 
