@@ -171,6 +171,11 @@ export class SessionCatalogStore extends Store<{
     return this.props.model.signals.find(sessionId) ?? this.find(sessionId);
   }
 
+  /** Known to be active, though the Sessions list may not have its row yet. */
+  isSignalled(sessionId: string) {
+    return this.props.model.signals.find(sessionId) !== undefined;
+  }
+
   get backgroundSignalsLoaded() {
     return this.props.model.signals.loaded;
   }

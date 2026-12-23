@@ -368,6 +368,71 @@ describe("Workspace session scopes", () => {
     expectTotal(1);
   });
 
+  describe("a newly started session", () => {
+    const sessionId = "started";
+    const signal = {
+      sessionId,
+      projectPath: alpha,
+      workingDirectory: alpha,
+      purpose: "user" as const,
+      running: true,
+      unread: false,
+      integration: "claude",
+    };
+    const startSession = (fixture: ReturnType<typeof renderSessions>) => {
+      const pending = fixture.root.sessionRegistry.pendingSessions;
+      const signalled = (update: Parameters<typeof applySessionSignalsUpdate>[1]) =>
+        act(() => applySessionSignalsUpdate(fixture.models.sessionCatalog, update));
+      act(() => {
+        pending.prepareStaged(alpha, sessionId);
+        pending.projectSubmission(sessionId, "Fix the build");
+      });
+      expect(fixture.row(sessionId).textContent).toContain("Fix the build");
+      return {
+        signalled,
+        materialize: () => act(() => void pending.materialize(sessionId, alpha)),
+      };
+    };
+
+    it.each(["before", "after"] as const)(
+      "keeps one row when signals arrive %s the start reply and the list row comes later",
+      (order) => {
+        using fixture = renderSessions(alpha);
+        const { signalled, materialize } = startSession(fixture);
+        if (order === "after") materialize();
+        signalled({ _tag: "Upserted", session: signal });
+        if (order === "before") materialize();
+        expect(fixture.row(sessionId).textContent).toContain("Fix the build");
+
+        act(() => {
+          fixture.models.sessionCatalog.sessions.push(
+            SessionSummary.create(
+              sessionSummary({ sessionId, title: "Build repair", projectPath: alpha }),
+            ),
+          );
+        });
+        expect(fixture.ids(`[data-session-id="${sessionId}"]`)).toEqual([sessionId]);
+        expect(fixture.row(sessionId).textContent).toContain("Build repair");
+        expect(fixture.root.sessionRegistry.pendingSessions.summaries).toEqual([]);
+      },
+    );
+
+    it.each([
+      { _tag: "Removed", sessionId },
+      { _tag: "Resolved", sessionId },
+      { _tag: "Reconciled", entries: [{ sessionId, resolved: false }] },
+    ] as const)("drops the row when signals end it with $_tag before it is listed", (update) => {
+      using fixture = renderSessions(alpha);
+      const { signalled, materialize } = startSession(fixture);
+      signalled({ _tag: "Upserted", session: signal });
+      materialize();
+      expect(fixture.row(sessionId)).toBeDefined();
+      signalled(update);
+      expect(fixture.ids(`[data-session-id="${sessionId}"]`)).toEqual([]);
+      expect(fixture.root.sessionRegistry.pendingSessions.summaries).toEqual([]);
+    });
+  });
+
   it("uses background user ownership even if the user-owned row is not loaded", () => {
     using fixture = renderSessions(undefined, false, true);
     const region = within(screen.getByRole("region", { name: "Delegated project" }));

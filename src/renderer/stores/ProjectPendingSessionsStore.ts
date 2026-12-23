@@ -60,6 +60,8 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
    */
   private readonly startedSessions: Record<string, { configuration?: ChatConfiguration }> =
     observable({});
+  /** Unlisted sessions that background signals have reported at least once. */
+  private readonly signalledSessions = observable(new Set<string>());
   private loadRevision = 0;
 
   private get conversationIds() {
@@ -225,8 +227,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
           resolved: false,
         },
       };
-      if (this.props.catalog?.authoritativeSessionIds.includes(sessionId))
-        this.clearSummary(sessionId);
+      if (this.props.catalog?.listedSessionIds.includes(sessionId)) this.clearSummary(sessionId);
       return session;
     });
   }
@@ -457,19 +458,44 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
   }
 
   remove(sessionId: string) {
-    delete this.sessionsById[sessionId];
+    this.clearSummary(sessionId);
     delete this.startedSessions[sessionId];
-    delete this.summaryMetadataBySession[sessionId];
   }
 
   private clearSummary(sessionId: string) {
     delete this.sessionsById[sessionId];
     delete this.summaryMetadataBySession[sessionId];
+    this.signalledSessions.delete(sessionId);
   }
 
-  private reconcileAuthoritativeSessions(sessionIds: readonly string[]) {
-    for (const sessionId of sessionIds)
-      if (this.sessionsById[sessionId]?.phase === "unlisted") this.clearSummary(sessionId);
+  @computed
+  private get unlistedPresence() {
+    const { catalog } = this.props;
+    const listed = new Set(catalog?.listedSessionIds);
+    return Object.keys(this.sessionsById).flatMap((sessionId) =>
+      this.sessionsById[sessionId]?.phase === "unlisted"
+        ? [
+            {
+              sessionId,
+              listed: listed.has(sessionId),
+              signalled: catalog?.isSignalled(sessionId) === true,
+            },
+          ]
+        : [],
+    );
+  }
+
+  /**
+   * Signals report a new session before the Sessions list has its row, by a whole first turn
+   * for some integrations. Keep our row until the list has one, or until signals drop the
+   * session again because it was resolved, deleted or never saved.
+   */
+  private reconcileUnlisted(presence: ProjectPendingSessionsStore["unlistedPresence"]) {
+    for (const { sessionId, listed, signalled } of presence) {
+      if (listed || (!signalled && this.signalledSessions.has(sessionId)))
+        this.clearSummary(sessionId);
+      else if (signalled) this.signalledSessions.add(sessionId);
+    }
   }
 
   /** A saved transcript now makes the catalog authoritative; stop recreating it locally. */
@@ -480,8 +506,8 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
   constructor(props: ProjectPendingSessionsStore["props"]) {
     super(props);
     this.reaction(
-      () => this.props.catalog?.authoritativeSessionIds ?? [],
-      (sessionIds) => this.reconcileAuthoritativeSessions(sessionIds),
+      () => this.unlistedPresence,
+      (presence) => this.reconcileUnlisted(presence),
     );
     this.reaction(
       () => this.props.catalog?.listedSessionIds ?? [],
