@@ -13,6 +13,7 @@ import type {
   IntegrationOption,
   ModelSelection,
 } from "../../../../integration-sdk";
+import { readTranscript } from "./native";
 import {
   accountLabel,
   claudeEnvironment,
@@ -240,17 +241,28 @@ export class ClaudeCode {
     };
   }
 
+  /** The session that has a message: this one, or one it continues without tool activity. */
+  async #holding(sessionId: string, messageId: string, dataDir: string | undefined) {
+    let current: string | undefined = sessionId;
+    while (current) {
+      if ((await readTranscript(this.env, current))?.hasInput(messageId)) return current;
+      current = (await sessionNotes(dataDir, current).read()).prunedFrom?.sessionId;
+    }
+    return sessionId;
+  }
+
   /**
    * Copies a conversation up to a message. Claude Code finds a session by ID from any directory,
    * so the copy can also continue in a new worktree.
    */
   async fork(sessionId: string, messageId: string, title: string, dataDir: string | undefined) {
     const { forkSession } = await this.sdk();
-    const { sessionId: nativeRef } = await forkSession(sessionId, {
+    const source = await this.#holding(sessionId, messageId, dataDir);
+    const { sessionId: nativeRef } = await forkSession(source, {
       upToMessageId: messageId,
       title,
     });
-    const { instructions } = await sessionNotes(dataDir, sessionId).read();
+    const { instructions } = await sessionNotes(dataDir, source).read();
     if (instructions) await sessionNotes(dataDir, nativeRef).write({ instructions });
     return { nativeRef };
   }

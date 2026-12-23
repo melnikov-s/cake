@@ -4,7 +4,6 @@ import type { CakeIntegration } from "../../../../integration-sdk";
 import { ClaudeCode } from "./claude";
 import { claudeHistory, loadConversation } from "./history";
 import { ClaudeSession } from "./session";
-import { sessionNotes } from "./store";
 
 export const claudeId = "cake.claude";
 const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
@@ -25,6 +24,7 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
       configure: true,
       receipts: true,
       recover: true,
+      toolPrune: true,
     },
     initialize(host) {
       ({ dataDir } = host);
@@ -55,7 +55,7 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
       // A session that Cake created uses Cake's own ID.
       const existing = isUuid(sessionId) && nativeRef !== sessionId;
       const saved = await loadConversation(env, directory, nativeRef, existing);
-      return new ClaudeSession(program, request, saved, sessionNotes(directory, nativeRef));
+      return new ClaudeSession(program, request, saved, directory);
     },
   };
 }

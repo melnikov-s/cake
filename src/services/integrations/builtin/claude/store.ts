@@ -2,19 +2,22 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Option, Schema } from "effect";
 
+const Spent = Schema.Struct({
+  tokens: Schema.Struct({
+    input: Schema.Number,
+    output: Schema.Number,
+    cacheRead: Schema.Number,
+    cacheWrite: Schema.Number,
+    total: Schema.Number,
+  }),
+  cost: Schema.Number,
+});
 /** Facts about a session that its transcript leaves out. Never conversation text. */
 const Notes = Schema.Struct({
   /** Totals reported after the latest turn. */
   usage: Schema.optionalKey(
     Schema.Struct({
-      tokens: Schema.Struct({
-        input: Schema.Number,
-        output: Schema.Number,
-        cacheRead: Schema.Number,
-        cacheWrite: Schema.Number,
-        total: Schema.Number,
-      }),
-      cost: Schema.Number,
+      ...Spent.fields,
       context: Schema.optionalKey(
         Schema.Struct({
           tokens: Schema.NullOr(Schema.Number),
@@ -29,6 +32,10 @@ const Notes = Schema.Struct({
   /** The latest message that Claude began to answer, and whether it finished. The transcript
    * does not always say. */
   turn: Schema.optionalKey(Schema.Struct({ uuid: Schema.String, complete: Schema.Boolean })),
+  /** The Claude session this one continues without its tool activity, and what that one used. */
+  prunedFrom: Schema.optionalKey(
+    Schema.Struct({ sessionId: Schema.String, spent: Schema.optionalKey(Spent) }),
+  ),
   /** Claude Code deleted an earlier conversation in this session. */
   lost: Schema.optionalKey(Schema.Boolean),
 });

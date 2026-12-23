@@ -99,12 +99,14 @@ const Line = Schema.Struct({
 type Line = typeof Line.Type;
 const decodeLine = Schema.decodeUnknownOption(Line);
 const Fields = Schema.Record(Schema.String, Schema.Unknown);
+export type Fields = typeof Fields.Type;
 const decodeFields = Schema.decodeUnknownOption(Schema.fromJsonString(Fields));
 
 /** One message as Cake shows it, from the live stream or from Claude Code's own file. */
 export interface NativeEntry {
   readonly uuid: string;
-  readonly role: "user" | "assistant" | "compaction";
+  /** `pruned` marks where Cake took tool activity out of the context. */
+  readonly role: "user" | "assistant" | "compaction" | "pruned";
   readonly messageId?: string;
   readonly model?: string;
   readonly content: string | readonly Block[];
@@ -214,7 +216,7 @@ function conversationLines(lines: readonly Line[]): readonly Line[] | undefined 
 const linkTypes = ["attachment", "progress", "system"];
 
 /** Whether a line holds part of the conversation, judged before its exact format is known. */
-function isConversation(fields: typeof Fields.Type) {
+function isConversation(fields: Fields) {
   const { type, subtype, message, attachment } = fields;
   if (type === "user" || type === "assistant" || subtype === "compact_boundary") return true;
   if (Schema.is(Schema.Struct({ type: Schema.Literal("queued_command") }))(attachment)) return true;
@@ -245,6 +247,7 @@ function isReadable({ type, subtype, message, attachment }: Line) {
 
 /** The lines Cake understands, and whether those are all that matter. */
 function parse(source: string) {
+  const fieldsOf = new Map<string, Fields>();
   let whole = true;
   let messages = 0;
   let unknown = 0;
@@ -256,7 +259,10 @@ function parse(source: string) {
     else if (isConversation(fields)) messages += 1;
     else if ("parentUuid" in fields && !linkTypes.some((type) => type === fields.type))
       unknown += 1;
-    if (line) return [line];
+    if (line && fields) {
+      fieldsOf.set(line.uuid, fields);
+      return [line];
+    }
     // Not a message, but messages after it may name it as their parent.
     const { type, uuid, parentUuid, logicalParentUuid } = fields ?? {};
     return Option.match(decodeLine({ type, uuid, parentUuid, logicalParentUuid }), {
@@ -264,7 +270,7 @@ function parse(source: string) {
       onSome: (link) => [link],
     });
   });
-  return { lines, whole: whole && (messages > 0 || unknown === 0) };
+  return { lines, fieldsOf, whole: whole && (messages > 0 || unknown === 0) };
 }
 
 export interface Transcript {
@@ -298,6 +304,9 @@ export async function findTranscript(env: NodeJS.ProcessEnv, sessionId: string) 
   return found.flat().toSorted((left, right) => right.modified - left.modified)[0]?.path;
 }
 
+const savedIds = (lines: readonly Line[]) =>
+  new Set(lines.map((line) => (line.attachment?.prompt ? line.attachment.source_uuid : line.uuid)));
+
 /** Reads a session without starting Claude Code. `undefined` when it has no transcript. */
 export async function readTranscript(
   env: NodeJS.ProcessEnv,
@@ -325,13 +334,81 @@ export async function readTranscript(
       if (step) entries.push({ ...step, parentToolUseId: call.tool_use_id });
     }
   }
-  const saved = new Set(
-    lines.map((line) => (line.attachment?.prompt ? line.attachment.source_uuid : line.uuid)),
-  );
+  const saved = savedIds(lines);
   return {
     entries,
     path,
     whole: chain !== undefined,
     hasInput: (uuid) => saved.has(uuid) || (!chain && source.includes(uuid)),
+  };
+}
+
+/** Messages that a compaction left as they were. Claude reads them after its summary. */
+const Preserved = Schema.Struct({
+  compactMetadata: Schema.Struct({
+    preservedMessages: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          uuids: Schema.optional(Schema.Array(Schema.String)),
+          allUuids: Schema.optional(Schema.Array(Schema.String)),
+        }),
+      ),
+    ),
+    preservedSegment: Schema.optional(
+      Schema.NullOr(Schema.Struct({ headUuid: Schema.String, tailUuid: Schema.String })),
+    ),
+  }),
+});
+const decodePreserved = Schema.decodeUnknownOption(Preserved);
+
+function preservedBy(boundary: Fields | undefined, lines: readonly Line[]): ReadonlySet<string> {
+  const { preservedMessages: messages, preservedSegment: segment } =
+    Option.getOrUndefined(decodePreserved(boundary))?.compactMetadata ?? {};
+  if (messages) return new Set(messages.allUuids ?? messages.uuids);
+  const kept = new Set<string>();
+  if (!segment) return kept;
+  const parents = new Map(lines.map(({ uuid, parentUuid }) => [uuid, parentUuid]));
+  for (
+    let uuid: string | null | undefined = segment.tailUuid;
+    uuid && !kept.has(uuid);
+    uuid = uuid === segment.headUuid ? undefined : parents.get(uuid)
+  )
+    kept.add(uuid);
+  return kept;
+}
+
+/** A message in Claude's context, with everything that Claude Code saved about it. */
+export interface ActiveMessage {
+  readonly entry: NativeEntry;
+  readonly fields: Fields;
+}
+
+/**
+ * What Claude has in its context, oldest first: everything since the latest compaction, which
+ * begins with its summary. `undefined` when there is no transcript.
+ */
+export async function readActive(env: NodeJS.ProcessEnv, sessionId: string) {
+  const path = await findTranscript(env, sessionId);
+  if (!path) return undefined;
+  const { lines, fieldsOf, whole } = parse(await readFile(path, "utf8"));
+  const chain = whole ? conversationLines(lines) : undefined;
+  if (!chain) throw new Error("Cake can’t read all of Claude’s record of this conversation.");
+  const start = chain.findLastIndex(({ subtype }) => subtype === "compact_boundary");
+  const boundary = chain[start];
+  const since = chain.slice(start + 1);
+  const later = new Set(since.map(({ uuid }) => uuid));
+  const kept = preservedBy(boundary && fieldsOf.get(boundary.uuid), lines);
+  const preserved = lines.filter(({ uuid }) => kept.has(uuid) && !later.has(uuid));
+  const summaries = since.findLastIndex(({ isCompactSummary }) => isCompactSummary) + 1;
+  const active = [...since.slice(0, summaries), ...preserved, ...since.slice(summaries)];
+  const saved = savedIds(lines);
+  return {
+    path,
+    hasSaved: (uuid: string) => saved.has(uuid),
+    messages: active.flatMap((line): ActiveMessage[] => {
+      const entry = entryOf(line, undefined);
+      const fields = fieldsOf.get(line.uuid);
+      return entry && fields ? [{ entry, fields }] : [];
+    }),
   };
 }

@@ -86,6 +86,12 @@ export class SessionBindingStorage extends Context.Service<
       sessionId: string,
       patch: SessionMetadata,
     ) => Effect.Effect<void, SessionBindingError>;
+    /** Moves a session to another native session of its integration in one write. Fails, and
+     * changes nothing, unless `from` is still its current one. */
+    readonly replaceNativeRef: (
+      sessionId: string,
+      change: { readonly from: string; readonly to: string },
+    ) => Effect.Effect<void, SessionBindingError>;
     readonly markDeleted: (sessionId: string) => Effect.Effect<void, SessionBindingError>;
   }
 >()("cake/services/storage/SessionBindingStorage") {}
@@ -206,6 +212,18 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           return;
         yield* records.update(Object.freeze(next));
       }, writes.withPermit);
+      const replaceNativeRef = Effect.fn("SessionBindingStorage.replaceNativeRef")(function* (
+        sessionId: string,
+        { from, to }: { readonly from: string; readonly to: string },
+      ) {
+        const current = yield* get(sessionId);
+        if (!current || current.deleted || current.nativeRef !== from || !to)
+          return yield* new SessionBindingError({
+            operation: "replaceNativeRef",
+            message: `Session ${sessionId} is no longer bound to the conversation that was replaced`,
+          });
+        yield* records.update(Object.freeze({ ...current, nativeRef: to }));
+      }, writes.withPermit);
       const findAttached = Effect.fn("SessionBindingStorage.findAttached")(function* (
         key: AttachedSessionKey,
       ) {
@@ -243,6 +261,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         findAttached,
         bindUnique,
         updateMetadata: (sessionId, patch) => update(sessionId, patch, false),
+        replaceNativeRef,
         // Keep the ID reserved. Deletion must never make a named session look like legacy Pi.
         markDeleted: (sessionId) => update(sessionId, {}, true),
       });

@@ -100,10 +100,16 @@ if (resumed) {
     process.exit(1);
   }
   file = found;
+  // The context it continues with: the messages since the latest compaction.
+  let context: Fields[] = [];
   for (const line of readFileSync(found, "utf8").split("\n").filter(Boolean)) {
     const entry = JSON.parse(line);
     if (entry.uuid) parent = entry.uuid;
+    if (entry.subtype === "compact_boundary") context = [];
+    // Claude Code also saves copies of its requests, which have no ID.
+    if (entry.uuid && entry.message) context.push(entry.message);
   }
+  log({ event: "context", session: resumed, messages: context });
 }
 
 log({

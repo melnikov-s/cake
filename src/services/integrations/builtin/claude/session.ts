@@ -18,7 +18,9 @@ import type {
   IntegrationUsage,
   ModelSelection,
   OpenSessionRequest,
+  ToolPruneOutcome,
 } from "../../../../integration-sdk";
+import { toolPruneCommand } from "../../../../contracts/project-sessions/session-compaction";
 import {
   claudeSelection,
   inUse,
@@ -30,7 +32,7 @@ import {
   type InUse,
 } from "./claude";
 import type { Conversation } from "./conversation";
-import { deleted, type SavedConversation } from "./history";
+import { deleted, prunedEntry, type SavedConversation } from "./history";
 import { claudeMessage, continuation, fromAnotherSession, nativeId } from "./input";
 import { claudeInstructions, fingerprint } from "./instructions";
 import {
@@ -50,7 +52,8 @@ import {
   userChoices,
 } from "./program";
 import { olderPage, pageOf, usageOf } from "./snapshot";
-import type { Notes, sessionNotes } from "./store";
+import { sessionNotes, type Notes } from "./store";
+import { writePruned } from "./prune";
 import { answerClaude, cakeServer } from "./tools";
 
 /** Cake manages worktrees, and has no plan approval. */
@@ -133,6 +136,9 @@ const neverRead = (reason: string) =>
 const accountNotice = "claude-account";
 const unsentNotice = "claude-unsent";
 
+const asksToPrune = ({ text, displayText = text }: IntegrationInput) =>
+  displayText.trim() === toolPruneCommand;
+
 type Outcome = "complete" | "failed" | "aborted";
 
 const milliseconds = (timestamp: string | undefined) => {
@@ -150,7 +156,10 @@ export class ClaudeSession implements IntegrationSession {
   readonly #request: OpenSessionRequest;
   readonly #saved: SavedConversation;
   readonly #conversation: Conversation;
-  readonly #store: ReturnType<typeof sessionNotes>;
+  readonly #dataDir: string | undefined;
+  /** Claude Code's session. Pruning continues in another one. */
+  #nativeRef: string;
+  #store: ReturnType<typeof sessionNotes>;
   #notes: Notes;
   #selection: ModelSelection | undefined;
   /** `undefined` until Claude Code was asked with the current selection. */
@@ -189,13 +198,15 @@ export class ClaudeSession implements IntegrationSession {
     claude: ClaudeCode,
     request: OpenSessionRequest,
     saved: SavedConversation,
-    store: ReturnType<typeof sessionNotes>,
+    dataDir: string | undefined,
   ) {
     this.#claude = claude;
     this.#request = request;
     this.#saved = saved;
     this.#conversation = saved.conversation;
-    this.#store = store;
+    this.#dataDir = dataDir;
+    this.#nativeRef = request.nativeRef;
+    this.#store = sessionNotes(dataDir, request.nativeRef);
     this.#notes = saved.notes;
     this.#selection = request.model;
     this.#suggesting = setTimeout(() => this.#suggest(), suggestAfter);
@@ -328,12 +339,14 @@ export class ClaudeSession implements IntegrationSession {
     const stops = this.#stops;
     if ((await this.receipt(turnId)) !== undefined) return;
     refuseCommand(displayText.trim());
-    const running = delivery === "steer" ? this.#steerable() : undefined;
+    const running = delivery === "steer" && !asksToPrune(input) ? this.#steerable() : undefined;
     if (running) return this.#send(running, input, true);
-    // Only a direct prompt may overtake a paused queue.
-    if (this.#active.size || this.#sending || (this.#paused && delivery !== "prompt")) {
+    // Only a direct prompt may overtake a paused queue. Pruning always takes its place in it.
+    const prunes = asksToPrune(input);
+    if (this.#active.size || this.#sending || prunes || (this.#paused && delivery !== "prompt")) {
       this.#pending.push({ ...input, delivery: "follow-up" });
       this.#publish();
+      if (prunes) void this.#advance();
       return;
     }
     this.#sending = true;
@@ -442,7 +455,8 @@ export class ClaudeSession implements IntegrationSession {
 
   async #launch(): Promise<Live> {
     const { env } = this.#claude;
-    const { nativeRef, workingDirectory, host } = this.#request;
+    const { workingDirectory, host } = this.#request;
+    const nativeRef = this.#nativeRef;
     const [{ thinking }, instructions, transcript] = await Promise.all([
       userChoices(env),
       this.#instructions(),
@@ -534,13 +548,15 @@ export class ClaudeSession implements IntegrationSession {
     this.#end(live);
     this.#autonomous = false;
     this.#setStatus(undefined);
-    if (!this.#active.size) return this.#publish();
+    if (!this.#active.size) {
+      this.#publish();
+      return void this.#advance();
+    }
     if (this.#stopping) return this.#settle([...this.#active.keys()], "aborted");
     // Claude goes on from its transcript, so it would never see a message that is not there.
     this.#sending = true;
     const sent = [...this.#active.keys()];
-    const { nativeRef } = this.#request;
-    const saved = await readTranscript(this.#claude.env, nativeRef).catch(() => null);
+    const saved = await readTranscript(this.#claude.env, this.#nativeRef).catch(() => null);
     this.#sending = false;
     if (this.#closed) return;
     this.#explained = false;
@@ -757,13 +773,22 @@ export class ClaudeSession implements IntegrationSession {
       cacheRead: sum((model) => model.cacheReadInputTokens),
       cacheWrite: sum((model) => model.cacheCreationInputTokens),
     };
+    // Claude Code counts a pruned session from zero, but the user's session went on.
+    const before = this.#notes.prunedFrom?.spent;
+    const input = tokens.input + (before?.tokens.input ?? 0);
+    const output = tokens.output + (before?.tokens.output ?? 0);
+    const cacheRead = tokens.cacheRead + (before?.tokens.cacheRead ?? 0);
+    const cacheWrite = tokens.cacheWrite + (before?.tokens.cacheWrite ?? 0);
     const report = (context: IntegrationUsage["context"]) => {
       const usage: IntegrationUsage = {
         tokens: {
-          ...tokens,
-          total: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+          total: input + output + cacheRead + cacheWrite,
         },
-        cost: message.total_cost_usd,
+        cost: message.total_cost_usd + (before?.cost ?? 0),
         ...(context ? { context } : null),
       };
       this.#note({ usage });
@@ -822,7 +847,10 @@ export class ClaudeSession implements IntegrationSession {
   /** Sends the next message. It leaves the queue only once Claude Code can take it. */
   async #advance() {
     if (this.#paused || this.#active.size || this.#sending || this.#closed) return;
-    if (!this.#pending.length) return;
+    const [first] = this.#pending;
+    if (!first) return;
+    // Continues when Claude's own turn ends.
+    if (asksToPrune(first)) return this.#autonomous ? undefined : this.#pruneInTurn(first);
     this.#sending = true;
     let next: IntegrationInput | undefined;
     try {
@@ -868,6 +896,115 @@ export class ClaudeSession implements IntegrationSession {
       });
   }
 
+  // Pruning
+
+  async pruneTools(): Promise<ToolPruneOutcome> {
+    if (this.#sending || this.#closed || !this.#quiet()) return "busy";
+    // Whatever arrives in the meantime waits, and goes to the pruned session.
+    this.#sending = true;
+    try {
+      return await this.#prune();
+    } finally {
+      this.#sending = false;
+      void this.#advance();
+    }
+  }
+
+  #quiet() {
+    return !this.#active.size && !this.#autonomous && !this.#backgroundAgents;
+  }
+
+  /**
+   * Continues in a new Claude session with the dialogue alone. Until Cake has saved the switch,
+   * everything stays with the original, which is never changed.
+   */
+  async #prune(): Promise<ToolPruneOutcome> {
+    const { replaceNativeRef } = this.#request;
+    if (!replaceNativeRef) throw new Error("This session can’t continue in another one.");
+    const from = this.#nativeRef;
+    const to = randomUUID();
+    const pruned = await writePruned(this.#claude.env, from, to, this.#latest());
+    if (!pruned) return "unchanged";
+    const { usage, instructions, turn } = this.#notes;
+    const notes: Notes = {
+      ...(instructions === undefined ? null : { instructions }),
+      ...(turn ? { turn } : null),
+      // How full the context is now shows after the next reply.
+      ...(usage ? { usage: { tokens: usage.tokens, cost: usage.cost } } : null),
+      prunedFrom: {
+        sessionId: from,
+        ...(usage ? { spent: { tokens: usage.tokens, cost: usage.cost } } : null),
+      },
+    };
+    const store = sessionNotes(this.#dataDir, to);
+    await store.write(notes);
+    if (this.#closed || !this.#quiet()) return "busy";
+    await replaceNativeRef(to);
+    await this.#store.saved();
+    this.#nativeRef = to;
+    this.#store = store;
+    this.#notes = notes;
+    // The program still has the tool activity. The next message starts one that does not.
+    if (this.#live) this.#end(this.#live);
+    this.#autonomous = false;
+    this.#show(this.#conversation.add(prunedEntry(from, to)));
+    this.#publish();
+    return "compacted";
+  }
+
+  /** The last message each way, which Claude Code may still be saving. */
+  #latest() {
+    const { parts } = this.#conversation;
+    const reply = parts.findLast(
+      (part) =>
+        part.kind === "text" &&
+        part.role === "assistant" &&
+        part.entryId !== undefined &&
+        // Claude Code doesn't save what a local command printed under the ID it reports.
+        part.entryId !== part.id,
+    );
+    return [
+      ...(this.#notes.turn ? [this.#notes.turn.uuid] : []),
+      ...(reply?.kind === "text" && reply.entryId ? [reply.entryId] : []),
+    ];
+  }
+
+  /** Prunes at an input's place in the queue. What follows goes on even if that fails. */
+  async #pruneInTurn({ turnId }: IntegrationInput) {
+    this.#sending = true;
+    let failure: string | undefined;
+    try {
+      if (!this.#quiet() || (await this.#prune()) === "busy")
+        failure = "An agent that Claude started is still running.";
+    } catch (error) {
+      failure = messageOf(error);
+    }
+    this.#sending = false;
+    // A closing session keeps it, and finds nothing left to remove if it was done.
+    if (this.#closed) return;
+    const queued = this.#pending.findIndex((input) => input.turnId === turnId);
+    // The user removed it meanwhile, which already settled it.
+    if (queued >= 0) {
+      this.#pending.splice(queued, 1);
+      if (failure !== undefined)
+        this.#conversation.notice({
+          id: randomUUID(),
+          tone: "error",
+          title: "Tool activity wasn’t removed",
+          detail: `${failure} Claude still has the whole conversation.`,
+        });
+      this.#publish();
+      this.#request.emit({
+        type: "settled",
+        turnId,
+        ...(failure === undefined
+          ? { outcome: "complete", result: "Tool activity is out of Claude’s context." }
+          : { outcome: "failed", message: `Tool Prune failed. ${failure}` }),
+      });
+    }
+    await this.#advance();
+  }
+
   #take(turnId: string): IntegrationInput {
     const index = this.#pending.findIndex((input) => input.turnId === turnId);
     const [input] = index < 0 ? [] : this.#pending.splice(index, 1);
@@ -903,6 +1040,7 @@ export class ClaudeSession implements IntegrationSession {
     steer: async (turnId) => {
       const input = this.#pending.find((other) => other.turnId === turnId);
       if (!input) throw new Error("That message is no longer queued");
+      if (asksToPrune(input)) throw new Error("Tool Prune can only run between turns.");
       const running = this.#steerable();
       if (!running) throw new Error("Claude isn’t working now. The message is still queued.");
       this.#send(running, input, true);
@@ -998,7 +1136,7 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   async fork(messageId: string, title: string) {
-    return this.#claude.fork(this.#request.nativeRef, messageId, title, this.#request.dataDir);
+    return this.#claude.fork(this.#nativeRef, messageId, title, this.#dataDir);
   }
 
   async close() {

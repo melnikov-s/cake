@@ -299,3 +299,28 @@ it.effect(
       }).pipe(Effect.provide(makeSessionBindingStorageLive(root)));
     }).pipe(Effect.provide(platform)),
 );
+
+it.effect("moves a session to another native session only from the one it has", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    yield* Effect.gen(function* () {
+      const storage = yield* SessionBindingStorage;
+      yield* storage.bind(binding);
+      yield* storage.updateMetadata(sessionId, { pendingTurns: [{ turnId: "waiting" }] });
+      yield* storage.replaceNativeRef(sessionId, { from: nativeRef, to: "next" });
+      const moved = { ...binding, nativeRef: "next", pendingTurns: [{ turnId: "waiting" }] };
+      expect(yield* storage.get(sessionId)).toEqual(moved);
+      yield* Effect.flip(storage.replaceNativeRef(sessionId, { from: nativeRef, to: "other" }));
+      yield* Effect.flip(storage.replaceNativeRef("missing", { from: "next", to: "other" }));
+      expect(yield* storage.get(sessionId)).toEqual(moved);
+      yield* storage.markDeleted(sessionId);
+      yield* Effect.flip(storage.replaceNativeRef(sessionId, { from: "next", to: "other" }));
+    }).pipe(Effect.provide(makeSessionBindingStorageLive(root)));
+    // A new Cake reads the same from the file.
+    const after = yield* SessionBindingStorage.pipe(
+      Effect.flatMap((storage) => storage.get(sessionId)),
+      Effect.provide(makeSessionBindingStorageLive(root)),
+    );
+    expect(after?.nativeRef).toBe("next");
+  }).pipe(Effect.provide(platform)),
+);

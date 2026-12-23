@@ -36,6 +36,7 @@ async function renderComposer(
   options: {
     editor?: boolean;
     streaming?: boolean;
+    toolPrune?: boolean;
     commands?: Parameters<typeof integrationSlashCommand>[1][];
   } = {},
 ) {
@@ -78,6 +79,9 @@ async function renderComposer(
       streaming: options.streaming ?? false,
       diagnostics: [],
       ...(options.commands ? { integration: "agent" } : null),
+      ...(options.toolPrune === undefined
+        ? null
+        : { integration: "agent", integrationCapabilities: { toolPrune: options.toolPrune } }),
       commands: (options.commands ?? []).flatMap(
         (command) => integrationSlashCommand("agent", command) ?? [],
       ),
@@ -296,6 +300,14 @@ describe("Chat composer workflow", () => {
       expect.objectContaining({ text: "Next request", attachments: [] }),
       expect.any(Object),
     );
+  });
+
+  it.each([true, false])("prunes another agent's session only if it can: %s", async (can) => {
+    const toolPrune = vi.fn<Client["projectSessions"]["toolPrune"]>(async () => ({ sessionId }));
+    using fixture = await renderComposer({ projectSessions: { toolPrune } }, { toolPrune: can });
+    await typeAndSend(fixture.user, "/toolprune");
+    await waitFor(() => expect(input().value).toBe(can ? "" : "/toolprune"));
+    expect(toolPrune).toHaveBeenCalledTimes(can ? 1 : 0);
   });
 
   it("captures attachments while tool pruning is pending without consuming the next draft", async () => {

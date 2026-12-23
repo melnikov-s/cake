@@ -4,7 +4,7 @@ import { toJsonValue } from "../../../../utils/to-json-value";
 import { listMessages, MessageQuery, readMessage } from "../../history-sources";
 import { Conversation, type Notice } from "./conversation";
 import { nativeId } from "./input";
-import { readTranscript } from "./native";
+import { readTranscript, type NativeEntry, type Transcript } from "./native";
 import { contextOf, olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 
@@ -21,6 +21,44 @@ const damaged = (path: string): Notice => ({
   title: "Part of this conversation can’t be read",
   detail: `Messages may be missing above. Claude Code’s file is damaged, or has a format this version of Cake doesn’t know. ${path}`,
 });
+
+/** Where the tool activity above left Claude's context. */
+export const prunedEntry = (from: string, to: string): NativeEntry => ({
+  uuid: `claude-pruned:${to}`,
+  role: "pruned",
+  content: `Claude still has the messages above, but not the tool calls, results and reasoning. The full original is Claude Code session ${from}.`,
+});
+
+/**
+ * A pruned session repeats the dialogue of the one it continues. Cake shows that one, which has
+ * the tool activity too, for as long as Claude Code keeps it.
+ */
+async function withOriginal(
+  env: NodeJS.ProcessEnv,
+  dataDir: string | undefined,
+  nativeRef: string,
+  { prunedFrom }: Notes,
+  transcript: Transcript,
+): Promise<Pick<Transcript, "entries" | "hasInput">> {
+  if (!prunedFrom) return transcript;
+  const from = prunedFrom.sessionId;
+  const [saved, notes] = await Promise.all([
+    readTranscript(env, from),
+    sessionNotes(dataDir, from).read(),
+  ]);
+  const marker = prunedEntry(from, nativeRef);
+  if (!saved) return { ...transcript, entries: [marker, ...transcript.entries] };
+  const original = await withOriginal(env, dataDir, from, notes, saved);
+  const shown = new Set(original.entries.map(({ uuid }) => uuid));
+  return {
+    entries: [
+      ...original.entries,
+      marker,
+      ...transcript.entries.filter(({ uuid }) => !shown.has(uuid)),
+    ],
+    hasInput: (uuid) => transcript.hasInput(uuid) || original.hasInput(uuid),
+  };
+}
 
 export interface SavedConversation {
   readonly conversation: Conversation;
@@ -49,8 +87,9 @@ export async function loadConversation(
   ]);
   // Claude Code had a file once Claude answered anything.
   const lost = notes.lost === true || (!transcript && (existing || notes.turn !== undefined));
+  const all = transcript && (await withOriginal(env, dataDir, nativeRef, notes, transcript));
   const conversation = Conversation.from(
-    transcript?.entries ?? [],
+    all?.entries ?? [],
     notes.turn?.complete ? notes.turn.uuid : undefined,
     lost ? deleted : undefined,
   );
@@ -60,7 +99,7 @@ export async function loadConversation(
     notes: lost ? { ...notes, lost } : notes,
     whole: transcript ? transcript.whole : !lost,
     found: transcript !== undefined,
-    hasInput: transcript?.hasInput ?? (() => false),
+    hasInput: all?.hasInput ?? (() => false),
   };
 }
 

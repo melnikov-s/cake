@@ -9,6 +9,12 @@ export const SessionCompactBatchInput = Schema.Struct({
   instructions,
 });
 
+/** The input that prunes at its place in the queue. It takes no arguments there. */
+export const toolPruneCommand = "/toolprune";
+/** Shown wherever Tool Prune is refused because the session's integration cannot do it. */
+export const toolPruneUnsupportedMessage =
+  "Tool Prune isn’t available in this session. Its agent keeps its own conversation history and offers no way to remove only the tool activity.";
+
 /** Regular-Pi runtime evidence, never an intake/queue receipt. */
 export const IdleCompactionResult = Schema.Struct({
   status: Schema.Literals(["compacted", "unchanged", "busy"]),
@@ -55,6 +61,7 @@ export const sessionCompactionDefinitions = [
       "Only on a user request. Supply an explicit Project Session identity or discovered suffix, not a title. Targets the latest completed assistant text response on the active branch; no completed response is a failure.",
       "Deterministic, no model call or summary: replay user input/assistant text, omit tools/reasoning/reminders. ID and original history remain inspectable. sessions.compact and sessions.compact-batch generate model summaries; never substitute them for tool prune.",
       "Project callers stay in-project; global Cake Chat uses authorized projects. Trusted artifacts without a calling session may use explicit targets across registered, accessible projects for user-authorized unattended maintenance; no creator/parent is inferred. Resolved needs available checkout; drafts/missing worktrees unavailable. No restore/resolve.",
+      "Pi and Claude sessions support it. An agent that cannot prune reports failed and is left unchanged; do not retry.",
       "Busy skips, never interrupts/queues. compacted means persisted branch/navigation/snapshot; failed is failure. Runtime stays until settled; no auto retry. Repeated calls create branches.",
     ],
     inputSchema: SessionToolPruneInput,

@@ -79,6 +79,7 @@ const failure = (operation: string) =>
 function services(options: {
   status: () => WorktreeStatus | undefined;
   cacheWarm?: boolean;
+  canToolPrune?: boolean;
   contextMetadata?: import("../../../src/contracts/conversations/session-context-metadata").SessionContextMetadata;
   prune?: Effect.Effect<
     import("../../../src/contracts/project-sessions/session-compaction").IdleCompactionResult,
@@ -145,6 +146,7 @@ function services(options: {
       Effect.succeed({
         estimatedTokens: options.contextMetadata?.estimatedTokens,
         cacheWarm: options.cacheWarm ?? false,
+        canToolPrune: options.canToolPrune ?? true,
       }),
     toolPrune: () =>
       Effect.sync(() => options.events.push("prune")).pipe(
@@ -231,6 +233,45 @@ describe("WorktreeLandings manual prompt confirmation", () => {
     "rebase-conflict",
   ] as const;
   const choices = ["run", "cancel", "tool-prune", "busy", "failed", "unchanged"] as const;
+  it.effect("doesn't offer pruning to an agent that can't", () => {
+    const events: string[] = [];
+    const layer = services({
+      events,
+      status: () => ({ ...baseStatus(), dirtyCount: 1 }),
+      contextMetadata: { estimatedTokens: 120_000 },
+      canToolPrune: false,
+    });
+    return Effect.gen(function* () {
+      const coordinator = yield* WorktreeLandingCoordinator;
+      yield* worktreeLandings.start({
+        operationId: "manual",
+        workspacePath,
+        sessionId: "owner",
+        strategy: "preserve",
+        allowDirtyTarget: false,
+        commitBeforeLanding: true,
+        confirmAgentPrompts: true,
+      });
+      const confirmation = Option.getOrThrow(
+        yield* SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.map((state) => state.operations.get(workspacePath)?.promptConfirmation),
+          Stream.filter((pending) => pending !== undefined),
+          Stream.runHead,
+        ),
+      );
+      expect(confirmation.toolPruneUnsupported).toBe(true);
+      const answer = { workspacePath, operationId: "manual", confirmationId: confirmation.id };
+      const refused = yield* worktreeLandings
+        .confirmAgentPrompt({ ...answer, decision: "tool-prune" })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("Tool Prune isn’t available");
+      expect(events).not.toContain("prune");
+      yield* worktreeLandings.confirmAgentPrompt({ ...answer, decision: "run" });
+      yield* FiberMap.awaitEmpty(coordinator.fibers);
+      expect(events.filter((event) => event === "prompt")).toHaveLength(1);
+    }).pipe(Effect.provide(layer), Effect.scoped);
+  });
+
   for (const path of paths) {
     it.effect.each(choices)(path + " / %s gates dispatch once", (choice) => {
       const events: string[] = [];
@@ -319,6 +360,15 @@ describe("WorktreeLandings manual prompt confirmation", () => {
         if (!dispatch) {
           const snapshot = yield* worktreeLandings.inspect({ workspacePath, sessionId: "owner" });
           expect(snapshot.operation?.phase).toBe("stalled");
+          if (choice === "cancel") return;
+          // It says why, and the same request can go out without pruning.
+          expect(snapshot.operation).toMatchObject({
+            error: expect.stringMatching(/^Tool Prune failed, so the agent request was not sent\./),
+          });
+          expect(snapshot.operation?.promptConfirmation).toBeUndefined();
+          yield* worktreeLandings.retry({ workspacePath, sessionId: "owner" });
+          yield* FiberMap.awaitEmpty(coordinator.fibers);
+          expect(events.filter((event) => event === "prompt")).toHaveLength(1);
         }
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
@@ -913,7 +963,12 @@ describe("WorktreeLandings", () => {
           });
           yield* Effect.gen(function* () {
             const agent = WorktreeLandingAgent.of({
-              promptContext: () => Effect.succeed({ estimatedTokens: undefined, cacheWarm: false }),
+              promptContext: () =>
+                Effect.succeed({
+                  estimatedTokens: undefined,
+                  cacheWarm: false,
+                  canToolPrune: true,
+                }),
               toolPrune: () => Effect.succeed({ status: "compacted" }),
               promptAndWait: ({ sessionId }) =>
                 Deferred.succeed(

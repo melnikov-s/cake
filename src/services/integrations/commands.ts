@@ -1,6 +1,9 @@
 import { Effect, Schema } from "effect";
 import { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
-import { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
+import {
+  IdleCompactionResult,
+  toolPruneUnsupportedMessage,
+} from "../../contracts/project-sessions/session-compaction";
 import {
   PiPendingMessages,
   PiQueuedMessages,
@@ -119,7 +122,10 @@ export function sessionCommands(
     args: readonly unknown[],
   ) => {
     const invoke = session.invoke?.bind(session);
-    if (!invoke || !supports(action)) return unsupported(action);
+    if (!invoke || !supports(action))
+      return action === "toolPrune" || action === "toolPruneIfIdle"
+        ? Effect.fail(runtimeError(action, toolPruneUnsupportedMessage))
+        : unsupported(action);
     return run(action, (signal) =>
       invoke(
         action,

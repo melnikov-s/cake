@@ -97,6 +97,18 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 
 **Instructions.** Claude Code loads `AGENTS.md` itself, alongside `CLAUDE.md`, so Cake removes its own copy. It keeps the copy if the user disabled the Claude plugin that reads `AGENTS.md`. Claude Code reuses the system prompt a conversation started with, so when Cake's instructions change, the next message carries the new ones.
 
+**Tool Prune.** Claude Code can't remove tool activity from a conversation, so Cake continues in another Claude session:
+
+1. `prune.ts` reads what Claude has in its context: everything since the latest compaction, including its summary. It writes the user's and Claude's messages, with their IDs, roles and order, to a new transcript file next to the original. Tool calls, results, reasoning and Claude Code's own notes stay out. No model runs, and nothing is sent again as new input.
+2. Cake saves the new session's ID in the binding, in one write (`replaceNativeRef` in `SessionBindingStorage`).
+3. Only then does the open session switch. The old `claude` ends, and the next message starts `claude --resume` on the new file.
+
+If a step before the switch fails, the session stays with the original. Cake never changes the original, and the notice at the prune names its ID, so it can be opened with `claude --resume` or attached to Cake. Earlier rows, with their tool activity, are still read from it.
+
+Pruning needs an idle session without a running background agent. `/toolprune` can also wait in the queue. If it fails there, the conversation says so and the next message goes out anyway.
+
+The transcript format is Claude Code's own and undocumented. After a new Claude Code version, check that it still continues a pruned file, against a local stand-in for the API and never a real account.
+
 **After an interruption:**
 
 - _Cake restarts._ A finished turn is settled from the transcript. The last one counts as finished only if the transcript gives a final stop reason or Cake saw it end; otherwise Claude is asked to continue. A message Claude Code never saved is sent again.
@@ -111,6 +123,8 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 
 - Claude Code deletes conversations after 30 days without use, unless `cleanupPeriodDays` in its settings is higher. Cake then says that the conversation is gone.
 - `/clear` and similar commands are refused, because they would move Claude to a different conversation than the one Cake shows.
+- Pruning ends the running `claude`, and with it any shell command that Claude left running, such as a development server.
+- Once Claude Code deletes the original of a pruned session, Cake shows only the messages from before the prune, without their tool activity. A copy (fork) from after a prune also starts with only those messages.
 - Cost is Claude Code's estimate, not a bill.
 - The prompt cache countdown uses the lifetime Anthropic reports with each reply: 1 hour on a plan, or 5 minutes when Claude Code chooses that. After a restart it doesn't know that the model was changed without a new message.
 - Fast mode, plan mode, importing past sessions and plan limits are not supported.
@@ -124,6 +138,7 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 | `session.ts`                              | Runs one session: turns, queue, stop and recovery                                             |
 | `conversation.ts`                         | Turns Claude's messages into Cake's rows, live and saved                                      |
 | `native.ts`, `history.ts`                 | Read transcript files without starting anything                                               |
+| `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                           |
 | `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, instructions, Cake's tools and questions                      |
 | `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text |
 

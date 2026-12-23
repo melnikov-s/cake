@@ -21,6 +21,7 @@ import {
   type WorktreePromptDecision,
 } from "../../contracts/worktrees/worktree-landing-data";
 
+import { toolPruneUnsupportedMessage } from "../../contracts/project-sessions/session-compaction";
 import { measureLanding } from "../../services/diagnostics/responsiveness-diagnostics";
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
@@ -139,6 +140,7 @@ const prompt = Effect.fn("WorktreeLandings.prompt")(function* (
       const confirmation = {
         id: crypto.randomUUID(),
         estimatedTokens: context.estimatedTokens ?? 0,
+        ...(context.canToolPrune ? null : { toolPruneUnsupported: true as const }),
       };
       // Waiting on a person must not retain the target landing reservation.
       yield* update(operation.workspacePath, operation.operationId, (item) => ({
@@ -168,13 +170,18 @@ const prompt = Effect.fn("WorktreeLandings.prompt")(function* (
       if (decision === "tool-prune") {
         const result = yield* agent.toolPrune(operation.sessionId).pipe(Effect.result);
         if (result._tag === "Failure" || result.success.status !== "compacted") {
+          const reason =
+            result._tag === "Failure"
+              ? result.failure.message
+              : result.success.status === "busy"
+                ? "The session is busy."
+                : "There was no tool activity to remove.";
           yield* update(operation.workspacePath, operation.operationId, (item) => ({
             ...item,
             phase: "stalled",
-            error:
-              result._tag === "Failure"
-                ? result.failure.message
-                : "Tool prune did not complete; no agent request was sent.",
+            // An answered confirmation would keep a landing parked after its cause is fixed.
+            promptConfirmation: undefined,
+            error: `Tool Prune failed, so the agent request was not sent. ${reason}`,
           }));
           return false;
         }
@@ -212,6 +219,11 @@ export const confirmAgentPrompt = Effect.fn("WorktreeLandings.confirmAgentPrompt
           return yield* new WorktreeLandingError({
             operation: "confirmAgentPrompt",
             message: "This agent request is no longer waiting for confirmation.",
+          });
+        if (input.decision === "tool-prune" && confirmation.toolPruneUnsupported)
+          return yield* new WorktreeLandingError({
+            operation: "confirmAgentPrompt",
+            message: toolPruneUnsupportedMessage,
           });
         const operations = new Map(state.operations).set(input.workspacePath, {
           ...current,

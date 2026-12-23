@@ -321,6 +321,18 @@ export class Conversation {
             tokensBefore: entry.tokensBefore ?? 0,
           }),
         ];
+      case "pruned":
+        // The next request starts with messages that were cached only among the tool activity.
+        this.cache = undefined;
+        return [
+          this.#put({
+            kind: "notice",
+            id: entry.uuid,
+            tone: "info",
+            title: "Tool activity removed from Claude’s context",
+            detail: isString(entry.content) ? entry.content : "",
+          }),
+        ];
       case "assistant":
         return this.#addAssistant(entry);
       case "user":

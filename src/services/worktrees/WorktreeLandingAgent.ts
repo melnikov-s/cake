@@ -12,10 +12,12 @@ export class WorktreeLandingAgentError extends Schema.TaggedError<WorktreeLandin
 export class WorktreeLandingAgent extends Context.Service<
   WorktreeLandingAgent,
   {
-    readonly promptContext: (
-      sessionId: string,
-    ) => Effect.Effect<
-      { readonly estimatedTokens: number | undefined; readonly cacheWarm: boolean },
+    readonly promptContext: (sessionId: string) => Effect.Effect<
+      {
+        readonly estimatedTokens: number | undefined;
+        readonly cacheWarm: boolean;
+        readonly canToolPrune: boolean;
+      },
       WorktreeLandingAgentError
     >;
     /** Deterministic dialogue-only pruning; never model compaction. */

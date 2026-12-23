@@ -1982,3 +1982,301 @@ it.live("recovers after Cake restarts: answered, interrupted and unsent messages
     });
   }),
 );
+
+/** What the newest `claude` that went on with a session had in its context. */
+const resumedContext = (fake: ReturnType<typeof installFakeClaude>) => {
+  const { session, messages } = fake.log().findLast(({ event }) => event === "context") ?? {};
+  return {
+    session,
+    messages: (messages ?? []).map(({ role, content }: any) => ({
+      role,
+      types: typeof content === "string" ? ["text"] : content.map(({ type }: any) => type),
+      text: typeof content === "string" ? content : content.at(-1).text,
+    })),
+  };
+};
+const nativeRefOf = Effect.gen(function* () {
+  return (yield* (yield* SessionBindingStorage).get(sessionId))?.nativeRef ?? "";
+});
+const userMessages = (fake: ReturnType<typeof installFakeClaude>) =>
+  fake.log().filter(({ event }) => event === "user").length;
+const prunedTitle = "Tool activity removed from Claude’s context";
+const said = (role: string, text: string) => ({ role, types: ["text"], text });
+const greeting = [
+  said("user", "Fix the greeting"),
+  said("assistant", "I’ll fix the typo first."),
+  said("assistant", "The greeting now says **Hello**."),
+];
+
+it.live("prunes tool activity from Claude's context and keeps the original and every row", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const { before, original, source } = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Fix the greeting"));
+        yield* settledCount(session, 1);
+        const original = yield* transcriptOf(fake);
+        const source = yield* Effect.promise(() => readFile(original, "utf8"));
+        const { parts } = yield* handle.snapshot();
+        const told = userMessages(fake);
+
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+        const next = yield* nativeRefOf;
+        expect(next).not.toBe(sessionId);
+        // Nothing was sent to a model, and the original is exactly as it was.
+        expect(userMessages(fake)).toBe(told);
+        expect(yield* Effect.promise(() => readFile(original, "utf8"))).toBe(source);
+        const after = yield* handle.snapshot();
+        expect(stable(after.parts.slice(0, -1))).toEqual(stable(parts));
+        expect(after.parts.at(-1)).toMatchObject({
+          kind: "notice",
+          title: prunedTitle,
+          detail: expect.stringContaining(sessionId),
+        });
+        // Doing it again finds nothing to remove.
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "unchanged" });
+        expect(yield* nativeRefOf).toBe(next);
+
+        yield* handle.submit(input(2, "And now?"));
+        yield* settledCount(session, 2);
+        expect(resumedContext(fake)).toEqual({ session: next, messages: greeting });
+        expect(yield* Effect.promise(() => readFile(original, "utf8"))).toBe(source);
+        const { usage } = yield* until(handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+        expect(usage?.cost).toBeCloseTo(0.02);
+        return { before: yield* handle.snapshot(), original, source };
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const cold = yield* (yield* CakeSessionRuntimes).inspect({
+          sessionId,
+          ...directories(root),
+        });
+        expect(stable(cold.parts)).toEqual(stable(before.parts));
+        const session = yield* openSession;
+        const { handle } = session;
+        expect(stable((yield* handle.snapshot()).parts)).toEqual(stable(before.parts));
+        // Inputs from both sides of the prune are known, so a restart never sends them again.
+        for (const index of [1, 2])
+          expect(yield* handle.inputReceipt!(turnId(index))).toBe("consumed");
+        yield* session.ask("Still there?");
+        expect(resumedContext(fake)).toEqual({
+          session: yield* nativeRefOf,
+          messages: [...greeting, said("user", "And now?"), said("assistant", "Echo: And now?")],
+        });
+
+        // A copy can start at a message from before the prune and at one from after it.
+        const entries = (yield* handle.snapshot()).parts.flatMap((part) =>
+          part.kind === "text" && part.role === "assistant" && part.entryId ? [part.entryId] : [],
+        );
+        for (const entry of [entries[0]!, entries.at(-1)!])
+          expect((yield* handle.fork(entry, "Copy")).sessionId).toBeTruthy();
+
+        // The dialogue stays readable when Claude Code has deleted the original.
+        expect(yield* Effect.promise(() => readFile(original, "utf8"))).toBe(source);
+        yield* Effect.promise(() => rm(original));
+        const alone = yield* (yield* CakeSessionRuntimes).inspect({
+          sessionId,
+          ...directories(root),
+        });
+        expect(text(alone.parts).slice(0, 5)).toEqual([
+          "user: Fix the greeting",
+          "assistant: I’ll fix the typo first.",
+          "assistant: The greeting now says **Hello**.",
+          "user: And now?",
+          "assistant: Echo: And now?",
+        ]);
+      }),
+    );
+  }),
+);
+
+it.live("prunes what steered and interrupted turns did, but keeps what the user said", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "busy" });
+        expect((yield* Effect.flip(handle.toolPrune("any"))).message).toContain("busy");
+        yield* handle.submit({ ...input(2, "Use the other file"), delivery: "steer" });
+        yield* settledCount(session, 2);
+        yield* handle.submit(input(3, "Keep working"));
+        yield* runningTool(session);
+        yield* handle.abort();
+        yield* settledCount(session, 3);
+        expect(yield* handle.toolPrune("any")).toMatchObject({ sessionId });
+        yield* session.ask("Go on");
+        const { messages } = resumedContext(fake);
+        expect(messages.slice(0, 5)).toEqual([
+          said("user", "Keep working"),
+          said("assistant", "Working on it."),
+          said("user", "Use the other file"),
+          said("assistant", "Changed course: Use the other file"),
+          said("user", "Keep working"),
+        ]);
+        expect(JSON.stringify(messages)).not.toMatch(/tool_use|tool_result/);
+      }),
+    );
+  }),
+);
+
+it.live("prunes only what followed a compaction, and keeps its summary", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Hello");
+        yield* session.ask("/compact");
+        yield* session.ask("Fix the greeting");
+        expect(yield* session.handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+        yield* session.ask("Go on");
+        expect(resumedContext(fake).messages).toEqual([
+          said("user", "This session is being continued. Summary: greeting."),
+          ...greeting,
+        ]);
+      }),
+    );
+  }),
+);
+
+it.live("prunes at its place in the queue, and sends what follows once, in order", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        const add = (index: number, text: string) =>
+          handle.submit({ ...input(index, text), delivery: "follow-up" });
+        yield* add(2, "Before");
+        const receipt = yield* handle.queueCommand("/toolprune");
+        yield* add(3, "After");
+        yield* add(4, "Last");
+        expect(yield* queued(session)).toEqual(["Before", "/toolprune", "After", "Last"]);
+        yield* handle.submit({ ...input(5, "Finish"), delivery: "steer" });
+        yield* settledCount(session, 6);
+        expect(session.settledIds.slice(2)).toEqual([
+          turnId(2),
+          receipt.itemId,
+          turnId(3),
+          turnId(4),
+        ]);
+        expect(session.failures.size).toBe(0);
+        expect(words(fake)).toEqual(["Keep working", "Finish", "Before", "After", "Last"]);
+        expect(resumedContext(fake).messages.at(-1)).toEqual(said("assistant", "Echo: Before"));
+        expect(JSON.stringify(resumedContext(fake))).not.toContain("tool_");
+      }),
+    );
+  }),
+);
+
+it.live("keeps a paused queue as it is while pruning, and finishes a queued prune later", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* handle.submit({ ...input(2, "Later"), delivery: "follow-up" });
+        yield* handle.abort();
+        yield* settledCount(session, 1);
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+        expect(yield* handle.snapshot()).toMatchObject({ queuePaused: true, streaming: false });
+        yield* handle.queueCommand("/toolprune");
+        expect(yield* queued(session)).toEqual(["Later", "/toolprune"]);
+      }),
+    );
+    // A restart finishes both. Pruning again has nothing left to remove, and still settles.
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* settledCount(session, 2);
+        expect(session.settled[0]).toBe("2 complete Echo: Later");
+        expect(session.failures.size).toBe(0);
+        expect(words(fake)).toEqual(["Keep working", "Later"]);
+      }),
+    );
+  }),
+);
+
+it.live.each(["write", "commit"] as const)(
+  "stays with the original when the %s fails, and the queue goes on",
+  (step) =>
+    Effect.gen(function* () {
+      const { root, fake, cake } = yield* setup();
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          const { handle } = session;
+          yield* handle.submit(input(1, "Fix the greeting"));
+          yield* settledCount(session, 1);
+          const original = yield* transcriptOf(fake);
+          const source = yield* Effect.promise(() => readFile(original, "utf8"));
+          const locked =
+            step === "write" ? join(original, "..") : join(root, "state", "session-bindings");
+          yield* handle.submit(input(2, "Keep working"));
+          yield* runningTool(session);
+          yield* handle.queueCommand("/toolprune");
+          yield* handle.submit({ ...input(3, "After"), delivery: "follow-up" });
+          yield* Effect.promise(() => chmod(locked, 0o500));
+          yield* handle.submit({ ...input(4, "Finish"), delivery: "steer" });
+          yield* until(handle.snapshot(), ({ parts }) =>
+            notices(parts).some(({ title }) => title === "Tool activity wasn’t removed"),
+          ).pipe(Effect.ensuring(Effect.promise(() => chmod(locked, 0o700))));
+          yield* until(handle.snapshot(), ({ parts }) =>
+            text(parts).includes("assistant: Echo: After"),
+          );
+          yield* until(
+            Effect.sync(() => session.settledIds.length),
+            (count) => count === 5,
+          );
+          expect([...session.failures.values()]).toEqual([
+            expect.stringMatching(/^Tool Prune failed\./),
+          ]);
+          expect(yield* nativeRefOf).toBe(sessionId);
+          expect(words(fake).slice(-2)).toEqual(["Finish", "After"]);
+          expect((yield* Effect.promise(() => readFile(original, "utf8"))).startsWith(source)).toBe(
+            true,
+          );
+          // The same session works again, and so does pruning it.
+          expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+          expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
+        }),
+      );
+    }),
+);
+
+it.live("doesn't prune while an agent that Claude started is still running", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* session.ask("Fix the greeting");
+        yield* session.ask("Start a background agent");
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "busy" });
+        yield* handle.queueCommand("/toolprune");
+        yield* handle.submit({ ...input(3, "Hello"), delivery: "follow-up" });
+        yield* settledCount(session, 4);
+        expect([...session.failures.values()]).toEqual([
+          "Tool Prune failed. An agent that Claude started is still running.",
+        ]);
+        yield* session.ask("End the background agent");
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+      }),
+    );
+  }),
+);

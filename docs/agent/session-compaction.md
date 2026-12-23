@@ -17,6 +17,8 @@ sessions.tool-prune is deterministic: no model call or summary. The UI command i
 Tool calls/results, reasoning, injected reminders and coordination are omitted from the continuation. Session identity and original inspectable tree/history remain intact (sessions.history/tree/compactions).
 compacted means persistence, Pi navigation and snapshot publication completed, not queue intake. Missing completed responses/navigation errors fail.
 Same scope/checkout/busy rules apply. Repeated explicit calls create another branch; no automatic retry/compaction.
+Claude sessions continue in a new native Claude session holding only the active dialogue; the original stays unchanged and its ID is shown at the prune. Coordination messages stay too. Nothing to remove = unchanged. Background agents count as busy. Shell commands Claude left running end.
+Other agents need the toolPrune capability; without it the target reports failed and is unchanged.
 
 ## To-do-associated request
 

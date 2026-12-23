@@ -38,6 +38,8 @@ export const WorktreeLandingOperation = Schema.Struct({
     Schema.Struct({
       id: bounded(1, 256),
       estimatedTokens: Schema.Number,
+      /** The recipient's integration cannot prune, so that choice is neither shown nor accepted. */
+      toolPruneUnsupported: Schema.optionalKey(Schema.Literal(true)),
       decision: Schema.optionalKey(WorktreePromptDecision),
     }),
   ),

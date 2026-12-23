@@ -16,7 +16,11 @@ export const WorktreePromptConfirmation = observer(function WorktreePromptConfir
   confirmation,
   actions,
 }: {
-  confirmation: { readonly id: string; readonly estimatedTokens: number };
+  confirmation: {
+    readonly id: string;
+    readonly estimatedTokens: number;
+    readonly toolPruneUnsupported?: true;
+  };
   actions: Pick<WorktreeStore, "confirmAgentPrompt" | "confirmingPrompt">;
 }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -66,7 +70,9 @@ export const WorktreePromptConfirmation = observer(function WorktreePromptConfir
       <ConfirmationTitle>Run this agent request?</ConfirmationTitle>
       <ConfirmationDescription>
         About {Math.round(confirmation.estimatedTokens / 1000)}K context tokens; prompt cache may
-        have expired. Tool prune keeps dialogue and removes tool activity without a model summary.
+        have expired.
+        {!confirmation.toolPruneUnsupported &&
+          " Tool prune keeps dialogue and removes tool activity without a model summary."}
       </ConfirmationDescription>
       <ConfirmationActions>
         <ConfirmationAction
@@ -76,13 +82,15 @@ export const WorktreePromptConfirmation = observer(function WorktreePromptConfir
         >
           Cancel
         </ConfirmationAction>
-        <ConfirmationAction
-          variant="outline"
-          disabled={submitting || actions.confirmingPrompt}
-          onClick={() => choose("tool-prune")}
-        >
-          Tool prune and run
-        </ConfirmationAction>
+        {!confirmation.toolPruneUnsupported && (
+          <ConfirmationAction
+            variant="outline"
+            disabled={submitting || actions.confirmingPrompt}
+            onClick={() => choose("tool-prune")}
+          >
+            Tool prune and run
+          </ConfirmationAction>
+        )}
         <ConfirmationAction
           aria-label="Run"
           disabled={submitting || actions.confirmingPrompt}

@@ -207,6 +207,10 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.integration === "pi" || Boolean(this.capabilities?.steer);
   }
 
+  get supportsToolPrune() {
+    return this.integration === "pi" || Boolean(this.capabilities?.toolPrune);
+  }
+
   get canConfigure() {
     return this.deferred || this.integration === "pi" || Boolean(this.capabilities?.configure);
   }

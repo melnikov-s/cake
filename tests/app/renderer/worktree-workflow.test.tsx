@@ -846,6 +846,17 @@ describe("Worktree operation workflows", () => {
     expect(await screen.findByRole("button", { name: "Merge" })).toBeDefined();
   });
 
+  it("says why a landing paused when pruning failed", async () => {
+    const error = "Tool Prune failed, so the agent request was not sent. The session is busy.";
+    using fixture = renderWorktree({
+      operation: operation("stalled", { pauseReason: "conflict", error }),
+      status: status({ dirtyCount: 1, rebasing: true }),
+    });
+    expect(await screen.findByText(`Paused — ${error}`)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    expect(fixture).toBeDefined();
+  });
+
   it.each([false, true])(
     "shows a truthful paused state after Git repair (automatic=%s)",
     async (automatic) => {

@@ -8,7 +8,7 @@ Reject unsupported delivery modes before side effects. Resolve submit on durable
 
 Declare an `icon` so users can tell your sessions from others at a glance: one of the `IntegrationIconName` values, such as `icon: "waves"`, or `{ mimeType, data }` with a small base64 PNG, JPEG, GIF or WebP. SVG and URLs are not accepted. The user can choose a different one in Settings, and that choice wins. Without an icon Cake shows a plug; an unusable one is ignored and Settings says why.
 
-Advertise only supported capabilities. Pair configure with configure(model), attachments with verified input mapping (images also need the active model's `input` to include `"image"`, see [models](models.md)), and fork with native branching. Treat explicit unsupported operations as errors. Use [typed rich messages](rich.md) for visible activity. Neither extensions nor invoke is required for rendering.
+Advertise only supported capabilities. Pair toolPrune with [pruneTools()](#remove-tool-activity-from-the-context), configure with configure(model), attachments with verified input mapping (images also need the active model's `input` to include `"image"`, see [models](models.md)), and fork with native branching. Treat explicit unsupported operations as errors. Use [typed rich messages](rich.md) for visible activity. Neither extensions nor invoke is required for rendering.
 
 Declare `remoteWorkspace: true` when the agent works in a cloud or remote workspace rather than the backend's local checkout. Implementing `workspace()` implies it. Remote sessions still belong to a Project for organization, but Cake creates no local worktree (`sessions.create` with `worktreeName` is rejected), passes no host-local paths (see [tools](tools.md)), and replaces the local branch, changes, Terminal and VS Code controls with a read-only `Cloud workspace · <name>` badge.
 
@@ -27,3 +27,14 @@ const snapshot = (): IntegrationSnapshot => ({
 - **Cake saves it.** Leaving it out keeps the last one, also after a restart. `null` removes it.
 - **`https:` only,** at most 2,048 characters, without spaces, and already encoded. Cake shows, copies and opens it unchanged, and ignores anything else.
 - **Users share it.** Never put a token or other credential in it.
+
+## Remove tool activity from the context
+
+Declare `toolPrune: true` and implement `pruneTools()` if you can take tool calls, results and reasoning out of the agent's context while every user and assistant message keeps its role and order. Cake then offers Tool Prune. Your integration decides how:
+
+- **In place,** if the agent can edit its own context safely.
+- **In a new native session** otherwise. Prepare it completely, call `request.replaceNativeRef(newRef)`, and switch your live session only after that resolves. Cake keeps its own session ID, queue and cards. If it rejects, go on with the old session, because Cake will open that one again.
+
+Never call a model, write a summary, or send the kept messages again as new input. Keep the original recoverable, and keep showing the earlier rows. Answer `busy` during a turn, `unchanged` if there is nothing to remove, and reject on failure with the session as it was. Keep receipts for inputs from before the switch, or a restart sends them again.
+
+If you have a queue, an input whose text is exactly `/toolprune` asks for the same at its place there. Settle it once, as failed if pruning failed, and then go on with the next input.

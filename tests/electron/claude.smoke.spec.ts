@@ -215,6 +215,14 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(stop()).toHaveCount(0);
     await capture(page, "claude-stopped");
 
+    // Pruning takes the tool activity out of Claude's context. Every row and the queue stay.
+    const pruned = () => transcript().getByText("Tool activity removed from Claude’s context");
+    await send("/toolprune");
+    await expect(pruned()).toBeVisible();
+    await expect(composer()).toHaveValue("");
+    await expect(page.getByText("Then this", { exact: true })).toBeVisible();
+    await capture(page, "claude-pruned");
+
     page = await launch();
     // No Utility model named it, so its first message does.
     const workspace = await openSessionById(page, sessionId);
@@ -222,6 +230,7 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(visual().contentFrame().getByText("Failed")).toBeVisible();
     await expect(widget().contentFrame().locator("#count")).toHaveText("Count 3");
     await expect(question().filter({ hasText: "Submitted" })).toHaveCount(1);
+    await expect(pruned()).toBeVisible();
     await expect(button()).toHaveText("Claude Code·Default (Opus)· High");
     // With little room everything stays on screen, and the full facts are one hover away.
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();

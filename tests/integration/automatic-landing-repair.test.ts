@@ -184,7 +184,8 @@ it.each([
               Effect.Services<ReturnType<typeof report> | ReturnType<typeof makeTurnLifecycle>>
             >();
           const agent = WorktreeLandingAgent.of({
-            promptContext: () => Effect.succeed({ estimatedTokens: undefined, cacheWarm: false }),
+            promptContext: () =>
+              Effect.succeed({ estimatedTokens: undefined, cacheWarm: false, canToolPrune: true }),
             toolPrune: () => Effect.succeed({ status: "compacted" }),
             promptAndWait: ({ text }) =>
               Effect.gen(function* () {

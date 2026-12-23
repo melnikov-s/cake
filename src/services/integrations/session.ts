@@ -19,6 +19,7 @@ import {
 } from "effect";
 import { ConversationLifecycle, TurnId } from "../../contracts/conversations/conversation-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { toolPruneCommand } from "../../contracts/project-sessions/session-compaction";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type {
   ChatConfiguration,
@@ -354,6 +355,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     Effect.catch((error) => Effect.logError("Could not save the session's web link", error)),
   );
   const activity = options.onTurnActivityChanged ?? Effect.void;
+  let { nativeRef } = binding;
+  const replaceNativeRef = async (next: string) => {
+    await Effect.runPromise(storage.replaceNativeRef(sessionId, { from: nativeRef, to: next }));
+    nativeRef = next;
+  };
   const session = yield* Effect.acquireRelease(
     run("open", () =>
       integration.open({
@@ -364,6 +370,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           ? { model: selection(runtime.initialConfiguration) }
           : null),
         emit: receive,
+        ...(retain ? { replaceNativeRef } : null),
       }),
     ),
     (value) =>
@@ -1113,6 +1120,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     refreshQueue,
     endRun,
   );
+  const pruneTools = session.pruneTools?.bind(session);
   const guarded = <A>(effect: Effect.Effect<A, SessionRuntimeError>) =>
     queueEdits.withPermit(
       (options.checkExecution ?? Effect.void).pipe(
@@ -1169,6 +1177,38 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     queueCommand: (...args) => guarded(commands.queueCommand(...args)),
     editMessage: (...args) => guarded(commands.editMessage(...args)),
     switchModel: (...args) => guarded(commands.switchModel(...args)),
+    ...(pruneTools
+      ? {
+          toolPruneIfIdle: () =>
+            guarded(run("toolPruneIfIdle", pruneTools).pipe(Effect.map((status) => ({ status })))),
+          toolPrune: () =>
+            guarded(
+              run("toolPrune", async () => {
+                if ((await pruneTools()) === "busy")
+                  throw new Error("The session is busy. Try again when it has finished.");
+                return { sessionId, sessionFile: "" };
+              }),
+            ),
+          // Pruning takes its turn in the queue as an input, so it survives a restart like one.
+          queueCommand: (command: string) =>
+            guarded(
+              Effect.gen(function* () {
+                if (command.trim() !== toolPruneCommand)
+                  return yield* unsupported(`queueing ${command}`);
+                const itemId = crypto.randomUUID();
+                yield* submit({
+                  turnId: itemId,
+                  human: true,
+                  delivery: "follow-up",
+                  text: toolPruneCommand,
+                  attachments: [],
+                  markdown: false,
+                });
+                return { itemId, status: "queued" as const };
+              }),
+            ),
+        }
+      : null),
     ...(!session.extensions?.includes("notifySubagentCompletion")
       ? {
           notifySubagentCompletion: (value: Schema.Json, completionId?: string) => {

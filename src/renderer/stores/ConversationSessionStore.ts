@@ -47,6 +47,7 @@ type ComposerCapabilities = Omit<
   | "editMessage"
   | "compact"
   | "ownsCommand"
+  | "supportsToolPrune"
 >;
 
 type ConfigurationCapabilities = Omit<
@@ -197,6 +198,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
               isIntegrationSlashCommand(command) && command.name.toLocaleLowerCase() === name,
           );
       },
+      supportsToolPrune: () => this.configurationStore.supportsToolPrune,
       canonicalParts: () => this.model.uiParts,
       canSubmit: () => this.canSubmit,
       isStreaming: () => this.streaming,

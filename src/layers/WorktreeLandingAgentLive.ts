@@ -67,6 +67,11 @@ export const WorktreeLandingAgentLive = Layer.effect(
           return {
             estimatedTokens: preview.contextMetadata?.estimatedTokens,
             cacheWarm: prediction?.state === "likely-warm",
+            // Only other integrations name themselves in a preview.
+            canToolPrune:
+              preview.integration === undefined ||
+              preview.integration === "pi" ||
+              preview.integrationCapabilities?.toolPrune === true,
           };
         }).pipe(Effect.provide(dependencies), asError("promptContext")),
       ),

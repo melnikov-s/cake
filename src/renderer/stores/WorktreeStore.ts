@@ -192,6 +192,7 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
         (this.status && !this.status.dirtyCount && !this.status.merging && !this.status.rebasing)
         ? "Auto-merge paused — fresh validation required."
         : "Auto-merge paused — conflict repair and fresh validation required.";
+    if (operation?.error) return `Paused — ${operation.error}`;
     if (operation?.pauseReason === "commit") return "Paused — commit required.";
     if (operation?.pauseReason === "squash-message") return "Paused — squash message required.";
     return "Paused — conflict repair required.";

@@ -1,6 +1,7 @@
 import { Store, child, computed, createStore } from "r-state-tree";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
+import { toolPruneUnsupportedMessage } from "../../contracts/project-sessions/session-compaction";
 import { shouldRenderMarkdown } from "../../utils/markdown";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
@@ -35,6 +36,7 @@ export interface ConversationComposerStoreProps extends Pick<
   createSideChat?(prompt: string): Promise<boolean>;
   selectModel(value: string): Promise<boolean | void>;
   renameSession?(name: string): Promise<boolean | void>;
+  supportsToolPrune(): boolean;
   toolPruneSession?(entryId: string): Promise<boolean>;
   deliver(input: ConversationDeliveryInput): Promise<boolean | void | { turnId: string }>;
   editMessage(
@@ -284,6 +286,10 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     }
     const builtin = this.builtinCommand(text);
     if (builtin?.name === "toolprune") {
+      if (!this.props.supportsToolPrune()) {
+        this.reportError(new Error(toolPruneUnsupportedMessage));
+        return { handled: true, result: false };
+      }
       const assistantPart = this.props
         .canonicalParts()
         .findLast(

@@ -51,6 +51,17 @@ describe("worktree prompt countdown", () => {
     },
   );
 
+  it("leaves out pruning for an agent that can't", () => {
+    render(
+      <WorktreePromptConfirmation
+        confirmation={{ id: "one", estimatedTokens: 50_001, toolPruneUnsupported: true }}
+        actions={{ confirmingPrompt: false, confirmAgentPrompt: async () => true }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Run" })).toBeTruthy();
+    expect(screen.queryByText(/tool prune/i)).toBeNull();
+  });
+
   it("scopes Enter to the confirmation, leaves composer Enter alone and deduplicates click/Enter/timeout", async () => {
     const { actions } = fixture();
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Unrelated composer" }), {

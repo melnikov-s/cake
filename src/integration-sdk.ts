@@ -64,6 +64,11 @@ export interface IntegrationCapabilities {
    * sessions. Defaults to true when the integration implements `workspace()`.
    */
   readonly remoteWorkspace?: boolean;
+  /**
+   * Sessions implement `pruneTools()`: tool activity can leave the agent's context while the
+   * dialogue stays. Cake offers Tool Prune only where this is declared.
+   */
+  readonly toolPrune?: boolean;
 }
 export interface SessionBinding {
   readonly sessionId: string;
@@ -209,7 +214,15 @@ export interface OpenSessionRequest extends SessionBinding {
   readonly model?: ModelSelection;
   /** Emit in causal order, including settlement even on failure/stop. */
   readonly emit: (event: IntegrationEvent) => void;
+  /**
+   * Moves this Cake session to another native session, for example a pruned copy. Resolves once
+   * Cake has saved it in one step, and only then may you use the new one. If it rejects, stay
+   * with the old one: Cake will open that again. Absent when the session isn't bound.
+   */
+  readonly replaceNativeRef?: (nativeRef: string) => Promise<void>;
 }
+/** `busy` and `unchanged` changed nothing. */
+export type ToolPruneOutcome = "compacted" | "unchanged" | "busy";
 export interface IntegrationInput {
   /** Stable idempotency key, including across reconnects. */
   readonly turnId: string;
@@ -712,6 +725,15 @@ export interface IntegrationSession {
   /** After a restart: reconcile against native receipts, admit unknown IDs once, keep paused inputs queued. */
   recover?(inputs: readonly IntegrationInput[], paused: boolean): Promise<void>;
   configure?(model: ModelSelection): Promise<void>;
+  /**
+   * Take tool calls, tool results and reasoning out of the agent's context, and keep every user
+   * and assistant message in its role and order. Never call a model, summarize, or send the kept
+   * messages again as new input. The original must stay recoverable. Prune in place, or prepare
+   * another native session and switch with `request.replaceNativeRef`. Reject on failure, with
+   * the session as it was. An input whose text is exactly `/toolprune` asks for the same at its
+   * place in the queue: settle it like any other, and go on with the queue even if it fails.
+   */
+  pruneTools?(): Promise<ToolPruneOutcome>;
   history?(cursor: string): Promise<IntegrationSnapshot>;
   fork?(
     messageId: string,
