@@ -170,9 +170,11 @@ it("opens actual nested discussion/retained-worker parts, preserving the public 
   expect(await screen.findByText("Actual immediate parent body")).toBeTruthy();
   expect(within(sidePanel).queryByText("Actual immediate parent body")).toBeNull();
   expect(screen.getByRole("separator", { name: "Resize side chat" })).toBeTruthy();
-  const project = within(screen.getByRole("navigation", { name: "Project identity" }));
+  const project = within(screen.getByRole("navigation", { name: "Conversation identity" }));
   expect(project.getByRole("button", { name: /^alpha$/ })).toBeTruthy();
-  expect(project.queryByRole("button", { name: "alpha conversation" })).toBeNull();
+  expect(
+    project.getByRole("button", { name: "alpha conversation" }).getAttribute("aria-current"),
+  ).toBe("page");
   expect(nestedTranscriptBehaviorFor(fixture.root, nested.chatStore)).toMatchObject({
     workspacePath: "/alpha",
     messageReferenceSessionId: "inner-sidecar",

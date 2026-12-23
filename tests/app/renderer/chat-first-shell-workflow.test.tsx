@@ -42,7 +42,7 @@ it("keeps utilities reachable after closing Workspace and returns from dedicated
     );
   }
   await fixture.user.click(rail().getByRole("button", { name: "Open Cake Chat" }));
-  const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
+  const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
   expect(breadcrumb.getAllByRole("button")).toHaveLength(1);
   expect(breadcrumb.getByRole("button", { name: "Cake Chat" })).toBeTruthy();
   await fixture.user.click(screen.getByRole("button", { name: "Open Workspace" }));

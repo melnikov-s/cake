@@ -42,8 +42,8 @@ export const FocusedConversationLayout = observer(function FocusedConversationLa
   wrapPane,
   onInteract,
 }: FocusedConversationLayoutProps<T>) {
-  const projectIdentityInTitleBar = useContext(WorkspaceChromeContext)?.projectIdentityInTitleBar;
-  const showPaneHeader = compactHeader || !projectIdentityInTitleBar;
+  const titleInTitleBar = useContext(WorkspaceChromeContext)?.titleInTitleBar;
+  const showPaneHeader = compactHeader || !titleInTitleBar;
   const sessionId = store.focusedSessionId;
   if (!sessionId) return null;
   const session = findSession(sessionId);
@@ -88,7 +88,6 @@ export const FocusedConversationLayout = observer(function FocusedConversationLa
           <FocusedConversationPane
             key={sessionId}
             session={session}
-            identitySessionId={compactHeader ? undefined : sessionId}
             chatProps={chatProps}
             wrapPane={wrapPane}
           />

@@ -101,9 +101,12 @@ describe("Agent session navigation workflow", () => {
       await fixture.root.navigationStore.openSession("alpha");
     });
     await fixture.user.click(
-      within(screen.getByRole("navigation", { name: "Project identity" })).getByRole("button", {
-        name: "alpha",
-      }),
+      within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
+        "button",
+        {
+          name: "alpha",
+        },
+      ),
     );
     await waitFor(() =>
       expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(projectChatId),

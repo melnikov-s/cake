@@ -334,7 +334,7 @@ it.each(
     act(() => f.root.projectWorkbenchStore.projectOpenStore.activate("/finance"));
     const link = within(
       screen.getByRole("navigation", {
-        name: "Project identity",
+        name: "Conversation identity",
       }),
     ).getByRole("button", { name: "zombies" });
     await f.user.click(link);
@@ -930,7 +930,7 @@ it("keeps the destination selected and accepts a draft while its authority has n
   );
 });
 
-it("uses sidebar artwork in the title bar, with only the bottom dock showing the session title", async () => {
+it("names every conversation in the title bar, with the sidebar's project artwork", async () => {
   const icon = { mimeType: "image/png", data: "project-artwork" } as const;
   using f = await fixture(undefined, [
     projectRecord({
@@ -942,7 +942,7 @@ it("uses sidebar artwork in the title bar, with only the bottom dock showing the
   ]);
   for (const name of ["Orchard", "Ledger"]) {
     await f.user.click(screen.getByRole("button", { name: `Open Project Chat for ${name}` }));
-    const projectIdentity = screen.getByRole("navigation", { name: "Project identity" });
+    const projectIdentity = screen.getByRole("navigation", { name: "Conversation identity" });
     const breadcrumb = within(projectIdentity);
     expect(projectIdentity.closest('[data-slot="workspace-native-header"]')).not.toBeNull();
     expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
@@ -964,7 +964,6 @@ it("uses sidebar artwork in the title bar, with only the bottom dock showing the
     );
     expect(breadcrumb.getByRole("button", { name }).getAttribute("aria-current")).toBe("page");
     expect(breadcrumb.queryByRole("button", { name: "Project Chat" })).toBeNull();
-    expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
     const open = screen.queryByRole("button", { name: "Open Workspace" });
     if (open) await f.user.click(open);
     const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
@@ -975,8 +974,6 @@ it("uses sidebar artwork in the title bar, with only the bottom dock showing the
   await act(async () => {
     await f.root.navigationStore.openSession("task");
   });
-  const project = within(screen.getByRole("navigation", { name: "Project identity" }));
-  expect(project.getAllByRole("button").map((button) => button.textContent)).toEqual(["Orchard"]);
   expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
   const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
   expect(breadcrumb.getAllByRole("button").map((button) => button.textContent)).toEqual([
@@ -993,11 +990,10 @@ it("uses sidebar artwork in the title bar, with only the bottom dock showing the
   expect(
     breadcrumb.getByRole("button", { name: "Orchard" }).getAttribute("aria-current"),
   ).toBeNull();
-  await f.user.click(project.getByRole("button", { name: "Orchard" }));
+  await f.user.click(breadcrumb.getByRole("button", { name: "Orchard" }));
   expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
   await f.user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
-  expect(screen.queryByRole("navigation", { name: "Project identity" })).toBeNull();
-  const global = within(screen.getByRole("navigation", { name: "Conversation breadcrumb" }));
+  const global = within(screen.getByRole("navigation", { name: "Conversation identity" }));
   expect(global.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cake Chat"]);
   expect(global.getByRole("button", { name: "Cake Chat" }).getAttribute("aria-current")).toBe(
     "page",

@@ -142,11 +142,9 @@ export function createSessionHeaderTitleScenario(
         await page.getByRole("link", { name: "Inspect header worker", exact: true }).click();
         await expect(page.locator('[data-slot="focused-secondary-conversation"]')).toBeVisible();
       }
-      const project = page.getByRole("navigation", { name: "Project identity" });
-      const breadcrumb = projectChat
-        ? project
-        : page.getByRole("navigation", { name: "Conversation identity" });
-      await expect(project.getByRole("button")).toHaveText(["visual-capture-project"]);
+      const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
+      const project = breadcrumb.getByRole("button").first();
+      await expect(project).toHaveText("visual-capture-project");
       await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
       const current = breadcrumb.getByRole("button", { name: title, exact: true });
       await expect(current).toHaveAttribute("aria-current", "page");
@@ -203,16 +201,18 @@ export function createSessionHeaderTitleScenario(
       // Check every breadcrumb and adjacent action's complete bounds and real hit target.
       await expect
         .poll(async () =>
-          project.getByRole("button").evaluate((button) => {
-            const header = button.closest('[data-slot="workspace-native-header"]')!;
-            const modes = header
-              .querySelector('[data-slot="workspace-mode"]')!
-              .getBoundingClientRect();
-            const drag = document
-              .querySelector('[data-slot="window-controls-drag-region"]')!
-              .getBoundingClientRect();
-            const bounds = button.getBoundingClientRect();
-            return Math.min(bounds.left - drag.right, modes.left - bounds.right);
+          breadcrumb.evaluate((nav) => {
+            const header = nav.closest('[data-slot="workspace-native-header"]')!;
+            const rect = (element: Element) => element.getBoundingClientRect();
+            const modes = rect(header.querySelector('[data-slot="workspace-mode"]')!);
+            const actions = rect(header.querySelector('[data-slot="workspace-actions"]')!);
+            const drag = rect(document.querySelector('[data-slot="window-controls-drag-region"]')!);
+            const title = rect(nav);
+            return Math.min(
+              modes.left - drag.right,
+              title.left - modes.right,
+              actions.left - title.right,
+            );
           }),
         )
         .toBeGreaterThanOrEqual(-0.25);
@@ -242,7 +242,7 @@ export function createSessionHeaderTitleScenario(
       await page.getByRole("button", { name: "Main", exact: true }).click();
       await expect(current).toBeVisible();
       // Project navigation still works, and the same session can be reopened.
-      await project.getByRole("button", { name: "visual-capture-project", exact: true }).click();
+      await project.click();
       await expect(
         page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
       ).toBeVisible();

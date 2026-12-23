@@ -105,10 +105,8 @@ for (const { mode, chatSidebarVisible, width } of [
           await expect(address).toHaveValue("about:blank");
         }
       }
-      // Both the chat title bar and tool breadcrumbs link to the owning Project Chat.
-      const breadcrumb = page.getByRole("navigation", {
-        name: /^(Project identity|Conversation breadcrumb)$/,
-      });
+      // The title bar links to the owning Project Chat in every mode.
+      const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
       const projectLink = () => breadcrumb.getByRole("button", { name: "Alpha", exact: true });
       await expect(projectLink()).toBeEnabled();
       const summonQuickChat = () =>

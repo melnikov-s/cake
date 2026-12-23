@@ -59,8 +59,16 @@ export function createIntegrationIconsScenario(base: VisualCaptureScenario): Vis
   return {
     name: "integration-icons",
     description:
-      "Integration icons in the session list, left rail, composer bar and Settings, beside Pi sessions",
-    states: ["sessions", "local-session", "worktree-session", "settings", "picker", "chosen"],
+      "Integration icons in the session list, composer bar and Settings, beside Pi sessions",
+    states: [
+      "sessions",
+      "my-sessions",
+      "local-session",
+      "worktree-session",
+      "settings",
+      "picker",
+      "chosen",
+    ],
     // A session on Claude must never start a claude program installed on this machine.
     environment: (paths) => ({ CAKE_CLAUDE_EXECUTABLE: join(paths.cakeHome, "no-claude") }),
     async seed(paths, theme) {
@@ -134,6 +142,32 @@ export function createIntegrationIconsScenario(base: VisualCaptureScenario): Vis
       return cleanup;
     },
     async prepare(page, state) {
+      if (state === "my-sessions") {
+        await page
+          .getByRole("group", { name: "Workspace content" })
+          .getByRole("button", { name: /^My Sessions/ })
+          .click();
+        const row = page
+          .getByLabel("Session conversations", { exact: true })
+          .locator(".session-item", { hasText: "Speed up the test suite" });
+        await row.click();
+        const center = async (selector: string) => {
+          const box = await row.locator(selector).boundingBox();
+          expect(box).not.toBeNull();
+          return box!.y + box!.height / 2;
+        };
+        const title = await center(".session-title > .truncate");
+        const time = await center("time");
+        expect(
+          Math.abs((await center('[data-slot="session-source"] img')) - title),
+        ).toBeLessThanOrEqual(1);
+        const mark = await center('[data-slot="integration-icon"]');
+        expect(Math.abs(mark - time)).toBeLessThanOrEqual(1);
+        expect(mark).toBeGreaterThan(title);
+        await page.mouse.move(600, 300);
+        await page.waitForFunction(() => document.fonts.status === "loaded");
+        return;
+      }
       if (state.endsWith("session") || state === "sessions") {
         await page
           .getByRole("button", { name: "Open Project Chat for visual-capture-project" })
@@ -174,7 +208,7 @@ export function createIntegrationIconsScenario(base: VisualCaptureScenario): Vis
             .locator(".session-item", { hasText: title })
             .locator('[data-slot="integration-icon"]');
         await expect(icons("Triage the open pull requests")).toHaveAttribute("data-icon", "lake");
-        await expect(icons("Speed up the test suite")).toHaveAttribute("data-icon", "spark");
+        await expect(icons("Speed up the test suite")).toHaveAttribute("data-icon", "image");
         await expect(icons("Summarize the design review")).toHaveAttribute("data-icon", "fallback");
         await expect(icons("Plan the March release")).toHaveCount(0);
         await page.mouse.move(600, 300);

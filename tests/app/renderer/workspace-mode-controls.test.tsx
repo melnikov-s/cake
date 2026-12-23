@@ -344,11 +344,10 @@ describe("Workspace mode navigation", () => {
       expect(separator.classList.contains("w-px")).toBe(true);
       expect(tools.querySelector('[aria-hidden="true"].w-px')).toBeNull();
       expect(actions.classList.contains("overflow-x-auto")).toBe(true);
-      const project = screen.getByRole("navigation", { name: "Project identity" });
+      const project = screen.getByRole("navigation", { name: "Conversation identity" });
       expect(header.contains(project)).toBe(true);
-      expect(project.textContent).toBe("Project");
+      expect(project.textContent).toBe("Project›Editor conversation");
       expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
-      expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();
       return {
         header: header.className,
         titleRow: header.firstElementChild!.className,

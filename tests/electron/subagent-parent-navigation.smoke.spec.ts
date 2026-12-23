@@ -134,7 +134,7 @@ test("global activity and tool inspection can return home through Back, breadcru
       await expect(page.getByRole("region", { name: "Subagent", exact: true })).toBeVisible();
       await expect(
         page
-          .getByRole("navigation", { name: "Conversation breadcrumb" })
+          .getByRole("navigation", { name: "Conversation identity" })
           .getByRole("button", { name: "Inspect navigation boundary", exact: true }),
       ).toHaveAttribute("aria-current", "page");
     };
@@ -157,7 +157,7 @@ test("global activity and tool inspection can return home through Back, breadcru
       await expect(worker).toHaveValue("Retained worker draft");
       if (entry === "breadcrumb")
         await page
-          .getByRole("navigation", { name: "Conversation breadcrumb" })
+          .getByRole("navigation", { name: "Conversation identity" })
           .getByRole("button", { name: "Cake Chat", exact: true })
           .click();
       else if (entry === "rail")

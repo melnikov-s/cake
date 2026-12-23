@@ -11,9 +11,9 @@ async function expectTitlebarAlignment(application: ElectronApplication, page: P
   let lights = await window.evaluate((native) => native.getWindowButtonPosition());
   expect(lights).not.toBeNull();
   let center = lights!.y + 7;
-  const breadcrumb = page.getByRole("navigation", { name: "Project identity" });
+  const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
   const first = breadcrumb.getByRole("button").first();
-  // The shell header carries the breadcrumb and the Workspace toggle on the traffic-light line;
+  // The shell header carries the title and the Workspace toggle on the traffic-light line;
   // the Workspace's own To-dos/Sessions strip sits below it (468c9f44, 3d30e85c).
   const targets = [first, page.getByRole("button", { name: "Close Workspace", exact: true })];
   await expect
@@ -145,7 +145,7 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
       await expect(rail).toHaveCount(0);
       await expect(workspace).not.toHaveAttribute("data-session-id");
       await expect(page.locator('[data-slot="session-pane"]')).toHaveCount(0);
-      await expect(page.getByRole("navigation", { name: "Project identity" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Conversation identity" })).toHaveCount(0);
       await expect(page.getByRole("complementary", { name: "Workspace", exact: true })).toHaveCount(
         0,
       );

@@ -12,8 +12,7 @@ import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
-import { ProjectConversationLink } from "./conversation-breadcrumb";
-import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import { ConversationTitle } from "./conversation-title";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
@@ -45,56 +44,14 @@ export const AppShellLayout = observer(function AppShellLayout({
   const terminal = root.terminalStore;
   const session = root.workspaceSession;
   const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
-  const titleBarProjectPath =
-    conversationPaneVisible && workspaceMode !== "canvas" && !root.props.browserHost
-      ? root.workspaceProjectPath
-      : undefined;
-  const projectIdentityInTitleBar = Boolean(titleBarProjectPath);
+  const titleInTitleBar =
+    conversationPaneVisible && workspaceMode !== "canvas" && !root.props.browserHost;
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
   const applicationView = shell.surface === "settings" || shell.surface === "automations";
   const shellRef = useRef<HTMLElement>(null);
   const [resizingPanel, setResizingPanel] = useState(false);
   const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
-  const [toolPane, setToolPane] = useState<HTMLElement | null>(null);
-  const mainPane = useRef<HTMLDivElement>(null);
-  const safeInsetRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const pane = (workspaceMode && toolPane) || mainPane.current;
-    const safeInset = safeInsetRef.current;
-    const header = modeTarget?.parentElement;
-    if (!pane || !safeInset || !header || !modeTarget) return;
-    const align = () => {
-      const bounds = header.getBoundingClientRect();
-      const primary = pane.getBoundingClientRect();
-      const halfModes = modeTarget.getBoundingClientRect().width / 2;
-      const center = (primary.left + primary.right) / 2;
-      const safeStart = safeInset.getBoundingClientRect().right;
-      // Keep the modes centered over the primary pane when possible. At tight splits,
-      // reserve room for the project icon and an abbreviated name before the modes.
-      const preferredCenter = Math.max(
-        center,
-        safeStart + halfModes + (projectIdentityInTitleBar ? 72 : 0),
-      );
-      const safeCenter =
-        projectIdentityInTitleBar && actionTarget
-          ? Math.max(
-              safeStart + halfModes,
-              Math.min(
-                preferredCenter,
-                actionTarget.getBoundingClientRect().right - halfModes - 36,
-              ),
-            )
-          : preferredCenter;
-      header.style.setProperty("--modes-start", `${safeCenter - halfModes - bounds.left}px`);
-      header.style.setProperty("--modes-center", `${safeCenter - bounds.left}px`);
-      header.style.setProperty("--modes-end", `${safeCenter + halfModes - bounds.left}px`);
-    };
-    align();
-    const observer = new ResizeObserver(align);
-    for (const element of [pane, safeInset, header, modeTarget]) observer.observe(element);
-    return () => observer.disconnect();
-  }, [actionTarget, modeTarget, projectIdentityInTitleBar, toolPane, workspaceMode]);
   const measureRef = useRef<HTMLDivElement>(null);
   const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
@@ -124,9 +81,7 @@ export const AppShellLayout = observer(function AppShellLayout({
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
   return (
-    <WorkspaceChromeContext
-      value={{ mode: modeTarget, actions: actionTarget, projectIdentityInTitleBar, setToolPane }}
-    >
+    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget, titleInTitleBar }}>
       <main
         ref={shellRef}
         onMouseUp={(event) => {
@@ -166,36 +121,27 @@ export const AppShellLayout = observer(function AppShellLayout({
         {conversationPaneVisible && (
           <div
             data-slot="workspace-native-header"
-            className="relative col-span-full row-start-1 flex h-[calc(var(--title-bar-height)+1px)] items-center border-b border-transparent [app-region:drag]"
+            // The title is centered on the window until a side needs the room, then it moves over,
+            // and truncates last.
+            className="relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_minmax(0,max-content)_minmax(min-content,1fr)] items-center border-b border-transparent [app-region:drag]"
           >
-            <div className="flex min-w-0 max-w-[var(--modes-start,50%)] items-center">
+            <div className="flex items-center">
               <div
-                ref={safeInsetRef}
                 data-slot="header-safe-inset"
-                className="flex shrink-0 pl-[max(0.5rem,var(--window-controls-width,0px))]"
+                className="shrink-0 pl-[max(0.5rem,var(--window-controls-width,0px))]"
               />
-              {titleBarProjectPath && (
-                <nav
-                  aria-label="Project identity"
-                  data-slot="window-project-identity"
-                  className="flex min-w-0 items-center overflow-hidden pr-2"
-                >
-                  <ProjectConversationLink
-                    projectPath={titleBarProjectPath}
-                    current={session && isProjectChatSessionId(session.sessionId)}
-                    className="min-w-0 max-w-full focus-visible:ring-inset focus-visible:ring-offset-0"
-                  />
-                </nav>
-              )}
+              <div
+                ref={setModeTarget}
+                data-slot="workspace-mode"
+                className="flex w-max items-center [app-region:no-drag]"
+              />
+            </div>
+            <div data-slot="window-title" className="h-full min-w-0 px-4">
+              {titleInTitleBar && <ConversationTitle />}
             </div>
             <div
-              ref={setModeTarget}
-              data-slot="workspace-mode"
-              className="absolute left-[var(--modes-center,50%)] flex w-max -translate-x-1/2 items-center [app-region:no-drag]"
-            />
-            <div
               ref={setActionTarget}
-              className="absolute inset-y-0 right-14 left-[var(--modes-end,50%)] flex min-w-0 items-center justify-end pl-2"
+              className="flex h-full min-w-0 max-w-[50vw] items-center justify-end pr-14"
             />
           </div>
         )}
@@ -220,7 +166,6 @@ export const AppShellLayout = observer(function AppShellLayout({
           <FullscreenViewportContext value={fullscreenViewport}>
             <ConversationFocusContext.Provider value={true}>
               <div
-                ref={mainPane}
                 data-slot="workspace-surface"
                 className={cn(
                   "flex h-full min-h-0 min-w-0 flex-col",

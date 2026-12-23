@@ -155,16 +155,7 @@ it.each(["alpha", CAKE_CHAT_SESSION_ID, `project-chat:${"1".repeat(64)}`])(
       expect(await within(panel).findByText("Separate side conversation body")).toBeTruthy();
       expect(screen.getByText("Origin conversation body", inMessage)).toBeTruthy();
       expect(within(panel).queryByText("Origin conversation body")).toBeNull();
-      const breadcrumb = within(
-        screen.getByRole("navigation", {
-          name:
-            parentSessionId === "alpha"
-              ? "Conversation identity"
-              : parentSessionId === CAKE_CHAT_SESSION_ID
-                ? "Conversation breadcrumb"
-                : "Project identity",
-        }),
-      );
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
       const ownerTitle =
         parentSessionId === "alpha"
           ? "alpha conversation"

@@ -12,13 +12,12 @@ export function createConversationIdentityScenario(
   return {
     name: "conversation-identity",
     description:
-      "Floating identity on the chat canvas, title ellipsis, and persistent Appearance toggle",
+      "Conversation path in the title bar: centered when it fits, then shifted, then truncated",
     states: [
       "project-chat",
       "long-title",
       "short-title",
       "subagent",
-      "hidden",
       "browser",
       "global-chat",
       "staged",
@@ -64,8 +63,6 @@ export function createConversationIdentityScenario(
       await expect
         .poll(async () => (await page.locator('[data-slot="project-rail"]').boundingBox())?.width)
         .toBe(54);
-      const project = page.getByRole("navigation", { name: "Project identity" });
-      const breadcrumb = page.getByRole("navigation", { name: "Conversation breadcrumb" });
       const identity = page.getByRole("navigation", { name: "Conversation identity" });
       if (state === "subagent") {
         await page.getByRole("link", { name: "Inspect header worker", exact: true }).click();
@@ -94,7 +91,6 @@ export function createConversationIdentityScenario(
         await page.getByRole("button", { name: "New session", exact: true }).click();
         await page.getByRole("option", { name: /visual-capture-project/ }).click();
         await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
-        await expect(project).toHaveText("visual-capture-project");
         await expect(identity).toHaveText("visual-capture-project›New chat");
         await expect(
           identity.getByRole("button", { name: "New chat", exact: true }),
@@ -112,7 +108,6 @@ export function createConversationIdentityScenario(
             .getByRole("group", { name: "Companion content" })
             .getByRole("button", { name: "Chat", exact: true })
             .click();
-          await expect(project).toHaveText("visual-capture-project");
           await expect(identity).toHaveText(staged!);
         }
         await page
@@ -140,8 +135,7 @@ export function createConversationIdentityScenario(
         await expect(
           page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
         ).toBeVisible();
-        await expect(project).toHaveText("visual-capture-project");
-        await expect(identity).toHaveCount(0);
+        await expect(identity).toHaveText("visual-capture-project");
         await expect(
           page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
         ).toHaveCount(0);
@@ -152,7 +146,7 @@ export function createConversationIdentityScenario(
       }
       if (state === "global-chat") {
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-        await expect(breadcrumb).toHaveText("Cake Chat");
+        await expect(identity).toHaveText("Cake Chat");
       } else if (state === "browser") {
         await page.getByRole("button", { name: "Browser", exact: true }).click();
         await expect(
@@ -163,129 +157,58 @@ export function createConversationIdentityScenario(
           .getByRole("button", { name: "Chat", exact: true })
           .click();
       }
-      const eligible = state !== "project-chat" && state !== "global-chat";
-      if (eligible) await expect(identity).toBeVisible();
-      else {
-        await expect(identity).toHaveCount(0);
-        await expect(page.locator('[data-slot="conversation-identity-layout"]')).toHaveCount(0);
-      }
-      const header = state === "global-chat" || state === "browser" ? breadcrumb : project;
-      const beforeHeader = await header.textContent();
+      if (state === "project-chat") await expect(identity).toHaveText("visual-capture-project");
+      const title = await identity.textContent();
       const input = page.getByRole("combobox", { name: /^Message(?: Project Chat| Cake Chat)?$/ });
       await input.fill("Keep this draft");
-      if (state === "hidden") {
-        await page.getByRole("button", { name: "Settings", exact: true }).click();
-        await page.getByRole("button", { name: /^Appearance/ }).click();
-        const toggle = page.getByRole("switch", { name: "Conversation identity tab", exact: true });
-        await expect(toggle).toHaveAttribute("aria-checked", "true");
-        await toggle.click();
-        await page.getByRole("button", { name: "Back to chat", exact: true }).click();
-        await expect(identity).toHaveCount(0);
-        await expect(page.locator('[data-slot="conversation-identity-layout"]')).toHaveCount(0);
-        await expect(header).toHaveText(beforeHeader!);
-        await expect(input).toHaveValue("Keep this draft");
-        // Reopening settings proves saved UI state, not a transient dismissal.
-        await page.getByRole("button", { name: "Settings", exact: true }).click();
-        await page.getByRole("button", { name: /^Appearance/ }).click();
-        await expect(toggle).toHaveAttribute("aria-checked", "false");
-        await page.getByRole("button", { name: "Back to chat", exact: true }).click();
-      } else if (eligible) {
-        const geometry = await identity.evaluate((nav) => {
-          const tab = nav.closest('[data-slot="conversation-identity-tab"]')!;
-          const layout = tab.closest('[data-slot="conversation-identity-layout"]')!;
-          const chat = layout.querySelector('[data-slot="chat"]')!;
-          const composer = layout.querySelector(".workbench-composer")!;
-          const bounds = tab.getBoundingClientRect();
-          const column = layout.getBoundingClientRect();
-          const style = getComputedStyle(tab);
-          const positioner = tab.parentElement!;
-          const positionerStyle = getComputedStyle(positioner);
-          const layoutStyle = getComputedStyle(layout);
-          // Resolve the actual paint behind Chat, including transparent intermediate wrappers.
-          let canvas: Element | null = chat;
-          while (canvas && getComputedStyle(canvas).backgroundColor === "rgba(0, 0, 0, 0)")
-            canvas = canvas.parentElement;
-          const outside = document.elementFromPoint(
-            column.left + 2,
-            bounds.top + bounds.height / 2,
-          );
-          return {
-            centerDelta: bounds.left + bounds.width / 2 - (column.left + column.width / 2),
-            bottomDelta: column.bottom - bounds.bottom,
-            height: bounds.height,
-            width: bounds.width,
-            columnWidth: column.width,
-            canvasBackground: canvas && getComputedStyle(canvas).backgroundColor,
-            layoutBackground: layoutStyle.backgroundColor,
-            positionerPosition: positionerStyle.position,
-            positionerBackground: positionerStyle.backgroundColor,
-            positionerBorder: positionerStyle.borderWidth,
-            positionerShadow: positionerStyle.boxShadow,
-            positionerPointerEvents: positionerStyle.pointerEvents,
-            tabPointerEvents: style.pointerEvents,
-            outsideHitsPositioner: outside === positioner,
-            inside: bounds.left >= column.left && bounds.right <= column.right,
-            chatBottomDelta: column.bottom - chat.getBoundingClientRect().bottom,
-            composerBeforeTab: composer.getBoundingClientRect().bottom <= bounds.top,
-            topRadius: parseFloat(style.borderTopLeftRadius),
-            bottomRadius: parseFloat(style.borderBottomLeftRadius),
-            navOverflow: nav.scrollWidth - nav.clientWidth,
-          };
-        });
+      const geometry = await identity.evaluate((nav) => {
+        const header = nav.closest('[data-slot="workspace-native-header"]')!;
+        const rect = (element: Element) => element.getBoundingClientRect();
+        const bounds = rect(nav);
+        const modes = rect(header.querySelector('[data-slot="workspace-mode"]')!);
+        const actions = rect(header.querySelector('[data-slot="workspace-actions"]')!);
+        const labels = Array.from(nav.querySelectorAll("button > span:last-child"));
+        return {
+          centerDelta: bounds.left + bounds.width / 2 - innerWidth / 2,
+          leftGap: bounds.left - modes.right,
+          rightGap: actions.left - bounds.right,
+          insideHeader: bounds.top >= rect(header).top && bounds.bottom <= rect(header).bottom,
+          truncated: labels.some((label) => label.scrollWidth > label.clientWidth),
+          navOverflow: nav.scrollWidth - nav.clientWidth,
+        };
+      });
+      expect(geometry.insideHeader).toBe(true);
+      // The gaps also keep room to drag the window beside a title that fills its space.
+      expect(geometry.leftGap).toBeGreaterThanOrEqual(15);
+      expect(geometry.rightGap).toBeGreaterThanOrEqual(15);
+      expect(geometry.navOverflow).toBeLessThanOrEqual(1);
+      if (
+        !["long-title", "browser"].includes(state) &&
+        (await page.evaluate(() => innerWidth)) >= 1200
+      ) {
+        expect(geometry.truncated, JSON.stringify(geometry)).toBe(false);
         expect(Math.abs(geometry.centerDelta)).toBeLessThanOrEqual(1);
-        expect(geometry.bottomDelta).toBe(8);
-        expect(geometry.height).toBe(28);
-        expect(geometry.layoutBackground).toBe(geometry.canvasBackground);
-        expect(geometry.positionerPosition).toBe("absolute");
-        expect(geometry.positionerBackground).toBe("rgba(0, 0, 0, 0)");
-        expect(geometry.positionerBorder).toBe("0px");
-        expect(geometry.positionerShadow).toBe("none");
-        expect(geometry.positionerPointerEvents).toBe("none");
-        expect(geometry.tabPointerEvents).toBe("auto");
-        expect(geometry.outsideHitsPositioner).toBe(false);
-        expect(geometry.width).toBeLessThanOrEqual(Math.min(576, geometry.columnWidth - 32));
-        if (state === "short-title") expect(geometry.width).toBeLessThan(geometry.columnWidth / 2);
-        expect(geometry.inside).toBe(true);
-        expect(geometry.chatBottomDelta).toBe(0);
-        expect(geometry.composerBeforeTab).toBe(true);
-        expect(geometry.topRadius).toBeGreaterThan(0);
-        expect(geometry.bottomRadius).toBe(geometry.topRadius);
-        expect(geometry.navOverflow).toBeLessThanOrEqual(1);
-        for (const button of await identity.getByRole("button").all())
-          await button.click({ trial: true });
-        await page.getByRole("button", { name: "Send", exact: true }).click({ trial: true });
-        await expect(input).toHaveValue("Keep this draft");
-        // Native scrolling belongs to the existing transcript, not the identity row.
-        const transcript = page.locator(".transcript").first();
-        await expect(transcript).toHaveCSS("overflow-y", "auto");
-        const scrollTop = await transcript.evaluate((element) => element.scrollTop);
-        const tabTop = (await identity.boundingBox())!.y;
-        await transcript.hover();
-        await page.mouse.wheel(0, -800);
-        if (scrollTop > 0)
-          await expect
-            .poll(() => transcript.evaluate((element) => element.scrollTop))
-            .toBeLessThan(scrollTop);
-        expect((await identity.boundingBox())!.y).toBe(tabTop);
-        await expect(identity).toBeVisible();
-        await expect(header).toHaveText(beforeHeader!);
-        // Exercise real navigation from the floating label, not just its header counterpart.
-        const sessionTitle = await identity.locator('[aria-current="page"]').getAttribute("title");
+      }
+      for (const button of await identity.getByRole("button").all())
+        await button.click({ trial: true });
+      await expect(input).toHaveValue("Keep this draft");
+      if (state === "long-title" || state === "short-title") {
+        const current = await identity.locator('[aria-current="page"]').getAttribute("title");
         await identity.getByRole("button", { name: "visual-capture-project", exact: true }).click();
         await expect(
           page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
         ).toBeVisible();
-        await expect(identity).toHaveCount(0);
+        await expect(identity).toHaveText("visual-capture-project");
         await page.getByRole("button", { name: "Search sessions", exact: true }).click();
-        await page.keyboard.type(sessionTitle!);
+        await page.keyboard.type(current!);
         await page
-          .getByRole("option", { name: new RegExp(sessionTitle!) })
+          .getByRole("option", { name: new RegExp(current!) })
           .first()
           .click();
-        await expect(identity).toBeVisible();
+        await expect(identity).toHaveText(title!);
         await expect(input).toHaveValue("Keep this draft");
-        console.log("CONVERSATION_IDENTITY_GEOMETRY", JSON.stringify({ state, ...geometry }));
       }
+      console.log("CONVERSATION_IDENTITY_GEOMETRY", JSON.stringify({ state, ...geometry }));
       await page.mouse.move(500, 80);
       await expect
         .poll(async () => (await page.locator('[data-slot="project-rail"]').boundingBox())?.width)

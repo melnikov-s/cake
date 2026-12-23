@@ -152,10 +152,10 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     if (!sessionId) throw new Error("Session not promoted");
 
     page = await restart();
-    // The restored rail marks the session before its project's list has been read.
+    // The restored rail names the integration before the project's list has been read.
     await expect(
-      icon(page.getByRole("region", { name: "Recents", exact: true })).first(),
-    ).toHaveAttribute("data-icon", "lake");
+      page.getByRole("region", { name: "Recents", exact: true }).getByRole("button").first(),
+    ).toHaveAttribute("aria-description", `Runs on ${builtin.name}`);
     toggle = await integrations(page);
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(icon(chooseIcon(page))).toHaveAttribute("data-icon", "lake");

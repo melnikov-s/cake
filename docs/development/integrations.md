@@ -29,7 +29,7 @@ Pi runs sessions by default. Other agents plug in as integrations. There are two
      id: "cake.claude",
      name: "Claude",
      description: "Runs your installed Claude Code",
-     icon: "spark",
+     icon: { mimeType: "image/png", data: claudeIcon.slice(claudeIcon.indexOf(",") + 1) },
      load: () => import("./claude/adapter"),
    }
    ```
@@ -45,12 +45,12 @@ Add an entry only once its adapter works; users see every entry. Tests supply th
 
 ## Icons
 
-An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It appears before the title in session lists and search, on the session's tile in the left rail, and in the bar above the composer. The `#` picker shows it in its integration selector, on each section and beside each integration's presets and matches; the inserted chip names the integration in text only.
+An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It leads the line under the title in session lists and search, and appears in the bar above the composer. The left rail's tiles are too small for it, so they name the integration in their tooltip. The `#` picker shows it in its integration selector, on each section and beside each integration's presets and matches; the inserted chip names the integration in text only.
 
 **Which icon is shown**, for example for Aquifer:
 
 1. The one the user chose in **Settings → Integrations**, by clicking the icon beside the name. **Reset** removes the choice.
-2. Otherwise the integration's own, such as `icon: "lake"` in its default export. A built-in integration lists it in `builtinIntegrations.ts`, so its sessions keep it while it is off.
+2. Otherwise the integration's own, such as `icon: "lake"` in its default export. A built-in integration lists it in `builtinIntegrations.ts`, so its sessions keep it while it is off. For a vendor's logo, keep a small PNG in the integration's folder and import it with `?inline`, as Claude does.
 3. Otherwise a plug.
 
 An agent can use `settings.integrations.set-icon` with `{ "id": "aquifer", "icon": "river" }`, `{ "icon": { "path": "~/lake.png" } }`, or `{ "icon": null }` to reset.

@@ -72,7 +72,9 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await page.mouse.move(690, 300);
     const modes = page.getByRole("group", { name: "Conversation workspace" });
     const paneTitle = page.locator('[data-slot="workspace-title"]');
-    const projectIdentity = page.getByRole("navigation", { name: "Project identity" });
+    const projectIdentity = page
+      .locator('[data-slot="window-title"]')
+      .getByRole("navigation", { name: "Conversation identity" });
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     const todos = workspace.getByRole("button", { name: /^To-dos/ });
     const widgets = workspace.getByRole("button", { name: "Widgets", exact: true });
@@ -93,7 +95,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       const geometry = await modes.evaluate((element) => {
         const mode = element.getBoundingClientRect();
         const header = element.closest('[data-slot="workspace-native-header"]')!;
-        const project = header.querySelector('[data-slot="window-project-identity"]');
+        const identity = header.querySelector('[data-slot="window-title"] nav');
         const title = document.querySelector('[data-slot="workspace-title"]');
         const safeInset = header
           .querySelector('[data-slot="header-safe-inset"]')!
@@ -103,9 +105,12 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
         return {
           clearsToggle: mode.right <= toggle.getBoundingClientRect().left,
           clearsControls: mode.left >= controls.getBoundingClientRect().right,
-          titleInPlace: project
-            ? project.getBoundingClientRect().left >= safeInset.right &&
-              project.getBoundingClientRect().right <= mode.left
+          modesLead: mode.left - safeInset.right < 1,
+          titleInPlace: identity
+            ? identity.getBoundingClientRect().left >= mode.right &&
+              identity.getBoundingClientRect().right <=
+                header.querySelector('[data-slot="workspace-actions"]')!.getBoundingClientRect()
+                  .left
             : title!.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
           fits: document.documentElement.scrollWidth === innerWidth,
         };
@@ -113,6 +118,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       expect(geometry).toMatchObject({
         clearsControls: true,
         clearsToggle: true,
+        modesLead: true,
         titleInPlace: true,
         fits: true,
       });
@@ -120,17 +126,6 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
         const box = (await locator.boundingBox())!;
         return box.x + box.width / 2;
       };
-      await expect
-        .poll(async () => {
-          const mode = (await modes.boundingBox())!;
-          const safeInset = (await page.locator('[data-slot="header-safe-inset"]').boundingBox())!;
-          const expected = Math.max(
-            await center(primary),
-            safeInset.x + safeInset.width + mode.width / 2 + (canvas ? 0 : 72),
-          );
-          return Math.abs(mode.x + mode.width / 2 - expected);
-        })
-        .toBeLessThan(1.1);
       if (pane) {
         const strip = pane.locator('[data-slot="workspace-tab-strip"]');
         const surface = pane.locator('[data-slot="workspace-navigator-surface"]');

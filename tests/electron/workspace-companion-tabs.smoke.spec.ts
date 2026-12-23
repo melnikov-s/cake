@@ -136,9 +136,10 @@ for (const theme of ["dark", "light"] as const) {
         expect(accessoryHeader.y).toBe(header.y + header.height + 1);
         expect(accessoryHeader.height).toBe(44);
         const modes = (await modeSelector.boundingBox())!;
-        // Title-bar modes are centered on the window, not the workspace header (3d1fb588).
-        const windowWidth = await page.evaluate(() => innerWidth);
-        expect(Math.abs(modes.x + modes.width / 2 - windowWidth / 2)).toBeLessThanOrEqual(1);
+        // Title-bar modes start right after the window controls, leaving the middle to the title.
+        const inset = (await page.locator('[data-slot="header-safe-inset"]').boundingBox())!;
+        expect(modes.x).toBeGreaterThanOrEqual(inset.x + inset.width);
+        expect(modes.x - (inset.x + inset.width)).toBeLessThanOrEqual(8);
         const actions = (await page.locator('[data-slot="workspace-actions"]').boundingBox())!;
         const toggle = (await page.locator('[data-slot="shell-workspace-toggle"]').boundingBox())!;
         expect(actions.x).toBeGreaterThan(modes.x + modes.width);

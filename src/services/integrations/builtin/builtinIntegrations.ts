@@ -1,5 +1,6 @@
 import type { IntegrationIcon } from "../../../contracts/integrations/icons";
 import type { CakeIntegration, IntegrationHistory } from "../../../integration-sdk";
+import claudeIcon from "./claude/claude-icon.png?inline";
 
 /** An official integration that ships inside Cake. Everything except `load` is static, so
  * Cake can list it while it is off without evaluating any of its code. */
@@ -31,7 +32,8 @@ export const builtinIntegrations: readonly BuiltinIntegration[] = [
     name: "Claude",
     agentName: "Claude Code",
     description: "Runs sessions on your installed Claude Code, with your own sign-in and settings.",
-    icon: "spark",
+    // Claude's own mark, from https://claude.ai/favicon.svg.
+    icon: { mimeType: "image/png", data: claudeIcon.slice(claudeIcon.indexOf(",") + 1) },
     load: () => import("./claude/adapter"),
     readHistory: async (dataDir) => {
       const { claudeHistory } = await import("./claude/history");

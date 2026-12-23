@@ -179,16 +179,7 @@ it.each(["normal", "vscode", "browser"] as const)(
         document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id"),
       ).toBe(id);
       expect(await screen.findByText(body, inMessage)).toBeDefined();
-      const breadcrumb = within(
-        screen.getByRole("navigation", {
-          name:
-            id === projectChatId
-              ? "Project identity"
-              : id === CAKE_CHAT_SESSION_ID
-                ? "Conversation breadcrumb"
-                : "Conversation identity",
-        }),
-      );
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Conversation identity" }));
       expect(
         breadcrumb
           .getAllByRole("button")

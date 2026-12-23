@@ -154,7 +154,7 @@ for (const theme of ["light", "dark"] as const) {
       });
       const button = (await back.boundingBox())!;
       const projectBounds = (await header
-        .getByRole("navigation", { name: "Project identity" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .boundingBox())!;
       await expect(back).toHaveCount(1);
       expect(button.x).toBeGreaterThan(projectBounds.x + projectBounds.width);
@@ -225,7 +225,10 @@ for (const theme of ["light", "dark"] as const) {
       const workspace = page.locator('[data-slot="workspace"]');
       const narrowWorkspace = await workspace.boundingBox();
       expect((await transcript.boundingBox())!.y).toBeGreaterThan(narrow.y + narrow.height);
-      expect(narrow.x).toBeGreaterThanOrEqual(projectBounds.x);
+      const narrowTitle = (await header
+        .getByRole("navigation", { name: "Conversation identity" })
+        .boundingBox())!;
+      expect(narrow.x).toBeGreaterThanOrEqual(narrowTitle.x + narrowTitle.width);
       expect(narrow.x + narrow.width).toBeLessThan(480);
       expect(
         await back.evaluate((element) => {
@@ -253,7 +256,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
       ).toBeVisible();
-      const global = page.getByRole("navigation", { name: "Conversation breadcrumb" });
+      const global = page.getByRole("navigation", { name: "Conversation identity" });
       await expect(global.getByRole("button")).toHaveText(["Cake Chat"]);
       await expect(global.getByRole("button", { name: "Cake Chat", exact: true })).toHaveAttribute(
         "aria-current",

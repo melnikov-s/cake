@@ -8,7 +8,7 @@ import { buildIdentity } from "./build-identity.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-/** Bundle Cake source and raw prompts; reuse the installed Node dependencies. */
+/** Bundle Cake source, raw prompts and inline images; reuse the installed Node dependencies. */
 export const serverBuildOptions = {
   absWorkingDir: root,
   define: { __CAKE_BUILD_ID__: JSON.stringify(buildIdentity()) },
@@ -28,6 +28,19 @@ export const serverBuildOptions = {
         builder.onLoad({ filter: /.*/, namespace: "raw" }, async (args) => ({
           contents: await readFile(args.path, "utf8"),
           loader: "text",
+        }));
+      },
+    },
+    {
+      name: "inline-assets",
+      setup(builder) {
+        builder.onResolve({ filter: /\?inline$/ }, (args) => ({
+          path: resolve(args.resolveDir, args.path.slice(0, -7)),
+          namespace: "inline",
+        }));
+        builder.onLoad({ filter: /.*/, namespace: "inline" }, async (args) => ({
+          contents: await readFile(args.path),
+          loader: "dataurl",
         }));
       },
     },

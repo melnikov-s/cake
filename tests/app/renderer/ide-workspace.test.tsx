@@ -191,13 +191,13 @@ describe("IDE conversation workflows", () => {
         mode === "browser"
           ? await screen.findByLabelText("Browser viewport")
           : await screen.findByTitle("VS Code workspace");
-      // The rail's Recents row, companion header and Project Session identity dock. The title
-      // bar names only the project (DESIGN.md).
+      // The rail's Recents row and the title bar; the companion doesn't repeat it.
       expect(
         screen
           .getAllByText("Editor conversation")
-          .map((label) => label.closest("nav")?.getAttribute("aria-label") ?? label.tagName),
-      ).toEqual(["Projects and global utilities", "STRONG", "Conversation identity"]);
+          .map((label) => label.closest("nav")?.getAttribute("aria-label") ?? label.tagName)
+          .sort(),
+      ).toEqual(["Conversation identity", "Projects and global utilities"].sort());
       expect(screen.queryByLabelText("Open side chats")).toBeNull();
       expect(await screen.findByText("Because it preserves state.")).toBeDefined();
       expect(screen.getByRole("combobox", { name: "Reply to selection side chat" })).toBeDefined();

@@ -20,7 +20,6 @@ const AppearanceChanges = Schema.Struct({
   darkTheme: Schema.optionalKey(ColorThemeChoice),
   projectAvatarsEnabled: Schema.optionalKey(Schema.Boolean),
   sessionAvatarsEnabled: Schema.optionalKey(Schema.Boolean),
-  conversationIdentityEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarCharactersEnabled: Schema.optionalKey(Schema.Boolean),
   workLogViewMode: Schema.optionalKey(Schema.Literals(["auto", "diff", "log"])),
   workLogsExpansion: Schema.optionalKey(

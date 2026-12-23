@@ -199,7 +199,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
       await expect(sideChat.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
       // The breadcrumb's root replaced the separate Return to … Chat button (7be418ba).
       await page
-        .getByRole("navigation", { name: "Project identity" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .getByRole("button")
         .first()
         .click();
@@ -601,7 +601,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await expect(titledSideChat).toHaveCount(0);
     expect(requests).toHaveLength(beforeSide + 1);
     await page
-      .getByRole("navigation", { name: "Project identity" })
+      .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: "Zombies", exact: true })
       .click();
     const imported = page.locator('[data-slot="side-chat-import"]');

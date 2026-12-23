@@ -8,9 +8,7 @@ import { openSettings } from "./fixtures/workspace-navigation";
 
 async function headerGeometry(page: Page) {
   return page.locator('[data-slot="workspace-native-header"]').evaluate((header) => {
-    const project = header.querySelector('[data-slot="window-project-identity"]');
-    const title = project!.querySelector("button")!;
-    const titleBounds = title.getBoundingClientRect();
+    const title = header.querySelector('[data-slot="window-title"] nav')!.getBoundingClientRect();
     const mode = header
       .querySelector('[role="group"][aria-label="Conversation workspace"]')!
       .getBoundingClientRect();
@@ -18,24 +16,17 @@ async function headerGeometry(page: Page) {
       .querySelector('[data-slot="window-controls-drag-region"]')!
       .getBoundingClientRect();
     const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
-    const primary = (
-      document.querySelector(
-        'section[aria-label="VS Code workspace"], section[aria-label="Browser workspace"]',
-      ) ?? document.querySelector('[data-slot="workspace-surface"]')!
-    ).getBoundingClientRect();
+    const actions = header
+      .querySelector('[data-slot="workspace-actions"]')!
+      .getBoundingClientRect();
     const safeInset = header
       .querySelector('[data-slot="header-safe-inset"]')!
       .getBoundingClientRect();
     return {
-      titleLeft: titleBounds.left,
-      projectOnly: !document.querySelector('[data-slot="workspace-title"]'),
-      projectFits:
-        project !== null && titleBounds.left >= safeInset.right && titleBounds.right <= mode.left,
-      modeCenter: (mode.left + mode.right) / 2,
-      paneCenter: Math.max(
-        (primary.left + primary.right) / 2,
-        safeInset.right + mode.width / 2 + (project ? 72 : 0),
-      ),
+      modesLeft: mode.left,
+      modesLead: Math.abs(mode.left - safeInset.right) < 1,
+      titleOnce: !document.querySelector('[data-slot="workspace-title"]'),
+      titleFits: title.left >= mode.right && title.right <= actions.left,
       dragRight: drag.right,
       dragWidth: drag.width,
       overflow: document.documentElement.scrollWidth > innerWidth,
@@ -94,13 +85,13 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     await application.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 800),
     );
-    await expect(page.locator('[data-slot="workspace-header"]')).toBeVisible();
+    await expect(page.locator('[data-slot="window-title"]')).toHaveText("Cake Chat");
     await page
       .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
       .click();
     const main = await headerGeometry(page);
-    expect(main.projectFits).toBe(true);
-    expect(main.modeCenter).toBeCloseTo(main.paneCenter, 0);
+    expect(main.titleFits).toBe(true);
+    expect(main.modesLead).toBe(true);
     // VS Code honors the shared left-toolbar preference rather than hiding the rail itself
     // (fbe27cc8): turn on Auto-hide in Settings → Appearance, as a user would.
     await openSettings(page);
@@ -137,15 +128,10 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     await expect(rail).toHaveAttribute("data-auto-hide", "true");
     const nativeMac = process.platform === "darwin";
     const verify = async () => {
-      await expect
-        .poll(async () => {
-          const { modeCenter, paneCenter } = await headerGeometry(page);
-          return Math.abs(modeCenter - paneCenter);
-        })
-        .toBeLessThan(0.5);
+      await expect.poll(async () => (await headerGeometry(page)).titleFits).toBe(true);
       const geometry = await headerGeometry(page);
-      expect(geometry.projectOnly).toBe(true);
-      expect(geometry.projectFits).toBe(true);
+      expect(geometry.modesLead).toBe(true);
+      expect(geometry.titleOnce).toBe(true);
       expect(geometry.overflow).toBe(false);
       if (nativeMac) expect(geometry.buttonsSafe).toBe(true);
       return geometry;
@@ -156,11 +142,11 @@ test("VS Code header clears native controls through mode, rail and narrow-window
         BrowserWindow.getAllWindows()[0]!.getWindowButtonPosition(),
       );
       expect(lights).not.toBeNull();
-      expect(hidden.titleLeft).toBeGreaterThanOrEqual(hidden.dragRight);
+      expect(hidden.modesLeft).toBeGreaterThanOrEqual(hidden.dragRight);
       expect(hidden.dragRight).toBeGreaterThan(lights!.x + 2 * 23 + 14);
     }
     const home = page
-      .getByRole("navigation", { name: "Project identity" })
+      .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: projectName });
     await expect(home).toHaveCSS("-webkit-app-region", "no-drag");
     await expect(page.locator('[data-slot="workspace-native-header"]')).toHaveCSS(

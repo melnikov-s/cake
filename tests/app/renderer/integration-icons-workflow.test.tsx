@@ -115,7 +115,7 @@ describe("integration icons", () => {
     ]);
   });
 
-  it("marks integration sessions, and only those, in the session list, rail and composer bar", async () => {
+  it("marks integration sessions, and only those, in the session list and composer bar", async () => {
     let entries: IntegrationPluginInfo[] = [pi, aquifer, claude];
     const list = vi.fn<Client["integrationPlugins"]["list"]>(async () => entries);
     const sessions = [
@@ -170,13 +170,12 @@ describe("integration icons", () => {
     view.rerender(surfaces(opened));
     const places = (sessionId: string) => [
       kind(view.container.querySelector(`.session-item[data-session-id="${sessionId}"]`)),
-      kind(screen.getByRole("button", { name: `Open ${sessionId} in Project` })),
       kind(screen.getByTestId(`bar-${sessionId}`)),
     ];
-    expect(places("cloud")).toEqual(["lake", "lake", "lake"]);
-    expect(places("local")).toEqual(["fallback", "fallback", "fallback"]);
-    expect(places("gone")).toEqual(["fallback", "fallback", "fallback"]);
-    expect(places("plain")).toEqual([undefined, undefined, undefined]);
+    expect(places("cloud")).toEqual(["lake", "lake"]);
+    expect(places("local")).toEqual(["fallback", "fallback"]);
+    expect(places("gone")).toEqual(["fallback", "fallback"]);
+    expect(places("plain")).toEqual([undefined, undefined]);
     expect(screen.getByTestId("bar-local").textContent).toBe("Claude");
 
     // The screenshot destination menu runs in its own window, so it is told which icons to show.
@@ -189,11 +188,11 @@ describe("integration icons", () => {
     // Another window's change arrives as a new listing.
     entries = [pi, { ...aquifer, icon: image, iconChosen: true }, { ...claude, icon: "spark" }];
     await act(async () => root.modelCatalogStore.integrations.load());
-    expect(places("cloud")).toEqual(["image", "image", "image"]);
-    expect(places("local")).toEqual(["spark", "spark", "spark"]);
+    expect(places("cloud")).toEqual(["image", "image"]);
+    expect(places("local")).toEqual(["spark", "spark"]);
   });
 
-  it("marks a recent session after a restart, before the session list has been opened", async () => {
+  it("names a recent session's integration without an icon after a restart, before the session list has been opened", async () => {
     using f = createRendererStoreFixture({
       projects: [project],
       client: { integrationPlugins: { list: async () => [pi, aquifer] } },
@@ -236,7 +235,8 @@ describe("integration icons", () => {
     const recent = await screen.findByRole("button", {
       name: "Open Cloud work in Project",
     });
-    await waitFor(() => expect(kind(recent)).toBe("lake"));
-    expect(recent.getAttribute("aria-description")).toBe("Runs on Aquifer");
+    await waitFor(() => expect(recent.getAttribute("aria-description")).toBe("Runs on Aquifer"));
+    // The small tile already carries the project icon and a status dot.
+    expect(iconIn(recent)).toBeUndefined();
   });
 });

@@ -204,37 +204,25 @@ it.each(
   (["project", "cake-chat", "global-chat"] as const).flatMap((kind) =>
     (["browser", "vscode"] as const).map((mode) => ({ kind, mode })),
   ),
-)(
-  "$kind $mode companion only docks Project Session identity and removes the row when disabled",
-  ({ kind, mode }) => {
-    using f = renderWorkspace(kind, mode);
-    expect(f.root.settingsStore.appearance.sessionAvatarsEnabled).toBe(true);
-    expect(document.querySelector('[data-slot="composer-leading-accessory"]')).toBeNull();
-    if (kind === "project") {
-      const identity = screen.getByRole("navigation", { name: "Conversation identity" });
-      expect(identity.closest('[aria-label="Current conversation companion"]')).not.toBeNull();
-      expect(identity.textContent).toContain("Project");
-      expect(identity.textContent).toContain("Project task");
-    } else {
-      expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
-      expect(document.querySelector('[data-slot="conversation-identity-layout"]')).toBeNull();
-    }
-    act(() => f.root.settingsStore.appearance.setConversationIdentityEnabled(false));
-    expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
-    expect(document.querySelector('[data-slot="conversation-identity-layout"]')).toBeNull();
-    expect(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).toBeDefined();
-    expect(
-      screen.getByRole("combobox", {
-        name:
-          kind === "project"
-            ? "Message"
-            : kind === "global-chat"
-              ? "Message Cake Chat"
-              : "Message Project Chat",
-      }),
-    ).toBeDefined();
-  },
-);
+)("$kind $mode names the conversation once, in the tool header", ({ kind, mode }) => {
+  using f = renderWorkspace(kind, mode);
+  expect(f.root.settingsStore.appearance.sessionAvatarsEnabled).toBe(true);
+  expect(document.querySelector('[data-slot="composer-leading-accessory"]')).toBeNull();
+  // Outside the app shell there is no title bar, so the tool header names the conversation.
+  const identity = screen.getByRole("navigation", { name: "Conversation identity" });
+  expect(identity.closest('[aria-label="Current conversation companion"]')).toBeNull();
+  if (kind === "project") expect(identity.textContent).toBe("Project›Project task");
+  expect(
+    screen.getByRole("combobox", {
+      name:
+        kind === "project"
+          ? "Message"
+          : kind === "global-chat"
+            ? "Message Cake Chat"
+            : "Message Project Chat",
+    }),
+  ).toBeDefined();
+});
 
 it.each<Mode>(["browser", "vscode"])(
   "%s companion toggles and switches transcript to-do focus like the header clear action",
@@ -972,7 +960,7 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       });
       expect(screen.getByRole("combobox", { name: "Message about selected text" })).toBeDefined();
       await f.user.click(
-        within(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).getByRole(
+        within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
           "button",
           { name: kind === "project" ? "Project task" : "Project" },
         ),

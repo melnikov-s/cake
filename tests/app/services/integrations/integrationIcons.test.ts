@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
-import { Effect, FileSystem, Layer, Schema } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import { RpcTest } from "effect/rpc";
 import { expect } from "vitest";
 import { IntegrationIcon } from "../../../../src/contracts/integrations/icons";
@@ -24,6 +24,7 @@ import {
   IntegrationPlugins,
   IntegrationPluginsLive,
 } from "../../../../src/services/integrations/plugins/IntegrationPlugins";
+import { usableIcon } from "../../../../src/services/integrations/plugins/integrationIcons";
 import { fakeClientEvents } from "../../../helpers/fakes/clientEvents";
 import { fakeRendererRequestCoordinator } from "../../../helpers/fakes/rendererRequestCoordinator";
 
@@ -168,13 +169,15 @@ it.effect("damaged saved choices fall back to the integration's own icon, one by
   }).pipe(Effect.provide(platform)),
 );
 
-it.effect("Claude has an icon while it is off, so its sessions stay recognizable", () =>
+it.effect("Claude shows its own logo while it is off, so its sessions stay recognizable", () =>
   Effect.gen(function* () {
     const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const { icon } = yield* shown("cake.claude").pipe(
       Effect.provide(cake(directory, builtinIntegrations)),
     );
-    expect(Schema.is(IntegrationIcon)(icon)).toBe(true);
+    if (!(icon instanceof Object)) return expect.fail("Claude's logo is an image");
+    // Only bytes that really are an image can be shown.
+    expect(usableIcon(icon)).toEqual(icon);
   }).pipe(Effect.provide(platform)),
 );
 

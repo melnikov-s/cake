@@ -67,7 +67,7 @@ for (const theme of ["dark", "light"] as const) {
         page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
       ).toBeVisible();
       const header = page.locator('[data-slot="workspace-native-header"]');
-      const identity = header.getByRole("navigation", { name: "Project identity" });
+      const identity = header.getByRole("navigation", { name: "Conversation identity" });
       await expect(identity.getByRole("button")).toHaveText([name]);
       await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
       const projectButton = identity.getByRole("button", { name, exact: true });
@@ -115,9 +115,9 @@ for (const theme of ["dark", "light"] as const) {
               return {
                 separated:
                   controls.right <= safeInset.right &&
-                  safeInset.right <= bounds.left &&
-                  bounds.right <= modes.left &&
-                  modes.right <= actions.left &&
+                  safeInset.right <= modes.left &&
+                  modes.right <= bounds.left &&
+                  bounds.right <= actions.left &&
                   actions.right <= shell.left,
                 avatarFits: artwork.left >= bounds.left && artwork.right <= bounds.right,
                 hasEllipsis:

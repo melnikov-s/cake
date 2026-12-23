@@ -145,7 +145,7 @@ test("resolves and restores a selected session with an idle queued reply", async
     await selectedSession.locator(".session-resolve-action").click();
     await expect(
       page
-        .getByRole("navigation", { name: "Project identity" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .getByRole("button", { name: "project", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await expect(page.locator('[data-slot="session-pane"]')).toHaveAttribute(

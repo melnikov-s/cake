@@ -365,7 +365,7 @@ it.each(["breadcrumb", "rail", "menu"] as const)(
       await act(async () => fixture.root.navigationStore.openCakeChat(CAKE_CHAT_SESSION_ID));
       expect(screen.getByRole("region", { name: "Subagent" })).toBeDefined();
       await fixture.user.click(
-        within(screen.getByRole("navigation", { name: "Conversation breadcrumb" })).getByRole(
+        within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
           "button",
           { name: "Cake Chat" },
         ),
@@ -396,9 +396,12 @@ it.each(["breadcrumb", "rail"] as const)(
     await inspectWorker(fixture, "tool");
     if (entry === "breadcrumb")
       await fixture.user.click(
-        within(screen.getByRole("navigation", { name: "Project identity" })).getByRole("button", {
-          name: "alpha",
-        }),
+        within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
+          "button",
+          {
+            name: "alpha",
+          },
+        ),
       );
     else
       await fixture.user.click(screen.getByRole("button", { name: "Open Project Chat for alpha" }));

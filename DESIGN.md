@@ -80,8 +80,9 @@ the focused project with fixed My Sessions and Delegated section labels. Without
 a focused project, All Sessions retains the grouped list of registered projects.
 My Sessions lists unresolved families containing a User Session across registered
 projects, with each row's project icon beside its title. Everywhere a session is listed, and
-in the bar above the composer, a small colored tile marks one that runs on an integration;
-Pi sessions stay unmarked. Parents start collapsed;
+in the bar above the composer, a small icon marks one that runs on an integration;
+Pi sessions stay unmarked. In a session row it leads the metadata line, smaller than and
+never beside the project icon. The left rail names it only in the tooltip. Parents start collapsed;
 search reveals matching descendants and their ancestors. Unread settled roots come
 first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;
@@ -103,14 +104,14 @@ breadcrumbs show the conversation's full ownership path and a direct route home.
 
 The shared [app shell](src/renderer/components/app-shell-layout.tsx) owns the macOS
 arrangement: traffic-light-safe titlebar drag regions, project rail, central work
-surface, and resizable Workspace accessory. Center the mode switcher above the primary
-pane and the Workspace strip separately within the right pane. Follow the split as it
-resizes or closes. In desktop project conversations, put the project icon and
-name next to the history controls in the title bar. The project opens Project
-Chat; the conversation identity dock keeps the session title and its ownership
-path below the composer. Code and Browser keep the project identity in the same
-title bar and retain their tool controls and companion conversation title below.
-Canvas retains its own header inside the shell. The shared
+surface, and resizable Workspace accessory. The mode switcher follows the traffic
+lights. In desktop conversations the rest of the title bar holds the conversation
+title and its clickable ownership path, starting with the project icon and name;
+the project opens Project Chat. This is the only place the title appears: chat
+panes, tool companions and the composer do not repeat it. Center it on the window
+while it fits, let it move over when either side needs the room, and truncate last,
+shortening the project name before the title. Center the Workspace strip within the
+right pane. Canvas retains its own header inside the shell. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.

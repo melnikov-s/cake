@@ -49,11 +49,8 @@ describe("Session identity workflows", () => {
       throw new Error("First start rejected");
     });
     using fixture = renderSessionIdentity({ client: { projectSessions: { start } } });
-    const dock = () => screen.getByRole("navigation", { name: "Conversation identity" });
-    expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe(
-      "Project",
-    );
-    expect(dock().textContent).toBe("Project›New chat");
+    const title = () => screen.getByRole("navigation", { name: "Conversation identity" });
+    expect(title().textContent).toBe("Project›New chat");
     act(() =>
       fixture.root.sessionRegistry.pendingSessions
         .conversation("staged-original")!
@@ -61,25 +58,16 @@ describe("Session identity workflows", () => {
     );
     for (const mode of ["Browser", "VS Code"]) {
       await fixture.user.click(screen.getByRole("button", { name: mode }));
-      // Tool modes keep the project in the title bar and the conversation in the companion.
-      expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe(
-        "Project",
-      );
-      expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();
-      expect(screen.getByText("Manual staged title", { selector: "strong" })).toBeDefined();
-      expect(dock().textContent).toBe("Project›Manual staged title");
+      expect(screen.queryByText("Manual staged title", { selector: "strong" })).toBeNull();
+      expect(title().textContent).toBe("Project›Manual staged title");
     }
     await fixture.user.click(screen.getByRole("button", { name: "Main" }));
-    expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();
-    expect(dock().textContent).toBe("Project›Manual staged title");
+    expect(title().textContent).toBe("Project›Manual staged title");
     await fixture.user.type(inputs()[0]!, "Start this session");
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("First start rejected", { exact: true })).toBeDefined();
     expect(start).toHaveBeenCalledOnce();
-    expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe(
-      "Project",
-    );
-    expect(dock().textContent).toBe("Project›Manual staged title");
+    expect(title().textContent).toBe("Project›Manual staged title");
     expect(fixture.root.sessionCatalogStore.find("staged-original")).toBeUndefined();
   });
 

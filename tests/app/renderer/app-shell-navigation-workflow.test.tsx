@@ -440,7 +440,7 @@ describe("App shell navigation workflow", () => {
       ).toBeNull();
       expect(document.querySelector('[data-slot="session-pane"]')).toBeNull();
       expect(screen.queryByRole("complementary", { name: "Workspace" })).toBeNull();
-      expect(screen.queryByRole("navigation", { name: "Conversation breadcrumb" })).toBeNull();
+      expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
       expect(
         document.querySelector('[aria-label^="Open Project Chat for"][aria-current="page"]'),
       ).toBeNull();
@@ -609,7 +609,7 @@ describe("App shell navigation workflow", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
       expect(
-        within(screen.getByRole("navigation", { name: "Project identity" }))
+        within(screen.getByRole("navigation", { name: "Conversation identity" }))
           .getByRole("button", { name: "beta" })
           .getAttribute("aria-current"),
       ).toBe("page");
@@ -744,7 +744,9 @@ describe("App shell navigation workflow", () => {
       );
       expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
       expect(screen.queryByTestId("resolved-session-notice")).toBeNull();
-      expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
+      expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toBe(
+        "beta",
+      );
       expect(fixture.root.sessionLayoutStore.history).not.toContain("beta");
       // Retained observers can finish landing receipts; their composer is no longer displayed.
       expect(fixture.root.sessionRegistry.findSession("beta")).toBe(session);
@@ -806,8 +808,9 @@ describe("App shell navigation workflow", () => {
       );
       expect(await screen.findByText("Owning project transcript", inMessage)).toBeDefined();
       expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeDefined();
-      expect(screen.getByRole("navigation", { name: "Project identity" }).textContent).toBe("beta");
-      expect(screen.queryByRole("navigation", { name: "Conversation identity" })).toBeNull();
+      expect(screen.getByRole("navigation", { name: "Conversation identity" }).textContent).toBe(
+        "beta",
+      );
       expect(fixture.root.sessionLayoutStore.history).not.toContain("beta");
     },
   );

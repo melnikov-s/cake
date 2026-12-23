@@ -211,7 +211,9 @@ export const SessionListItem = observer(function SessionListItem({
   );
   const titleSource =
     source?.kind === "project" && source.placement === "title" ? source : undefined;
-  const hasDescription = Boolean((source && !titleSource) || hasActivityTime || branch || hasStats);
+  const hasDescription = Boolean(
+    integration || (source && !titleSource) || hasActivityTime || branch || hasStats,
+  );
   return (
     <div
       ref={rowRef}
@@ -324,7 +326,7 @@ export const SessionListItem = observer(function SessionListItem({
                   data-slot="session-source"
                   title={titleSource.name}
                   aria-hidden="true"
-                  className="shrink-0"
+                  className="flex shrink-0"
                 >
                   <Avatar
                     kind="project"
@@ -335,9 +337,7 @@ export const SessionListItem = observer(function SessionListItem({
                   />
                 </span>
               )}
-              {integration && <IntegrationIcon integration={integration} decorative />}
               <span className="truncate">{session.title}</span>
-              {integration && <span className="sr-only"> {integration.name}</span>}
               {integrationUnavailable && (
                 <span className="shrink-0 text-xs text-muted-foreground">Unavailable</span>
               )}
@@ -366,6 +366,7 @@ export const SessionListItem = observer(function SessionListItem({
                   selected ? "text-sidebar-selection-foreground/80" : "text-muted-foreground/80",
                 )}
               >
+                {integration && <IntegrationIcon integration={integration} className="size-3.5" />}
                 {hasActivityTime && (
                   <SessionActivityTime
                     modifiedAt={session.modifiedAt}

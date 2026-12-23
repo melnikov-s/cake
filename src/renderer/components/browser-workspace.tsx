@@ -1,15 +1,21 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { observer } from "r-state-tree/react";
 import type { ChatTranscriptBehavior } from "./chat-message";
 import type { BrowserStore } from "../stores/BrowserStore";
 import type { ChatStore } from "../stores/ChatStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import { Chat } from "./chat";
-import { ConversationIdentityDock } from "./conversation-identity-dock";
 import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
-import { WorkspaceHeader } from "./ui/workspace-header";
+import { WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
@@ -23,7 +29,6 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   headerLeading,
   headerActions,
   conversationHeader,
-  conversationSessionId,
   projectComposerHeader,
   widgets,
   projectComposerContent,
@@ -38,7 +43,6 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   headerLeading?: ReactNode;
   headerActions?: ReactNode;
   conversationHeader?: ReactNode;
-  conversationSessionId?: string;
   projectComposerHeader?: ReactNode;
   widgets?: ComponentProps<typeof Chat>["widgets"];
   projectComposerContent?: ReactNode;
@@ -47,6 +51,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   terminalDock?: ReactNode;
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
+  const titleInTitleBar = useContext(WorkspaceChromeContext)?.titleInTitleBar;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [confirmClose, setConfirmClose] = useState<string>();
   const confirming = confirmClose !== undefined && confirmClose === browser.sessionId;
@@ -85,17 +90,15 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
         />
       )}
     >
-      <ConversationIdentityDock sessionId={conversationSessionId}>
-        <Chat
-          className="h-full"
-          widgets={widgets}
-          store={projectChat}
-          transcriptBehavior={transcriptBehavior}
-          composerHeader={projectComposerHeader}
-          composerContent={projectComposerContent}
-          composerLeadingAccessory={projectComposerLeadingAccessory}
-        />
-      </ConversationIdentityDock>
+      <Chat
+        className="h-full"
+        widgets={widgets}
+        store={projectChat}
+        transcriptBehavior={transcriptBehavior}
+        composerHeader={projectComposerHeader}
+        composerContent={projectComposerContent}
+        composerLeadingAccessory={projectComposerLeadingAccessory}
+      />
     </SideChatLayout>
   );
 
@@ -191,7 +194,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
     <WorkspaceChatLayout
       workspace={workspace}
       workspaceHeader={
-        <WorkspaceHeader title={headerLeading} projectFallback>
+        <WorkspaceHeader title={headerLeading} titleFallback>
           {headerActions}
         </WorkspaceHeader>
       }
@@ -202,11 +205,13 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
       terminalDock={terminalDock}
       chatSidebar={
         <>
-          <header className="box-content flex h-title-bar shrink-0 select-none items-center justify-between gap-3 border-b border-border/65 bg-sidebar/30 px-4 [-webkit-app-region:drag]">
-            <strong className="block min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
-              {sessionTitle}
-            </strong>
-          </header>
+          {!titleInTitleBar && (
+            <header className="box-content flex h-title-bar shrink-0 select-none items-center justify-between gap-3 border-b border-border/65 bg-sidebar/30 px-4 [-webkit-app-region:drag]">
+              <strong className="block min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+                {sessionTitle}
+              </strong>
+            </header>
+          )}
           {conversationHeader}
           <div className="min-h-0 flex-1">{conversation}</div>
         </>

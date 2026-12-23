@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useEffect } from "react";
+import { type ComponentProps, type ReactNode, useContext, useEffect } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "../lib/utils";
 import type { ChatTranscriptBehavior } from "./chat-message";
@@ -8,14 +8,13 @@ import type { ReviewsStore } from "../stores/ReviewsStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import { Button } from "./ui/button";
 import { Chat } from "./chat";
-import { ConversationIdentityDock } from "./conversation-identity-dock";
 import { EditorSelectionPills } from "./editor-selection-pills";
 import type { EditorSelectionsStore } from "../stores/EditorSelectionsStore";
 import { EmbeddedEditorPane } from "./embedded-editor";
 import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
-import { WorkspaceHeader } from "./ui/workspace-header";
+import { WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
 import { SidePanel } from "./ui/side-panel";
 import { IconButton } from "./ui/icon-button";
 import { ReloadIcon } from "./ui/icons";
@@ -37,7 +36,6 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   headerLeading,
   headerActions,
   conversationHeader,
-  conversationSessionId,
   projectComposerHeader,
   widgets,
   projectComposerContent,
@@ -55,7 +53,6 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   /** Session-scoped controls shown in the chat sidebar header, such as the side chats menu. */
   headerActions?: ReactNode;
   conversationHeader?: ReactNode;
-  conversationSessionId?: string;
   projectComposerHeader?: ReactNode;
   widgets?: ComponentProps<typeof Chat>["widgets"];
   projectComposerContent?: ReactNode;
@@ -64,6 +61,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   terminalDock?: ReactNode;
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
+  const titleInTitleBar = useContext(WorkspaceChromeContext)?.titleInTitleBar;
   // Mark native title-bar visibility for inspection; all modes share its geometry.
   const vsCodeTitleBar = editor.nativeViewBounds.visible;
   useEffect(() => {
@@ -105,26 +103,24 @@ export const IdeWorkspace = observer(function IdeWorkspace({
       {contextualChat ? (
         <NestedChat store={contextualChat} parentBehavior={transcriptBehavior} compact={false} />
       ) : (
-        <ConversationIdentityDock sessionId={conversationSessionId}>
-          <Chat
-            className="h-full"
-            widgets={widgets}
-            store={projectChat}
-            transcriptBehavior={transcriptBehavior}
-            composerHeader={
-              <>
-                {selections.selections.length > 0 && (
-                  <div className="px-4 pb-2">
-                    <EditorSelectionPills store={selections} />
-                  </div>
-                )}
-                {projectComposerHeader}
-              </>
-            }
-            composerContent={projectComposerContent}
-            composerLeadingAccessory={projectComposerLeadingAccessory}
-          />
-        </ConversationIdentityDock>
+        <Chat
+          className="h-full"
+          widgets={widgets}
+          store={projectChat}
+          transcriptBehavior={transcriptBehavior}
+          composerHeader={
+            <>
+              {selections.selections.length > 0 && (
+                <div className="px-4 pb-2">
+                  <EditorSelectionPills store={selections} />
+                </div>
+              )}
+              {projectComposerHeader}
+            </>
+          }
+          composerContent={projectComposerContent}
+          composerLeadingAccessory={projectComposerLeadingAccessory}
+        />
       )}
     </SideChatLayout>
   );
@@ -171,7 +167,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
         </div>
       }
       workspaceHeader={
-        <WorkspaceHeader title={headerLeading} projectFallback>
+        <WorkspaceHeader title={headerLeading} titleFallback>
           {headerActions}
         </WorkspaceHeader>
       }
@@ -201,7 +197,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
       terminalDock={terminalDock}
       chatSidebar={
         <>
-          {header}
+          {(contextualAnchor || !titleInTitleBar) && header}
           {!contextualAnchor && conversationHeader}
           <div className="min-h-0 flex-1">{conversation}</div>
         </>

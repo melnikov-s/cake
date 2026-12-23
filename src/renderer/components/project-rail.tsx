@@ -8,7 +8,6 @@ import { sessionActivityWithInheritedWorking } from "../lib/session-activity";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import { Avatar } from "./ui/avatar";
 import { IconButton } from "./ui/icon-button";
-import { IntegrationIcon } from "./ui/integration-icon";
 import {
   ArtifactIcon,
   CakeIcon,
@@ -196,15 +195,8 @@ const RecentSessionButton = observer(function RecentSessionButton({
           customIcon={root.projectCatalogStore.find(path)?.settings?.icon}
           className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-chassis ring-1 ring-chassis"
         />
-        {integration && (
-          <IntegrationIcon
-            integration={integration}
-            decorative
-            className="absolute -top-0.5 -right-1.5 size-3.5 ring-1 ring-chassis"
-          />
-        )}
         {activity && (
-          <span className="absolute top-0 -left-0.5 grid rounded-full bg-chassis p-0.5">
+          <span className="absolute bottom-0 -left-0.5 grid rounded-full bg-chassis p-0.5">
             <SessionActivityIndicator activity={activity} />
           </span>
         )}

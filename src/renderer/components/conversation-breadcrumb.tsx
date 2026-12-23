@@ -5,13 +5,14 @@ import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import type { ConversationNavigationTarget } from "../lib/conversation-navigation-tree";
 import { Avatar } from "./ui/avatar";
 import { Button } from "./ui/button";
 import { SessionPurposeIndicator } from "./ui/session-purpose-indicator";
 import { cn } from "../lib/utils";
 
 /** The project artwork and name always link back to Project Chat. */
-export const ProjectConversationLink = observer(function ProjectConversationLink({
+const ProjectConversationLink = observer(function ProjectConversationLink({
   projectPath,
   current,
   className,
@@ -49,50 +50,33 @@ export const ProjectConversationLink = observer(function ProjectConversationLink
 /** Persistent, navigable ownership lineage; grouping never claims Session Family ancestry. */
 export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
   sessionId,
-  subagentHandleId,
+  target,
   owningProjectPath,
-  ariaLabel = "Conversation breadcrumb",
-  includeChatTitle = false,
 }: {
   sessionId: string;
-  subagentHandleId?: string;
+  /** Names exactly this conversation. Omit to follow the selected secondary chat. */
+  target?: ConversationNavigationTarget;
   owningProjectPath?: string;
-  ariaLabel?: string;
-  /** The dock identifies its displayed primary chat, even while a secondary chat is selected. */
-  includeChatTitle?: boolean;
 }) {
   const root = useStore(RootStore);
   const navigator = root.conversationNavigatorStore;
-  const previewTitle = root.sessionRegistry.forkPreviewTitle(sessionId);
+  const currentTitle = root.sessionRegistry.forkPreviewTitle(sessionId);
   const chat = isCakeChatSessionId(sessionId)
     ? root.cakeChatCollectionStore.summaries.find((summary) => summary.sessionId === sessionId)
     : undefined;
   const projectPath =
     owningProjectPath ?? navigator.projectPathForSession(sessionId) ?? chat?.projectPath;
   const lineage = (
-    subagentHandleId
-      ? navigator.lineageForTarget({ kind: "subagent", sessionId, handleId: subagentHandleId })
-      : includeChatTitle
-        ? navigator.lineageForTarget({
-            kind: isCakeChatSessionId(sessionId) ? "cake-chat" : "project-session",
-            sessionId,
-          })
-        : navigator.lineageFor(sessionId)
+    target ? navigator.lineageForTarget(target) : navigator.lineageFor(sessionId)
   ).filter(
     (node) =>
       node.relationship !== "home" &&
       (node.target.kind !== "cake-chat" || node.target.sessionId !== CAKE_CHAT_SESSION_ID),
   );
-  const homeTitle = projectPath ? root.projectCatalogStore.nameForPath(projectPath) : "Cake Chat";
-  const currentTitle =
-    previewTitle ??
-    (includeChatTitle && lineage.length === 0 && chat?.title !== homeTitle
-      ? chat?.title
-      : undefined);
   return (
     <div className="flex h-full w-full min-w-0 items-center">
       <nav
-        aria-label={ariaLabel}
+        aria-label="Conversation identity"
         className="flex h-full min-w-0 flex-1 items-center gap-x-0.5 overflow-hidden text-xs leading-5"
       >
         {!projectPath ? (
@@ -120,7 +104,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
             // Give up the project name before the conversation title, retaining the artwork.
             className={
               lineage.length > 0 || currentTitle
-                ? "min-w-[26px] max-w-1/2 shrink-[1000]"
+                ? "min-w-[26px] max-w-full shrink-[1000]"
                 : "min-w-0 max-w-full shrink-0"
             }
           />

@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import type { ChatStore } from "../stores/ChatStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import { SideChatContext } from "./side-chat-context";
-import { ConversationIdentityDock } from "./conversation-identity-dock";
 import { ArtifactMenuSurface } from "./artifact-menu-surface";
 import { ModelSummary } from "./model-summary";
 import { SideChatsMenu } from "./side-chats-menu";
@@ -102,18 +101,7 @@ export const SideChatLayout = observer(function SideChatLayout({
           aria-label={title}
           className="flex h-full min-h-0 min-w-0 flex-col"
         >
-          <div className="min-h-0 flex-1">
-            <ConversationIdentityDock
-              sessionId={target.navigationTarget?.sessionId}
-              subagentHandleId={
-                target.navigationTarget?.kind === "subagent"
-                  ? target.navigationTarget.handleId
-                  : undefined
-              }
-            >
-              {renderChat(target.chatStore, composerHeader)}
-            </ConversationIdentityDock>
-          </div>
+          <div className="min-h-0 flex-1">{renderChat(target.chatStore, composerHeader)}</div>
         </section>
       </SideChatContext.Provider>
     );

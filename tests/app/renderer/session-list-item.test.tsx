@@ -207,6 +207,34 @@ describe("session row metadata", () => {
     expect(screen.getByTitle(props.session.title)).toBeDefined();
   });
 
+  it("shows the integration in the metadata line, never beside the project icon", () => {
+    const row = (activityTime: string) => (
+      <SessionListItem
+        {...props}
+        activityTime={activityTime}
+        integration={{ name: "Claude", icon: "robot" }}
+        source={{
+          kind: "project",
+          name: "cake",
+          avatarSeed: "cake",
+          showAvatar: true,
+          placement: "title",
+        }}
+      />
+    );
+    const { container, rerender } = render(row("1 day ago"));
+    const mark = screen.getByRole("img", { name: "Claude" });
+    const description = container.querySelector('[data-slot="session-description"]')!;
+    expect(description.firstElementChild).toBe(mark);
+    expect(description.textContent).toBe("1 day ago");
+    const title = container.querySelector(".session-title")!;
+    expect(title.querySelector('[data-slot="session-source"]')).not.toBeNull();
+    expect(title.contains(mark)).toBe(false);
+    // It still shows when it is the only metadata.
+    rerender(row(""));
+    expect(screen.getByRole("img", { name: "Claude" })).toBeTruthy();
+  });
+
   it("retains working metadata even without a timestamp", () => {
     const { container } = render(<SessionListItem {...props} activity="running" activityTime="" />);
     expect(container.querySelector('[data-slot="session-description"]')?.textContent).toBe(

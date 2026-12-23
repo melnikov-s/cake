@@ -85,7 +85,6 @@ export function WorkspaceChatLayout({
         >
           {/* Clip a very narrow tool surface so its toolbar never intercepts the companion's tabs. */}
           <section
-            ref={workspaceHeader ? chrome?.setToolPane : undefined}
             className={cn(
               "flex min-w-0 flex-1 flex-col overflow-hidden",
               inset &&

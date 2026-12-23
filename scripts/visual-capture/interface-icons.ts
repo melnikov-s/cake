@@ -96,7 +96,7 @@ export function createInterfaceIconsScenario(
       expect(projectIcon!.height).toBe(32.5);
       expect((await project.boundingBox())!.height).toBe(32);
       const breadcrumbIcon = page
-        .getByRole("navigation", { name: "Project identity" })
+        .getByRole("navigation", { name: "Conversation identity" })
         .locator('[data-slot="avatar"] img');
       expect(
         await breadcrumbIcon.evaluate((icon) => [

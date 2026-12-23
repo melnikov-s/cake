@@ -2,13 +2,12 @@ import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
-/** Native chrome lives in the shell; tool layouts report their primary pane for alignment. */
+/** Native chrome lives in the shell; panes fill its slots. */
 export const WorkspaceChromeContext = createContext<
   | {
       mode: HTMLElement | null;
       actions: HTMLElement | null;
-      projectIdentityInTitleBar?: boolean;
-      setToolPane?(pane: HTMLElement | null): void;
+      titleInTitleBar?: boolean;
     }
   | undefined
 >(undefined);
@@ -45,18 +44,18 @@ export function WorkspaceHeader({
   title,
   titleLeading,
   compact = false,
-  projectFallback = false,
+  titleFallback = false,
   children,
 }: {
   title: ReactNode;
   titleLeading?: ReactNode;
   compact?: boolean;
-  /** Tool breadcrumb displayed only where the shell does not show the project. */
-  projectFallback?: boolean;
+  /** Show this title only where the title bar does not already have it. */
+  titleFallback?: boolean;
   children: ReactNode;
 }) {
   const chrome = useContext(WorkspaceChromeContext);
-  if (projectFallback && chrome?.projectIdentityInTitleBar) {
+  if (titleFallback && chrome?.titleInTitleBar) {
     return <WorkspaceActions>{children}</WorkspaceActions>;
   }
   return (

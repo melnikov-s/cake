@@ -61,7 +61,7 @@ test("crash diagnostics cover DOM and native overlays, reach both consoles, and 
     await page.keyboard.press("Escape");
     await expect(crash).toBeVisible();
     await reload.click();
-    await expect(page.locator('[data-slot="workspace-header"]')).toBeVisible();
+    await expect(page.locator('[data-slot="window-title"] nav')).toBeVisible();
     await expect(crash).toHaveCount(0);
     // Reload starts in global Cake Chat (40566199); reopen Settings explicitly.
     await openSettings(page);

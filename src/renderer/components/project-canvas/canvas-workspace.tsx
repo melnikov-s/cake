@@ -399,7 +399,6 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
           <div className="min-h-0 flex-1">
             <FocusedConversationPane
               session={session}
-              identitySessionId={projectChatId}
               chatProps={(session) => ({ ...cakeChatPropsFor(root, session), className: "h-full" })}
             />
           </div>
