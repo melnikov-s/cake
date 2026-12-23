@@ -202,7 +202,7 @@ export function createSessionHeaderTitleScenario(
       await expect
         .poll(async () =>
           breadcrumb.evaluate((nav) => {
-            const header = nav.closest('[data-slot="workspace-native-header"]')!;
+            const header = document.querySelector('[data-slot="workspace-native-header"]')!;
             const rect = (element: Element) => element.getBoundingClientRect();
             const modes = rect(header.querySelector('[data-slot="workspace-mode"]')!);
             const actions = rect(header.querySelector('[data-slot="workspace-actions"]')!);
@@ -210,8 +210,8 @@ export function createSessionHeaderTitleScenario(
             const title = rect(nav);
             return Math.min(
               modes.left - drag.right,
-              title.left - modes.right,
-              actions.left - title.right,
+              actions.left - modes.right,
+              title.top - rect(header).bottom,
             );
           }),
         )

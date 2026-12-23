@@ -108,14 +108,20 @@ breadcrumbs show the conversation's full ownership path and a direct route home.
 
 The shared [app shell](src/renderer/components/app-shell-layout.tsx) owns the macOS
 arrangement: traffic-light-safe titlebar drag regions, project rail, central work
-surface, and resizable Workspace accessory. The mode switcher follows the traffic
-lights. In desktop conversations the rest of the title bar holds the conversation
-title and its clickable ownership path, starting with the project icon and name;
-the project opens Project Chat. This is the only place the title appears: chat
-panes, tool companions and the composer do not repeat it. Center it on the window
-while it fits, let it move over when either side needs the room, and truncate last,
-shortening the project name before the title. Center the Workspace strip within the
-right pane. Canvas retains its own header inside the shell. The shared
+surface, and resizable Workspace accessory. Center the mode switcher on the window,
+moving it over only when a side needs the room; the title bar holds no title. Each
+desktop chat has one compact header row at the top of its reading column. It starts
+with the project icon and name, which open Project Chat, then the session title and
+any other steps of its ownership path. In Project Chat the pinned topic or to-do
+heading joins that row after the project, keeping its checkbox and actions; without
+one the project stands alone, and while the chat shows one to-do its bar names the
+project instead. The row stays while the transcript scrolls or loads. Headings and
+titles keep to one line and truncate, shortening the project name before a session
+title, with the full text in the tooltip. This is the only place the title appears:
+tool companions and the composer do not repeat it. While Code or
+Browser hides the chat, the tool pane's header shows the path; when a side chat or
+artifact replaces a narrow chat, the path stays above it. Center the Workspace strip within
+the right pane. Canvas retains its own header inside the shell. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.

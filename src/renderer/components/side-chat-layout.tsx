@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { ChatStore } from "../stores/ChatStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import { SideChatContext } from "./side-chat-context";
+import { useChatTitle } from "./conversation-title";
 import { ArtifactMenuSurface } from "./artifact-menu-surface";
 import { ModelSummary } from "./model-summary";
 import { SideChatsMenu } from "./side-chats-menu";
@@ -23,11 +24,13 @@ export const SideChatLayout = observer(function SideChatLayout({
 }: {
   store: SideChatStore;
   children: ReactNode;
-  renderChat(store: ChatStore, composerHeader: ReactNode): ReactNode;
+  /** `main` is false in the side panel, which has its own title. */
+  renderChat(store: ChatStore, composerHeader: ReactNode, main: boolean): ReactNode;
   /** Fullscreen already hosts this artifact; do not recursively render it in its chat drawer. */
   hideArtifact?: boolean;
 }) {
   const focusConversation = useContext(ConversationFocusContext);
+  const chatTitle = useChatTitle();
   const target = hideArtifact && store.target?.artifact ? undefined : store.target;
   const parentChatStore = target?.chatStore ? target.parentChatStore : undefined;
   const registerPrimaryVisibility = useCallback(
@@ -101,7 +104,7 @@ export const SideChatLayout = observer(function SideChatLayout({
           aria-label={title}
           className="flex h-full min-h-0 min-w-0 flex-col"
         >
-          <div className="min-h-0 flex-1">{renderChat(target.chatStore, composerHeader)}</div>
+          <div className="min-h-0 flex-1">{renderChat(target.chatStore, composerHeader, true)}</div>
         </section>
       </SideChatContext.Provider>
     );
@@ -109,6 +112,7 @@ export const SideChatLayout = observer(function SideChatLayout({
     <SideChatContext.Provider value={store}>
       <AccessoryPanelLayout
         dataSlot="side-chat-layout"
+        replacementHeader={hideArtifact ? undefined : chatTitle}
         open={Boolean(target)}
         registerPrimaryVisibility={registerPrimaryVisibility}
         width={target?.changes?.width ?? store.width}
@@ -180,7 +184,7 @@ export const SideChatLayout = observer(function SideChatLayout({
                   ) : target.changes ? (
                     <SessionChangesPanel store={target.changes} />
                   ) : (
-                    renderChat(target.chatStore, composerHeader)
+                    renderChat(target.chatStore, composerHeader, false)
                   )}
                 </div>
               </div>
@@ -189,7 +193,7 @@ export const SideChatLayout = observer(function SideChatLayout({
         }
       >
         {target?.chatStore && target.parentChatStore
-          ? renderChat(target.parentChatStore, null)
+          ? renderChat(target.parentChatStore, null, true)
           : children}
       </AccessoryPanelLayout>
     </SideChatContext.Provider>

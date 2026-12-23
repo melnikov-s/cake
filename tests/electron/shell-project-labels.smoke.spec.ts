@@ -67,7 +67,7 @@ for (const theme of ["dark", "light"] as const) {
         page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
       ).toBeVisible();
       const header = page.locator('[data-slot="workspace-native-header"]');
-      const identity = header.getByRole("navigation", { name: "Conversation identity" });
+      const identity = page.getByRole("navigation", { name: "Conversation identity" });
       await expect(identity.getByRole("button")).toHaveText([name]);
       await expect(page.locator('[data-slot="workspace-header"]')).toHaveCount(0);
       const projectButton = identity.getByRole("button", { name, exact: true });
@@ -93,7 +93,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect
           .poll(() =>
             projectButton.evaluate((button) => {
-              const header = button.closest('[data-slot="workspace-native-header"]')!;
+              const header = document.querySelector('[data-slot="workspace-native-header"]')!;
+              const column = button.closest('[data-slot="chat-header"]')!.getBoundingClientRect();
               const safeInset = header
                 .querySelector('[data-slot="header-safe-inset"]')!
                 .getBoundingClientRect();
@@ -116,9 +117,11 @@ for (const theme of ["dark", "light"] as const) {
                 separated:
                   controls.right <= safeInset.right &&
                   safeInset.right <= modes.left &&
-                  modes.right <= bounds.left &&
-                  bounds.right <= actions.left &&
+                  modes.right <= actions.left &&
                   actions.right <= shell.left,
+                modesCentered: Math.abs(modes.left + modes.width / 2 - innerWidth / 2) <= 1,
+                belowTitleBar: column.top >= header.getBoundingClientRect().bottom,
+                insideChat: bounds.left >= column.left && bounds.right <= column.right,
                 avatarFits: artwork.left >= bounds.left && artwork.right <= bounds.right,
                 hasEllipsis:
                   getComputedStyle(label).textOverflow === "ellipsis" &&
@@ -128,10 +131,14 @@ for (const theme of ["dark", "light"] as const) {
           )
           .toMatchObject({
             separated: true,
+            modesCentered: true,
+            belowTitleBar: true,
+            insideChat: true,
             avatarFits: true,
             ...(width === 680 && { hasEllipsis: true }),
           });
-        await projectButton.click({ trial: true });
+        // Below 700px the open Workspace covers the chat and its header.
+        if (width > 700) await projectButton.click({ trial: true });
         const initial = (await toggle.boundingBox())!;
         expect(initial.x + initial.width).toBe(width - 8);
         expect(initial.y).toBeLessThan(40);
@@ -144,6 +151,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(workspace).toHaveCount(0);
         await expect(toggle).toHaveAccessibleName("Open Workspace");
         await assertPosition();
+        await projectButton.click({ trial: true });
         await page.screenshot({ path: join(output, `shell-labels-${theme}-${width}-closed.png`) });
         await toggle.focus();
         await page.keyboard.press("Enter");

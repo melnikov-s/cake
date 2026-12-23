@@ -4454,8 +4454,9 @@ const scrollNavigatorShort: VisualCaptureScenario = {
 
 const stickyTaskHeadings: VisualCaptureScenario = {
   name: "project-chat-sticky-task-headings",
-  description: "Virtualized task and topic headings stick through long sections",
-  states: ["default"],
+  description:
+    "Virtualized task and topic headings stick through long sections, after the project identity",
+  states: ["default", "pinned", "pinned-long", "focused"],
   async seed(paths, theme) {
     await projectChatTodos.seed(paths, theme);
     const file = join(paths.cakeHome, "state", "application.json");
@@ -4488,7 +4489,7 @@ const stickyTaskHeadings: VisualCaptureScenario = {
     const hash = createHash("sha256").update(paths.project).digest("hex");
     await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", hash), texts, taskIds);
   },
-  async prepare(page) {
+  async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
     await page
       .getByRole("button", { name: /^Open Project Chat for / })
@@ -4506,6 +4507,45 @@ const stickyTaskHeadings: VisualCaptureScenario = {
       .toBeLessThan(1);
     await expect(transcript.getByText("Startup checkpoint 1.", { exact: true })).toBeVisible();
     await page.waitForFunction(() => document.fonts.status === "loaded");
+    const chat = page.locator('[data-slot="chat"]');
+    const identity = page.getByRole("navigation", { name: "Conversation identity" });
+    await expect(identity).toHaveText("visual-capture-project");
+    await expect(chat).not.toHaveAttribute("data-heading-pinned");
+    if (state === "default") return;
+    const label =
+      state === "pinned-long"
+        ? transcript.getByRole("button", { name: /^Focus to-do: Improve project navigation/ })
+        : transcript.getByRole("button", { name: /^Focus to-do: Investigate slow/ }).first();
+    // Read down in steps; far headings are not mounted until the list reaches them.
+    await expect(async () => {
+      if (!(await label.count())) await page.mouse.wheel(0, 700);
+      await expect(label).toHaveCount(1, { timeout: 100 });
+    }).toPass({ timeout: 15_000 });
+    await label.evaluate((element) => {
+      const scroller = element.closest(".transcript")!;
+      scroller.scrollTop +=
+        element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 500;
+    });
+    await expect(chat).toHaveAttribute("data-heading-pinned");
+    const heading = label.locator('xpath=ancestor::*[@data-slot="task-section-label"]');
+    await expect(async () => {
+      const row = (await heading.boundingBox())!;
+      const project = (await identity.boundingBox())!;
+      const checkbox = (await heading.getByRole("button").first().boundingBox())!;
+      const title = (await label.boundingBox())!;
+      const middle = (box: typeof row) => box.y + box.height / 2;
+      expect(Math.abs(row.y - (await transcript.boundingBox())!.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(middle(project) - middle(checkbox))).toBeLessThanOrEqual(1);
+      expect(project.x + project.width).toBeLessThanOrEqual(checkbox.x);
+      expect(checkbox.x + checkbox.width).toBeLessThanOrEqual(title.x);
+    }).toPass({ timeout: 15_000 });
+    if (state === "focused") {
+      await label.click();
+      await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
+      await expect(identity).toHaveCount(1);
+      await expect(page.locator('[data-slot="chat-header"]')).toHaveCount(0);
+    }
+    await page.mouse.move(1, 1);
   },
   region: (page) => page.locator('[data-slot="session-pane"]'),
 };
@@ -4811,9 +4851,6 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
             getComputedStyle(document.documentElement).getPropertyValue("--title-bar-height"),
           );
           const actions = header.querySelector('[data-slot="workspace-actions"]')!;
-          const title = header
-            .querySelector('[data-slot="window-title"] nav')!
-            .getBoundingClientRect();
           const modes = header
             .querySelector('[data-slot="workspace-mode"]')!
             .getBoundingClientRect();
@@ -4822,10 +4859,8 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
             titleBarHeight,
             headerHeight: box.height,
             border: getComputedStyle(header).borderBottomWidth,
-            titleInBar: title.top >= box.top && title.bottom <= box.bottom,
-            titleSeparate:
-              modes.right <= title.left && title.right <= actions.getBoundingClientRect().left,
-            titleCenter: title.x + title.width / 2,
+            modesSeparate: modes.right <= actions.getBoundingClientRect().left,
+            modesCenter: modes.x + modes.width / 2,
             actionsCenter:
               actions.getBoundingClientRect().y + actions.getBoundingClientRect().height / 2,
             // Only a navigator header sharing the title row must share its bottom rule.
@@ -4881,8 +4916,7 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
         });
       expect(geometry.headerHeight).toBe(geometry.titleBarHeight + 1);
       expect(geometry.border).toBe("1px");
-      expect(geometry.titleInBar).toBe(true);
-      expect(geometry.titleSeparate).toBe(true);
+      expect(geometry.modesSeparate).toBe(true);
       expect(geometry.actionsCenter).toBe(geometry.titleBarHeight / 2);
       expect(geometry.buttonsContained).toBe(true);
       expect(geometry.modeTray.height).toBe(26);
@@ -4902,7 +4936,7 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
         "Work log display options",
       ]);
       expect(geometry.sessionTools.gaps).toEqual([4, 4, 4]);
-      expect(Math.abs(geometry.titleCenter - geometry.windowCenter)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.modesCenter - geometry.windowCenter)).toBeLessThanOrEqual(1);
       for (const control of geometry.controls) {
         expect(control.width, control.name ?? "").toBe(28);
         expect(control.height, control.name ?? "").toBe(28);
@@ -5902,7 +5936,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       // Startup selects Cake Chat; this chrome fixture does not require a session transcript.
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
       const header = page.locator('[data-slot="workspace-native-header"]');
-      await expect(page.locator('[data-slot="window-title"] [aria-current="page"]')).toContainText(
+      await expect(page.locator('[data-slot="chat-header"] [aria-current="page"]')).toContainText(
         "Cake Chat",
       );
       const artifact = header.getByRole("button", { name: `${count} artifacts`, exact: true });
@@ -5986,7 +6020,6 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
         const group = element.querySelector('[data-slot="session-tools"]')!;
         const actions = element.querySelector('[data-slot="workspace-actions"]')!;
         const modes = element.querySelector('[data-slot="workspace-mode"]')!;
-        const title = element.querySelector('[data-slot="window-title"] nav')!;
         const panel = document.querySelector('[data-slot="shell-workspace-toggle"]')!;
         const divider = document.querySelector('[data-slot="workspace-tools-divider"]')!;
         const buttons = [...group.querySelectorAll("button")];
@@ -5994,7 +6027,6 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
         const g = group.getBoundingClientRect();
         const a = actions.getBoundingClientRect();
         const m = modes.getBoundingClientRect();
-        const t = title.getBoundingClientRect();
         const p = panel.getBoundingClientRect();
         const d = divider.getBoundingClientRect();
         return {
@@ -6005,8 +6037,8 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
           gaps: bounds.slice(1).map((b, index) => b.left - bounds[index]!.right),
           fullyVisible:
             g.left >= a.left && g.right <= a.right && g.top >= a.top && g.bottom <= a.bottom,
-          modesSeparate: !group.contains(modes) && m.right <= t.left && t.right <= g.left,
-          titleCenter: t.x + t.width / 2,
+          modesSeparate: !group.contains(modes) && m.right <= g.left,
+          modesCenter: m.x + m.width / 2,
           windowCenter: window.innerWidth / 2,
           globalSeparate: !group.contains(panel) && g.right < d.left && d.right < p.left,
           globalGap: p.left - g.right,
@@ -6024,7 +6056,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       expect(layout.gaps).toEqual([4, 4, 4]);
       expect(layout.fullyVisible).toBe(true);
       expect(layout.modesSeparate).toBe(true);
-      expect(Math.abs(layout.titleCenter - layout.windowCenter)).toBeLessThanOrEqual(1);
+      expect(Math.abs(layout.modesCenter - layout.windowCenter)).toBeLessThanOrEqual(1);
       expect(layout.globalSeparate).toBe(true);
       expect(layout.globalGap).toBeGreaterThan(4);
       console.log("SESSION_TOOLS_GEOMETRY", JSON.stringify(layout));

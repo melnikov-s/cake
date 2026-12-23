@@ -71,10 +71,8 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await page.getByRole("button", { name: "Open Project Chat for Widget workspace" }).click();
     await page.mouse.move(690, 300);
     const modes = page.getByRole("group", { name: "Conversation workspace" });
-    const paneTitle = page.locator('[data-slot="workspace-title"]');
-    const projectIdentity = page
-      .locator('[data-slot="window-title"]')
-      .getByRole("navigation", { name: "Conversation identity" });
+    // One visible title: in the chat, or in the tool pane while the chat is hidden.
+    const projectIdentity = page.getByRole("navigation", { name: "Conversation identity" });
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     const todos = workspace.getByRole("button", { name: /^To-dos/ });
     const widgets = workspace.getByRole("button", { name: "Widgets", exact: true });
@@ -83,43 +81,29 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const main = page.locator('[data-slot="workspace-surface"]');
     const expectGeometry = async (primary = main, pane?: Locator) => {
-      const canvas = (await primary.getAttribute("aria-label")) === "Project Canvas workspace";
-      await expect(canvas ? paneTitle : projectIdentity).toHaveText("Widget workspace");
-      await expect(canvas ? projectIdentity : paneTitle).toHaveCount(0);
-      if (!canvas) {
-        await expect(
-          projectIdentity.getByRole("button", { name: "Widget workspace", exact: true }),
-        ).toBeVisible();
-        await expect(projectIdentity.locator('[data-slot="avatar"]')).toBeVisible();
-      }
+      await expect(projectIdentity).toHaveText("Widget workspace");
+      await expect(
+        projectIdentity.getByRole("button", { name: "Widget workspace", exact: true }),
+      ).toBeVisible();
+      await expect(projectIdentity.locator('[data-slot="avatar"]')).toBeVisible();
+      const titleTop = (await projectIdentity.boundingBox())!.y;
+      const titleBar = (await page.locator('[data-slot="workspace-native-header"]').boundingBox())!;
+      expect(titleTop).toBeGreaterThanOrEqual(titleBar.y + titleBar.height);
       const geometry = await modes.evaluate((element) => {
         const mode = element.getBoundingClientRect();
-        const header = element.closest('[data-slot="workspace-native-header"]')!;
-        const identity = header.querySelector('[data-slot="window-title"] nav');
-        const title = document.querySelector('[data-slot="workspace-title"]');
-        const safeInset = header
-          .querySelector('[data-slot="header-safe-inset"]')!
-          .getBoundingClientRect();
         const controls = document.querySelector('[data-slot="window-controls-drag-region"]')!;
         const toggle = document.querySelector('[data-slot="shell-workspace-controls"]')!;
         return {
           clearsToggle: mode.right <= toggle.getBoundingClientRect().left,
           clearsControls: mode.left >= controls.getBoundingClientRect().right,
-          modesLead: mode.left - safeInset.right < 1,
-          titleInPlace: identity
-            ? identity.getBoundingClientRect().left >= mode.right &&
-              identity.getBoundingClientRect().right <=
-                header.querySelector('[data-slot="workspace-actions"]')!.getBoundingClientRect()
-                  .left
-            : title!.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
+          modesCentered: Math.abs(mode.left + mode.width / 2 - innerWidth / 2) <= 1,
           fits: document.documentElement.scrollWidth === innerWidth,
         };
       });
       expect(geometry).toMatchObject({
         clearsControls: true,
         clearsToggle: true,
-        modesLead: true,
-        titleInPlace: true,
+        modesCentered: true,
         fits: true,
       });
       const center = async (locator: Locator) => {

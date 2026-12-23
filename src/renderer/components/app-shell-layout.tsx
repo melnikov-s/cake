@@ -12,7 +12,6 @@ import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
-import { ConversationTitle } from "./conversation-title";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
@@ -44,7 +43,7 @@ export const AppShellLayout = observer(function AppShellLayout({
   const terminal = root.terminalStore;
   const session = root.workspaceSession;
   const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
-  const titleInTitleBar =
+  const titleInChat =
     conversationPaneVisible && workspaceMode !== "canvas" && !root.props.browserHost;
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
   const applicationView = shell.surface === "settings" || shell.surface === "automations";
@@ -81,7 +80,7 @@ export const AppShellLayout = observer(function AppShellLayout({
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
   return (
-    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget, titleInTitleBar }}>
+    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget, titleInChat }}>
       <main
         ref={shellRef}
         onMouseUp={(event) => {
@@ -121,24 +120,18 @@ export const AppShellLayout = observer(function AppShellLayout({
         {conversationPaneVisible && (
           <div
             data-slot="workspace-native-header"
-            // The title is centered on the window until a side needs the room, then it moves over,
-            // and truncates last.
-            className="relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_minmax(0,max-content)_minmax(min-content,1fr)] items-center border-b border-transparent [app-region:drag]"
+            // The mode switcher is centered on the window until a side needs the room.
+            className="relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)] items-center border-b border-transparent [app-region:drag]"
           >
-            <div className="flex items-center">
-              <div
-                data-slot="header-safe-inset"
-                className="shrink-0 pl-[max(0.5rem,var(--window-controls-width,0px))]"
-              />
-              <div
-                ref={setModeTarget}
-                data-slot="workspace-mode"
-                className="flex w-max items-center [app-region:no-drag]"
-              />
-            </div>
-            <div data-slot="window-title" className="h-full min-w-0 px-4">
-              {titleInTitleBar && <ConversationTitle />}
-            </div>
+            <div
+              data-slot="header-safe-inset"
+              className="w-[max(0.5rem,var(--window-controls-width,0px))]"
+            />
+            <div
+              ref={setModeTarget}
+              data-slot="workspace-mode"
+              className="flex w-max items-center [app-region:no-drag]"
+            />
             <div
               ref={setActionTarget}
               className="flex h-full min-w-0 max-w-[50vw] items-center justify-end pr-14"
@@ -254,7 +247,12 @@ export const AppShellLayout = observer(function AppShellLayout({
               : `max(0px, calc(${root.projectRailStore.overlayRight}px - var(--project-rail-width)))`,
           }}
         />
-        <FullscreenViewportContext value={fullscreenViewport}>{overlays}</FullscreenViewportContext>
+        {/* Overlays have their own headers and are not panes of this window's chrome. */}
+        <WorkspaceChromeContext value={undefined}>
+          <FullscreenViewportContext value={fullscreenViewport}>
+            {overlays}
+          </FullscreenViewportContext>
+        </WorkspaceChromeContext>
       </main>
     </WorkspaceChromeContext>
   );

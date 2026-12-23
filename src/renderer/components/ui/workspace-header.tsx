@@ -7,7 +7,8 @@ export const WorkspaceChromeContext = createContext<
   | {
       mode: HTMLElement | null;
       actions: HTMLElement | null;
-      titleInTitleBar?: boolean;
+      /** The main chat names its conversation, so pane headers beside it do not. */
+      titleInChat?: boolean;
     }
   | undefined
 >(undefined);
@@ -44,20 +45,17 @@ export function WorkspaceHeader({
   title,
   titleLeading,
   compact = false,
-  titleFallback = false,
+  titleHidden = false,
   children,
 }: {
   title: ReactNode;
   titleLeading?: ReactNode;
   compact?: boolean;
-  /** Show this title only where the title bar does not already have it. */
-  titleFallback?: boolean;
+  /** Leave only the actions, because the chat already shows this title. */
+  titleHidden?: boolean;
   children: ReactNode;
 }) {
-  const chrome = useContext(WorkspaceChromeContext);
-  if (titleFallback && chrome?.titleInTitleBar) {
-    return <WorkspaceActions>{children}</WorkspaceActions>;
-  }
+  if (titleHidden) return <WorkspaceActions>{children}</WorkspaceActions>;
   return (
     <header
       data-slot="workspace-header"

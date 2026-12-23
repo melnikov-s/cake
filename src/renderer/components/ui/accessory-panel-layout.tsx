@@ -20,6 +20,7 @@ export function AccessoryPanelLayout({
   resizeLabel,
   children,
   panel,
+  replacementHeader,
   onWidthChange,
   registerPrimaryVisibility,
   dataSlot = "accessory-panel-layout",
@@ -29,6 +30,8 @@ export function AccessoryPanelLayout({
   resizeLabel: string;
   children: ReactNode;
   panel: ReactNode;
+  /** Shown above the panel while it replaces the parent surface and that surface's own header. */
+  replacementHeader?: ReactNode;
   onWidthChange(width: number): void;
   registerPrimaryVisibility?(isVisible: () => boolean): () => void;
   dataSlot?: string;
@@ -115,7 +118,15 @@ export function AccessoryPanelLayout({
             sideBySide && "border-l border-border/65",
           )}
         >
-          {panel}
+          {/* One wrapper in both presentations, so a resize never remounts the panel. */}
+          <div className="flex h-full min-h-0 min-w-0 flex-col">
+            {replacementHeader && !sideBySide && (
+              <div className="flex h-[calc(2.25rem+1px)] shrink-0 items-center border-b border-hairline bg-background px-3">
+                {replacementHeader}
+              </div>
+            )}
+            <div className="min-h-0 min-w-0 flex-1">{panel}</div>
+          </div>
         </div>
       )}
     </div>

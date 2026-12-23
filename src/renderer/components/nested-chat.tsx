@@ -12,12 +12,14 @@ import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 export const NestedChat = observer(function NestedChat({
   store,
   parentBehavior,
+  header,
   composerHeader,
   composerFocusEnabled = true,
   compact = true,
 }: {
   store: ChatStore;
   parentBehavior?: ChatTranscriptBehavior;
+  header?: ReactNode;
   composerHeader?: ReactNode;
   composerFocusEnabled?: boolean;
   compact?: boolean;
@@ -37,6 +39,7 @@ export const NestedChat = observer(function NestedChat({
       store={store}
       embedded
       compact={compact}
+      header={header}
       composerHeader={composerHeader}
       composerFocusEnabled={composerFocusEnabled}
       transcriptBehavior={behavior}

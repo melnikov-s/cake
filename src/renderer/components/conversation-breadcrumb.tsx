@@ -116,7 +116,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
             </span>
             <span
               aria-current="page"
-              className="min-w-0 truncate px-1 font-bold text-foreground"
+              className="min-w-0 truncate px-1 font-medium text-foreground"
               title={currentTitle}
             >
               {currentTitle}
@@ -135,7 +135,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
                 // Titles start at their full width and shrink after the project crumb; the
                 // current (last) title gives up space before the ancestors that lead to it.
                 "h-6 min-w-0 max-w-fit flex-auto px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
-                index === lineage.length - 1 ? "font-bold text-foreground" : "shrink-[0.05]",
+                index === lineage.length - 1 ? "font-medium text-foreground" : "shrink-[0.05]",
               )}
               title={node.title}
               aria-current={index === lineage.length - 1 ? "page" : undefined}

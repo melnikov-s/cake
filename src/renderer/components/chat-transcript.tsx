@@ -69,6 +69,8 @@ import {
   transcriptRowsEqual,
   type TranscriptPresentationRow,
 } from "../lib/transcript-presentation-rows";
+import { cn } from "../lib/utils";
+import { chatHeaderSpaceClassName } from "./chat-header";
 import { TaskSectionRail } from "./task-section-rail";
 import { TopicStateAction } from "./topic-state-action";
 import { isTopicPlaceholder } from "../../utils/topic-title";
@@ -97,10 +99,19 @@ export interface TranscriptBottomNavigation {
 const defaultTranscriptBehavior: ChatTranscriptBehavior = {};
 const selectionRevealMargin = 16;
 
+/** The chat header overlays the transcript's top, as the composer dock does its bottom. */
+function headerRevealMargin(scroller: HTMLElement | null) {
+  const header = scroller
+    ?.closest('[data-slot="chat"]')
+    ?.querySelector<HTMLElement>(':scope > [data-slot="chat-header"]');
+  return selectionRevealMargin + (header?.offsetHeight ?? 0);
+}
+
 function revealMargin(list: LegendListRef, key: string) {
   const state = list.getState();
   const index = state.indexByKey(key);
-  if (index === undefined) return selectionRevealMargin;
+  const unpinned = headerRevealMargin(list.getScrollableNode());
+  if (index === undefined) return unpinned;
   // Only explicit navigation needs this scan; scrolling itself stays list-owned.
   for (let i = index - 1; i >= 0; i--) {
     // SAFETY: this ref belongs exclusively to LegendList<TranscriptRow> below.
@@ -108,10 +119,10 @@ function revealMargin(list: LegendListRef, key: string) {
     if (row.kind === "section-end") break;
     if (row.kind === "task-heading")
       return row.section?.title && !row.section.sticky
-        ? selectionRevealMargin
+        ? unpinned
         : selectionRevealMargin + state.sizeAtIndex(i);
   }
-  return selectionRevealMargin;
+  return unpinned;
 }
 // LegendList paint containment would clip the heading’s existing narrow-pane
 // outdent and keyboard rings. Relax it only for header containers; isolate their z-order.
@@ -172,8 +183,11 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   error: errorOverride,
   annotationSubmitFocusRef,
   onBottomNavigationChange,
+  belowHeader = false,
 }: {
   store: ChatStore;
+  /** The chat shows its header over the top of this transcript. */
+  belowHeader?: boolean;
   behavior?: ChatTranscriptBehavior;
   empty?: ReactNode;
   footer?: ReactNode;
@@ -510,6 +524,26 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     itemKeys,
     visibleSectionViews,
   );
+  // The header yields its surface to a pinned heading. This follows the list's own
+  // signal without rendering the transcript as headings pass.
+  const rowCount = rows.length;
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const chat = scroller?.closest('[data-slot="chat"]');
+    if (!belowHeader || !list || !chat) return;
+    const update = () => {
+      const { activeStickyIndex, data } = list.getState();
+      // SAFETY: this ref belongs exclusively to LegendList<TranscriptRow> below.
+      const row = data[activeStickyIndex] as TranscriptRow | undefined;
+      chat.toggleAttribute("data-heading-pinned", row?.kind === "task-heading");
+    };
+    update();
+    const stop = list.getState().listen("activeStickyIndex", update);
+    return () => {
+      stop();
+      chat.removeAttribute("data-heading-pinned");
+    };
+  }, [belowHeader, rowCount, scroller]);
   const localMarks: ScrollNavigatorMark[] = [];
   const activeNavigatorRows: { rowIndex: number; index: number }[] = [];
   const headingByAnchor = new Map<string, number>();
@@ -978,7 +1012,13 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           data-transcript-section-anchor-id={transcriptAnchorId(item) ?? item.id}
           // Only a collapsed section disclosure removes the gap; the heading's label picker
           // popover trigger also carries aria-expanded (81947630).
-          className="bg-background/88 backdrop-blur-md pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0"
+          className={cn(
+            "bg-background/88 backdrop-blur-md pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0",
+            // Headings share the header's row height. The list makes only the pinned row's
+            // container sticky; start that one after the identity.
+            belowHeader &&
+              "[&_[data-slot$=section-label]]:min-h-[calc(2.25rem+1px)] in-[[style*='position:_sticky']]:[&_[data-slot$=section-label]]:ps-(--chat-identity-width)",
+          )}
         >
           <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0">
             {section.todoId && todos ? (
@@ -1109,6 +1149,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       onOpenSourceLocation={behavior.openSourceLocation}
     />
   );
+  const headerSpace = belowHeader && (
+    <div aria-hidden className={chatHeaderSpaceClassName} data-slot="chat-header-space" />
+  );
   const showsList = visibleParts.length > 0 && !(focused && items.length === 0);
   return (
     <ConversationMarkdownProvider
@@ -1131,7 +1174,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       {showsList ? (
         <div className="relative h-full min-h-0 min-w-0" onCopy={copyModelReferences}>
           {!focused && (navigatorStore?.indexError || navigatorStore?.error) && (
-            <div className="absolute start-10 top-2 z-20 max-w-sm">
+            <div
+              className={cn("absolute start-10 z-20 max-w-sm", belowHeader ? "top-12" : "top-2")}
+            >
               <Callout variant="error" role="alert">
                 {navigatorStore.error ?? navigatorStore.indexError}
                 {navigatorStore.indexError && (
@@ -1211,11 +1256,12 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             onItemSizeChanged={follow.update}
             ListHeaderComponent={
               <>
+                {headerSpace}
                 {historyHeader}
                 {focusSources}
                 <div
                   aria-hidden
-                  className="h-[42px] in-[.chat-layout-compact]:h-5"
+                  className={belowHeader ? "h-3" : "h-[42px] in-[.chat-layout-compact]:h-5"}
                   data-slot="transcript-top-space"
                 />
               </>
@@ -1250,8 +1296,11 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           data-transcript-selection-owner={selectionOwnerId}
           className={scrollerClassName}
         >
+          {headerSpace}
           {historyHeader}
-          <Conversation className="px-6 pt-[42px] pb-[210px] max-[620px]:px-4">
+          <Conversation
+            className={cn("px-6 pb-[210px] max-[620px]:px-4", belowHeader ? "pt-3" : "pt-[42px]")}
+          >
             {focused ? (
               <>
                 {focusSources}

@@ -191,10 +191,11 @@ describe("IDE conversation workflows", () => {
         mode === "browser"
           ? await screen.findByLabelText("Browser viewport")
           : await screen.findByTitle("VS Code workspace");
-      // The rail's Recents row and the title bar; the companion doesn't repeat it.
+      // The rail's Recents row and one header; the covered chat keeps its own, inert.
       expect(
         screen
           .getAllByText("Editor conversation")
+          .filter((label) => !label.closest("[inert]"))
           .map((label) => label.closest("nav")?.getAttribute("aria-label") ?? label.tagName)
           .sort(),
       ).toEqual(["Conversation identity", "Projects and global utilities"].sort());
@@ -232,11 +233,12 @@ describe("IDE conversation workflows", () => {
         screen.getByRole("button", { name: "Conversation options (2 side chats)" }),
       );
       await fixture.user.click(screen.getByRole("button", { name: /important detail/ }));
+      const exposedHeaders = screen
+        .getAllByRole("navigation", { name: "Conversation identity" })
+        .filter((header) => !header.closest("[inert]"));
+      expect(exposedHeaders).toHaveLength(1);
       await fixture.user.click(
-        within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
-          "button",
-          { name: "Editor conversation" },
-        ),
+        within(exposedHeaders[0]!).getByRole("button", { name: "Editor conversation" }),
       );
       expect(screen.getByRole("combobox", { name: "Message" })).toHaveProperty(
         "value",

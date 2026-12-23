@@ -37,7 +37,10 @@ export function MarginRail({
       )}
     >
       {topicTitle && (
-        <h3 className="col-span-full min-w-0 wrap-anywhere text-sm leading-snug font-semibold text-foreground">
+        <h3
+          title={topicTitle}
+          className="col-span-full min-w-0 truncate text-sm leading-snug font-semibold text-foreground"
+        >
           {topicTitle}
         </h3>
       )}
@@ -53,14 +56,17 @@ export function MarginRail({
           title={openLabel}
           aria-label={openLabel}
           className={cn(
-            "h-auto min-w-0 justify-start whitespace-normal px-0 py-0.5 text-left text-xs font-medium leading-snug text-foreground/85 hover:bg-transparent hover:text-foreground hover:underline",
+            "h-auto min-w-0 justify-start px-0 py-0.5 text-left text-xs font-medium leading-snug text-foreground/85 hover:bg-transparent hover:text-foreground hover:underline",
             topicTitle && "shrink-0 rounded-sm border border-hairline px-1.5 text-muted-foreground",
           )}
         >
-          <span className="min-w-0 wrap-anywhere">{topicTitle ? "To-do" : title}</span>
+          <span className="min-w-0 truncate">{topicTitle ? "To-do" : title}</span>
         </Button>
       ) : (
-        <h3 className="min-w-0 text-xs leading-snug font-medium wrap-anywhere text-foreground/85">
+        <h3
+          title={title}
+          className="min-w-0 truncate text-xs leading-snug font-medium text-foreground/85"
+        >
           {title}
         </h3>
       )}

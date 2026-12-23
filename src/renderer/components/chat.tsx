@@ -12,6 +12,8 @@ import { ChatComposer } from "@/components/chat-composer";
 import { ChatComposerInput } from "@/components/chat-composer-input";
 import type { ComposerFocusHandle, ComposerSubmitOrigin } from "./slash-command-combobox";
 import { useComposerEnterContinuation } from "../hooks/use-composer-enter-continuation";
+import { ChatHeader } from "./chat-header";
+import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ChatSubmitAction } from "@/components/chat-submit-action";
 import { ImagePreview } from "@/components/image-preview";
 import {
@@ -170,6 +172,7 @@ const DictationSubmission = observer(function DictationSubmission({ store }: { s
 
 export const Chat = observer(function Chat({
   store,
+  header,
   transcriptBehavior,
   empty,
   footer,
@@ -187,6 +190,8 @@ export const Chat = observer(function Chat({
   transcriptTransition,
 }: {
   store: ChatStore;
+  /** Names a main chat on its section-heading row. Other chats are named by their panel. */
+  header?: ReactNode;
   transcriptBehavior?: ChatTranscriptBehavior;
   empty?: ReactNode;
   footer?: ReactNode;
@@ -212,6 +217,10 @@ export const Chat = observer(function Chat({
   const composerFocusRef = useRef<ComposerFocusHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
   const composerVisible = store.composerVisible;
+  // The to-do selection bar names the conversation while it is focused on one to-do.
+  const showHeader =
+    Boolean(header) &&
+    !(isCakeChatSessionId(store.id) && transcriptBehavior?.todos?.focusedItems.length);
   const composerConfiguration = store.composerConfiguration;
   const activatingDraft = store.isDraftSession && !store.editingMessage;
   useComposerEnterContinuation(
@@ -514,6 +523,7 @@ export const Chat = observer(function Chat({
             className,
           )}
         >
+          {showHeader && <ChatHeader>{header}</ChatHeader>}
           <ContentTransition
             contentKey={transcriptTransition?.contentKey ?? store.id}
             requestedKey={transcriptTransition?.requestedKey}
@@ -522,6 +532,7 @@ export const Chat = observer(function Chat({
           >
             <ChatTranscript
               store={store}
+              belowHeader={showHeader}
               onBottomNavigationChange={setBottomNavigation}
               annotationSubmitFocusRef={composerFocusEnabled ? composerInputRef : undefined}
               behavior={

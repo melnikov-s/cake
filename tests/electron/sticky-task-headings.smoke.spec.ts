@@ -76,6 +76,17 @@ for (const theme of ["dark", "light"] as const)
       // The first message is already virtualized out; its single real label stays.
       await expect(transcript.getByText("Startup checkpoint 1.", { exact: true })).toHaveCount(0);
       await expect(first.getByRole("button", { name: `${startup}`, exact: true })).toBeVisible();
+      // The project leads the same row, before the to-do's own controls.
+      const identity = page.getByRole("navigation", { name: "Conversation identity" });
+      const besideIdentity = async (heading: Locator) => {
+        const project = (await identity.boundingBox())!;
+        const checkbox = (await heading.getByRole("button").first().boundingBox())!;
+        expect(project.x + project.width).toBeLessThanOrEqual(checkbox.x);
+        expect(
+          Math.abs(project.y + project.height / 2 - checkbox.y - checkbox.height / 2),
+        ).toBeLessThanOrEqual(1);
+      };
+      await expect(() => besideIdentity(first)).toPass();
       await page.mouse.move(10, 10);
       await page.screenshot({ path: testInfo.outputPath(`mid-section-${theme}.png`) });
 
@@ -109,6 +120,7 @@ for (const theme of ["dark", "light"] as const)
           const box = (await button.boundingBox())!;
           expect(box.x + box.width).toBeLessThanOrEqual(label.x + label.width + 1);
         }
+        await besideIdentity(next);
       }).toPass();
       await page.screenshot({ path: testInfo.outputPath(`narrow-${theme}.png`) });
       // Native buttons remain keyboard-operable while stuck, including folding.

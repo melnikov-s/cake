@@ -4,6 +4,7 @@ import { ChevronIcon } from "./icons";
 
 /** Compact selection context, outside the content's scroll region. */
 export function SelectionBar({
+  leading,
   label,
   status,
   title,
@@ -11,6 +12,8 @@ export function SelectionBar({
   clearLabel,
   disabled,
 }: {
+  /** What the selection belongs to, before its label. */
+  leading?: ReactNode;
   label: string;
   /** Compact state of the selection, shown just before its title. */
   status?: ReactNode;
@@ -34,6 +37,7 @@ export function SelectionBar({
         <ChevronIcon className="size-3 rotate-90" />
         {clearLabel}
       </Button>
+      {leading}
       <span className="shrink-0 text-muted-foreground">{label}</span>
       {status}
       <span className="min-w-0 flex-1 truncate" title={title}>

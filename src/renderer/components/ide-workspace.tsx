@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useContext, useEffect } from "react";
+import { type ComponentProps, type ReactNode, useEffect } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "../lib/utils";
 import type { ChatTranscriptBehavior } from "./chat-message";
@@ -14,7 +14,8 @@ import { EmbeddedEditorPane } from "./embedded-editor";
 import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
-import { WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
+import { useChatTitle } from "./conversation-title";
+import { WorkspaceHeader } from "./ui/workspace-header";
 import { SidePanel } from "./ui/side-panel";
 import { IconButton } from "./ui/icon-button";
 import { ReloadIcon } from "./ui/icons";
@@ -32,6 +33,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   selections,
   reviews,
   projectChat,
+  chatShown = true,
   sideChat,
   headerLeading,
   headerActions,
@@ -48,6 +50,8 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   selections: EditorSelectionsStore;
   reviews: ReviewsStore;
   projectChat: ChatStore;
+  /** The companion shows the conversation, and so its title. */
+  chatShown?: boolean;
   sideChat: SideChatStore;
   headerLeading?: ReactNode;
   /** Session-scoped controls shown in the chat sidebar header, such as the side chats menu. */
@@ -61,7 +65,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   terminalDock?: ReactNode;
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
-  const titleInTitleBar = useContext(WorkspaceChromeContext)?.titleInTitleBar;
+  const chatTitle = useChatTitle();
   // Mark native title-bar visibility for inspection; all modes share its geometry.
   const vsCodeTitleBar = editor.nativeViewBounds.visible;
   useEffect(() => {
@@ -92,21 +96,28 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   const conversation = (
     <SideChatLayout
       store={sideChat}
-      renderChat={(sideChatStore, composerHeader) => (
+      renderChat={(sideChatStore, composerHeader, main) => (
         <NestedChat
           store={sideChatStore}
+          header={main && chatTitle}
           composerHeader={composerHeader}
           parentBehavior={transcriptBehavior}
         />
       )}
     >
       {contextualChat ? (
-        <NestedChat store={contextualChat} parentBehavior={transcriptBehavior} compact={false} />
+        <NestedChat
+          store={contextualChat}
+          header={chatTitle}
+          parentBehavior={transcriptBehavior}
+          compact={false}
+        />
       ) : (
         <Chat
           className="h-full"
           widgets={widgets}
           store={projectChat}
+          header={chatTitle}
           transcriptBehavior={transcriptBehavior}
           composerHeader={
             <>
@@ -167,7 +178,10 @@ export const IdeWorkspace = observer(function IdeWorkspace({
         </div>
       }
       workspaceHeader={
-        <WorkspaceHeader title={headerLeading} titleFallback>
+        <WorkspaceHeader
+          title={headerLeading}
+          titleHidden={Boolean(chatTitle) && chatShown && !changes}
+        >
           {headerActions}
         </WorkspaceHeader>
       }
@@ -197,7 +211,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
       terminalDock={terminalDock}
       chatSidebar={
         <>
-          {(contextualAnchor || !titleInTitleBar) && header}
+          {(contextualAnchor || !chatTitle) && header}
           {!contextualAnchor && conversationHeader}
           <div className="min-h-0 flex-1">{conversation}</div>
         </>

@@ -1,11 +1,4 @@
-import {
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import type { ChatTranscriptBehavior } from "./chat-message";
 import type { BrowserStore } from "../stores/BrowserStore";
@@ -15,7 +8,8 @@ import { Chat } from "./chat";
 import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
-import { WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
+import { useChatTitle } from "./conversation-title";
+import { WorkspaceHeader } from "./ui/workspace-header";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
@@ -25,6 +19,7 @@ import { BackIcon, CloseIcon, ForwardIcon, InspectIcon, ReloadIcon, StopIcon } f
 export const BrowserWorkspace = observer(function BrowserWorkspace({
   browser,
   projectChat,
+  chatShown = true,
   sideChat,
   headerLeading,
   headerActions,
@@ -39,6 +34,8 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
 }: {
   browser: BrowserStore;
   projectChat: ChatStore;
+  /** The companion shows the conversation, and so its title. */
+  chatShown?: boolean;
   sideChat: SideChatStore;
   headerLeading?: ReactNode;
   headerActions?: ReactNode;
@@ -51,7 +48,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   terminalDock?: ReactNode;
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
-  const titleInTitleBar = useContext(WorkspaceChromeContext)?.titleInTitleBar;
+  const chatTitle = useChatTitle();
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [confirmClose, setConfirmClose] = useState<string>();
   const confirming = confirmClose !== undefined && confirmClose === browser.sessionId;
@@ -82,9 +79,10 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   const conversation = (
     <SideChatLayout
       store={sideChat}
-      renderChat={(store, composerHeader) => (
+      renderChat={(store, composerHeader, main) => (
         <NestedChat
           store={store}
+          header={main && chatTitle}
           composerHeader={composerHeader}
           parentBehavior={transcriptBehavior}
         />
@@ -94,6 +92,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
         className="h-full"
         widgets={widgets}
         store={projectChat}
+        header={chatTitle}
         transcriptBehavior={transcriptBehavior}
         composerHeader={projectComposerHeader}
         composerContent={projectComposerContent}
@@ -194,7 +193,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
     <WorkspaceChatLayout
       workspace={workspace}
       workspaceHeader={
-        <WorkspaceHeader title={headerLeading} titleFallback>
+        <WorkspaceHeader title={headerLeading} titleHidden={Boolean(chatTitle) && chatShown}>
           {headerActions}
         </WorkspaceHeader>
       }
@@ -205,7 +204,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
       terminalDock={terminalDock}
       chatSidebar={
         <>
-          {!titleInTitleBar && (
+          {!chatTitle && (
             <header className="box-content flex h-title-bar shrink-0 select-none items-center justify-between gap-3 border-b border-border/65 bg-sidebar/30 px-4 [-webkit-app-region:drag]">
               <strong className="block min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
                 {sessionTitle}

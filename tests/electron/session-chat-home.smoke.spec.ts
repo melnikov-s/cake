@@ -104,7 +104,7 @@ for (const theme of ["light", "dark"] as const) {
       const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
       await expect(breadcrumb).toContainText("Session navigation");
       const currentTitle = breadcrumb.locator('[aria-current="page"]');
-      await expect(currentTitle).toHaveCSS("font-weight", "700");
+      await expect(currentTitle).toHaveCSS("font-weight", "500");
       await expect(breadcrumb.getByRole("button", { name: "Cake Chat", exact: true })).toHaveCount(
         0,
       );
@@ -153,15 +153,10 @@ for (const theme of ["light", "dark"] as const) {
         path: join(repository, `.visual-captures/session-chat-home-${theme}.png`),
       });
       const button = (await back.boundingBox())!;
-      const projectBounds = (await header
-        .getByRole("navigation", { name: "Conversation identity" })
-        .boundingBox())!;
+      const identityBounds = (await breadcrumb.boundingBox())!;
       await expect(back).toHaveCount(1);
-      expect(button.x).toBeGreaterThan(projectBounds.x + projectBounds.width);
-      expect(button.y + button.height / 2).toBeCloseTo(
-        projectBounds.y + projectBounds.height / 2,
-        0,
-      );
+      // Back stays in the title bar; the path heads the chat below it.
+      expect(identityBounds.y).toBeGreaterThan(button.y + button.height);
       const transcript = page.locator(".transcript").first();
       expect((await transcript.boundingBox())!.y).toBeGreaterThan(button.y + button.height);
       const layoutWithAndWithoutButton = await back.evaluate((element) => {
@@ -225,10 +220,8 @@ for (const theme of ["light", "dark"] as const) {
       const workspace = page.locator('[data-slot="workspace"]');
       const narrowWorkspace = await workspace.boundingBox();
       expect((await transcript.boundingBox())!.y).toBeGreaterThan(narrow.y + narrow.height);
-      const narrowTitle = (await header
-        .getByRole("navigation", { name: "Conversation identity" })
-        .boundingBox())!;
-      expect(narrow.x).toBeGreaterThanOrEqual(narrowTitle.x + narrowTitle.width);
+      const narrowTitle = (await breadcrumb.boundingBox())!;
+      expect(narrowTitle.y).toBeGreaterThan(narrow.y + narrow.height);
       expect(narrow.x + narrow.width).toBeLessThan(480);
       expect(
         await back.evaluate((element) => {

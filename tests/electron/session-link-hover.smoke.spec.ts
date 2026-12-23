@@ -120,7 +120,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(rowTitle).toBeFocused();
       await rowLinks.nth(1).focus();
       await rowLinks.nth(1).press("Enter");
-      await expect(page.locator('[data-slot="window-title"] [aria-current="page"]')).toHaveText(
+      await expect(page.locator('[data-slot="chat-header"] [aria-current="page"]')).toHaveText(
         "Successful report source",
       );
 

@@ -4,17 +4,20 @@ import { CheckIcon, CircleIcon } from "./ui/icons";
 import { IconSizeProvider } from "./ui/icon-size";
 import { SelectionBar } from "./ui/selection-bar";
 import { cn } from "@/lib/utils";
+import { useChatTitle } from "./conversation-title";
 
 export const ProjectTodoSelectionBar = observer(function ProjectTodoSelectionBar({
   todos,
 }: {
   todos: ProjectTodosStore;
 }) {
+  const title = useChatTitle(true);
   const item = todos.focusedItems[0];
   if (!item) return null;
   const done = item.state === "done";
   return (
     <SelectionBar
+      leading={title && <div className="max-w-2/5 min-w-0">{title}</div>}
       label="To-do:"
       status={
         <span

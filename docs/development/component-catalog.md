@@ -190,9 +190,9 @@ grip; the owning pane supplies resizing and chrome.
 project/global rail and exclusive To-dos/Sessions Workspace accessory across conversation
 and native tool modes. [`ConversationBreadcrumb`](../../src/renderer/components/conversation-breadcrumb.tsx)
 shows clickable public ownership lineage and the registered route home.
-[`ConversationTitle`](../../src/renderer/components/conversation-title.tsx) puts it in the
-title bar for the displayed conversation or subagent. Pane headers use it only where there is
-no desktop title bar, through `WorkspaceHeader.titleFallback`.
+[`ConversationTitle`](../../src/renderer/components/conversation-title.tsx) names the displayed conversation or subagent in [`ChatHeader`](../../src/renderer/components/chat-header.tsx),
+the row a main chat shares with its pinned topic and to-do headings. `useChatTitle` returns nothing where
+a pane header already shows the path, such as Canvas and the browser host.
 [`WorkspaceChatLayout`](../../src/renderer/components/workspace-chat-layout.tsx) composes
 the primary tool workspace and optional authoritative Chat companion for that same focused
 conversation. Use it inside the shared shell rather than rebuilding layout/resize behavior.

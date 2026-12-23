@@ -117,6 +117,15 @@ export class WorkspaceNavigatorStore extends Store<{
     return Boolean(this.props.companionSession());
   }
 
+  /** Whether a tool mode shows its chat, rather than another companion tab or no companion. */
+  get companionChatShown() {
+    return Boolean(
+      this.props.companionSession()?.workspaceChatSidebarVisible &&
+      this.companionTab === "chat" &&
+      !this.showingWidget,
+    );
+  }
+
   get visible() {
     const session = this.props.companionSession();
     return session

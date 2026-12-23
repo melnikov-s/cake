@@ -1,5 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import { ChatHeader } from "./chat-header";
+import { useChatTitle } from "./conversation-title";
 import { ConversationBreadcrumb } from "./conversation-breadcrumb";
 import { IntegrationUnavailablePane } from "./integration-unavailable-pane";
 import { ErrorNotice } from "@/components/error-notice";
@@ -25,6 +27,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
   browserMode: boolean;
 }) {
   const root = useStore(RootStore);
+  const chatTitle = useChatTitle();
   const store = root.projectWorkbenchStore;
   const projectOpen = store.projectOpenStore;
   const settings = root.settingsStore;
@@ -126,14 +129,17 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         ) : store.integrationUnavailable(session.sessionId) &&
           !store.readOnlyIntegration(session.sessionId) &&
           !session.conversationSessionStore.configurationStore.canSelectIntegration ? (
-          <IntegrationUnavailablePane
-            integrations={root.modelCatalogStore.integrations}
-            integration={root.sessionCatalogStore.find(session.sessionId)?.integration}
-            onOpenIntegrations={() => {
-              settings.selectPage("integrations");
-              root.navigationStore.showSettings();
-            }}
-          />
+          <div className="relative h-full min-h-0 min-w-0">
+            {chatTitle && <ChatHeader>{chatTitle}</ChatHeader>}
+            <IntegrationUnavailablePane
+              integrations={root.modelCatalogStore.integrations}
+              integration={root.sessionCatalogStore.find(session.sessionId)?.integration}
+              onOpenIntegrations={() => {
+                settings.selectPage("integrations");
+                root.navigationStore.showSettings();
+              }}
+            />
+          </div>
         ) : (
           conversation
         )

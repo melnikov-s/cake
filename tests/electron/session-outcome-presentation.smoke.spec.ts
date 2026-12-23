@@ -84,7 +84,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: "Original findings" })).toBeVisible();
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
       await rows.nth(1).getByRole("link", { name: "Open session" }).press("Enter");
-      await expect(page.locator('[data-slot="window-title"] [aria-current="page"]')).toHaveText(
+      await expect(page.locator('[data-slot="chat-header"] [aria-current="page"]')).toHaveText(
         "Successful report source",
       );
       expect(

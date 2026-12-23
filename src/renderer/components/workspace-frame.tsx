@@ -43,6 +43,7 @@ export const WorkspaceFrame = observer(function WorkspaceFrame({
           ? "cake-chat"
           : "project-session",
     }),
+    chatShown: root.workspaceNavigatorStore.companionChatShown,
     projectChat: session.conversationSessionStore.chatStore,
     sideChat: session.conversationSessionStore.sideChatStore,
   };

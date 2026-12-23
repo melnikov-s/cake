@@ -286,7 +286,7 @@ describe("Workspace mode navigation", () => {
       },
     });
     // jsdom checks shared layout wiring, not pixel geometry (covered by Electron).
-    const layout = (mode: "chat" | "tool") => {
+    const layout = (mode: "chat" | "tool", identity: "chat" | "pane" = "chat") => {
       const tools = screen.getByRole("group", { name: "Workspace tools" });
       const header = tools.closest<HTMLElement>('[data-slot="workspace-native-header"]')!;
       expect(screen.queryByRole("group", { name: "Conversation history" })).toBeNull();
@@ -344,10 +344,13 @@ describe("Workspace mode navigation", () => {
       expect(separator.classList.contains("w-px")).toBe(true);
       expect(tools.querySelector('[aria-hidden="true"].w-px')).toBeNull();
       expect(actions.classList.contains("overflow-x-auto")).toBe(true);
+      // The chat names the conversation; with the companion closed the tool pane does.
       const project = screen.getByRole("navigation", { name: "Conversation identity" });
-      expect(header.contains(project)).toBe(true);
+      expect(header.contains(project)).toBe(false);
       expect(project.textContent).toBe("Project›Editor conversation");
-      expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
+      const paneHeader = document.querySelector('[data-slot="workspace-header"]');
+      expect(Boolean(paneHeader?.contains(project))).toBe(identity === "pane");
+      expect(Boolean(project.closest('[data-slot="chat-header"]'))).toBe(identity === "chat");
       return {
         header: header.className,
         titleRow: header.firstElementChild!.className,
@@ -363,7 +366,7 @@ describe("Workspace mode navigation", () => {
     expect(await screen.findByRole("textbox", { name: "Browser address" })).toBeDefined();
     expect(layout("tool")).toEqual(chatLayout);
     await fixture.user.click(screen.getByRole("button", { name: "Close Workspace" }));
-    expect(layout("tool")).toEqual(chatLayout);
+    expect(layout("tool", "pane")).toEqual(chatLayout);
     await fixture.user.click(screen.getByRole("button", { name: "VS Code" }));
     await screen.findByTitle("VS Code workspace");
     fixture.measureWorkspace();

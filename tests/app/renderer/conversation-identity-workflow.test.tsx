@@ -172,15 +172,18 @@ it("follows live title and purpose metadata, and links to Project Chat", async (
   expect(openProjectChat).toHaveBeenCalledWith("/project");
 });
 
-it("names every conversation in the title bar as the shared surface switches", async () => {
+it("names every conversation in its chat header as the shared surface switches", async () => {
   using f = renderAppShellNavigation();
   const title = () => screen.getByRole("navigation", { name: "Conversation identity" });
   await f.selectSession("alpha");
-  expect(title().closest('[data-slot="workspace-native-header"]')).not.toBeNull();
+  expect(title().closest('[data-slot="chat-header"]')).not.toBeNull();
   expect(title().textContent).toBe("alpha›alpha conversation");
   await f.selectSession("beta");
   expect(title().textContent).toBe("beta›beta conversation");
   await f.user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
   expect(title().textContent).toBe("Cake Chat");
-  expect(title().closest('[data-slot="workspace-native-header"]')).not.toBeNull();
+  expect(document.querySelector('[data-slot="workspace-native-header"]')!.contains(title())).toBe(
+    false,
+  );
+  expect(title().closest('[data-slot="chat-header"]')).not.toBeNull();
 });

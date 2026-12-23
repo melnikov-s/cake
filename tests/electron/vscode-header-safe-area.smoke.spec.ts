@@ -8,7 +8,9 @@ import { openSettings } from "./fixtures/workspace-navigation";
 
 async function headerGeometry(page: Page) {
   return page.locator('[data-slot="workspace-native-header"]').evaluate((header) => {
-    const title = header.querySelector('[data-slot="window-title"] nav')!.getBoundingClientRect();
+    const titles = [...document.querySelectorAll('nav[aria-label="Conversation identity"]')].filter(
+      (title) => title.checkVisibility({ checkVisibilityCSS: true }),
+    );
     const mode = header
       .querySelector('[role="group"][aria-label="Conversation workspace"]')!
       .getBoundingClientRect();
@@ -19,14 +21,15 @@ async function headerGeometry(page: Page) {
     const actions = header
       .querySelector('[data-slot="workspace-actions"]')!
       .getBoundingClientRect();
-    const safeInset = header
-      .querySelector('[data-slot="header-safe-inset"]')!
-      .getBoundingClientRect();
     return {
       modesLeft: mode.left,
-      modesLead: Math.abs(mode.left - safeInset.right) < 1,
-      titleOnce: !document.querySelector('[data-slot="workspace-title"]'),
-      titleFits: title.left >= mode.right && title.right <= actions.left,
+      modesCentered: Math.abs(mode.left + mode.width / 2 - innerWidth / 2) <= 1,
+      modesFit: mode.right <= actions.left,
+      titleOnce: titles.length === 1,
+      titleFits: titles.every((title) => {
+        const bounds = title.getBoundingClientRect();
+        return bounds.top >= header.getBoundingClientRect().bottom && bounds.right <= innerWidth;
+      }),
       dragRight: drag.right,
       dragWidth: drag.width,
       overflow: document.documentElement.scrollWidth > innerWidth,
@@ -85,13 +88,15 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     await application.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 800),
     );
-    await expect(page.locator('[data-slot="window-title"]')).toHaveText("Cake Chat");
+    await expect(page.getByRole("navigation", { name: "Conversation identity" })).toHaveText(
+      "Cake Chat",
+    );
     await page
       .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
       .click();
     const main = await headerGeometry(page);
     expect(main.titleFits).toBe(true);
-    expect(main.modesLead).toBe(true);
+    expect(main.modesCentered).toBe(true);
     // VS Code honors the shared left-toolbar preference rather than hiding the rail itself
     // (fbe27cc8): turn on Auto-hide in Settings → Appearance, as a user would.
     await openSettings(page);
@@ -130,7 +135,8 @@ test("VS Code header clears native controls through mode, rail and narrow-window
     const verify = async () => {
       await expect.poll(async () => (await headerGeometry(page)).titleFits).toBe(true);
       const geometry = await headerGeometry(page);
-      expect(geometry.modesLead).toBe(true);
+      expect(geometry.modesCentered).toBe(true);
+      expect(geometry.modesFit).toBe(true);
       expect(geometry.titleOnce).toBe(true);
       expect(geometry.overflow).toBe(false);
       if (nativeMac) expect(geometry.buttonsSafe).toBe(true);

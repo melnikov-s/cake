@@ -930,7 +930,7 @@ it("keeps the destination selected and accepts a draft while its authority has n
   );
 });
 
-it("names every conversation in the title bar, with the sidebar's project artwork", async () => {
+it("names every conversation in its chat header, with the sidebar's project artwork", async () => {
   const icon = { mimeType: "image/png", data: "project-artwork" } as const;
   using f = await fixture(undefined, [
     projectRecord({
@@ -944,7 +944,7 @@ it("names every conversation in the title bar, with the sidebar's project artwor
     await f.user.click(screen.getByRole("button", { name: `Open Project Chat for ${name}` }));
     const projectIdentity = screen.getByRole("navigation", { name: "Conversation identity" });
     const breadcrumb = within(projectIdentity);
-    expect(projectIdentity.closest('[data-slot="workspace-native-header"]')).not.toBeNull();
+    expect(projectIdentity.closest('[data-slot="chat-header"]')).not.toBeNull();
     expect(document.querySelector('[data-slot="workspace-header"]')).toBeNull();
     expect(breadcrumb.getAllByRole("button").map((button) => button.textContent)).toEqual([name]);
     expect(breadcrumb.queryByRole("button", { name: "Cake Chat" })).toBeNull();

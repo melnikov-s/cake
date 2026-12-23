@@ -643,7 +643,7 @@ for (const [delivery, theme] of [
       // Titles are disclosures; the source opens from the action bar link (c4afb09e).
       await notification.getByRole("link", { name: "Open source", exact: true }).click();
       await expect(sourceFullscreen).toHaveCount(0);
-      await expect(page.locator('[data-slot="window-title"] [aria-current="page"]')).toHaveText(
+      await expect(page.locator('[data-slot="chat-header"] [aria-current="page"]')).toHaveText(
         "Detailed delegated review",
       );
       await expect(page.getByRole("heading", { name: "Original detailed findings" })).toBeVisible();

@@ -12,7 +12,7 @@ export function createConversationIdentityScenario(
   return {
     name: "conversation-identity",
     description:
-      "Conversation path in the title bar: centered when it fits, then shifted, then truncated",
+      "Conversation path on the chat's own header row, below a title bar with centered modes",
     states: [
       "project-chat",
       "long-title",
@@ -162,33 +162,36 @@ export function createConversationIdentityScenario(
       const input = page.getByRole("combobox", { name: /^Message(?: Project Chat| Cake Chat)?$/ });
       await input.fill("Keep this draft");
       const geometry = await identity.evaluate((nav) => {
-        const header = nav.closest('[data-slot="workspace-native-header"]')!;
+        const titleBar = document.querySelector('[data-slot="workspace-native-header"]')!;
+        const header = nav.closest('[data-slot="chat-header"]')!;
         const rect = (element: Element) => element.getBoundingClientRect();
         const bounds = rect(nav);
-        const modes = rect(header.querySelector('[data-slot="workspace-mode"]')!);
-        const actions = rect(header.querySelector('[data-slot="workspace-actions"]')!);
+        const modes = rect(titleBar.querySelector('[data-slot="workspace-mode"]')!);
+        const actions = rect(titleBar.querySelector('[data-slot="workspace-actions"]')!);
+        const drag = rect(document.querySelector('[data-slot="window-controls-drag-region"]')!);
         const labels = Array.from(nav.querySelectorAll("button > span:last-child"));
         return {
-          centerDelta: bounds.left + bounds.width / 2 - innerWidth / 2,
-          leftGap: bounds.left - modes.right,
-          rightGap: actions.left - bounds.right,
+          modesCenterDelta: modes.left + modes.width / 2 - innerWidth / 2,
+          leftGap: modes.left - drag.right,
+          rightGap: actions.left - modes.right,
+          belowTitleBar: bounds.top >= rect(titleBar).bottom,
           insideHeader: bounds.top >= rect(header).top && bounds.bottom <= rect(header).bottom,
           truncated: labels.some((label) => label.scrollWidth > label.clientWidth),
           navOverflow: nav.scrollWidth - nav.clientWidth,
         };
       });
       expect(geometry.insideHeader).toBe(true);
-      // The gaps also keep room to drag the window beside a title that fills its space.
+      expect(geometry.belowTitleBar).toBe(true);
+      expect(Math.abs(geometry.modesCenterDelta), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
+      // The gaps keep room to drag the window on both sides of the modes.
       expect(geometry.leftGap).toBeGreaterThanOrEqual(15);
       expect(geometry.rightGap).toBeGreaterThanOrEqual(15);
       expect(geometry.navOverflow).toBeLessThanOrEqual(1);
       if (
         !["long-title", "browser"].includes(state) &&
         (await page.evaluate(() => innerWidth)) >= 1200
-      ) {
+      )
         expect(geometry.truncated, JSON.stringify(geometry)).toBe(false);
-        expect(Math.abs(geometry.centerDelta)).toBeLessThanOrEqual(1);
-      }
       for (const button of await identity.getByRole("button").all())
         await button.click({ trial: true });
       await expect(input).toHaveValue("Keep this draft");

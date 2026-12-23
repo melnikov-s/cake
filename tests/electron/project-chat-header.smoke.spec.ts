@@ -105,7 +105,7 @@ for (const { mode, chatSidebarVisible, width } of [
           await expect(address).toHaveValue("about:blank");
         }
       }
-      // The title bar links to the owning Project Chat in every mode.
+      // The conversation path links to the owning Project Chat in every mode.
       const breadcrumb = page.getByRole("navigation", { name: "Conversation identity" });
       const projectLink = () => breadcrumb.getByRole("button", { name: "Alpha", exact: true });
       await expect(projectLink()).toBeEnabled();

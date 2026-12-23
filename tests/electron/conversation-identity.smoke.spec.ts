@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 
-test("the title bar names every conversation without covering controls, input or navigation", async () => {
+test("the chat header names every conversation below centered title-bar controls", async () => {
   test.setTimeout(180_000);
   const temporary = await mkdtemp(join(tmpdir(), "cake-conversation-identity-"));
   const paths = {
