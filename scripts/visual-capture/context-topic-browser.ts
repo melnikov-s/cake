@@ -118,7 +118,7 @@ export function createContextTopicBrowserScenario(
         ).toBeVisible();
         await expect(history).toContainText("Pause if lag exceeds 20 seconds");
       } else if (state === "resolved") {
-        await dialog.getByRole("button", { name: "Resolved", exact: true }).click();
+        await dialog.getByRole("button", { name: "Closed", exact: true }).click();
         await expect(
           dialog.getByRole("button", { name: "Legacy cache retirement", exact: true }),
         ).toBeVisible();

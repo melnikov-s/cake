@@ -6,7 +6,7 @@ import { ContextTopicSource } from "./context-topic-source";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
-import { ArrowLeftIcon, ChevronIcon } from "./ui/icons";
+import { ArrowLeftIcon, CheckIcon, ChevronIcon, RestoreIcon } from "./ui/icons";
 import { LoadingSpinner } from "./ui/loading-state";
 import { NavItem } from "./ui/nav-item";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
@@ -63,7 +63,7 @@ export const ContextTopicBrowser = observer(function ContextTopicBrowser({
                 if (store.state !== "active") void store.refresh("active");
               }}
             >
-              Active
+              Open
             </SegmentedControlButton>
             <SegmentedControlButton
               size="sm"
@@ -72,7 +72,7 @@ export const ContextTopicBrowser = observer(function ContextTopicBrowser({
                 if (store.state !== "resolved") void store.refresh("resolved");
               }}
             >
-              Resolved
+              Closed
             </SegmentedControlButton>
           </SegmentedControlGroup>
         </div>
@@ -83,7 +83,7 @@ export const ContextTopicBrowser = observer(function ContextTopicBrowser({
           <ul
             ref={list}
             className="space-y-0.5"
-            aria-label={`${store.state === "active" ? "Active" : "Resolved"} topics`}
+            aria-label={`${store.state === "active" ? "Open" : "Closed"} topics`}
           >
             {rows.map((topic) => (
               <li key={topic.id} data-topic-id={topic.id}>
@@ -116,7 +116,7 @@ export const ContextTopicBrowser = observer(function ContextTopicBrowser({
         {error}
         {!rows.length && !store.loading && !error && (
           <p className="py-5 text-center text-sm text-muted-foreground">
-            No {store.state} topics yet.
+            No {store.state === "active" ? "open" : "closed"} topics yet.
           </p>
         )}
         {store.nextBefore !== null && (
@@ -141,7 +141,7 @@ export const ContextTopicBrowser = observer(function ContextTopicBrowser({
   }
   return (
     <section aria-label="Topic history" className="space-y-3">
-      <Button size="sm" variant="ghost" className="-ml-2" onClick={() => store.resetSelection()}>
+      <Button size="sm" variant="ghost" className="-ml-2" onClick={() => void store.showAll()}>
         <ArrowLeftIcon /> All topics
       </Button>
       <div>
@@ -157,13 +157,30 @@ export const ContextTopicBrowser = observer(function ContextTopicBrowser({
             {selected.id === store.current?.id
               ? "Current"
               : selected.state === "active"
-                ? "Active"
-                : "Resolved"}
+                ? "Open"
+                : "Closed"}
           </Badge>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            disabled={store.changing}
+            onClick={() =>
+              void store.setSelectedState(selected.state === "active" ? "resolved" : "active")
+            }
+          >
+            {selected.state === "active" ? <CheckIcon /> : <RestoreIcon />}
+            {selected.state === "active" ? "Close topic" : "Reopen topic"}
+          </Button>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
           Linked dialogue in transcript order, grouped by source.
         </p>
+        {store.changeError && (
+          <Callout variant="error" role="alert" className="mt-2">
+            {store.changeError}
+          </Callout>
+        )}
       </div>
       {groups.map(({ sessionId, passages }) => (
         <ContextTopicSource

@@ -120,9 +120,10 @@ Only permanent Project Chat has a right-gutter Scroll Navigator. Each stop jumps
 contiguous Topic or To-do; returning to a task adds another stop. Quiet monochrome hairlines
 keep the gutter calm (with a subtle attention tint for open attention items); hover and keyboard
 focus reveal its title to the left of the scrubber. The reading position keeps the
-current heading pinned across replies and background reports. A Topic has no
-task state; Make to-do explicitly links its original turns and replies to new
-work. A known task outside the loaded list keeps a read-only heading. The Scroll Navigator
+current heading pinned across replies and background reports. A Topic is open or
+closed. Its heading closes and reopens it with the same quiet hover action as a
+to-do's, and a closed one says "Closed" beside its title. Make to-do explicitly links
+its original turns and replies to new work. A known task outside the loaded list keeps a read-only heading. The Scroll Navigator
 fits as many stops as its height allows. The highlight moves within the visible page in either
 direction; the page changes only when the reading position leaves its range. The final page fills
 any empty slots with preceding stops and stays visible while reading within that overlap. The two
@@ -140,14 +141,16 @@ Explicit original links may contribute exact history, never nearby turns or a wh
 chat. Shared agent recall reads the same authorized dialogue as quoted evidence;
 it does not import a transcript or grant access to other chats.
 A genuine subject change starts a topic whether or not it has a linked to-do.
-Follow-ups stay under the same heading. Topic detection uses the normal reply;
-it does not create or assign a to-do. Project and global Cake Chat, their native
+Follow-ups stay under the same heading. A heading is a short summary, never the
+message's own words: until there is one, show "New message", "Untitled topic" or, for
+old untitled history, its date. Topic detection uses the normal reply;
+it does not create a to-do. Project and global Cake Chat, their native
 and Durable Side Chats save topic metadata in Durable.
 Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
 save titles as presentation entries in the Pi branch. The Global Sessions
 picker opens these same Project Sessions. Project Chat also titles sliced-in
-history and bounds untitled stretches at twelve human turns. Other chats retain
-one opening label when the real start is loaded and existing task sections. An open to-do conversation keeps its single-task view without the
+history and bounds long stretches at twelve human turns. Other chats show no
+heading until there is a title, and keep existing task sections. An open to-do conversation keeps its single-task view without the
 Scroll Navigator; external terminals and non-Chat readers do not show it.
 
 Separate panes with single-pixel hairline borders (`border-border/65` to

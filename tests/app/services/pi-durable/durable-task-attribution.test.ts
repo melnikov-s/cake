@@ -776,7 +776,7 @@ it("recovers an unconsumed attention handoff and subsequent context from durable
 it("uses only the normal conversation request for continuation, switch, explicit none and return, without metadata in prose", async () => {
   const f = await fixture();
   const decisions = [A, A, B, null, A];
-  const entries = [];
+  const entries: string[] = [];
   for (const [i, id] of decisions.entries()) {
     f.setDecision(id);
     entries.push(
@@ -801,9 +801,11 @@ it("uses only the normal conversation request for continuation, switch, explicit
         "Startup investigation",
         null,
         "Improve navigation",
-        null,
+        // "Same subject, no to-do" carries that subject on as a topic, never as nothing.
+        "Improve navigation",
         "Startup investigation",
       ][index],
+      ...(todoId ? null : { recallTopic: `topic-${entries[index]}` }),
     })),
   );
   const page = await f.page();
@@ -1384,7 +1386,8 @@ it.each([
     const before = await marks(f);
     expect(before.map(({ title, todoId }) => [title, todoId])).toEqual([
       [firstTitle, undefined],
-      [message(13), undefined],
+      // The split is by length, so the second section is still about the same thing.
+      [firstTitle, undefined],
     ]);
     const id = turnIds(request).at(-1)!;
     const target = mode === "create" ? { title: "Track keyboard focus changes" } : { todoId: A };
@@ -1401,13 +1404,14 @@ it.each([
     await f.close();
 
     const reopened = await fixture(database, undefined, "promotion");
-    expect(await marks(reopened)).toEqual([before[0], { ...before[1], todoId }]);
+    const tracked = mode === "create" ? "Track keyboard focus changes" : todo(A).title;
+    expect(await marks(reopened)).toEqual([before[0], { ...before[1], todoId, title: tracked }]);
     const { parts } = await reopened.page();
     const items = groupTranscriptParts(parts);
     const sections = projectChatPassages(items, false);
     expect(sections.filter((section) => section.start)).toEqual([
       expect.objectContaining({ title: firstTitle, todoId: undefined }),
-      expect.objectContaining({ fallbackTitle: message(13), todoId }),
+      expect.objectContaining({ fallbackTitle: tracked, todoId }),
     ]);
     expect(
       items.flatMap((item, index) =>
@@ -1465,7 +1469,8 @@ it("rejects stale turns, missing/archived targets and failed creation without cl
   );
   const next = await f.send("Try tracking the same work again");
   const info = (await f.doc())!.inputs[String(next.entry)]!;
-  expect(f.promotionResults.at(-1)).toEqual({ todoId: info.turnId, turns: 3 });
+  // The failed turn was never labelled, so it is not assumed to continue the first one.
+  expect(f.promotionResults.at(-1)).toEqual({ todoId: info.turnId, turns: 2 });
   expect(f.createPromotion).toHaveBeenCalledTimes(2);
 });
 
@@ -2280,7 +2285,7 @@ it("filters Side Chat live/history/reopen when a request bypasses attribution pr
   }
 });
 
-it("settles missing metadata before forwarding streamed prose and rejects a later prefix", async () => {
+it("files a message before forwarding unlabelled prose, and ignores a label later in that same text", async () => {
   const f = await fixture();
   await f.send("Startup");
   const held = f.hold();
@@ -2292,6 +2297,7 @@ it("settles missing metadata before forwarding streamed prose and rejects a late
     storage: f.engine.storage,
     signal: new AbortController().signal,
     todos: () => [todo(A), todo(B)],
+    topicMemory: true,
   });
   const event = await project({
     type: "text_delta",
@@ -2304,18 +2310,21 @@ it("settles missing metadata before forwarding streamed prose and rejects a late
     (await f.page()).parts.findLast((part) => part.kind === "text" && part.role === "user"),
   ).toMatchObject({ taskTodoId: null });
   const settled = await f.doc();
+  const own = `topic-${Object.keys(settled!.inputs).at(-1)}`;
+  expect(Object.values(settled!.inputs).at(-1)).toMatchObject({ recallTopic: own });
+  expect(settled!.recallTopics![own]).toMatchObject({ title: "Untitled topic", state: "active" });
   await project({
     type: "done",
     reason: "stop",
     message: durableAnswer(metadata(turnIds(request).at(-1)!, B) + "Late replacement"),
   });
   expect(await f.doc()).toEqual(settled);
-  held.finish(request, B);
+  held.stream.push({ type: "done", reason: "stop", message: durableAnswer("Answer") });
   await submission.wait(context);
-  expect(await f.doc()).toEqual(settled);
+  expect((await f.doc())!.inputs).toEqual(settled!.inputs);
 });
 
-it("streams missing attribution immediately and never applies a late trailer or a later tool-round decision", async () => {
+it("streams unlabelled text immediately, takes the label from a later round, and never from a trailer", async () => {
   const f = await fixture();
   f.setResponse((request, index) =>
     index === 1
@@ -2328,9 +2337,14 @@ it("streams missing attribution immediately and never applies a late trailer or 
   const sent = await f.send("Navigation");
   expect((await f.doc())?.inputs[String(sent.entry)]).toMatchObject({
     pending: false,
-    todoId: null,
+    todoId: B,
+    topicTitle: "Improve navigation",
     responseStarted: true,
   });
+  // The waiting topic is gone from the directory, not left behind empty.
+  expect(Object.values((await f.doc())!.recallTopics!)).toEqual([
+    expect.objectContaining({ mergedInto: B, state: "resolved" }),
+  ]);
   expect(JSON.stringify((await f.page()).parts)).toContain("Starting without metadata");
   expect(JSON.stringify((await f.page()).parts)).toContain("Late assignment");
 
@@ -2346,7 +2360,7 @@ it("streams missing attribution immediately and never applies a late trailer or 
 });
 
 it.each([false, true])(
-  "preserves early attribution or incomplete-prefix pending state across abort and SQLite reopen (complete=%s)",
+  "keeps a complete early label, or gives an unlabelled message its own topic, across abort and SQLite reopen (complete=%s)",
   async (complete) => {
     const directory = await mkdtemp(join(tmpdir(), "cake-early-attribution-"));
     cleanup.push(() => rm(directory, { recursive: true, force: true }));
@@ -2388,8 +2402,13 @@ it.each([false, true])(
     await s.wait(context);
     await f.close();
     const reopened = await fixture(database);
-    expect((await reopened.doc())?.inputs[entry]).toMatchObject(
-      complete ? { pending: false, todoId: A } : { pending: true },
+    // A reply stopped before any text is filed in the background, never left without a home.
+    await vi.waitFor(async () =>
+      expect((await reopened.doc())?.inputs[entry]).toMatchObject(
+        complete
+          ? { pending: false, todoId: A }
+          : { pending: false, todoId: null, recallTopic: `topic-${entry}` },
+      ),
     );
     expect(reopened.requests).toHaveLength(0);
     expect(JSON.stringify((await reopened.page()).parts)).not.toContain("cake-todo");

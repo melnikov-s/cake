@@ -151,6 +151,11 @@ export function openProjectTopicIndex(path: string, rootSessionId: string) {
   const putLink = db.prepare(
     "INSERT OR IGNORE INTO topic_links(topic_id, source_id) VALUES (?, ?)",
   );
+  const hasLinks = db.prepare("SELECT 1 FROM topic_links WHERE topic_id = ? LIMIT 1");
+  const copyLinks = db.prepare(
+    "INSERT OR IGNORE INTO topic_links(topic_id, source_id) SELECT ?, source_id FROM topic_links WHERE topic_id = ?",
+  );
+  const dropLinks = db.prepare("DELETE FROM topic_links WHERE topic_id = ?");
   const getThrough = db.prepare("SELECT through FROM progress WHERE id = 1");
   const putThrough = db.prepare(`
     INSERT INTO progress (id, through) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET through = max(through, excluded.through)
@@ -199,7 +204,9 @@ export function openProjectTopicIndex(path: string, rootSessionId: string) {
       FROM topic_fts JOIN passages p ON p.id = topic_fts.rowid JOIN sources s ON s.id = p.source_id
         LEFT JOIN passage_proofs proof ON proof.id = p.id
       WHERE topic_fts MATCH ? AND ${scope}
-        AND (? IS NULL OR EXISTS(SELECT 1 FROM topic_links WHERE topic_id = ? AND source_id = s.id))
+        AND (? IS NULL OR EXISTS(
+          SELECT 1 FROM topic_links WHERE source_id = s.id AND topic_id IN (SELECT value FROM json_each(?))
+        ))
     ), best AS (
       SELECT *, row_number() OVER (PARTITION BY id ORDER BY rank, start) AS passage FROM ranked
     )
@@ -259,6 +266,17 @@ export function openProjectTopicIndex(path: string, rootSessionId: string) {
         putThrough.run(through);
       });
     },
+    /** An untitled topic was only a waiting place. Its links follow its messages. */
+    move(from: string, to: string | undefined) {
+      if (!hasLinks.get(from)) return;
+      transaction(() => {
+        if (to) {
+          putTopic.run(to);
+          copyLinks.run(to, from);
+        }
+        dropLinks.run(from);
+      });
+    },
     link(topicId: string, original: TopicOriginal) {
       transaction(() => addOriginal(topicId, original));
     },
@@ -309,29 +327,34 @@ export function openProjectTopicIndex(path: string, rootSessionId: string) {
     linked(topicId: string, source: TopicSource) {
       return linked.get(topicId, source.sessionId, source.entryId) !== undefined;
     },
-    search(query: string, topicId: string | null, allowed: readonly string[], limit: number) {
+    /** `topicIds` limits matches to originals linked to at least one of them; null means any. */
+    search(
+      query: string,
+      topicIds: readonly string[] | null,
+      allowed: readonly string[],
+      limit: number,
+    ) {
       const expression = matchExpression(query);
       if (!expression) return [];
-      return search
-        .all(expression, JSON.stringify(allowed), topicId, topicId, limit)
-        .flatMap((row) => {
-          const [source] = sources([row]);
-          return source && typeof row.start === "number"
-            ? [
-                {
-                  ...source,
-                  offset: row.start,
-                  maxChars: typeof row.chars === "number" ? row.chars : chunkChars,
-                  agreesWithOriginal: (text: string) =>
-                    typeof row.fingerprint !== "string" ||
-                    passageFingerprint(text) === row.fingerprint,
-                  topicIds: resolveTopics
-                    .all(source.id)
-                    .flatMap((link) => (typeof link.topic_id === "string" ? [link.topic_id] : [])),
-                },
-              ]
-            : [];
-        });
+      const scope = topicIds && JSON.stringify(topicIds);
+      return search.all(expression, JSON.stringify(allowed), scope, scope, limit).flatMap((row) => {
+        const [source] = sources([row]);
+        return source && typeof row.start === "number"
+          ? [
+              {
+                ...source,
+                offset: row.start,
+                maxChars: typeof row.chars === "number" ? row.chars : chunkChars,
+                agreesWithOriginal: (text: string) =>
+                  typeof row.fingerprint !== "string" ||
+                  passageFingerprint(text) === row.fingerprint,
+                topicIds: resolveTopics
+                  .all(source.id)
+                  .flatMap((link) => (typeof link.topic_id === "string" ? [link.topic_id] : [])),
+              },
+            ]
+          : [];
+      });
     },
   };
 }

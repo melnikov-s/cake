@@ -1,5 +1,6 @@
 import { PROJECT_CHAT_TOPIC_TURNS } from "../../contracts/cake-chats/project-chat-topic";
-import { transcriptTitle } from "../../utils/transcript-title";
+import { quotesMessage, turnTime, untitledHistoryTitle } from "../../utils/topic-title";
+import { messageTopic } from "./durable-topic-filing";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -29,6 +30,7 @@ import {
 import {
   admittedTaskDiscussion,
   durableInputPresentation,
+  durableQueuedDisplayText,
   withoutDurableInputPresentation,
 } from "./durable-input-presentation";
 
@@ -82,7 +84,7 @@ export interface DurableLiveProjection {
 
 type ResponseIdentity = Pick<
   Extract<UiPart, { kind: "text" }>,
-  "taskTodoId" | "taskAttributionPending" | "backgroundInputId" | "projectChatInput"
+  "taskTodoId" | "taskAttributionPending" | "backgroundInputId" | "projectChatInput" | "topic"
 >;
 
 export async function readTaskRanges(
@@ -108,6 +110,7 @@ export async function readTaskRanges(
   return {
     attribution,
     ranges: {
+      topics: attribution.recallTopics,
       generations: attribution.generations,
       legacyInputsFor,
       activeIds: activeIds.length === run?.inputs.length ? activeIds : [],
@@ -200,6 +203,7 @@ export async function readDurableOriginalPage(
         pending: boolean;
         todoId: string | null;
         topicTitle?: string | null;
+        recallTopic?: string;
       }
     >
   > = {},
@@ -346,7 +350,12 @@ export async function readDurableOriginalPage(
     // Look beyond a page edge without projecting or retaining the preceding history.
     const discussions = new Map<string, Extract<UiPart, { kind: "context" }>>();
     let atPageEdge = projectChat && page.earlier !== undefined;
-    const identityForInput = (message: UserMessage, entryId: string): ResponseIdentity => {
+    const userOriginal = async (id: EntryId) =>
+      (await ranges?.entry(id))?.model?.find((message) => message.role === "user");
+    const identityForInput = async (
+      message: UserMessage,
+      entryId: string,
+    ): Promise<ResponseIdentity> => {
       const input = durableInputPresentation(
         typeof message.content === "string"
           ? message.content
@@ -373,38 +382,41 @@ export async function readDurableOriginalPage(
       )
         return input.responseMode === "voice" ? { backgroundInputId: entryId } : {};
       const attribution = attributions[entryId];
+      const topic = messageTopic(ranges?.topics, attribution);
       let owner: ResponseIdentity = {};
       if (projectChat && isTopicHumanInput(input.text, input.internal)) {
         // A page can start with the reply or a follow-up. Recover the bounded
         // preceding topic from identity metadata, never by loading more originals.
         const earlierIds: string[] = [];
         let title = attribution?.topicTitle;
+        let titledBy = entryId;
         if (atPageEdge && !title && attribution) {
           for (const key in attributions) {
             if (Number(key) >= Number(entryId)) break;
             const previous = attributions[key]!;
-            if (
-              previous.todoId !== attribution.todoId ||
-              previous.topicTitle ||
-              earlierIds.length === PROJECT_CHAT_TOPIC_TURNS
-            ) {
+            if (previous.todoId !== attribution.todoId || previous.topicTitle) {
               earlierIds.length = 0;
               title = previous.topicTitle;
-            }
+              titledBy = key;
+            } else if (earlierIds.length === PROJECT_CHAT_TOPIC_TURNS) earlierIds.length = 0;
             if (previous.todoId !== attribution.todoId) title = undefined;
             else if (!previous.todoId) earlierIds.push(key);
           }
-          if (earlierIds.length === PROJECT_CHAT_TOPIC_TURNS) {
-            earlierIds.length = 0;
-            title = undefined;
-          }
+          if (earlierIds.length === PROJECT_CHAT_TOPIC_TURNS) earlierIds.length = 0;
+        }
+        if (atPageEdge && title) {
+          // SAFETY: attribution keys are Pi entry IDs recorded at admission.
+          const source =
+            titledBy === entryId ? message : await userOriginal(Number(titledBy) as EntryId);
+          if (source && quotesMessage(title, durableQueuedDisplayText(source.content)))
+            title = untitledHistoryTitle(source.timestamp);
         }
         owner = {
           projectChatInput: {
             id: entryId,
             ...(atPageEdge
               ? {
-                  title: title || transcriptTitle(input.text),
+                  ...(title ? { title } : null),
                   earlierIds,
                 }
               : null),
@@ -423,7 +435,11 @@ export async function readDurableOriginalPage(
       return attribution?.pending || (!attribution && input.attribution)
         ? { ...owner, taskAttributionPending: true as const }
         : attribution
-          ? { ...owner, taskTodoId: attribution.todoId }
+          ? {
+              ...owner,
+              taskTodoId: attribution.todoId,
+              ...(topic ? { topic } : null),
+            }
           : owner;
     };
     let responseIdentity: ResponseIdentity = {};
@@ -449,7 +465,7 @@ export async function readDurableOriginalPage(
         );
         const message = input?.model?.findLast((message) => message.role === "user");
         if (input && message) {
-          responseIdentity = identityForInput(message, String(input.id));
+          responseIdentity = await identityForInput(message, String(input.id));
           break;
         }
       }
@@ -458,7 +474,7 @@ export async function readDurableOriginalPage(
     for (const entry of chronological) {
       for (const message of entry.model ?? []) {
         if (entry.kind === "pi.user" && message.role === "user")
-          responseIdentity = identityForInput(message, String(entry.id));
+          responseIdentity = await identityForInput(message, String(entry.id));
         // Never announce tool-round narration, even if the final request
         // fails without producing another text part.
         if (entry.kind === "pi.user" || entry.kind === "pi.assistant")
@@ -650,10 +666,19 @@ export async function readDurableOriginalPage(
         return { ...part, ...identity, ...(tracked ? { topicTitle: null } : null) };
       const origin = origins.get(part.entryId);
       const markdown = presentationOverrides[part.entryId];
+      const heading = attributions[part.entryId]?.topicTitle;
       return {
         ...part,
         ...identity,
-        ...(tracked ? { topicTitle: attributions[part.entryId]?.topicTitle ?? null } : null),
+        // A heading saved before titles were summarized keeps its section, not its quote.
+        ...(tracked
+          ? {
+              topicTitle:
+                heading && quotesMessage(heading, part.text)
+                  ? untitledHistoryTitle(turnTime(part))
+                  : (heading ?? null),
+            }
+          : null),
         ...(origin ? { subagentReport: origin } : null),
         renderAs:
           markdown === undefined

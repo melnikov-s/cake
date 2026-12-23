@@ -329,6 +329,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
             { signal: this.signal },
           ),
       },
+      setTopicState: isCakeChatSessionId(this.sessionId)
+        ? ({ id, state }) =>
+            this.client.sessionChats.setTopicState(
+              { sessionId: this.sessionId, topicId: id, state },
+              { signal: this.signal },
+            )
+        : undefined,
       activateDraft: (choice) => this.composerStore.activateDraftSession(choice),
       sessionCreationChoice: capabilities.sessionCreationChoice,
       draftActivationCandidates: capabilities.draftActivationCandidates,

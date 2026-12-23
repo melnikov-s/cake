@@ -7,6 +7,7 @@ import {
   generateSessionDescription,
   generateSessionTitle,
   generateWorktreeName,
+  labelTopicMessage,
   normalizeSessionTitle,
   normalizeWorktreeName,
   selectInitialSessionLabels,
@@ -76,6 +77,56 @@ describe("utility work", () => {
       assert.equal(received.maximumOutputCharacters, 80);
       assert.equal(received.timeoutMs, 15_000);
     }),
+  );
+
+  it.effect(
+    "asks where a message belongs with bounded context, and only for a title without one",
+    () =>
+      Effect.gen(function* () {
+        const received: BoundedCompletionInput[] = [];
+        const ask = (request: Parameters<typeof labelTopicMessage>[0]["request"], answer: string) =>
+          run(labelTopicMessage({ selection, request }), (input) =>
+            Effect.sync(() => {
+              received.push(input);
+              return answer;
+            }),
+          );
+        const subjects = [{ id: "topic-4", kind: "topic" as const, title: "Cobalt routing" }];
+        // Models wrap JSON in prose or fences. Only the object counts.
+        assert.deepEqual(
+          yield* ask(
+            {
+              message: "m".repeat(9_000),
+              attachments: [],
+              reply: "r".repeat(9_000),
+              previous: { message: "Which port?", subjectId: "topic-4" },
+              subjects,
+            },
+            'Sure:\n```json\n{"subjectId": "topic-4", "title": "Cobalt routing"}\n```',
+          ),
+          { subjectId: "topic-4", title: "Cobalt routing" },
+        );
+        const placed = received[0]!;
+        const context = JSON.parse(placed.context);
+        assert.deepEqual(context.subjects, subjects);
+        assert.equal(context.message.length, 4_000);
+        assert.equal(context.reply.length, 1_200);
+        assert.match(placed.instructions, /a new subject is safer than a wrong one/);
+        assert.equal(placed.timeoutMs, 15_000);
+
+        yield* ask(
+          { message: "How?", attachments: [], reply: "", subjects: [] },
+          '{"title":"Releases"}',
+        );
+        assert.doesNotMatch(received[1]!.instructions, /which subject/);
+        assert.deepEqual(JSON.parse(received[1]!.context), { message: "How?" });
+
+        const error = yield* ask(
+          { message: "How?", attachments: [], reply: "", subjects: [] },
+          "I cannot tell.",
+        ).pipe(Effect.flip);
+        assert.equal(error._tag, "UtilityWorkOutputError");
+      }),
   );
 
   it.effect("bounds side-chat titles more tightly than main-session titles", () =>

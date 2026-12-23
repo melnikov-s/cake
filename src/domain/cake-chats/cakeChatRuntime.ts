@@ -56,6 +56,7 @@ import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
 import { accessibleTopicSessions, readProjectTopicSource } from "./projectTopicSources";
+import { labelTopicMessage, utilityModelSelection } from "../utility-work/utilityWork";
 import * as sharedTodos from "./sharedTodoConversation";
 import { ProjectError } from "../../contracts/projects/project-error";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -673,6 +674,15 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               )
             ).id
         : undefined,
+      labelTopic:
+        owningProjectChat || globalPermanent
+          ? (request, chatModel, signal) => {
+              const utility = application.snapshot().utilityModel;
+              const selection = utility ? utilityModelSelection(utility) : chatModel;
+              if (!selection) return Promise.reject(new Error("No model can name this topic."));
+              return run(labelTopicMessage({ selection, request }), { signal });
+            }
+          : undefined,
       cakeChatTodos: () =>
         project
           ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos

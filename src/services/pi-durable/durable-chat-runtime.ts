@@ -106,6 +106,7 @@ import {
   durableArchiveRecallInstructions,
 } from "./durable-archive-recall";
 
+import { nameDiscussion, type LabelTopic } from "./durable-topic-labels";
 import { createDurableProjectTopics, projectTopicInstructions } from "./durable-project-topics";
 import { sharedTodoInstructions, sharedTodoSearchTool } from "./durable-shared-todo-recall";
 import { durableChatDatabase } from "./durable-chat-location";
@@ -201,12 +202,7 @@ export async function createDurableCakeChatRuntime(
       await options.personalInstructions?.(),
       options.cakeChatSystemPrompt?.(scope),
       commands.instructions(),
-      options.cakeChatTodos
-        ? TASK_ATTRIBUTION_INSTRUCTIONS.replace(
-            "emit no metadata for that message",
-            "use the prefix only for topic recall with todoId:null",
-          )
-        : TOPIC_ONLY_INSTRUCTIONS,
+      options.cakeChatTodos ? TASK_ATTRIBUTION_INSTRUCTIONS : TOPIC_ONLY_INSTRUCTIONS,
       projectTopicInstructions,
       options.sharedTodoEvidence && !scope ? sharedTodoInstructions : "",
       projectChat && options.createTopicTodo && options.cakeChatTodos && !scope
@@ -576,6 +572,22 @@ export async function createDurableCakeChatRuntime(
       return settings.getCompactionSettings(selectedModel(selection));
     },
   };
+  const labelTopic: LabelTopic | undefined =
+    options.labelTopic &&
+    ((request, signal) => {
+      const model = selectedModel(selection);
+      // The chat's own model answers only when no utility model is set, at its lowest effort.
+      return options.labelTopic!(
+        request,
+        model && {
+          provider: model.provider,
+          modelId: model.id,
+          thinkingLevel: getSupportedThinkingLevels(model)[0] ?? "off",
+          fastMode: false,
+        },
+        signal,
+      );
+    });
   const newCoordinator = !(await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT));
   const engine = await openDurableChatEngine({
     storage,
@@ -599,6 +611,7 @@ export async function createDurableCakeChatRuntime(
     todoResponses: options.onCakeChatTodoResponse
       ? { sessionId, attach: options.onCakeChatTodoResponse }
       : undefined,
+    labelTopic,
     topics: { existing: !newCoordinator, handoff: topics.handoff },
     onChanged: publish,
     onReport: (error) => {
@@ -762,8 +775,8 @@ export async function createDurableCakeChatRuntime(
     const response = durableInputResponse(previous.response, responseMode);
     const todoItems = options.cakeChatTodos?.();
     const selected = internal?._tag === "UserWithReminders" ? internal.selectedTodoId : undefined;
-    // Multiple reply targets have no single owner. Do not ask the model to pick one.
-    const attributable = selected !== null && !subagentReport && isTopicHumanInput(text, internal);
+    // Multiple reply targets (null) have no single to-do, but their message still has a topic.
+    const attributable = !subagentReport && isTopicHumanInput(text, internal);
     const opened = projectChat ? openedTodo(internal) : undefined;
     const exact =
       selected && lookupFocusedTodo
@@ -1171,9 +1184,21 @@ export async function createDurableCakeChatRuntime(
     async convertTopic(topic) {
       if (disposed || !projectChat || !options.createTopicTodo)
         throw new Error("Only available in Project Chat");
-      const id = await convertProjectChatTopic(engine.root, topic, options.createTopicTodo);
+      if (!topic.title && !labelTopic) throw new Error("This discussion has no title yet.");
+      const title =
+        topic.title ??
+        (await nameDiscussion(engine.root, topic.inputIds[0]!, labelTopic!, engine.signal));
+      const id = await convertProjectChatTopic(
+        engine.root,
+        { ...topic, title },
+        options.createTopicTodo,
+      );
       publish();
       return id;
+    },
+    async setTopicState(change) {
+      if (disposed) throw new Error("The Cake runtime has been disposed");
+      await topics.setState(change);
     },
     async setUserMessageMarkdown(entryId, markdown) {
       if (disposed) throw new Error("The Cake runtime has been disposed");

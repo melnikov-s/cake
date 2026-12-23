@@ -5,7 +5,7 @@ const OPEN = "<cake-todo>";
 const CLOSE = "</cake-todo>";
 
 export const TOPIC_ONLY_INSTRUCTIONS =
-  'For each current human <cake-turn id="…"/>, begin your first substantive reply text with <cake-todo>{"turnId":"exact cake-turn id","todoId":null}</cake-todo>. For the opening subject or a genuine subject change, include "newTopic":true and "topicTitle":"Short descriptive title" (up to 80 characters) inside the JSON. Compare with the preceding human discussion, ignoring tools, reports and automatic inputs. Keep refinements and follow-ups in the same topic; a return after a different subject starts a new topic. Use the prefix only for marked current turns. Do not mention the metadata, add a reply just for it, or create or assign a to-do for a topic.';
+  'For each current human <cake-turn id="…"/>, begin your first substantive reply text with <cake-todo>{"turnId":"exact cake-turn id","todoId":null}</cake-todo>. For the opening subject or a genuine subject change, include "newTopic":true and "topicTitle":"Short summary of the subject" (3-8 words, never the user\'s opening words) inside the JSON. Compare with the preceding human discussion, ignoring tools, reports and automatic inputs. Keep refinements and follow-ups in the same topic; a return after a different subject starts a new topic. Use the prefix only for marked current turns. Do not mention the metadata, add a reply just for it, or create or assign a to-do for a topic.';
 
 const Decision = Schema.Struct({
   turnId: Schema.String.check(Schema.isUUID(4)),
@@ -14,12 +14,13 @@ const Decision = Schema.Struct({
   topicTitle: Schema.optionalKey(Schema.String),
   recallTopicId: Schema.optionalKey(Schema.Unknown),
 });
+export interface TaskAttributionDecision extends Schema.Schema.Type<typeof Decision> {}
 const decodeDecision = Schema.decodeUnknownOption(Schema.fromJsonString(Decision));
 
 export function taskAttributionDecisions(content: readonly unknown[]) {
   const text = content.map((block) => blockText(block) ?? "").join("");
   const prefix = text.match(/^(?:\s*<cake-todo>[\s\S]*?<\/cake-todo>)*/)?.[0] ?? "";
-  const decisions = new Map<string, Array<typeof Decision.Type>>();
+  const decisions = new Map<string, TaskAttributionDecision[]>();
   for (const match of prefix.matchAll(/<cake-todo>([\s\S]*?)<\/cake-todo>/g)) {
     const decoded = decodeDecision(match[1]);
     if (Option.isNone(decoded)) continue;

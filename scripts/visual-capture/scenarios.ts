@@ -52,6 +52,7 @@ import {
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
 import { createContextTopicBrowserScenario } from "./context-topic-browser.ts";
+import { createTopicHeadingsScenario } from "./topic-headings.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
   encodeCrossSessionMessage,
@@ -10893,6 +10894,15 @@ const chatFirstNavigation = createChatFirstNavigationScenario(
   seedDurableChat,
 );
 
+async function openSeededProjectChat(page: Page) {
+  await assistantMarkdownCode.prepare(page, "default");
+  await page
+    .getByRole("button", { name: /^Open Project Chat for / })
+    .first()
+    .click();
+  await leaveRail(page);
+}
+
 export const visualCaptureScenarios: VisualCaptureScenario[] = [
   stackedAttentionPrototype,
   userMessageContentOrderScenario,
@@ -11033,14 +11043,8 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   incomingTaskSectionsScenario,
   cakeChatArtifactScenario,
   contextOutlineScenario,
-  createContextTopicBrowserScenario(assistantMarkdownCode.seed, async (page) => {
-    await assistantMarkdownCode.prepare(page, "default");
-    await page
-      .getByRole("button", { name: /^Open Project Chat for / })
-      .first()
-      .click();
-    await leaveRail(page);
-  }),
+  createContextTopicBrowserScenario(assistantMarkdownCode.seed, openSeededProjectChat),
+  createTopicHeadingsScenario(assistantMarkdownCode.seed, openSeededProjectChat),
   queuedPromptsScenario,
   queuedAttentionScenario,
   queuedAgentPromptsScenario,

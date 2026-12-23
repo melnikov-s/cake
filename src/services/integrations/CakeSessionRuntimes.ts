@@ -1,6 +1,7 @@
 import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import type { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
 import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
+import type { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
 import type { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
@@ -181,6 +182,7 @@ import type { SessionModelSwitchStatus } from "../../contracts/conversations/ses
 
 export interface CakeSessionHandle {
   readonly convertTopic?: (topic: ProjectChatTopic) => Effect.Effect<string, SessionRuntimeError>;
+  readonly setTopicState?: (change: TopicStateChange) => Effect.Effect<void, SessionRuntimeError>;
   readonly resolveProjectChatRecovery?: (
     request: ProjectChatRecoveryRequest,
   ) => Effect.Effect<void, SessionRuntimeError>;

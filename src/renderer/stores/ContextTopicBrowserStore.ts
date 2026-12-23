@@ -24,6 +24,9 @@ export class ContextTopicBrowserStore extends Store<{ sessionId: string; isPendi
   original: ProjectTopicPassage | null | undefined;
   loading: ProjectTopicBrowseRequest["_tag"] | undefined;
   failure: { request: ProjectTopicBrowseRequest; message: string } | undefined;
+  changing = false;
+  changeError: string | undefined;
+  private stale = false;
   private controller: AbortController | undefined;
 
   private cancel() {
@@ -34,6 +37,7 @@ export class ContextTopicBrowserStore extends Store<{ sessionId: string; isPendi
   }
 
   private clearHistory() {
+    this.changeError = undefined;
     this.passages = [];
     this.nextAfter = null;
     this.originalRef = undefined;
@@ -64,6 +68,7 @@ export class ContextTopicBrowserStore extends Store<{ sessionId: string; isPendi
       this.current = null;
       this.topics = [];
       this.nextBefore = null;
+      this.stale = false;
     });
     return this.read({ _tag: "List", state });
   }
@@ -79,6 +84,36 @@ export class ContextTopicBrowserStore extends Store<{ sessionId: string; isPendi
       this.selected = topic;
     });
     return this.read({ _tag: "History", topicId: topic.id });
+  }
+
+  /** Close or reopen the topic being read. Its dialogue stays exactly where it is. */
+  async setSelectedState(state: ProjectTopicLabel["state"]) {
+    const topic = this.selected;
+    if (!topic || this.changing || this.signal.aborted) return;
+    this.changing = true;
+    this.changeError = undefined;
+    try {
+      await ClientContext.consume(this)!.sessionChats.setTopicState(
+        { sessionId: this.props.sessionId, topicId: topic.id, state },
+        { signal: this.signal },
+      );
+      if (this.signal.aborted) return;
+      batch(() => {
+        // The topic moved to the other list. "All topics" reads that list again.
+        if (this.selected?.id === topic.id) this.selected = { ...topic, state };
+        if (this.current?.id === topic.id) this.current = null;
+        this.stale = true;
+      });
+    } catch (error) {
+      if (!this.signal.aborted) this.changeError = describeError(error).message;
+    } finally {
+      this.changing = false;
+    }
+  }
+
+  showAll() {
+    this.resetSelection();
+    if (this.stale) return this.refresh();
   }
 
   resetSelection() {

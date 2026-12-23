@@ -27,6 +27,12 @@ import { createCakeSessionRuntimeSubscription } from "./cake-session-runtime-sub
 import { installPiTranscriptTopics } from "./pi-transcript-topics";
 import { shutdownDiagnostics, shutdownResource } from "../../diagnostics/shutdown-diagnostics";
 import type { ProjectChatTopic } from "../../../contracts/cake-chats/project-chat-topic";
+import type {
+  TopicLabelAnswer,
+  TopicLabelRequest,
+  TopicStateChange,
+} from "../../../contracts/cake-chats/topic-label";
+import type { ModelSelection } from "../../../contracts/models/catalog";
 import type { ProjectTodo } from "../../../contracts/projects/project-todos";
 import type { IdleCompactionResult } from "../../../contracts/project-sessions/session-compaction";
 
@@ -217,6 +223,12 @@ export interface CakeSessionRuntimeOptions {
   /** Live open list for background turn attribution and selected reply admission. */
   cakeChatTodos?(): readonly ProjectTodo[];
   createTopicTodo?(title: string, turnId?: string): Promise<string>;
+  /** One small request, only when a reply gave no usable topic label or title. */
+  labelTopic?(
+    request: TopicLabelRequest,
+    chatModel: ModelSelection | undefined,
+    signal: AbortSignal,
+  ): Promise<TopicLabelAnswer>;
   /** Explicit historical references only; includes completed items in this chat's scope. */
   lookupCakeChatTodos?(
     ids: readonly string[],
@@ -374,6 +386,8 @@ export interface CakeSessionRuntime {
     responseMode?: ConversationResponseMode,
   ): Promise<void>;
   convertTopic?(topic: ProjectChatTopic): Promise<string>;
+  /** Permanent chats only. The same open/closed state topic_set_state changes. */
+  setTopicState?(change: TopicStateChange): Promise<void>;
   resolveProjectChatRecovery?(request: ProjectChatRecoveryRequest): Promise<void>;
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;

@@ -23,15 +23,35 @@ test("Project Chat preserves explicit attention context without overriding norma
   const agentDir = join(cakeHome, "pi");
   const userData = join(root, "user-data");
   const requests: Array<{ response: ServerResponse; turnId: string; text: string }> = [];
+  const named: string[] = [];
   const server = createServer(async (request, response) => {
     // SAFETY: this isolated fixture accepts only OpenAI requests from Cake's test provider.
     const body = JSON.parse(Buffer.concat(await request.toArray()).toString()) as {
       messages: Array<{ role: string; content: string | Array<{ text?: string }> | null }>;
     };
-    const content = body.messages.findLast((message) => message.role === "user")?.content;
+    // Cake's topic directory update can follow the human's message.
     const text =
-      typeof content === "string" ? content : (content?.map((part) => part.text).join("\n") ?? "");
+      body.messages
+        .filter((message) => message.role === "user")
+        .map(({ content }) =>
+          typeof content === "string"
+            ? content
+            : (content?.map((part) => part.text).join("\n") ?? ""),
+        )
+        .findLast((content) => !content.startsWith("<project-topic-recall>")) ?? "";
     const turnId = [...text.matchAll(/cake-turn id="([^"]+)"/g)].at(-1)?.[1];
+    if (JSON.stringify(body).includes("which subject this chat message belongs to")) {
+      // The small naming call, made only for the two messages below without a usable label.
+      const [, message] = /"message":"([^"]*)"/.exec(text) ?? [];
+      named.push(message ?? "");
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        chunk(JSON.stringify({ subjectId: null, title: `Named topic ${named.length}` })) +
+          chunk("", "stop") +
+          "data: [DONE]\n\n",
+      );
+      return;
+    }
     if (!turnId) {
       // The attention click is automatic and already identifies its existing task.
       expect(text).toContain("The user opened this to-do's attention");
@@ -43,7 +63,7 @@ test("Project Chat preserves explicit attention context without overriding norma
       );
       return;
     }
-    expect(JSON.stringify(body)).toContain("Per-turn transcript topics and to-do attribution");
+    expect(JSON.stringify(body)).toContain("## Label every human message");
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.flushHeaders();
     requests.push({ response, turnId, text });
@@ -256,6 +276,11 @@ test("Project Chat preserves explicit attention context without overriding norma
         });
       }
     }
+    for (const title of ["Named topic 1", "Named topic 2"])
+      await expect(
+        page.getByRole("navigation", { name: "Scroll Navigator" }).getByLabel(`Topic: ${title}`),
+      ).toHaveCount(1);
+    expect(named).toEqual([topics[1], topics[2]]);
     // Reproduce A -> open B -> reply: even stale A metadata cannot undo explicit selection.
     await composer.fill("Keep this draft while reviewing");
     const endGap = () =>
@@ -342,6 +367,7 @@ test("Project Chat preserves explicit attention context without overriding norma
         "data: [DONE]\\n\\n",
     );
     await expectTask("Deliberate startup return", "Startup investigation");
+    expect(named).toHaveLength(2);
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isVisible()),

@@ -91,7 +91,7 @@ it("persists shared and noncontiguous original links, BM25 ranks real passages, 
         reopened.history("topic-3", allowed, "worker", 0, 10).map((row) => row.entryId),
       ).toEqual(["z0", "d1"]);
       expect(
-        reopened.search("What is the Borealis rollback grace window?", "topic-3", allowed, 1)[0]
+        reopened.search("What is the Borealis rollback grace window?", ["topic-3"], allowed, 1)[0]
           ?.entryId,
       ).toBe("91");
       const results = reopened.search('Borealis "health endpoint" port', null, allowed, 12);
@@ -105,7 +105,7 @@ it("persists shared and noncontiguous original links, BM25 ranks real passages, 
       expect(results.every(({ sessionId }) => sessionId !== "protected")).toBe(true);
       expect(reopened.search("private violet forbidden", null, allowed, 12)).toEqual([]);
       expect(reopened.search("different term OR (*) NEAR {", null, allowed, 12)).toEqual([]);
-      expect(reopened.search("4419", "topic-40", ["chat"], 1)).toEqual([]);
+      expect(reopened.search("4419", ["topic-40"], ["chat"], 1)).toEqual([]);
     } finally {
       reopened.close();
     }

@@ -1,4 +1,5 @@
 import { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
+import { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import {
   AttachmentReadInput,
   AttachmentDisplayContent,
@@ -131,6 +132,10 @@ export const SessionChatRpc = RpcGroup.make(
   }),
   Rpc.make("sessionChats.resolveProjectChatRecovery", {
     payload: { ...SessionChatTarget.fields, ...ProjectChatRecoveryRequest.fields },
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.setTopicState", {
+    payload: { ...SessionChatTarget.fields, ...TopicStateChange.fields },
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.compact", {

@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { ProjectTodo } from "../../contracts/projects/project-todos";
 import { TaskAttributionDoc } from "./durable-task-attribution";
+import { assignTodo, unassignTodo } from "./durable-topic-filing";
 
 const Input = Schema.Struct({
   entryId: Schema.String.check(Schema.isPattern(/^[0-9]+$/)),
@@ -36,10 +37,8 @@ export function taskAttributionOperations(options: {
         const { entryId, todoId } = await Schema.decodeUnknownPromise(Input)(input);
         const id = Number(entryId);
         if (!Number.isSafeInteger(id)) throw new Error("Invalid original user entry ID");
-        if (
-          todoId !== null &&
-          !(await options.todos([todoId], signal)).some((todo) => todo.id === todoId)
-        )
+        const todos = todoId === null ? [] : await options.todos([todoId], signal);
+        if (todoId !== null && !todos.some((todo) => todo.id === todoId))
           throw new Error("The to-do is not in this chat");
         const conversation = options.conversation();
         await conversation.commit(async (tx) => {
@@ -54,7 +53,10 @@ export function taskAttributionOperations(options: {
             attribution.pending
           )
             throw new Error("A settled human-turn attribution in this chat is required");
-          doc.inputs[String(id)] = { ...attribution, pending: false, todoId, corrected: true };
+          const filing = { state: doc, todos };
+          if (todoId === null) unassignTodo(filing, String(id));
+          else assignTodo(filing, [String(id)], todoId);
+          attribution.corrected = true;
           doc.correctionRevision = (doc.correctionRevision ?? 0) + 1;
           if (doc.topic?.through === id) doc.topic.todoId = todoId;
         }, BACKGROUND_CONTEXT);

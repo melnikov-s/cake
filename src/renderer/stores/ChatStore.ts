@@ -1,3 +1,4 @@
+import type { MessageTopic } from "../../contracts/cake-chats/project-chat-topic";
 import type { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
@@ -144,6 +145,7 @@ export interface ChatStoreProps {
   ): Promise<boolean | void | { turnId: string }>;
   sendQueuedToSideChat?(id: string): Promise<void>;
   userMessagePresentation?: UserMessagePresentationCapabilities;
+  setTopicState?(topic: MessageTopic): Promise<void>;
   activateDraft?(choice?: WorktreeDraftChoice): Promise<boolean>;
   sessionCreationChoice?(): WorktreeDraftChoice;
   draftActivationCandidates?(): ExistingWorktreeCandidate[];
@@ -389,6 +391,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       parts: () => this.transcriptParts,
       loading: () => this.loading,
       userMessagePresentation: this.props.userMessagePresentation,
+      setTopicState: this.props.setTopicState,
     });
   }
 

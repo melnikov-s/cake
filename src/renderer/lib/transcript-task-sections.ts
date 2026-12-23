@@ -6,7 +6,7 @@ import {
   passageFact,
 } from "../../utils/project-chat-passages";
 export { isTranscriptHumanTurn } from "../../utils/project-chat-passages";
-import { transcriptTitle } from "../../utils/transcript-title";
+import type { MessageTopic } from "../../contracts/cake-chats/project-chat-topic";
 
 export interface TopicSection {
   todoId: string | undefined;
@@ -17,24 +17,32 @@ export interface TopicSection {
   /** Display-only fallback when the linked item isn't in the open list. */
   fallbackTitle?: string;
   inputIds?: readonly string[];
+  /** The durable topic behind this heading, when it can be closed or reopened. */
+  topic?: MessageTopic;
 }
 
 /** A loaded topic starts only at its original turn. A sliced-in continuation is not a new topic. */
 export function transcriptTopicSections(
   items: readonly TranscriptItem[],
   legacy: readonly (TopicSection | undefined)[] | undefined,
-  hasEarlier: boolean,
 ): (TopicSection | undefined)[] {
   const sections: (TopicSection | undefined)[] = [];
-  let firstHuman = !hasEarlier;
   let tracked = false;
-  let topic: { title: string; startIndex: number; todoIds: Set<string> } | undefined;
+  let topic:
+    | { title: string; startIndex: number; todoIds: Set<string>; durable: MessageTopic | undefined }
+    | undefined;
   const finish = () => {
     if (!topic) return;
-    const { title, startIndex, todoIds } = topic;
+    const { title, startIndex, todoIds, durable } = topic;
     const todoId = todoIds.size === 1 ? todoIds.values().next().value : undefined;
     for (let i = startIndex; i < sections.length; i++)
-      sections[i] = { title, startIndex, todoId, start: i === startIndex };
+      sections[i] = {
+        title,
+        startIndex,
+        todoId,
+        start: i === startIndex,
+        ...(durable && !todoId ? { topic: durable } : null),
+      };
   };
   items.forEach((item, index) => {
     const human = isTranscriptHumanTurn(item);
@@ -49,23 +57,17 @@ export function transcriptTopicSections(
         : undefined;
     if (title) {
       finish();
-      topic = { title, startIndex: index, todoIds: new Set(explicitTodo ? [explicitTodo] : []) };
-      firstHuman = false;
+      topic = {
+        title,
+        startIndex: index,
+        todoIds: new Set(explicitTodo ? [explicitTodo] : []),
+        durable: item.kind === "text" && item.topic ? { ...item.topic } : undefined,
+      };
     }
     if (topic && human && !item.taskAttributionPending && item.taskTodoId)
       topic.todoIds.add(item.taskTodoId);
-    const historical = !tracked && legacy?.[index]?.todoId ? legacy[index] : undefined;
-    sections.push(
-      !topic && firstHuman && human && !historical
-        ? {
-            title: transcriptTitle(item.text) || "Conversation",
-            startIndex: index,
-            start: true,
-            todoId: undefined,
-          }
-        : historical,
-    );
-    if (human) firstHuman = false;
+    // Without a real title there is no heading. The message is right there to read.
+    sections.push(!tracked && legacy?.[index]?.todoId ? legacy[index] : undefined);
   });
   finish();
   return sections;
@@ -87,7 +89,7 @@ export function projectChatPassages(
       const topic = item.kind === "text" && item.topicTitle?.trim();
       return {
         ...fact,
-        ...(topic ? { title: transcriptTitle(topic), newTopic: true as const } : null),
+        ...(topic ? { title: topic, newTopic: true as const } : null),
         exactReply: item.kind === "text" && item.taskTodoId !== undefined,
         ...(original?.title ? { edgeTitle: original.title } : null),
         ...(original?.earlierIds ? { earlierIds: original.earlierIds } : null),
@@ -98,7 +100,7 @@ export function projectChatPassages(
   );
   const sections: TopicSection[] = [];
   stops.forEach((stop, i) => {
-    const { index: startIndex, todoId, title, inputIds } = stop;
+    const { index: startIndex, todoId, title, inputIds, topic } = stop;
     const end = stops[i + 1]?.index ?? items.length;
     for (let index = startIndex; index < end; index++) {
       const start = index === startIndex;
@@ -108,6 +110,7 @@ export function projectChatPassages(
         todoId,
         ...(todoId ? { fallbackTitle: title } : { title }),
         ...(start && inputIds ? { inputIds } : null),
+        ...(topic ? { topic } : null),
       });
     }
   });

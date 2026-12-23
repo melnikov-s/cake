@@ -76,6 +76,7 @@ const configuration = { location, agentDirectory: "/cake/pi" };
 
 function fixture(runtimeOverrides: Partial<CakeSessionRuntimes["Service"]> = {}) {
   let state = defaultApplicationState();
+  let completion = "summary";
   const completions: string[] = [];
   const completionTimeouts: Array<number | undefined> = [];
   const removed: string[] = [];
@@ -115,7 +116,7 @@ function fixture(runtimeOverrides: Partial<CakeSessionRuntimes["Service"]> = {})
         Effect.sync(() => {
           completions.push(input.selection.modelId);
           completionTimeouts.push(input.timeoutMs);
-          return "summary";
+          return completion;
         }),
     }),
     fakeRendererRequestCoordinator({ releaseSession: () => Effect.void }),
@@ -151,6 +152,9 @@ function fixture(runtimeOverrides: Partial<CakeSessionRuntimes["Service"]> = {})
     removed,
     state: () => state,
     changes,
+    setCompletion: (text: string) => {
+      completion = text;
+    },
     setState: (next: typeof state) => {
       state = next;
     },
@@ -627,6 +631,55 @@ describe("permanent Cake Chat", () => {
       );
     },
   );
+  it.effect("names a topic with the utility model, or the chat's own model without one", () => {
+    const f = fixture();
+    f.setCompletion('{"subjectId":null,"title":"Release schedule"}');
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const state = {
+      ...defaultApplicationState(),
+      projects: [
+        { path: "/project", name: "Project", addedAt: timestamp, lastOpenedAt: timestamp },
+      ],
+    };
+    f.setState(state);
+    const chatModel = {
+      provider: "p",
+      modelId: "chat-model",
+      thinkingLevel: "off" as const,
+      fastMode: false,
+    };
+    const request = { message: "How?", attachments: [], reply: "", subjects: [] };
+    return Effect.gen(function* () {
+      const options = yield* acquireOptions({
+        configuration: {
+          ...configuration,
+          location: chatLocations.projectLocation(location, "/project"),
+        },
+        target: {
+          sessionId: chatLocations.projectChatSessionId("/project"),
+          tools: cakeChatControlTools(),
+        },
+        newSession: false,
+      });
+      const label = (model?: typeof chatModel) =>
+        Effect.promise(() =>
+          options.runtime.labelTopic!(request, model, new AbortController().signal),
+        );
+      expect(yield* label(chatModel)).toEqual({ subjectId: null, title: "Release schedule" });
+      f.setState({
+        ...state,
+        utilityModel: { provider: "p", modelId: "utility", thinkingLevel: "low" },
+      });
+      yield* label(chatModel);
+      expect(f.completions).toEqual(["chat-model", "utility"]);
+      f.setState(state);
+      yield* Effect.promise(() =>
+        expect(
+          options.runtime.labelTopic!(request, undefined, new AbortController().signal),
+        ).rejects.toThrow("No model can name this topic"),
+      );
+    }).pipe(Effect.provide(f.layer));
+  });
   it.effect(
     "catalogs registered Project Chats without starting Harnesses and validates scope locations",
     () => {

@@ -257,6 +257,9 @@ export function sessionCommands(
       ? { projectChatSections: () => command("projectChatSections", ProjectChatSectionIndex, []) }
       : null),
     convertTopic: (topic) => command("convertTopic", Schema.String, [topic]),
+    ...(supports("setTopicState")
+      ? { setTopicState: (change) => send("setTopicState", change) }
+      : null),
     ...(supports("resolveProjectChatRecovery")
       ? { resolveProjectChatRecovery: (request) => send("resolveProjectChatRecovery", request) }
       : null),

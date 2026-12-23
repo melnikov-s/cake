@@ -67,6 +67,7 @@ export function historicalPassages(index: ScrollNavigatorIndex, items: readonly 
       todoId: stop.todoId,
       ...(stop.todoId ? { fallbackTitle: stop.title } : { title: stop.title }),
       ...(start && exact !== undefined && stop.inputIds ? { inputIds: stop.inputIds } : null),
+      ...(stop.topic ? { topic: stop.topic } : null),
     };
   });
   return { sections, owners };

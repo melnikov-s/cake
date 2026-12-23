@@ -1,5 +1,6 @@
 import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
 import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
+import type { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
 import {
@@ -781,6 +782,20 @@ export const resolveProjectChatRecovery = Effect.fn("SessionChats.resolveProject
     yield* handle.publishSessionChanged().pipe(asError("resolveProjectChatRecovery"));
   },
 );
+
+/** Closing a topic only stops new messages joining it. Its history stays listed and searchable. */
+export const setTopicState = Effect.fn("SessionChats.setTopicState")(function* ({
+  sessionId,
+  ...change
+}: SessionChatTarget & TopicStateChange) {
+  const handle = isCakeChatSessionId(sessionId) ? yield* acquire(sessionId) : undefined;
+  if (!handle?.setTopicState)
+    return yield* new SessionChatError({
+      operation: "setTopicState",
+      message: "Only available in permanent Cake chats",
+    });
+  yield* handle.setTopicState(change).pipe(asError("setTopicState"));
+});
 
 /** The Context dialog's "Fix all"; progress also publishes with the chat's context status. */
 export const compact = Effect.fn("SessionChats.compact")(function* (

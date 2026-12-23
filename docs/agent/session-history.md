@@ -8,6 +8,7 @@ Forward identities without reading when content inspection is unnecessary. Messa
 ## Memory and archive
 
 In either permanent chat, compare several `topics_search` matches, then read `topic_history` in transcript order to check corrections. Use `archive_search` and `archive_read` for unlinked dialogue and tool records. For known exact refs use `messages.read`.
+[Memory retrieval](history-memory.md): open and closed topics, to-do recall, archive paging and evidence limits.
 
 ## Explicit compaction and tool prune
 

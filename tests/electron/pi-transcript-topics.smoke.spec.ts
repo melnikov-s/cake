@@ -62,9 +62,7 @@ test("an ordinary managed Project Session saves subject changes without creating
     const count = ++request;
     await expect.poll(() => models.assistantRequests.length).toBe(count);
     const body = models.assistantRequests[count - 1]!;
-    expect(body).toContain(
-      durable ? "Per-turn transcript topics and to-do attribution" : "## Transcript topics",
-    );
+    expect(body).toContain(durable ? "## Label every human message" : "## Transcript topics");
     // Read only the current user turn, not the protocol examples in the system prompt.
     const payload: { messages: Array<{ role: string; content: unknown }> } = JSON.parse(body);
     const user = JSON.stringify(
@@ -262,8 +260,9 @@ test("an ordinary managed Project Session saves subject changes without creating
       "Cave formation",
       true,
     );
-    // Inherited originals keep their opening fallback; the fork owns its two new topics.
-    await checkTopics(side, ["Why are rainbows curved?", "Seed banks", "Cave formation"]);
+    // The fork owns its two new topics. The inherited opener is not quoted as a third one.
+    await checkTopics(side, ["Seed banks", "Cave formation"]);
+    await expect(side.getByRole("heading", { name: "Why are rainbows curved?" })).toHaveCount(0);
     await side.screenshot({
       path: info.outputPath("global-durable-side-chat-topics.png"),
       animations: "disabled",

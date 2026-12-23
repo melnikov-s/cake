@@ -70,6 +70,8 @@ import {
   type TranscriptPresentationRow,
 } from "../lib/transcript-presentation-rows";
 import { TaskSectionRail } from "./task-section-rail";
+import { TopicStateAction } from "./topic-state-action";
+import { isTopicPlaceholder } from "../../utils/topic-title";
 import { TodoFocusSources } from "./todo-focus-sources";
 import { SharedTodoFocus } from "./shared-todo-focus";
 import { useFocusHistory } from "./use-focus-history";
@@ -397,7 +399,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         taskSections?.sections.map((section) =>
           section.todoId && canResolve(section.todoId) ? section : undefined,
         ),
-        hasEarlier,
       );
   const sectionViews = sections.map((section, index) => {
     if (!section) return undefined;
@@ -906,9 +907,18 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     if (row.kind === "task-heading" && !projectChat && section?.title && !section.todoId)
       return (
         <div data-slot="topic-section-header" className="mx-auto w-full max-w-3xl min-w-0 pb-3">
-          <h3 className="border-b border-hairline-subtle/75 pb-2 text-sm leading-snug font-semibold wrap-anywhere">
-            {section.title}
-          </h3>
+          <div className="group/task-heading flex items-center gap-1.5 border-b border-hairline-subtle/75 pb-2">
+            <h3 className="min-w-0 text-sm leading-snug font-semibold wrap-anywhere">
+              {section.title}
+            </h3>
+            {section.topic && (
+              <TopicStateAction
+                topic={section.topic}
+                title={section.title}
+                store={store.transcriptInteraction}
+              />
+            )}
+          </div>
         </div>
       );
     if (row.kind === "task-heading" && section) {
@@ -917,6 +927,25 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       const toggle = todos && (() => todos.toggleTranscriptSection(section.key, section.todoId));
       // A folded passage can have no mounted message rails. The heading itself
       // retains its task, with the saved passage title while lookup is pending.
+      const state = title && !section.todoId && section.topic && (
+        <TopicStateAction topic={section.topic} title={title} store={store.transcriptInteraction} />
+      );
+      const inputIds = section.todoId ? undefined : section.inputIds;
+      const convert =
+        title && todos && inputIds && todos.ownsConversation(store.id) ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={todos.busy || (store.streaming && section.key === sectionViews.at(-1)?.key)}
+            onClick={() =>
+              void todos.convertTopic(isTopicPlaceholder(title) ? undefined : title, inputIds)
+            }
+            className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <PlusIcon size={12} />
+            Make to-do
+          </Button>
+        ) : undefined;
       const fallback = title && (
         <MarginRail
           title={title}
@@ -931,21 +960,11 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             </span>
           }
           completion={
-            !section.todoId &&
-            section.inputIds &&
-            todos?.ownsConversation(store.id) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={
-                  todos.busy || (store.streaming && section.key === sectionViews.at(-1)?.key)
-                }
-                onClick={() => void todos.convertTopic(title, section.inputIds!)}
-                className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <PlusIcon size={12} />
-                Make to-do
-              </Button>
+            (state || convert) && (
+              <>
+                {state}
+                {convert ?? <span aria-hidden className="ml-auto" />}
+              </>
             )
           }
           expanded={section.expanded}

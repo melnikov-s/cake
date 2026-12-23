@@ -2,7 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, UserEntry, createRegistry, type EntryId } from "@earendil-works/pi-durable";
+import {
+  Harness,
+  MemoryStorage,
+  UserEntry,
+  createRegistry,
+  defineDoc,
+  type EntryId,
+} from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-durable-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { expect, it, vi } from "vitest";
@@ -10,6 +17,9 @@ import { readProjectChatSections } from "../../../../src/services/pi-durable/dur
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
 import { TaskAttributionDoc } from "../../../../src/services/pi-durable/durable-task-attribution";
 import { createProjectChatScrollNavigator } from "../../../../src/renderer/lib/project-chat-scroll-navigator";
+
+import { projectChatPassages } from "../../../../src/renderer/lib/transcript-task-sections";
+import { groupTranscriptParts } from "../../../../src/utils/chat-transcript-items";
 
 const ctx = BACKGROUND_CONTEXT;
 const A = "todo-a";
@@ -157,5 +167,87 @@ it("resumes a bounded backfill, reads only index metadata after restart, and ove
   } finally {
     if (!closed) await runtime.harness.close(ctx);
     await rm(path, { recursive: true, force: true });
+  }
+});
+
+it("rebuilds an index that saved message text, and dates history nobody titled", async () => {
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models: createModels(), registry: createRegistry() },
+    ctx,
+  );
+  try {
+    const chat = await harness.root(ctx);
+    const text = "Can you look into why the release notes went out twice last week";
+    const add = (heading: string | undefined, minute: number) =>
+      chat.commit(async (tx) => {
+        const timestamp = new Date(2026, 10, 3, 9, minute).getTime();
+        const { id } = await tx.appendEntry(UserEntry, chat.id, {
+          model: [{ role: "user", content: text, timestamp }],
+        });
+        if (heading !== undefined)
+          (await tx.doc(TaskAttributionDoc, chat.id)).inputs[String(id)] = {
+            pending: false,
+            todoId: null,
+            topicTitle: heading,
+          };
+        return id;
+      }, ctx);
+    const first = await add(undefined, 0);
+    await add("Duplicate release notes", 5);
+    // Older versions could save the message itself, cut short, as its heading.
+    await add("Can you look into why the release notes went out…", 10);
+    const old = defineDoc<{
+      through: number;
+      discussion: boolean;
+      pages: { cursor: string; facts: string }[];
+    }>({
+      kind: "cake.project-chat-sections",
+      version: 1,
+      scope: "conversation",
+      history: "latest",
+      fork: "initial",
+      checkpointWhen: () => false,
+      initial: () => ({ through: 0, discussion: false, pages: [] }),
+    });
+    await chat.commit(async (tx) => {
+      const index = await tx.doc(old, chat.id);
+      index.through = first;
+      index.discussion = true;
+      index.pages.push({
+        cursor: String(first),
+        facts: JSON.stringify([
+          { anchor: `entry-${first}-text`, title: text, kind: "human", inputId: String(first) },
+        ]),
+      });
+    }, ctx);
+    let index = await readProjectChatSections(chat, sessionId);
+    while (!index.facts) index = await readProjectChatSections(chat, sessionId);
+    const headings = [
+      "Untitled · Nov 3, 9:00 AM",
+      "Duplicate release notes",
+      "Untitled · Nov 3, 9:10 AM",
+    ];
+    expect(
+      createProjectChatScrollNavigator(index.facts, new Map()).marks.map(({ title }) => title),
+    ).toEqual(headings);
+    expect(JSON.stringify(index)).not.toContain("release notes went out");
+    const { parts } = await readDurableOriginalPage(
+      chat,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (await harness.snapshot(TaskAttributionDoc, chat.id, ctx))?.inputs,
+      undefined,
+      undefined,
+      true,
+    );
+    const items = groupTranscriptParts(parts);
+    expect(
+      projectChatPassages(items, false).flatMap(({ start, title }) => (start ? [title] : [])),
+    ).toEqual(headings);
+  } finally {
+    await harness.close(ctx);
   }
 });

@@ -917,9 +917,9 @@ it.each(chats)(
       if (kind === "Project Chat") {
         expect(topicTitles()).toEqual(["Research options"]);
         expect(screen.getByRole("heading", { name: "Fix the build" })).toBeDefined();
-        expect(
-          screen.getByRole("heading", { name: "Unrelated: what is the weather in Oslo?" }),
-        ).toBeDefined();
+        // A turn without a to-do continues its subject as a topic, never under its own words.
+        expect(screen.getByRole("heading", { name: "Research options" })).toBeDefined();
+        expect(screen.queryByRole("heading", { name: /weather in Oslo/ })).toBeNull();
       } else expect(topicTitles()).toEqual(originalTopics);
       expect(screen.queryByRole("button", { name: `${headingAction}: Fix the build` })).toBeNull();
       await repair(B);

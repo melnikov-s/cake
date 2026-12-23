@@ -681,7 +681,8 @@ is a refactoring signal, not precedent.
   identity, scope and item snapshot. Only the originating UI action supplies the draft's
   chat-scoped reply target, never the attachment name or contents. Removing that attachment
   removes its target. The open conversation wins; otherwise conflicting explicit targets
-  leave the turn unassigned. Changing selection cannot rewrite an admitted turn. A bounded baseline in Project Chat’s live system context also survives
+  leave the turn without a to-do, and its label only chooses a topic. Changing selection cannot
+  rewrite an admitted turn. A bounded baseline in Project Chat’s live system context also survives
   recreation/reset.
   Permanent Project Chat and Cake Chat group contiguous related conversation with a margin
   rail, labeling task switches rather than every message. A → B → A labels A again on return.
@@ -689,17 +690,18 @@ is a refactoring signal, not precedent.
   until early attribution; they never optimistically extend the preceding heading, status or rail.
   This also applies to shared-list side chats forked from permanent chats, not ordinary
   coding-session task management. A stable instruction asks the main conversational agent
-  to emit a hidden `<cake-todo>` JSON prefix before any visible response text, with the exact
-  admitted `cake-turn` UUID and an open chat-scoped `todoId` or explicit JSON null.
+  to label every human message: a hidden `<cake-todo>` JSON prefix before any visible response
+  text, with the exact admitted `cake-turn` UUID and an open chat-scoped `todoId`, or JSON null
+  for a topic. Labels are stripped from the model's own history, so the instruction says that
+  earlier replies only look unlabelled.
   The admission token lives in Durable's existing input envelope and is exposed once on
-  that input at the provider boundary. There is no utility attribution model, background
-  classifier, classification-only tool round, extra inference, duplicate history payload
-  or per-turn full-list fetch. Existing baseline/reminders and normal creation-tool results
+  that input at the provider boundary. A labelled message costs no extra inference,
+  classification-only tool round, duplicate history payload or per-turn full-list fetch. Existing baseline/reminders and normal creation-tool results
   supply identities, including to-dos created during the response.
   Opening a row assigns every submission there to that task, regardless of subject.
   From All messages, an explicit reply to one task or an attributed message assigns just that turn.
   Draft attachments carry UI identity separately from text. Multiple targets outside a selection
-  remain unassigned. Durable validates the active target in its chat at admission, then projects
+  remain without a to-do. Durable validates the active target in its chat at admission, then projects
   its identity from the original before streaming. It does not inherit this choice on later turns.
   Opening Needs Attention uses a different handoff: the next human input captures its ID in the
   durable input envelope and is assigned directly before response streaming, without attribution
@@ -714,12 +716,15 @@ is a refactoring signal, not precedent.
   live and persisted assistant text, validates complete prefix decisions against the exact
   consumed human inputs and current open list, and commits identity-only metadata beside
   Durable originals before forwarding the first visible response text. Normal to-do creation
-  tools can precede the prefix, but prose must not. No separate classification dependency or
-  timeout is introduced: missing/invalid metadata lets prose flow immediately, leaving the
-  turn unresolved rather than hanging the reply. Once prose starts, unresolved turns cannot
-  be assigned by a late trailer or a later tool round. This boundary is persisted too.
-  Duplicate, invalid, completed, missing, incomplete and stale decisions remain unresolved,
-  distinct from explicit none. An already committed prefix survives later failure or abort.
+  tools can precede the prefix. Missing or invalid labels let prose flow immediately. In a
+  permanent chat such a message opens its own untitled topic at that moment, so neither it nor
+  a follow-up can fall into the previous one. A label at the start of a later tool round's text
+  can still place it; a trailer in text already on screen cannot. What is still unlabelled when
+  the reply ends gets one small background request. Order, retries and validation are in
+  [topic recall](cake-storage.md#topic-recall-in-global-cake-chat-and-project-chat).
+  Duplicate, invalid, completed, missing, incomplete and stale labels all count as missing.
+  Side chats have headings but no topics: there a missing label leaves the turn without either.
+  An already committed prefix survives later failure or abort.
   Settled metadata and manual corrections cannot be overwritten by later or replayed results.
   Reload preserves unresolved and settled states; old settled associations are not reclassified.
   Original-history projection gives every answering assistant message the preceding human input's
@@ -746,7 +751,16 @@ is a refactoring signal, not precedent.
   occurrence, including sections outside the loaded transcript. A derived Durable
   index keeps only bounded labels, source identities and original-history addresses.
   Older chats backfill in bounded steps while the Scroll Navigator is visible; completed
-  steps survive restart. Attribution remains in its original metadata document.
+  steps survive restart. An index from before titles were summarized rebuilds the same way.
+  Attribution remains in its original metadata document.
+  A heading or stop never quotes a message. It shows the topic's summarized title, or the
+  to-do's; "New message" until the reply says where the newest message belongs; "Untitled
+  topic" while a topic waits for its name. A label title that only repeats the message's
+  opening words is treated as missing (up to four words can be both). History that was never
+  titled shows "Untitled · Nov 3, 2:20 PM": the date tells stops apart, and naming it all
+  would cost a model request per section for conversations nobody may reopen. Make to-do on
+  one of those names just that discussion. Global Cake Chat and side chats show no heading
+  until there is a title.
   Choosing an older stop opens an addressable message window with some later
   context, without filling the gap to the live transcript. The window can page
   toward either end. Its edge cues follow the transcript viewport and paging state,
@@ -754,7 +768,7 @@ is a refactoring signal, not precedent.
   marks a true boundary. Scroll the Scroll Navigator or use Page Up, Page Down,
   Home and End to browse its stops independently of the transcript. Confirmed tasks
   retain their identity outside the loaded task list. Other discussions split at
-  subject changes or twelve human turns.
+  subject changes or twelve human turns; a split by length keeps its title.
   Make to-do validates the original inputs, creates a project item and records
   the assignment in Durable. Replies inherit those inputs, not adjacent reports.
   Other chats retain their existing topic and legacy to-do presentation.

@@ -167,7 +167,7 @@ it("routes selection changes to the new conversation and ignores the previous la
     view.rerender(<ContextInspector store={project} />);
     expect(inspect.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
     await user.click(screen.getByRole("button", { name: "Browse context" }));
-    await screen.findByText("No active topics yet.");
+    await screen.findByText("No open topics yet.");
     await user.click(screen.getByRole("button", { name: "Model context" }));
     await screen.findByRole("button", { name: "Project topic recall" });
     expect(inspect.mock.calls.map(([input]) => input.kind)).toEqual([
@@ -289,7 +289,7 @@ it("pages available topics and dialogue on demand, reads originals, and keeps mo
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Database cutover Current" }),
   );
-  await user.click(screen.getByRole("button", { name: "Resolved" }));
+  await user.click(screen.getByRole("button", { name: "Closed" }));
   await user.click(await screen.findByRole("button", { name: "Legacy API retirement" }));
   const historySignal = inspect.mock.calls.at(-1)?.[1]?.signal;
   await user.click(screen.getByRole("button", { name: "All topics" }));
@@ -301,6 +301,54 @@ it("pages available topics and dialogue on demand, reads originals, and keeps mo
   await user.click(await screen.findByRole("button", { name: "Committed prompt" }));
   expect(screen.getByText("Live context only")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Legacy API retirement" })).toBeNull();
+});
+
+it("closes a topic from its history, then lists it under Closed, and explains a failure", async () => {
+  const sessionId = projectChatSessionId("/project");
+  let state: "active" | "resolved" = "active";
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(
+    async ({ topicMemory }): Promise<JsonValue> => {
+      const topic = { id: "topic-14", title: "Database cutover", state };
+      return topicMemory?._tag === "List"
+        ? {
+            _tag: "List",
+            current: null,
+            topics: topicMemory.state === state ? [topic] : [],
+            nextBefore: null,
+          }
+        : { _tag: "History", passages: [], nextAfter: null };
+    },
+  );
+  const setTopicState = vi
+    .fn<Client["sessionChats"]["setTopicState"]>()
+    .mockRejectedValueOnce(new Error("The chat is unavailable"))
+    .mockImplementation(async (change) => {
+      state = change.state;
+    });
+  using fixture = createRendererStoreFixture({
+    projects: [projectRecord({ path: "/project" })],
+    client: { sessionChats: { inspect, setTopicState }, cakeChats: startedCakeChat },
+  });
+  const store =
+    fixture.root.cakeChatCollectionStore.registry.load(sessionId).conversationSessionStore
+      .contextInspectorStore;
+  const user = userEvent.setup();
+  render(<ContextInspector store={store} />);
+  await user.click(screen.getByRole("button", { name: "Browse context" }));
+  await user.click(await screen.findByRole("button", { name: "Database cutover" }));
+  await user.click(screen.getByRole("button", { name: "Close topic" }));
+  expect(await screen.findByText("The chat is unavailable")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Close topic" }));
+  await screen.findByRole("button", { name: "Reopen topic" });
+  expect(setTopicState).toHaveBeenLastCalledWith(
+    { sessionId, topicId: "topic-14", state: "resolved" },
+    expect.anything(),
+  );
+  expect(screen.queryByText("The chat is unavailable")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "All topics" }));
+  await screen.findByText("No open topics yet.");
+  await user.click(screen.getByRole("button", { name: "Closed" }));
+  await screen.findByRole("button", { name: "Database cutover" });
 });
 
 const context: ContextInspection = {

@@ -22,10 +22,11 @@ type Attribution = {
         readonly title: string;
         readonly state: "active" | "resolved";
         readonly startedAt: number;
+        readonly mergedInto?: string;
       }
     >
   >;
-  readonly recallCurrent?: { readonly id: string };
+  readonly recallCurrent?: { readonly id?: string };
 };
 
 type Position = TopicSource & { position: number };
@@ -91,6 +92,7 @@ export async function browseProjectTopics({
       .filter(
         ([id, topic]) =>
           id !== current?.id &&
+          !topic.mergedInto &&
           topic.state === request.state &&
           (request.before === undefined || topic.startedAt < request.before),
       )

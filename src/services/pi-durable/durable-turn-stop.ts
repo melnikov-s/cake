@@ -43,11 +43,19 @@ export function createDurableTurnStop(options: {
     }
     if (!stopped) return snapshot;
     const active = frozen?.find((part) => part.taskFocus?.active)?.taskFocus;
+    // Late output stays hidden, but a stopped message is still filed under a topic afterwards.
+    const messages = new Map(
+      snapshot.parts.flatMap((part) =>
+        part.kind === "text" && part.role === "user" && !part.deliveryState
+          ? [[part.id, part] as const]
+          : [],
+      ),
+    );
     return {
       ...snapshot,
       streaming: false,
       parts: [
-        ...(frozen ?? []),
+        ...(frozen ?? []).map((part) => messages.get(part.id) ?? part),
         ...snapshot.parts.filter((part) => part.kind === "text" && part.deliveryState),
         ...(cleanup
           ? [

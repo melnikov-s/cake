@@ -1171,6 +1171,13 @@ export function createSessionRuntimeHandle(input: {
         if (!runtime.convertTopic) throw new Error("Only available in Project Chat");
         return runtime.convertTopic(topic);
       }),
+    setTopicState: shared.runtime.setTopicState
+      ? (change) =>
+          call("setTopicState", (runtime) => {
+            if (!runtime.setTopicState) throw new Error("Only available in permanent Cake chats");
+            return runtime.setTopicState(change);
+          })
+      : undefined,
     resolveProjectChatRecovery: shared.runtime.resolveProjectChatRecovery
       ? (request) =>
           call("resolveProjectChatRecovery", (runtime) => {

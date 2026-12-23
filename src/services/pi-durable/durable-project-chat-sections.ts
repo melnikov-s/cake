@@ -8,9 +8,10 @@ import { Schema } from "effect";
 import { groupTranscriptParts, transcriptItemParts } from "../../utils/chat-transcript-items";
 import { passageFact } from "../../utils/project-chat-passages";
 import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-origin";
-import { transcriptTitle } from "../../utils/transcript-title";
+import { quotesMessage, UNKNOWN_TODO_TITLE } from "../../utils/topic-title";
 import { projectChatIndexBatchSize, readDurableOriginalPage } from "./durable-chat-history";
 import { TaskAttributionDoc } from "./durable-task-attribution";
+import { messageTopic } from "./durable-topic-filing";
 
 const pageFacts = Schema.fromJsonString(Schema.Array(PassageFact));
 const encodeFacts = Schema.encodeSync(pageFacts);
@@ -29,7 +30,9 @@ const SectionIndexDoc = defineDoc<{
   pages: { cursor: string; facts: string }[];
 }>({
   kind: "cake.project-chat-sections",
-  version: 1,
+  version: 2,
+  // Version 1 saved message text as titles. Rebuild from originals in the same bounded steps.
+  migrate: () => ({ through: 0, discussion: false, pages: [] }),
   scope: "conversation",
   history: "latest",
   fork: "initial",
@@ -76,13 +79,22 @@ export function readProjectChatSections(
             : null),
         },
       );
+      const saved = (await tx.doc(TaskAttributionDoc, root.id)).inputs;
       const facts: PassageFact[] = [];
       const previousPage = index.pages.at(-1);
       let previousFact = previousPage && decodeFacts(previousPage.facts).at(-1);
       for (const item of groupTranscriptParts(parts)) {
         const anchor = transcriptItemParts(item)[0]?.id;
         if (!anchor) continue;
-        const fact = passageFact(item, anchor);
+        const heading =
+          item.kind === "text" && item.role === "user" && item.entryId
+            ? saved[item.entryId]?.topicTitle
+            : undefined;
+        const quoted = heading && item.kind === "text" && quotesMessage(heading, item.text);
+        const fact: PassageFact = {
+          ...passageFact(item, anchor),
+          ...(quoted ? { quoted: true as const } : null),
+        };
         const source = index.discussion
           ? undefined
           : item.kind === "text"
@@ -122,7 +134,7 @@ export function readProjectChatSections(
       index.through = through;
       if (next !== undefined) return {};
     }
-    const { inputs } = await tx.doc(TaskAttributionDoc, root.id);
+    const { inputs, recallTopics } = await tx.doc(TaskAttributionDoc, root.id);
     return {
       facts: index.pages.flatMap(({ cursor, facts }) =>
         decodeFacts(facts).map((fact) => {
@@ -130,11 +142,18 @@ export function readProjectChatSections(
           const around = `around:${cursor}`;
           if (!attribution) return { ...fact, cursor: around };
           const { todoId: _originalTodo, pending: _originalPending, ...original } = fact;
-          const topic = fact.kind === "human" && attribution.topicTitle?.trim();
+          const heading = fact.kind === "human" && attribution.topicTitle?.trim();
+          const topic = messageTopic(recallTopics, attribution);
           return {
             ...original,
             cursor: around,
-            ...(topic ? { title: transcriptTitle(topic), newTopic: true as const } : null),
+            ...(heading ? { newTopic: true as const } : null),
+            ...(heading && !fact.quoted
+              ? { title: heading }
+              : attribution.todoId
+                ? { title: UNKNOWN_TODO_TITLE }
+                : null),
+            ...(topic ? { topic } : null),
             ...(attribution.pending
               ? { pending: true as const }
               : attribution.todoId

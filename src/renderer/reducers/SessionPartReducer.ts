@@ -80,6 +80,7 @@ export function messageSnapshots(
               backgroundInputId: part.backgroundInputId,
               incompleteResponse: part.incompleteResponse,
               topicTitle: part.topicTitle,
+              topic: part.topic,
               projectChatInput: part.projectChatInput,
             }
           : null),

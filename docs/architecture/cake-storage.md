@@ -604,11 +604,54 @@ request. Failed preparation or a changed context leaves the original head intact
 
 #### Topic recall in Global Cake Chat and Project Chat
 
-Each chat has one Pi conversation and composer. A current human turn's
-accepted topic declaration links its exact original to a persistent topic ID.
-Returning to a topic uses that ID, while Focus keeps its existing section and
-to-do boundaries. An assistant original is linked only through its exact Pi
-generation inputs. Legacy history is not assigned by title, time, or proximity.
+Each chat has one Pi conversation and composer. A topic is a subject that may never
+need coming back to; a to-do is work to finish. Both are open or closed, and every new
+human message is filed in exactly one place while it is answered: an open to-do, an
+open topic, or a new topic. A topic that became a to-do keeps remembering that to-do's
+messages while it stays open, so its history is not split.
+
+The answering model names the place in a hidden label (see
+[attribution](cake-architecture.md)). Cake checks it against what is open right now:
+
+| The label says                                | The message goes to                                                           |
+| --------------------------------------------- | ----------------------------------------------------------------------------- |
+| An open to-do                                 | That to-do. No topic is created for it.                                       |
+| `recallTopicId` of an open topic              | That topic                                                                    |
+| `recallTopicId` of a closed topic             | A new topic, using the label's title or the closed topic's                    |
+| `newTopic` with a title                       | A new topic                                                                   |
+| Same subject as the previous message          | The previous message's topic. After a to-do, one topic titled like that to-do |
+| Same subject, but that topic has since closed | A new topic with the same title                                               |
+| Nothing usable                                | Its own new topic, "Untitled topic", until it is named                        |
+
+No path links a new message to a closed topic; `topic_link` can still add an original from
+before it closed. Explicitly reopening it with
+`topic_set_state` or from its heading makes it available again; if the same turn's label
+had named it while it was closed, the message moves there. A message that closes the
+topic it was continuing is filed there first. Looking up, searching or reading a closed
+topic files nothing.
+
+**Missing or invalid labels.** The untitled topic is separate, so a follow-up that
+"continues the previous message" stays with it instead of falling into the topic before
+it. `TaskAttributionDoc.unlabelled` lists such messages. They are settled in this order:
+
+1. A label at the start of the reply's next text after a tool call, at no cost.
+2. A tool that links the message to a to-do, at no cost.
+3. One small model request after the reply has ended. It uses the utility model, or the
+   chat's own model at its lowest effort when none is set. It sees the message, the start
+   of the reply, the previous message and the open topic and to-do titles. Its answer is
+   checked like a label: an ID that is not open now becomes a new topic.
+
+A message known to start a new subject, but without a usable title, only asks for the
+title. A failed request is retried after a later reply or a restart, three attempts in
+all; after that the topic stays open and untitled, and a follow-up's label can still name
+it. Messages with a normal label never cause a request, and no reply waits for one. When
+an untitled topic turns out to be an existing one, its messages and links move there and
+the old ID keeps pointing to it (`mergedInto`). A reply stopped before any text files its
+message the same way.
+
+An assistant original is linked only through its exact Pi generation inputs. Legacy
+history is not assigned by title, time, or proximity. Messages with attachments or images
+are filed like any other, but only plain dialogue enters the search corpus.
 `topic_link` can explicitly add the same eligible original to multiple topics,
 including authorized Project Sessions in the owning Project Chat. Global Cake Chat only links its own dialogue. It neither grants access nor
 imports the rest of that session.
@@ -619,8 +662,8 @@ registry in each conversation. `topics_search` uses BM25 over bounded overlappin
 up to eight distinct original refs by default, with offsets in the visible dialogue
 projection. Compare several hits, then read topic history in transcript order to
 check later decisions or corrections regardless of their search rank. Search can filter to
-one topic across linked sessions or cover the owning chat's topics, including ones
-that are resolved. `topics_list`, `topic_sessions`, and `topic_history` expose a
+one topic across linked sessions, to open or closed topics with `state`, or cover all of
+the owning chat's topics. `topics_list`, `topic_sessions`, and `topic_history` expose a
 bounded directory, linked sessions and exact originals. History groups by session
 ID and preserves Pi entry order inside each session, regardless of link order or
 message timestamps. No matching result is not proof of absence: coverage is
@@ -657,8 +700,11 @@ behind it. **Stop paused turn** abandons recovery and leaves follow-ups paused.
 Restart resumes an authorized continuation, not an unanswered legacy pause.
 Superseded and stopped failures are never offered as a recovery choice.
 
-Topic activity is independent of to-do status. `topic_set_state` explicitly resolves
-or reopens a topic. Historical search, links and originals survive either state.
+Topic state is independent of to-do status, and nothing closes a topic automatically.
+The user closes or reopens one from its transcript heading or the Context inspector's
+Topics list (`sessionChats.setTopicState`); at the user's direction the model uses
+`topic_set_state`. Stored states stay `active` and `resolved`. Historical search, links
+and originals survive either state.
 A reset supplies all active topic IDs and titles that fit the request, with the
 current topic first and no fixed topic count. Up to four recent exact excerpts
 use only the room left after the complete directory. If the request cannot fit
@@ -667,11 +713,14 @@ for the rest. Between resets the next input appends only changed topics,
 current-topic selection, and previously omitted active IDs/titles as space
 returns, preserving the cached prefix. Directory coverage and lifecycle revision
 persist separately: an omitted topic stays pending across a restart, and an
-explicit resolve or reopen is applied before any reveal. Changes that cannot fit
+explicit resolve or reopen is applied before any reveal. The model is not told about
+closed topics up front. `currentTopicId`, or `currentTodoId` when the chat also has
+topics, says where the previous human message went; labels are stripped from history, so
+the model cannot see its own. Changes that cannot fit
 remain pending; a new reset folds them into the active-only directory. Earlier
 partial heads without coverage metadata recover from their committed directory
 and lifecycle blocks, not from inferred summaries. Looking up or discussing a
-resolved topic does not reopen it.
+closed topic does not reopen it.
 
 The directory uses durable metadata and originals, not inferred summary text.
 Both permanent chats reset deterministically at the context limit or on provider overflow.

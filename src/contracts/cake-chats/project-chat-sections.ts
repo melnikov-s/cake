@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MessageTopic } from "./project-chat-topic";
 
 /** Source identity, not the body of an incoming message. */
 const TodoResultOrigin = Schema.Struct({
@@ -20,6 +21,9 @@ export const PassageFact = Schema.Struct({
   todoId: Schema.optionalKey(Schema.String),
   pending: Schema.optionalKey(Schema.Literal(true)),
   newTopic: Schema.optionalKey(Schema.Literal(true)),
+  /** A heading saved before titles were summarized: it only quotes the message. */
+  quoted: Schema.optionalKey(Schema.Literal(true)),
+  topic: Schema.optionalKey(MessageTopic),
   source: Schema.optionalKey(TodoResultOrigin),
 });
 export interface PassageFact extends Schema.Schema.Type<typeof PassageFact> {}

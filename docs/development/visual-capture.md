@@ -30,7 +30,9 @@ message/attachment links in prose. Its `default`/`hover` states show link presen
 `message` reveals and marks an exact visible message, `original` opens a previous-branch
 Pi original, and `attachment` opens authorized vault text without adding it to agent context.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
-scripted turns. It shows the active directory (`default`), linked originals (`opened`), and resolved topics (`resolved`).
+scripted turns. It shows the open topics (`default`), linked originals (`opened`), and closed topics (`resolved`).
+`topic-headings` replays a reply that left out its topic label: the named heading (`default`), its Scroll Navigator
+stop (`navigator`), the placeholder while the reply is still running (`replying`), and a closed topic (`closed`).
 
 `remote-workspace-session` opens sessions bound to installed fixture integrations. Its
 `default`, `tooltip`, `long` and `long-tooltip` states show statuses in the cloud workspace

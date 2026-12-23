@@ -72,9 +72,12 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
       messages: { role: string; content?: unknown }[];
       tools?: { function?: { name?: string } }[];
     };
-    const lastUser = JSON.stringify(
-      parsed.messages.findLast(({ role }) => role === "user")?.content ?? "",
-    );
+    // Cake's topic directory update can follow the human's message.
+    const lastUser =
+      parsed.messages
+        .filter(({ role }) => role === "user")
+        .map(({ content }) => JSON.stringify(content ?? ""))
+        .findLast((content) => !content.includes("<project-topic-recall>")) ?? "";
     // Provider-visible evidence can quote earlier fixture prompts. Dispatch only on
     // the current human's text, never on the quoted conversation.
     const human = lastUser.split("Cake shared to-do context")[0] ?? "";

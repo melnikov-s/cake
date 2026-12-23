@@ -36,6 +36,7 @@ import { ChatMetadataDoc } from "./durable-chat-metadata";
 import { isDurableTranscriptEntry } from "./durable-chat-history";
 import { prepareTaskAttribution } from "./durable-task-attribution";
 import { withSharedTodoEvidence, type SharedTodoRecall } from "./durable-shared-todo-recall";
+import { observeUnlabelledTopics, type LabelTopic } from "./durable-topic-labels";
 import { observeTodoResponses, type AttachTodoResponse } from "./durable-todo-responses";
 import { durableInputPresentation } from "./durable-input-presentation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
@@ -219,6 +220,8 @@ export async function openDurableChatEngine(options: {
   projectChat?: boolean;
   todoResponses?: { sessionId: string; attach: AttachTodoResponse };
   sharedTodoEvidence?: SharedTodoRecall;
+  /** Called only for a message whose finished reply left out a usable label. */
+  labelTopic?: LabelTopic;
   topics: {
     existing: boolean;
     handoff(
@@ -954,6 +957,14 @@ export async function openDurableChatEngine(options: {
     const todoResponses = options.todoResponses
       ? observeTodoResponses({ ...options, ...options.todoResponses, root, harness })
       : undefined;
+    const topicLabels = observeUnlabelledTopics({
+      harness,
+      root,
+      storage: options.storage,
+      todos: () => options.todos?.() ?? [],
+      label: options.labelTopic,
+      onReport: options.onReport,
+    });
     return {
       harness,
       root,
@@ -1136,6 +1147,7 @@ export async function openDurableChatEngine(options: {
       async close() {
         commits.detach();
         await todoResponses?.close();
+        await topicLabels.close();
         // Mark the Harness closing first: a cancelled preparation must preserve
         // its request checkpoint, not settle it as an ordinary model error.
         const resource = options.shutdownResource;

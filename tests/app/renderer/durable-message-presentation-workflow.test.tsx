@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
+import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -100,7 +101,7 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
 );
 
 it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
-  "titles an untitled discussion once, without announcing its replies or follow-ups as headings (%s)",
+  "never uses an untitled discussion's own words as its heading (%s)",
   (sessionId) => {
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/project" })],
@@ -146,12 +147,85 @@ it.each([CAKE_CHAT_SESSION_ID, projectChatId, "project-session"])(
         composerFocusEnabled={false}
       />,
     );
-    // One section title, taken from the opening line. The dialogue itself is never repeated.
-    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
-      "Plan the release",
-    ]);
-    for (const [, text] of dialogue) expect(screen.getAllByText(text, inMessage)).toHaveLength(1);
-    for (const [, text] of dialogue.slice(1)) expect(screen.getAllByText(text)).toHaveLength(1);
+    // Project Chat needs a heading for every section. Other chats simply have none yet.
+    expect(screen.queryAllByRole("heading").map((heading) => heading.textContent)).toEqual(
+      sessionId === projectChatId ? ["Untitled topic"] : [],
+    );
+    for (const [, text] of dialogue) {
+      expect(screen.getAllByText(text, inMessage)).toHaveLength(1);
+      expect(screen.getAllByText(text)).toHaveLength(1);
+    }
+    view.unmount();
+  },
+);
+
+it.each([CAKE_CHAT_SESSION_ID, projectChatId])(
+  "closes and reopens a topic from its heading, showing only what the chat confirms (%s)",
+  async (sessionId) => {
+    const setTopicState = vi.fn<Client["sessionChats"]["setTopicState"]>(async () => undefined);
+    using fixture = createRendererStoreFixture({
+      projects: [projectRecord({ path: "/project" })],
+      client: { sessionChats: { setTopicState } },
+    });
+    const owner = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
+    const show = (state: "active" | "resolved") =>
+      act(() =>
+        applyConversationSnapshot(owner.model, {
+          sessionId,
+          sessionFile: "/chat.sqlite",
+          parts: [
+            {
+              id: "entry-1",
+              entryId: "1",
+              kind: "text",
+              role: "user",
+              text: "When do we cut the release, and who does it?",
+              status: "complete",
+              taskTodoId: null,
+              topicTitle: "Release schedule",
+              topic: { id: "topic-1", state },
+            },
+          ],
+          models: [],
+          thinkingLevel: "off",
+          availableThinkingLevels: ["off"],
+          streaming: false,
+          diagnostics: [],
+          commands: [],
+          compatibility: { resources: [], diagnostics: [] },
+          extensionUi: { statuses: [] },
+          tree: [],
+        }),
+      );
+    show("active");
+    const view = render(
+      <Chat
+        store={owner.conversationSessionStore.chatStore}
+        compact
+        composerFocusEnabled={false}
+      />,
+    );
+    expect(screen.getByRole("heading").textContent).toBe("Release schedule");
+    fireEvent.click(screen.getByRole("button", { name: "Close topic: Release schedule" }));
+    expect(setTopicState).toHaveBeenLastCalledWith(
+      { sessionId, topicId: "topic-1", state: "resolved" },
+      expect.anything(),
+    );
+    expect(screen.queryByText("Closed")).toBeNull();
+    show("resolved");
+    expect(screen.getByText("Closed")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Reopen topic: Release schedule" })
+          .hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reopen topic: Release schedule" }));
+    expect(setTopicState).toHaveBeenLastCalledWith(
+      { sessionId, topicId: "topic-1", state: "active" },
+      expect.anything(),
+    );
     view.unmount();
   },
 );

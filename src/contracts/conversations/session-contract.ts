@@ -7,6 +7,7 @@ import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
 import { ProjectChatPausedTurn } from "../cake-chats/project-chat-recovery";
 import { CakeChatContextStatus } from "../cake-chats/context-policy";
+import { MessageTopic } from "../cake-chats/project-chat-topic";
 import { MessageReference } from "./message-reference";
 import { MessageSender } from "./message-sender";
 import { InterviewRecord, InterviewResult } from "../interviews/interview";
@@ -393,6 +394,8 @@ export const uiPartSchema = Schema.Union([
     taskAttributionPending: Schema.optionalKey(Schema.Boolean),
     /** A title marks an original human topic start; null is within tracked history. */
     topicTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /** The permanent chat topic this turn is filed in; absent while a to-do owns it. */
+    topic: Schema.optionalKey(MessageTopic),
     queuedInput: Schema.optionalKey(
       Schema.Struct({
         itemId: Schema.String.check(Schema.isUUID(4)),

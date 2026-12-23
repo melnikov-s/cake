@@ -4,10 +4,11 @@ import { Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { ProjectTodo, ProjectTodoCreate } from "../../contracts/projects/project-todos";
 import { passageBoundaries } from "../../utils/project-chat-passages";
-import { transcriptTitle } from "../../utils/transcript-title";
+import { PENDING_TOPIC_TITLE, summarizedTopicTitle } from "../../utils/topic-title";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { durableInputPresentation, openedTodo } from "./durable-input-presentation";
 import { TaskAttributionDoc } from "./durable-task-attribution";
+import { assignTodo } from "./durable-topic-filing";
 
 const COMMAND = "todos.promote-topic";
 const Target = Schema.Union([
@@ -43,12 +44,14 @@ function humanTurn(
   topicTitle: string | null | undefined,
   eligible: boolean,
 ) {
-  const heading = topicTitle?.trim();
+  // An untitled topic is still a boundary; it only has no heading to keep.
+  const heading = summarizedTopicTitle(topicTitle ?? undefined, text);
   return {
     kind: "human" as const,
     anchor: id,
-    title: transcriptTitle(heading || text) || "Shared content",
-    ...(heading ? { newTopic: true as const } : null),
+    title: heading ?? PENDING_TOPIC_TITLE,
+    heading,
+    ...(topicTitle?.trim() ? { newTopic: true as const } : null),
     eligible,
   };
 }
@@ -222,14 +225,15 @@ export function projectChatTopicPromotion(options: {
               ? target.todoId
               : (created = await options.create(target.title, turnId));
           if (!active(todoId)) throw new Error("Choose an open to-do from this project.");
-          for (const [index, turn] of promoted.entries()) {
-            doc.inputs[turn.anchor] = {
-              ...doc.inputs[turn.anchor]!,
-              pending: false,
-              todoId,
-              topicTitle: index === 0 ? turn.title : null,
-            };
-          }
+          const todos = options.todos();
+          assignTodo(
+            { state: doc, todos },
+            promoted.map((turn) => turn.anchor),
+            todoId,
+          );
+          const title = todos.find((item) => item.id === todoId)!.title;
+          for (const [index, turn] of promoted.entries())
+            doc.inputs[turn.anchor]!.topicTitle = index === 0 ? (turn.heading ?? title) : null;
           doc.inputs[key]!.promotion = {
             todoId,
             turns: promoted.length,

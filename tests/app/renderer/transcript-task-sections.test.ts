@@ -36,25 +36,21 @@ it("keeps background, pending inputs and follow-ups under their topic and never 
     { ...user("second", null), topicTitle: "Release" },
     { ...user("same topic, now with a to-do", "A"), topicTitle: null },
   ];
-  const starts = (page: UiPart[], hasEarlier: boolean) => {
+  const starts = (page: UiPart[]) => {
     const items = groupTranscriptParts(page);
-    return transcriptTopicSections(
-      items,
-      transcriptTaskSections(items).sections,
-      hasEarlier,
-    ).flatMap((section, index) =>
-      section?.start ? [[items[index]?.id, section.title, section.todoId]] : [],
+    return transcriptTopicSections(items, transcriptTaskSections(items).sections).flatMap(
+      (section, index) =>
+        section?.start ? [[items[index]?.id, section.title, section.todoId]] : [],
     );
   };
-  expect(starts(parts, false)).toEqual([
+  expect(starts(parts)).toEqual([
     ["first", "Copy", undefined],
     ["second", "Release", "A"],
   ]);
-  expect(starts(parts.slice(2), true)).toEqual([["second", "Release", "A"]]);
-  expect(starts(parts.slice(6), true)).toEqual([]);
-  const legacy = [user("Legacy opener"), answer("Reply"), user("Old follow-up")];
-  expect(starts(legacy, false)).toEqual([["Legacy opener", "Legacy opener", undefined]]);
-  expect(starts(legacy, true)).toEqual([]);
+  expect(starts(parts.slice(2))).toEqual([["second", "Release", "A"]]);
+  expect(starts(parts.slice(6))).toEqual([]);
+  // An untitled opener has no heading. It is never quoted as one.
+  expect(starts([user("Legacy opener"), answer("Reply"), user("Old follow-up")])).toEqual([]);
 });
 
 it("keeps Project Chat passages independent of topic changes and incoming reports, including page edges", () => {
@@ -114,7 +110,7 @@ it("keeps the topic on follow-ups, streaming, activity and pending until the ori
   parts[6] = { ...answer("typing"), status: "streaming", taskTodoId: "confirmed" };
   expect(project().filter((s) => s.start)).toMatchObject([
     { title: "Release timing", inputIds: ["1", "3"] },
-    { todoId: "confirmed", fallbackTitle: "4" },
+    { todoId: "confirmed", fallbackTitle: "To-do" },
   ]);
   expect(
     project()
@@ -122,17 +118,23 @@ it("keeps the topic on follow-ups, streaming, activity and pending until the ori
       .every((s) => s.todoId === "confirmed"),
   ).toBe(true);
   parts.push({ ...user("5"), taskAttributionPending: true }, answer("prose"));
-  expect(project().at(-1)).toMatchObject({ title: "5", todoId: undefined });
+  expect(project().at(-1)).toMatchObject({ title: "New message", todoId: undefined });
 });
 
-it("bounds untitled history by turns, keeps pairs intact and splits on real titles or exact owners", () => {
+it("bounds untitled history by turns, dates it instead of quoting it, and splits on real titles or exact owners", () => {
+  const sent = (i: number) => new Date(2026, 10, 3, 9, i).getTime();
   const parts = Array.from({ length: 121 }, (_, i) => [
-    user(String(i + 1)),
+    { ...user(String(i + 1)), renderKey: `user-${sent(i)}` },
     answer("response " + i),
   ]).flat();
   const project = () => projectChatPassages(groupTranscriptParts(parts), false);
   const sections = project();
   expect(sections.filter((s) => s.start)).toHaveLength(11);
+  expect(sections.flatMap((s) => (s.start ? [s.title] : [])).slice(0, 3)).toEqual([
+    "Untitled · Nov 3, 9:00 AM",
+    "Untitled · Nov 3, 9:12 AM",
+    "Untitled · Nov 3, 9:24 AM",
+  ]);
   expect(
     sections.every(
       (s, i) => !!s.title && (i % 2 === 0 || s.startIndex === sections[i - 1]?.startIndex),
@@ -146,7 +148,7 @@ it("bounds untitled history by turns, keeps pairs intact and splits on real titl
   expect(project()[9]).toMatchObject({
     start: true,
     todoId: "archived",
-    fallbackTitle: "different owner",
+    fallbackTitle: "To-do",
   });
   expect(project()[11]?.todoId).toBeUndefined();
 });

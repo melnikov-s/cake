@@ -1,6 +1,9 @@
 import { Store, computed, observable } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
+import type { MessageTopic } from "../../contracts/cake-chats/project-chat-topic";
+import { ToastContext } from "./context/ToastContext";
+import { describeError } from "../lib/error-details";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
 
 export interface UserMessagePresentationCapabilities {
@@ -11,6 +14,8 @@ export interface TranscriptInteractionStoreProps {
   parts(): UiPart[];
   loading(): boolean;
   userMessagePresentation?: UserMessagePresentationCapabilities;
+  /** Permanent chats only: close or reopen the topic behind a heading. */
+  setTopicState?(topic: MessageTopic): Promise<void>;
 }
 
 /**
@@ -54,6 +59,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   private readonly requestedUserMessagePresentation = observable(
     new Map<string, { requested: boolean; projectedAtRequest: boolean }>(),
   );
+  changingTopic = false;
   loadingStartedAt: number | undefined;
   transcriptScrollPosition: TranscriptScrollPosition | undefined;
   messageSelection: MessageSelection | undefined;
@@ -242,6 +248,28 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
         this.userMessagePresentationError = error instanceof Error ? error.message : String(error);
     } finally {
       this.updatingUserMessagePresentation.delete(entryId);
+    }
+  }
+
+  get canSetTopicState() {
+    return Boolean(this.props.setTopicState);
+  }
+
+  async setTopicState(topic: MessageTopic) {
+    if (!this.props.setTopicState || this.changingTopic) return;
+    this.changingTopic = true;
+    try {
+      // The heading changes with the chat's own next snapshot, never ahead of it.
+      await this.props.setTopicState(topic);
+    } catch (error) {
+      if (!this.signal.aborted)
+        ToastContext.consume(this)?.show({
+          title: `Could not ${topic.state === "active" ? "reopen" : "close"} topic`,
+          message: describeError(error).message,
+          tone: "error",
+        });
+    } finally {
+      this.changingTopic = false;
     }
   }
 

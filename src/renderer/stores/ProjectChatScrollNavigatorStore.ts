@@ -136,14 +136,29 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
         part.kind === "text" && part.projectChatInput && loadedInputs.get(part.projectChatInput.id);
       if (!fact || part.kind !== "text") return part;
       const todoId = fact.todoId ?? null;
-      const topicTitle = part.role === "user" && fact.newTopic ? fact.title : part.topicTitle;
+      // A waiting topic can turn out to continue the previous one, which removes its heading.
+      const topicTitle =
+        part.role !== "user" || part.topicTitle === undefined
+          ? part.topicTitle
+          : fact.newTopic
+            ? fact.title
+            : null;
       if (
         (part.taskTodoId ?? null) === todoId &&
         part.taskAttributionPending === fact.pending &&
-        part.topicTitle === topicTitle
+        part.topicTitle === topicTitle &&
+        part.topic?.id === fact.topic?.id &&
+        part.topic?.state === fact.topic?.state
       )
         return part;
-      return { ...part, taskTodoId: todoId, taskAttributionPending: fact.pending, topicTitle };
+      const { topic: _previous, ...rest } = part;
+      return {
+        ...rest,
+        taskTodoId: todoId,
+        taskAttributionPending: fact.pending,
+        topicTitle,
+        ...(fact.topic ? { topic: fact.topic } : null),
+      };
     };
     batch(() => {
       this.facts = facts;

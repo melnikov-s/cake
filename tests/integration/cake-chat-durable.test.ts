@@ -3624,7 +3624,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   const tools = async (
     text: string,
     calls: readonly ReturnType<typeof call>[],
-    finish = "Done",
+    finish = prefix({}, "Done"),
     id = crypto.randomUUID(),
   ) => {
     const request = f.requests.length + 1;
@@ -3720,7 +3720,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   expect(writes.resolve).toContain('"state":"resolved"');
   expect(read.mock.calls.every(([source]) => source.sessionId === externalId)).toBe(true);
   const cached = f.requests.at(-1)!.messages;
-  await send("Continue the Polaris discussion", "Still on Polaris");
+  await send("Continue the Polaris discussion", prefix({}, "Still on Polaris"));
   const warm = f.requests.at(-1)!.messages;
   expect(warm.slice(0, cached.length)).toEqual(cached);
   expect(directory(warm).at(-1)).toEqual({
@@ -3753,14 +3753,7 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     { id: "paraphrase", query: "What was the watchdog waiting period?", answer: "41 seconds" },
   ];
   const atReset = f.requests.length;
-  await send(
-    "Return to Borealis",
-    prefix(
-      { newTopic: true, recallTopicId: topicA, topicTitle: "Borealis again" },
-      "Recalled the originals.",
-    ),
-    returned,
-  );
+  await send("One more Polaris question", prefix({}, "Still Polaris."));
   expect((await chat.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe("limit");
   expect(
     f.requests[atReset]?.messages.some(
@@ -3771,6 +3764,19 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     ),
   ).toBe(false);
   limit = 40_000;
+  // Borealis is closed, so only an explicit reopen lets a message join it again.
+  await chat.runtime.setTopicState!({ topicId: topicA, state: "active" });
+  await send(
+    "Return to Borealis",
+    prefix(
+      { newTopic: true, recallTopicId: topicA, topicTitle: "Borealis again" },
+      "Recalled the originals.",
+    ),
+    returned,
+  );
+  expect(directory(f.requests.at(-1)!.messages).at(-1)).toEqual({
+    changes: [{ id: topicA, title: "Borealis rollback", change: "reopened" }],
+  });
   await expect(chat.runtime.compact("Generate a summary")).rejects.toThrow(
     "without summarization instructions",
   );
@@ -3816,13 +3822,9 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     prefix({}, "Confirmed: the earlier figure is superseded."),
   );
 
-  const state = await tools("Explicitly reopen Borealis", [
-    call("topic_set_state", "reopen", { topicId: topicA, state: "active" }),
-  ]);
-  expect(state.reopen).toContain('"state":"active"');
-  await send("Continue after reopening", "Borealis is active again.");
+  await send("Continue after reopening", prefix({}, "Borealis is active again."));
   expect(directory(f.requests.at(-1)!.messages).at(-1)).toMatchObject({
-    changes: [{ id: topicA, change: "reopened" }],
+    active: [{ id: topicA }, { id: topicB }],
     currentTopicId: topicA,
   });
   await chat.close();
@@ -3845,19 +3847,16 @@ it("keeps the Project Chat topic directory append-only between resets and recall
     "17 minutes",
   );
   const ordered = JSON.parse(replayed.ordered ?? "").passages;
-  expect(ordered.map(({ role }: { role: string }) => role)).toEqual([
-    "user",
-    "assistant",
-    "user",
-    "assistant",
-    "user",
-    "assistant",
-  ]);
-  expect(ordered.at(-2).text).toBe("Correction: make it 23 minutes, not 17.");
-  expect(ordered.at(-1).text).toContain("superseded");
+  // Follow-ups stay in transcript order around the return, whatever they rank.
+  expect(ordered.map(({ role }: { role: string }) => role)).toEqual(
+    Array.from({ length: 4 }, () => ["user", "assistant"]).flat(),
+  );
   expect(ordered[0].entryId).toBe(firstId);
   expect(ordered[1].text).toContain("17 minutes");
   expect(ordered[2].text).toBe("Return to Borealis");
+  expect(ordered[4].text).toBe("Check the recorded details");
+  expect(ordered[6].text).toBe("Correction: make it 23 minutes, not 17.");
+  expect(ordered[7].text).toContain("superseded");
   externalAccessible = false;
   const hidden = await tools("Check the external link after permissions changed", [
     call("topic_history", "read-denied", { topicId: topicA, ref: externalRef }),
@@ -3871,7 +3870,10 @@ it("keeps the Project Chat topic directory append-only between resets and recall
   const future = Date.now() + 20 * 60_000;
   const clock = vi.spyOn(Date, "now").mockReturnValue(future);
   try {
-    await send("Continue the discussion after the cache expires", "Continuing from the directory.");
+    await send(
+      "Continue the discussion after the cache expires",
+      prefix({}, "Continuing from the directory."),
+    );
     expect((await chat.runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
       "cache-cold",
     );
@@ -3984,17 +3986,21 @@ it("shows all 50 active topics without a lookup and recovers partial coverage ac
         `<cake-todo>${JSON.stringify({ turnId, todoId: null, newTopic: true, topicTitle: title })}</cake-todo>Noted.`,
       );
     });
-    await runtime.prompt(title, "prompt", []);
+    await runtime.prompt(`Plan ${titles.indexOf(title) + 1}`, "prompt", []);
   }
+  const continuing = (text = "Continuing.") =>
+    durableAnswer(
+      `<cake-todo>${JSON.stringify({ turnId: fixtureCakeTurnId(f.requests.at(-1)!.messages), todoId: null })}</cake-todo>${text}`,
+    );
   const settled = await runtime.snapshot();
   const topics = titles
-    .map((title) => ({ title, id: `topic-${entryOf(settled, title)}` }))
+    .map((title, i) => ({ title, id: `topic-${entryOf(settled, `Plan ${i + 1}`)}` }))
     .reverse();
   const currentTopic = topics[0]!;
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now + 20 * 60_000);
   try {
-    f.answer(() => durableAnswer("Continuing."));
+    f.answer(() => continuing());
     await runtime.prompt("Continue after the cache expires", "prompt", []);
     const full = f.requests.at(-1)!.messages;
     expect((await runtime.snapshot()).usage?.cakeChatContext?.lastSummary?.reason).toBe(
@@ -4022,11 +4028,11 @@ it("shows all 50 active topics without a lookup and recovers partial coverage ac
               arguments: { topicId: id, state: "resolved" },
             })),
           )
-        : durableAnswer("Resolved the requested topics."),
+        : continuing("Resolved the requested topics."),
     );
     await runtime.prompt("Resolve the sixteen oldest topics", "prompt", []);
     const beforeDelta = f.requests.at(-1)!.messages;
-    f.answer(() => durableAnswer("Continuing."));
+    f.answer(() => continuing());
     await runtime.prompt("Continue on the current topic", "prompt", []);
     const warm = f.requests.at(-1)!.messages;
     expect(warm.slice(0, beforeDelta.length)).toEqual(beforeDelta);
@@ -4127,7 +4133,7 @@ it("shows all 50 active topics without a lookup and recovers partial coverage ac
               arguments: { topicId: id, state },
             })),
           )
-        : durableAnswer("Updated the requested topics."),
+        : continuing("Updated the requested topics."),
     );
     await runtime.prompt("Resolve two omitted topics and reopen only the second", "prompt", []);
     const beforeRecovery = f.requests.at(-1)!.messages;
@@ -4139,7 +4145,7 @@ it("shows all 50 active topics without a lookup and recovers partial coverage ac
     expect(knownBefore).not.toContainEqual(laterReopened);
 
     limit = 80_000;
-    f.answer(() => durableAnswer("Continuing."));
+    f.answer(() => continuing());
     await runtime.prompt("Continue once context headroom returns while warm", "prompt", []);
     const recovered = f.requests.at(-1)!.messages;
     expect(recovered.slice(0, beforeRecovery.length)).toEqual(beforeRecovery);
