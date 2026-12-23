@@ -593,7 +593,20 @@ boundary, an actual context-overflow error can trigger one blocking reset throug
 same topic reset path and one retry per admitted run input. The attempt marker is
 committed before recovery, so restart does not rearm it. Originals remain authoritative;
 current user input and tool call/results stay verbatim and ordered, without rerunning
-tools. Repeated overflow or an irreducible current input fails visibly. Admission reserves
+tools. Repeated overflow or an irreducible current input fails visibly.
+
+Reaching the context limit partway through a reply resets the same way and continues
+that reply. The new head keeps this turn's user messages and its tool rounds, each call
+with its results. When they take more than half the limit, the oldest rounds leave first
+and the head says how many calls already ran; the newest round always stays, because the
+model has not read it yet. A reply's reported usage measured the context it was sent
+with, so its copy in a new head carries none: counting it would make every mid-reply reset
+look too large. If the provider still measures a compacted reply at the limit and another
+reset would not bring it under, the turn ends once with an error naming the system
+prompt, the messages or the tool results as too large. Those errors give sizes as "500k":
+Durable retries an error whose text contains a bare HTTP status such as 500.
+
+Admission reserves
 model output room (by default up to 16,384 tokens, capped by model output capacity), and
 the request output cap uses that same reserve.
 Side-chat requests retain their separate SDK behavior rather than mutating the root head.

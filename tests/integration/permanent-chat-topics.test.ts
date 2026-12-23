@@ -33,6 +33,8 @@ import type {
   TopicLabelRequest,
 } from "../../src/contracts/cake-chats/topic-label";
 import { durableAnswer, durableModel } from "../fixtures/durable-chat";
+import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { estimateMessageTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -79,8 +81,14 @@ const resultText = (messages: Context["messages"], id: string) => {
   return result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 };
 
+const requestTokens = (request: Context) =>
+  request.messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
+
 /** A real permanent chat on SQLite. Only the model provider is scripted. */
-async function fixture(setup: Partial<CakeSessionRuntimeSetup> = {}) {
+async function fixture(
+  setup: Partial<CakeSessionRuntimeSetup> = {},
+  { measured = false }: { measured?: boolean } = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), "cake-topics-live-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const agentDir = join(directory, "agent");
@@ -112,6 +120,11 @@ async function fixture(setup: Partial<CakeSessionRuntimeSetup> = {}) {
       model: selected.id,
       timestamp: Date.now(),
     };
+    if (measured) {
+      // As real providers do: each reply reports the size of the whole request it answered.
+      const input = requestTokens(request);
+      message.usage = { ...message.usage, input, totalTokens: input };
+    }
     const stream = createAssistantMessageEventStream();
     queueMicrotask(() => {
       stream.push({ type: "start", partial: holding ? { ...message, content: [] } : message });
@@ -784,3 +797,63 @@ it("continues from a message its tools tracked before the reply said anything", 
     "Anything else to add?",
   ]);
 });
+
+it.each(["Global Cake Chat", "Project Chat"] as const)(
+  "%s compacts partway through a reply with many tool calls and finishes that reply",
+  async (surface) => {
+    const limit = 32_000;
+    const f = await fixture(
+      {
+        ...(surface === "Global Cake Chat" ? { sessionId: CAKE_CHAT_SESSION_ID } : null),
+        cakeChatPreferences: () => ({ instructions: "", contextLimitTokens: limit }),
+      },
+      { measured: true },
+    );
+    await f.send("Hello", "Hi.");
+    const base = requestTokens(f.requests.at(-1)!);
+    // Leave room for only a few of the coming tool rounds.
+    const history =
+      `NEEDLE_IN_HISTORY ${"old detail ".repeat(Math.floor(((limit - base - 4_000) * 3.5) / 11))}`.trim();
+    await f.send(history, "Noted.");
+    const before = f.requests.length;
+    const message = "Look through the archive, then answer";
+    const rounds = Array.from({ length: 8 }, (_, index) => [
+      call("archive_search", { query: "old detail", limit: 20 }, `search-${index + 1}`),
+      call("archive_read", { entryId: 1, section: "record" }, `read-${index + 1}`),
+    ]);
+    await f.send(
+      message,
+      ...rounds,
+      [call("archive_search", { query: "NEEDLE_IN_HISTORY" }, "needle")],
+      "The final answer.",
+    );
+
+    const reply = f.requests.slice(before);
+    expect(reply).toHaveLength(rounds.length + 2);
+    const compactedAt = reply.findIndex(
+      (request) => !JSON.stringify(request.messages).includes(history),
+    );
+    expect(compactedAt).toBeGreaterThan(1);
+    for (const request of reply) {
+      expect(requestTokens(request)).toBeLessThan(limit);
+      expect(JSON.stringify(request.messages)).toContain(message);
+      const calls = request.messages.flatMap((item) =>
+        item.role === "assistant"
+          ? item.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))
+          : [],
+      );
+      const results = request.messages.flatMap((item) =>
+        item.role === "toolResult" ? [item.toolCallId] : [],
+      );
+      expect(results).toEqual(calls);
+    }
+    // The compacted original is still found through the archive.
+    expect(f.result("needle")).toContain("NEEDLE_IN_HISTORY");
+    const transcript = JSON.stringify(await f.parts());
+    expect(transcript).toContain("The final answer.");
+    expect(transcript).not.toContain("Model request failed");
+    const context = (await f.runtime.snapshot()).usage?.cakeChatContext;
+    expect(context?.lastSummary?.reason).toBe("limit");
+    expect(context?.totalTokens).toBeLessThan(limit);
+  },
+);

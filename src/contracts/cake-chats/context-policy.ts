@@ -152,12 +152,27 @@ export function cakeChatSummaryReason(
   return cache.state === "likely-cold" ? ("cache-cold" as const) : ("cache-unknown" as const);
 }
 
-const tokenCount = (tokens: number) => `about ${tokens.toLocaleString("en-US")} tokens`;
-const limitText = (limit: number) =>
-  `this chat’s ${limit.toLocaleString("en-US")}-token context limit`;
-/** A true dead end: a reset cannot shrink the system prompt. */
-export const systemTooLargeMessage = (systemTokens: number, limit: number) =>
-  `The system prompt (instructions and tools) alone is ${tokenCount(systemTokens)}, over ${limitText(limit)}. Raise the Cake Chat context limit or choose a model with a larger context window.`;
-/** A true dead end: a reset cannot shorten the newest message. */
-export const messageTooLargeMessage = (messageTokens: number, limit: number) =>
-  `Your latest message alone is ${tokenCount(messageTokens)}; with the system prompt it exceeds ${limitText(limit)}. Shorten it, or raise the Cake Chat context limit.`;
+/** Round to thousands, as the composer does. Durable retries errors by their text, and a
+ * bare "500" (as in "500,000") reads as an HTTP status there: these must end the turn. */
+const tokenText = (tokens: number) =>
+  tokens < 1_000 ? "under 1k" : `${Math.round(tokens / 1_000)}k`;
+const tokenCount = (tokens: number) =>
+  `${tokens < 1_000 ? "" : "about "}${tokenText(tokens)} tokens`;
+const limitText = (limit: number) => `this chat’s ${tokenText(limit)}-token context limit`;
+
+/** Nothing left to compact: the system prompt, this turn's messages and the newest tool
+ * round, which the model has not read yet, always stay. Name the part that is too large. */
+export function contextTooLargeMessage(
+  tokens: { system: number; latestInput: number; inputs: number; toolRound: number },
+  limit: number,
+) {
+  // Leave room for the clock and recall that every compacted request starts with.
+  const over = (size: number) => size + 128 > limit;
+  if (over(tokens.system))
+    return `The system prompt (instructions and tools) alone is ${tokenCount(tokens.system)}, over ${limitText(limit)}. Raise the Cake Chat context limit or choose a model with a larger context window.`;
+  if (over(tokens.system + tokens.latestInput))
+    return `Your latest message alone is ${tokenCount(tokens.latestInput)}; with the system prompt it exceeds ${limitText(limit)}. Shorten it, or raise the Cake Chat context limit.`;
+  if (over(tokens.system + tokens.inputs))
+    return `Your messages in this turn are ${tokenCount(tokens.inputs)}; with the system prompt they exceed ${limitText(limit)}. Send one shorter message, or raise the Cake Chat context limit.`;
+  return `The newest tool calls and results are ${tokenCount(tokens.toolRound)}. With your message (${tokenCount(tokens.inputs)}) and the system prompt (${tokenCount(tokens.system)}) they exceed ${limitText(limit)}, even without the earlier conversation. Send a message asking for smaller results, or raise the Cake Chat context limit.`;
+}

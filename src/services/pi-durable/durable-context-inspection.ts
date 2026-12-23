@@ -35,7 +35,7 @@ export function durableContextInspection(
       message.role === "user" &&
       typeof message.content === "string"
         ? message.content.match(
-            /^(?:<chat>\n[\s\S]*?\n<\/chat>\n\n)?(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<legacy-project-recall>[^<]*<\/legacy-project-recall>))?(?:\n\n(<project-topic-recall>[^<]*<\/project-topic-recall>))?$/,
+            /^(?:<chat>\n[\s\S]*?\n<\/chat>\n\n)?(<current-time>Backend clock \(UTC\):[^<]*<\/current-time>)(?:\n\n(<legacy-project-recall>[^<]*<\/legacy-project-recall>))?(?:\n\n(<project-topic-recall>[^<]*<\/project-topic-recall>))?(?:\n\n(<compacted-reply>[^<]*<\/compacted-reply>))?$/,
           )
         : null;
     if (remembered) {
@@ -45,6 +45,8 @@ export function durableContextInspection(
         sources.push({ id: `legacy-${index}`, title: "Legacy recall leads", text: remembered[2] });
       if (remembered[3])
         sources.push({ id: `topics-${index}`, title: "Topic recall", text: remembered[3] });
+      if (remembered[4])
+        sources.push({ id: `reply-${index}`, title: "Compacted reply", text: remembered[4] });
     } else {
       originals.push(contextMessage(`message-${index}`, message.role, message.content));
     }

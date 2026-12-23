@@ -42,18 +42,12 @@ import { durableInputPresentation } from "./durable-input-presentation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { durableContextMetadata } from "./durable-context-metadata";
 import { withoutDurableInputPresentation } from "./durable-input-presentation";
-import {
-  messageTooLargeMessage,
-  systemTooLargeMessage,
-} from "../../contracts/cake-chats/context-policy";
+import { contextTooLargeMessage } from "../../contracts/cake-chats/context-policy";
 import { durableModelFacade } from "./durable-model-facade";
 import { acknowledgeScheduledInputs } from "./durable-scheduled-inputs";
 import { reportSlowCakeToolExecution } from "../agent/runtime/cake-tool-timing";
 import { durableContextInspection } from "./durable-context-inspection";
-import {
-  estimateContextTokens,
-  estimateMessageTokens,
-} from "@earendil-works/pi-durable-ai/utils/estimate";
+import { estimateMessageTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
 import {
   cakeChatSummaryReason,
   type CakeChatContextStatus,
@@ -63,6 +57,7 @@ import {
   ContextPolicyDoc,
   durableContextBreakdown,
   durableSystemFingerprint,
+  withoutMeasuredUsage,
 } from "./durable-context-policy";
 
 import { isAntigravityOriginal } from "./durable-antigravity-entries";
@@ -180,6 +175,27 @@ export function durableAdmission(
   return { reserve, limit: Math.max(1, Math.min(configured, model.contextWindow - reserve)) };
 }
 
+/** Text size alone. Unlike the context estimate, it never reads a reply's recorded usage. */
+const textTokens = (messages: readonly Message[]) =>
+  messages.reduce(
+    (sum, message) => sum + estimateMessageTokens(withoutDurableInputPresentation(message)),
+    0,
+  );
+
+const toolCallCount = (entry: EntryRecord) =>
+  (entry.model ?? []).reduce(
+    (count, message) =>
+      count +
+      (message.role === "assistant"
+        ? message.content.filter((block) => block.type === "toolCall").length
+        : 0),
+    0,
+  );
+
+/** The model would otherwise see its request with no trace of the work it already did. */
+const omittedToolCallsNote = (count: number) =>
+  `<compacted-reply>Context compacted mid-reply. ${count} earlier tool ${count === 1 ? "call" : "calls"} in this reply already ran and ${count === 1 ? "is" : "are"} not shown. Do not repeat; find calls and results with archive_search. Continue the reply.</compacted-reply>`;
+
 /** The conversation one committed change belongs to; undefined for Session documents. */
 import { DURABLE_SIDE_CHAT_IMPORT, durableSideChatImport } from "./durable-side-chat-history";
 
@@ -288,7 +304,7 @@ export async function openDurableChatEngine(options: {
   const headMessages = (
     system: Message | undefined,
     tail: readonly Message[],
-    { topicText, legacy }: { topicText?: string; legacy?: string },
+    { topicText, legacy, omitted }: { topicText?: string; legacy?: string; omitted?: string },
   ): Message[] => {
     const timestamp = now();
     const clock = `<current-time>Backend clock (UTC): ${new Date(timestamp).toISOString()}</current-time>`;
@@ -296,7 +312,7 @@ export async function openDurableChatEngine(options: {
       ...(system ? [system] : []),
       {
         role: "user",
-        content: [clock, legacy, topicText].filter(Boolean).join("\n\n"),
+        content: [clock, legacy, topicText, omitted].filter(Boolean).join("\n\n"),
         timestamp,
       },
       ...tail,
@@ -311,10 +327,13 @@ export async function openDurableChatEngine(options: {
     context: ReturnType<typeof withAbortSignal>,
     signal: AbortSignal,
     input: ProjectTopicHandoffInput,
+    omitted?: string,
   ) => {
     const topics = await topicHandoff(input, signal);
     const fits = (messages: Message[]) => durableContextBreakdown(messages).totalTokens < limit;
-    const topicCoverage = topics?.((topicText) => fits(headMessages(system, tail, { topicText })));
+    const topicCoverage = topics?.((topicText) =>
+      fits(headMessages(system, tail, { topicText, omitted })),
+    );
     const topicText = topicCoverage?.text;
     const cutover = boundary?.topicCutover !== true;
     let legacy: string | undefined;
@@ -327,7 +346,7 @@ export async function openDurableChatEngine(options: {
       try {
         const leads = await readLegacyProjectLeads(harness, root, options.storage, head, context);
         legacy = fitLegacyProjectLeads(leads, (legacy) =>
-          fits(headMessages(system, tail, { topicText, legacy })),
+          fits(headMessages(system, tail, { topicText, legacy, omitted })),
         );
       } catch {
         signal.throwIfAborted();
@@ -338,7 +357,11 @@ export async function openDurableChatEngine(options: {
         );
       }
     }
-    return { messages: headMessages(system, tail, { topicText, legacy }), topicCoverage, cutover };
+    return {
+      messages: headMessages(system, tail, { topicText, legacy, omitted }),
+      topicCoverage,
+      cutover,
+    };
   };
   const models = durableModelFacade(options.models, {
     streamSimple(model, request, streamOptions) {
@@ -489,28 +512,41 @@ export async function openDurableChatEngine(options: {
                 entries.push(entry);
             cursor = page.next;
           } while (cursor !== undefined);
-          // On a large tool round, keep the latest call/results together. Older
-          // rounds stay in the archive without orphaning active tool responses.
+          const system = getCurrentSystemMessage(active.messages);
+          const systemMessages = system ? [system] : [];
+          const resetBefore = durableContextBreakdown(active.messages).totalTokens;
+          // A head newer than this input was already compacted for this reply. The provider
+          // has measured what that kept, so trust its count over the text estimate: when it
+          // is still over the limit, compacting every round would free nothing.
+          const compacted = active.head !== undefined && active.head.id > submission.entry;
+          const density = compacted
+            ? Math.max(1, resetBefore / Math.max(1, textTokens(active.messages)))
+            : 1;
+          const room = Math.floor(limit / density);
+          const fitLimit = reason === "overflow" ? Math.min(room, resetBefore) : room;
+          // Keep this reply's tool rounds whole and in order, dropping the oldest only until
+          // the rest leaves half the room to continue. User inputs and the latest round,
+          // which the model has not read yet, always stay.
+          const sizes = entries.map((entry) => textTokens(entry.model ?? []));
+          let size = sizes.reduce((sum, tokens) => sum + tokens, textTokens(systemMessages));
           let start = 0;
           if (!readyOnly)
-            for (let i = 0; i < entries.length; i += 1)
-              if (
-                entries[i]?.model?.some(
-                  (message) =>
-                    message.role === "assistant" &&
-                    message.content.some((block) => block.type === "toolCall"),
-                )
-              )
-                start = i;
-          // Even when compacting older completed tool rounds, never summarize away
-          // the current user's input. Keep the latest call/results in original order.
+            for (const [index, entry] of entries.entries()) {
+              if (size <= fitLimit / 2) break;
+              if (toolCallCount(entry) === 0) continue;
+              for (; start < index; start += 1)
+                if (entries[start]?.kind !== "pi.user") size -= sizes[start] ?? 0;
+            }
           const tail = [
             ...entries.slice(0, start).filter((entry) => entry.kind === "pi.user"),
             ...entries.slice(start),
           ];
-          const current = tail.flatMap((entry) => entry.model ?? []);
+          const current = tail.flatMap((entry) => (entry.model ?? []).map(withoutMeasuredUsage));
+          const omittedCalls = entries
+            .slice(0, start)
+            .reduce((count, entry) => count + toolCallCount(entry), 0);
           // SAFETY: Durable entry ids are nonnegative integers. The inclusive
-          // cutoff excludes the latest tool tail; earlier user inputs also stay verbatim.
+          // cutoff excludes the retained tail; earlier user inputs also stay verbatim.
           const cutoff = ((entries[start]?.id ?? submission.entry) - 1) as EntryId;
           const defer = async () => {
             // Cache freshness is not admission. Leave the active head intact.
@@ -518,41 +554,34 @@ export async function openDurableChatEngine(options: {
               (await tx.doc(BoundaryDoc, root.id)).input = input;
             }, context);
           };
-          const system = getCurrentSystemMessage(active.messages);
-          const base = [...(system ? [system] : []), ...current];
-          const remaining =
-            limit -
-            estimateContextTokens(base.map((message) => withoutDurableInputPresentation(message)))
-              .tokens;
-          if (remaining < 128) {
-            if (readyOnly) return defer();
-            const tokens = (message: Message) =>
-              estimateMessageTokens(withoutDurableInputPresentation(message));
-            const systemTokens = system ? tokens(system) : 0;
-            if (systemTokens + 128 > limit)
-              throw new ContextTooLargeError({
-                message: systemTooLargeMessage(systemTokens, limit),
-              });
-            const latest = current.findLast((message) => message.role === "user");
-            const latestTokens = latest ? tokens(latest) : 0;
-            if (systemTokens + latestTokens + 128 > limit)
-              throw new ContextTooLargeError({
-                message: messageTooLargeMessage(latestTokens, limit),
-              });
-            throw new ContextTooLargeError({
-              message:
-                "The current input, its latest tool results and the instructions cannot fit the context limit. Shorten the input or raise the Cake Chat limit.",
+          const tooLarge = () => {
+            const tokens = (messages: readonly Message[]) =>
+              Math.ceil(density * textTokens(messages));
+            const inputs = current.filter((message) => message.role === "user");
+            return new ContextTooLargeError({
+              message: contextTooLargeMessage(
+                {
+                  system: tokens(systemMessages),
+                  latestInput: tokens(inputs.slice(-1)),
+                  inputs: tokens(inputs),
+                  toolRound: tokens(current.filter((message) => message.role !== "user")),
+                },
+                limit,
+              ),
             });
+          };
+          if (room - size < 128) {
+            if (readyOnly) return defer();
+            throw tooLarge();
           }
-          const resetBefore = durableContextBreakdown(active.messages).totalTokens;
           const save = async (
             messages: Message[],
             data: Parameters<typeof writeContextHead>[3],
           ) => {
             const after = durableContextBreakdown(messages).totalTokens;
-            if (after >= limit) {
+            if (after >= room) {
               if (readyOnly) return defer();
-              throw new Error("Reset context cannot fit the Cake Chat context limit.");
+              throw tooLarge();
             }
             await root.commit(
               (tx) =>
@@ -571,7 +600,6 @@ export async function openDurableChatEngine(options: {
             );
           };
           const committed = await harness.snapshot(BoundaryDoc, root.id, context);
-          const fitLimit = reason === "overflow" ? Math.min(limit, resetBefore) : limit;
           const next = await topicHead(
             active,
             committed,
@@ -584,6 +612,7 @@ export async function openDurableChatEngine(options: {
               cutoff,
               requireTopics: readyOnly,
             },
+            omittedCalls > 0 ? omittedToolCallsNote(omittedCalls) : undefined,
           );
           // With no topics, preserve the verbatim prefix until admission actually needs a reset.
           if (readyOnly && !next.topicCoverage) return defer();

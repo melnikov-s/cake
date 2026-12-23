@@ -34,8 +34,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-durable-ai";
-import { estimateContextTokens } from "@earendil-works/pi-durable-ai/utils/estimate";
+import {
+  createAssistantMessageEventStream,
+  type AssistantMessage,
+  type Context,
+} from "@earendil-works/pi-durable-ai";
+import {
+  estimateContextTokens,
+  estimateMessageTokens,
+} from "@earendil-works/pi-durable-ai/utils/estimate";
+import { isContextOverflow } from "@earendil-works/pi-durable-ai/utils/overflow";
+import { isRetryableAssistantError } from "@earendil-works/pi-durable-ai/utils/retry";
 import { afterEach, expect, it, vi } from "vitest";
 import { Effect } from "effect";
 import { SessionRuntimeError } from "../../../../src/services/integrations/CakeSessionRuntimes";
@@ -71,7 +80,10 @@ import { encodeScheduledMessage } from "../../../../src/contracts/conversations/
 import { promptText } from "../../../../src/services/pi/runtime/user-message-transport";
 import { subagentCompletionMessage } from "../../../../src/contracts/subagents/subagent-report";
 import { durableAnswer, durableModel, durableModels } from "../../../fixtures/durable-chat";
-import { cakeChatCacheFreshness } from "../../../../src/contracts/cake-chats/context-policy";
+import {
+  cakeChatCacheFreshness,
+  contextTooLargeMessage,
+} from "../../../../src/contracts/cake-chats/context-policy";
 import {
   durableInputResponse,
   previousDurableInputModes,
@@ -104,6 +116,7 @@ async function fixture(
     retry?: HarnessSettings["retry"];
     toolExecution?: HarnessSettings["toolExecution"];
     onInputConsumed?: Parameters<typeof openDurableChatEngine>[0]["onInputConsumed"];
+    lookupText?: () => string;
   } = {},
 ) {
   const f = durableModels(answer);
@@ -141,7 +154,7 @@ async function fixture(
           ).parts,
         );
       if (fail) throw new Error("Fixture lookup failed");
-      return { output: [{ type: "text", text: "Fixture tool result" }] };
+      return { output: [{ type: "text", text: setup.lookupText?.() ?? "Fixture tool result" }] };
     },
   });
   registry.install(defineExtension({ name: "fixture-tools", tools: [fixture_lookup] }));
@@ -1547,6 +1560,256 @@ it("keeps the current user, tool call and result in order during overflow recove
   expect(onLookup).toHaveBeenCalledOnce();
 });
 
+/** What a real provider reports: the size of the whole request it was sent, now. */
+const requestTokens = (request: Context) =>
+  request.messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
+function measuredAnswer(
+  request: Context,
+  content: string | AssistantMessage["content"],
+  tokenScale = 1,
+): AssistantMessage {
+  const answer = durableAnswer(
+    typeof content === "string" ? content : "",
+    typeof content === "string" ? undefined : content,
+  );
+  const input = Math.ceil(requestTokens(request) * tokenScale);
+  return {
+    ...answer,
+    usage: { ...answer.usage, input, totalTokens: input },
+    timestamp: Date.now(),
+  };
+}
+const lookupCall = (id: string): AssistantMessage["content"] => [
+  { type: "toolCall", id, name: "fixture_lookup", arguments: {} },
+];
+/** Every retained call has its result directly after it, and no result lost its call. */
+function pairedCalls(request: Context) {
+  const calls = request.messages.flatMap((message) =>
+    message.role === "assistant"
+      ? message.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))
+      : [],
+  );
+  const results = request.messages.flatMap((message) =>
+    message.role === "toolResult" ? [message.toolCallId] : [],
+  );
+  expect(results).toEqual(calls);
+  return calls;
+}
+const resetCount = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  (
+    await f.engine.root.entries({ order: "ascending" }, 1_000, undefined, BACKGROUND_CONTEXT)
+  ).items.filter((entry) => ResetEntry.is(entry)).length;
+const transcriptOf = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  JSON.stringify((await readDurableOriginalPage(f.engine.root)).parts);
+
+it("compacts at the limit partway through a reply and finishes that reply without losing its tool calls", async () => {
+  const limit = 20_000;
+  const rounds = 8;
+  const onLookup = vi.fn(async () => undefined);
+  let current = 0;
+  const f = await fixture(
+    (request, index) => {
+      if (index === 1) return measuredAnswer(request, "History noted");
+      current += 1;
+      return measuredAnswer(
+        request,
+        current <= rounds ? lookupCall(`call-${current}`) : "Final answer",
+      );
+    },
+    20_000,
+    new MemoryStorage(),
+    onLookup,
+    true,
+    false,
+    { lookupText: () => "RESULT ".repeat(250) },
+  );
+  f.limit(limit);
+  const history = "OLD_HISTORY ".repeat(5_000);
+  await f.send(history, "history");
+  const result = await f.send("CURRENT_INPUT stays verbatim", "current");
+
+  expect(result.status).toBe("done");
+  expect(onLookup).toHaveBeenCalledTimes(rounds);
+  // The reply started under the limit with the history and crossed it several rounds in.
+  const compactedAt = f.requests.findIndex(
+    (request, index) => index > 1 && !JSON.stringify(request).includes(history),
+  );
+  expect(compactedAt).toBeGreaterThan(2);
+  for (const request of f.requests) expect(requestTokens(request)).toBeLessThan(limit);
+  for (const request of f.requests.slice(1))
+    expect(JSON.stringify(request)).toContain("CURRENT_INPUT stays verbatim");
+  // This reply's own work is small, so the model keeps all of it: nothing to redo.
+  expect(pairedCalls(f.requests.at(-1)!)).toEqual(
+    Array.from({ length: rounds }, (_, index) => `call-${index + 1}`),
+  );
+  expect(await resetCount(f)).toBe(1);
+  expect((await f.engine.contextStatus(durableModel)).lastSummary?.reason).toBe("limit");
+  const transcript = await transcriptOf(f);
+  expect(transcript).toContain(history.trim());
+  expect(transcript).toContain("Final answer");
+  expect(transcript).not.toContain("context limit");
+});
+
+it("drops a long reply's oldest tool rounds only when they no longer fit, and tells the model they already ran", async () => {
+  const limit = 20_000;
+  const rounds = 30;
+  const onLookup = vi.fn(async () => undefined);
+  const f = await fixture(
+    (request, index) =>
+      measuredAnswer(request, index <= rounds ? lookupCall(`call-${index}`) : "Final answer"),
+    20_000,
+    new MemoryStorage(),
+    onLookup,
+    true,
+    false,
+    { lookupText: () => "RESULT ".repeat(1_000) },
+  );
+  f.limit(limit);
+  const result = await f.send("LONG_REPLY input", "current");
+
+  expect(result.status).toBe("done");
+  expect(onLookup).toHaveBeenCalledTimes(rounds);
+  for (const request of f.requests) {
+    expect(requestTokens(request)).toBeLessThan(limit);
+    expect(JSON.stringify(request)).toContain("LONG_REPLY input");
+  }
+  const last = f.requests.at(-1)!;
+  const kept = pairedCalls(last);
+  expect(kept.at(-1)).toBe(`call-${rounds}`);
+  // Each compaction leaves room for several more rounds instead of running every round.
+  expect(await resetCount(f)).toBeLessThan(rounds / 3);
+  const dropped = /(\d+) earlier tool calls? in this reply already ran/.exec(JSON.stringify(last));
+  expect(Number(dropped?.[1])).toBeGreaterThan(0);
+  const inspection = await f.engine.contextInspection("/fixture");
+  expect(inspection.sources.find((source) => source.title === "Compacted reply")?.text).toContain(
+    "already ran",
+  );
+  expect(await transcriptOf(f)).toContain("Final answer");
+});
+
+it.each(["a new message", "a message steered into a running reply"] as const)(
+  "compacts a chat that is already over its limit when it gets %s",
+  async (kind) => {
+    const onLookup = vi.fn(async () => {
+      if (kind === "a new message" || onLookup.mock.calls.length > 1) return;
+      await f.engine.root.submit(
+        { type: "input", content: "STEERED input", whenBusy: "steer", requestId: "steered" },
+        BACKGROUND_CONTEXT,
+      );
+      f.limit(8_000);
+    });
+    const f: Awaited<ReturnType<typeof fixture>> = await fixture(
+      (request, index) =>
+        measuredAnswer(
+          request,
+          index === 1 ? "History noted" : index <= 3 ? lookupCall(`call-${index}`) : "Final answer",
+        ),
+      20_000,
+      new MemoryStorage(),
+      onLookup,
+      true,
+    );
+    const history = "OLD_HISTORY ".repeat(5_000);
+    await f.send(history, "history");
+    if (kind === "a new message") f.limit(8_000);
+    const result = await f.send("CURRENT_INPUT stays verbatim", "current");
+
+    expect(result.status).toBe("done");
+    const last = f.requests.at(-1)!;
+    expect(requestTokens(last)).toBeLessThan(8_000);
+    expect(pairedCalls(last)).toEqual(["call-2", "call-3"]);
+    expect(JSON.stringify(last)).toContain("CURRENT_INPUT stays verbatim");
+    if (kind !== "a new message") expect(JSON.stringify(last)).toContain("STEERED input");
+    expect(JSON.stringify(last)).not.toContain(history);
+    expect(onLookup).toHaveBeenCalledTimes(2);
+    expect(await resetCount(f)).toBe(1);
+    expect(await transcriptOf(f)).toContain(history.trim());
+  },
+);
+
+it("ends once and names the tool results when they cannot fit, then answers the next message", async () => {
+  const onLookup = vi.fn(async () => undefined);
+  const f = await fixture(
+    (request, index) =>
+      measuredAnswer(request, index === 2 ? lookupCall("call-1") : `Answer ${index}`),
+    20_000,
+    new MemoryStorage(),
+    onLookup,
+    true,
+    false,
+    {
+      retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 },
+      lookupText: () => "RESULT ".repeat(10_000),
+    },
+  );
+  f.limit(10_000);
+  await f.send("OLD_HISTORY ".repeat(1_000), "history");
+  const result = await f.send("CURRENT_INPUT stays verbatim", "current");
+
+  expect(result).toMatchObject({ status: "unanswered", reason: "model_error" });
+  expect(f.requests).toHaveLength(2);
+  expect(onLookup).toHaveBeenCalledOnce();
+  expect(await resetCount(f)).toBe(0);
+  const transcript = await transcriptOf(f);
+  expect(transcript.match(/The newest tool calls and results are about 15k tokens/g)).toHaveLength(
+    1,
+  );
+  expect(transcript).toContain("10k-token context limit");
+  // The failed turn does not wedge the chat.
+  expect((await f.send("Use a smaller result", "next")).status).toBe("done");
+  expect(await transcriptOf(f)).toContain("Answer 3");
+});
+
+it("stops instead of compacting every round when the provider measures the compacted reply over the limit", async () => {
+  const onLookup = vi.fn(async () => undefined);
+  const f = await fixture(
+    // Cake estimates this message under the limit. The provider counts it over the limit.
+    (request) => measuredAnswer(request, lookupCall(`call-${f.requests.length}`), 1.3),
+    20_000,
+    new MemoryStorage(),
+    onLookup,
+    true,
+    false,
+    { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } },
+  );
+  f.limit(10_000);
+  const result = await f.send("DENSE ".repeat(5_000), "dense");
+
+  expect(result).toMatchObject({ status: "unanswered", reason: "model_error" });
+  expect(await resetCount(f)).toBe(1);
+  expect(f.requests).toHaveLength(2);
+  expect(onLookup).toHaveBeenCalledTimes(2);
+  expect((await transcriptOf(f)).match(/Your latest message alone is about/g)).toHaveLength(1);
+});
+
+it("never words a context-limit error so that the SDK retries it", () => {
+  const sizes = [0, 429, 500, 429_000, 500_000, 502_400, 503_000];
+  for (const limit of [32_000, 429_500, 500_000, 1_000_000])
+    for (const size of sizes)
+      for (const part of ["system", "latestInput", "inputs", "toolRound"] as const) {
+        const tokens = { system: 500, latestInput: 500, inputs: 500, toolRound: 500, [part]: size };
+        const errorMessage = contextTooLargeMessage(tokens, limit);
+        const error = { ...durableAnswer(""), stopReason: "error" as const, errorMessage };
+        expect([errorMessage, isRetryableAssistantError(error)]).toEqual([errorMessage, false]);
+        expect([errorMessage, isContextOverflow(error)]).toEqual([errorMessage, false]);
+      }
+});
+
+it("ends an oversized turn once at a limit whose plain digits read as an HTTP 500", async () => {
+  const f = await fixture(undefined, 20_000, new MemoryStorage(), undefined, true, false, {
+    retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 },
+  });
+  vi.mocked(f.models.getModel).mockReturnValue({ ...durableModel, contextWindow: 1_000_000 });
+  f.limit(500_000);
+  expect(await f.send("x".repeat(1_800_000), "huge")).toMatchObject({ status: "unanswered" });
+  // The transcript shows only the last attempt, so count the stored ones.
+  const attempts = (
+    await f.engine.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT)
+  ).items.filter((entry) => AssistantEntry.is(entry));
+  expect(attempts).toHaveLength(1);
+  expect(await transcriptOf(f)).toContain("500k-token context limit");
+});
+
 it.each(["system", "message"] as const)(
   "rejects an oversized %s with a specific error instead of pausing",
   async (kind) => {
@@ -1563,7 +1826,7 @@ it.each(["system", "message"] as const)(
         ? "The system prompt (instructions and tools) alone is about"
         : "Your latest message alone is about",
     );
-    expect(transcript).toContain("2,000-token context limit");
+    expect(transcript).toContain("2k-token context limit");
   },
 );
 

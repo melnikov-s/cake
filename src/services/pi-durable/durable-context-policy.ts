@@ -45,6 +45,23 @@ export function durableSystemFingerprint(messages: readonly Message[]) {
     .digest("hex");
 }
 
+/** A reply's usage measured the whole context it was sent with. Under a new head that
+ * context is gone, so the estimator must count what the reply itself contains instead. */
+export function withoutMeasuredUsage(message: Message): Message {
+  if (message.role !== "assistant") return message;
+  return {
+    ...message,
+    usage: {
+      ...message.usage,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+    },
+  };
+}
+
 /** Same authority/estimator as request admission. Lazy history is never counted. */
 export function durableContextBreakdown(messages: readonly Message[], handoff?: Message) {
   const wire = messages.map((message) => withoutDurableInputPresentation(message));
