@@ -174,6 +174,8 @@ export class ClaudeSession implements IntegrationSession {
   readonly #pending: IntegrationInput[] = [];
   readonly #canceled = new Set<string>();
   #paused = false;
+  /** The queued message that the user sent now. It alone may leave a paused queue. */
+  #released: string | undefined;
   /** A message is on its way to Claude Code, or on its way back. Others wait. */
   #sending = false;
   /** The queued prune that is running. It can no longer be changed, moved or removed. */
@@ -353,7 +355,13 @@ export class ClaudeSession implements IntegrationSession {
     }
     this.#sending = true;
     try {
-      this.#send(await this.#ready(stops), input);
+      const ready = await this.#ready(stops);
+      // The user paused while Claude started. Then this waits too, first in the queue.
+      if (this.#paused && delivery !== "prompt") {
+        this.#pending.unshift({ ...input, delivery: "follow-up" });
+        return this.#publish();
+      }
+      this.#send(ready, input);
       if (input.metadata?.resumeQueue === true) this.#paused = false;
     } finally {
       this.#sending = false;
@@ -383,6 +391,7 @@ export class ClaudeSession implements IntegrationSession {
     const message = claudeMessage(input, updated ? [changedInstructions(instructions)] : [], steer);
     const queued = this.#pending.findIndex((other) => other.turnId === turnId);
     if (queued >= 0) this.#pending.splice(queued, 1);
+    if (this.#released === turnId) this.#released = undefined;
     const uuid = nativeId(turnId);
     this.#active.set(uuid, {
       turnIds: [turnId],
@@ -739,6 +748,7 @@ export class ClaudeSession implements IntegrationSession {
       this.#conversation.notice({ id: randomUUID(), tone: "error", title, detail: reason });
     // Whatever went wrong would most likely happen to the next message too. Only the user can
     // resume, so messages from other sessions alone are tried, and fail where their senders see it.
+    this.#released = undefined;
     if (this.#pending.some((input) => !fromAnotherSession(input))) this.#paused = true;
     this.#settle(finished, "failed", reason);
   }
@@ -812,6 +822,7 @@ export class ClaudeSession implements IntegrationSession {
 
   async stop() {
     this.#stops += 1;
+    this.#released = undefined;
     if (this.#pending.length) this.#paused = true;
     await this.#interrupt();
   }
@@ -846,10 +857,16 @@ export class ClaudeSession implements IntegrationSession {
     this.#stopping = false;
   }
 
+  /** The first message in the queue, unless it has to wait for the user. */
+  #nextUp() {
+    const [first] = this.#pending;
+    return this.#paused && first?.turnId !== this.#released ? undefined : first;
+  }
+
   /** Sends the next message. It leaves the queue only once Claude Code can take it. */
   async #advance() {
-    if (this.#paused || this.#active.size || this.#sending || this.#closed) return;
-    const [first] = this.#pending;
+    if (this.#active.size || this.#sending || this.#closed) return;
+    const first = this.#nextUp();
     if (!first) return;
     // Continues when Claude's own turn ends.
     if (asksToPrune(first)) return this.#autonomous ? undefined : this.#pruneInTurn(first);
@@ -857,8 +874,9 @@ export class ClaudeSession implements IntegrationSession {
     let next: IntegrationInput | undefined;
     try {
       const ready = await this.#ready();
-      if (!this.#active.size) [next] = this.#pending;
-      // The user can put a prune first while Claude starts. That is never a message to Claude.
+      // Meanwhile the user can have paused the queue, or put a prune first, which is never a
+      // message to Claude.
+      if (!this.#active.size) next = this.#nextUp();
       if (next && !asksToPrune(next)) return this.#send(ready, next);
     } catch (error) {
       // A closing session keeps its messages for the next start of Cake.
@@ -876,6 +894,7 @@ export class ClaudeSession implements IntegrationSession {
     const stopped = error instanceof Stopped;
     const undelivered = stopped ? [] : (next ? [next] : this.#pending).filter(fromAnotherSession);
     for (const { turnId } of undelivered) this.#take(turnId);
+    this.#released = undefined;
     this.#paused = this.#pending.length > 0;
     if (!stopped)
       this.#conversation.notice({
@@ -1049,7 +1068,8 @@ export class ClaudeSession implements IntegrationSession {
     pause: async (paused) => {
       this.#paused = paused;
       this.#publish();
-      await this.#advance();
+      // Not awaited, so that the user can pause again while Claude starts.
+      void this.#advance();
     },
     steer: async (turnId) => {
       const input = this.#pending.find((other) => other.turnId === turnId);
@@ -1061,13 +1081,10 @@ export class ClaudeSession implements IntegrationSession {
     },
     sendNow: async (turnId) => {
       this.#refuseWhilePruning(turnId);
-      const paused = this.#paused;
       this.#pending.unshift(this.#take(turnId));
-      this.#paused = false;
+      this.#released = turnId;
       await this.#interrupt();
       await this.#advance();
-      // It stays paused if the message could not be sent.
-      if (paused) this.#paused = true;
     },
   };
 

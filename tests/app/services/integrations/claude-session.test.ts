@@ -2705,3 +2705,123 @@ it.live.each(["moved", "edited"] as const)(
       });
     }),
 );
+
+it.live("holds the queue when it is paused again while Claude starts, also after a restart", () =>
+  Effect.gen(function* () {
+    const context = yield* setup();
+    const { fake, cake } = context;
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.handle.submit(input(1, "Keep working"));
+        yield* runningTool(session);
+        yield* hold(session);
+        yield* session.handle.setQueuePaused(true);
+      }),
+    );
+    yield* Effect.promise(() => fake.ended());
+    fake.set({ startsAfter: 500 });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* session.replay;
+        yield* settledCount(session, 1);
+        yield* handle.setQueuePaused(false);
+        yield* Effect.sleep("100 millis");
+        yield* handle.setQueuePaused(true);
+        // Well after Claude has started.
+        yield* Effect.sleep("1500 millis");
+        expect(words(fake)).toEqual(["Keep working"]);
+        expect(session.settled).toEqual(["1 aborted"]);
+        expect((yield* handle.snapshot()).queuePaused).toBe(true);
+      }),
+    );
+    fake.set({});
+    yield* expectHeldUntilResumed(context, ["Keep working"]);
+  }),
+);
+
+/** The integration alone, with a Claude that takes a while to start. */
+const startsSlowly = Effect.gen(function* () {
+  const context = yield* setup({ startsAfter: 500 });
+  const { session, settled } = yield* openAlone(context, sessionId, async () => undefined);
+  const queue = session.queue!;
+  return {
+    session,
+    settled,
+    queue,
+    told: () => words(context.fake),
+    list: async () => (await queue.list()).map(({ text }) => text),
+    whileStarting: () => new Promise((resolve) => setTimeout(resolve, 100)),
+    started: () => new Promise((resolve) => setTimeout(resolve, 1500)),
+  };
+});
+
+it.live("keeps a follow-up that was sent to an idle Claude when the queue is paused in time", () =>
+  Effect.gen(function* () {
+    const claude = yield* startsSlowly;
+    const { session, settled, queue, told, list } = claude;
+    yield* Effect.promise(async () => {
+      const first = session.submit(waiting(1, "First"));
+      await claude.whileStarting();
+      await session.submit(waiting(2, "Second"));
+      await queue.pause!(true);
+      await first;
+      await claude.started();
+      expect(told()).toEqual([]);
+      expect(await list()).toEqual(["First", "Second"]);
+      expect(await session.receipt?.(turnId(1))).toBe("pending");
+      await queue.pause!(false);
+      await vi.waitFor(() => expect(settled).toHaveLength(2), 5000);
+      expect(settled).toEqual(["1 complete", "2 complete"]);
+      expect(told()).toEqual(["First", "Second"]);
+      await session.close();
+    });
+  }),
+);
+
+it.live("still sends a direct prompt when the queue is paused while Claude starts", () =>
+  Effect.gen(function* () {
+    const claude = yield* startsSlowly;
+    const { session, settled, queue, told, list } = claude;
+    yield* Effect.promise(async () => {
+      const direct = session.submit({ ...waiting(1, "Direct"), delivery: "prompt" });
+      await claude.whileStarting();
+      await session.submit(waiting(2, "Held"));
+      await queue.pause!(true);
+      await direct;
+      await vi.waitFor(() => expect(settled).toEqual(["1 complete"]), 5000);
+      await claude.started();
+      expect(told()).toEqual(["Direct"]);
+      expect(await list()).toEqual(["Held"]);
+      await session.close();
+    });
+  }),
+);
+
+it.live("sends only the message that the user sent now from a paused queue", () =>
+  Effect.gen(function* () {
+    const claude = yield* startsSlowly;
+    const { session, settled, queue, told, list } = claude;
+    yield* Effect.promise(async () => {
+      await queue.pause!(true);
+      for (const [index, text] of ["First", "/toolprune", "Third", "Fourth"].entries())
+        await session.submit(waiting(index + 1, text));
+      // Paused again while Claude starts, and then one of them is sent anyway.
+      await queue.pause!(false);
+      await claude.whileStarting();
+      await queue.pause!(true);
+      await queue.sendNow!(turnId(3));
+      await vi.waitFor(() => expect(settled).toEqual(["3 complete"]), 5000);
+      // A prune releases nothing behind it either.
+      await queue.sendNow!(turnId(2));
+      await claude.started();
+      expect(settled).toEqual(["3 complete", "2 complete"]);
+      expect(told()).toEqual(["Third"]);
+      expect(await list()).toEqual(["First", "Fourth"]);
+      expect(await session.snapshot()).toMatchObject({ queuePaused: true });
+      await session.close();
+    });
+  }),
+);
