@@ -7,6 +7,9 @@ export function installRendererDiagnostics(
   onStartupTiming?: (message: string) => void,
 ) {
   window.webContents.on("console-message", (event) => {
+    // Chromium can deliver a queued message after the window is destroyed; reading its contents
+    // then throws, and an uncaught error here ends the main process and all background work.
+    if (window.isDestroyed()) return;
     if (event.frame === window.webContents.mainFrame) onStartupTiming?.(event.message);
     if (event.level !== "error") return;
     console.error(
