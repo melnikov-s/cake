@@ -162,6 +162,9 @@ export interface CakeSessionRuntimeAcquireOptions {
     readonly message?: string;
     /** Present only on an aborted turn that a user or agent deliberately stopped. */
     readonly stop?: TurnStop;
+    /** An integration ended the turn early and says why in `message`, or gives the replies so far
+     * in `result`. Never set for Pi, whose aborted result is only text that was cut off. */
+    readonly handedOver?: boolean;
     readonly withdrawnByResolve?: boolean;
   }) => Effect.Effect<void, unknown>;
   /** Publishes lightweight activity after accepted turns start or settle. */

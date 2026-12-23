@@ -145,6 +145,52 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { name: "Pi's cut-off text is not handed over", handedOver: false, sender: "requester" },
+  { name: "replies to someone else are not handed over", handedOver: true, sender: "colleague" },
+  { name: "an integration's replies are handed over", handedOver: true, sender: "requester" },
+])("a stopped turn: $name", ({ handedOver, sender }) =>
+  Effect.gen(function* () {
+    const test = yield* fixture({ familyLayer: familyStorageHarness().layer });
+    yield* Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.recordTurn({
+        sessionId: "session",
+        senderSessionId: "requester",
+        turnId: "turn",
+        requestMessageId: "request",
+        threadId: "thread",
+        reported: false,
+      });
+      // An earlier progress report is not what the stop left behind.
+      yield* storage.recordReport("turn", { outcome: "completed", text: "Halfway there." });
+      const hooks = yield* makeTurnLifecycle({ sessionId: "session", location });
+      yield* hooks.onTurnSettled({
+        sessionId: "session",
+        turnId: "turn",
+        outcome: "aborted",
+        stop: { by: "user" },
+        result: {
+          stopReason: "aborted",
+          text: "I found the cause.",
+          respondsToSessionId: sender,
+        },
+        ...(handedOver ? { handedOver } : null),
+      });
+      const [turn] = (yield* storage.state()).turns;
+      expect(turn).toMatchObject({ outcome: "aborted", stop: { by: "user" } });
+      expect(turn?.report).toEqual(
+        handedOver && sender === "requester"
+          ? {
+              outcome: "stopped",
+              text: "Stopped by the user before the work was completed.\n\nReplies before the stop:\n\nI found the cause.",
+            }
+          : { outcome: "completed", text: "Halfway there." },
+      );
+    }).pipe(Effect.provide(test.dependencies));
+  }),
+);
+
 it.effect("retains a parked answer even if the independent coordination receipt write fails", () =>
   Effect.gen(function* () {
     const test = yield* fixture({ familyLayer: familyStorageHarness().layer });

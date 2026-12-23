@@ -111,12 +111,13 @@ export function projectCrossSessionMessageForAgent(
 }
 
 /** Result labels a session may attach to the report it hands back to its requester. */
-export type CrossSessionReportOutcome = "result" | "completed" | "blocked" | "failed";
+export type CrossSessionReportOutcome = "result" | "completed" | "blocked" | "failed" | "stopped";
 const reportOutcomes: ReadonlySet<string> = new Set<CrossSessionReportOutcome>([
   "result",
   "completed",
   "blocked",
   "failed",
+  "stopped",
 ]);
 const isReportOutcome = (value: string): value is CrossSessionReportOutcome =>
   reportOutcomes.has(value);

@@ -1,7 +1,7 @@
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe } from "vitest";
 import {
@@ -11,6 +11,12 @@ import {
 } from "../../../src/domain/session-families/sessionFamilies";
 import { MessageBoardStorage } from "../../../src/services/storage/MessageBoardStorage";
 import { deliver } from "../../../src/domain/session-families/sessionFamilyCompletion";
+import { makeTurnLifecycle } from "../../../src/domain/project-sessions/projectSessionTurnLifecycle";
+import type { TurnStop } from "../../../src/contracts/conversations/turn-stop";
+import type { IntegrationEvent } from "../../../src/integration-sdk";
+import { openIntegrationSession } from "../../../src/services/integrations/session";
+import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import {
   encodeCrossSessionMessage,
   parseCrossSessionMessage,
@@ -24,6 +30,7 @@ import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import {
   makeRuntimeRecoveryStorageTestLayer,
   fakeRuntime,
+  options,
   snapshot,
 } from "../helpers/piRuntimeFixture";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
@@ -82,6 +89,174 @@ const environment = Layer.mergeAll(
   }),
   SessionCatalogChanges.layer,
 );
+
+const user: TurnStop = { by: "user", reason: "changed plans" };
+const parent: TurnStop = { by: "session", sessionId: "session-1", title: "Parent" };
+type Settlement = Omit<Extract<IntegrationEvent, { type: "settled" }>, "type" | "turnId">;
+
+/** A child on an integration works on its parent's request until someone stops it. Returns what
+ * the parent's own session then received, and what waits in its inbox. */
+const stopRequestedTurn = (
+  settlement: Settlement,
+  stop: TurnStop,
+  resultDelivery: "reply" | "notification" = "reply",
+) => {
+  const received: string[] = [];
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    const { outcome: _outcome, ...pending } = outcome;
+    yield* storage.addChild(reservation);
+    yield* storage.recordTurn({ ...pending, resultDelivery });
+    const settled = yield* Deferred.make<void>();
+    const hooks = yield* makeTurnLifecycle({ sessionId: childId, location });
+    const { handle } = yield* openIntegrationSession({
+      integration: {
+        id: "cloud",
+        name: "Cloud",
+        open: async ({ emit }) => ({
+          snapshot: async () => ({ messages: [], streaming: false }),
+          submit: async () => {},
+          stop: async () => emit({ type: "settled", turnId, ...settlement }),
+          close: async () => {},
+        }),
+      },
+      binding: { sessionId: childId, integrationId: "cloud", nativeRef: "cloud:1" },
+      storage: yield* SessionBindingStorage,
+      cleanupScope: yield* Scope.Scope,
+      host: { resources: async () => ({ instructions: "test" }) },
+      retain: () => Effect.void,
+      options: {
+        ...options({ sessionId: childId }),
+        onTurnSettled: (event) =>
+          hooks.onTurnSettled(event).pipe(Effect.ensuring(Deferred.succeed(settled, undefined))),
+      },
+    });
+    yield* handle.submit({
+      turnId,
+      delivery: "prompt",
+      text: encodeCrossSessionMessage("Why does the build fail?", {
+        version: 1,
+        messageId: turnId,
+        threadId: turnId,
+        sequence: 1,
+        expectsResponse: true,
+        resultDelivery,
+        sender: { sessionId: "session-1", title: "Parent", kind: "project-session" },
+      }),
+      attachments: [],
+      markdown: false,
+    });
+    yield* handle.abort(stop);
+    yield* Deferred.await(settled);
+    const [turn] = (yield* storage.state()).turns;
+    assert.ok(turn);
+    assert.equal(turn.outcome, "aborted");
+    yield* Effect.scoped(deliver(turn));
+    const { turns, completionInbox } = yield* storage.state();
+    return {
+      messages: received.map((text) => parseCrossSessionMessage(text)),
+      inbox: completionInbox?.[0],
+      owed: turns.length,
+    };
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        familyStorageHarness().layer,
+        environment,
+        fakeSessionArchiveStorage({ locate: () => Effect.succeed("active" as const) }),
+        Layer.mock(SessionCoordination, {
+          checkStorage: () => Effect.void,
+          bindTurn: () => Effect.void,
+          settleTurn: () => Effect.void,
+        }),
+        Layer.mock(SessionBindingStorage, {
+          get: () => Effect.succeed(undefined),
+          updateMetadata: () => Effect.void,
+        }),
+        makeCakeSessionRuntimesLayer({
+          sessionIds: () => Stream.empty,
+          catalog: () => Stream.empty,
+          catalogEntry: () => Effect.succeed(undefined),
+          inspect: () => Effect.succeed(undefined),
+          changelog: () => Effect.succeed(""),
+          createRuntime: (runtimeOptions) =>
+            Effect.succeed({
+              ...fakeRuntime(runtimeOptions, () => undefined),
+              snapshot: async () => snapshot,
+              prompt: async (text: string) => {
+                received.push(text);
+              },
+            }),
+        }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
+      ),
+    ),
+  );
+};
+const replies = "The build fails because the lockfile is stale.\n\nI have not tried a fix yet.";
+const handedOver = {
+  outcome: "aborted",
+  message: "Ada Lee stopped this run on the web.",
+  result: replies,
+} as const;
+
+describe("a stopped integration turn that owes a result", () => {
+  it.effect("hands the caller the replies so far and the reason, as stopped", () =>
+    Effect.gen(function* () {
+      const { messages, inbox } = yield* stopRequestedTurn(handedOver, user);
+      assert.equal(messages.length, 1);
+      const text = messages[0]?.text ?? "";
+      const metadata = messages[0]?.metadata;
+      assert.ok(text.startsWith(`Session ${childId} — stopped\n`), text);
+      assert.match(text, /stopped by the user \(changed plans\)/i);
+      assert.ok(text.includes(handedOver.message), text);
+      assert.ok(text.includes(replies), text);
+      // It answers the request, and never reads as finished work.
+      assert.equal(metadata?.replyToMessageId, childId);
+      assert.equal(metadata?.expectsResponse, false);
+      assert.equal(inbox?.kind, "blocked");
+    }),
+  );
+
+  it.effect.each([
+    { name: "only a reason", handover: { message: "Ada Lee stopped this run." } },
+    { name: "only replies", handover: { result: "Fixed it." } },
+  ])("hands over $name", ({ handover }) =>
+    Effect.gen(function* () {
+      const { messages } = yield* stopRequestedTurn({ outcome: "aborted", ...handover }, user);
+      const text = messages[0]?.text ?? "";
+      assert.ok(text.startsWith(`Session ${childId} — stopped\n`), text);
+      for (const part of Object.values(handover)) assert.ok(text.includes(part), text);
+    }),
+  );
+
+  it.effect("keeps the plain notice when the integration hands over nothing", () =>
+    Effect.gen(function* () {
+      const { messages } = yield* stopRequestedTurn({ outcome: "aborted" }, user);
+      assert.equal(messages[0]?.metadata.generatedNotice, true);
+      assert.equal(
+        messages[0]?.text,
+        `Session ${childId} was stopped by the user (changed plans) (not completed) while processing message ${childId}.`,
+      );
+    }),
+  );
+
+  it.effect.each([
+    { name: "asked for a notification", stop: user, resultDelivery: "notification" },
+    // It knows about the stop, so it is not interrupted, but it has not seen the replies.
+    { name: "stopped the turn itself", stop: parent, resultDelivery: "reply" },
+  ] as const)("keeps the replies in the inbox when the caller $name", ({ stop, resultDelivery }) =>
+    Effect.gen(function* () {
+      const { messages, inbox, owed } = yield* stopRequestedTurn(handedOver, stop, resultDelivery);
+      assert.deepEqual(messages, []);
+      assert.equal(owed, 0);
+      assert.equal(inbox?.coordinatorSessionId, "session-1");
+      assert.equal(inbox?.kind, "blocked");
+      assert.ok(inbox?.resultText?.includes(replies));
+      assert.ok(inbox?.resultText?.includes(handedOver.message));
+      assert.match(inbox?.summary ?? "", /^Stopped by /);
+    }),
+  );
+});
 
 describe("Session Family outcome delivery", () => {
   it.effect("the worker retains results even while the independent Workboard lane is stuck", () => {

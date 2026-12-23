@@ -61,7 +61,7 @@ describe("cross-session message format", () => {
     });
   });
 
-  it.each(["result", "completed", "blocked", "failed"] as const)(
+  it.each(["result", "completed", "blocked", "failed", "stopped"] as const)(
     "lifts the %s report lead line into structured status",
     (outcome) => {
       const described = roundTrip(

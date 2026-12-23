@@ -1280,7 +1280,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         landingHold?: FamilyTurn["landingHold"],
       ): FamilyTurn => {
         const evidence =
-          outcome === "failed" || turn.report?.outcome === "result"
+          outcome !== "complete" || turn.report?.outcome === "result"
             ? (report ?? turn.report)
             : (turn.report ?? report);
         const source =

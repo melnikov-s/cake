@@ -40,6 +40,11 @@ const outcomeBadges = {
     description: "The session cannot continue without a decision.",
   },
   failed: { label: "Failed", tone: "destructive", description: "The session reported a failure." },
+  stopped: {
+    label: "Stopped",
+    tone: "default",
+    description: "The session was stopped before it completed its task.",
+  },
 } satisfies Record<CrossSessionReportOutcome, CrossSessionBadge>;
 
 const stopped: CrossSessionBadge = {

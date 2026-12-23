@@ -55,6 +55,8 @@ export function trackRunningTurns(
   return {
     current,
     report,
+    /** Whether the integration has ended this turn, even if Cake has yet to handle that. */
+    settled: (turnId: string) => settled.has(turnId),
     /** Inputs still waiting in the integration's queue have not begun. */
     queue: (ids: Iterable<string>) => {
       queued = new Set(ids);

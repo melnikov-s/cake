@@ -40,7 +40,9 @@ import {
 } from "../../contracts/conversations/cross-session-message";
 /** Execution failure/stop must not promote an earlier progress report to success. */
 const reportForTurn = (turn: FamilyTurn) =>
-  turn.outcome === "complete" || (turn.outcome === "failed" && turn.report?.outcome === "failed")
+  turn.outcome === "complete" ||
+  (turn.outcome === "failed" && turn.report?.outcome === "failed") ||
+  (turn.outcome === "aborted" && turn.report?.outcome === "stopped")
     ? turn.report
     : undefined;
 
@@ -85,11 +87,13 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
     (yield* storage.familyForMember(turn.sessionId)) ??
     (yield* storage.familyForMember(turn.senderSessionId));
   if (stoppedByRequester(turn)) {
-    // The requester stopped this work itself; telling it so would be noise. The obligation
-    // is settled, and Cake Chat's launch status still records the neutral stop.
     const spawn = (yield* storage.state()).spawnedSessions.find(
       (item) => item.sessionId === turn.sessionId,
     );
+    // It has not seen what was handed over, but that is no reason to interrupt it.
+    if (reportForTurn(turn)) return yield* retainNotification(turn, spawn);
+    // The requester stopped this work itself; telling it so would be noise. The obligation
+    // is settled, and Cake Chat's launch status still records the neutral stop.
     if (isCakeChatSessionId(turn.senderSessionId) && spawn)
       yield* storage.recordLaunchReport(spawn.sessionId, {
         status: "stopped",
@@ -368,8 +372,8 @@ const launchStatus = (
   report
     ? report.outcome === "failed"
       ? "failed"
-      : report.outcome === "blocked"
-        ? "blocked"
+      : report.outcome === "blocked" || report.outcome === "stopped"
+        ? report.outcome
         : "completed"
     : turn.outcome === "failed"
       ? "failed"
@@ -458,7 +462,7 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
   );
   if (!current?.outcome) return;
   turn = current;
-  yield* queueTurnCompletion(turn, spawn);
+  yield* queueTurnCompletion(turn, spawn, undefined, false, true);
   const report = reportForTurn(turn);
   yield* storage.digestNotice(turn.turnId, {
     id: turn.turnId,

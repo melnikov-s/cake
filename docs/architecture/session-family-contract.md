@@ -153,7 +153,10 @@ asked for no response, are never recorded and never produce completion,
 stopped, or failure notices. When the turn that consumed a recorded message
 stops, Cake delivers exactly one handoff and removes the record: the explicit
 or implicit result when one exists, otherwise one factual failure, canceled, or
-stopped notice. Automatic handoffs go to the correlated requester, whether a Project Session, Project Chat or global Cake Chat. Generated notices carry no
+stopped notice. If an integration's turn is stopped and it hands over a reason or
+the replies so far, the handoff is a `stopped` report with both; it never counts as
+completed work. A requester that stopped the turn itself gets no notice, and such a
+report only as a notification. Automatic handoffs go to the correlated requester, whether a Project Session, Project Chat or global Cake Chat. Generated notices carry no
 response expectation and are never recorded as new obligations, so notification
 chains terminate. Stop-all suppresses this reactivation path. Delivery intent
 survives restart and is idempotent by request, recipient turn, and

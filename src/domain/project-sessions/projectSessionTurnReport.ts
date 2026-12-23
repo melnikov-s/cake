@@ -1,4 +1,5 @@
 import { messageReference } from "../../contracts/conversations/message-reference";
+import { describeTurnStop, type TurnStop } from "../../contracts/conversations/turn-stop";
 import {
   implicitTurnResultFor,
   substantiveTurnResult,
@@ -35,4 +36,37 @@ export function projectSessionTurnReport(
         : null),
     }
   );
+}
+
+/**
+ * What the requester still gets from a turn that was stopped: who stopped it, the integration's
+ * reason, and the replies so far. Undefined if the integration handed over nothing.
+ */
+export function stoppedTurnReport(
+  turn: FamilyTurn | undefined,
+  {
+    stop,
+    message,
+    result,
+  }: {
+    readonly stop?: TurnStop;
+    readonly message?: string;
+    readonly result?: PiTurnResult;
+  },
+): SessionCompletionReport | undefined {
+  if (!turn) return undefined;
+  // As with a final answer, replies to someone else's message are not the requester's.
+  const theirs = turn.adopted || result?.respondsToSessionId === turn.senderSessionId;
+  const replies = theirs ? result?.text.trim() : undefined;
+  const reason = message?.trim();
+  if (!replies && !reason) return undefined;
+  const stopped = stop ? describeTurnStop(stop, "agent") : "stopped";
+  const text = [
+    `${stopped.charAt(0).toUpperCase()}${stopped.slice(1)} before the work was completed.`,
+    reason,
+    replies && `Replies before the stop:\n\n${replies}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { outcome: "stopped", text: text.slice(0, 100_000) };
 }

@@ -113,6 +113,16 @@ interface CardRecorded {
   readonly type: "card-recorded";
   readonly callId: string;
 }
+interface AcceptedTurn {
+  lease?: Scope.Closeable;
+  sender?: string;
+  /** The last stop that the integration accepted. */
+  stop?: TurnStop;
+  /** Resolves once the integration has answered every stop. */
+  stopping?: Promise<unknown>;
+}
+/** An aborted turn waits this long to learn whether a stop was accepted. */
+const stopAnswerTimeout = "10 seconds";
 interface OpenContext {
   readonly options: CakeSessionRuntimeAcquireOptions;
   readonly integration: CakeIntegration;
@@ -152,7 +162,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
   const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
   const events = yield* Queue.unbounded<IntegrationObservation | CardRecorded>();
-  const turns = new Map<string, { lease?: Scope.Closeable; sender?: string; stop?: TurnStop }>();
+  const turns = new Map<string, AcceptedTurn>();
   const admissions = yield* Semaphore.make(1);
   const queueEdits = yield* Semaphore.make(1);
   const withdrawing = new Set<string>();
@@ -632,6 +642,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           yield* syncMetadataSafely(current);
           return;
         }
+        // The integration can end a turn before it answers the stop. Until then nobody knows
+        // whether that stop ended it. Later events wait too, so that they stay in order.
+        // A turn that finished or failed was not stopped.
+        const { stopping } = turn;
+        if (outcome === "aborted" && stopping)
+          yield* Effect.promise(() => stopping).pipe(Effect.timeoutOption(stopAnswerTimeout));
+        const stop = outcome === "aborted" ? turn.stop : undefined;
         executingIds = executingIds.filter((id) => id !== turnId);
         const lastCompletedAt = yield* Clock.currentTimeMillis;
         status = {
@@ -646,7 +663,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           sessionId,
           outcome,
           ...(message === undefined ? null : { message }),
-          ...(turn?.stop ? { stopped: true } : null),
+          ...(stop ? { stopped: true } : null),
         };
         yield* PubSub.publish(updates, {
           _tag: "Event",
@@ -669,7 +686,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             yield* options.onTurnSettled({
               turnId,
               ...details,
-              ...(turn?.stop ? { stop: turn.stop } : null),
+              ...(stop ? { stop } : null),
+              ...(outcome === "aborted" && (message || result) ? { handedOver: true } : null),
               ...(outcome === "aborted" && withdrawing.delete(turnId)
                 ? { withdrawnByResolve: true }
                 : null),
@@ -1153,17 +1171,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     abort: (stop, confirmSharedRun) =>
       run("stop", () =>
         endRun(confirmSharedRun, async (target) => {
-          if (stop) for (const item of turns.values()) item.stop = stop;
-          const reason = stop ? object(stop) : undefined;
-          const stopping = target ? session.stop(reason, target) : session.stop(reason);
-          // An open question must close even if the integration never aborts its tool call.
-          interruptIntegrationCalls(host);
+          const answered = Promise.withResolvers<void>();
+          const asked = stop
+            ? [...turns].flatMap(([id, turn]) => (runningTurns.settled(id) ? [] : [turn]))
+            : [];
+          for (const turn of asked) turn.stopping = Promise.all([turn.stopping, answered.promise]);
           try {
+            const reason = stop ? object(stop) : undefined;
+            const stopping = target ? session.stop(reason, target) : session.stop(reason);
+            // An open question must close even if the integration never aborts its tool call.
+            interruptIntegrationCalls(host);
             await stopping;
-          } catch (error) {
-            // The run was over already. Turns that go on were not stopped.
-            for (const item of turns.values()) if (item.stop === stop) delete item.stop;
-            throw error;
+            // A refusal throws, so it leaves these turns as they were.
+            if (stop) for (const turn of asked) turn.stop = stop;
+          } finally {
+            answered.resolve();
           }
         }),
       ).pipe(

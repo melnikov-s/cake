@@ -3,7 +3,7 @@ import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { substantiveTurnResult } from "../../contracts/pi/turn-result-data";
-import { projectSessionTurnReport } from "./projectSessionTurnReport";
+import { projectSessionTurnReport, stoppedTurnReport } from "./projectSessionTurnReport";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
 import { AutomationEvents } from "../../services/automations/AutomationEvents";
@@ -241,7 +241,15 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           .settleTurn(
             event.turnId,
             outcome,
-            projectSessionTurnReport(sessionId, familyTurn, outcome, event.result, event.message),
+            event.handedOver
+              ? stoppedTurnReport(familyTurn, event)
+              : projectSessionTurnReport(
+                  sessionId,
+                  familyTurn,
+                  outcome,
+                  event.result,
+                  event.message,
+                ),
             event.stop,
             {
               sessionId,

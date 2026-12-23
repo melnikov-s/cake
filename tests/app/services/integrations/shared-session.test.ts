@@ -1,15 +1,22 @@
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, Fiber, FileSystem, Layer, Option, Scope, Stream } from "effect";
+import { Effect, Exit, Fiber, FileSystem, Layer, Option, Queue, Scope, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import { discoveryResultText } from "../../../../src/contracts/agent/discovery-result-text";
 import type { MessageSender } from "../../../../src/contracts/conversations/message-sender";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import { sharedRunOf } from "../../../../src/contracts/conversations/shared-run";
-import type { CakeIntegration, IntegrationSender } from "../../../../src/integration-sdk";
+import type { ConversationLifecycle } from "../../../../src/contracts/conversations/conversation-data";
+import type {
+  CakeIntegration,
+  IntegrationEvent,
+  IntegrationSender,
+} from "../../../../src/integration-sdk";
 import {
   CakeSessionRuntimes,
+  type CakeSessionRuntimeAcquireOptions,
   type SessionRuntimeError,
 } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import {
@@ -56,6 +63,7 @@ const input = (text: string, delivery: "prompt" | "steer" | "follow-up" = "promp
   markdown: false,
 });
 const user = { by: "user" } as const;
+type SettledTurn = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
 /** The question a refused stop asks. Fails the test if the stop failed for another reason. */
 const question = (error: SessionRuntimeError) => {
   const run = sharedRunOf(error);
@@ -155,6 +163,165 @@ it.effect(
       expect(event).toMatchObject({ turnId: mine.turnId, outcome: "complete" });
       expect(event).not.toHaveProperty("stopped");
     }).pipe(Effect.provide(metadata)),
+);
+
+/** A run whose integration takes its time to answer Stop. */
+const answeringLater = Effect.fn("Test.answeringLater")(function* () {
+  const stops: PromiseWithResolvers<void>[] = [];
+  let emit: (event: IntegrationEvent) => void = () => {};
+  const settled = yield* Queue.unbounded<SettledTurn>();
+  const session = yield* openIntegrationSession({
+    integration: {
+      id: binding.integrationId,
+      name: "Slow",
+      open: async (request) => {
+        emit = request.emit;
+        return {
+          snapshot: async () => ({ messages: [], streaming: false }),
+          submit: async () => {},
+          stop: () => {
+            const answer = Promise.withResolvers<void>();
+            stops.push(answer);
+            return answer.promise;
+          },
+          close: async () => {},
+        };
+      },
+    },
+    binding,
+    storage: yield* SessionBindingStorage,
+    cleanupScope: yield* Scope.Scope,
+    host: { resources: async () => ({ instructions: "test" }) },
+    retain: () => Effect.void,
+    options: {
+      ...options({ sessionId: binding.sessionId }),
+      onTurnSettled: (event) => Queue.offer(settled, event),
+    },
+  });
+  const { handle } = session;
+  const events = yield* Queue.unbounded<ConversationLifecycle>();
+  yield* handle.lifecycle.pipe(
+    Stream.runForEach((event) => Queue.offer(events, event)),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  yield* Queue.take(events);
+  const { turnId } = input("Fix the build");
+  yield* handle.submit({ ...input("Fix the build"), turnId });
+  yield* Queue.take(events);
+  return {
+    stops,
+    settle: (outcome: "complete" | "aborted") => {
+      emit({ type: "settled", turnId, outcome });
+      return pause;
+    },
+    /** Presses Stop, and returns once the integration has been asked. */
+    stop: Effect.gen(function* () {
+      const fiber = yield* Effect.exit(handle.abort(user)).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* pause;
+      return fiber;
+    }),
+    /** What everyone hears about the turn: open windows, and whoever is owed the result. */
+    recorded: Effect.gen(function* () {
+      const { stop, outcome } = yield* Queue.take(settled);
+      const shown = yield* Queue.take(events);
+      return { outcome, stop, shown };
+    }),
+  };
+});
+/** Lets Cake handle everything that has arrived. */
+const pause = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+const accept = (answer: PromiseWithResolvers<void> | undefined) =>
+  Effect.sync(() => answer?.resolve()).pipe(Effect.andThen(pause));
+const refuse = (answer: PromiseWithResolvers<void> | undefined) =>
+  Effect.sync(() => answer?.reject(new Error("That run is over"))).pipe(Effect.andThen(pause));
+
+it.effect.each([
+  { outcome: "complete", first: "the refusal" },
+  { outcome: "complete", first: "the settlement" },
+  { outcome: "aborted", first: "the refusal" },
+  { outcome: "aborted", first: "the settlement" },
+] as const)(
+  "a turn keeps its $outcome outcome when its stop is refused and $first comes first",
+  ({ outcome, first }) =>
+    Effect.gen(function* () {
+      const run = yield* answeringLater();
+      const stop = yield* run.stop;
+      if (first === "the refusal") yield* refuse(run.stops[0]);
+      yield* run.settle(outcome);
+      if (first === "the settlement") yield* refuse(run.stops[0]);
+      expect(Exit.isFailure(yield* Fiber.join(stop))).toBe(true);
+      const recorded = yield* run.recorded;
+      expect(recorded).toMatchObject({ outcome, stop: undefined, shown: { outcome } });
+      expect(recorded.shown).not.toHaveProperty("stopped");
+    }).pipe(Effect.provide(metadata)),
+);
+
+it.effect.each(["the answer", "the settlement"] as const)(
+  "a turn is stopped once the integration accepts, also when %s comes first",
+  (first) =>
+    Effect.gen(function* () {
+      const run = yield* answeringLater();
+      const stop = yield* run.stop;
+      if (first === "the answer") yield* accept(run.stops[0]);
+      yield* run.settle("aborted");
+      if (first === "the settlement") yield* accept(run.stops[0]);
+      expect(Exit.isSuccess(yield* Fiber.join(stop))).toBe(true);
+      expect(yield* run.recorded).toMatchObject({
+        outcome: "aborted",
+        stop: user,
+        shown: { outcome: "aborted", stopped: true },
+      });
+    }).pipe(Effect.provide(metadata)),
+);
+
+it.effect("a turn that finishes anyway is not stopped, even if the stop was accepted", () =>
+  Effect.gen(function* () {
+    const run = yield* answeringLater();
+    yield* run.stop;
+    yield* accept(run.stops[0]);
+    yield* run.settle("complete");
+    const recorded = yield* run.recorded;
+    expect(recorded).toMatchObject({ outcome: "complete", stop: undefined });
+    expect(recorded.shown).not.toHaveProperty("stopped");
+  }).pipe(Effect.provide(metadata)),
+);
+
+it.effect("a second stop that is refused does not undo the first", () =>
+  Effect.gen(function* () {
+    const run = yield* answeringLater();
+    yield* run.stop;
+    yield* run.stop;
+    yield* accept(run.stops[0]);
+    yield* refuse(run.stops[1]);
+    yield* run.settle("aborted");
+    expect(yield* run.recorded).toMatchObject({ stop: user, shown: { stopped: true } });
+  }).pipe(Effect.provide(metadata)),
+);
+
+it.effect("a stop pressed after the turn ended does not claim it", () =>
+  Effect.gen(function* () {
+    const run = yield* answeringLater();
+    yield* run.stop;
+    yield* run.settle("aborted");
+    yield* run.stop;
+    yield* accept(run.stops[1]);
+    yield* refuse(run.stops[0]);
+    const recorded = yield* run.recorded;
+    expect(recorded.stop).toBeUndefined();
+    expect(recorded.shown).not.toHaveProperty("stopped");
+  }).pipe(Effect.provide(metadata)),
+);
+
+it.effect("a stop that is never answered does not keep the turn open", () =>
+  Effect.gen(function* () {
+    const run = yield* answeringLater();
+    yield* run.stop;
+    yield* run.settle("aborted");
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* run.recorded).toMatchObject({ outcome: "aborted", stop: undefined });
+  }).pipe(Effect.provide(metadata)),
 );
 
 it.effect("send-now asks before it ends someone else's run, and keeps the message queued", () =>

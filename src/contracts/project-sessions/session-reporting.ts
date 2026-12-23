@@ -8,11 +8,12 @@ import { ExplicitCakeModelSelection } from "../model-presets/cake-model-selectio
 /** Explicit task outcomes are never inferred from idle or successful model generation. */
 export const SessionTaskOutcome = Schema.Literals(["completed", "blocked", "failed"]);
 
-/** "result" is a substantive final answer whose task outcome was not explicitly declared. */
+/** "result" is a substantive final answer whose task outcome was not explicitly declared.
+ * "stopped" is what a session handed over when it was stopped: why, and its replies so far. */
 export const SessionCompletionReport = Schema.Struct({
   resultKind: Schema.optionalKey(Schema.Literals(["ready", "investigation"])),
   resultMessageRef: Schema.optionalKey(MessageReference),
-  outcome: Schema.Literals(["result", "completed", "blocked", "failed"]),
+  outcome: Schema.Literals(["result", "completed", "blocked", "failed", "stopped"]),
   text: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(100_000))),
 });
 export interface SessionCompletionReport extends Schema.Schema.Type<
