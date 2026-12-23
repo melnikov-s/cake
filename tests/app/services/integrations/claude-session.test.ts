@@ -2227,6 +2227,66 @@ it.live("keeps a paused queue as it is while pruning, and finishes a queued prun
   }),
 );
 
+it.live(
+  "holds a queue that was paused while Claude worked, until it is resumed after a restart",
+  () =>
+    Effect.gen(function* () {
+      const { fake, cake } = yield* setup();
+      const prune = yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          const { handle } = session;
+          yield* handle.submit(input(1, "Keep working"));
+          yield* runningTool(session);
+          const { itemId } = yield* handle.queueCommand("/toolprune");
+          yield* handle.submit({ ...input(2, "After"), delivery: "follow-up" });
+          // Nothing is queued or stopped after this, so the pause alone must be saved.
+          yield* handle.setQueuePaused(true);
+          return itemId;
+        }),
+      );
+      for (let restart = 0; restart < 2; restart += 1)
+        yield* cake(
+          Effect.gen(function* () {
+            const session = yield* openWatched;
+            yield* session.replay;
+            if (restart === 0) yield* settledCount(session, 1);
+            // Long enough for a message to go out if something let it.
+            yield* Effect.sleep("300 millis");
+            expect(session.settled).toEqual(restart === 0 ? ["1 aborted"] : []);
+            expect(yield* session.handle.snapshot()).toMatchObject({
+              queuePaused: true,
+              streaming: false,
+            });
+            expect(yield* queued(session)).toEqual(["/toolprune", "After"]);
+            expect(words(fake)).toEqual(["Keep working"]);
+            expect(yield* nativeRefOf).toBe(sessionId);
+          }),
+        );
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          yield* session.replay;
+          yield* session.handle.setQueuePaused(false);
+          yield* settledCount(session, 2);
+          expect(session.settledIds).toEqual([prune, turnId(2)]);
+          expect(session.failures.size).toBe(0);
+          expect(yield* nativeRefOf).not.toBe(sessionId);
+        }),
+      );
+      // Everything is done, so another restart repeats nothing.
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openWatched;
+          yield* session.replay;
+          yield* Effect.sleep("300 millis");
+          expect(session.settled).toEqual([]);
+          expect(words(fake)).toEqual(["Keep working", "After"]);
+        }),
+      );
+    }),
+);
+
 it.live.each(["write", "commit"] as const)(
   "stays with the original when the %s fails, and the queue goes on",
   (step) =>

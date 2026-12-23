@@ -498,10 +498,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     });
   const journalState = (state: "active" | "stopped") =>
     editJournal(journal, (previous) => previous && withState(previous, state));
-  /** What was waiting can already be done. Then there is nothing to go on with. */
-  const journalResumed = editJournal(journal, (previous) =>
-    previous?.inputs.length ? withState(previous, "active") : undefined,
-  );
+  /** Without anything left to do, there is no queue that a restart could hold or go on with. */
+  const journalPause = (paused: boolean) =>
+    editJournal(journal, (previous) =>
+      previous?.inputs.length ? withState(previous, paused ? "stopped" : "active") : undefined,
+    );
   const journalSafely = (effect: Effect.Effect<void, unknown>, message: string) =>
     effect.pipe(Effect.catch((error) => Effect.logError(message, error)));
   /** New texts that the queue has taken, by message, until the journal holds them too. */
@@ -1189,12 +1190,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           .setQueuePaused(paused)
           .pipe(
             Effect.tap(() =>
-              paused
-                ? Effect.void
-                : journalSafely(
-                    journalResumed,
-                    "Could not save for restart that the queue resumed",
+              journalPause(paused).pipe(
+                Effect.mapError((cause) =>
+                  runtimeError(
+                    "pause",
+                    new Error(
+                      `The queue ${paused ? "is paused" : "goes on"}, but Cake could not save that for a restart. ${runtimeError("pause", cause).message}`,
+                    ),
                   ),
+                ),
+              ),
             ),
           ),
       ),

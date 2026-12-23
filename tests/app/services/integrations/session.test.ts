@@ -975,7 +975,13 @@ it.effect("keeps a queue paused for a restart until the user resumes it", () =>
       handle.submit(input(crypto.randomUUID(), delivery, "More"));
     yield* add("follow-up");
     expect(journal.record?.state).toBe("active");
+    journal.broken = true;
+    expect((yield* Effect.flip(handle.setQueuePaused(true))).message).toMatch(
+      /is paused, but Cake could not save that for a restart.*Disk full/,
+    );
+    journal.broken = false;
     yield* handle.setQueuePaused(true);
+    expect(journal.record?.state).toBe("stopped");
     yield* add("follow-up");
     expect(journal.record?.state).toBe("stopped");
     yield* handle.setQueuePaused(false);
