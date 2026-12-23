@@ -240,7 +240,45 @@ describe("Conversation navigator session groups", () => {
     expect(view.fixture.root.conversationNavigatorStore.summaryCounts(projectPath).unread).toBe(1);
     expect(view.fixture.root.conversationNavigatorStore.projectUnread(projectPath)).toBe(true);
     expect(view.count("My Sessions")).toBe("2");
-    expect(view.count("Delegated")).toBe("0 delegated · 0 running");
+    expect(view.active().queryByRole("heading", { name: "Delegated" })).toBeNull();
+  });
+
+  it("hides each empty section of a focused project on its own, keeping the Auto-merge switch", () => {
+    using view = renderGroups([mine("mine-a")], 4, false);
+    const headings = () =>
+      view
+        .active()
+        .getAllByRole("heading")
+        .map((heading) => heading.getAttribute("aria-label"));
+    const toggle = () => view.active().getByRole("switch", { name: /^Auto-merge:/ });
+    const original = toggle();
+    original.focus();
+    expect(headings()).toEqual(["My Sessions", "Resolved sessions"]);
+    expect(view.active().queryByRole("region", { name: "Delegated" })).toBeNull();
+
+    view.publish(delegated("work-a"));
+    expect(headings()).toEqual(["My Sessions", "Delegated", "Resolved sessions"]);
+    view.publish(mine("mine-a", { resolved: true }));
+    expect(headings()).toEqual(["Delegated", "Resolved sessions"]);
+    expect(view.count("Delegated")).toBe("1");
+    view.publish(delegated("work-a", { resolved: true }));
+    expect(headings()).toEqual(["Resolved sessions"]);
+    // The same switch stays in place, so its keyboard focus survives the heading.
+    expect(toggle()).toBe(original);
+    expect(document.activeElement).toBe(original);
+
+    view.publish(mine("mine-b"));
+    expect(headings()).toEqual(["My Sessions", "Resolved sessions"]);
+  });
+
+  it("keeps a focused project's sections in place while a search matches neither", () => {
+    using view = renderGroups([mine("mine-a")], undefined, false);
+    const store = view.fixture.root.conversationNavigatorStore;
+    act(() => store.setQuery(projectPath, "no such session"));
+    expect(view.active().getByRole("heading", { name: "My Sessions" })).toBeDefined();
+    expect(view.count("My Sessions")).toBe("1");
+    expect(view.active().queryByRole("heading", { name: "Delegated" })).toBeNull();
+    expect(view.active().getByRole("switch", { name: /^Auto-merge:/ })).toBeDefined();
   });
 
   it.each([

@@ -1067,6 +1067,7 @@ export class RootStore extends Store<{
     return createStore(WorkspaceNavigatorStore, {
       widgets: () => this.widgetAttachmentStore,
       projectPath: () => this.workspaceProjectPath,
+      hasMySessions: () => this.conversationNavigatorStore.mySessionsTotal > 0,
       activeSessionId: () => this.appShellStore.activeConversation?.sessionId,
       companionSession: () => {
         const session = this.workspaceSession;

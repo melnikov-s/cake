@@ -103,9 +103,13 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                 )}
                 <div>
                   {active.map(({ kind, label, count, expanded, running, autoMerge, rows }) => (
-                    <section key={kind} aria-label={label} data-project-path={path}>
+                    <section
+                      key={kind}
+                      aria-label={count ? label : undefined}
+                      data-project-path={path}
+                    >
                       <ConversationNavigatorGroupHeader
-                        label={label}
+                        label={count ? label : undefined}
                         count={count}
                         expanded={expanded}
                         collapsedSummary={
@@ -118,10 +122,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                             ? list.sessionKindGroupActivity(path, kind)
                             : undefined
                         }
-                        actions={
-                          autoMerge &&
-                          path === projectPath && <AutoMergeToggle projectPath={path} />
-                        }
+                        actions={autoMerge && <AutoMergeToggle projectPath={path} />}
                         onToggle={
                           projectPath === undefined
                             ? () => store.toggleKind(projectPath, path, kind, expanded)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { projectRecord } from "../fixtures/catalog-fixtures";
+import { projectRecord, sessionSummary } from "../fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 
 const active = [
@@ -12,6 +12,7 @@ describe("Sidebar catalog demand", () => {
   it("limits project Sessions to that project and My Sessions to active lists", () => {
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/cake" }), projectRecord({ path: "/pi" })],
+      sessions: [sessionSummary({ sessionId: "mine", projectPath: "/cake" })],
     });
     const navigator = fixture.root.workspaceNavigatorStore;
     const scope = vi.spyOn(navigator, "projectPath", "get").mockReturnValue("/pi");

@@ -215,12 +215,12 @@ describe("Workspace session scopes", () => {
     expect(ids()).toEqual([alphaChat, "alpha-session", "child"]);
     expect(screen.queryByRole("region", { name: "Beta" })).toBeNull();
     const scoped = within(screen.getByRole("region", { name: "Project Sessions" }));
-    for (const name of ["My Sessions", "Delegated"]) {
-      expect(scoped.getByRole("heading", { name })).toBeTruthy();
-      expect(scoped.queryByRole("button", { name })).toBeNull();
-    }
+    // Alpha's delegated lead belongs to its user child's family, so nothing is Delegated.
+    expect(scoped.getByRole("heading", { name: "My Sessions" })).toBeTruthy();
+    expect(scoped.queryByRole("button", { name: "My Sessions" })).toBeNull();
+    expect(scoped.queryByRole("heading", { name: "Delegated" })).toBeNull();
     act(() => navigator.setQuery(alpha, "no such session"));
-    expect(scoped.getByRole("heading", { name: "Delegated" })).toBeTruthy();
+    expect(scoped.getByRole("heading", { name: "My Sessions" })).toBeTruthy();
     act(() => navigator.setQuery(alpha, ""));
     expect(
       screen
@@ -448,7 +448,7 @@ describe("Workspace session scopes", () => {
     act(() =>
       applySessionSignalsUpdate(fixture.models.sessionCatalog, {
         _tag: "Snapshot",
-        sessions: [signal],
+        sessions: [signal, { ...signal, sessionId: "delegated-lead", purpose: "delegated" }],
       }),
     );
     expect(region.getByRole("button", { name: "Collapse Delegated project" })).toBeTruthy();
@@ -508,7 +508,7 @@ describe("Workspace session scopes", () => {
       alphaRegion()
         .getAllByRole("heading")
         .map((heading) => heading.getAttribute("aria-label")),
-    ).toEqual(["My Sessions", "Delegated", "Resolved sessions"]);
+    ).toEqual(["My Sessions", "Resolved sessions"]);
     expect(archiveButton(alphaRegion()).getAttribute("aria-expanded")).toBe("false");
     expect(
       archiveButton(alphaRegion()).querySelector('[data-slot="group-count"]')?.textContent,
@@ -863,11 +863,44 @@ describe("Workspace session scopes", () => {
       expect.anything(),
     );
     expect(resolve).toHaveBeenCalledTimes(2);
-    expect(ids()).toEqual([]);
-    expect(
-      screen.getByRole("button", { name: "My Sessions · 0 total across all projects" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("No sessions");
+    // The last session takes its tab along; the current project's list and tab take over.
+    const mineTab = () => screen.queryByRole("button", { name: /^My Sessions ·/ });
+    const projectTab = screen.getByRole("button", { name: /^Project Sessions ·/ });
+    expect(mineTab()).toBeNull();
+    expect(screen.getByRole("region", { name: "Project Sessions" })).toBeTruthy();
+    expect(projectTab.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(projectTab);
+
+    // Its return offers the tab without taking the pane back.
+    act(() => {
+      catalog.find("beta-session")!.resolved = false;
+    });
+    expect(mineTab()?.textContent).toBe("My Sessions 1");
+    expect(mineTab()?.getAttribute("aria-pressed")).toBe("false");
+    expect(projectTab.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(projectTab);
+  });
+
+  it("leaves focus and other tabs alone when My Sessions empties in the background", async () => {
+    using fixture = renderSessions(alpha);
+    const { root, models, user } = fixture;
+    const empty = () =>
+      act(() => {
+        for (const session of models.sessionCatalog.sessions) session.resolved = true;
+      });
+    await user.click(screen.getByRole("button", { name: /^To-dos/ }));
+    const outside = document.body.appendChild(document.createElement("input"));
+    outside.focus();
+    empty();
+    expect(screen.queryByRole("button", { name: /^My Sessions ·/ })).toBeNull();
+    expect(root.workspaceNavigatorStore.mode).toBe("todos");
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+
+    // Asking for the hidden tab, as an agent can, shows the project list instead.
+    act(() => root.workspaceNavigatorStore.show("my-sessions"));
+    expect(root.workspaceNavigatorStore.mode).toBe("sessions");
+    expect(screen.getByRole("region", { name: "Project Sessions" })).toBeTruthy();
   });
 
   it("preserves active and resolved filtering, matching ancestors and disclosure when searching globally", () => {

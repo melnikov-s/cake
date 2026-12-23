@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
 import { CAKE_TITLE_BAR_HEIGHT } from "../../src/services/electron/Electron";
 
@@ -32,7 +33,7 @@ async function expectAlignedTabs(strip: Locator) {
   // equal-width segmented track: 14px header inset, 6px gaps, vertically centered.
   expect(geometry.header.height).toBe(44);
   expect(geometry.strip.x).toBe(geometry.header.x + 14);
-  expect(geometry.tabs).toHaveLength(3);
+  expect(geometry.tabs).toHaveLength(4);
   for (const [index, tab] of geometry.tabs.entries()) {
     expect(tab.height).toBe(28);
     expect(tab.y + tab.height / 2).toBeCloseTo(
@@ -77,6 +78,28 @@ for (const theme of ["dark", "light"] as const) {
           { path: paths.project, name: "Tab strip", addedAt: timestamp, lastOpenedAt: timestamp },
         ],
       }),
+    );
+    // The My Sessions tab needs a session to show.
+    const sessions = cakeWorkspaceSessionDirectory(
+      paths.project,
+      join(paths.cakeHome, "pi", "sessions"),
+    );
+    await mkdir(sessions, { recursive: true });
+    await writeFile(
+      join(sessions, "1970-01-01T00-00-00-000Z_mine.jsonl"),
+      [
+        { type: "session", version: 3, id: "mine", timestamp, cwd: paths.project },
+        { type: "session_info", id: "title", parentId: null, timestamp, name: "Align the tabs" },
+        {
+          type: "message",
+          id: "message",
+          parentId: "title",
+          timestamp,
+          message: { role: "user", content: [{ type: "text", text: "Align" }], timestamp: 0 },
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n") + "\n",
     );
     const application = await electron.launch({
       args: [repositoryRoot],

@@ -75,8 +75,11 @@ Project Chat is each project's home. Keep one focused conversation primary, with
 generous room for explanations and diffs and a stable, clearly framed composer.
 The left project rail exposes project artwork and global utilities below the native titlebar. It ranks three levels: content rows (Cake Chat and projects) in full-strength regular text, with medium weight only when selected; quieter grey actions (New session, Search sessions) at the top; and compact grey utilities at the bottom, where Browser sharing is a status dot. A small grey Projects heading with a folder-plus glyph separates the list; the whole heading invokes Add project in either rail width; project artwork retains its historical thumbnail size. Appearance → Left toolbar offers Full (persistent names), Slim (icons only), or the default Dynamic (compact, expanding on hover or keyboard focus). Auto-hide releases the layout track and reveals Full or Slim when the pointer reaches the left edge or keyboard focus enters the toolbar. No reveal button occupies the hidden state. The native editor also accepts a left-edge tap. Dynamic requires Auto-hide off. Enabling Auto-hide remembers the prior layout, using Full for Dynamic; disabling it restores that prior layout, even if the auto-hidden form was changed. Reveals overlay the conversation without shifting it; focus, active interactions and owned popovers retain the rail until safe dismissal. These preferences are shared application data, not hover state or OS fullscreen. Center the Projects heading and rows in the space between the top actions and bottom utilities. If the group is too tall, start it at the top of that space and let it scroll independently of the actions and utilities. A small activity dot remains visible on project artwork in either rail width while any agent work runs in the project or for one of its conversations: its Project Chat, sessions, side chats, reviews, automations, and subagents at any depth, including one that outlives the turn that started it. Queued messages and questions that wait for the user are not work. A recent session shows its own state first, then the running dot for its subagents and side chats. The backend owns this one definition (`src/domain/projects/projectActivity.ts`); surfaces read it and do not derive their own. Settings and Automations are dedicated full-window application views with the same Back navigation, not side panes or OS fullscreen.
 The right Workspace accessory shows To-dos, Project Sessions, My Sessions, or one
-selected applicable tab widget, never alongside one another. Project Sessions shows
-the focused project with fixed My Sessions and Delegated section labels. Without
+selected applicable tab widget, never alongside one another. The My Sessions tab
+appears only while a registered project has one. When the last one goes, an open My
+Sessions list gives way to Project Sessions, which stays open if one returns.
+Project Sessions shows the focused project with fixed My Sessions and Delegated
+section labels, each hidden while its own count is zero but never by a search. Without
 a focused project, All Sessions retains the grouped list of registered projects.
 My Sessions lists unresolved families containing a User Session across registered
 projects, with each row's project icon beside its title. Everywhere a session is listed, and
@@ -88,7 +91,8 @@ first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;
 legacy sessions fall back to their last activity time. The permanent global Cake Chat
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.
-Only the selected project shows Auto-merge in Delegated, if eligible. Its
+Only the selected project shows Auto-merge beside the Delegated label, if eligible; the
+switch keeps that place while Delegated is empty. Its
 conversations also show the switch in expanded composer Activity while work is
 running. In Code, Browser, and Canvas, the same Workspace strip also offers Chat,
 which shows the focused conversation without duplicating it in Main. Widgets opens the chosen full-pane widget, or the

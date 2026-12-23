@@ -126,7 +126,7 @@ function createScenario(
       ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
       : mixed
         ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
-        : `Sessions navigator with only ${variant} sessions and a Delegated header`,
+        : `Sessions navigator with only ${variant} sessions, without the empty section`,
     states,
     async seed(paths, theme) {
       const state = join(paths.cakeHome, "state");
@@ -344,7 +344,24 @@ function createScenario(
         } else await page.mouse.move(1, 1);
         return;
       }
+      if (state === "last-resolved") {
+        const mineTab = workspaceTab(/^My Sessions ·/);
+        await projectChat.click();
+        await mineTab.click();
+        for (const { title } of userSessions) {
+          const row = list
+            .locator('[data-slot="conversation-navigator-row"]')
+            .filter({ hasText: title });
+          await row.getByText(title, { exact: true }).hover();
+          await row.getByRole("button", { name: `Resolve ${title}`, exact: true }).click();
+          await expect(row).toHaveCount(0);
+        }
+        await expect(mineTab).toHaveCount(0);
+        await expect(workspaceTab(/^Project Sessions ·/)).toHaveAttribute("aria-pressed", "true");
+        await expect(workspaceTab(/^Project Sessions ·/)).toBeFocused();
+      }
       const empty = state === "empty";
+      const none = empty || state === "last-resolved";
       const projectName = empty ? "Empty project" : "visual-capture-project";
       await page
         .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
@@ -357,20 +374,30 @@ function createScenario(
       const mineHeading = mine.getByRole("heading", { name: "My Sessions", exact: true });
       const delegatedHeading = group.getByRole("heading", { name: "Delegated", exact: true });
       const count = '[data-slot="group-count"]';
-      await expect(mineHeading.locator(count)).toHaveText(
-        String(empty ? 0 : active.filter((session) => session.kind === "user").length),
+      const kindCount = (kind: Kind) =>
+        none ? 0 : active.filter((session) => session.kind === kind).length;
+      const sections = [
+        { heading: mineHeading, label: "My Sessions", total: kindCount("user") },
+        { heading: delegatedHeading, label: "Delegated", total: kindCount("delegated") },
+      ];
+      await expect(resolved.locator(count)).toHaveText(
+        empty ? "0" : String(resolvedSessions.length + (none ? userSessions.length : 0)),
       );
-      await expect(delegatedHeading.locator(count)).toHaveText(
-        String(empty ? 0 : active.filter((session) => session.kind === "delegated").length),
+      for (const { heading, total } of sections) {
+        if (total) await expect(heading.locator(count)).toHaveText(String(total));
+        else await expect(heading).toHaveCount(0);
+      }
+      await expect(workspaceTab(/^My Sessions ·/)).toHaveCount(
+        variant === "delegated" || state === "last-resolved" ? 0 : 1,
       );
-      await expect(resolved.locator(count)).toHaveText(empty ? "0" : "3");
       await expect(resolved).toHaveAttribute("aria-expanded", "false");
       await expect(project.getByRole("region", { name: "Resolved sessions" })).toHaveCount(0);
       await expect(mineHeading.getByRole("button")).toHaveCount(0);
       await expect(delegatedHeading.getByRole("button")).toHaveCount(0);
       const labels = [
-        mineHeading.getByText("My Sessions", { exact: true }),
-        delegatedHeading.getByText("Delegated", { exact: true }),
+        ...sections.flatMap(({ heading, label, total }) =>
+          total ? [heading.getByText(label, { exact: true })] : [],
+        ),
         resolved.getByText("Resolved sessions", { exact: true }),
       ];
       await expect
@@ -381,7 +408,8 @@ function createScenario(
           return Math.max(...leftEdges) - Math.min(...leftEdges);
         })
         .toBeLessThanOrEqual(0.5);
-      if (!empty) await expect(group.getByRole("switch")).toBeVisible();
+      // Auto-merge stays available when nothing is delegated.
+      await expect(project.getByRole("switch", { name: /^Auto-merge:/ })).toBeVisible();
       await expect(mine.getByRole("switch")).toHaveCount(0);
       if (variant === "mixed") {
         await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
@@ -413,7 +441,7 @@ function createScenario(
 
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   createScenario("delegated", ["default"]),
-  createScenario("user", ["default"]),
+  createScenario("user", ["default", "last-resolved"]),
   createScenario("families", [
     "my-sessions-collapsed",
     "my-sessions-search",

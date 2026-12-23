@@ -19,7 +19,8 @@ export function ConversationNavigatorGroupHeader({
   actions,
   onToggle,
 }: {
-  label: string;
+  /** Omit to show only the actions, in the place they hold beside a heading. */
+  label?: string;
   icon?: ReactNode;
   count?: number;
   expanded: boolean;
@@ -74,45 +75,51 @@ export function ConversationNavigatorGroupHeader({
   );
   return (
     <div className="mt-2 flex min-h-7 items-center">
-      <h3
-        aria-label={label}
-        aria-describedby={onToggle ? undefined : describedBy}
-        className={cn(
-          "min-w-0 flex-1",
-          !onToggle && ["flex pr-2 text-xs font-medium text-muted-foreground", inset],
-        )}
-      >
-        {onToggle ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn(
-              "w-full min-w-0 justify-start pr-0.5",
-              inset,
-              summary && "h-auto min-h-7",
-            )}
-            iconSize="inline"
-            aria-label={label}
-            aria-describedby={describedBy}
-            aria-expanded={expanded}
-            onClick={onToggle}
-          >
-            {content}
-          </Button>
-        ) : (
-          content
-        )}
-        {!summary && describedBy && (
-          <span id={descriptionId} hidden>
-            {[
-              count === undefined ? undefined : `${count} ${count === 1 ? "session" : "sessions"}`,
-              activity && sessionActivityLabel(activity),
-            ]
-              .filter(Boolean)
-              .join(", ")}
-          </span>
-        )}
-      </h3>
+      {label === undefined ? (
+        <div className="flex-1" />
+      ) : (
+        <h3
+          aria-label={label}
+          aria-describedby={onToggle ? undefined : describedBy}
+          className={cn(
+            "min-w-0 flex-1",
+            !onToggle && ["flex pr-2 text-xs font-medium text-muted-foreground", inset],
+          )}
+        >
+          {onToggle ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "w-full min-w-0 justify-start pr-0.5",
+                inset,
+                summary && "h-auto min-h-7",
+              )}
+              iconSize="inline"
+              aria-label={label}
+              aria-describedby={describedBy}
+              aria-expanded={expanded}
+              onClick={onToggle}
+            >
+              {content}
+            </Button>
+          ) : (
+            content
+          )}
+          {!summary && describedBy && (
+            <span id={descriptionId} hidden>
+              {[
+                count === undefined
+                  ? undefined
+                  : `${count} ${count === 1 ? "session" : "sessions"}`,
+                activity && sessionActivityLabel(activity),
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </span>
+          )}
+        </h3>
+      )}
       {actions && <div className="shrink-0">{actions}</div>}
     </div>
   );

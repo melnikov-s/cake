@@ -48,9 +48,8 @@ for (const theme of ["light", "dark"] as const) {
       const header = workspace
         .locator('[data-slot="conversation-navigator-row"][data-relationship="home"]')
         .filter({ has: page.getByRole("button", { name: "cake", exact: true }) });
-      const group = workspace
-        .getByRole("region", { name: "Delegated", exact: true })
-        .and(page.locator(`[data-project-path=${JSON.stringify(paths.project)}]`));
+      // Nothing is delegated here, so the project shows the switch without a Delegated heading.
+      const group = workspace.getByRole("region", { name: "cake", exact: true });
       const toggle = group.getByRole("switch", { name: /^Auto-merge:/ });
       const headerStatus = header.locator('[data-slot="own-activity"]');
       const sessionStatus = parent.locator('[data-slot="own-activity"]');
@@ -70,11 +69,9 @@ for (const theme of ["light", "dark"] as const) {
         const track = await bounds(headerStatus);
         const nestedTrack = await bounds(sessionStatus);
         const control = await bounds(toggle);
-        const label = await bounds(toggle.locator(".."));
         const title = await bounds(header.getByRole("button", { name: "cake", exact: true }));
         expect(title.width).toBeGreaterThanOrEqual(64);
-        const disclosure = await bounds(group.getByRole("button", { name: "Delegated" }));
-        expect(disclosure.x + disclosure.width).toBeLessThanOrEqual(label.x);
+        await expect(group.getByRole("heading", { name: "Delegated" })).toHaveCount(0);
         const headerCenter = centerX(await bounds(headerDot));
         const sessionCenter = centerX(await bounds(sessionDot));
         expect(track.width).toBe(24);

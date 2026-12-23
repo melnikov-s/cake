@@ -17,6 +17,7 @@ import type { WorkspaceNavigatorMode } from "../../contracts/application/workspa
 export class WorkspaceNavigatorStore extends Store<{
   widgets(): WidgetAttachmentStore;
   projectPath(): string | undefined;
+  hasMySessions(): boolean;
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
   todoLayout?(): TodoListLayout;
@@ -85,6 +86,14 @@ export class WorkspaceNavigatorStore extends Store<{
           this.showChat();
       },
     );
+    // My Sessions has no tab while it is empty. Move the selection rather than derive it,
+    // so the tab's return does not take the pane back from the list the user is reading.
+    this.effect(() => {
+      if (this.mode !== "my-sessions" && this.companionTab !== "my-sessions") return;
+      if (this.hasMySessions) return;
+      if (this.mode === "my-sessions") this.mode = "sessions";
+      if (this.companionTab === "my-sessions") this.companionTab = "sessions";
+    });
     // A detached widget leaves the built-in view showing, even if it later returns.
     // Hidden widgets retain their header/options so Show remains reachable.
     // The binding itself is kept: attachments load after startup hydration.
@@ -94,6 +103,10 @@ export class WorkspaceNavigatorStore extends Store<{
         if (!present) this.widgetActive = false;
       },
     );
+  }
+
+  get hasMySessions() {
+    return this.props.hasMySessions();
   }
 
   get todoLayout() {

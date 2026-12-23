@@ -84,18 +84,20 @@ function setup() {
   };
 }
 
-function delegated(path: string) {
-  const navigator = within(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ }));
+function project(path: string) {
   return within(
-    navigator
-      .getAllByRole("region", { name: "Delegated" })
-      .find((el) => el.dataset.projectPath === path)!,
+    screen
+      .getByRole("region", { name: /^(?:Project|All) Sessions$/ })
+      .querySelector<HTMLElement>(`[data-project-path="${path}"]`)!,
   );
 }
 
+const delegated = (path: string) =>
+  within(project(path).getByRole("region", { name: "Delegated" }));
+
 afterEach(cleanup);
 
-it("shows the switch only in the selected project's Delegated header, never in session rows", async () => {
+it("shows only the selected project's switch, beside Delegated or in its place, never in session rows", async () => {
   using fixture = setup();
   render(
     <StoreProvider store={fixture.root}>
@@ -124,7 +126,8 @@ it("shows the switch only in the selected project's Delegated header, never in s
       .getByRole("region", { name: /^(?:Project|All) Sessions$/ })
       .querySelector(`[data-project-path="${cake}"]`),
   ).toBeNull();
-  const peer = delegated(other).getByRole("switch", { name: "Auto-merge: off" });
+  expect(project(other).queryByRole("heading", { name: "Delegated" })).toBeNull();
+  const peer = project(other).getByRole("switch", { name: "Auto-merge: off" });
   expect(screen.getAllByRole("switch")).toEqual([peer]);
   await fixture.user.click(peer);
   await waitFor(() => expect(peer.getAttribute("aria-checked")).toBe("true"));
@@ -239,7 +242,7 @@ it("keeps composer Activity controls with their owning pane as selection and run
   expect(cakePane.getByRole("region", { name: "Conversation activity" })).toBeTruthy();
   expect(cakePane.queryByRole("switch")).toBeNull();
   const otherSwitch = otherPane.getByRole("switch", { name: "Auto-merge: off" });
-  await fixture.user.click(delegated(other).getByRole("switch"));
+  await fixture.user.click(project(other).getByRole("switch"));
   await waitFor(() => expect(otherSwitch.getAttribute("aria-checked")).toBe("true"));
 
   fixture.select(CAKE_CHAT_SESSION_ID);

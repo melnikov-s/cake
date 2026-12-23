@@ -903,11 +903,10 @@ export class ConversationNavigatorStore extends Store<{
           node.target.kind === "project-session" &&
           list.sessionKindForDisplay(node.target.sessionId) === kind,
       );
-      if (
-        !scoped &&
-        (searching ? !matches.length : !counts[kind] && !(kind === "delegated" && autoMerge))
-      )
-        return [];
+      const hasAutoMerge = scoped && kind === "delegated" && autoMerge;
+      // A focused project's sections follow its session counts, so searching never removes one.
+      const listed = !scoped && searching ? matches.length > 0 : counts[kind] > 0;
+      if (!listed && !hasAutoMerge) return [];
       const expanded =
         scoped ||
         (searching ? !this.searchCollapsed[key] : list.isSessionKindGroupExpanded(path, kind));
@@ -927,7 +926,7 @@ export class ConversationNavigatorStore extends Store<{
           count: counts[kind],
           expanded,
           running,
-          autoMerge: kind === "delegated" && autoMerge,
+          autoMerge: hasAutoMerge,
           rows: expanded ? matches : [],
         },
       ];
@@ -962,6 +961,7 @@ interface ConversationRowGroup {
   readonly count: number;
   readonly expanded: boolean;
   readonly running?: number;
+  /** Keeps the group present, without a heading, when it has no sessions. */
   readonly autoMerge: boolean;
   readonly rows: readonly ConversationRow[];
 }

@@ -228,12 +228,11 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expect(
       projectSessions.getByRole("heading", { name: "My Sessions", exact: true }),
     ).toBeVisible();
+    // Nothing is delegated, so only the section's Auto-merge switch remains.
     await expect(
       projectSessions.getByRole("heading", { name: "Delegated", exact: true }),
-    ).toBeVisible();
-    await expect(
-      projectSessions.getByRole("button", { name: "Delegated", exact: true }),
     ).toHaveCount(0);
+    await expect(projectSessions.getByRole("switch", { name: /^Auto-merge:/ })).toBeVisible();
     await expect(
       projectSessions.getByText("Review release checklist", { exact: true }),
     ).toBeVisible();

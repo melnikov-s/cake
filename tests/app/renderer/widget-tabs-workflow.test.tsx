@@ -11,6 +11,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { WidgetTabHost } from "../../../src/renderer/components/widget-tab-host";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { widgetInstance } from "../helpers/widget-instance";
 import { stubWorkspaceTabGeometry } from "../helpers/workspace-tab-geometry";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -66,6 +67,8 @@ function setup(snapshot?: StoreSnapshot) {
   }));
   const fixture = createRendererStoreFixture({
     snapshot,
+    projects: [projectRecord({ path: "/project" })],
+    sessions: [sessionSummary({ sessionId: "mine", projectPath: "/project" })],
     client: {
       artifacts: {
         detail: async (id) => records.find((item) => item.revision.lineageId === id)!.detail,

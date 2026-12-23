@@ -141,7 +141,9 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
       await openSessions(page);
       const group = delegated(page, cake);
       const toggle = group.getByRole("switch");
-      const peer = delegated(page, other).getByRole("switch");
+      // Nothing is delegated in the other project; its switch stays without the heading.
+      const peerProject = sessions(page).getByRole("region", { name: "other", exact: true });
+      const peer = peerProject.getByRole("switch");
       const label = group.getByRole("heading", { name: "Delegated", exact: true });
       await expect(header(page, "cake").getByRole("switch")).toHaveCount(0);
       await expect(group.getByRole("button", { name: "Delegated", exact: true })).toHaveCount(0);
@@ -202,6 +204,7 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
       await page.getByRole("button", { name: "Open Project Chat for other", exact: true }).click();
       await openSessions(page);
       await expect(peer).toBeVisible();
+      await expect(peerProject.getByRole("heading", { name: "Delegated" })).toHaveCount(0);
       await expect(peer).not.toBeChecked();
       await expect(switches(page)).toHaveCount(1);
       await expect(toggle).toHaveCount(0);
@@ -252,7 +255,9 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
         await openSessions(remote);
         await expect(switches(remote)).toHaveCount(1);
         await expect(delegated(remote, cake).getByRole("switch")).toBeChecked();
-        await expect(delegated(remote, other).getByRole("switch")).toHaveCount(0);
+        await expect(
+          sessions(remote).getByRole("region", { name: "other", exact: true }),
+        ).toHaveCount(0);
         await openTodos(remote);
         await remote.getByRole("button", { name: "Close Workspace", exact: true }).click();
         await expect(switches(remote)).toHaveCount(0);

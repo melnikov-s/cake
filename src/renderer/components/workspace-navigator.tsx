@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { WorkspaceTabStrip, type WorkspaceTab } from "./workspace-tab-strip";
 import { RootStore } from "../stores/RootStore";
@@ -40,6 +40,20 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
     !companion &&
     Boolean(root.projectWorkbenchStore.commandPaneStore.pane) &&
     !root.appShellStore.applicationSurface;
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const focusedRef = useRef<Element | null>(null);
+  // Focus held by My Sessions, or its tab, moves to the selected tab when both disappear.
+  // Removing a focused element does not report a blur, so it is still recorded here.
+  useLayoutEffect(() => {
+    if (navigator.hasMySessions || !focusedRef.current || focusedRef.current.isConnected) return;
+    focusedRef.current = null;
+    if (document.activeElement !== document.body) return;
+    const strip = surfaceRef.current?.querySelector('[data-slot="workspace-tab-strip"]');
+    const tab =
+      strip?.querySelector<HTMLElement>('button[aria-pressed="true"]') ??
+      strip?.querySelector<HTMLElement>("button");
+    tab?.focus({ preventScroll: true });
+  }, [navigator.hasMySessions]);
   const todosActive = activeTab === "todos";
   const tabs: WorkspaceTab[] = [
     {
@@ -81,7 +95,9 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
         </>
       ),
     },
-    {
+  ];
+  if (navigator.hasMySessions) {
+    tabs.push({
       id: "my-sessions",
       label: "My Sessions",
       icon: <UserIcon />,
@@ -95,8 +111,8 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
         </span>
       ),
       badges: <CountBadge count={myTotal} aria-hidden="true" />,
-    },
-  ];
+    });
+  }
   if (companion) {
     tabs.unshift({
       id: "chat",
@@ -121,6 +137,13 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       )}
     >
       <div
+        ref={surfaceRef}
+        onFocusCapture={(event) => {
+          focusedRef.current = event.target;
+        }}
+        onBlurCapture={() => {
+          focusedRef.current = null;
+        }}
         data-slot="workspace-navigator-surface"
         className={cn(
           "@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector text-sidebar-foreground shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[700px]:rounded-none max-[700px]:border-0 max-[700px]:shadow-none",
