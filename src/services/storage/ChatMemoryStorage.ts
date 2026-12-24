@@ -1,0 +1,520 @@
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import { Context, Effect, Layer, Schema } from "effect";
+import {
+  CHAT_TOPIC_TITLE_MAX,
+  ChatMemoryError,
+  ChatMessage,
+  ChatSource,
+  ChatSubject,
+  isChatTopicId,
+  type ChatMemoryMatch,
+  type ChatMessagePage,
+  type ChatMessageSave,
+  type ChatSubjectTarget,
+} from "../../contracts/cake-chats/chat-memory";
+import { textSearchQuery } from "../../utils/text-search-query";
+
+/** Dialogue that belongs to a side chat until it is merged, or to the chat itself. */
+export interface ChatScope {
+  readonly chatId: string;
+  readonly sideChatId?: string;
+}
+interface Period {
+  /** Inclusive, in milliseconds since the epoch. */
+  readonly from: number;
+  /** Exclusive. */
+  readonly to: number;
+}
+
+type Result<A> = Effect.Effect<A, ChatMemoryError>;
+
+/**
+ * The only copy of permanent chat dialogue that Cake owns. User and assistant text only: tool
+ * calls and reasoning stay in the source sessions. Policy (what to save, when to start a new
+ * session, who may read) belongs to the domain.
+ *
+ * Reads about a chat cover its own messages, and messages that any permanent chat filed under
+ * one of its to-dos. Only a side chat itself can see its dialogue until it is merged.
+ */
+export class ChatMemoryStorage extends Context.Service<
+  ChatMemoryStorage,
+  {
+    /** Records the session a chat or side chat runs on now. Repeating it changes nothing. */
+    readonly startSource: (source: ChatSource) => Result<void>;
+    /** Oldest first. The last one is current. */
+    readonly sources: (scope: ChatScope) => Result<readonly ChatSource[]>;
+    readonly source: (sessionId: string) => Result<ChatSource | undefined>;
+    /**
+     * Saves messages in one step. Saving a key again only adds what was still unknown, so a
+     * retry neither duplicates a message nor undoes a later move to another subject.
+     */
+    readonly save: (messages: readonly ChatMessageSave[]) => Result<void>;
+    /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
+    readonly file: (
+      scope: ChatScope,
+      turnIds: readonly string[],
+      subject: ChatSubjectTarget,
+    ) => Result<ChatSubject>;
+    /** Moves every message of a topic, for example when it becomes a to-do. */
+    readonly moveTopic: (topicId: string, subject: ChatSubjectTarget) => Result<ChatSubject>;
+    readonly renameTopic: (topicId: string, title: string) => Result<void>;
+    /** Where the newest user message went. A new side chat starts with its parent's. */
+    readonly currentSubject: (scope: ChatScope) => Result<ChatSubject | undefined>;
+    readonly subjects: (
+      ids: readonly string[],
+      sideChatId?: string,
+    ) => Result<readonly ChatSubject[]>;
+    /** Newest first. Merging a side chat counts as discussing its subjects. */
+    readonly recentSubjects: (scope: ChatScope, limit: number) => Result<readonly ChatSubject[]>;
+    /** Subjects with messages in the period. Their dates and count cover the period only. */
+    readonly subjectsDiscussed: (
+      scope: ChatScope,
+      period: Period,
+    ) => Result<readonly ChatSubject[]>;
+    /** Best match first. */
+    readonly search: (input: {
+      readonly scope: ChatScope;
+      readonly query: string;
+      readonly subjectId?: string;
+      readonly period?: Period;
+      readonly limit: number;
+    }) => Result<readonly ChatMemoryMatch[]>;
+    /** The newest messages of a subject, or those before a page already read. */
+    readonly subjectMessages: (input: {
+      readonly subjectId: string;
+      readonly sideChatId?: string;
+      readonly before?: string;
+      readonly limit: number;
+    }) => Result<ChatMessagePage>;
+    readonly message: (chatId: string, messageId: string) => Result<ChatMessage | undefined>;
+    /** Saved dialogue of a session, to show when the session itself is gone. */
+    readonly sourceMessages: (sessionId: string) => Result<readonly ChatMessage[]>;
+    /** Adds a side chat's dialogue to its chat. Returns the subjects it touched. */
+    readonly mergeSideChat: (
+      scope: Required<ChatScope>,
+      mergedAt: number,
+    ) => Result<readonly ChatSubject[]>;
+  }
+>()("cake/services/storage/ChatMemoryStorage") {}
+
+export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
+const version = 1;
+const schema = `
+  CREATE TABLE sources (
+    session_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, side_chat_id TEXT,
+    integration TEXT NOT NULL, started_at INTEGER NOT NULL, reason TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX sources_by_chat ON sources(chat_id, side_chat_id);
+  CREATE TABLE subjects (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('todo', 'topic')),
+    chat_id TEXT NOT NULL, title TEXT, CHECK ((kind = 'topic') = (title IS NOT NULL))
+  ) STRICT;
+  CREATE INDEX subjects_by_chat ON subjects(chat_id);
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL, chat_id TEXT NOT NULL, side_chat_id TEXT,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), text TEXT NOT NULL,
+    created_at INTEGER NOT NULL, merged_at INTEGER, turn_id TEXT,
+    source_session_id TEXT NOT NULL REFERENCES sources(session_id), message_id TEXT,
+    subject_id TEXT NOT NULL REFERENCES subjects(id), UNIQUE (chat_id, key)
+  ) STRICT;
+  CREATE INDEX messages_by_chat ON messages(chat_id, created_at);
+  CREATE INDEX messages_by_subject ON messages(subject_id, created_at);
+  CREATE INDEX messages_by_source ON messages(source_session_id);
+  CREATE INDEX messages_by_link ON messages(chat_id, message_id);
+  CREATE VIRTUAL TABLE message_text USING fts5(
+    text, content='messages', content_rowid='id', tokenize='unicode61'
+  );
+  CREATE TRIGGER messages_added AFTER INSERT ON messages BEGIN
+    INSERT INTO message_text(rowid, text) VALUES (new.id, new.text);
+  END;
+  CREATE TRIGGER messages_changed AFTER UPDATE OF text ON messages BEGIN
+    INSERT INTO message_text(message_text, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO message_text(rowid, text) VALUES (new.id, new.text);
+  END;`;
+
+function openDatabase(path: string) {
+  const db = new DatabaseSync(path);
+  try {
+    chmodSync(path, 0o600);
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    const saved = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+    if (saved > version) throw new Error("It was saved by a newer version of Cake");
+    if (saved === 0) db.exec(`BEGIN; ${schema} PRAGMA user_version = ${version}; COMMIT;`);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** Columns that are null when absent, so that a row decodes as its contract. */
+const present = (row: Record<string, SQLOutputValue>) =>
+  Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
+const decodeSubject = Schema.decodeUnknownSync(ChatSubject);
+const decodeSource = Schema.decodeUnknownSync(ChatSource);
+const decodeMessage = Schema.decodeUnknownSync(ChatMessage);
+const decodeId = Schema.decodeUnknownSync(
+  Schema.UndefinedOr(Schema.Struct({ id: ChatSubject.fields.id })),
+);
+
+const sourceColumns = `session_id AS sessionId, chat_id AS chatId, side_chat_id AS sideChatId,
+  integration, started_at AS startedAt, reason`;
+const messageColumns = `m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, m.text,
+  m.created_at AS createdAt, m.turn_id AS turnId, m.source_session_id AS sourceSessionId,
+  m.message_id AS messageId, m.subject_id AS subjectId`;
+const subjectColumns = `s.id, s.kind, s.chat_id AS chatId, s.title,
+  min(m.created_at) AS firstMessageAt, max(m.created_at) AS lastMessageAt,
+  count(*) AS messageCount`;
+const joined = "messages m JOIN subjects s ON s.id = m.subject_id";
+/** Takes the side chat that reads, or null. */
+const visible = "(m.side_chat_id IS NULL OR m.side_chat_id = ?)";
+const inMemory = `${visible} AND (m.chat_id = ? OR (s.kind = 'todo' AND s.chat_id = ?))`;
+const memoryOf = ({ chatId, sideChatId }: ChatScope) =>
+  [sideChatId ?? null, chatId, chatId] satisfies SQLInputValue[];
+const newestFirst = "max(coalesce(m.merged_at, m.created_at)) DESC, max(m.id) DESC";
+
+const cursorPattern = /^(\d+)-(\d+)$/;
+function readCursor(cursor: string) {
+  const [, at, id] = cursorPattern.exec(cursor) ?? [];
+  if (at === undefined || id === undefined) throw new Error("Unknown page cursor");
+  return [Number(at), Number(id)] as const;
+}
+
+const newTopicId = () => `topic-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+/** A stable topic ID for something that already had an identity elsewhere. */
+export const derivedTopicId = (...identity: readonly string[]) =>
+  `topic-${createHash("sha256").update(identity.join("\0")).digest("hex").slice(0, 12)}`;
+
+function makeOperations(db: DatabaseSync) {
+  const all = (sql: string, ...values: SQLInputValue[]) =>
+    db
+      .prepare(sql)
+      .all(...values)
+      .map(present);
+  const transaction = <A>(write: () => A) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  const inScope = ({ chatId, sideChatId }: ChatScope) =>
+    [chatId, sideChatId ?? null] satisfies SQLInputValue[];
+
+  const subjects = (ids: readonly string[], sideChatId?: string) =>
+    all(
+      `SELECT ${subjectColumns} FROM ${joined}
+       WHERE ${visible} AND s.id IN (SELECT value FROM json_each(?))
+       GROUP BY s.id ORDER BY ${newestFirst}`,
+      sideChatId ?? null,
+      JSON.stringify(ids),
+    ).map((row) => decodeSubject(row));
+  const requireSubject = (id: string, sideChatId?: string) => {
+    const [subject] = subjects([id], sideChatId);
+    if (!subject) throw new Error(`Unknown subject ${id}`);
+    return subject;
+  };
+  /** Must run in the transaction that files a message under it. */
+  const resolveTarget = (chatId: string, target: ChatSubjectTarget) => {
+    switch (target._tag) {
+      case "Todo":
+        db.prepare(
+          "INSERT INTO subjects(id, kind, chat_id) VALUES (?, 'todo', ?) ON CONFLICT(id) DO NOTHING",
+        ).run(target.id, target.chatId);
+        return target.id;
+      case "NewTopic": {
+        const id = target.id ?? newTopicId();
+        const title = target.title.trim().slice(0, CHAT_TOPIC_TITLE_MAX);
+        if (!title) throw new Error("A new topic needs a title");
+        db.prepare(
+          "INSERT INTO subjects(id, kind, chat_id, title) VALUES (?, 'topic', ?, ?) ON CONFLICT(id) DO NOTHING",
+        ).run(id, chatId, title);
+        return id;
+      }
+      case "Topic": {
+        const known = db.prepare("SELECT chat_id FROM subjects WHERE id = ?").get(target.id);
+        if (known?.chat_id !== chatId) throw new Error(`Unknown topic ${target.id} in this chat`);
+        return target.id;
+      }
+    }
+  };
+  const dropEmptyTopics = () =>
+    db
+      .prepare(
+        "DELETE FROM subjects WHERE kind = 'topic' AND NOT EXISTS (SELECT 1 FROM messages WHERE subject_id = subjects.id)",
+      )
+      .run();
+  const newestUserSubject = (scope: ChatScope) => {
+    const row = db
+      .prepare(
+        `SELECT subject_id AS id FROM messages WHERE chat_id = ? AND side_chat_id IS ? AND role = 'user'
+           AND merged_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .get(...inScope(scope));
+    return decodeId(row)?.id;
+  };
+  const currentId = (scope: ChatScope) =>
+    newestUserSubject(scope) ?? newestUserSubject({ chatId: scope.chatId });
+  const messageSubject = (message: ChatMessageSave) => {
+    const { subject, chatId, turnId } = message;
+    if (subject._tag !== "SameTurn") return resolveTarget(chatId, subject);
+    const sibling = db
+      .prepare(
+        `SELECT subject_id AS id FROM messages WHERE chat_id = ? AND side_chat_id IS ? AND turn_id = ?
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(...inScope(message), turnId ?? null);
+    return decodeId(sibling)?.id ?? resolveTarget(chatId, subject.otherwise);
+  };
+
+  return {
+    startSource(source: ChatSource) {
+      db.prepare(
+        "INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_id) DO NOTHING",
+      ).run(
+        source.sessionId,
+        ...inScope(source),
+        source.integration,
+        source.startedAt,
+        source.reason,
+      );
+    },
+    sources: (scope: ChatScope) =>
+      all(
+        `SELECT ${sourceColumns} FROM sources WHERE chat_id = ? AND side_chat_id IS ? ORDER BY started_at, rowid`,
+        ...inScope(scope),
+      ).map((row) => decodeSource(row)),
+    source: (sessionId: string) =>
+      all(`SELECT ${sourceColumns} FROM sources WHERE session_id = ?`, sessionId).map((row) =>
+        decodeSource(row),
+      )[0],
+    save(messages: readonly ChatMessageSave[]) {
+      transaction(() => {
+        for (const message of messages) {
+          const added = db
+            .prepare(
+              `UPDATE messages SET message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?)
+               WHERE chat_id = ? AND key = ?`,
+            )
+            .run(message.messageId ?? null, message.turnId ?? null, message.chatId, message.key);
+          if (added.changes) continue;
+          db.prepare(
+            `INSERT INTO messages(key, chat_id, side_chat_id, role, text, created_at, turn_id,
+               source_session_id, message_id, subject_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            message.key,
+            ...inScope(message),
+            message.role,
+            message.text,
+            message.createdAt,
+            message.turnId ?? null,
+            message.sourceSessionId,
+            message.messageId ?? null,
+            messageSubject(message),
+          );
+        }
+      });
+    },
+    file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>
+      transaction(() => {
+        const id = resolveTarget(scope.chatId, target);
+        const { changes } = db
+          .prepare(
+            `UPDATE messages SET subject_id = ? WHERE chat_id = ? AND side_chat_id IS ?
+               AND turn_id IN (SELECT value FROM json_each(?))`,
+          )
+          .run(id, ...inScope(scope), JSON.stringify(turnIds));
+        if (!changes) throw new Error("There is no such message in this chat");
+        dropEmptyTopics();
+        return requireSubject(id, scope.sideChatId);
+      }),
+    moveTopic: (topicId: string, target: ChatSubjectTarget) =>
+      transaction(() => {
+        if (!isChatTopicId(topicId)) throw new Error("Only a topic can be moved");
+        const topic = requireSubject(topicId);
+        const id = resolveTarget(topic.chatId, target);
+        db.prepare("UPDATE messages SET subject_id = ? WHERE subject_id = ?").run(id, topicId);
+        dropEmptyTopics();
+        return requireSubject(id);
+      }),
+    renameTopic(topicId: string, title: string) {
+      const next = title.trim().slice(0, CHAT_TOPIC_TITLE_MAX);
+      if (!next) throw new Error("A topic needs a title");
+      const { changes } = db
+        .prepare("UPDATE subjects SET title = ? WHERE id = ? AND kind = 'topic'")
+        .run(next, topicId);
+      if (!changes) throw new Error(`Unknown topic ${topicId}`);
+    },
+    currentSubject(scope: ChatScope) {
+      const id = currentId(scope);
+      return id === undefined ? undefined : requireSubject(id, scope.sideChatId);
+    },
+    subjects,
+    recentSubjects: (scope: ChatScope, limit: number) =>
+      all(
+        `SELECT ${subjectColumns} FROM ${joined} WHERE ${inMemory}
+         GROUP BY s.id ORDER BY ${newestFirst} LIMIT ?`,
+        ...memoryOf(scope),
+        limit,
+      ).map((row) => decodeSubject(row)),
+    subjectsDiscussed: (scope: ChatScope, { from, to }: Period) =>
+      all(
+        `SELECT ${subjectColumns} FROM ${joined}
+         WHERE ${inMemory} AND m.created_at >= ? AND m.created_at < ?
+         GROUP BY s.id ORDER BY max(m.created_at) DESC, max(m.id) DESC`,
+        ...memoryOf(scope),
+        from,
+        to,
+      ).map((row) => decodeSubject(row)),
+    search({
+      scope,
+      query,
+      subjectId,
+      period,
+      limit,
+    }: Parameters<ChatMemoryStorage["Service"]["search"]>[0]): readonly ChatMemoryMatch[] {
+      const expression = textSearchQuery(query);
+      if (!expression) return [];
+      return all(
+        `SELECT ${messageColumns}, snippet(message_text, 0, '', '', '…', 48) AS excerpt
+         FROM message_text JOIN messages m ON m.id = message_text.rowid
+           JOIN subjects s ON s.id = m.subject_id
+         WHERE message_text MATCH ? AND ${inMemory} AND (? IS NULL OR s.id = ?)
+           AND m.created_at >= ? AND m.created_at < ?
+         ORDER BY bm25(message_text), m.created_at DESC LIMIT ?`,
+        expression,
+        ...memoryOf(scope),
+        subjectId ?? null,
+        subjectId ?? null,
+        period?.from ?? 0,
+        period?.to ?? Number.MAX_SAFE_INTEGER,
+        limit,
+      ).map(({ excerpt, ...row }) => ({ message: decodeMessage(row), excerpt: String(excerpt) }));
+    },
+    subjectMessages({
+      subjectId,
+      sideChatId,
+      before,
+      limit,
+    }: Parameters<ChatMemoryStorage["Service"]["subjectMessages"]>[0]): ChatMessagePage {
+      const [at, id] = before === undefined ? [Number.MAX_SAFE_INTEGER, 0] : readCursor(before);
+      const rows = all(
+        `SELECT m.id, ${messageColumns} FROM messages m
+         WHERE ${visible} AND m.subject_id = ? AND (m.created_at, m.id) < (?, ?)
+         ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
+        sideChatId ?? null,
+        subjectId,
+        at,
+        id,
+        limit + 1,
+      );
+      const page = rows.slice(0, limit);
+      const messages = page.map(({ id: _, ...row }) => decodeMessage(row)).reverse();
+      const oldest = page.at(-1);
+      return {
+        messages,
+        ...(rows.length > limit && oldest
+          ? { before: `${String(oldest.createdAt)}-${String(oldest.id)}` }
+          : null),
+      };
+    },
+    message: (chatId: string, messageId: string) =>
+      all(
+        `SELECT ${messageColumns} FROM messages m WHERE m.chat_id = ? AND m.message_id = ?
+         ORDER BY m.id DESC LIMIT 1`,
+        chatId,
+        messageId,
+      ).map((row) => decodeMessage(row))[0],
+    sourceMessages: (sessionId: string) =>
+      all(
+        `SELECT ${messageColumns} FROM messages m WHERE m.source_session_id = ?
+         ORDER BY m.created_at, m.id`,
+        sessionId,
+      ).map((row) => decodeMessage(row)),
+    mergeSideChat: ({ chatId, sideChatId }: Required<ChatScope>, mergedAt: number) =>
+      transaction(() => {
+        const ids = all(
+          "SELECT DISTINCT subject_id AS id FROM messages WHERE chat_id = ? AND side_chat_id = ?",
+          chatId,
+          sideChatId,
+        ).map((row) => String(row.id));
+        db.prepare(
+          "UPDATE messages SET side_chat_id = NULL, merged_at = ? WHERE chat_id = ? AND side_chat_id = ?",
+        ).run(mergedAt, chatId, sideChatId);
+        return subjects(ids);
+      }),
+  };
+}
+
+const failure = (operation: string) => (cause: unknown) =>
+  new ChatMemoryError({
+    operation,
+    message: cause instanceof Error ? cause.message : String(cause),
+  });
+
+export const makeChatMemoryStorageLive = (stateDirectory: string) =>
+  Layer.effect(
+    ChatMemoryStorage,
+    Effect.gen(function* () {
+      // A database that can't be opened must not stop Cake from starting. Every operation says why.
+      const opened = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: async () => {
+            await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+            return openDatabase(join(stateDirectory, CHAT_MEMORY_DATABASE));
+          },
+          catch: failure("open"),
+        }).pipe(
+          Effect.tapError((error) => Effect.logError("Chat memory is unavailable", error)),
+          Effect.result,
+        ),
+        (result) =>
+          Effect.sync(() => {
+            if (result._tag === "Success") result.success.close();
+          }),
+      );
+      type Operations = ReturnType<typeof makeOperations>;
+      const operations = opened._tag === "Success" ? makeOperations(opened.success) : undefined;
+      const effect =
+        <Name extends keyof Operations>(name: Name) =>
+        (...input: Parameters<Operations[Name]>) =>
+          operations
+            ? Effect.try({
+                // SAFETY: the parameters are those of this very operation.
+                try: () =>
+                  (operations[name] as (...values: typeof input) => ReturnType<Operations[Name]>)(
+                    ...input,
+                  ),
+                catch: failure(name),
+              }).pipe(Effect.withSpan(`ChatMemoryStorage.${name}`))
+            : Effect.fail(
+                opened._tag === "Failure" ? opened.failure : failure(name)("Unavailable"),
+              );
+      return ChatMemoryStorage.of({
+        startSource: effect("startSource"),
+        sources: effect("sources"),
+        source: effect("source"),
+        save: effect("save"),
+        file: effect("file"),
+        moveTopic: effect("moveTopic"),
+        renameTopic: effect("renameTopic"),
+        currentSubject: effect("currentSubject"),
+        subjects: effect("subjects"),
+        recentSubjects: effect("recentSubjects"),
+        subjectsDiscussed: effect("subjectsDiscussed"),
+        search: effect("search"),
+        subjectMessages: effect("subjectMessages"),
+        message: effect("message"),
+        sourceMessages: effect("sourceMessages"),
+        mergeSideChat: effect("mergeSideChat"),
+      });
+    }),
+  );

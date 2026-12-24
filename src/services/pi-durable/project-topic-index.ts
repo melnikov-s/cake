@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { messageReference } from "../../contracts/conversations/message-reference";
+import { textSearchQuery } from "../../utils/text-search-query";
 
 export interface TopicSource {
   sessionId: string;
@@ -72,22 +73,6 @@ export const topicIndexChars = 32_000;
 const chunkChars = 540;
 const stride = 420;
 const passageFingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
-const stopwords = new Set(
-  "a an and are as at be by did do does for from had has have how i in is it me of on or our the to use was we were what when where which who why will with would you".split(
-    " ",
-  ),
-);
-
-function matchExpression(query: string) {
-  const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])];
-  const keywords = tokens.filter((word) => !stopwords.has(word));
-  // Never accept FTS syntax from callers. BM25 rewards passages matching several terms.
-  return (keywords.length ? keywords : tokens)
-    .slice(0, 24)
-    .map((word) => `"${word}"`)
-    .join(" OR ");
-}
-
 /** App-owned links and derived token postings, never a second readable transcript.
  * Keep the original identity separate from topic membership: one posting can belong to many topics. */
 export function openProjectTopicIndex(path: string, rootSessionId: string) {
@@ -336,7 +321,7 @@ export function openProjectTopicIndex(path: string, rootSessionId: string) {
       allowed: readonly string[],
       limit: number,
     ) {
-      const expression = matchExpression(query);
+      const expression = textSearchQuery(query);
       if (!expression) return [];
       const scope = topicIds && JSON.stringify(topicIds);
       return search.all(expression, JSON.stringify(allowed), scope, scope, limit).flatMap((row) => {

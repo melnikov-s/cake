@@ -106,6 +106,32 @@ filters. They discover resources without installing packages or executing
 extensions, affect terminal Pi too, and reload idle Cake runtimes (active
 runtimes reload after their turn).
 
+## Permanent chat memory
+
+`state/chat-memory.sqlite` holds the dialogue of every permanent chat, owned by
+`ChatMemoryStorage`. This is the one place where Cake keeps transcript text: a permanent chat is
+a chain of ordinary, replaceable sessions, and their files can be deleted by their integration.
+
+| Table      | Holds                                                                                   |
+| ---------- | --------------------------------------------------------------------------------------- |
+| `messages` | User and assistant text only. Never tool calls, reasoning or automatic inputs           |
+| `subjects` | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
+| `sources`  | The ordinary sessions each chat or side chat ran on, their integration, and why started |
+
+- Every message has exactly one subject. A subject's dates come from its messages, and a topic
+  without messages no longer exists. Topics have no open or closed state.
+- A message's `key` makes saving repeatable. A user message is saved when the session accepts it,
+  under its turn ID; the ID it gets in the session is added later. A repeated save never undoes a
+  move to another subject.
+- A turn moves as a whole. A reply goes wherever its user message is by then.
+- Side chat messages carry `side_chat_id` until they are merged. Until then only the side chat
+  reads them. Closing a side chat leaves them that way.
+- A to-do's dialogue is shared: its project's chat also sees what Cake Chat filed under it.
+
+`chatMemory.ts` in the domain layer joins subjects with the to-do lists and chooses the subject a
+new message continues. `chat-memory-prompt.ts` writes the baseline of a new session and the note
+on each user message. The baseline is written once per session, so the cached prefix stays the same.
+
 ## Focused storage Services
 
 Cake does not expose a generic `get(key): unknown` persistence service. It uses

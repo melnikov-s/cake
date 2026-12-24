@@ -110,6 +110,7 @@ import { makeLocalMcpSettingsLive } from "../services/storage/LocalMcpSettings";
 import { CakeChatConfiguration } from "../services/pi-durable/CakeChatConfiguration";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
+import { makeChatMemoryStorageLive } from "../services/storage/ChatMemoryStorage";
 import { makeAutomationStorageLive } from "../services/storage/AutomationStorage";
 import { AutomationRecords } from "../services/automations/AutomationRecords";
 import { AutomationConfiguration } from "../services/automations/AutomationConfiguration";
@@ -168,6 +169,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     BindingsLive,
     applicationStorage,
     makeActivityHistoryLive(paths.state),
+    makeChatMemoryStorageLive(paths.state),
     makeProjectCanvasStorageLive(paths.state),
     makeModelPresetPromptsLive(paths.prompts),
     makeLocalMcpSettingsLive(paths.state),

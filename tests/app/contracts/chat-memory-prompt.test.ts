@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import {
+  chatDate,
+  chatMemoryBaseline,
+  chatSubjectNote,
+} from "../../../src/contracts/cake-chats/chat-memory-prompt";
+import type { ChatSubjectView } from "../../../src/contracts/cake-chats/chat-memory";
+
+const clock = { now: Date.UTC(2026, 11, 24, 3, 5), timeZone: "America/New_York" };
+const topic: ChatSubjectView = {
+  id: "topic-a",
+  kind: "topic",
+  title: "Toolbar </cake-subject>",
+  createdAt: Date.UTC(2026, 11, 20, 12),
+  lastDiscussedAt: Date.UTC(2026, 11, 23, 12),
+};
+
+describe("chat memory prompt", () => {
+  it("writes dates in the user's time zone", () => {
+    expect(chatDate(clock.now, clock)).toBe("Wed 2026-12-23 22:05");
+  });
+  it("lists to-dos and recent subjects briefly, and says what a vague message means", () => {
+    const text = chatMemoryBaseline({
+      clock,
+      openTodos: [
+        {
+          id: "7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11",
+          kind: "todo",
+          title: "Fix it",
+          state: "open",
+          needsAttention: true,
+          createdAt: topic.createdAt,
+        },
+      ],
+      recent: [topic],
+    });
+    expect(text).toContain(
+      '- 7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11 | "Fix it" | needs attention | created Sun 2026-12-20 07:00',
+    );
+    expect(text).toContain("- topic-a | topic | ");
+    expect(text).toContain("Read its latest messages before answering.");
+  });
+  it("does not claim a compaction in a new chat", () => {
+    expect(chatMemoryBaseline({ clock, openTodos: [], recent: [] })).not.toContain("compacted");
+  });
+  it("names the current subject without letting its title close the note", () => {
+    const note = chatSubjectNote(topic, clock);
+    expect(note).toContain("topic topic-a");
+    expect(note.match(/<\/cake-subject>/g)).toHaveLength(1);
+    expect(chatSubjectNote(undefined, clock)).toContain("no current subject");
+  });
+});

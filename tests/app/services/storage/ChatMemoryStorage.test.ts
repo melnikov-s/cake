@@ -1,0 +1,347 @@
+import { it } from "@effect/vitest";
+import { Effect } from "effect";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect } from "vitest";
+import type {
+  ChatMessageSave,
+  ChatSubjectTarget,
+} from "../../../../src/contracts/cake-chats/chat-memory";
+import {
+  CHAT_MEMORY_DATABASE,
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../../src/services/storage/ChatMemoryStorage";
+
+const chatId = "project-chat:a";
+const otherChat = "project-chat:b";
+const globalChat = "global";
+const todoId = "7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11";
+const todo: ChatSubjectTarget = { _tag: "Todo", id: todoId, chatId };
+const topic = (id: string): ChatSubjectTarget => ({ _tag: "Topic", id: `topic-${id}` });
+const newTopic = (id: string, title = `Topic ${id}`): ChatSubjectTarget => ({
+  _tag: "NewTopic",
+  id: `topic-${id}`,
+  title,
+});
+
+const directory = Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(tmpdir(), "cake-chat-memory-"))),
+  (path) => Effect.promise(() => rm(path, { force: true, recursive: true })),
+);
+const user = (
+  turnId: string,
+  createdAt: number,
+  subject: ChatMessageSave["subject"],
+  extra?: Partial<ChatMessageSave>,
+): ChatMessageSave => ({
+  key: turnId,
+  chatId,
+  role: "user",
+  text: `message ${turnId}`,
+  createdAt,
+  turnId,
+  sourceSessionId: "s1",
+  subject,
+  ...extra,
+});
+const reply = (
+  turnId: string,
+  createdAt: number,
+  subject: ChatMessageSave["subject"],
+  extra?: Partial<ChatMessageSave>,
+) =>
+  user(turnId, createdAt, subject, {
+    key: `s1:reply-${turnId}`,
+    role: "assistant",
+    text: `reply ${turnId}`,
+    messageId: `reply-${turnId}`,
+    ...extra,
+  });
+
+const withMemory = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const path = yield* directory;
+    return yield* Effect.gen(function* () {
+      const memory = yield* ChatMemoryStorage;
+      for (const [sessionId, chat, sideChatId] of [
+        ["s1", chatId, undefined],
+        ["other", otherChat, undefined],
+        ["global", globalChat, undefined],
+        ["side", chatId, "side-1"],
+      ] as const)
+        yield* memory.startSource({
+          sessionId,
+          chatId: chat,
+          ...(sideChatId ? { sideChatId } : null),
+          integration: "pi",
+          startedAt: 1,
+          reason: sideChatId ? "fork" : "first",
+        });
+      return yield* use(memory);
+    }).pipe(Effect.provide(makeChatMemoryStorageLive(path)));
+  });
+const ids = (items: readonly { readonly id: string }[]) => items.map((item) => item.id);
+
+describe("ChatMemoryStorage", () => {
+  it.effect("keeps dialogue across restarts in a private file", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      yield* Effect.gen(function* () {
+        const memory = yield* ChatMemoryStorage;
+        yield* memory.startSource({
+          sessionId: "s1",
+          chatId,
+          integration: "cake.claude",
+          startedAt: 5,
+          reason: "first",
+        });
+        yield* memory.save([user("t1", 10, newTopic("one"))]);
+      }).pipe(Effect.provide(makeChatMemoryStorageLive(path)));
+      yield* Effect.gen(function* () {
+        const memory = yield* ChatMemoryStorage;
+        expect(yield* memory.sources({ chatId })).toMatchObject([
+          { sessionId: "s1", integration: "cake.claude" },
+        ]);
+        expect(yield* memory.currentSubject({ chatId })).toMatchObject({
+          id: "topic-one",
+          title: "Topic one",
+          firstMessageAt: 10,
+          lastMessageAt: 10,
+          messageCount: 1,
+        });
+      }).pipe(Effect.provide(makeChatMemoryStorageLive(path)));
+      const { mode } = yield* Effect.promise(() => stat(join(path, CHAT_MEMORY_DATABASE)));
+      expect(mode & 0o777).toBe(0o600);
+    }),
+  );
+
+  it.effect("does not duplicate a message or undo its filing when a save is repeated", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("one"))]);
+        yield* memory.file({ chatId }, ["t1"], todo);
+        yield* memory.save([user("t1", 10, newTopic("one"), { messageId: "entry-1" })]);
+        const { messages } = yield* memory.subjectMessages({ subjectId: todoId, limit: 10 });
+        expect(messages).toMatchObject([{ key: "t1", messageId: "entry-1" }]);
+        expect(ids(yield* memory.recentSubjects({ chatId }, 10))).toEqual([todoId]);
+        expect(yield* memory.message(chatId, "entry-1")).toMatchObject({ sourceSessionId: "s1" });
+        expect(yield* memory.message(otherChat, "entry-1")).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("moves a whole turn, and files a later reply where its message is by then", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([
+          user("t1", 10, newTopic("one")),
+          reply("t1", 11, { _tag: "SameTurn", otherwise: todo }),
+          user("t2", 20, topic("one")),
+        ]);
+        const moved = yield* memory.file({ chatId }, ["t2"], newTopic("two"));
+        expect(moved).toMatchObject({ id: "topic-two", messageCount: 1 });
+        yield* memory.save([reply("t2", 21, { _tag: "SameTurn", otherwise: topic("one") })]);
+        yield* memory.file({ chatId }, ["t1"], topic("two"));
+        const { messages } = yield* memory.subjectMessages({ subjectId: "topic-two", limit: 10 });
+        expect(messages.map((message) => message.text)).toEqual([
+          "message t1",
+          "reply t1",
+          "message t2",
+          "reply t2",
+        ]);
+        // Nothing is left under the first topic, so it is gone.
+        expect(yield* memory.subjects(["topic-one"])).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("rejects an unknown topic, another chat's topic and an unknown message", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("one"))]);
+        for (const attempt of [
+          memory.file({ chatId }, ["t1"], topic("missing")),
+          memory.file({ chatId }, ["missing"], topic("one")),
+          memory.save([
+            user("t9", 10, topic("one"), { chatId: otherChat, sourceSessionId: "other" }),
+          ]),
+        ])
+          expect(yield* Effect.flip(attempt)).toMatchObject({ _tag: "ChatMemoryError" });
+        expect(yield* memory.currentSubject({ chatId })).toMatchObject({ messageCount: 1 });
+        expect(yield* memory.currentSubject({ chatId: otherChat })).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("turns a topic into a to-do and renames one", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("one")), user("t2", 20, newTopic("two"))]);
+        expect(yield* memory.moveTopic("topic-one", todo)).toMatchObject({
+          id: todoId,
+          kind: "todo",
+        });
+        yield* memory.renameTopic("topic-two", "Better title");
+        expect(yield* memory.recentSubjects({ chatId }, 10)).toMatchObject([
+          { id: "topic-two", title: "Better title" },
+          { id: todoId },
+        ]);
+        expect(yield* Effect.flip(memory.moveTopic(todoId, topic("two")))).toMatchObject({
+          operation: "moveTopic",
+        });
+      }),
+    ),
+  );
+
+  it.effect("finds subjects by the dates of their messages, not by when they were last used", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([
+          user("t1", 100, newTopic("both")),
+          user("t2", 110, newTopic("yesterday")),
+          user("t3", 200, topic("both")),
+          user("t4", 210, newTopic("today")),
+        ]);
+        expect(yield* memory.subjectsDiscussed({ chatId }, { from: 100, to: 200 })).toMatchObject([
+          { id: "topic-yesterday" },
+          { id: "topic-both", lastMessageAt: 100, messageCount: 1 },
+        ]);
+        expect(ids(yield* memory.recentSubjects({ chatId }, 2))).toEqual([
+          "topic-today",
+          "topic-both",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("ranks text matches in one chat, one subject or one period", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const filler = " with many other words about something else entirely".repeat(5);
+        yield* memory.save([
+          user("t1", 10, newTopic("one"), { text: `The toolbar${filler}` }),
+          user("t2", 20, newTopic("two"), { text: "Toolbar height is wrong" }),
+          user("t3", 30, newTopic("three"), {
+            text: "Toolbar height elsewhere",
+            chatId: otherChat,
+            sourceSessionId: "other",
+          }),
+        ]);
+        const search = (extra: Partial<Parameters<typeof memory.search>[0]> = {}) =>
+          memory
+            .search({ scope: { chatId }, query: "the toolbar height", limit: 10, ...extra })
+            .pipe(Effect.map((matches) => matches.map(({ message }) => message.key)));
+        expect(yield* search()).toEqual(["t2", "t1"]);
+        expect(yield* search({ subjectId: "topic-one" })).toEqual(["t1"]);
+        expect(yield* search({ period: { from: 0, to: 20 } })).toEqual(["t1"]);
+        expect(yield* search({ scope: { chatId: otherChat } })).toEqual(["t3"]);
+        // Query text is never FTS syntax.
+        expect(yield* search({ query: '" OR NEAR(' })).toEqual([]);
+        expect(yield* search({ query: "?!" })).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("shares a to-do's dialogue between its project's chat and Cake Chat", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([
+          user("t1", 10, todo),
+          user("g1", 20, todo, {
+            chatId: globalChat,
+            sourceSessionId: "global",
+            text: "Asked in Cake Chat",
+          }),
+          user("g2", 30, newTopic("global"), { chatId: globalChat, sourceSessionId: "global" }),
+        ]);
+        expect(yield* memory.recentSubjects({ chatId }, 10)).toMatchObject([
+          { id: todoId, lastMessageAt: 20, messageCount: 2 },
+        ]);
+        const found = yield* memory.search({
+          scope: { chatId },
+          query: "asked",
+          limit: 10,
+        });
+        expect(found).toMatchObject([{ message: { chatId: globalChat } }]);
+        expect(ids(yield* memory.recentSubjects({ chatId: globalChat }, 10))).toEqual([
+          "topic-global",
+          todoId,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("keeps a side chat out of memory until it is merged", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const side = { chatId, sideChatId: "side-1" };
+        const inSide = { sideChatId: "side-1", sourceSessionId: "side" };
+        yield* memory.save([user("t1", 10, newTopic("main"))]);
+        expect(yield* memory.currentSubject(side)).toMatchObject({ id: "topic-main" });
+        yield* memory.save([
+          user("s1", 20, topic("main"), { ...inSide, text: "aside about the toolbar" }),
+          user("s2", 30, newTopic("side"), inSide),
+          user("t2", 40, newTopic("later")),
+        ]);
+        const search = memory.search({ scope: { chatId }, query: "aside", limit: 10 });
+        expect(ids(yield* memory.recentSubjects({ chatId }, 10))).toEqual([
+          "topic-later",
+          "topic-main",
+        ]);
+        expect(yield* memory.subjects(["topic-main"])).toMatchObject([{ lastMessageAt: 10 }]);
+        expect(yield* search).toEqual([]);
+        expect(yield* memory.currentSubject({ chatId })).toMatchObject({ id: "topic-later" });
+        // The side chat itself sees both.
+        expect(ids(yield* memory.recentSubjects(side, 10))).toEqual([
+          "topic-later",
+          "topic-side",
+          "topic-main",
+        ]);
+        expect(yield* memory.currentSubject(side)).toMatchObject({ id: "topic-side" });
+
+        const merged = yield* memory.mergeSideChat(side, 50);
+        expect(ids(merged).toSorted()).toEqual(["topic-main", "topic-side"]);
+        expect(yield* search).toHaveLength(1);
+        // Merging counts as discussing its subjects, but does not change what is current.
+        expect(ids(yield* memory.recentSubjects({ chatId }, 10))).toEqual([
+          "topic-side",
+          "topic-main",
+          "topic-later",
+        ]);
+        expect(yield* memory.currentSubject({ chatId })).toMatchObject({ id: "topic-later" });
+      }),
+    ),
+  );
+
+  it.effect("pages a subject from its newest messages back", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        // Several messages can share a timestamp.
+        yield* memory.save(
+          [1, 2, 3, 4, 5].map((n) => user(`t${n}`, n < 3 ? 10 : 20, newTopic("one"))),
+        );
+        const keys: string[][] = [];
+        let before: string | undefined;
+        do {
+          const page = yield* memory.subjectMessages({
+            subjectId: "topic-one",
+            limit: 2,
+            ...(before ? { before } : null),
+          });
+          keys.push(page.messages.map((message) => message.key));
+          before = page.before;
+        } while (before);
+        expect(keys).toEqual([["t4", "t5"], ["t2", "t3"], ["t1"]]);
+        expect((yield* memory.sourceMessages("s1")).map((message) => message.key)).toEqual([
+          "t1",
+          "t2",
+          "t3",
+          "t4",
+          "t5",
+        ]);
+      }),
+    ),
+  );
+});
