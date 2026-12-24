@@ -133,16 +133,16 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 
 **Where it lives:** `src/services/integrations/builtin/claude/`.
 
-| File                                      | What it does                                                                                  |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `program.ts`                              | Finds `claude`, checks its version, and decides what environment and account it uses          |
-| `claude.ts`                               | Starts it, and reads its models, commands and account                                         |
-| `session.ts`                              | Runs one session: turns, queue, stop and recovery                                             |
-| `conversation.ts`                         | Turns Claude's messages into Cake's rows, live and saved                                      |
-| `native.ts`, `history.ts`                 | Read transcript files without starting anything                                               |
-| `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                           |
-| `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, instructions, Cake's tools and questions                      |
-| `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text |
+| File                                      | What it does                                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `program.ts`                              | Finds `claude`, checks its version, and decides what environment and account it uses                              |
+| `claude.ts`                               | Starts it, and reads its models, commands and account                                                             |
+| `session.ts`                              | Runs one session: Claude Code lifecycle, turns, steering, pruning, stop and recovery (uses shared `SessionQueue`) |
+| `conversation.ts`                         | Turns Claude's messages into Cake's rows, live and saved                                                          |
+| `native.ts`, `history.ts`                 | Read transcript files without starting anything                                                                   |
+| `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                                               |
+| `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, instructions, Cake's tools and questions                                          |
+| `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text                     |
 
 **Testing it.** Never run the real `claude` in a test. `installFakeClaude` in `tests/helpers/fakeClaude.ts` installs `tests/fixtures/fake-claude.ts`, which speaks the real SDK's protocol and writes real-looking transcripts. It names itself with `CAKE_CLAUDE_EXECUTABLE`, so an installed `claude` is never found. `tests/setup.ts` and the Electron setup point that variable at a missing file, so a test that forgets the fake can't reach the real program either.
 
@@ -168,16 +168,16 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 
 **Where it lives:** `src/services/integrations/builtin/antigravity/`.
 
-| File                                      | What it does                                                                                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `program.ts`                              | Finds `agy`, checks its version, builds the clean environment and formats the account label                                                             |
-| `acp.ts`                                  | NDJSON JSON-RPC 2.0 ACP client over `agy acp` stdio                                                                                                     |
-| `antigravity.ts`                          | Starts `agy acp`, probes models/effort/commands, and builds the catalog                                                                                 |
-| `session.ts`                              | Runs one session: ACP lifecycle, single-turn execution, steering, stop, live model/effort changes and active-turn recovery (Cake's host owns the queue) |
-| `conversation.ts`, `edit-diff.ts`         | Turns ACP updates and saved transcripts into Cake rows with pre-edit unified diffs                                                                      |
-| `native.ts`, `history.ts`, `outcome.ts`   | Read `transcript_full.jsonl` / `transcript.jsonl` offline and inspect SQLite turn outcomes                                                              |
-| `input.ts`, `instructions.ts`, `tools.ts` | Encodes messages/attachments, builds instructions, serves Cake HTTP MCP and interview cards                                                             |
-| `store.ts`, `snapshot.ts`                 | Saves usage, turn receipts and instructions fingerprint in the private directory                                                                        |
+| File                                      | What it does                                                                                                                |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `program.ts`                              | Finds `agy`, checks its version, builds the clean environment and formats the account label                                 |
+| `acp.ts`                                  | NDJSON JSON-RPC 2.0 ACP client over `agy acp` stdio                                                                         |
+| `antigravity.ts`                          | Starts `agy acp`, probes models/effort/commands, and builds the catalog                                                     |
+| `session.ts`                              | Runs one session: ACP lifecycle, turns, steering, stop, live model/effort changes and recovery (uses shared `SessionQueue`) |
+| `conversation.ts`, `edit-diff.ts`         | Turns ACP updates and saved transcripts into Cake rows with pre-edit unified diffs                                          |
+| `native.ts`, `history.ts`, `outcome.ts`   | Read `transcript_full.jsonl` / `transcript.jsonl` offline and inspect SQLite turn outcomes                                  |
+| `input.ts`, `instructions.ts`, `tools.ts` | Encodes messages/attachments, builds instructions, serves Cake HTTP MCP and interview cards                                 |
+| `store.ts`, `snapshot.ts`                 | Saves usage, turn receipts and instructions fingerprint in the private directory                                            |
 
 **Testing it.** Never run the real `agy` in a test. `installFakeAgy` in `tests/helpers/fakeAgy.ts` installs `tests/fixtures/fake-agy.ts`, which speaks `agy acp` JSON-RPC 2.0 over stdio and writes real-looking `transcript_full.jsonl` files and SQLite trajectory databases. It names itself with `CAKE_ANTIGRAVITY_EXECUTABLE`, and `tests/setup.ts` and the Electron setup point that variable at `/nowhere/agy`, so a test that forgets the fake can never reach the real program or logged-in account.
 

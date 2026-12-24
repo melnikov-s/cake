@@ -4,12 +4,20 @@ import type {
   IntegrationCommand,
   IntegrationInput,
   IntegrationPart,
+  IntegrationQueue,
   IntegrationSession,
   IntegrationSnapshot,
   IntegrationUsage,
   ModelSelection,
   OpenSessionRequest,
 } from "../../../../integration-sdk";
+import {
+  neverReadMessage,
+  notDeliveredNotice,
+  QueueStopped,
+  queueUnsentNoticeId,
+  SessionQueue,
+} from "../../host-queue";
 import type { AcpConfigOption, AcpInitializeResult, AcpProcess, AcpPromptResult } from "./acp";
 import {
   antigravitySelection,
@@ -28,9 +36,9 @@ import type { Conversation } from "./conversation";
 import { deleted, isPendingRef, type SavedConversation } from "./history";
 import { antigravityPrompt, continuationPrompt } from "./input";
 import { antigravityInstructions, fingerprint } from "./instructions";
-import { hasNativeSession } from "./native";
+import { hasNativeSession, readTranscript } from "./native";
 import { checkPromptFailure, readLastStepIndex, sessionBelongsToOtherWorkspace } from "./outcome";
-import { supportsPromptSteer } from "./program";
+import { AntigravityUnavailable, supportsPromptSteer } from "./program";
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import {
@@ -63,21 +71,25 @@ interface Live {
   readonly mcp?: RunningCakeMcp;
 }
 
-interface Active {
-  readonly turnIds: readonly string[];
-  readonly instructions?: string;
+interface Ready {
+  readonly live: Live;
+  readonly instructions: string;
 }
 
-class Stopped extends Error {}
+interface Active {
+  readonly turnIds: readonly string[];
+  readonly input?: IntegrationInput;
+  readonly instructions?: string;
+}
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 type Outcome = "complete" | "failed" | "aborted";
 
 /**
- * One Cake session on the user's Antigravity CLI over ACP. Cake's integration host owns the
- * message queue; this class focuses on ACP lifecycle, single-turn execution, mid-turn steering,
- * live model/effort changes and active-turn restart recovery.
+ * One Cake session on the user's Antigravity CLI over ACP. Cake's shared `SessionQueue` owns
+ * queueing, pause/resume, editing, steering and cross-session delivery; this class focuses on
+ * ACP lifecycle, single-turn execution, live model/effort changes and active-turn recovery.
  */
 export class AntigravitySession implements IntegrationSession {
   readonly #cli: AntigravityCli;
@@ -96,8 +108,6 @@ export class AntigravitySession implements IntegrationSession {
   #live: Live | undefined;
   #starting: Promise<Live> | undefined;
   readonly #active = new Map<string, Active>();
-  #damaged = false;
-  #stops = 0;
   #stopping = false;
   #calls = new AbortController();
   #idle: (() => void)[] = [];
@@ -106,6 +116,8 @@ export class AntigravitySession implements IntegrationSession {
   readonly #changed = new Map<string, IntegrationPart>();
   #redraw: NodeJS.Timeout | undefined;
   readonly #suggesting: NodeJS.Timeout;
+  readonly #queue: SessionQueue<Ready>;
+  readonly queue: IntegrationQueue;
 
   constructor(
     cli: AntigravityCli,
@@ -122,6 +134,34 @@ export class AntigravitySession implements IntegrationSession {
     this.#store = sessionNotes(dataDir, request.nativeRef);
     this.#notes = saved.notes;
     this.#selection = request.model;
+    this.#queue = new SessionQueue<Ready>({
+      name: "Antigravity",
+      hasActive: () => this.#active.size > 0,
+      validateInput: refuseCommand,
+      prepare: (isStopped) => this.#ready(isStopped),
+      send: (ready, input) => this.#send(ready.live, input, ready.instructions, false),
+      canSteer: () => Boolean(this.#steerable()),
+      steer: (input) => {
+        const running = this.#steerable();
+        if (!running)
+          throw new Error("Antigravity isn’t working now. The message is still queued.");
+        this.#send(running, input, "", true);
+      },
+      interrupt: () => this.#interrupt(),
+      isConsumed: (turnId) =>
+        this.#active.has(turnId) ||
+        this.#conversation.hasInput(turnId) ||
+        this.#saved.hasInput(turnId),
+      publish: () => this.#publish(),
+      emit: (event) => this.#request.emit(event),
+      onUnsentNotice: (notice) => {
+        if (notice) this.#conversation.notice(notice);
+        else this.#conversation.clearNotice(queueUnsentNoticeId);
+      },
+      startErrorTitle: (error) =>
+        error instanceof AntigravityUnavailable ? "Antigravity couldn’t start" : undefined,
+    });
+    this.queue = this.#queue.queue;
     this.#suggesting = setTimeout(() => this.#suggest(), suggestAfter);
   }
 
@@ -184,7 +224,7 @@ export class AntigravitySession implements IntegrationSession {
       ...pageOf(this.#conversation.parts),
       streaming: running,
       activeTurnIds: [...this.#active.values()].flatMap(({ turnIds }) => turnIds),
-      ...(this.#damaged ? { queuePaused: true } : null),
+      queuePaused: this.#queue.paused,
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
       model: {
@@ -230,24 +270,14 @@ export class AntigravitySession implements IntegrationSession {
   // Sending
 
   async submit(input: IntegrationInput) {
-    const { turnId, text, displayText = text, delivery } = input;
-    const stops = this.#stops;
-    if ((await this.receipt(turnId)) !== undefined) return;
-    refuseCommand(displayText.trim());
-    if (delivery === "steer" && this.#active.size > 0) {
-      const running = this.#steerable();
-      if (!running)
-        throw new Error(
-          "Antigravity can’t steer this turn right now. The message is still queued.",
-        );
-      this.#send(running, input, "", true);
-      return;
-    }
+    return this.#queue.submit(input);
+  }
+
+  async #ready(isStopped: () => boolean): Promise<Ready> {
     const instructions = await this.#instructions();
     const live = await this.#start(instructions);
-    if (this.#stops !== stops) throw new Stopped("Stopped before Antigravity started");
-    this.#damaged = false;
-    this.#send(live, input, instructions, false);
+    if (isStopped()) throw new QueueStopped("Stopped before Antigravity started");
+    return { live, instructions };
   }
 
   #steerable(): Live | undefined {
@@ -263,8 +293,10 @@ export class AntigravitySession implements IntegrationSession {
     const blocks = antigravityPrompt(input, notes);
     this.#active.set(turnId, {
       turnIds: [turnId],
+      input,
       ...(updated ? { instructions: current } : null),
     });
+    this.#conversation.clearNotice(queueUnsentNoticeId);
     const rawText = blocks
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join("\n\n");
@@ -511,17 +543,52 @@ export class AntigravitySession implements IntegrationSession {
     await this.#end(live);
     if (!this.#active.size) {
       this.#publish();
-      return;
+      return void this.#queue.advance();
     }
     if (this.#stopping) return this.#settle([...this.#active.keys()], "aborted");
+    const sent = [...this.#active.keys()];
+    const saved = await this.#queue.hold(() =>
+      readTranscript(this.#cli.env, this.#nativeRef).catch(() => null),
+    );
+    if (this.#closed) return;
     const stopped = reason ? `${reason}. ` : "";
-    this.#fail("Antigravity stopped unexpectedly", `${stopped}Send a message to continue.`, [
-      ...this.#active.keys(),
-    ]);
+    const unsaved = saved ? sent.filter((turnId) => !saved.hasInput(turnId)) : [];
+    const inputs = unsaved.flatMap((turnId) => {
+      const input = this.#active.get(turnId)?.input;
+      return input ? [input] : [];
+    });
+    const { returned, undelivered } = this.#queue.putBack(inputs);
+    const undeliveredIds = new Set(undelivered.map(({ turnId }) => turnId));
+    for (const input of inputs) {
+      if (!undeliveredIds.has(input.turnId)) {
+        this.#active.delete(input.turnId);
+        this.#conversation.withdraw(input.turnId);
+      }
+    }
+    const details = [
+      ...(returned
+        ? [
+            `${returned === 1 ? "A message" : `${returned} messages`} that Antigravity hadn’t saved went back to the queue. Resume the queue to continue.`,
+          ]
+        : []),
+      ...(undelivered.length ? [notDeliveredNotice(undelivered.length)] : []),
+    ];
+    this.#fail(
+      "Antigravity stopped unexpectedly",
+      `${stopped}${details.join(" ") || "Send a message to continue."}`,
+      sent.filter((id) => this.#active.has(id) && !undeliveredIds.has(id)),
+    );
+    if (undelivered.length)
+      this.#settle(
+        [...undeliveredIds],
+        "failed",
+        neverReadMessage("Antigravity", "Antigravity stopped unexpectedly."),
+      );
   }
 
   #fail(title: string, reason: string, finished: readonly string[] = [...this.#active.keys()]) {
     this.#conversation.notice({ id: randomUUID(), tone: "error", title, detail: reason });
+    this.#queue.onTurnFailed();
     this.#settle(finished, "failed", reason);
   }
 
@@ -543,13 +610,13 @@ export class AntigravitySession implements IntegrationSession {
       });
     if (this.#active.size) return;
     for (const resolve of this.#idle.splice(0)) resolve();
+    void this.#queue.advance();
   }
 
   // Stopping
 
   async stop() {
-    this.#stops += 1;
-    await this.#interrupt();
+    return this.#queue.stop();
   }
 
   async #interrupt() {
@@ -575,18 +642,18 @@ export class AntigravitySession implements IntegrationSession {
   // Restarts
 
   async receipt(turnId: string): Promise<InputReceipt | undefined> {
-    const consumed =
-      this.#active.has(turnId) ||
-      this.#conversation.hasInput(turnId) ||
-      this.#saved.hasInput(turnId);
-    return consumed ? "consumed" : undefined;
+    return this.#queue.receipt(turnId);
   }
 
   async recover(inputs: readonly IntegrationInput[], paused: boolean) {
     const { whole } = this.#saved;
-    if (!whole) this.#damaged = true;
     const unfinished: string[] = [];
-    for (const { turnId } of inputs) {
+    const reconcile = this.#queue.queueRecovered(inputs, {
+      paused,
+      whole,
+      isSaved: (turnId) => this.#saved.hasInput(turnId),
+    });
+    for (const { turnId } of reconcile) {
       const result = this.#conversation.answerTo(turnId);
       if (result !== undefined)
         this.#request.emit({ type: "settled", turnId, outcome: "complete", result });
@@ -603,21 +670,23 @@ export class AntigravitySession implements IntegrationSession {
     }
     if (unfinished.length) await this.#goOn(unfinished);
     this.#publish();
+    await this.#queue.advance();
   }
 
   async #goOn(turnIds: readonly string[]) {
     const key = randomUUID();
     this.#active.set(key, { turnIds });
     this.#conversation.resume(turnIds);
-    const stops = this.#stops;
+    const stops = this.#queue.stops;
     try {
       const live = await this.#start();
-      if (this.#stops === stops) void this.#runPrompt(live, key, continuationPrompt(resumeText));
+      if (this.#queue.stops === stops)
+        void this.#runPrompt(live, key, continuationPrompt(resumeText));
       else this.#settle([key], "aborted");
     } catch (error) {
       if (this.#closed) return;
-      this.#damaged = true;
-      this.#fail("Antigravity couldn’t start", messageOf(error), [key]);
+      await this.#queue.failQueued(error);
+      this.#settle([key], "failed", messageOf(error));
     }
   }
 
@@ -635,6 +704,7 @@ export class AntigravitySession implements IntegrationSession {
 
   async close() {
     this.#closed = true;
+    this.#queue.close();
     clearTimeout(this.#redraw);
     clearTimeout(this.#suggesting);
     this.#calls.abort(new Error("The session was closed"));

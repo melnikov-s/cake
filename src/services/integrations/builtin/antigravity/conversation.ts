@@ -258,6 +258,16 @@ export class Conversation {
     this.#put({ kind: "notice", ...notice });
   }
 
+  clearNotice(id: string) {
+    this.#parts.delete(id);
+  }
+
+  withdraw(turnId: string) {
+    for (const id of this.#inputs.get(turnId) ?? []) this.#parts.delete(id);
+    this.#inputs.delete(turnId);
+    this.#turn = this.#turn.filter((id) => id !== turnId);
+  }
+
   #put<Part extends IntegrationPart>(part: Part): Part {
     this.#parts.set(part.id, part);
     return part;

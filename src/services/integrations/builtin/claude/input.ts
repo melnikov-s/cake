@@ -10,7 +10,6 @@ import {
   CAKE_CONTEXT_OPEN,
   frameIntegrationInput,
   isCakeContextBlock,
-  isCrossSessionInput,
   wrapCakeContext,
 } from "../../input-context";
 import type { Block } from "./native";
@@ -31,9 +30,6 @@ const contextBlock = (text: string) => ({ type: "text" as const, text: wrapCakeC
 
 const imageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
 const isImageType = Schema.is(Schema.Literals(imageTypes));
-
-/** Whether another session sent this. Nobody there can see the queue or resume it. */
-export const fromAnotherSession = isCrossSessionInput;
 
 /** The message for Claude Code. `notes` are instructions from Cake for this turn only. */
 export function claudeMessage(
