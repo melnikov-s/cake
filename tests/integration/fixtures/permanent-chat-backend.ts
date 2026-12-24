@@ -14,6 +14,7 @@ import * as discussionSessions from "../../../src/domain/discussion-sessions/dis
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
+import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import { convertTopic } from "../../../src/domain/projects/projectChatTopic";
 import { createProjectChatScrollNavigator } from "../../../src/renderer/lib/project-chat-scroll-navigator";
 import { chatSections } from "../../../src/renderer/lib/transcript-task-sections";
@@ -164,10 +165,43 @@ const headings = (parts: readonly UiPart[]) =>
     section?.start ? [section.title ?? section.todoId] : [],
   );
 
+/** A scheduled message is sent once, and its schedule hears that the chat read it. */
+const scheduled = Effect.fn("Test.scheduled")(function* (chat: CakeSessionHandle, text: string) {
+  const schedule = yield* scheduledMessages.schedule({
+    targetSessionId: chatId,
+    text,
+    sendAt: new Date(Date.now() + 200).toISOString(),
+  });
+  yield* until("the schedule is done", scheduledMessages.list(chatId), (left) =>
+    left.every(({ id }) => id !== schedule.id),
+  );
+  yield* idle;
+  const rows = (yield* chat.snapshot()).parts.filter(
+    (part) => part.kind === "text" && part.role === "user" && part.text.includes(text),
+  );
+  assert.equal(rows.length, 1);
+});
+
 const firstRun = Effect.gen(function* () {
   const application = yield* ApplicationState;
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
+
+  // What the interface last heard about the running reply.
+  let busy: boolean | undefined;
+  yield* chat.lifecycle.pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if (event._tag === "Runtime" || event._tag === "StreamingChanged") busy = event.streaming;
+      }),
+    ),
+    Effect.forkChild,
+  );
+  const reported = until(
+    "the interface hears that the reply ended",
+    Effect.sync(() => busy),
+    (value) => value === false,
+  );
 
   // The first session: baseline, subject note, one saved message and reply.
   say("Hello to you.");
@@ -200,6 +234,7 @@ const firstRun = Effect.gen(function* () {
     ref: `cake://session/${chatId}?message=${answer.messageId}`,
   });
   assert.match(JSON.stringify(linked), /Hello to you\./);
+  yield* reported;
   step("first message");
 
   // The to-do list changes, and nothing before the newest message does.
@@ -223,6 +258,7 @@ const firstRun = Effect.gen(function* () {
   const next = request();
   assertPrefix(hello, next);
   assert.doesNotMatch(systemOf(next), /Write the changelog/);
+  yield* reported;
   step("same prefix");
 
   // Only the reasoning level changes.
@@ -246,6 +282,7 @@ const firstRun = Effect.gen(function* () {
   assert.ok(filed);
   const [topic] = yield* memory.subjects([filed.subjectId]);
   assert.equal(topic?.title, "Naming the release", JSON.stringify(request().messages.at(-1)));
+  yield* reported;
   step("memory tools");
 
   // Its heading shows at once, and changes while the chat is open.
@@ -352,11 +389,13 @@ const firstRun = Effect.gen(function* () {
     /permanent Project Chat[\s\S]*Naming the release/,
   );
   assert.equal((yield* sources).length, 6);
+  yield* scheduled(chat, "Checked on Claude");
   yield* chat.applyConfiguration(choose(first));
   yield* send(chat, "Back on Pi");
   assert.match(lastUser(request()), /Back on Pi$/);
   assert.match(systemOf(request()), /Naming the release/);
   assert.equal((yield* sources).length, 7);
+  yield* reported;
   step("switch to Claude and back");
 
   // Queue and stop.
@@ -774,6 +813,9 @@ const interrupted = Effect.gen(function* () {
   yield* idle;
   assert.equal((yield* saved).filter(({ text }) => text === "Too late to read").length, 1);
   step("steering");
+
+  yield* scheduled(chat, "Checked on Pi");
+  step("scheduled message");
 
   // A waiting message survives a model that cannot start, and runs once the user chose another.
   yield* holding(chat, "Before the switch");

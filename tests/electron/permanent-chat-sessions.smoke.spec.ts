@@ -129,6 +129,8 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
       await composer.press("Enter");
     };
 
+    const idle = () => expect(page.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+
     // Headings come from chat memory as the agent files each message.
     await send("When do we cut the release?");
     await expect(transcript.getByText("On Friday, once the checks pass.")).toBeVisible();
@@ -140,13 +142,14 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     await expect(transcript.getByRole("button", { name: /close topic|reopen topic/i })).toHaveCount(
       0,
     );
+    await idle();
     await capture("1-headings");
 
     await focus.click();
     await expect(page.getByText("I drafted three short paragraphs.").first()).toBeVisible();
     await expect(page.getByText("On Friday, once the checks pass.")).toHaveCount(0);
     await capture("2-focus");
-    await page.getByRole("button", { name: "All messages" }).click();
+    await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(transcript.getByText("On Friday, once the checks pass.")).toBeVisible();
 
     // The meter and its inspector are a view.
@@ -192,6 +195,7 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     await expect(transcript.getByText(/Echo:/).last()).toBeVisible();
     await expect(meter).not.toHaveAccessibleDescription(/the model changed/);
     expect(server.assistantRequests).toHaveLength(asked);
+    await idle();
     await capture("8-on-claude");
     expect(
       await app.evaluate(({ BrowserWindow }) =>

@@ -697,6 +697,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     result?: string,
   ) => {
     if (!running.delete(turnId)) return;
+    // The host does not announce that a settled turn was the last one.
+    if (running.size === 0) emit({ type: "streaming", streaming: false });
     emit({
       type: "settled",
       turnId,

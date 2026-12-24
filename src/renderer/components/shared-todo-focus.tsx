@@ -122,7 +122,18 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
   }, [depth, retry, revision, scope, store.id, streaming, todo.id, todo.revision, todos, visible]);
   const ranges = pages.toReversed().flatMap((page) => page.ranges);
   // Memory has the message being answered, but not yet its reply or its ID in the session.
-  const active = pages.length && store.streaming ? runningTodoParts(store.parts, todo.id) : [];
+  // When the reply is saved, both have it until the chat stops streaming.
+  const saved = new Set(
+    ranges.flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.kind === "text" && part.entryId ? [part.entryId] : [])),
+    ),
+  );
+  const active =
+    pages.length && store.streaming
+      ? runningTodoParts(store.parts, todo.id).filter(
+          (part) => !(part.kind === "text" && part.entryId && saved.has(part.entryId)),
+        )
+      : [];
   const local: CanonicalTranscriptBehavior = { ...behavior, store, hideTodoAssociations: true };
   const visibleParts = <T extends { kind: string }>(parts: readonly T[]) =>
     store.hideThinking ? parts.filter((part) => part.kind !== "reasoning") : parts;

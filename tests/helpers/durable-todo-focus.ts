@@ -6,7 +6,10 @@ import { todoMessageMatches } from "../../src/renderer/lib/todo-message-matches"
 /** Reads the ownership ranges that only Pi Durable projects onto its parts. */
 export function durableTodoMatches(part: UiPart, sessionId: string, todo: ProjectTodo): boolean {
   const range = part.taskFocus;
-  if (!range) return !part.taskAttributionPending && todoMessageMatches(part, sessionId, todo);
+  if (!range) {
+    const pending = part.kind === "text" && part.taskAttributionPending;
+    return !pending && todoMessageMatches(part, sessionId, todo);
+  }
   if (part.pendingIncoming) return false;
   if (
     part.kind === "text" &&
