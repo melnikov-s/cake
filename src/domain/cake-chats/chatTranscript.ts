@@ -52,7 +52,7 @@ export interface PermanentChat {
 const imported = ({ integration }: ChatSource) => integration === "pi-durable";
 const rowsPerPage = 200;
 
-const savedRow = (message: ChatMessage): UiPart => ({
+export const savedRow = (message: ChatMessage): UiPart => ({
   kind: "text",
   id: `saved:${message.key}`,
   role: message.role,
@@ -193,7 +193,9 @@ export function withSubjects(
     last = known.findLast((item) => item !== undefined) ?? last;
     return rows.slice(start, starts[turn + 1]).map((row, offset): UiPart => {
       const own = known[offset] ?? (isDialogueRow(row) ? label : undefined);
-      return own && row.kind === "text" ? { ...row, ...own } : row;
+      if (!own || row.kind !== "text") return row;
+      const { topic: _topic, taskTodoId: _todo, ...rest } = row;
+      return { ...rest, ...own };
     });
   });
 }

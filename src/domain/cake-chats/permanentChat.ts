@@ -79,7 +79,13 @@ interface Current {
   readonly handle: CakeSessionHandle;
   readonly scope: Scope.Closeable;
   /** The end of the transcript before this session. */
-  readonly earlier: { readonly parts: readonly UiPart[]; readonly cursor?: string };
+  readonly earlier: Earlier;
+}
+interface Earlier {
+  readonly parts: readonly UiPart[];
+  readonly cursor?: string;
+  /** The session it shows, whose messages can still move to other subjects. */
+  readonly sessionId?: string;
 }
 interface RunningTurn {
   readonly input: IntegrationInput;
@@ -196,6 +202,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** A side chat's agent and transcript have none. They tell the main chat about side chats. */
   const main = memoryScope.sideChatId === undefined;
   let times: Timeline = noTimeline;
+  /** The current session's `earlier` rows, under the subjects they have now. */
+  let earlierRows: readonly UiPart[] = [];
 
   const configuredLimit = () => runtime.cakeChatPreferences?.().contextLimitTokens;
   const now = Clock.currentTimeMillis;
@@ -244,7 +252,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // A session with older pages of its own shows those first.
     const earlier =
       base.historyCursor === undefined
-        ? (current?.earlier ?? idle)
+        ? current
+          ? { ...current.earlier, parts: earlierRows }
+          : idle
         : {
             parts: [],
             cursor: historyCursor({
@@ -300,10 +310,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const started = current?.setup?.configuration;
     return started !== undefined && !sameModel(started, next);
   };
-  let idle: Current["earlier"] = yield* page(chat);
+  let idle: Earlier = yield* page(chat);
   const snapshot = Effect.fn("PermanentChat.snapshot")(function* () {
-    if (current) times = yield* timeline(chat, current.source.sessionId);
-    else idle = yield* page(chat);
+    if (current) {
+      times = yield* timeline(chat, current.source.sessionId);
+      const { sessionId, parts } = current.earlier;
+      if (sessionId !== undefined)
+        earlierRows = withSubjects(parts, yield* timeline(chat, sessionId));
+    } else idle = yield* page(chat);
     return present(current ? yield* current.handle.snapshot() : undefined);
   });
   const publish = snapshot().pipe(
@@ -447,7 +461,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
     yield* memory.startSource(source, setup);
     const old = current;
-    yield* attach({ source, setup, earlier, ...opened });
+    yield* attach({
+      source,
+      setup,
+      earlier: { ...earlier, ...(old ? { sessionId: old.source.sessionId } : null) },
+      ...opened,
+    });
     idle = { parts: [] };
     yield* release(old);
     yield* Effect.logInfo("A permanent chat started a new session", { address, ...source });
@@ -465,7 +484,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       source,
       setup,
       earlier: older
-        ? yield* page(chat, historyCursor({ source: older.sessionId }))
+        ? {
+            ...(yield* page(chat, historyCursor({ source: older.sessionId }))),
+            sessionId: older.sessionId,
+          }
         : { parts: [] },
       ...opened,
     });

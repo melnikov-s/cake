@@ -3,7 +3,6 @@ import {
   CAKE_CHAT_SESSION_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import type { SharedTodoPosition } from "../../contracts/projects/shared-todo-conversation";
 import type { TodoResultOrigin } from "../../contracts/cake-chats/project-chat-sections";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-project-todos";
@@ -406,7 +405,7 @@ export class ProjectTodosStore extends Store<{
     id: string,
     sessionId: string,
     signal: AbortSignal,
-    before?: SharedTodoPosition,
+    before?: string,
   ) {
     return ClientContext.consume(this)!.projectTodos.focus(
       { scope, id, sessionId, ...(before ? { before } : null) },

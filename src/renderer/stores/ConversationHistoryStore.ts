@@ -138,14 +138,12 @@ export class ConversationHistoryStore extends Store<{
         );
       matched = !matches || matches.length > 0;
       if (todos && matches?.length) {
-        const ids = new Set(matches.flatMap((part) => part.taskFocus?.inputIds ?? []));
+        // The first loaded reply answers a message on this page.
+        const reply = model.uiParts.find((part) => part.kind === "text");
         continuesFocus =
-          ids.size > 0 &&
-          model.uiParts.some(
-            (part) =>
-              part.taskFocus?.inputIds.some((id) => ids.has(id)) &&
-              todos.some((todo) => todoMessageMatches(part, model.sessionId, todo)),
-          );
+          reply?.kind === "text" &&
+          reply.role === "assistant" &&
+          todos.some((todo) => todoMessageMatches(reply, model.sessionId, todo));
       }
       // Keep the common short gap ready. Beyond that, retain only cursors and
       // IDs, not every unrelated message body in a potentially huge chat.

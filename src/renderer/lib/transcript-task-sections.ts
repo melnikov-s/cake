@@ -1,3 +1,4 @@
+import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { TranscriptItem } from "../../utils/chat-transcript-items";
 
 import { isTranscriptHumanTurn } from "../../utils/chat-transcript-items";
@@ -128,6 +129,32 @@ export function chatSections(items: readonly TranscriptItem[]) {
     sections.push(section && { ...section, start: index === startIndex, startIndex });
   });
   return sections;
+}
+
+/** The rows of the discussions of these to-dos, with the activity and reports in them. */
+export function todoParts(parts: readonly UiPart[], todoIds: readonly string[]) {
+  const sections = chatSections(parts);
+  return parts.filter((part, index) => {
+    const todoId = sections[index]?.todoId;
+    return (
+      todoId !== undefined &&
+      todoIds.includes(todoId) &&
+      !part.pendingIncoming &&
+      !(
+        part.kind === "text" &&
+        (part.deliveryState === "queued" || part.deliveryState === "steering")
+      )
+    );
+  });
+}
+
+/** The newest turn, if it is about this to-do. */
+export function runningTodoParts(parts: readonly UiPart[], todoId: string) {
+  const start = parts.findLastIndex(
+    (part) => part.kind === "text" && part.role === "user" && !part.queuedInput,
+  );
+  const own = new Set(todoParts(parts, [todoId]));
+  return parts.slice(Math.max(0, start)).filter((part) => own.has(part));
 }
 
 /** Contiguous task attribution, not a regrouped/reordered transcript. */

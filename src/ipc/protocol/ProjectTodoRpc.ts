@@ -15,10 +15,7 @@ import {
   MessageReadInput,
   MessageReadResult,
 } from "../../contracts/conversations/message-reference";
-import {
-  SharedTodoPage,
-  SharedTodoPosition,
-} from "../../contracts/projects/shared-todo-conversation";
+import { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
 
 const scope = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const pageIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -28,7 +25,7 @@ export const ProjectTodoRpc = RpcGroup.make(
       sessionId: Schema.String,
       scope,
       id: ProjectTodo.fields.id,
-      before: Schema.optionalKey(SharedTodoPosition),
+      before: Schema.optionalKey(Schema.String),
     }),
     success: SharedTodoPage,
     error: ProjectError,

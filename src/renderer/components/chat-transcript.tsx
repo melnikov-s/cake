@@ -59,6 +59,7 @@ import {
 } from "../lib/project-chat-scroll-navigator";
 import {
   chatSections,
+  todoParts,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../lib/transcript-task-sections";
@@ -268,9 +269,19 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     projectChat && !history?.hasMore ? history?.initialPageError : undefined;
   const focusPending =
     initialFocusPending || (history?.hasMore && focusHistory.page?.kind !== "exhausted");
+  const discussed = new Set(
+    focused
+      ? todoParts(
+          store.parts,
+          focusedTodos.map(({ id }) => id),
+        )
+      : [],
+  );
   const matchingParts = focused
-    ? store.parts.filter((part) =>
-        focusedTodos.some((todo) => todoMessageMatches(part, store.id, todo)),
+    ? store.parts.filter(
+        (part) =>
+          discussed.has(part) ||
+          focusedTodos.some((todo) => todoMessageMatches(part, store.id, todo)),
       )
     : store.parts;
   // Keep the message owning an open fullscreen reader mounted until it closes.
@@ -294,7 +305,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     : parts;
   const showAssistantLoading =
     !historical &&
-    (!focused || matchingParts.some((part) => part.taskFocus?.active)) &&
+    (!focused || matchingParts.at(-1) === store.parts.at(-1)) &&
     chatWorkIsActive(
       parts,
       store.streaming,

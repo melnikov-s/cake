@@ -4,6 +4,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-ident
 import { messageReference } from "../../contracts/conversations/message-reference";
 import type { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import { runningTodoParts } from "../lib/transcript-task-sections";
 import { groupTranscriptParts } from "../../utils/chat-transcript-items";
 import type { ChatStore } from "../stores/ChatStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
@@ -120,31 +121,21 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
     return () => request.abort();
   }, [depth, retry, revision, scope, store.id, streaming, todo.id, todo.revision, todos, visible]);
   const ranges = pages.toReversed().flatMap((page) => page.ranges);
-  const committed = new Set(
-    ranges
-      .filter(({ position }) => position.sessionId === store.id)
-      .flatMap(({ parts }) => parts.map((part) => part.id)),
-  );
-  const active = pages.length
-    ? store.parts.filter(
-        (part) =>
-          part.taskFocus?.active && part.taskFocus.todoId === todo.id && !committed.has(part.id),
-      )
-    : [];
+  // Memory has the message being answered, but not yet its reply or its ID in the session.
+  const active = pages.length && store.streaming ? runningTodoParts(store.parts, todo.id) : [];
   const local: CanonicalTranscriptBehavior = { ...behavior, store, hideTodoAssociations: true };
   const visibleParts = <T extends { kind: string }>(parts: readonly T[]) =>
     store.hideThinking ? parts.filter((part) => part.kind !== "reasoning") : parts;
   const live = groupTranscriptParts(visibleParts(active));
-  const rangeKey = (sessionId: string, entryId: number) => `${sessionId}:${entryId}`;
   const request = todos.transcriptFocusRequest;
   useLayoutEffect(() => {
     if (!request || !pages.length) return;
     const newest = pages[0]?.ranges.at(-1);
-    const original = newest && newest.parts.findLast((part) => part.kind === "text");
+    const original = newest?.parts.at(-1);
     if (newest && original) {
-      const sessionId = newest.position.sessionId;
+      const { id, sessionId } = newest;
       const part = sessionId === store.id ? original.id : `${sessionId}:${original.id}`;
-      setOpeningSelection(`${rangeKey(sessionId, newest.position.entryId)}:${part}`);
+      setOpeningSelection(`${id}:${part}`);
     }
     todos.completeTranscriptFocusRequest();
   }, [pages, request, store.id, todos]);
@@ -238,41 +229,47 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
               No messages yet for this to-do.
             </p>
           )}
-          {ranges.map(({ position, parts }) => {
-            const source =
-              position.sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat";
-            const remote = position.sessionId !== store.id;
+          {ranges.map(({ id, sessionId, parts }) => {
+            const source = sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat";
+            const remote = sessionId !== store.id;
+            const linked = parts.find((part) => part.kind === "text" && part.entryId);
             const sourceBehavior: CanonicalTranscriptBehavior = remote
               ? {
                   store,
-                  messageReferenceSessionId: position.sessionId,
+                  messageReferenceSessionId: sessionId,
                   workspacePath: scope,
                   plainText: true,
                   hideTodoAssociations: true,
                 }
               : local;
             const rows = groupTranscriptParts(
-              visibleParts(parts).map((part) =>
-                remote ? { ...part, id: `${position.sessionId}:${part.id}` } : part,
-              ),
+              parts
+                .filter(
+                  (part) => remote || !active.length || (part.kind === "text" && part.entryId),
+                )
+                .map((part) => (remote ? { ...part, id: `${sessionId}:${part.id}` } : part)),
             );
             return (
               <section
-                key={`${position.sessionId}:${position.entryId}`}
+                key={`${sessionId}:${id}`}
                 aria-label={source}
                 data-slot="shared-todo-range"
                 className="min-w-0"
               >
                 <header className="mx-auto mb-2 w-full max-w-3xl border-t border-hairline pt-2 text-xs text-muted-foreground">
-                  <MarkdownLink
-                    href={messageReference(position.sessionId, String(position.entryId))}
-                    presentation="text"
-                    showSessionPurpose={false}
-                  >
-                    {source}
-                  </MarkdownLink>
+                  {linked?.kind === "text" && linked.entryId ? (
+                    <MarkdownLink
+                      href={messageReference(sessionId, linked.entryId)}
+                      presentation="text"
+                      showSessionPurpose={false}
+                    >
+                      {source}
+                    </MarkdownLink>
+                  ) : (
+                    source
+                  )}
                 </header>
-                {draw(rows, sourceBehavior, rangeKey(position.sessionId, position.entryId))}
+                {draw(rows, sourceBehavior, id)}
               </section>
             );
           })}

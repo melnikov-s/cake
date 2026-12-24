@@ -1,4 +1,6 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
+import type { ChatMessagePage } from "../../contracts/cake-chats/chat-memory";
+import type { UiPart } from "../../contracts/conversations/session-contract";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
@@ -6,16 +8,15 @@ import { parseSessionLink } from "../../contracts/conversations/message-referenc
 import type { ProjectTodoAssociation } from "../../contracts/projects/project-todos";
 import { accessibleTopicSessions } from "./projectTopicSources";
 import { read as readMessage } from "../conversations/messageReferences";
-import {
-  compareSharedTodoPosition,
-  type SharedTodoPosition,
-} from "../../contracts/projects/shared-todo-conversation";
+import { compareSharedTodoPosition } from "../../contracts/projects/shared-todo-conversation";
 import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { projectChatSessionId, projectLocation } from "./cakeChatLocations";
 import { lookup } from "../projects/projectTodos";
+import { savedRow } from "./chatTranscript";
 
 const denied = () =>
   new ProjectError({
@@ -137,42 +138,38 @@ const focusLinkedSources = Effect.fn("SharedTodo.linkedSources")(function* (
   return links.filter((link) => accessible.has(link.sessionId)).map((link) => link.ref);
 });
 
+/** Messages in one page of a to-do's conversation. */
+const pageSize = 40;
+
+/** What was said about a project to-do in its Project Chat and in Cake Chat, by time. */
 export const focus = Effect.fn("SharedTodo.focus")(function* (
   caller: string,
   scope: string,
   id: string,
-  configuration: CakeChatConfiguration["Service"],
-  before?: SharedTodoPosition,
+  before?: string,
 ) {
   const match = yield* findSharedTodo(caller, id, scope);
   if (!match) return yield* denied();
-  const durable = yield* CakeChatDurable;
-  const size = 12;
-  const { reads, linkedRefs } = yield* Effect.all(
-    {
-      reads: Effect.forEach(
-        sources(scope, configuration),
-        (source) =>
-          durable.todoRanges(source.directory, source.sessionId, match.todo, before, size + 1).pipe(
-            Effect.map((read) => ({ ...source, ...read })),
-            Effect.mapError(wrapSourceError),
-          ),
-        { concurrency: 2 },
-      ),
-      linkedRefs: focusLinkedSources(scope, match.todo),
-    },
-    { concurrency: 2 },
-  );
-  const sorted = reads
-    .flatMap(({ items }) => items)
-    .sort((a, b) => compareSharedTodoPosition(b.position, a.position));
-  const ranges = sorted.slice(0, size).reverse();
-  if (!(yield* revalidate(caller, match, reads))) return yield* denied();
-  return {
-    ranges,
-    before: sorted.length > size ? (ranges[0]?.position ?? null) : null,
-    linkedRefs,
-  };
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  const page: ChatMessagePage = Option.isSome(memory)
+    ? yield* memory.value
+        .subjectMessages({
+          subjectId: id,
+          limit: pageSize,
+          ...(before === undefined ? null : { before }),
+        })
+        .pipe(Effect.mapError(wrapSourceError))
+    : { messages: [] };
+  const linkedRefs = yield* focusLinkedSources(scope, match.todo);
+  // Reading the links takes time, in which access can end.
+  if (!(yield* findSharedTodo(caller, id, scope))) return yield* denied();
+  const ranges: { id: string; sessionId: string; parts: UiPart[] }[] = [];
+  for (const message of page.messages) {
+    const last = ranges.at(-1);
+    if (last?.sessionId === message.chatId) last.parts.push(savedRow(message));
+    else ranges.push({ id: message.key, sessionId: message.chatId, parts: [savedRow(message)] });
+  }
+  return { ranges, before: page.before ?? null, linkedRefs };
 });
 
 export const readFocusSource = Effect.fn("SharedTodo.readLinkedSource")(function* (

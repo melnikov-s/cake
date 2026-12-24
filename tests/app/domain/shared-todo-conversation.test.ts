@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -18,6 +22,10 @@ import { evidence, focus } from "../../../src/domain/cake-chats/sharedTodoConver
 import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
+import {
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../src/services/storage/ChatMemoryStorage";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
@@ -64,7 +72,7 @@ type SharedTodoTestServices =
   | CakeChatConfiguration
   | Layer.Success<typeof noLinkedSessions>;
 
-it("pages the same interleaved ranges in both chats and checks access for every page and recall", async () => {
+it("checks access for every recall of a shared to-do", async () => {
   let allowed = true;
   let revokeDuringRead = false;
   let duplicate = false;
@@ -106,26 +114,6 @@ it("pages the same interleaved ranges in both chats and checks access for every 
             }),
             Layer.succeed(CakeChatConfiguration, config),
             Layer.mock(CakeChatDurable, {
-              todoRanges: (_directory, sessionId, _todo, before, limit) =>
-                Effect.sync(() => {
-                  reads.push(sessionId);
-                  if (revokeDuringRead) allowed = false;
-                  const items = Array.from({ length: 10 }, (_, i) => ({
-                    position: {
-                      timestamp: i * 2 + (sessionId === global ? 0 : 1),
-                      sessionId,
-                      entryId: i + 1,
-                    },
-                    parts: [],
-                  }))
-                    .filter(
-                      ({ position }) =>
-                        before === undefined || position.timestamp < before.timestamp,
-                    )
-                    .reverse()
-                    .slice(0, limit);
-                  return { items, correctionRevision: 0 };
-                }),
               todoEvidence: (_directory, sessionId) =>
                 Effect.sync(() => {
                   reads.push(sessionId);
@@ -152,14 +140,6 @@ it("pages the same interleaved ranges in both chats and checks access for every 
         ),
       ),
     );
-  const first = await run(focus(project, scope, id, config));
-  expect(first).toEqual(await run(focus(global, scope, id, config)));
-  expect(first.ranges.map((range) => range.position.timestamp)).toEqual([
-    8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
-  ]);
-  const earlier = await run(focus(global, scope, id, config, first.before!));
-  expect(earlier.ranges.map((range) => range.position.timestamp)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-  expect(earlier.before).toBeNull();
   expect(
     (await run(evidence(global, id, "cobalt", true)))?.evidence.map((item) => item.source),
   ).toEqual(["Project Chat"]);
@@ -176,165 +156,230 @@ it("pages the same interleaved ranges in both chats and checks access for every 
     cakeChatSideChatSessionId(1, project),
     cakeChatSideChatSessionId(1),
   ]) {
-    await expect(run(focus(caller, scope, id, config))).rejects.toThrow(/not available/);
     expect(await run(evidence(caller, id, "cobalt", false))).toBeUndefined();
   }
-  await expect(run(focus(global, other, id, config))).rejects.toThrow(/not available/);
   allowed = false;
-  await expect(run(focus(global, scope, id, config, first.before!))).rejects.toThrow(
-    /not available/,
-  );
   expect(await run(evidence(global, id, "cobalt", false))).toBeUndefined();
   expect(reads).toHaveLength(beforeDenials);
 
   allowed = true;
   duplicate = true;
-  await expect(run(focus(project, scope, id, config))).rejects.toThrow(/not available/);
   expect(await run(evidence(global, id, "cobalt", false))).toBeUndefined();
   expect(reads).toHaveLength(beforeDenials);
 
   duplicate = false;
   revokeDuringRead = true;
-  await expect(run(focus(project, scope, id, config))).rejects.toThrow(/not available/);
-  expect(reads.length).toBeGreaterThan(beforeDenials);
-  allowed = true;
   expect(await run(evidence(global, id, "cobalt", false))).toBeUndefined();
+  expect(reads.length).toBeGreaterThan(beforeDenials);
 });
 
-it.each(["Focus removal", "evidence reassignment"] as const)(
-  "rejects originals corrected during shared reads (%s)",
-  async (scenario) => {
-    const storage = new MemoryStorage();
-    const harness = await Harness.open(
-      storage,
-      { models: durableModels().models, registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const secret = "Cobalt private correction";
-    const makeTodo = (todoId: string): ProjectTodo => ({
-      id: todoId,
-      title: "Scoped work",
-      description: "",
-      status: "",
-      state: "open",
-      revision: 1,
-      associations: [],
-    });
-    const original = makeTodo(id);
-    const reassigned = makeTodo("00000000-0000-4000-8000-000000000010");
-    const state = {
-      ...defaultApplicationState(),
-      projects: [
-        {
-          path: scope,
-          name: "Owner",
-          addedAt: "",
-          lastOpenedAt: "",
-          todos: { ...emptyProjectTodos(), items: [original, reassigned] },
-        },
-      ],
-    };
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      const entryId = await root.commit(async (tx) => {
-        const entry = await tx.appendEntry(UserEntry, root.id, {
-          model: [{ role: "user", content: secret, timestamp: 1 }],
-        });
-        (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(entry.id)] = {
-          pending: false,
-          todoId: id,
-        };
-        return String(entry.id);
-      }, BACKGROUND_CONTEXT);
-      const [correct] = taskAttributionOperations({
-        conversation: () => root,
-        todos: () => [original, reassigned],
+it("rejects originals corrected during a recall", async () => {
+  const storage = new MemoryStorage();
+  const harness = await Harness.open(
+    storage,
+    { models: durableModels().models, registry: createRegistry() },
+    BACKGROUND_CONTEXT,
+  );
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const secret = "Cobalt private correction";
+  const makeTodo = (todoId: string): ProjectTodo => ({
+    id: todoId,
+    title: "Scoped work",
+    description: "",
+    status: "",
+    state: "open",
+    revision: 1,
+    associations: [],
+  });
+  const original = makeTodo(id);
+  const reassigned = makeTodo("00000000-0000-4000-8000-000000000010");
+  const state = {
+    ...defaultApplicationState(),
+    projects: [
+      {
+        path: scope,
+        name: "Owner",
+        addedAt: "",
+        lastOpenedAt: "",
+        todos: { ...emptyProjectTodos(), items: [original, reassigned] },
+      },
+    ],
+  };
+  try {
+    const root = await harness.root(BACKGROUND_CONTEXT);
+    const entryId = await root.commit(async (tx) => {
+      const entry = await tx.appendEntry(UserEntry, root.id, {
+        model: [{ role: "user", content: secret, timestamp: 1 }],
       });
-      if (!correct) throw new Error("Missing correction operation");
-      const catalog = createDurableChatCatalog(
-        config.location.sessionDirectory,
-        harness,
-        storage,
-        global,
-      );
-      const fromCatalog = <A>(read: (signal: AbortSignal) => Promise<A>) =>
-        Effect.tryPromise({
-          try: read,
-          catch: (cause) => new DurableChatError({ operation: "fixture", message: String(cause) }),
-        });
-      const layer = Layer.mergeAll(
-        noLinkedSessions,
-        Layer.mock(ApplicationState, {
-          snapshot: () => state,
-          todoLifecycle: ApplicationState.makeTodoLifecycle(),
-        }),
-        Layer.mock(ProjectAccess, { isAllowed: () => Effect.succeed(true) }),
-        Layer.succeed(CakeChatConfiguration, config),
-        Layer.mock(CakeChatDurable, {
-          todoRanges: (_directory, sessionId, todo, before, limit) =>
-            fromCatalog(async (signal) => {
-              if (sessionId === global) {
-                const read = await catalog.todoRanges(todo, signal, before, limit);
-                started.resolve();
-                return read;
-              }
-              // Stall the second root after the first has already found the secret.
-              await release.promise;
-              return { items: [], correctionRevision: 0 };
-            }),
-          todoEvidence: (_directory, _sessionId, todo) =>
-            fromCatalog((signal) => catalog.todoEvidence(todo, signal)),
-          todoCorrectionRevision: (_directory, sessionId) =>
-            sessionId === global
-              ? fromCatalog((signal) => catalog.todoCorrectionRevision(signal))
-              : Effect.succeed(0),
-        }),
-      );
-      if (scenario === "evidence reassignment") {
-        const scan = storage.scanEntries.bind(storage);
-        vi.spyOn(storage, "scanEntries").mockImplementationOnce(async (...args) => {
-          started.resolve();
-          await release.promise;
-          return scan(...args);
-        });
-      }
-      const correctOwner = (todoId: string | null) =>
-        correct.execute(
-          { entryId, todoId },
-          {
-            signal: new AbortController().signal,
-            toolCallId: "correction",
-            runtime: { sessionId: global },
-          },
-        );
-      if (scenario === "Focus removal") {
-        const read = () =>
-          Effect.runPromise(focus(project, scope, id, config).pipe(Effect.provide(layer)));
-        const rejected = expect(read()).rejects.toThrow(/not available/);
-        await started.promise;
-        await correctOwner(null);
-        release.resolve();
-        await rejected;
-        expect((await read()).ranges).toEqual([]);
-      } else {
-        const read = (todoId: string) =>
-          Effect.runPromise(evidence(project, todoId, "cobalt", true).pipe(Effect.provide(layer)));
-        const pending = read(id);
-        await started.promise;
-        await correctOwner(reassigned.id);
-        release.resolve();
-        expect(await pending).toBeUndefined();
-        expect((await read(id))?.evidence).toEqual([]);
-        expect((await read(reassigned.id))?.evidence.map(({ excerpt }) => excerpt)).toEqual([
-          secret,
-        ]);
-      }
-      expect(original.revision).toBe(1);
-    } finally {
-      release.resolve();
-      await harness.close(BACKGROUND_CONTEXT);
+      (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(entry.id)] = {
+        pending: false,
+        todoId: id,
+      };
+      return String(entry.id);
+    }, BACKGROUND_CONTEXT);
+    const [correct] = taskAttributionOperations({
+      conversation: () => root,
+      todos: () => [original, reassigned],
+    });
+    if (!correct) throw new Error("Missing correction operation");
+    const catalog = createDurableChatCatalog(
+      config.location.sessionDirectory,
+      harness,
+      storage,
+      global,
+    );
+    const fromCatalog = <A>(read: (signal: AbortSignal) => Promise<A>) =>
+      Effect.tryPromise({
+        try: read,
+        catch: (cause) => new DurableChatError({ operation: "fixture", message: String(cause) }),
+      });
+    const layer = Layer.mergeAll(
+      noLinkedSessions,
+      Layer.mock(ApplicationState, {
+        snapshot: () => state,
+        todoLifecycle: ApplicationState.makeTodoLifecycle(),
+      }),
+      Layer.mock(ProjectAccess, { isAllowed: () => Effect.succeed(true) }),
+      Layer.succeed(CakeChatConfiguration, config),
+      Layer.mock(CakeChatDurable, {
+        todoEvidence: (_directory, _sessionId, todo) =>
+          fromCatalog((signal) => catalog.todoEvidence(todo, signal)),
+        todoCorrectionRevision: (_directory, sessionId) =>
+          sessionId === global
+            ? fromCatalog((signal) => catalog.todoCorrectionRevision(signal))
+            : Effect.succeed(0),
+      }),
+    );
+    {
+      const scan = storage.scanEntries.bind(storage);
+      vi.spyOn(storage, "scanEntries").mockImplementationOnce(async (...args) => {
+        started.resolve();
+        await release.promise;
+        return scan(...args);
+      });
     }
-  },
-);
+    const correctOwner = (todoId: string | null) =>
+      correct.execute(
+        { entryId, todoId },
+        {
+          signal: new AbortController().signal,
+          toolCallId: "correction",
+          runtime: { sessionId: global },
+        },
+      );
+    {
+      const read = (todoId: string) =>
+        Effect.runPromise(evidence(project, todoId, "cobalt", true).pipe(Effect.provide(layer)));
+      const pending = read(id);
+      await started.promise;
+      await correctOwner(reassigned.id);
+      release.resolve();
+      expect(await pending).toBeUndefined();
+      expect((await read(id))?.evidence).toEqual([]);
+      expect((await read(reassigned.id))?.evidence.map(({ excerpt }) => excerpt)).toEqual([secret]);
+    }
+    expect(original.revision).toBe(1);
+  } finally {
+    release.resolve();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+it("pages what both chats said about a to-do, and checks access for every page", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cake-shared-todo-"));
+  let allowed = true;
+  const state = {
+    ...defaultApplicationState(),
+    projects: [
+      {
+        path: scope,
+        name: "Owner",
+        addedAt: "",
+        lastOpenedAt: "",
+        todos: {
+          ...emptyProjectTodos(),
+          items: [
+            ProjectTodo.make({
+              id,
+              title: "Scoped work",
+              description: "",
+              status: "",
+              state: "open",
+              revision: 1,
+              associations: [],
+            }),
+          ],
+        },
+      },
+    ],
+  };
+  const layer = Layer.mergeAll(
+    noLinkedSessions,
+    makeChatMemoryStorageLive(directory),
+    Layer.mock(ApplicationState, {
+      snapshot: () => state,
+      todoLifecycle: ApplicationState.makeTodoLifecycle(),
+    }),
+    Layer.mock(ProjectAccess, { isAllowed: () => Effect.sync(() => allowed) }),
+  );
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const memory = yield* ChatMemoryStorage;
+        for (const chatId of [global, project])
+          yield* memory.startSource({
+            chatId,
+            sessionId: `session-${chatId}`,
+            integration: "pi",
+            startedAt: 0,
+            reason: "first",
+          });
+        yield* memory.save(
+          Array.from({ length: 50 }, (_, i) => {
+            const chatId = i === 20 || i === 49 ? global : project;
+            return {
+              key: `m${i}`,
+              chatId,
+              role: "user" as const,
+              text: `message ${i}`,
+              createdAt: i,
+              turnId: `t${i}`,
+              messageId: `e${i}`,
+              sourceSessionId: `session-${chatId}`,
+              subject: { _tag: "Todo" as const, id, chatId: project },
+            };
+          }),
+        );
+        const page = yield* focus(project, scope, id);
+        assert.deepEqual(page, yield* focus(global, scope, id));
+        assert.deepEqual(
+          page.ranges.map(({ id, sessionId, parts }) => [id, sessionId, parts.length]),
+          [
+            ["m10", project, 10],
+            ["m20", global, 1],
+            ["m21", project, 28],
+            ["m49", global, 1],
+          ],
+        );
+        assert(page.before);
+        const earlier = yield* focus(global, scope, id, page.before);
+        assert.equal(earlier.ranges.flatMap(({ parts }) => parts).length, 10);
+        assert.equal(earlier.before, null);
+        for (const [caller, project] of [
+          [otherProject, scope],
+          [cakeChatSideChatSessionId(1), scope],
+          [global, other],
+        ] as const)
+          assert.match(String(yield* Effect.flip(focus(caller, project, id))), /not available/);
+        allowed = false;
+        assert.match(
+          String(yield* Effect.flip(focus(global, scope, id, page.before))),
+          /not available/,
+        );
+      }).pipe(Effect.provide(layer)),
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

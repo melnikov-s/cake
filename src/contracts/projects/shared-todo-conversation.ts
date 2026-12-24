@@ -14,9 +14,16 @@ export const SharedTodoRange = Schema.Struct({
 });
 export interface SharedTodoRange extends Schema.Schema.Type<typeof SharedTodoRange> {}
 
+/** Consecutive messages of one chat. */
+export const SharedTodoMessages = Schema.Struct({
+  id: Schema.String,
+  sessionId: Schema.String,
+  parts: Schema.Array(uiPartSchema),
+});
+
 export const SharedTodoPage = Schema.Struct({
-  ranges: Schema.Array(SharedTodoRange),
-  before: Schema.NullOr(SharedTodoPosition),
+  ranges: Schema.Array(SharedTodoMessages),
+  before: Schema.NullOr(Schema.String),
   linkedRefs: Schema.Array(Schema.String),
 });
 export interface SharedTodoPage extends Schema.Schema.Type<typeof SharedTodoPage> {}

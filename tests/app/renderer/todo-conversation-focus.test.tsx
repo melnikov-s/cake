@@ -40,7 +40,8 @@ const user = (id: string, taskTodoId?: string | null): Extract<UiPart, { kind: "
   role: "user",
   text: id,
   status: "complete",
-  ...(taskTodoId === undefined ? { taskAttributionPending: true } : { taskTodoId }),
+  ...(taskTodoId === undefined ? null : { taskTodoId }),
+  ...(taskTodoId === null ? { topic: { id: "topic-casual", title: "Casual" } } : null),
 });
 const image = (id: string): UiPart => ({
   id,
@@ -79,11 +80,7 @@ for (const global of [false, true]) {
       sessions: [{ sessionId, title: "Chat", ...(global ? {} : { projectPath: "/cake" }) }],
     });
     const session = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
-    applyPartUpdate(
-      session.model.parts,
-      { ...user("1", a) },
-      sessionId,
-    );
+    applyPartUpdate(session.model.parts, { ...user("1", a) }, sessionId);
     const view = render(
       <StoreProvider store={fixture.root}>
         <ChatTranscript
@@ -129,13 +126,13 @@ for (const global of [false, true]) {
       answer("casual-answer"),
       user("a1", a),
       image("a1-shot"),
-      answer("a1-answer"),
+      { ...answer("a1-answer"), taskTodoId: a },
       user("b1", b),
       image("b1-shot"),
       image("b1-detail"),
-      answer("b1-answer"),
+      { ...answer("b1-answer"), taskTodoId: b },
       user("a2", a),
-      answer("a2-answer"),
+      { ...answer("a2-answer"), taskTodoId: a },
     ];
     using fixture = createRendererStoreFixture({
       projects: [global ? projectRecord({ path: "/cake" }) : project()],
@@ -145,7 +142,7 @@ for (const global of [false, true]) {
           focus: async ({ id }) => ({
             ranges: parts.flatMap((part, index) =>
               part.kind === "text" && part.taskTodoId === id
-                ? [{ position: { sessionId, entryId: index + 1, timestamp: index }, parts: [part] }]
+                ? [{ id: String(index), sessionId, parts: [part] }]
                 : [],
             ),
             before: null,
@@ -227,8 +224,11 @@ for (const global of [false, true]) {
       expect(await transcript.findByText("b1")).toBeDefined();
       expect(transcript.queryByText("a1")).toBeNull();
       expect(transcript.queryByText("casual-answer")).toBeNull();
-      expect(transcript.queryByText("b1-answer")).toBeNull();
-      expect(transcript.queryByRole("img", { name: "b1-shot.png" })).toBeNull();
+      expect(transcript.getByText("b1-answer")).toBeDefined();
+      // The shared conversation has the saved dialogue only.
+      expect(transcript.queryAllByRole("img", { name: "b1-shot.png" })).toHaveLength(
+        global ? 1 : 0,
+      );
       await u.click(panel.getByRole("button", { name: "Task A" }));
       // The selection bar alone titles focus: no duplicate heading or status row.
       await transcript.findByText("a1");
@@ -238,7 +238,7 @@ for (const global of [false, true]) {
       expect(transcript.queryByRole("button", { name: "Task A" })).toBeNull();
       expect(transcript.queryByRole("button", { name: "Task B" })).toBeNull();
       expect(transcript.queryByText("b1")).toBeNull();
-      expect(transcript.queryByText("a1-answer")).toBeNull();
+      expect(transcript.getByText("a1-answer")).toBeDefined();
       expect(store.focusedItems.map((item) => item.id)).toEqual([a]);
       const header = view.container.querySelector('[data-slot="selection-bar"]')!;
       expect(header.textContent).toContain("To-do:Task A");
@@ -248,14 +248,14 @@ for (const global of [false, true]) {
         Array.from(view.container.querySelectorAll("[data-transcript-anchor-id]")).map((row) =>
           row.getAttribute("data-transcript-anchor-id"),
         ),
-      ).toEqual(["a1", "a2"]);
+      ).toEqual(["a1", "a1-answer", "a2", "a2-answer"]);
       // Repeated sections become one expanded conversation, even if an earlier
       // occurrence was folded before focus. No minimize or collapse controls remain.
       expect(view.container.querySelector('[data-slot="task-section-disclosure"]')).toBeNull();
       expect(transcript.queryByRole("button", { name: "Task A" })).toBeNull();
       expect(transcript.getByText("a1")).toBeDefined();
       expect(transcript.getByText("a2")).toBeDefined();
-      // Neither direct navigation nor late untagged input can bypass focus.
+      // Neither direct navigation nor late input on another subject can bypass focus.
       act(() =>
         session.conversationSessionStore.chatStore.transcriptInteraction.navigateToMessage(
           "b1-answer",
@@ -263,7 +263,7 @@ for (const global of [false, true]) {
       );
       expect(transcript.queryByText("b1-answer")).toBeNull();
       act(() => {
-        applyPartUpdate(session.model.parts, user("pending"), sessionId);
+        applyPartUpdate(session.model.parts, user("pending", null), sessionId);
         applyPartUpdate(session.model.parts, answer("pending-answer"), sessionId);
       });
       expect(transcript.queryByText("pending")).toBeNull();
@@ -449,7 +449,7 @@ for (const entry of ["pointer", "Space"] as const) {
         open().focus();
         await u.keyboard(" ");
       }
-      expect(selected()).toBe("a-last");
+      expect(selected()).toBe("a-last-answer");
       expect(panel.getByRole("button", { name: "Task A" }).getAttribute("aria-pressed")).toBe(
         "true",
       );
@@ -472,7 +472,7 @@ for (const entry of ["pointer", "Space"] as const) {
         applyPartUpdate(session.model.parts, user("a-new", a), session.sessionId);
         applyPartUpdate(session.model.parts, answer("a-new-answer"), session.sessionId);
       });
-      expect(selected()).toBe("a-last");
+      expect(selected()).toBe("a-last-answer");
       await u.click(panel.getByRole("button", { name: "Task B" }));
       expect(selected()).toBeUndefined();
       expect(transcript.getByRole("status").textContent).toBe("No messages tagged to this to-do.");
@@ -527,7 +527,7 @@ it("filters exact message associations inside grouped history without session or
   try {
     act(() => session.todos.openConversation(session.todos.value!.items[0]!));
     expect(screen.getByText("tagged")).toBeDefined();
-    expect(screen.queryByText("untagged-answer")).toBeNull();
+    expect(screen.getByText("untagged-answer")).toBeDefined();
     expect(screen.queryByText("Source")).toBeNull();
     expect(screen.queryByText("Original history")).toBeNull();
     expect(screen.getByText("exact")).toBeDefined();

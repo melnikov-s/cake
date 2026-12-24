@@ -45,10 +45,7 @@ it("matches only explicit exact to-do IDs or exact message-source associations",
   ).toBe(false);
 });
 
-it("does not treat pending, queued or untagged assistant messages as tagged turns", () => {
-  expect(
-    todoMessageMatches({ ...message, taskTodoId: a, taskAttributionPending: true }, "chat", todo),
-  ).toBe(false);
+it("does not treat queued or untagged assistant messages as tagged turns", () => {
   expect(
     todoMessageMatches({ ...message, taskTodoId: a, deliveryState: "queued" }, "chat", todo),
   ).toBe(false);

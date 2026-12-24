@@ -32,7 +32,7 @@ const task = (associations: readonly ProjectTodo["associations"][number][] = [])
   revision: 0,
   associations,
 });
-const message = (text: string, taskTodoId?: string): UiPart => ({
+const message = (text: string, taskTodoId?: string): Extract<UiPart, { kind: "text" }> => ({
   id: text,
   kind: "text",
   text,
@@ -95,7 +95,7 @@ it("opens directly on the shared range without replacing or advancing the local 
   expect(model.earlierParts).toHaveLength(0);
   await act(async () =>
     finalPage.resolve({
-      ranges: [{ position: { sessionId: projectChatId, entryId: 1, timestamp: 1 }, parts: [old] }],
+      ranges: [{ id: "1", sessionId: projectChatId, parts: [old] }],
       before: null,
       linkedRefs: [],
     }),
@@ -113,74 +113,72 @@ it("opens directly on the shared range without replacing or advancing the local 
   expect(model.historyCursor).toBe("1");
 });
 
-it("renders the complete shared range and its worklog before paging to a separate older range", async () => {
-  const range = { inputIds: ["a-input"], todoId };
-  const tool = (id: string, taskFocus: UiPart["taskFocus"]): UiPart => ({
+it("shows the running reply after the saved messages, and pages to older ones", async () => {
+  const saved = (text: string) => ({
+    ...message(text, todoId),
+    id: `saved:${text}`,
+    entryId: text,
+  });
+  const focus = vi.fn<Client["projectTodos"]["focus"]>(async ({ before }) =>
+    before
+      ? {
+          ranges: [{ id: "older", sessionId: projectChatId, parts: [saved("Earlier message")] }],
+          before: null,
+          linkedRefs: [],
+        }
+      : {
+          ranges: [
+            {
+              id: "newer",
+              sessionId: projectChatId,
+              parts: [
+                saved("Saved question"),
+                // Its session has not given it an ID yet.
+                { ...saved("Running question"), entryId: undefined },
+              ],
+            },
+          ],
+          before: "2-2",
+          linkedRefs: [],
+        },
+  );
+  using f = renderFocus(task(), { projectTodos: { focus } });
+  const { model, todos } = f.session;
+  const tool = (id: string): UiPart => ({
     id,
     kind: "tool",
     name: id,
     input: "",
     state: "success",
-    taskFocus,
   });
-  const own = tool("owned_lookup", range);
-  const foreign = tool("unrelated_lookup", { inputIds: ["b-input"] });
-  const input = { ...message("First prompt in the sliced range"), taskFocus: range };
-  const previous = {
-    ...message("Earlier separate range"),
-    taskFocus: { inputIds: ["previous-a"], todoId },
-  };
-  const reply: UiPart = {
-    id: "a-reply",
-    kind: "text",
-    role: "assistant",
-    text: "Latest reply",
-    status: "complete",
-    taskFocus: range,
-  };
-  const position = { sessionId: projectChatId, entryId: 2, timestamp: 2 };
-  const focus = vi.fn<Client["projectTodos"]["focus"]>(async ({ before }) =>
-    before
-      ? {
-          ranges: [{ position: { ...position, entryId: 1, timestamp: 1 }, parts: [previous] }],
-          before: null,
-          linkedRefs: [],
-        }
-      : { ranges: [{ position, parts: [input, own, reply] }], before: position, linkedRefs: [] },
-  );
-  using f = renderFocus(task(), { projectTodos: { focus } });
-  const { model, todos } = f.session;
   act(() => {
-    applyPartUpdate(model.parts, foreign, projectChatId);
+    model.streaming = true;
+    for (const part of [
+      { ...message("Other topic"), taskTodoId: null, topic: { id: "topic-a", title: "Other" } },
+      tool("unrelated_lookup"),
+      message("Running question", todoId),
+      tool("owned_lookup"),
+      {
+        ...message("Reply in progress", todoId),
+        role: "assistant" as const,
+        status: "streaming" as const,
+      },
+    ])
+      applyPartUpdate(model.parts, part, projectChatId);
     todos.selectConversation(todoId);
   });
-  expect(await screen.findByText("First prompt in the sliced range")).toBeDefined();
+  expect(await screen.findByText("Saved question")).toBeDefined();
+  expect(screen.getAllByText("Running question")).toHaveLength(1);
+  expect(screen.getByText("Reply in progress")).toBeDefined();
+  expect(screen.queryByText("Other topic")).toBeNull();
   const log = document.querySelector('[data-slot="activity-group"]')!;
   await userEvent.setup().click(log.querySelector("summary")!);
   expect(log.querySelector('[data-part-id="owned_lookup"]')).not.toBeNull();
   expect(log.querySelector('[data-part-id="unrelated_lookup"]')).toBeNull();
-  const resumed: UiPart = {
-    ...reply,
-    id: "resumed",
-    text: "Recovered live reply",
-    status: "streaming",
-    taskFocus: { ...range, active: true },
-  };
-  act(() => {
-    applyPartUpdate(model.parts, resumed, projectChatId);
-    applyPartUpdate(
-      model.parts,
-      { ...resumed, id: "unknown", text: "Unproven live reply", taskFocus: { inputIds: [] } },
-      projectChatId,
-    );
-  });
-  expect(screen.getByText("Recovered live reply")).toBeDefined();
-  expect(screen.queryByText("Unproven live reply")).toBeNull();
-  expect(screen.queryByText("Earlier separate range")).toBeNull();
+  expect(screen.queryByText("Earlier message")).toBeNull();
   await userEvent.setup().click(await screen.findByRole("button", { name: "Show more" }));
-  expect(await screen.findByText("Earlier separate range")).toBeDefined();
-  expect(focus.mock.calls.at(-1)?.[0].before).toEqual(position);
-  expect(model.uiParts.map((part) => part.id)).toEqual([foreign.id, "resumed", "unknown"]);
+  expect(await screen.findByText("Earlier message")).toBeDefined();
+  expect(focus.mock.calls.at(-1)?.[0].before).toBe("2-2");
 });
 
 it.each(["readable", "denied", "wrong original"] as const)(
