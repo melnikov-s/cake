@@ -17,8 +17,6 @@ import type {
   PiSessionSummary,
 } from "../../contracts/conversations/session-contract";
 import { type CakeSessionRuntime } from "./runtime/cake-session-runtime";
-import {
-} from "../../contracts/cake-chats/cake-chat-identity";
 import { createSessionRuntimeHandle } from "./session-runtime-handle";
 import {
   makeSessionRuntimeRegistry,
@@ -694,45 +692,45 @@ export const makeCakeSessionRuntimesLive = (
       return makeCakeSessionRuntimesLayer({
         sessionIds: (query) =>
           streamWorkspaceSessionIds(query.workingDirectory, query.sessionDirectory, {
-                direct: query.direct,
-                excludedSessionIds: query.excludedSessionIds,
-              }),
+            direct: query.direct,
+            excludedSessionIds: query.excludedSessionIds,
+          }),
         catalog: (query) =>
           streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory, {
-                direct: query.direct,
-                excludedSessionIds: query.excludedSessionIds,
-              }),
+            direct: query.direct,
+            excludedSessionIds: query.excludedSessionIds,
+          }),
         catalogEntry: (query, sessionId, fileSnapshot) =>
           Effect.tryPromise({
-                try: () =>
-                  loadWorkspacePiSessionSummary(
-                    query.workingDirectory,
-                    sessionId,
-                    query.sessionDirectory,
-                    {
-                      direct: query.direct,
-                      fileSnapshot,
-                    },
-                  ),
-                catch: (cause) => cause,
-              }),
+            try: () =>
+              loadWorkspacePiSessionSummary(
+                query.workingDirectory,
+                sessionId,
+                query.sessionDirectory,
+                {
+                  direct: query.direct,
+                  fileSnapshot,
+                },
+              ),
+            catch: (cause) => cause,
+          }),
         inspect: (target, options) =>
           Effect.tryPromise({
-                  try: () =>
-                    loadWorkspacePiSessionPreview(
-                      target.workingDirectory,
-                      target.sessionId,
-                      target.sessionDirectory,
-                      target.direct,
-                      options,
-                    ),
-                  catch: (cause) => cause,
-                }),
+            try: () =>
+              loadWorkspacePiSessionPreview(
+                target.workingDirectory,
+                target.sessionId,
+                target.sessionDirectory,
+                target.direct,
+                options,
+              ),
+            catch: (cause) => cause,
+          }),
         createRuntime: (options) =>
           Effect.tryPromise({
-                  try: () => createRuntime(options),
-                  catch: (cause) => cause,
-                }),
+            try: () => createRuntime(options),
+            catch: (cause) => cause,
+          }),
         changelog: () => Effect.sync(loadPiChangelog),
         durableArtifactReferences: loadDurableArtifactReferences,
       });

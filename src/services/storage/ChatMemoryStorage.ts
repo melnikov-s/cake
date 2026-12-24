@@ -358,17 +358,23 @@ function makeOperations(db: DatabaseSync) {
         "DELETE FROM subjects WHERE kind = 'topic' AND NOT EXISTS (SELECT 1 FROM messages WHERE subject_id = subjects.id)",
       )
       .run();
-  const newestUserSubject = (scope: ChatScope) => {
+  /** The subject of the newest turn. The user can start one without a message, by opening a to-do. */
+  const newestTurnSubject = (scope: ChatScope) => {
     const row = db
       .prepare(
-        `SELECT subject_id AS id FROM messages WHERE chat_id = ? AND side_chat_id IS ? AND role = 'user'
-           AND merged_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+        `SELECT subject_id AS id FROM messages m WHERE chat_id = ? AND side_chat_id IS ?
+           AND merged_at IS NULL
+           AND (role = 'user' OR turn_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM messages asked WHERE asked.chat_id = m.chat_id
+               AND asked.side_chat_id IS m.side_chat_id AND asked.turn_id = m.turn_id
+               AND asked.role = 'user'))
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
       )
       .get(...inScope(scope));
     return decodeId(row)?.id;
   };
   const currentId = (scope: ChatScope) =>
-    newestUserSubject(scope) ?? newestUserSubject({ chatId: scope.chatId });
+    newestTurnSubject(scope) ?? newestTurnSubject({ chatId: scope.chatId });
   const messageSubject = (message: ChatMessageSave) => {
     const { subject, chatId, turnId } = message;
     if (subject._tag !== "SameTurn") return resolveTarget(chatId, subject);

@@ -65,9 +65,28 @@ export const savedRow = (message: ChatMessage): UiPart => ({
     : null),
 });
 
+/** A worker's report is a message in a permanent chat, not a note about the session. */
+export function reportMessage(part: UiPart): UiPart {
+  if (part.kind !== "context" || !part.subagentReport) return part;
+  const { id, text, subagentReport } = part;
+  const entryId = /^entry-(.+)-custom$/.exec(id)?.[1];
+  return {
+    id,
+    kind: "text",
+    role: "user",
+    text,
+    status: "complete",
+    renderAs: "markdown",
+    subagentReport,
+    ...(entryId ? { entryId } : null),
+  };
+}
+
 /** Queued rows belong to the chat's own queue. A request that only continues is shown once. */
 export function sourceRows(parts: readonly UiPart[], continues: boolean) {
-  const rows = parts.filter((part) => !(part.kind === "text" && part.queuedInput));
+  const rows = parts
+    .filter((part) => !(part.kind === "text" && part.queuedInput))
+    .map(reportMessage);
   const request = continues
     ? rows.findIndex((part) => part.kind === "text" && part.role === "user")
     : -1;
@@ -164,6 +183,7 @@ const isDialogueRow = (row: UiPart) =>
   row.kind === "text" &&
   !(row.crossSession || row.subagentReport || row.agentSource || row.scheduled);
 const labelOf = (row: UiPart, { subjects }: Timeline, waiting: ReadonlyMap<string, string>) => {
+  if (row.kind === "context" && row.taskTodoId) return { taskTodoId: row.taskTodoId };
   if (row.kind !== "text") return undefined;
   const own = row.entryId === undefined ? undefined : subjects.byMessage.get(row.entryId);
   if (own) return own;

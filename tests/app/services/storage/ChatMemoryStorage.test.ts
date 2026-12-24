@@ -273,6 +273,18 @@ describe("ChatMemoryStorage", () => {
     ),
   );
 
+  it.effect("stays on the to-do the user opened, but a late reply does not move the chat", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const current = Effect.map(memory.currentSubject({ chatId }), (subject) => subject?.id);
+        yield* memory.save([user("t1", 10, newTopic("main")), reply("opened", 20, todo)]);
+        expect(yield* current).toBe(todoId);
+        yield* memory.save([user("t2", 30, newTopic("later")), reply("t1", 40, todo)]);
+        expect(yield* current).toBe("topic-later");
+      }),
+    ),
+  );
+
   it.effect("keeps a side chat out of memory until it is merged", () =>
     withMemory((memory) =>
       Effect.gen(function* () {

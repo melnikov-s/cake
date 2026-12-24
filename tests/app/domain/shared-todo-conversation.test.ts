@@ -10,7 +10,10 @@ import {
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { ProjectTodo, emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
-import { projectChatSessionId, projectLocation } from "../../../src/domain/cake-chats/cakeChatLocations";
+import {
+  projectChatSessionId,
+  projectLocation,
+} from "../../../src/domain/cake-chats/cakeChatLocations";
 import { focus } from "../../../src/domain/cake-chats/sharedTodoConversation";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
@@ -84,7 +87,10 @@ it("pages what both chats said about a to-do, and checks access for every page",
       },
     ],
   };
-  const location = { workingDirectory: directory, sessionDirectory: join(directory, "global-chat") };
+  const location = {
+    workingDirectory: directory,
+    sessionDirectory: join(directory, "global-chat"),
+  };
   const layer = Layer.mergeAll(
     noLinkedSessions,
     DurableChatImports.layer,

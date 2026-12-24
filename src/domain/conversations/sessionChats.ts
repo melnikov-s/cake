@@ -590,9 +590,7 @@ export const chatSubjects = ({
   sessionId,
   limit,
 }: SessionChatTarget & { readonly limit: number }) =>
-  readMemory("chatSubjects", sessionId, (scope) =>
-    browseSubjects(scope, limit),
-  );
+  readMemory("chatSubjects", sessionId, (scope) => browseSubjects(scope, limit));
 
 /** What was said about a subject. A side chat also sees its own messages. */
 export const subjectMessages = ({

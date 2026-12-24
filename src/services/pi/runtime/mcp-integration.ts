@@ -44,10 +44,7 @@ export interface CakeMcpIntegrationOptions {
  */
 export function createCakeMcpExtensions(options: CakeMcpIntegrationOptions) {
   const { runtime } = options;
-  if (
-    (runtime.auxiliary && !runtime.projectInvestigation) ||
-    runtime.tools !== undefined
-  )
+  if ((runtime.auxiliary && !runtime.projectInvestigation) || runtime.tools !== undefined)
     return [];
   if (resolve(getAgentDir()) !== resolve(runtime.agentDir))
     throw new Error("Pi's global agent directory must match Cake's backend agent directory");

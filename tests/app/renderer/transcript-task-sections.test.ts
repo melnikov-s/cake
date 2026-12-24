@@ -104,6 +104,18 @@ it("starts a heading where the subject of a message or reply changes", () => {
   ]);
 });
 
+it("starts a heading where the user opened a to-do", () => {
+  const parts: UiPart[] = [
+    filed(user("first"), copy),
+    { kind: "context", id: "opened", title: "Discussing", text: "B", taskTodoId: "B" },
+    { ...answer("streaming"), status: "streaming" },
+  ];
+  expect(headings(parts)).toEqual([
+    ["first", "Copy"],
+    ["opened", "B"],
+  ]);
+});
+
 it("gives a page that starts inside a turn the subject of its reply", () => {
   const report: UiPart = { ...user("report"), subagentReport: researchOrigin };
   expect(headings([report, filed(answer("reply"), copy), user("next", "A")])).toEqual([

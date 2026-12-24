@@ -324,6 +324,8 @@ export const uiPartSchema = Schema.Union([
     text: boundedText,
     /** An explicit application-admitted task discussion, not a human message. */
     taskTodoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
+    /** A worker's report to this session. A permanent chat shows it as a message. */
+    subagentReport: Schema.optionalKey(SubagentReportOrigin),
   }),
   Schema.Struct({
     ...partBase,

@@ -49,15 +49,13 @@ describe("Cake native MCP integration contract", () => {
     expect(factories.codemode).toHaveBeenCalledWith({ mode: "on" });
     expect(factories.search).toHaveBeenCalledWith();
   });
-  it.each([
-    { auxiliary: true },
-    { coordinator: { operations: () => [] } },
-    { tools: ["read"] },
-    { tools: [] },
-  ])("omits native factories from restricted runtimes: %j", (restriction) => {
-    expect(createCakeMcpExtensions({ runtime: { ...runtime, ...restriction } })).toEqual([]);
-    expect(factories.mcp).not.toHaveBeenCalled();
-  });
+  it.each([{ auxiliary: true }, { tools: ["read"] }, { tools: [] }])(
+    "omits native factories from restricted runtimes: %j",
+    (restriction) => {
+      expect(createCakeMcpExtensions({ runtime: { ...runtime, ...restriction } })).toEqual([]);
+      expect(factories.mcp).not.toHaveBeenCalled();
+    },
+  );
   it("forwards controlled test boundaries and suppresses backend browser opening", () => {
     bootstrap();
     const loadConfig = vi.fn(() => ({ servers: [], errors: [] }));

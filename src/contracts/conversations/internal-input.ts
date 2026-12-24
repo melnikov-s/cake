@@ -26,11 +26,15 @@ export const InternalInput = Schema.TaggedUnion({
   RecommendedTodo: {
     todoId: Schema.String,
     title: Schema.String,
+    /** The turn it starts, which the interface scrolls to. */
+    turnId: Schema.optionalKey(Schema.String),
   },
   /** The user opened one to-do's attention; carries that to-do's held reports. */
   AttentionItem: {
     todoId: Schema.String,
     title: Schema.String,
+    /** The turn it starts, which the interface scrolls to. */
+    turnId: Schema.optionalKey(Schema.String),
     updates: Schema.optionalKey(Schema.Array(AgentUpdate)),
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
   },

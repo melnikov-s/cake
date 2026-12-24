@@ -46,6 +46,27 @@ it("names an opened attention item and counts, never inlines, its held reports",
   expect(passiveNoticeParts({ ...opened, updates: [update("a")] })).toHaveLength(1);
 });
 
+it("shows which to-do the user opened, under the ID that the interface scrolls to", () => {
+  const message = { role: "user", content: "Hidden model prompt", timestamp: 1 };
+  const project = (origin: AutomaticInput) =>
+    partsFromMessage(message, "entry-1", false, "1", false, undefined, undefined, origin);
+  const opened = { todoId: "todo", title: "Review merge fix" };
+  const row = {
+    kind: "context",
+    title: "Discussing",
+    text: "Review merge fix",
+    taskTodoId: "todo",
+  };
+  expect(project({ _tag: "AttentionItem", ...opened, turnId: "turn" }).at(-1)).toEqual({
+    ...row,
+    id: "task-discussion-turn",
+  });
+  expect(project({ _tag: "RecommendedTodo", ...opened }).at(-1)).toMatchObject(row);
+  expect(project({ _tag: "UpdateBatch", notices: [] })).not.toContainEqual(
+    expect.objectContaining({ kind: "context" }),
+  );
+});
+
 it("keeps the genuine batch path: contents when present, the generic label only when empty", () => {
   expect(queued({ _tag: "UpdateBatch", notices: [] })).toMatchObject({
     text: "Batched updates",

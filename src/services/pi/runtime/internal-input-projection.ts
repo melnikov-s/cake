@@ -1,10 +1,12 @@
 import { Option, Schema } from "effect";
+import { taskDiscussionPartId } from "../../../contracts/cake-chats/cake-chat-identity";
 import { sessionDigestParts } from "../../../contracts/cake-chats/session-digest-reminder";
 import { splitContextReminders } from "./session-context-reminders";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { InternalInput } from "../../../contracts/conversations/internal-input";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 import type { AgentUpdate } from "../../../contracts/conversations/agent-update";
+import { SubagentReportOrigin } from "../../../contracts/subagents/subagent-data";
 import { parseCrossSessionMessage } from "../../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 
@@ -104,8 +106,15 @@ export function isTopicHumanInput(text: string, origin?: InternalInput) {
 export const subagentCompletionType = "cake.subagent-completion";
 
 /** The consumed worker report as transcript context, never as user-authored text. */
-export function subagentCompletionPart(id: string, text: string): UiPart {
-  return { id, kind: "context", title: subagentCompletionType, text };
+export function subagentCompletionPart(id: string, text: string, details: unknown): UiPart {
+  const report = Schema.decodeUnknownOption(SubagentReportOrigin)(details);
+  return {
+    id,
+    kind: "context",
+    title: subagentCompletionType,
+    text,
+    ...(Option.isSome(report) ? { subagentReport: report.value } : null),
+  };
 }
 
 /**
@@ -145,6 +154,20 @@ export function queuedAutomaticInputPart(
       ? { queuedInput: { ...row.queuedInput, text, internal: origin._tag } }
       : null),
   };
+}
+
+/** The to-do that the user opened from the chat, over the agent's answer about it. */
+export function openedTodoParts(origin: InternalInput | undefined, baseId: string): UiPart[] {
+  if (origin?._tag !== "AttentionItem" && origin?._tag !== "RecommendedTodo") return [];
+  return [
+    {
+      id: origin.turnId ? taskDiscussionPartId(origin.turnId) : `${baseId}-discussion`,
+      kind: "context",
+      title: "Discussing",
+      text: origin.title,
+      taskTodoId: origin.todoId,
+    },
+  ];
 }
 
 /** Names the opened to-do; its held reports are counted, not inlined. */

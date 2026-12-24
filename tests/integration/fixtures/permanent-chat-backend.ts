@@ -39,6 +39,7 @@ import {
 } from "../../electron/fixtures/fixture-model";
 import { assistant, durableModel, user, writeDurableChat } from "../../helpers/durableChatDatabase";
 import { installFakeClaude } from "../../helpers/fakeClaude";
+import { researchOrigin } from "../../fixtures/subagent-report";
 
 // One Project Chat on the production backend, from its first message through every way in which
 // it changes its session. Pi is real and talks to a local model server. Claude is the fake one.
@@ -806,9 +807,15 @@ const interrupted = Effect.gen(function* () {
     delivery: "prompt",
     attachments: [],
     markdown: false,
-    internal: { _tag: "SubagentCompletion", details: {} },
+    internal: { _tag: "SubagentCompletion", details: researchOrigin },
   });
   yield* idle;
+  const [report] = (yield* chat.snapshot()).parts.filter(
+    (part) => part.kind === "text" && part.subagentReport,
+  );
+  assert.ok(report?.kind === "text" && report.entryId);
+  assert.equal(report.text, "Worker report: all checks pass");
+  assert.equal(report.subagentReport?.handleId, researchOrigin.handleId);
   assert.match(lastUser(request()), /^Worker report: all checks pass/);
   assert.deepEqual(
     (yield* saved).map(({ role, text }) => `${role}: ${text}`),
@@ -836,6 +843,44 @@ const interrupted = Effect.gen(function* () {
     /<cake-subject[\s\S]*Current subject: to-do 00000000-0000-4000-8000-0000000000b1[\s\S]*Which login page\?$/,
   );
   step("message from a to-do");
+
+  // Opening a to-do's attention moves the chat back to it, and the next message stays there.
+  script.push({
+    reply: fixtureCakeCall("elsewhere", {
+      command: "memory.set-subject",
+      input: { newTopic: "Something else" },
+    }),
+  });
+  yield* send(chat, "Something else for a moment");
+  say("Decide between two pages.");
+  const openedTurn = crypto.randomUUID();
+  yield* chat.submit({
+    turnId: openedTurn,
+    text: "The user opened this to-do's attention",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: {
+      _tag: "AttentionItem",
+      todoId: "00000000-0000-4000-8000-0000000000b1",
+      title: "Fix the login page",
+      turnId: openedTurn,
+    },
+  });
+  yield* idle;
+  const opened = (yield* chat.snapshot()).parts;
+  assert.deepEqual(
+    opened.flatMap((part) => (part.kind === "context" && part.taskTodoId ? [part.id] : [])),
+    [`task-discussion-${openedTurn}`],
+  );
+  assert.equal(headings(opened).at(-1), "00000000-0000-4000-8000-0000000000b1");
+  assert.ok(!words(opened).some((row) => row.includes("The user opened")));
+  yield* send(chat, "The first one");
+  assert.match(
+    lastUser(request()),
+    /Current subject: to-do 00000000-0000-4000-8000-0000000000b1[\s\S]*The first one$/,
+  );
+  step("opened attention");
 
   // Steering joins the reply. A steer that nobody read goes back to the queue on a stop.
   yield* holding(chat, "Do it slowly");

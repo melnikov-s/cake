@@ -61,7 +61,6 @@ export function projectSessionEntries(
   branchEntries: readonly SessionEntry[] = entries,
   options: {
     live?: boolean;
-    taskDiscussions?: ReadonlyMap<string, Extract<UiPart, { kind: "context" }>>;
     projectMessagePart?: (entryId: string, part: UiPart) => UiPart;
   } = {},
 ) {
@@ -225,6 +224,7 @@ export function projectSessionEntries(
           subagentCompletionPart(
             `entry-${entry.id}-custom`,
             textFromContent(entry.message.content),
+            internal.details,
           ),
         );
         continue;
@@ -260,8 +260,6 @@ export function projectSessionEntries(
             : visible,
         );
       }
-      const discussion = options.taskDiscussions?.get(entry.id);
-      if (discussion) append(discussion);
       continue;
     }
     if (entry.type === "branch_summary") {

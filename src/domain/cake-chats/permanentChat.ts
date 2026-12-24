@@ -61,6 +61,7 @@ import {
   firstTime,
   historyCursor,
   page,
+  reportMessage,
   sourceRows,
   withNotes,
   withSubjects,
@@ -393,7 +394,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         // A snapshot overtakes the session's events, so a live row can come after its saved one.
         const message = messageKey(event.part);
         if (message && !message.saved && savedMessages.has(message.key)) return;
-        emit({ ...event, part: labelled(event.part) });
+        emit({ ...event, part: labelled(reportMessage(event.part)) });
         return;
       }
       case "usage-updated":
@@ -564,11 +565,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
   const noNotes = { texts: [], keys: [] };
 
-  /** The to-do the user wrote the message for, for example from its Focus. */
-  const pickedTodo = ({ internal }: RuntimeRecoveryInput) =>
-    internal?._tag === "UserWithReminders" && internal.selectedTodoId
-      ? todoTarget(chatId, internal.selectedTodoId)
-      : Effect.succeed(undefined);
+  /** The to-do the user wrote from, or opened in the chat. */
+  const pickedTodo = ({ internal }: RuntimeRecoveryInput) => {
+    const id =
+      internal?._tag === "UserWithReminders"
+        ? internal.selectedTodoId
+        : internal?._tag === "AttentionItem" || internal?._tag === "RecommendedTodo"
+          ? internal.todoId
+          : undefined;
+    return id ? todoTarget(chatId, id) : Effect.succeed(undefined);
+  };
 
   const remember = Effect.fn("PermanentChat.remember")(function* (
     input: RuntimeRecoveryInput,
@@ -815,6 +821,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         messageId: entryId,
         text,
         createdAt: yield* now,
+        subject: yield* pickedTodo(input),
       });
     return {
       stopReason: "stop",

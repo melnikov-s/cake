@@ -25,6 +25,7 @@ import {
   subagentCompletionPart,
   passiveNoticeParts,
   agentUpdatePart,
+  openedTodoParts,
 } from "./internal-input-projection";
 import { splitContextReminders } from "./session-context-reminders";
 import { sessionDigestParts } from "../../../contracts/cake-chats/session-digest-reminder";
@@ -301,7 +302,7 @@ export function partsFromMessage(
         : part,
     );
     // Sender-authored FYIs and remaining context precede the actual user input in every view.
-    return [...reminderParts, ...notices, ...parts];
+    return [...reminderParts, ...notices, ...parts, ...openedTodoParts(internal, baseId)];
   }
 
   if (role === "assistant" && Array.isArray(content)) {
@@ -609,7 +610,9 @@ export function createLiveMessageProjector(
       if (internal?._tag === "WorkboardDelivery")
         return [internalInputPart(internal, `live-user-${++userIndex}-context`)];
       if (internal?._tag === "SubagentCompletion")
-        return [subagentCompletionPart(`live-user-${++userIndex}-custom`, content)];
+        return [
+          subagentCompletionPart(`live-user-${++userIndex}-custom`, content, internal.details),
+        ];
       return partsFromMessage(
         event.message,
         `live-user-${++userIndex}`,

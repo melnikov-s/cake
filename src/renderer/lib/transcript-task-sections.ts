@@ -62,8 +62,7 @@ export function transcriptTopicSections(
         todoIds: new Set(explicitTodo ? [explicitTodo] : []),
       };
     }
-    if (topic && human && item.taskTodoId)
-      topic.todoIds.add(item.taskTodoId);
+    if (topic && human && item.taskTodoId) topic.todoIds.add(item.taskTodoId);
     // Without a real title there is no heading. The message is right there to read.
     sections.push(!tracked && legacy?.[index]?.todoId ? legacy[index] : undefined);
   });
@@ -113,7 +112,9 @@ export function chatSections(items: readonly TranscriptItem[]) {
       item.kind === "text" && (item.taskTodoId || item.topic)
         ? // Copied: the renderer updates a message's own topic object in place.
           { todoId: item.taskTodoId ?? undefined, topic: item.topic && { ...item.topic } }
-        : undefined;
+        : item.kind === "context" && item.taskTodoId
+          ? { todoId: item.taskTodoId }
+          : undefined;
     const key = own && subjectKey(own);
     if (own && key !== current) {
       section = subjectSection(own);

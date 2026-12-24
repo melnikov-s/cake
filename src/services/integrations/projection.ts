@@ -101,7 +101,7 @@ function displayPart(value: UiPart): UiPart {
         "messageReference",
       ]);
     case "context":
-      return Struct.omit(part, ["taskTodoId"]);
+      return Struct.omit(part, ["taskTodoId", "subagentReport"]);
     case "text":
       return Struct.omit(part, [
         "queuedInput",
