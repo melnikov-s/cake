@@ -28,7 +28,7 @@ import {
 import { projectChatSessionId, projectLocation } from "../cake-chats/cakeChatLocations";
 import { launchWorkflowRoster } from "./launchWorkflowRoster";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import * as chatMetadata from "../cake-chats/cakeChatMetadata";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
 import * as discussionSessions from "../discussion-sessions/discussionSessions";

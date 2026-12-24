@@ -289,7 +289,7 @@ Where this lives: the contract is in `src/integration-sdk.ts`, the name rules in
 
 ## Fork a session
 
-A fork is a copy of a session that goes on by itself, with everything the original had up to one message. Cake uses it for session forks, and for the side chats and subagent forks of a permanent chat that runs on ordinary sessions.
+A fork is a copy of a session that goes on by itself, with everything the original had up to one message. Cake uses it for session forks, and for the side chats and subagent forks of a permanent chat.
 
 | Contract                    | What the integration does                                                               |
 | --------------------------- | --------------------------------------------------------------------------------------- |
@@ -297,13 +297,13 @@ A fork is a copy of a session that goes on by itself, with everything the origin
 | `IntegrationSession.fork()` | Copies a session that is open                                                           |
 | `IntegrationHistory.fork()` | Copies the saved conversation, also while the original runs, and into another directory |
 | `OpenSessionRequest.fork`   | Comes with every open of a copy that must keep its parent's prompt                      |
-| `capabilities.readOnlyFork` | Says that `OpenSessionRequest.fork.readOnly` is obeyed. Pi and Claude both do           |
+| `capabilities.readOnly`     | Says that `OpenSessionRequest.readOnly` is obeyed. Pi and Claude both do                |
 
 **Keep the prompt cache.** A provider reuses the parent's cached prompt only for the same integration, model, system prompt and tools. So a copy opened with `fork` gets its parent's exact instructions from `host.resources()` and its parent's Cake tools, whatever Cake would write now. The integration must also keep its own prompt and tool list. What is new for the copy, such as its task or its working directory, belongs in its first message.
 
-**Refuse edits when they run.** A read-only fork still offers the editing tools, because removing them would change the prompt. Pi blocks `edit` and `write` in a `tool_call` handler. Claude refuses `Edit`, `MultiEdit`, `Write` and `NotebookEdit` in a `PreToolUse` hook. Neither checks what a shell command does; the first message tells the agent not to change files that way.
+**Refuse edits when they run.** `OpenSessionRequest.readOnly` comes with a read-only fork and with every session of a Project Chat. A fork still offers the editing tools, because removing them would change the prompt. Pi blocks `edit` and `write` in a `tool_call` handler. Claude refuses `Edit`, `MultiEdit`, `Write` and `NotebookEdit` in a `PreToolUse` hook. Neither checks what a shell command does; the prompt or the first message tells the agent not to change files that way.
 
-**When a fork is not possible,** a permanent chat starts the new session from [chat memory](../architecture/cake-storage.md#permanent-chat-memory) instead: another integration or model, no `fork` or `readOnlyFork`, no saved reply yet, or a copy that failed. `forkChat` in `src/domain/cake-chats/chatForks.ts` decides that and logs the reason.
+**When a fork is not possible,** a permanent chat starts the new session from [chat memory](../architecture/cake-storage.md#permanent-chat-memory) instead: another integration or model, no `fork` or `readOnly`, no saved reply yet, or a copy that failed. `forkChat` in `src/domain/cake-chats/chatForks.ts` decides that and logs the reason.
 
 Cake saves the parent's instructions and the last inherited row in the copy's session binding (`fork` in `SessionBindingStorage`). That way a restarted Cake opens it the same, and inherited rows are marked `originalHistory` rather than shown as the copy's own work.
 

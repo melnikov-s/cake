@@ -8,7 +8,7 @@ import { DiscussionSessionError } from "../../contracts/discussion-sessions/disc
 import { DiscussionSessionEnvironment } from "../../services/discussion-sessions/DiscussionSessionEnvironment";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import type { SessionInspectionQuery } from "../../contracts/conversations/session-query-data";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import * as chatLocations from "../cake-chats/cakeChatLocations";

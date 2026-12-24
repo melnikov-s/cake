@@ -13,7 +13,7 @@ import { SessionFamilyStorageError } from "../../../src/contracts/storage/sessio
 import * as agentMessaging from "../../../src/domain/application/agentSessionMessaging";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { SessionCoordinationStorage } from "../../../src/services/storage/SessionCoordinationStorage";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { durableAnswer } from "../../fixtures/durable-chat";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";

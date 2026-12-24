@@ -27,7 +27,7 @@ import {
   DiscussionSessionEnvironment,
   type DiscussionSessionRecord,
 } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";

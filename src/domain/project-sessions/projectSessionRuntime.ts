@@ -17,7 +17,7 @@ import type { PiSettings } from "../../services/pi/PiSettings";
 import type { McpSettings } from "../../services/pi/McpSettings";
 import type { WidgetPackages } from "../../services/widgets/WidgetPackages";
 import type { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import * as sessionFamilyMessaging from "../session-families/sessionFamilyMessaging";
 import * as projectSessionAgentPolicy from "./projectSessionAgentPolicy";

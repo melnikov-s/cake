@@ -375,7 +375,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           : null),
         emit: rawEmit,
         ...(retain ? { replaceNativeRef } : null),
-        ...(runtime.fork ? { fork: { readOnly: runtime.fork.readOnly } } : null),
+        ...(runtime.fork ? { fork: true } : null),
+        ...(runtime.fork?.readOnly || runtime.chatSource?.editsFiles === false
+          ? { readOnly: true }
+          : null),
       });
       if (retain && capabilities?.queue && !opened.queue) {
         const hosted = withHostQueue(opened, receive, {

@@ -108,7 +108,7 @@ import * as localMcp from "../domain/mcp/localMcp";
 import { LocalMcpServer } from "../services/local-mcp/LocalMcpServer";
 import { makeLocalMcpSettingsLive } from "../services/storage/LocalMcpSettings";
 
-import { CakeChatConfiguration } from "../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
 import { makeChatMemoryStorageLive } from "../services/storage/ChatMemoryStorage";

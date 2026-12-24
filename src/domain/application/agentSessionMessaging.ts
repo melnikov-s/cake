@@ -13,7 +13,7 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import * as discussionReferences from "../discussion-sessions/discussionSessionReferences";
 import type { AgentControlCaller } from "./agentControl";
 import type { BackendAgentInvocation } from "../../contracts/application/backend-agent-control";

@@ -11,7 +11,7 @@ import {
   createCakeChatMutationTools,
   createCakeChatLocalTools,
 } from "../../../../src/services/pi-durable/cake-chat-local-tools";
-import { cakeChatScratchDirectory } from "../../../../src/services/pi-durable/cake-chat-directories";
+import { cakeChatScratchDirectory } from "../../../../src/services/cake-chats/cake-chat-directories";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 
 function fakeApi(task = false) {

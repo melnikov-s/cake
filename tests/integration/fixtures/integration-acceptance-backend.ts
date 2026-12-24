@@ -22,7 +22,7 @@ import {
   projectChatSessionId,
   projectLocation,
 } from "../../../src/domain/cake-chats/cakeChatLocations";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import {
   CakeSessionRuntimes,
   type CakeSessionHandle,

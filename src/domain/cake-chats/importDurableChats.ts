@@ -7,7 +7,7 @@ import {
 } from "../../services/storage/DurableChatHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, derivedTopicId } from "../../services/storage/ChatMemoryStorage";
-import type { CakeChatLocation } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatLocation } from "../../services/cake-chats/CakeChatConfiguration";
 import { projectChatSessionId, projectLocation } from "./cakeChatLocations";
 import { todoTarget } from "./chatMemory";
 

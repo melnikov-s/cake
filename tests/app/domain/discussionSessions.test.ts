@@ -74,7 +74,7 @@ import { parseCrossSessionMessage } from "../../../src/contracts/conversations/c
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { acquireOptions as acquireChatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";

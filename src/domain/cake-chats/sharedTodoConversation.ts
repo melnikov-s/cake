@@ -9,7 +9,7 @@ import type { ProjectTodoAssociation } from "../../contracts/projects/project-to
 import { accessibleTopicSessions } from "./projectTopicSources";
 import { read as readMessage } from "../conversations/messageReferences";
 import { compareSharedTodoPosition } from "../../contracts/projects/shared-todo-conversation";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ApplicationState } from "../../services/storage/ApplicationState";

@@ -46,7 +46,7 @@ import type { PiQueuedMessages } from "../../contracts/conversations/pending-mes
 import { encodeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,

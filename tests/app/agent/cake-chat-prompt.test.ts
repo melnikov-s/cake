@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coordinatorSystemPrompt } from "../../../src/services/pi-durable/coordinator-system-prompt";
+import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { durableArchiveRecallInstructions } from "../../../src/services/pi-durable/durable-archive-recall";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";

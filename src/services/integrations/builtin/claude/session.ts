@@ -492,7 +492,7 @@ export class ClaudeSession implements IntegrationSession {
       allowDangerouslySkipPermissions: true,
       canUseTool: answerClaude(tools),
       disallowedTools: unavailableTools,
-      ...(this.#request.fork?.readOnly ? { hooks: refuseEdits } : null),
+      ...(this.#request.readOnly ? { hooks: refuseEdits } : null),
       includePartialMessages: true,
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
       systemPrompt: {

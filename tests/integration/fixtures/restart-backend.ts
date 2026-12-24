@@ -25,7 +25,7 @@ import { SessionFamilyStorageError } from "../../../src/contracts/storage/sessio
 import { makeSubagentParent } from "../../../src/domain/subagents/subagentControl";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";

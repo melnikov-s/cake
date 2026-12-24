@@ -13,8 +13,8 @@ import { createProjectTodoOperations } from "../../../src/domain/projects/projec
 import { createWidgetAttachmentOperations } from "../../../src/domain/widgets/cake-widget-attachment-operations";
 import { createCakeChatWorktreeOperations } from "../../../src/domain/worktrees/cake-session-worktree-operations";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
-import { coordinatorSystemPrompt } from "../../../src/services/pi-durable/coordinator-system-prompt";
-import { coreChatOperations } from "../../../src/services/pi-durable/core-chat-operations";
+import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
+import { coreChatOperations } from "../../../src/services/agent/runtime/core-chat-operations";
 import { durableArchiveRecallInstructions } from "../../../src/services/pi-durable/durable-archive-recall";
 import { TASK_ATTRIBUTION_INSTRUCTIONS } from "../../../src/services/pi-durable/durable-task-attribution";
 import { presetGuidance } from "../../../src/contracts/model-presets/preset-context";

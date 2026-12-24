@@ -19,7 +19,7 @@ import {
 import { ProjectTodo, emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { evidence, focus } from "../../../src/domain/cake-chats/sharedTodoConversation";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import {

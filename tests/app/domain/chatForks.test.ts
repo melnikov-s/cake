@@ -115,7 +115,7 @@ it.effect.each([
   { why: "another model", request: { configuration: otherModel }, reason: "another model" },
   { why: "another integration", request: { configuration: otherIntegration }, reason: "ran on pi" },
   { why: "no fork", capabilities: { fork: false }, reason: "cannot fork" },
-  { why: "no read-only fork", capabilities: { readOnlyFork: false }, reason: "read-only" },
+  { why: "no read-only fork", capabilities: { readOnly: false }, reason: "read-only" },
 ])("starts from chat memory with $why", ({ request, capabilities, reason }) =>
   withChat(
     ({ forks }) =>

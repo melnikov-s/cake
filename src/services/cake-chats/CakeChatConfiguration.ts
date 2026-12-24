@@ -19,4 +19,4 @@ export interface CakeChatRuntimeConfiguration {
 export class CakeChatConfiguration extends Context.Service<
   CakeChatConfiguration,
   CakeChatRuntimeConfiguration
->()("cake/services/pi-durable/CakeChatConfiguration") {}
+>()("cake/services/cake-chats/CakeChatConfiguration") {}

@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import * as cakeChatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import type { BackendLiveOptions } from "../../../src/backend/BackendLive";
-import type { CakeChatRuntimeConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import type { CakeChatRuntimeConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 
 const wiring = vi.hoisted(() => ({
   backend: undefined as BackendLiveOptions | undefined,

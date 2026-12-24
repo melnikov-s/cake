@@ -1,6 +1,6 @@
 import { Layer } from "effect";
 import { RpcServer } from "effect/rpc";
-import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeRpc, DesktopRpc } from "../protocol/CakeRpc";
 import { RendererConnectionMiddlewareLive } from "../protocol/RendererConnectionMiddleware";
 import { makeBackendRpcHandlersLive } from "./BackendRpcServer";

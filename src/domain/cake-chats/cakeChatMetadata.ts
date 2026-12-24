@@ -4,7 +4,7 @@ import {
   CakeSessionRuntimes,
   type SessionRuntimeError,
 } from "../../services/integrations/CakeSessionRuntimes";
-import type { CakeChatLocation } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatLocation } from "../../services/cake-chats/CakeChatConfiguration";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";

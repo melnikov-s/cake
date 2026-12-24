@@ -4,7 +4,7 @@ import { Harness, MemoryStorage, createRegistry } from "@earendil-works/pi-durab
 import { getCurrentSystemMessage } from "@earendil-works/pi-durable-ai/utils/transcript";
 import { expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
-import { coordinatorSystemPrompt } from "../../../../src/services/pi-durable/coordinator-system-prompt";
+import { coordinatorSystemPrompt } from "../../../../src/services/agent/runtime/coordinator-system-prompt";
 import { createDurableSideChats } from "../../../../src/services/pi-durable/durable-side-chats";
 import { durableModel, durableModels } from "../../../fixtures/durable-chat";
 

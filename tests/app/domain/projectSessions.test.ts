@@ -86,7 +86,7 @@ import { restore as restoreSubagent } from "../../../src/domain/subagents/subage
 import { SubagentError } from "../../../src/contracts/subagents/subagent-data";
 import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";
 import { initialize as recoverPrivateWorkers } from "../../../src/domain/subagents/subagentRecovery";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { projectSessionHandlers } from "../../../src/ipc/server/ProjectSessionHandlers";
 import { projectTodoHandlers } from "../../../src/ipc/server/ProjectTodoHandlers";
 import { DiscussionSessionEnvironment } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";

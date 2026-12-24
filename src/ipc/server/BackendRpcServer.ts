@@ -10,7 +10,7 @@ import { terminalHandlers } from "./TerminalHandlers";
 import { backendConnectionHandlers } from "./BackendConnectionHandlers";
 import { Layer } from "effect";
 import { RpcServer } from "effect/rpc";
-import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { BackendRpc } from "../protocol/BackendRpc";
 import {
   RendererConnectionMiddleware,

@@ -40,7 +40,7 @@ import {
   CakeSessionRuntimes,
   SessionRuntimeError,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { sessionChatHandlers } from "../../../src/ipc/server/SessionChatHandlers";
 import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { AttachmentUploads } from "../../../src/services/filesystem/AttachmentUploads";

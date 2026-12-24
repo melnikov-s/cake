@@ -76,7 +76,7 @@ export function cakeServer(host: ToolHost): McpSdkServerConfigWithInstance {
   return { type: "sdk", name: "cake", instance, timeout: sevenDays };
 }
 
-/** For a read-only fork. Claude Code asks a hook even with full access, and unlike a disallowed
+/** For a Project Chat or a read-only fork. Claude Code asks a hook even with full access, and unlike a disallowed
  * tool, a refused one stays in the tool list that the cached prompt begins with. */
 export const refuseEdits: NonNullable<ClaudeOptions["hooks"]> = {
   PreToolUse: [

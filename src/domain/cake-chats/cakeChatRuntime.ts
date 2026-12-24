@@ -83,7 +83,7 @@ import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
 import {
   CakeChatConfiguration,
   type CakeChatRuntimeConfiguration,
-} from "../../services/pi-durable/CakeChatConfiguration";
+} from "../../services/cake-chats/CakeChatConfiguration";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";

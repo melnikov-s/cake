@@ -15,7 +15,7 @@ import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import * as discussionSessionReferences from "./discussionSessionReferences";
 import * as discussionParentContext from "./discussionParentContext";
 import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";

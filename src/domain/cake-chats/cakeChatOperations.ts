@@ -8,7 +8,7 @@ import { deliver } from "../conversations/sessionChats";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import * as cakeChatRuntime from "./cakeChatRuntime";
-import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import {
   acquire as acquireConversation,
   observe as observeConversationUpdates,

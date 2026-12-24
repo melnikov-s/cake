@@ -18,7 +18,7 @@ import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeSetup,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";
 import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";

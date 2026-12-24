@@ -16,7 +16,7 @@ import {
   type CakeSessionHandle,
 } from "../../services/integrations/CakeSessionRuntimes";
 import { supportsDelivery } from "./automaticDelivery";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";

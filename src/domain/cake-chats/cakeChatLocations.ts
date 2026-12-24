@@ -4,14 +4,14 @@ import {
   CAKE_CHAT_SESSION_ID,
   PROJECT_CHAT_PREFIX,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { cakeChatSessionDirectory } from "../../services/pi-durable/cake-chat-directories";
+import { cakeChatSessionDirectory } from "../../services/cake-chats/cake-chat-directories";
 import type { ChatSource } from "../../contracts/cake-chats/chat-memory";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import type {
   CakeChatLocation,
   CakeChatRuntimeConfiguration,
-} from "../../services/pi-durable/CakeChatConfiguration";
+} from "../../services/cake-chats/CakeChatConfiguration";
 import type { CakePaths } from "../../config/CakePaths";
 
 export const projectChatSessionId = (projectPath: string) =>

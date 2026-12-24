@@ -6,7 +6,7 @@ import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations"
 import * as cakeChatSideChats from "../../domain/cake-chats/cakeChatSideChats";
 import * as requestInspection from "../../domain/cake-chats/requestInspection";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
-import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";

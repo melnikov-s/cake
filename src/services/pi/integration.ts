@@ -211,7 +211,7 @@ export const makePiIntegration = Effect.fn("PiIntegration.make")(function* (
       steer: true,
       queue: true,
       fork: true,
-      readOnlyFork: true,
+      readOnly: true,
       attachments: true,
       configure: true,
       receipts: true,

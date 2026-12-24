@@ -12,7 +12,7 @@ import {
   RuntimeRecoveryStorage,
   type RuntimeRecoveryRecord,
 } from "../../services/storage/RuntimeRecoveryStorage";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { locations } from "../project-sessions/projectSessionLocations";
 import { acquireOptions as projectOptions } from "../project-sessions/projectSessionRuntime";

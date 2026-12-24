@@ -13,7 +13,7 @@ import { readReferencedImage } from "./local-image";
 import {
   cakeChatScratchDirectory,
   cakeChatSessionDirectory,
-} from "../pi-durable/cake-chat-directories";
+} from "../cake-chats/cake-chat-directories";
 
 const workspaceFilesError = (operation: string, cause: unknown) =>
   new WorkspaceFileError({

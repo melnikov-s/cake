@@ -13,7 +13,7 @@ import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChat
 import {
   cakeChatScratchDirectory,
   cakeChatSessionDirectory,
-} from "../../../../src/services/pi-durable/cake-chat-directories";
+} from "../../../../src/services/cake-chats/cake-chat-directories";
 import { fakeProjectAccess } from "../../../helpers/fakes/projectAccess";
 
 const filesLayer = (cakeChatDirectory: string) =>

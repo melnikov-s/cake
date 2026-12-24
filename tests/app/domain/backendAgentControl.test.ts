@@ -56,7 +56,7 @@ import {
   type JsonValue,
 } from "../../../src/contracts/serialization/json-contract";
 import type { SessionContextMetadata } from "../../../src/contracts/conversations/session-context-metadata";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { sessionLink } from "../../../src/contracts/conversations/message-reference";
 import type { TurnStop } from "../../../src/contracts/conversations/turn-stop";

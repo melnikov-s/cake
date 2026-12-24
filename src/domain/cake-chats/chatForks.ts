@@ -112,7 +112,7 @@ export const forkChat = Effect.fn("ChatForks.forkChat")(function* (request: Chat
     const { capabilities, history } = yield* (yield* IntegrationRegistry).get(integration);
     if (!capabilities?.fork || !history?.fork)
       return baseline(`${integration} cannot fork a session.`);
-    if (readOnly && !capabilities.readOnlyFork)
+    if (readOnly && !capabilities.readOnly)
       return baseline(`${integration} cannot keep a fork read-only.`);
     const { instructions, model } = yield* sessionSetup(source.sessionId);
     if (model?.provider !== configuration.provider || model.modelId !== configuration.modelId)

@@ -74,7 +74,6 @@ import {
   TaskAttributionDoc,
   TASK_ATTRIBUTION_INSTRUCTIONS,
   PROJECT_WORK_INSTRUCTIONS,
-  PROJECT_VOICE_INSTRUCTIONS,
   prepareProjectWork,
 } from "./durable-task-attribution";
 import { TOPIC_ONLY_INSTRUCTIONS } from "../pi/runtime/task-attribution-presentation";
@@ -111,8 +110,8 @@ import { createDurableProjectTopics, projectTopicInstructions } from "./durable-
 import { sharedTodoInstructions, sharedTodoSearchTool } from "./durable-shared-todo-recall";
 import { durableChatDatabase } from "./durable-chat-location";
 import { createDurableChatCatalog } from "./durable-chat-catalog";
-import { coordinatorSystemPrompt } from "./coordinator-system-prompt";
-import { coreChatOperations } from "./core-chat-operations";
+import { coordinatorSystemPrompt, PROJECT_VOICE_INSTRUCTIONS } from "../agent/runtime/coordinator-system-prompt";
+import { coreChatOperations } from "../agent/runtime/core-chat-operations";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { PresetContextDoc, presetContextSection, PresetState } from "./durable-preset-context";
 import { resolvePresetContext } from "../storage/load-preset-context";
@@ -125,7 +124,7 @@ import {
   requireRegisteredModel,
 } from "../pi/runtime/extension-providers";
 import { createCakeChatLocalTools } from "./cake-chat-local-tools";
-import { cakeChatScratchDirectory } from "./cake-chat-directories";
+import { cakeChatScratchDirectory } from "../cake-chats/cake-chat-directories";
 import { sideSessionExecutionEnv } from "./durable-side-session";
 import { CakeChatMcp, createCakeChatMcpTool, loadCakeChatMcpServers } from "./cake-chat-mcp";
 import {

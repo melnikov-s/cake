@@ -1,5 +1,5 @@
-import { integrationModelGuidance } from "../../contracts/model-presets/cake-model-selection";
-import type { CakeOperationRegistry } from "../agent/runtime/cake-operation-registry";
+import { integrationModelGuidance } from "../../../contracts/model-presets/cake-model-selection";
+import type { CakeOperationRegistry } from "./cake-operation-registry";
 
 /** Curate common options, never copy their schemas or advertise unregistered controls. */
 export function coreChatOperations(operations: CakeOperationRegistry): string {

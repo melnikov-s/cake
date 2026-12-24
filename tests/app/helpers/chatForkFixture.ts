@@ -24,7 +24,7 @@ export const forkServices = (capabilities: CakeIntegration["capabilities"] = {})
   const integration = (id: string): CakeIntegration => ({
     id,
     name: id,
-    capabilities: { fork: true, readOnlyFork: true, ...capabilities },
+    capabilities: { fork: true, readOnly: true, ...capabilities },
     open: () => Promise.reject(new Error("Do not open a session")),
     history: {
       inspect: async () => ({

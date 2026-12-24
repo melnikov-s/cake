@@ -37,10 +37,12 @@ import {
   type SessionRuntimeQuery,
 } from "../services/integrations/CakeSessionRuntimes";
 import { openIntegrationSession } from "../services/integrations/session";
-import { CakeChatConfiguration } from "../services/pi-durable/CakeChatConfiguration";
-import { coreChatOperations } from "../services/pi-durable/core-chat-operations";
-import { coordinatorSystemPrompt } from "../services/pi-durable/coordinator-system-prompt";
-import { PROJECT_VOICE_INSTRUCTIONS } from "../services/pi-durable/durable-task-attribution";
+import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
+import { coreChatOperations } from "../services/agent/runtime/core-chat-operations";
+import {
+  coordinatorSystemPrompt,
+  PROJECT_VOICE_INSTRUCTIONS,
+} from "../services/agent/runtime/coordinator-system-prompt";
 import { ApplicationState } from "../services/storage/ApplicationState";
 import { ChatMemoryStorage } from "../services/storage/ChatMemoryStorage";
 import { loadPresetContext } from "../services/storage/load-preset-context";

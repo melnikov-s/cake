@@ -1,6 +1,6 @@
-import cakeChatPromptTemplate from "../agent/runtime/prompts/cake-chat.md?raw";
-import commonPromptTemplate from "../agent/runtime/prompts/common.md?raw";
-import { renderPromptTemplate } from "../agent/runtime/prompt-template";
+import cakeChatPromptTemplate from "./prompts/cake-chat.md?raw";
+import commonPromptTemplate from "./prompts/common.md?raw";
+import { renderPromptTemplate } from "./prompt-template";
 
 export const coordinatorSystemPrompt = (
   instructions: string,
@@ -23,3 +23,6 @@ export const coordinatorSystemPrompt = (
   });
   return `${base}\n\n<cake-chat-instructions>\n${instructions}\n</cake-chat-instructions>`;
 };
+
+export const PROJECT_VOICE_INSTRUCTIONS = `Project Chat in voice mode only: answer quick questions and lookups here. For substantial work, acknowledge the specific task briefly before launch. Use existing authorized asynchronous delegation: sessions.fork for read-only investigations, sessions.create for project changes. Give each job a distinct name and keep its returned handle or session ID. Delegated launches default to resultDelivery: reply on a human voice turn; set notification for background review. Verify launch, then end the turn. Don't wait or poll. Take unrelated questions immediately.
+For explicit changes target the matching worker: subagents.follow-up or subagents.abort by handleId; sessions.send (delivery: steer) or sessions.abort by sessionId. Clarify ambiguous targets. Cutting off speech alone never stops work. When a result arrives, verify it and give the useful finding once with [[cake:result]]; leave evidence in chat. Don't announce FYIs, duplicate results or routine progress.`;

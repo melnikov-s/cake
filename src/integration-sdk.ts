@@ -58,8 +58,8 @@ export interface IntegrationCapabilities {
    * the saved conversation, also while the original runs and into another working directory.
    */
   readonly fork?: boolean;
-  /** Obeys `OpenSessionRequest.fork.readOnly`. Otherwise Cake never forks for read-only work. */
-  readonly readOnlyFork?: boolean;
+  /** Obeys `OpenSessionRequest.readOnly`. Otherwise Cake never forks for read-only work. */
+  readonly readOnly?: boolean;
   readonly attachments?: boolean;
   readonly configure?: boolean;
   readonly receipts?: boolean;
@@ -268,12 +268,12 @@ export interface OpenSessionRequest extends SessionBinding {
    * same. So keep the system prompt and the tool list that the conversation began with, even if
    * `host.resources()` or the working directory differ by now.
    */
-  readonly fork?: SessionFork;
-}
-export interface SessionFork {
-  /** Refuse to change files when a tool runs. Keep offering the tool: its absence would change
-   * the prompt. */
-  readonly readOnly: boolean;
+  readonly fork?: boolean;
+  /**
+   * Refuse to change files when a tool runs: a Project Chat, or a fork for read-only work. In a
+   * fork, keep offering the tool, because its absence would change the prompt.
+   */
+  readonly readOnly?: boolean;
 }
 /** `busy` and `unchanged` changed nothing. */
 export type ToolPruneOutcome = "compacted" | "unchanged" | "busy";

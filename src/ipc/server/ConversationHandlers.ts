@@ -1,6 +1,6 @@
 import { Stream } from "effect";
 import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations";
-import type { CakeChatRuntimeConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import * as projectSessionOperations from "../../domain/project-sessions/projectSessionOperations";
 import * as automationRuns from "../../domain/automations/automationRuns";

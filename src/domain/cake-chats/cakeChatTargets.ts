@@ -1,6 +1,6 @@
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { Effect } from "effect";
-import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { acquireTarget } from "./cakeChatOperations";

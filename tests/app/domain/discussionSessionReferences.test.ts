@@ -16,7 +16,7 @@ import * as worktreeMerges from "../../../src/domain/worktrees/worktreeMerges";
 import * as todoControls from "../../../src/domain/projects/projectTodoAssociations";
 import { join } from "../../../src/domain/projects/projectTodoResolution";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
-import { CakeChatConfiguration } from "../../../src/services/pi-durable/CakeChatConfiguration";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import {
   DiscussionSessionEnvironment,
   type DiscussionSessionRecord,

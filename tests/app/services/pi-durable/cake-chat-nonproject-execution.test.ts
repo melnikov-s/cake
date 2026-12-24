@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import { createCakeChatLocalTools } from "../../../../src/services/pi-durable/cake-chat-local-tools";
-import { coordinatorSystemPrompt } from "../../../../src/services/pi-durable/coordinator-system-prompt";
+import { coordinatorSystemPrompt } from "../../../../src/services/agent/runtime/coordinator-system-prompt";
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
 import {
   SideSessionDoc,
