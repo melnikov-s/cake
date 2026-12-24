@@ -9,6 +9,7 @@ const run = promisify(execFile);
 it.concurrent.each([
   ["sessions", "goes on over changing Pi and Claude sessions, and after a restart"],
   ["interruptions", "handles reports, steering, side chats, and a restart during a reply"],
+  ["import", "opens with its dialogue from Pi Durable, once, also when another import fails"],
   ["forks", "starts side chats and subagent forks from its session"],
 ])(
   "one permanent chat (%s) %s",

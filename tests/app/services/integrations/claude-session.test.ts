@@ -1997,6 +1997,59 @@ it.live("goes on with a read-only fork from the parent's session, prompt and too
   }),
 );
 
+it.live("refuses file edits in a Project Chat, but offers the same tools as Cake Chat", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const edit = Effect.fnUntraced(function* (id: string, editsFiles: boolean) {
+      const { runtime, ...rest } = options({
+        cwd: root,
+        sessionId: id,
+        sessionDir: join(root, "sessions"),
+        agentDir: join(root, "agent"),
+        newSession: true,
+        initialConfiguration: configuration,
+        chatSource: {
+          address: "chat",
+          instructions: "The chat's own prompt",
+          editsFiles,
+          continueElsewhere: () => false,
+          setModel: async () => undefined,
+        },
+      });
+      const session = yield* (yield* CakeSessionRuntimes).acquire({ ...rest, runtime });
+      const settled = yield* session.lifecycle.pipe(
+        Stream.filter((event) => event._tag === "TurnSettled"),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* session.prompt("Fix the greeting");
+      yield* Fiber.join(settled);
+      const { parts } = yield* session.snapshot();
+      return parts.find((part) => part.kind === "tool" && part.name === "edit");
+    });
+    const project = "50000000-0000-4000-8000-000000000001";
+    const global = "50000000-0000-4000-8000-000000000002";
+    yield* cake(
+      Effect.gen(function* () {
+        const refused = yield* edit(project, false);
+        expect(refused).toMatchObject({ state: "error" });
+        expect(JSON.stringify(refused)).toContain("This session is read-only");
+        expect(yield* edit(global, true)).toMatchObject({ state: "success" });
+      }),
+    );
+    const toolsOf = (id: string) =>
+      fake
+        .log()
+        .flatMap(({ event, args }) =>
+          event === "start" && args.includes(`--session-id=${id}`) ? [args] : [],
+        )
+        .flat()
+        .filter((arg: string) => /^--(dis)?allowed-?tools/i.test(arg));
+    expect(toolsOf(project)).toHaveLength(1);
+    expect(toolsOf(project)).toEqual(toolsOf(global));
+  }),
+);
+
 it.live("recovers after Cake restarts: answered, interrupted and unsent messages", () =>
   Effect.gen(function* () {
     const { root, fake } = yield* setup();

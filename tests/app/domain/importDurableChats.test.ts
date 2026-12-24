@@ -1,9 +1,8 @@
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -16,6 +15,7 @@ import {
   durableSourceId,
   importDurableChats,
 } from "../../../src/domain/cake-chats/importDurableChats";
+import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
@@ -23,62 +23,17 @@ import {
   ChatMemoryStorage,
   makeChatMemoryStorageLive,
 } from "../../../src/services/storage/ChatMemoryStorage";
+import { assistant, user, writeDurableChat } from "../../helpers/durableChatDatabase";
 
 const project = "/project";
 const chatId = projectChatSessionId(project);
 const day = (date: number, hour = 12) => new Date(2026, 9, date, hour).getTime();
 
-const input = (text: string, metadata: object = {}) =>
-  `<cake-input-presentation>${JSON.stringify({ textLength: text.length, files: [], imageNames: [], markdown: false, ...metadata })}</cake-input-presentation>\n${text}`;
-const user = (text: string, timestamp: number, metadata?: object) => ({
-  kind: "pi.user",
-  model: [{ role: "user", timestamp, content: [{ type: "text", text: input(text, metadata) }] }],
-});
-const assistant = (text: string, timestamp: number, stopReason = "stop") => ({
-  kind: "pi.assistant",
-  model: [
-    {
-      role: "assistant",
-      timestamp,
-      stopReason,
-      content: [
-        { type: "thinking", thinking: "private" },
-        { type: "text", text },
-      ],
-    },
-  ],
-});
-
-/** The parts of a Durable database that hold dialogue and labels. */
-async function writeDurableChat(
-  directory: string,
-  entries: Readonly<Record<number, object | string>>,
-  revisions: readonly (readonly ["base" | "delta", unknown])[] = [],
-) {
-  await mkdir(directory, { recursive: true });
-  const db = new DatabaseSync(join(directory, "coordinator.sqlite"));
-  db.exec(`CREATE TABLE entries (id INTEGER PRIMARY KEY, conversation_id INTEGER, record TEXT);
-    CREATE TABLE documents (id INTEGER PRIMARY KEY, kind TEXT, scope_kind TEXT, owner_id INTEGER);
-    CREATE TABLE document_revisions (document_id INTEGER, seq INTEGER, kind TEXT, content TEXT);
-    INSERT INTO documents VALUES (1, 'cake.task-attribution', 'conversation', 1);`);
-  for (const [id, record] of Object.entries(entries))
-    db.prepare("INSERT INTO entries VALUES (?, 1, ?)").run(
-      Number(id),
-      typeof record === "string" ? record : JSON.stringify(record),
-    );
-  revisions.forEach(([kind, content], seq) =>
-    db
-      .prepare("INSERT INTO document_revisions VALUES (1, ?, ?, ?)")
-      .run(seq, kind, JSON.stringify(content)),
-  );
-  db.close();
-}
-
 const withOldChats = <A, E>(
   use: (location: {
     workingDirectory: string;
     sessionDirectory: string;
-  }) => Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>,
+  }) => Effect.Effect<A, E, ApplicationState | ChatMemoryStorage | DurableChatImports>,
 ) =>
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
@@ -103,7 +58,13 @@ const withOldChats = <A, E>(
     };
     return yield* upsertProject(project, "Project").pipe(
       Effect.andThen(use(location)),
-      Effect.provide(Layer.merge(application, makeChatMemoryStorageLive(join(directory, "state")))),
+      Effect.provide(
+        Layer.mergeAll(
+          application,
+          DurableChatImports.layer,
+          makeChatMemoryStorageLive(join(directory, "state")),
+        ),
+      ),
     );
   }).pipe(Effect.scoped);
 
@@ -169,7 +130,8 @@ it.effect("files old dialogue under its to-dos and topics, once", () =>
         ),
       );
       yield* importDurableChats(global);
-      yield* importDurableChats(global);
+      // The next start of Cake.
+      yield* importDurableChats(global).pipe(Effect.provide(DurableChatImports.layer));
 
       const subjects = yield* memory.recentSubjects({ chatId }, 20);
       const dialogue: Record<string, readonly string[]> = {};
@@ -210,4 +172,29 @@ it.effect("skips a database that can't be read and still imports the others", ()
       expect(yield* memory.message(chatId, "1")).toMatchObject({ text: "still here" });
     }),
   ),
+);
+
+it.effect("holds up only those who need the chat, also when the first of them gives up", () =>
+  Effect.gen(function* () {
+    const imports = yield* DurableChatImports;
+    const read = yield* Deferred.make<void>();
+    let runs = 0;
+    const slow = Effect.sync(() => {
+      runs += 1;
+    }).pipe(Effect.andThen(Deferred.await(read)));
+    const first = yield* imports
+      .once("slow", slow)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    const second = yield* imports
+      .once("slow", slow)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* imports.once("other", Effect.void);
+    expect(second.pollUnsafe()).toBeUndefined();
+    yield* Fiber.interrupt(first);
+    expect(second.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(read, undefined);
+    yield* Fiber.join(second);
+    yield* imports.once("slow", slow);
+    expect(runs).toBe(1);
+  }).pipe(Effect.provide(DurableChatImports.layer)),
 );

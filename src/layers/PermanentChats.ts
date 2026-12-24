@@ -22,6 +22,7 @@ import {
   page,
   type PermanentChat,
 } from "../domain/cake-chats/chatTranscript";
+import { importDurableChat } from "../domain/cake-chats/importDurableChats";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
@@ -38,6 +39,7 @@ import {
 } from "../services/integrations/CakeSessionRuntimes";
 import { openIntegrationSession } from "../services/integrations/session";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
+import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { coreChatOperations } from "../services/agent/runtime/core-chat-operations";
 import {
   coordinatorSystemPrompt,
@@ -154,6 +156,7 @@ export const PermanentChatsLive = Layer.effect(
     const recovery = yield* RuntimeRecoveryStorage;
     const bindings = yield* SessionBindingStorage;
     const application = yield* ApplicationState;
+    const imports = yield* DurableChatImports;
     const lifetime = yield* Scope.Scope;
     const work = yield* makeChangeSignal();
     // The chat has no session file and no native session, so there is nothing to bind.
@@ -168,6 +171,12 @@ export const PermanentChatsLive = Layer.effect(
         Effect.provideService(ChatMemoryStorage, memory),
         Effect.provideService(ApplicationState, application),
       );
+    /** Nothing may open or read a chat before its old dialogue is there. */
+    const imported = ({ chatId }: ChatScope) =>
+      importDurableChat(location, chatId).pipe(
+        provided,
+        Effect.provideService(DurableChatImports, imports),
+      );
     const chatError = (operation: string) => (cause: unknown) => runtimeError(operation, cause);
 
     const open = Effect.fn("PermanentChats.open")(function* (
@@ -176,6 +185,7 @@ export const PermanentChatsLive = Layer.effect(
     ) {
       const scope = chatScope(address);
       if (!scope) return yield* runtimeError("acquire", new Error("Not a permanent chat"));
+      yield* imported(scope);
       const context = yield* Effect.context<never>();
       let running: Effect.Success<ReturnType<typeof permanentChat.open>> | undefined;
       const runtime: CakeSessionRuntimeAcquireOptions["runtime"] = {
@@ -401,7 +411,9 @@ export const PermanentChatsLive = Layer.effect(
     const entry = Effect.fn("PermanentChats.catalogEntry")(
       function* (address: string) {
         const scope = chatScope(address);
-        const activity = scope ? yield* memory.activity(scope) : undefined;
+        if (!scope) return undefined;
+        yield* imported(scope);
+        const activity = yield* memory.activity(scope);
         if (!activity) return undefined;
         return {
           id: address,
@@ -534,7 +546,8 @@ export const PermanentChatsLive = Layer.effect(
         const { sessionId: address, workingDirectory, sessionDirectory } = target;
         const scope = chatScope(address);
         if (!scope) return sessions.inspect(target, options);
-        return provided(page({ address, scope, workingDirectory, sessionDirectory })).pipe(
+        return imported(scope).pipe(
+          Effect.andThen(provided(page({ address, scope, workingDirectory, sessionDirectory }))),
           Effect.map(({ parts, cursor }) => ({
             sessionId: address,
             workspacePath: workingDirectory,

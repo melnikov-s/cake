@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
@@ -8,7 +8,12 @@ import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
-import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  projectChatSessionId,
+  projectLocation,
+} from "../../../src/domain/cake-chats/cakeChatLocations";
+import { durableSourceId } from "../../../src/domain/cake-chats/importDurableChats";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
 import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
@@ -32,6 +37,7 @@ import {
   fixtureTextReply,
   startFixtureModelServer,
 } from "../../electron/fixtures/fixture-model";
+import { assistant, user, writeDurableChat } from "../../helpers/durableChatDatabase";
 import { installFakeClaude } from "../../helpers/fakeClaude";
 
 // One Project Chat on the production backend, from its first message through every way in which
@@ -900,6 +906,61 @@ const resumed = Effect.gen(function* () {
   step("restart during a reply");
 });
 
+const oldChat = projectLocation(
+  { workingDirectory: home, sessionDirectory: paths.cakeChat },
+  project,
+);
+const oldDatabase = join(oldChat.sessionDirectory, "coordinator.sqlite");
+/** Enough for the import to take several steps, so that opening the chat has to wait for it. */
+const oldTurns = 1_500;
+const importedChat = (start: "first" | "second") =>
+  Effect.gen(function* () {
+    const sessions = yield* CakeSessionRuntimes;
+    const memory = yield* ChatMemoryStorage;
+    const chat = yield* acquireAvailable(chatId);
+    const imported = yield* memory.sourceMessages(durableSourceId(chatId));
+    assert.equal(imported.length, oldTurns * 2);
+    if (start === "first") {
+      assert.deepEqual(words((yield* chat.snapshot()).parts).slice(-2), [
+        `user: old question ${oldTurns}`,
+        `assistant: old answer ${oldTurns}`,
+      ]);
+      yield* send(chat, "What came before?");
+      // The new session knows of the old topics, but not every old message.
+      const sent = JSON.stringify(request().messages);
+      assert.match(sent, /Conversation on /);
+      assert.ok(!sent.includes("old question 7 "));
+    }
+    const found = yield* memory.search({ scope, query: `"old answer ${oldTurns}"`, limit: 5 });
+    assert.ok(JSON.stringify(found).includes(`old answer ${oldTurns}`));
+    assert.deepEqual(
+      (yield* saved).slice(-2).map(({ role, text }) => `${role}: ${text}`),
+      ["user: What came before?", "assistant: Done."],
+    );
+    assert.deepEqual(
+      (yield* sources).map(({ reason }) => reason),
+      ["import", "first"],
+    );
+    if (start === "second") return;
+
+    // Its old database is damaged. It opens and answers all the same, with no old dialogue.
+    const global = yield* acquireAvailable(CAKE_CHAT_SESSION_ID);
+    yield* global.prompt("Hello, Cake");
+    yield* until(
+      "global chat idle",
+      Effect.all([
+        sessions.currentTurnIds({ ...target, sessionId: CAKE_CHAT_SESSION_ID }),
+        memory.activity({ chatId: CAKE_CHAT_SESSION_ID }),
+      ]),
+      ([ids, activity]) => ids.length === 0 && activity?.messageCount === 2,
+    );
+    assert.deepEqual(words((yield* global.snapshot()).parts), [
+      "user: Hello, Cake",
+      "assistant: Done.",
+    ]);
+    step("failed import");
+  });
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -915,6 +976,7 @@ type Needs = Effect.Services<
   | typeof interrupted
   | typeof resumed
   | typeof forkedWork
+  | ReturnType<typeof importedChat>
 >;
 const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
   Effect.runPromise(
@@ -992,6 +1054,24 @@ try {
     await backend(interrupted);
     server.release();
     await backend(resumed);
+  } else if (process.env.CAKE_TEST_PART === "import") {
+    const turns = Array.from({ length: oldTurns }, (_, index) => index + 1);
+    await writeDurableChat(
+      oldChat.sessionDirectory,
+      Object.fromEntries(
+        turns.flatMap((turn) => [
+          [turn * 2, user(`old question ${turn}`, turn * 60_000)],
+          [turn * 2 + 1, assistant(`old answer ${turn}`, turn * 60_000 + 1)],
+        ]),
+      ),
+    );
+    await mkdir(paths.cakeChat, { recursive: true });
+    await writeFile(join(paths.cakeChat, "coordinator.sqlite"), "damaged");
+    const before = await readFile(oldDatabase);
+    await backend(importedChat("first"));
+    await backend(importedChat("second"));
+    assert.ok(before.equals(await readFile(oldDatabase)));
+    assert.equal(await readFile(join(paths.cakeChat, "coordinator.sqlite"), "utf8"), "damaged");
   } else if (process.env.CAKE_TEST_PART === "forks") {
     await backend(forkedWork);
   } else {

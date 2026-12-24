@@ -108,6 +108,8 @@ import * as localMcp from "../domain/mcp/localMcp";
 import { LocalMcpServer } from "../services/local-mcp/LocalMcpServer";
 import { makeLocalMcpSettingsLive } from "../services/storage/LocalMcpSettings";
 
+import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
+import { importDurableChats } from "../domain/cake-chats/importDurableChats";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
@@ -182,6 +184,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     LocalMcpServer.layer,
     ProjectTodoReports.layer,
     DiscussionTitleRequests.layer,
+    DurableChatImports.layer,
     ApplicationState.layer.pipe(Layer.provide(applicationStorage)),
     scheduledMessageStorage,
     automationStorage,
@@ -496,6 +499,12 @@ export const makeBackendLive = <HostServices, HostError>(
       startupDiagnostics.measure("todo-updates-initialize", projectTodoUpdates.initialize()),
     ),
     Layer.effectDiscard(modelCatalogChanges.runCatalogWorker().pipe(Effect.forkScoped)),
+    Layer.effectDiscard(
+      Effect.gen(function* () {
+        const { location, onSessions } = yield* CakeChatConfiguration;
+        if (onSessions) yield* importDurableChats(location).pipe(Effect.forkScoped);
+      }),
+    ),
     Layer.effectDiscard(discussionTitles.initialize()),
     Layer.effectDiscard(subagentTitles.initialize()),
     Layer.effectDiscard(

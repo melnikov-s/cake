@@ -8,7 +8,8 @@ import {
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, derivedTopicId } from "../../services/storage/ChatMemoryStorage";
 import type { CakeChatLocation } from "../../services/cake-chats/CakeChatConfiguration";
-import { projectChatSessionId, projectLocation } from "./cakeChatLocations";
+import { DurableChatImports } from "../../services/cake-chats/DurableChatImports";
+import { chatSourceLocation, projectChatSessionId } from "./cakeChatLocations";
 import { todoTarget } from "./chatMemory";
 
 /** Names the old conversation as a source. No integration can open it. */
@@ -76,22 +77,35 @@ const importChat = Effect.fn("ImportDurableChats.importChat")(function* (
   });
 });
 
-/** Moves the dialogue that permanent chats had on Pi Durable into chat memory, once. The old
- * databases are only read. One that can't be read is logged and tried again on the next start. */
+/**
+ * Moves the dialogue that a permanent chat had on Pi Durable into chat memory, once. Whoever opens
+ * or searches a chat calls this first, and goes on when the import has ended. The old database is
+ * only read. One that can't be read is logged and tried again on the next start.
+ */
+export const importDurableChat = Effect.fn("ImportDurableChats.one")(function* (
+  global: CakeChatLocation,
+  chatId: string,
+) {
+  const location = yield* chatSourceLocation(global, { chatId });
+  if (!location) return;
+  yield* (yield* DurableChatImports).once(
+    chatId,
+    importChat(chatId, location.sessionDirectory).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not import a permanent chat", { chatId }, cause),
+      ),
+    ),
+  );
+});
+
+/** Every chat, one after another. A chat that somebody opens meanwhile does not wait its turn. */
 export const importDurableChats = Effect.fn("ImportDurableChats.all")(function* (
   global: CakeChatLocation,
 ) {
-  const projects = (yield* ApplicationState).snapshot().projects;
-  const chats = [
-    [CAKE_CHAT_SESSION_ID, global] as const,
-    ...projects.map(
-      ({ path }) => [projectChatSessionId(path), projectLocation(global, path)] as const,
-    ),
-  ];
-  for (const [chatId, { sessionDirectory }] of chats)
-    yield* importChat(chatId, sessionDirectory).pipe(
-      Effect.catch((error) =>
-        Effect.logError("Could not import a permanent chat", { chatId, error }),
-      ),
-    );
+  const { projects } = (yield* ApplicationState).snapshot();
+  for (const chatId of [
+    CAKE_CHAT_SESSION_ID,
+    ...projects.map(({ path }) => projectChatSessionId(path)),
+  ])
+    yield* importDurableChat(global, chatId);
 });
