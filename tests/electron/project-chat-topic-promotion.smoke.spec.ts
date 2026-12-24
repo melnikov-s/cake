@@ -123,9 +123,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
       });
       const page = await app.firstWindow();
       await page.setViewportSize({ width: 1280, height: 900 });
-      await page
-        .getByRole("button", { name: "Open Project Chat for Topic promotion" })
-        .evaluate((button: HTMLButtonElement) => button.click());
+      await page.getByRole("button", { name: "Open Project Chat for Topic promotion" }).click();
       const chat = page.locator('[data-slot="chat"]').last();
       const composer = chat.getByRole("combobox", { name: "Message Project Chat" });
       await expect(composer).toBeVisible();
