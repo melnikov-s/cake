@@ -53,6 +53,11 @@ export class ChatMemoryStorage extends Context.Service<
      * retry neither duplicates a message nor undoes a later move to another subject.
      */
     readonly save: (messages: readonly ChatMessageSave[]) => Result<void>;
+    /** Adds a chat's earlier dialogue in one step. Does nothing if this source was added before. */
+    readonly importSource: (
+      source: ChatSource,
+      messages: readonly ChatMessageSave[],
+    ) => Result<void>;
     /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
     readonly file: (
       scope: ChatScope,
@@ -275,17 +280,45 @@ function makeOperations(db: DatabaseSync) {
     return decodeId(sibling)?.id ?? resolveTarget(chatId, subject.otherwise);
   };
 
-  return {
-    startSource(source: ChatSource) {
-      db.prepare(
-        "INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_id) DO NOTHING",
-      ).run(
+  const addSource = (source: ChatSource) =>
+    db
+      .prepare("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_id) DO NOTHING")
+      .run(
         source.sessionId,
         ...inScope(source),
         source.integration,
         source.startedAt,
         source.reason,
       );
+  const saveMessages = (messages: readonly ChatMessageSave[]) => {
+    for (const message of messages) {
+      const added = db
+        .prepare(
+          `UPDATE messages SET message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?)
+           WHERE chat_id = ? AND key = ?`,
+        )
+        .run(message.messageId ?? null, message.turnId ?? null, message.chatId, message.key);
+      if (added.changes) continue;
+      db.prepare(
+        `INSERT INTO messages(key, chat_id, side_chat_id, role, text, created_at, turn_id,
+           source_session_id, message_id, subject_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        message.key,
+        ...inScope(message),
+        message.role,
+        message.text,
+        message.createdAt,
+        message.turnId ?? null,
+        message.sourceSessionId,
+        message.messageId ?? null,
+        messageSubject(message),
+      );
+    }
+  };
+
+  return {
+    startSource(source: ChatSource) {
+      addSource(source);
     },
     sources: (scope: ChatScope) =>
       all(
@@ -296,33 +329,11 @@ function makeOperations(db: DatabaseSync) {
       all(`SELECT ${sourceColumns} FROM sources WHERE session_id = ?`, sessionId).map((row) =>
         decodeSource(row),
       )[0],
-    save(messages: readonly ChatMessageSave[]) {
+    save: (messages: readonly ChatMessageSave[]) => transaction(() => saveMessages(messages)),
+    importSource: (source: ChatSource, messages: readonly ChatMessageSave[]) =>
       transaction(() => {
-        for (const message of messages) {
-          const added = db
-            .prepare(
-              `UPDATE messages SET message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?)
-               WHERE chat_id = ? AND key = ?`,
-            )
-            .run(message.messageId ?? null, message.turnId ?? null, message.chatId, message.key);
-          if (added.changes) continue;
-          db.prepare(
-            `INSERT INTO messages(key, chat_id, side_chat_id, role, text, created_at, turn_id,
-               source_session_id, message_id, subject_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(
-            message.key,
-            ...inScope(message),
-            message.role,
-            message.text,
-            message.createdAt,
-            message.turnId ?? null,
-            message.sourceSessionId,
-            message.messageId ?? null,
-            messageSubject(message),
-          );
-        }
-      });
-    },
+        if (addSource(source).changes) saveMessages(messages);
+      }),
     file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>
       transaction(() => {
         const id = resolveTarget(scope.chatId, target);
@@ -503,6 +514,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         sources: effect("sources"),
         source: effect("source"),
         save: effect("save"),
+        importSource: effect("importSource"),
         file: effect("file"),
         moveTopic: effect("moveTopic"),
         renameTopic: effect("renameTopic"),

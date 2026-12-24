@@ -132,6 +132,12 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 new message continues. `chat-memory-prompt.ts` writes the baseline of a new session and the note
 on each user message. The baseline is written once per session, so the cached prefix stays the same.
 
+`importDurableChats.ts` moves the dialogue that chats had on Pi Durable into these tables, once per
+chat. It only reads the old `coordinator.sqlite` files and leaves them on disk. An imported message
+keeps its old ID, so existing links to it work. Labelled messages go under their to-do or topic,
+and older ones under one topic per day. Tool calls, reasoning, images and side chats that were never
+merged are not imported.
+
 ## Focused storage Services
 
 Cake does not expose a generic `get(key): unknown` persistence service. It uses
