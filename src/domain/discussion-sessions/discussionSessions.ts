@@ -299,21 +299,6 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
   return { record: linked, handle, sessionId: snapshot.sessionId };
 });
 
-/** Where a side chat on ordinary sessions is saved. Undefined for one of Pi Durable. */
-const memoryStorage = Effect.fn("DiscussionSessions.memoryStorage")(function* (
-  { parentSessionId }: DiscussionSessionRecord,
-  sideChatId: string,
-) {
-  if (!isMemorySideChatId(sideChatId)) return undefined;
-  return (
-    (yield* chatStorage(parentSessionId).pipe(asError("sideChat"))) ??
-    (yield* new DiscussionSessionError({
-      operation: "sideChat",
-      message: "The memory of this side chat's main chat is unavailable",
-    }))
-  );
-});
-
 const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguration")(function* (
   record: DiscussionSessionRecord,
 ) {
@@ -359,10 +344,10 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
       newSession: false,
       sideChatSessionId: record.sidecarSessionId,
     });
-    const storage = yield* memoryStorage(record, record.sidecarSessionId);
+    const storage = yield* chatStorage(record.parentSessionId).pipe(asError("acquire"));
     // A fork has this message in its context. Any session after that starts without it.
     const message =
-      storage && record.anchor.view === "message"
+      record.anchor.view === "message"
         ? yield* forkedMessage(record.parentSessionId, record.anchor.entryId).pipe(
             Effect.provide(storage),
             asError("acquire"),
@@ -933,7 +918,7 @@ export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChat
       sourceSessionId,
       ...(latest ? null : { entryId }),
       ...(queuedPart ? { queuedPart } : null),
-    }).pipe(Effect.provide(yield* chatStorage.pipe(asError("start"))));
+    }).pipe(Effect.provide(yield* chatStorage(parentSessionId).pipe(asError("start"))));
   },
 );
 
@@ -976,7 +961,7 @@ export const merge = Effect.fn("DiscussionSessions.merge")(function* (
     });
   const sessions = yield* CakeSessionRuntimes;
   const sourceSessionId = record.sidecarSessionId;
-  const storage = yield* chatStorage.pipe(asError("merge"));
+  const storage = yield* chatStorage(record.parentSessionId).pipe(asError("merge"));
   const sideChat = { chatId: record.parentSessionId, sideChatId: sourceSessionId };
   const parent = yield* sessions.acquireSession(record.parentSessionId).pipe(asError("merge"));
   const { handle: source } = yield* prepare(record);
@@ -1014,13 +999,7 @@ export const merge = Effect.fn("DiscussionSessions.merge")(function* (
         return imported;
       }).pipe(Effect.uninterruptible),
     );
-  }).pipe(
-    Effect.catch((error) =>
-      error instanceof SessionRuntimeError && error.reason === "side-chat-busy"
-        ? Effect.succeed(undefined)
-        : Effect.fail(error),
-    ),
-  );
+  });
   const result = yield* Stream.merge(parent.updates, source.updates).pipe(
     Stream.mapEffect(() => attempt),
     Stream.filter((result) => result !== undefined),
@@ -1053,7 +1032,10 @@ export const setResolved = Effect.fn("DiscussionSessions.setResolved")(function*
     yield* closeSideChat(
       { chatId: record.parentSessionId, sideChatId: sidecar },
       record.title ?? "Side chat",
-    ).pipe(Effect.provide(yield* chatStorage.pipe(asError("setResolved"))), asError("setResolved"));
+    ).pipe(
+      Effect.provide(yield* chatStorage(record.parentSessionId).pipe(asError("setResolved"))),
+      asError("setResolved"),
+    );
   if (sidecar && isCakeChatSideChatId(sidecar)) {
     const state = (yield* ApplicationState).snapshot();
     const scopes = [

@@ -23,11 +23,6 @@ export const convertTopic = Effect.fn("ProjectTodos.convertTopic")(function* ({
       new ProjectError({ operation: "convertTopic", message }),
   );
   const storage = yield* chatStorage(chatId).pipe(failed);
-  if (!storage)
-    return yield* new ProjectError({
-      operation: "convertTopic",
-      message: "This Project Chat has no topics yet",
-    });
   const { todoId } = yield* promoteTopic(
     { scope: { chatId }, executingTurnIds: () => Effect.succeed([]) },
     { topicId, title },

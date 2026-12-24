@@ -46,7 +46,7 @@ import {
   PROJECT_VOICE_INSTRUCTIONS,
 } from "../services/agent/runtime/coordinator-system-prompt";
 import { ApplicationState } from "../services/storage/ApplicationState";
-import { ChatMemoryStorage } from "../services/storage/ChatMemoryStorage";
+import { ChatMemoryStorage, type ChatScope } from "../services/storage/ChatMemoryStorage";
 import { loadPresetContext } from "../services/storage/load-preset-context";
 import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";

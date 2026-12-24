@@ -42,7 +42,6 @@ import { makePiModelsLive } from "../services/pi/live/PiModelsLive";
 import { makeMcpSettingsLayer } from "../services/pi/McpSettings";
 import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
-import { makeCakeChatDurableLive } from "../services/pi-durable/CakeChatDurable";
 import { PermanentChatsLive } from "../layers/PermanentChats";
 import { IntegrationRegistryLive, IntegrationSessionsLive } from "../layers/IntegrationSessions";
 import type { BuiltinIntegration } from "../services/integrations/builtin/builtinIntegrations";
@@ -55,8 +54,6 @@ import { makeSessionCardStorageLive } from "../services/storage/SessionCardStora
 import { makeCakeSessionRuntimesLive } from "../services/pi/CakeSessionRuntimes";
 import {
   createProjectSessionRuntime,
-  createCoordinatorRuntime,
-  configureCakeSessionRuntime,
 } from "../layers/CakeOperations";
 import { makeProjectSessionRuntimeHostLive } from "../layers/ProjectSessionRuntimeHostLive";
 import { ProjectSessionConfiguration } from "../services/project-sessions/ProjectSessionConfiguration";
@@ -208,12 +205,8 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   ).pipe(Layer.provide(BootstrapLive));
 
   const ModelsLive = makePiModelsLive(paths.piAgent);
-  const DurableLive = makeCakeChatDurableLive(
-    createCoordinatorRuntime,
-    configureCakeSessionRuntime,
-  ).pipe(Layer.provide(StorageLive));
   const NativeLive = makeCakeSessionRuntimesLive(createProjectSessionRuntime).pipe(
-    Layer.provide(Layer.merge(DurableLive, StorageLive)),
+    Layer.provide(StorageLive),
   );
   const RegistryLive = IntegrationRegistryLive.pipe(
     Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)),
@@ -226,7 +219,6 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   const GitLive = makeGitLive();
   const PiLive = Layer.mergeAll(
     ModelsLive,
-    DurableLive,
     RegistryLive,
     PluginsLive,
     PermanentChatsLive.pipe(

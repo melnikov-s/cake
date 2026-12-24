@@ -89,7 +89,7 @@ function slashCommands(
 // admission, task link, interview, artifact action or coordinator memory state.
 // Cards return only through withCards, from records Cake wrote itself.
 function displayPart(value: UiPart): UiPart {
-  const { pendingIncoming: _pending, sideChatImport: _import, taskFocus: _focus, ...part } = value;
+  const { pendingIncoming: _pending, ...part } = value;
   switch (part.kind) {
     case "tool":
       return Struct.omit(part, [
@@ -115,8 +115,6 @@ function displayPart(value: UiPart): UiPart {
         "taskTodoId",
         "topicTitle",
         "topic",
-        "projectChatInput",
-        "taskAttributionPending",
         "crossSession",
       ]);
     default:

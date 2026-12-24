@@ -9,8 +9,6 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { SubagentStorage } from "../../services/storage/SubagentStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
-import { readTopicDialogue } from "../../services/pi/PiMessageHistory";
-import type { TopicSource } from "../../services/pi-durable/project-topic-index";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 
 const sourceLocation = Effect.fn("ProjectTopics.sourceLocation")(function* (
@@ -58,24 +56,4 @@ export const accessibleTopicSessions = Effect.fn("ProjectTopics.accessibleSessio
     { concurrency: 8 },
   );
   return visible.flatMap((location) => (location ? [location.sessionId] : []));
-});
-
-/** Called after accessibility was checked for this operation. Re-resolve the exact
- * source route and check recipient protection again before opening Pi originals. */
-export const readProjectTopicSource = Effect.fn("ProjectTopics.readSource")(function* (
-  projectPath: string,
-  source: TopicSource,
-  offset: number,
-  maxChars: number,
-) {
-  if (
-    !(yield* (yield* ProjectAccess).isAllowed(projectPath)) ||
-    (yield* (yield* TaskInputStorage).isRecipient(source.sessionId))
-  )
-    return;
-  const location = yield* sourceLocation(projectPath, source.sessionId);
-  if (!location) return;
-  return yield* readTopicDialogue(location, source.entryId, offset, maxChars).pipe(
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
 });

@@ -5,9 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { AgentUpdateSource } from "./agent-update";
 import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
-import { ProjectChatPausedTurn } from "../cake-chats/project-chat-recovery";
 import { ChatContextStatus } from "../cake-chats/chat-context-status";
-import { CakeChatContextStatus } from "../cake-chats/context-policy";
 import { MessageTopic } from "../cake-chats/project-chat-topic";
 import { MessageReference } from "./message-reference";
 import { MessageSender } from "./message-sender";
@@ -261,33 +259,12 @@ export const attachmentSchema = Schema.Union([
   WidgetItemAttachment,
 ]);
 
-const taskFocusSchema = Schema.Struct({
-  entryId: Schema.optionalKey(stringRange(1, 256)),
-  /** The original inputs this projection belongs to; empty when no range is proven. */
-  inputIds: Schema.Array(stringRange(1, 256)),
-  todoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
-  active: Schema.optionalKey(Schema.Boolean),
-});
-export interface TaskFocus extends Schema.Schema.Type<typeof taskFocusSchema> {}
-
 const partBase = {
-  taskFocus: Schema.optionalKey(taskFocusSchema),
   /** Display-only inbox preview. Never an admission or a report-handling receipt. */
   pendingIncoming: Schema.optionalKey(Schema.Boolean),
   id: stringRange(1, 256),
   /** Inherited Pi originals, grouped separately from this fork's own dialogue. */
   originalHistory: Schema.optionalKey(Schema.Boolean),
-  sideChatImport: Schema.optionalKey(
-    Schema.Struct({
-      groupId: stringRange(1, 256),
-      threadId: stringRange(1, 256),
-      title: ipcProjectionString(512),
-      sourceSessionId: stringRange(1, 256),
-      sourceEntryId: stringRange(1, 256),
-      sourceTimestamp: Schema.Number,
-      importedAt: Schema.Number,
-    }),
-  ),
 };
 const workLogOrigin = { origin: Schema.optional(Schema.Literal("compacted")) };
 const promptCacheResponseSchema = Schema.Struct({
@@ -382,17 +359,6 @@ export const uiPartSchema = Schema.Union([
     /** Original payload and stable identity while Pi holds this input. */
     /** Presentation-only identity of a human turn and its replies; null is explicitly unmatched. */
     taskTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
-    /** Original human entry behind Project Chat prose, even live or across a page boundary. */
-    projectChatInput: Schema.optionalKey(
-      Schema.Struct({
-        id: Schema.String,
-        /** On a sliced-in discussion only. Not another topic start. */
-        title: Schema.optionalKey(Schema.String),
-        earlierIds: Schema.optionalKey(Schema.Array(Schema.String)),
-      }),
-    ),
-    /** An unresolved input has no confirmed to-do. */
-    taskAttributionPending: Schema.optionalKey(Schema.Boolean),
     /** A title marks an original human topic start; null is within tracked history. */
     topicTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
     /** The permanent chat topic this turn is filed in; absent while a to-do owns it. */
@@ -560,11 +526,6 @@ export const modelOptionSchema = Schema.Struct({
 
 export const sessionUsageSchema = Schema.Struct({
   chatContext: Schema.optional(ChatContextStatus),
-  /** From Pi Durable, and shown nowhere. Goes with it. */
-  cakeChatContext: Schema.optional(CakeChatContextStatus),
-  /** Blocks sending: the next turn cannot fit and summaries failed to make room. */
-  projectChatPausedTurn: Schema.optional(ProjectChatPausedTurn),
-  /** Non-blocking: the latest background summary failed; originals stay in context. */
   tokens: Schema.Struct({
     input: nonNegativeInt,
     output: nonNegativeInt,

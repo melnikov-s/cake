@@ -82,13 +82,7 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
   };
   for (const [index, part] of parts.entries()) {
     if (part.kind === "skill" || (part.kind === "text" && part.role === "user")) flush();
-    if (
-      part.kind !== "text" ||
-      part.role !== "assistant" ||
-      part.originalHistory ||
-      part.sideChatImport
-    )
-      continue;
+    if (part.kind !== "text" || part.role !== "assistant" || part.originalHistory) continue;
     const prior = group.at(-1)?.part;
     // A projected, trusted result is its own speech line. An unfinished
     // inline example in prior commentary cannot consume that line. Never

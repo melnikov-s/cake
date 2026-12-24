@@ -1,8 +1,6 @@
 export type IntegrationAction =
   | "switchModel"
   | "modelSwitchStatus"
-  | "exportSideChatHistory"
-  | "importSideChatHistory"
   | "currentTurnIds"
   | "admittedDigestIds"
   | "cancelScheduledInput"

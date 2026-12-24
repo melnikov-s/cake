@@ -93,7 +93,7 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
       operation: "fork",
       message: "The Project is not authorized for this permanent chat",
     });
-  const storage = yield* chatStorage.pipe(asSubagentError("fork"));
+  const storage = yield* chatStorage(parent.parentSessionId).pipe(asSubagentError("fork"));
   const resultDelivery = input.resultDelivery ?? "notification";
   const [prepared] = yield* prepareTasks(
     [

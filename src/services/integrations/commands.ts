@@ -10,7 +10,6 @@ import {
 import { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 import { QueuedSessionCommandReceipt } from "../../contracts/conversations/session-query-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
-import { SideChatHistory } from "../pi/side-chat-history";
 import { SessionRuntimeError, type CakeSessionHandle } from "../integrations/CakeSessionRuntimes";
 import { toJsonValue } from "../../utils/to-json-value";
 import type {
@@ -188,9 +187,6 @@ export function sessionCommands(
             Effect.orDie,
           )
         : Effect.succeed(undefined),
-    exportSideChatHistory: () => command("exportSideChatHistory", SideChatHistory, []),
-    importSideChatHistory: (input) =>
-      command("importSideChatHistory", Schema.Struct({ importedMessages: Schema.Int }), [input]),
     currentTurnIds: () =>
       supports("currentTurnIds")
         ? command("currentTurnIds", Schema.Array(Schema.String), []).pipe(Effect.orDie)

@@ -32,7 +32,6 @@ import { reuseRecent } from "../../utils/reuse-recent";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import { projectChatSessionId } from "./cakeChatLocations";
 import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
-import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
 import { ProjectCanvasStorage } from "../../services/storage/ProjectCanvasStorage";
@@ -56,10 +55,8 @@ import type {
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { chatMemoryCommands } from "./cake-chat-memory-operations";
-import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
-import { accessibleTopicSessions, readProjectTopicSource } from "./projectTopicSources";
-import { labelTopicMessage, utilityModelSelection } from "../utility-work/utilityWork";
 import * as sharedTodos from "./sharedTodoConversation";
+import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
@@ -337,7 +334,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     runEffect: (effect, signal) => run(effect, { signal }),
   });
   const vscode = yield* Effect.serviceOption(VsCodeServer);
-  const durable = yield* Effect.serviceOption(CakeChatDurable);
   const families = yield* SessionFamilyStorage;
   const automationEvents = yield* Effect.serviceOption(AutomationEvents);
   const archive = yield* SessionArchiveStorage;
@@ -654,66 +650,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
           { signal: input.signal },
         ),
-      projectTopicSources: owningProjectChat
-        ? {
-            accessible: (ids, signal) =>
-              run(accessibleTopicSessions(owningProjectChat.path, ids), { signal }),
-            read: (source, offset, maxChars, signal) =>
-              run(readProjectTopicSource(owningProjectChat.path, source, offset, maxChars), {
-                signal,
-              }),
-          }
-        : undefined,
-      createTopicTodo: owningProjectChat
-        ? async (title, turnId) =>
-            (
-              await run(
-                projectTodos.create(
-                  owningProjectChat.path,
-                  { title, description: "" },
-                  false,
-                  turnId,
-                ),
-              )
-            ).id
-        : undefined,
-      labelTopic:
-        owningProjectChat || globalPermanent
-          ? (request, chatModel, signal) => {
-              const utility = application.snapshot().utilityModel;
-              const selection = utility ? utilityModelSelection(utility) : chatModel;
-              if (!selection) return Promise.reject(new Error("No model can name this topic."));
-              return run(labelTopicMessage({ selection, request }), { signal });
-            }
-          : undefined,
-      cakeChatTodos: () =>
-        project
-          ? (application.snapshot().projects.find((item) => item.path === project.path)?.todos
-              ?.items ?? [])
-          : (application.snapshot().cakeChatTodos?.items ?? []),
-      lookupCakeChatTodos: (ids, signal) => run(projectTodos.lookup(todoScope, ids), { signal }),
-      lookupFocusedTodo:
-        owningProjectChat || globalPermanent
-          ? (id, signal) => run(sharedTodos.lookupChatTodo(target.sessionId, id), { signal })
-          : undefined,
-      sharedTodoEvidence:
-        (owningProjectChat || globalPermanent) &&
-        Option.isSome(durable) &&
-        Option.isSome(chatConfiguration)
-          ? (id, query, recentCounterpartOnly, signal) =>
-              run(
-                sharedTodos
-                  .evidence(target.sessionId, id, query, recentCounterpartOnly)
-                  .pipe(
-                    Effect.provideService(CakeChatDurable, durable.value),
-                    Effect.provideService(CakeChatConfiguration, chatConfiguration.value),
-                  ),
-                { signal },
-              )
-          : undefined,
-      onCakeChatTodoResponse: sideChatSessionId
-        ? undefined
-        : (id, ref, score) => run(projectTodos.attachAttributedResponse(todoScope, id, ref, score)),
       onCakeChatInputConsumed: (text, signal) => {
         const receipt = projectTodoReceipt(splitSessionDigestReminder(text).text);
         return receipt === undefined

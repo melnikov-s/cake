@@ -11,12 +11,6 @@ export type TranscriptItem =
   | TranscriptContentPart
   | { kind: "history-divider"; id: string }
   | { kind: "activity-group"; id: string; parts: UiPart[] }
-  | {
-      kind: "side-chat-import";
-      id: string;
-      parts: TranscriptContentPart[];
-      source: NonNullable<UiPart["sideChatImport"]>;
-    }
   | { kind: "context-group"; id: string; parts: Extract<UiPart, { kind: "context" }>[] }
   | { kind: "loading-state"; id: string };
 
@@ -37,8 +31,6 @@ export function sameTranscriptItem(previous: TranscriptItem, next: TranscriptIte
   if (previous.kind === "history-divider" || previous.kind === "loading-state") return true;
   if (next.kind === "history-divider" || next.kind === "loading-state") return false;
   if ("parts" in previous && "parts" in next) {
-    if (previous.kind === "side-chat-import" && next.kind === "side-chat-import")
-      if (previous.source !== next.source) return false;
     return (
       previous.parts.length === next.parts.length &&
       previous.parts.every((part, index) => sameContentPart(part, next.parts[index]!))
@@ -132,9 +124,7 @@ export function groupUserMessageContent(parts: readonly UiPart[]): TranscriptCon
       const next = parts[index + 1]!;
       if (
         (next.kind !== "attachment" && next.kind !== "annotation") ||
-        next.originalHistory !== part.originalHistory ||
-        next.sideChatImport?.groupId !== part.sideChatImport?.groupId ||
-        next.sideChatImport?.sourceEntryId !== part.sideChatImport?.sourceEntryId
+        next.originalHistory !== part.originalHistory
       )
         break;
       content.push(next);
@@ -179,11 +169,6 @@ export function groupTranscriptParts(parts: readonly UiPart[]): TranscriptItem[]
 
 function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
   const items: TranscriptItem[] = [];
-  let imported: Extract<TranscriptItem, { kind: "side-chat-import" }> | undefined;
-  const flushImported = () => {
-    if (imported) items.push(imported);
-    imported = undefined;
-  };
   let activity: UiPart[] = [];
   let activityCompacted: boolean | undefined;
   let activityGroupIndex = 0;
@@ -206,22 +191,6 @@ function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
   // History paging and restored projections can prepend dialogue to a current baseline.
   // Keep the same invariant for every shared Chat consumer, not just live reduction.
   for (const part of groupUserMessageContent(systemPromptBaselineFirst(parts))) {
-    if (part.sideChatImport) {
-      flushActivity();
-      flushContext();
-      if (imported?.source.groupId !== part.sideChatImport.groupId) {
-        flushImported();
-        imported = {
-          kind: "side-chat-import",
-          id: `side-chat-import:${part.sideChatImport.groupId}`,
-          parts: [],
-          source: part.sideChatImport,
-        };
-      }
-      imported!.parts.push(part);
-      continue;
-    }
-    flushImported();
     if (part.kind === "context" && !part.taskTodoId) {
       flushActivity();
       context.push(part);
@@ -240,6 +209,5 @@ function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
   }
   flushActivity();
   flushContext();
-  flushImported();
   return items;
 }

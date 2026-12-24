@@ -24,10 +24,7 @@ import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
 import { RenderedWidgetCaptureLive } from "../services/widgets/RenderedWidgetCaptureLive";
 import { makeBackendLive, type BackendLiveOptions } from "../backend/BackendLive";
 
-export interface MainLiveOptions extends Pick<
-  BackendLiveOptions,
-  "builtinIntegrations" | "permanentChatsOnSessions"
-> {
+export interface MainLiveOptions extends Pick<BackendLiveOptions, "builtinIntegrations"> {
   readonly application: App;
   readonly paths: CakePaths;
   readonly userData: string;
@@ -53,7 +50,6 @@ export const makeMainLive = (options: MainLiveOptions) => {
   const backendOptions = {
     paths: options.paths,
     homeDirectory,
-    permanentChatsOnSessions: options.permanentChatsOnSessions === true,
     ...(options.builtinIntegrations ? { builtinIntegrations: options.builtinIntegrations } : null),
   };
   const cakeChat = cakeChatLocations.configuration(backendOptions);

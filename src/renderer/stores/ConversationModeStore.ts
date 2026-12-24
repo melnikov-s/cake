@@ -792,7 +792,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         (!this.cursors.has(key) || this.replies.has(key) || !!this.cursors.get(key)?.background),
     );
     for (const [index, part] of projected.entries()) {
-      if (part.originalHistory || part.sideChatImport) continue;
+      if (part.originalHistory) continue;
       if (
         part.kind === "skill" ||
         (part.kind === "text" &&

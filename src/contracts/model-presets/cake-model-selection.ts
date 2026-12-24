@@ -91,7 +91,7 @@ export interface CakeModelPresetCatalog {
 export const isPiSelection = (selection?: { readonly integration?: string }) =>
   (selection?.integration ?? "pi") === "pi";
 
-/** Permanent chats use local Pi, even when ordinary sessions default to another integration. */
+/** Side chats of a session on another integration run on Pi. */
 export function coordinatorModelCatalog(catalog?: CakeModelPresetCatalog): CakeModelPresetCatalog {
   if (!catalog) return { presets: [] };
   const presets = catalog.presets.filter(isPiSelection);
@@ -106,18 +106,6 @@ export function coordinatorModelCatalog(catalog?: CakeModelPresetCatalog): CakeM
       ? (defaults.find((preset) => isPiSelection(preset)) ?? presets[0])?.id
       : undefined,
   };
-}
-
-/** Check preset ownership too: the caller may have sent a legacy, unqualified configuration. */
-export function isCoordinatorSelection(
-  selection: { readonly integration?: string; readonly preset?: { readonly id: string } },
-  catalog?: Pick<CakeModelPresetCatalog, "presets">,
-): boolean {
-  return (
-    isPiSelection(selection) &&
-    (!selection.preset ||
-      isPiSelection(catalog?.presets.find((preset) => preset.id === selection.preset?.id)))
-  );
 }
 
 export const modelPresetConfiguration = (preset: ModelPreset): ExplicitCakeModelSelection => ({

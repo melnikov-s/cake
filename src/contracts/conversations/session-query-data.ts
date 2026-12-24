@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 import { messageReadPresentation, ReadableMessageReference } from "./message-reference";
-import { ProjectTopicBrowseRequest } from "../cake-chats/project-topic-browse";
 
 const entryId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 
@@ -102,8 +101,6 @@ export const SessionInspectionQuery = Schema.Struct({
     "context",
     "context-outline",
     "memory-detail",
-    "memory-status",
-    "topic-memory",
     "usage",
     "commands",
     "pending",
@@ -111,7 +108,6 @@ export const SessionInspectionQuery = Schema.Struct({
     "messages-read",
   ]),
   entryId: Schema.optionalKey(entryId),
-  topicMemory: Schema.optionalKey(ProjectTopicBrowseRequest),
   ...SessionHistoryQuery.fields,
 });
 export interface SessionInspectionQuery extends Schema.Schema.Type<typeof SessionInspectionQuery> {}

@@ -58,7 +58,6 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   loadingStartedAt: number | undefined;
   transcriptScrollPosition: TranscriptScrollPosition | undefined;
   messageSelection: MessageSelection | undefined;
-  private readonly openSideChatImports = observable(new Set<string>());
   private readonly collapsedImages = observable(new Set<string>());
 
   imageExpanded(partId: string) {
@@ -70,14 +69,6 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     else this.collapsedImages.add(partId);
   }
 
-  sideChatImportOpen(groupId: string) {
-    return this.openSideChatImports.has(groupId);
-  }
-
-  setSideChatImportOpen(groupId: string, open: boolean) {
-    if (open) this.openSideChatImports.add(groupId);
-    else this.openSideChatImports.delete(groupId);
-  }
   userMessagePresentationError: string | undefined;
   /** Counts the reader's own sends. */
   sentMessageRevision = 0;
@@ -338,7 +329,6 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   private selectMessage(messageId: string, origin: MessageSelection["origin"]) {
     this.cancelResultReveal();
     const part = this.props.parts().find((candidate) => candidate.id === messageId);
-    if (part?.sideChatImport) this.setSideChatImportOpen(part.sideChatImport.groupId, true);
     this.messageSelection = {
       messageId,
       renderKey: messageRenderKey(part),

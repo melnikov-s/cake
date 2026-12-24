@@ -62,7 +62,7 @@ export function transcriptTopicSections(
         todoIds: new Set(explicitTodo ? [explicitTodo] : []),
       };
     }
-    if (topic && human && !item.taskAttributionPending && item.taskTodoId)
+    if (topic && human && item.taskTodoId)
       topic.todoIds.add(item.taskTodoId);
     // Without a real title there is no heading. The message is right there to read.
     sections.push(!tracked && legacy?.[index]?.todoId ? legacy[index] : undefined);
@@ -179,10 +179,7 @@ export function transcriptTaskSections(
     if (human) {
       // Human turns require their own decision. Source links (including focus
       // matches) are not attribution, even when per-turn metadata is absent.
-      discussion =
-        item.deliveryState || item.taskAttributionPending
-          ? undefined
-          : (item.taskTodoId ?? undefined);
+      discussion = item.deliveryState ? undefined : (item.taskTodoId ?? undefined);
       exactReplies = false;
     } else if (item.kind === "context" && item.taskTodoId) {
       discussion = item.taskTodoId;
@@ -194,11 +191,11 @@ export function transcriptTaskSections(
       item.kind === "text" &&
       item.role === "assistant" &&
       !incoming &&
-      (exactReplies || item.taskTodoId !== undefined || item.taskAttributionPending)
+      (exactReplies || item.taskTodoId !== undefined)
     ) {
-      // Durable replies supply their own identity, even when a marker is off-page.
+      // A reply can supply its own identity, even when a marker is off-page.
       // An unattributed response must not borrow that reply's task.
-      discussion = item.taskAttributionPending ? undefined : (item.taskTodoId ?? undefined);
+      discussion = item.taskTodoId ?? undefined;
       exactReplies = true;
     }
     // A source card owns only its row, not the next conversational response.

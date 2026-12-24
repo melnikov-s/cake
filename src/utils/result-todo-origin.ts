@@ -2,7 +2,7 @@ import type { UiPart } from "../contracts/conversations/session-contract";
 import { parseSessionLink } from "../contracts/conversations/message-reference";
 import { parseSubagentLink } from "../contracts/subagents/subagent-reference";
 import { messageReferencesInText } from "../contracts/conversations/message-reference-forwarding";
-import type { TodoResultOrigin } from "../contracts/cake-chats/project-chat-sections";
+import type { TodoResultOrigin } from "../contracts/projects/todo-result-origin";
 
 /** Exact source identity, independent of the message or batch that presents it. */
 export function referenceTodoOrigin(reference: string): TodoResultOrigin | undefined {

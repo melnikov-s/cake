@@ -7,12 +7,15 @@ import type {
 import { chatMemoryBaseline } from "../../contracts/cake-chats/chat-memory-prompt";
 import { memorySideChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import type { ChatConfiguration, UiPart } from "../../contracts/conversations/session-contract";
+import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
+import { DurableChatImports } from "../../services/cake-chats/DurableChatImports";
 import { forkOriginal } from "../../services/integrations/history-sources";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { UNKNOWN_TODO_TITLE } from "../../utils/topic-title";
 import { lookup as lookupTodos } from "../projects/projectTodos";
+import { importDurableChat } from "./importDurableChats";
 import { baselineSubjects, describeSubjects, todoScopeOf, todoTarget } from "./chatMemory";
 
 /** Where Cake keeps a session, and where it works. */
@@ -52,14 +55,29 @@ class ChatForkUnavailable extends Schema.TaggedError<ChatForkUnavailable>()("Cha
   message: Schema.String,
 }) {}
 
-/** What the operations here need. Only a backend that runs permanent chats has it. */
-export const chatStorage = Effect.gen(function* () {
+/**
+ * What the operations here need, with the chat's old dialogue already in it. Everything outside
+ * the chat's own runtime reads chat memory through this. Only a backend that runs permanent
+ * chats has it.
+ */
+export const chatStorage = Effect.fn("ChatForks.chatStorage")(function* (chatId: string) {
   const memory = yield* Effect.serviceOption(ChatMemoryStorage);
   const bindings = yield* Effect.serviceOption(SessionBindingStorage);
-  if (Option.isNone(memory) || Option.isNone(bindings))
+  const imports = yield* Effect.serviceOption(DurableChatImports);
+  const configuration = yield* Effect.serviceOption(CakeChatConfiguration);
+  if (
+    Option.isNone(memory) ||
+    Option.isNone(bindings) ||
+    Option.isNone(imports) ||
+    Option.isNone(configuration)
+  )
     return yield* new ChatForkUnavailable({
       message: "The memory of permanent chats is unavailable in this runtime",
     });
+  yield* importDurableChat(configuration.value.location, chatId).pipe(
+    Effect.provideService(ChatMemoryStorage, memory.value),
+    Effect.provideService(DurableChatImports, imports.value),
+  );
   return Context.make(ChatMemoryStorage, memory.value).pipe(
     Context.add(SessionBindingStorage, bindings.value),
   );

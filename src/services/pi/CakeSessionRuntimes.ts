@@ -17,10 +17,7 @@ import type {
   PiSessionSummary,
 } from "../../contracts/conversations/session-contract";
 import { type CakeSessionRuntime } from "./runtime/cake-session-runtime";
-import { CakeChatDurable } from "../pi-durable/CakeChatDurable";
 import {
-  cakeChatSideChatConversationId,
-  isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { createSessionRuntimeHandle } from "./session-runtime-handle";
 import {
@@ -690,40 +687,23 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
 
 export const makeCakeSessionRuntimesLive = (
   createRuntime: (options: CakeSessionRuntimeSetup) => Promise<CakeSessionRuntime>,
-): Layer.Layer<CakeSessionRuntimes, never, CakeChatDurable | RuntimeRecoveryStorage> =>
+): Layer.Layer<CakeSessionRuntimes, never, RuntimeRecoveryStorage> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const durable = yield* CakeChatDurable;
-      const coordinatorCatalog = durable.catalogEntry;
       const loadDurableArtifactReferences = yield* makeDurableArtifactReferenceReader();
       return makeCakeSessionRuntimesLayer({
         sessionIds: (query) =>
-          query.cakeChatSessionId
-            ? Stream.fromEffect(
-                coordinatorCatalog(query.sessionDirectory, query.cakeChatSessionId),
-              ).pipe(
-                Stream.filter((item) => item !== undefined),
-                Stream.map((item) => item.id),
-              )
-            : streamWorkspaceSessionIds(query.workingDirectory, query.sessionDirectory, {
+          streamWorkspaceSessionIds(query.workingDirectory, query.sessionDirectory, {
                 direct: query.direct,
                 excludedSessionIds: query.excludedSessionIds,
               }),
         catalog: (query) =>
-          query.cakeChatSessionId
-            ? Stream.fromEffect(
-                coordinatorCatalog(query.sessionDirectory, query.cakeChatSessionId),
-              ).pipe(Stream.filter((item) => item !== undefined))
-            : streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory, {
+          streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory, {
                 direct: query.direct,
                 excludedSessionIds: query.excludedSessionIds,
               }),
         catalogEntry: (query, sessionId, fileSnapshot) =>
-          query.cakeChatSessionId
-            ? coordinatorCatalog(query.sessionDirectory, query.cakeChatSessionId).pipe(
-                Effect.map((item) => (item?.id === sessionId ? item : undefined)),
-              )
-            : Effect.tryPromise({
+          Effect.tryPromise({
                 try: () =>
                   loadWorkspacePiSessionSummary(
                     query.workingDirectory,
@@ -737,11 +717,7 @@ export const makeCakeSessionRuntimesLive = (
                 catch: (cause) => cause,
               }),
         inspect: (target, options) =>
-          isCakeChatSessionId(target.sessionId)
-            ? durable.inspect(target.sessionDirectory, target.sessionId)
-            : cakeChatSideChatConversationId(target.sessionId) !== undefined
-              ? durable.inspectSideChat(target.sessionId)
-              : Effect.tryPromise({
+          Effect.tryPromise({
                   try: () =>
                     loadWorkspacePiSessionPreview(
                       target.workingDirectory,
@@ -752,14 +728,8 @@ export const makeCakeSessionRuntimesLive = (
                     ),
                   catch: (cause) => cause,
                 }),
-        // Side chats inherit coordinator controls without becoming the coordinator.
-        // Their canonical conversation identity chooses the engine before capabilities.
         createRuntime: (options) =>
-          cakeChatSideChatConversationId(options.sessionId) !== undefined
-            ? durable.createSideChatRuntime(options)
-            : options.sessionId && isCakeChatSessionId(options.sessionId)
-              ? durable.createRuntime(options)
-              : Effect.tryPromise({
+          Effect.tryPromise({
                   try: () => createRuntime(options),
                   catch: (cause) => cause,
                 }),

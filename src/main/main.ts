@@ -98,9 +98,6 @@ function startMain() {
     annotationMenuIconPath,
     chatMenuIconPath,
     ...(builtinIntegrations ? { builtinIntegrations } : null),
-    permanentChatsOnSessions:
-      process.env.CAKE_ELECTRON_SMOKE === "1" &&
-      process.env.CAKE_SMOKE_PERMANENT_CHATS_ON_SESSIONS === "1",
   };
   const MainLive =
     selectedHost.kind === "remote"

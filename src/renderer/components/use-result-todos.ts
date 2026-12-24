@@ -1,6 +1,6 @@
 import { useContext, useEffect } from "react";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
-import type { TodoResultOrigin } from "../../contracts/cake-chats/project-chat-sections";
+import type { TodoResultOrigin } from "../../contracts/projects/todo-result-origin";
 import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 
 /** Result cards may predate task IDs. Only mounted, uncovered cards request exact link targets. */

@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
-import { SideChatHistoryBusy } from "./side-chat-history";
 
 export const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
@@ -17,10 +16,7 @@ export const sessionError = (operation: string) =>
   Effect.mapError((cause: unknown) => {
     if (cause instanceof SessionRuntimeError && cause.reason === "stopped-subagent-parent")
       return cause;
-    const details = { operation, message: messageOf(cause) };
-    return cause instanceof SideChatHistoryBusy
-      ? new SessionRuntimeError({ ...details, reason: "side-chat-busy" })
-      : new SessionRuntimeError(details);
+    return new SessionRuntimeError({ operation, message: messageOf(cause) });
   });
 
 export const sessionErrorValue = (operation: string) => (cause: unknown) =>

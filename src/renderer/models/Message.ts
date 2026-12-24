@@ -25,7 +25,6 @@ export class Message extends Model {
   /** Cake-generated key for a display part within its conversation. */
   partKey = "";
   kind: UiPart["kind"] = "notice";
-  sideChatImport: UiPart["sideChatImport"];
   originalHistory: boolean | undefined;
   role: TextRole | undefined;
   /** Pi entry identity, when the display part carries one. */
@@ -50,7 +49,6 @@ export class Message extends Model {
   queuedInput: Extract<UiPart, { kind: "text" }>["queuedInput"];
   response: PromptCacheResponse | undefined;
   taskTodoId: string | null | undefined;
-  taskAttributionPending: boolean | undefined;
   topicTitle: string | null | undefined;
   topic: Extract<UiPart, { kind: "text" }>["topic"];
   name: string | undefined;
@@ -102,7 +100,6 @@ export class Message extends Model {
   /** Updates live transcript fields without reapplying every optional snapshot field per token. */
   update(part: UiPart) {
     if (part.id !== this.partKey || part.kind !== this.kind) return false;
-    this.sideChatImport = part.sideChatImport;
     this.originalHistory = part.originalHistory;
     switch (part.kind) {
       case "context":
@@ -132,7 +129,6 @@ export class Message extends Model {
         this.response = part.response;
         this.responseToTurnIds = part.responseToTurnIds;
         this.taskTodoId = part.taskTodoId;
-        this.taskAttributionPending = part.taskAttributionPending;
         this.topicTitle = part.topicTitle;
         this.topic = part.topic;
         return true;
@@ -224,7 +220,6 @@ export class Message extends Model {
     const part = this.projectedValue;
     return {
       ...part,
-      ...(this.sideChatImport ? { sideChatImport: this.sideChatImport } : null),
       ...(this.originalHistory ? { originalHistory: true } : null),
     };
   }
@@ -265,7 +260,6 @@ export class Message extends Model {
           queuedInput: this.queuedInput,
           response: this.response,
           ...(this.taskTodoId === undefined ? null : { taskTodoId: this.taskTodoId }),
-          ...(this.taskAttributionPending ? { taskAttributionPending: true } : null),
           ...(this.topicTitle !== undefined ? { topicTitle: this.topicTitle } : null),
           ...(this.topic ? { topic: this.topic } : null),
         };

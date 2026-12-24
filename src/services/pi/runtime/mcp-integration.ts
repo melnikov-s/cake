@@ -46,7 +46,6 @@ export function createCakeMcpExtensions(options: CakeMcpIntegrationOptions) {
   const { runtime } = options;
   if (
     (runtime.auxiliary && !runtime.projectInvestigation) ||
-    (runtime.coordinator && !runtime.chatSource) ||
     runtime.tools !== undefined
   )
     return [];

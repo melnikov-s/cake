@@ -84,7 +84,6 @@ export function messageSnapshots(
           : null),
         responseToTurnIds: part.responseToTurnIds,
         taskTodoId: part.taskTodoId,
-        taskAttributionPending: part.taskAttributionPending,
         // SAFETY: runtime-validated JSON; Snapshot distributes heterogeneous
         // JSON arrays into homogeneous arrays, but its codec preserves them.
         subagentReport: subagentReport as Snapshot<Message>["subagentReport"],

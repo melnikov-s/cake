@@ -1,10 +1,13 @@
 import { Option, Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
-import { CakeChatContextStatus } from "../../contracts/cake-chats/context-policy";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
+import { activeContextLimit } from "../../utils/chat-session-end";
 
 const CONTEXT_LIMIT_KEY = "cakeChat.contextLimitTokens";
 
+/** What `context.status` says about the model the chat runs on now. */
+const ModelWindow = Schema.Struct({ limit: Schema.Int });
+const ConfiguredLimit = Schema.Struct({ configuredLimitTokens: Schema.Int });
 const JsonRecord = Schema.Record(Schema.String, Schema.Json);
 const SettingResult = Schema.Struct({
   ok: Schema.Literal(true),
@@ -32,16 +35,22 @@ export function withChatContextLimit(
               return result;
             const effective = Schema.decodeUnknownOption(JsonRecord)(decoded.value.value.effective);
             if (Option.isNone(effective)) return result;
-            const status = Schema.decodeUnknownOption(CakeChatContextStatus)(await contextStatus());
-            if (Option.isNone(status)) return result;
-            const { limitTokens, configuredLimitTokens, modelLimitTokens } = status.value;
+            const configured = Schema.decodeUnknownOption(ConfiguredLimit)(effective.value);
+            const window = Schema.decodeUnknownOption(ModelWindow)(await contextStatus());
+            if (Option.isNone(configured) || Option.isNone(window)) return result;
+            const { configuredLimitTokens } = configured.value;
+            const { limit: modelLimitTokens } = window.value;
             return {
               ...decoded.value,
               value: {
                 ...decoded.value.value,
                 effective: {
                   ...effective.value,
-                  thisChat: { limitTokens, configuredLimitTokens, modelLimitTokens },
+                  thisChat: {
+                    limitTokens: activeContextLimit(configuredLimitTokens, modelLimitTokens),
+                    configuredLimitTokens,
+                    modelLimitTokens,
+                  },
                 },
               },
             };

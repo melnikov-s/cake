@@ -70,7 +70,7 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
     operation: Schema.String,
     message: Schema.String,
     reason: Schema.optionalKey(
-      Schema.Literals(["side-chat-busy", "resolution-blocked", "stopped-subagent-parent"]),
+      Schema.Literals(["resolution-blocked", "stopped-subagent-parent"]),
     ),
     ...sharedRunField,
   },
@@ -174,8 +174,6 @@ export interface CakeSessionRuntimeAcquireOptions {
   readonly onSessionCreated?: Effect.Effect<void, unknown>;
 }
 
-import type { SideChatHistory, SideChatHistoryImport } from "../pi/side-chat-history";
-
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 
 export interface CakeSessionHandle {
@@ -185,10 +183,6 @@ export interface CakeSessionHandle {
     afterToolCallId?: string,
   ) => Effect.Effect<SessionModelSwitchStatus, SessionRuntimeError>;
   readonly modelSwitchStatus: () => Effect.Effect<SessionModelSwitchStatus | undefined>;
-  readonly exportSideChatHistory: () => Effect.Effect<SideChatHistory, SessionRuntimeError>;
-  readonly importSideChatHistory: (
-    input: SideChatHistoryImport,
-  ) => Effect.Effect<{ importedMessages: number }, SessionRuntimeError>;
   readonly currentTurnIds: () => Effect.Effect<ReadonlyArray<string>>;
   readonly recover: (
     inputs: ReadonlyArray<RuntimeRecoveryInput>,

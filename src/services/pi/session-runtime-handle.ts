@@ -311,11 +311,7 @@ export function createSessionRuntimeHandle(input: {
     );
 
   const nativeReceipt = (turnId: string) =>
-    shared.runtime.inputReceipt
-      ? call("inputReceipt", async (runtime) => runtime.inputReceipt?.(turnId))
-      : Effect.succeed(
-          shared.runtime.hasConsumedInput?.(turnId) ? ("consumed" as const) : undefined,
-        );
+    Effect.succeed(shared.runtime.hasConsumedInput?.(turnId) ? ("consumed" as const) : undefined);
 
   const startTurnUnlocked = Effect.fn("CakeSessionRuntimes.startTurnUnlocked")(function* (
     delivery: "prompt" | "steer" | "follow-up",
@@ -1095,18 +1091,6 @@ export function createSessionRuntimeHandle(input: {
       );
       return receipt;
     }),
-    exportSideChatHistory: () =>
-      call("exportSideChatHistory", (runtime) => {
-        if (!runtime.exportSideChatHistory)
-          throw new Error("This conversation cannot export side-chat history");
-        return runtime.exportSideChatHistory();
-      }),
-    importSideChatHistory: (input) =>
-      call("importSideChatHistory", (runtime) => {
-        if (!runtime.importSideChatHistory)
-          throw new Error("This conversation cannot import side-chat history");
-        return runtime.importSideChatHistory(input);
-      }),
     inspectSession: (query) =>
       cancellableRuntimeOperation("inspectSession", (signal) =>
         shared.runtime.inspectSession(query, signal),
@@ -1274,11 +1258,6 @@ export function createSessionRuntimeHandle(input: {
     // visible, steerable, removable, and kept when other queued items are edited.
     notifySubagentCompletion: (result, completionId) => {
       const json = Schema.decodeUnknownSync(jsonValueSchema)(result);
-      if (shared.runtime.notifySubagentCompletion)
-        return call(
-          "notifySubagentCompletion",
-          (runtime) => runtime.notifySubagentCompletion?.(json, completionId) ?? Promise.resolve(),
-        );
       const input = subagentCompletionInput(json, completionId);
       return deliverInput(
         "follow-up",

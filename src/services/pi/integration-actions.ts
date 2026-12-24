@@ -13,7 +13,6 @@ import type { IntegrationSession, Json } from "../../integration-sdk";
 import type { IntegrationAction } from "../integrations/actions";
 import type { CakeSessionHandle, SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import { piJson } from "./integration-projection";
-import { SideChatHistoryImport } from "./side-chat-history";
 
 const string = Schema.decodeUnknownSync(Schema.String);
 const boolean = Schema.decodeUnknownSync(Schema.Boolean);
@@ -40,9 +39,6 @@ export function piActions(handle: CakeSessionHandle) {
       return handle.switchModel(model, optional(string, after));
     },
     modelSwitchStatus: handle.modelSwitchStatus,
-    exportSideChatHistory: handle.exportSideChatHistory,
-    importSideChatHistory: ([value]) =>
-      handle.importSideChatHistory(Schema.decodeUnknownSync(SideChatHistoryImport)(value)),
     currentTurnIds: handle.currentTurnIds,
     admittedDigestIds: () => handle.admittedDigestIds?.() ?? Effect.succeed([]),
     cancelScheduledInput: ([id]) => handle.cancelScheduledInput?.(string(id)),

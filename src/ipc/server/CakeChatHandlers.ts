@@ -4,7 +4,6 @@ import * as locations from "../../domain/cake-chats/cakeChatLocations";
 import * as cakeChatMetadata from "../../domain/cake-chats/cakeChatMetadata";
 import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations";
 import * as cakeChatSideChats from "../../domain/cake-chats/cakeChatSideChats";
-import * as requestInspection from "../../domain/cake-chats/requestInspection";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
@@ -27,7 +26,6 @@ const bindRenderer = (connectionId: number, sessionId: string) =>
 
 export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration) =>
   CakeChatRpc.of({
-    "cakeChats.requestInspection": (input) => requestInspection.inspect(input),
     "cakeChats.observeCatalog": (query) =>
       Stream.unwrap(cakeChatMetadata.observeCatalog(query, configuration.location)),
     "cakeChats.lookup": ({ sessionId }) =>

@@ -87,7 +87,7 @@ export const inspectMessages = Effect.fn("DiscussionSessionReferences.inspectMes
     address: sessionId,
     scope: { chatId: reference.parentSessionId, sideChatId: sessionId },
   };
-  return yield* chatStorage.pipe(
+  return yield* chatStorage(reference.parentSessionId).pipe(
     Effect.flatMap((storage) => inspectChatMessages(chat, query).pipe(Effect.provide(storage))),
     Effect.mapError(
       (cause) =>

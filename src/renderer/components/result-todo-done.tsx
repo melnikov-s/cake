@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { CheckIcon, CircleIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
-import type { TodoResultOrigin } from "../../contracts/cake-chats/project-chat-sections";
+import type { TodoResultOrigin } from "../../contracts/projects/todo-result-origin";
 
 export interface ResultTodoLink {
   origin?: TodoResultOrigin;

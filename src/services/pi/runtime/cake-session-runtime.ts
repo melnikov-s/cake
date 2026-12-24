@@ -3,11 +3,8 @@ import {
   isRetiredModel,
   retiredModelMessage,
 } from "../../../contracts/model-presets/retired-model";
-import type { ProjectChatSectionIndex } from "../../../contracts/cake-chats/project-chat-sections";
 import type { ForkContinuation } from "../../storage/SessionBindingStorage";
 import type { IntegrationHost } from "../../../integration-sdk";
-import type { ProjectTopicSources } from "../../pi-durable/project-topic-index";
-import type { SharedTodoRecall } from "../../pi-durable/durable-shared-todo-recall";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import { retiredSessionModel } from "./retired-session-model";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
@@ -28,14 +25,6 @@ import { savedSessionModel } from "./saved-session-model";
 import { createCakeSessionRuntimeSubscription } from "./cake-session-runtime-subscription";
 import { installPiTranscriptTopics } from "./pi-transcript-topics";
 import { shutdownDiagnostics, shutdownResource } from "../../diagnostics/shutdown-diagnostics";
-import type { ProjectChatTopic } from "../../../contracts/cake-chats/project-chat-topic";
-import type {
-  TopicLabelAnswer,
-  TopicLabelRequest,
-  TopicStateChange,
-} from "../../../contracts/cake-chats/topic-label";
-import type { ModelSelection } from "../../../contracts/models/catalog";
-import type { ProjectTodo } from "../../../contracts/projects/project-todos";
 import type { IdleCompactionResult } from "../../../contracts/project-sessions/session-compaction";
 
 import { resolve } from "node:path";
@@ -53,7 +42,6 @@ import type { CakeArtifactOperationOptions } from "../../../contracts/artifacts/
 import type { ArtifactExtensionOptions } from "./artifact-extension";
 import type { MessageBoardControl } from "../../../contracts/artifacts/message-board-control";
 import type { CakeModelPresetCatalog } from "../../../contracts/model-presets/cake-model-selection";
-import type { ProjectChatRecoveryRequest } from "../../../contracts/cake-chats/project-chat-recovery";
 import type { CakeChatPreferences } from "../../../contracts/application/application-data";
 import { Schema } from "effect";
 import { createCakeSessionRuntimeOperationApi } from "./cake-session-runtime-operation-api";
@@ -158,7 +146,7 @@ import type { RuntimeUiRequest } from "./runtime-ui-request";
 import { hasAntigravityAdmission } from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
-/** Internal capture watermarks used by Durable observations, not RPC revisions. */
+/** Internal capture watermarks, not RPC revisions. */
 export type RuntimeConversationSnapshot = ConversationSnapshot & {
   projectionRevision?: number;
   /** Advisory usage is read before the transcript transaction. */
@@ -225,30 +213,9 @@ export interface CakeSessionRuntimeOptions {
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
   /** `fixed` leaves out what changes during a session: the to-do list and the current pick. */
   cakeChatSystemPrompt?(scope?: "side-chat", options?: { readonly fixed: true }): string;
-  /** Live open list for background turn attribution and selected reply admission. */
-  cakeChatTodos?(): readonly ProjectTodo[];
-  createTopicTodo?(title: string, turnId?: string): Promise<string>;
-  /** One small request, only when a reply gave no usable topic label or title. */
-  labelTopic?(
-    request: TopicLabelRequest,
-    chatModel: ModelSelection | undefined,
-    signal: AbortSignal,
-  ): Promise<TopicLabelAnswer>;
-  /** Explicit historical references only; includes completed items in this chat's scope. */
-  lookupCakeChatTodos?(
-    ids: readonly string[],
-    signal: AbortSignal,
-  ): Promise<readonly ProjectTodo[]>;
-  /** Resolve one explicit assignment for a permanent Focus send, creation or correction. */
-  lookupFocusedTodo?(id: string, signal: AbortSignal): Promise<ProjectTodo | undefined>;
-  /** Attach a proven original to this chat's own list, independently of agent edits. */
-  onCakeChatTodoResponse?(todoId: string, ref: string, score: number): Promise<void>;
-  /** Durable calls this only for committed, consumed input, never send preparation or queued rows. */
+  /** Called only for input a session has read, never for queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   cakeChatPreferences?: () => Pick<CakeChatPreferences, "instructions" | "contextLimitTokens">;
-  /** Owning Project Chat only: permission-checked originals in its linked Project Sessions. */
-  projectTopicSources?: ProjectTopicSources;
-  sharedTodoEvidence?: SharedTodoRecall;
   /** Replaces Pi's normal prompt and disables context-file loading for an isolated runtime. */
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */
@@ -272,11 +239,6 @@ export interface CakeSessionRuntimeOptions {
   alwaysAutoCompact?: boolean;
   /** Subset of builtin slash command names to advertise; defaults to all of them. */
   slashCommands?: readonly string[];
-  /** Composition supplies only Discussion-authorized interview operations to Durable. */
-  interviewOperations?(bridge: {
-    host: CakeOperationHost;
-    publishSnapshot(): Promise<void>;
-  }): CakeOperationDefinition[];
   requestUi(request: RuntimeUiRequest): Promise<string | undefined>;
   emitExtensionUiIntent?(intent: ExtensionUiIntent): void;
   reviewContextPath?(sessionId: string): string;
@@ -310,8 +272,6 @@ export interface CakeSessionRuntimeOptions {
   onTurnResult?(turnId: string, result: PiTurnResult): void;
 }
 
-import type { SideChatHistory, SideChatHistoryImport } from "../side-chat-history";
-import { exportRegularSideChatHistory } from "./side-chat-history";
 
 /** Transport and admission identity are only requested by the integration queue.
  * The public pending-message view omits hidden reminders and unscheduled IDs. */
@@ -323,8 +283,6 @@ export interface NativePendingMessages {
 }
 
 export interface CakeSessionRuntime {
-  exportSideChatHistory?(): Promise<SideChatHistory>;
-  importSideChatHistory?(input: SideChatHistoryImport): Promise<{ importedMessages: number }>;
   readonly sessionId: string;
   readonly sessionFile: string;
   /** Returns Pi's live turn state without assembling a ConversationSnapshot. */
@@ -340,7 +298,6 @@ export interface CakeSessionRuntime {
   restoreInput?(input: RuntimeRecoveryInput): Promise<void>;
   hasConsumedInput?(turnId: string): boolean;
   savedResult?(turnId: string): PiTurnResult | undefined;
-  inputReceipt?(turnId: string): Promise<"consumed" | "canceled" | "pending" | undefined>;
   hasAdmittedInput?(turnId: string): Promise<boolean>;
   assertModelAvailable?(): void;
   scheduledInputReceipt?(turnId: string): Promise<ScheduledInputReceipt | undefined>;
@@ -354,10 +311,7 @@ export interface CakeSessionRuntime {
   getReviewParentContext?(): ReviewParentContext;
   recordReviewRun(run: ReviewRunEntry): void;
   snapshot(): Promise<RuntimeConversationSnapshot>;
-  projectChatSections?(): Promise<ProjectChatSectionIndex>;
   history?(cursor: string): Promise<{ parts: UiPart[]; cursor?: string; newerCursor?: string }>;
-  /** Runtimes with their own durable inbox; others admit worker reports as ordinary input. */
-  notifySubagentCompletion?(result: JsonValue, completionId?: string): Promise<void>;
   prompt(
     text: string,
     delivery: "prompt" | "steer" | "follow-up",
@@ -394,13 +348,8 @@ export interface CakeSessionRuntime {
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
   ): Promise<void>;
-  convertTopic?(topic: ProjectChatTopic): Promise<string>;
-  /** Permanent chats only. The same open/closed state topic_set_state changes. */
-  setTopicState?(change: TopicStateChange): Promise<void>;
-  resolveProjectChatRecovery?(request: ProjectChatRecoveryRequest): Promise<void>;
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;
-  compactMemory?(): Promise<void>;
   /** "Fix all" for Cake-caused summary failures: preview, start or cancel. */
   /** Limit-time recovery without a model call: prune tools, optionally drop the oldest dialogue. */
   compactIfIdle?(instructions?: string): Promise<IdleCompactionResult>;
@@ -449,8 +398,6 @@ export async function createCakeSessionRuntime(
   options: CakeSessionRuntimeOptions,
 ): Promise<CakeSessionRuntime> {
   const { chatSource } = options;
-  if (options.coordinator && !chatSource)
-    throw new Error("Cake Chat is owned by the Durable coordinator service");
   const agentDir = options.agentDir;
   // Check the backend root before acquiring any Pi resources.
   const mcpExtensions = options.reportOnly ? [] : createCakeMcpExtensions({ runtime: options });
@@ -966,20 +913,6 @@ export async function createCakeSessionRuntime(
       const parsed = Schema.decodeUnknownSync(reviewRunEntrySchema)(run);
       session.sessionManager.appendCustomEntry(reviewRunEntryType, parsed);
       emitPart(reviewRunPart(parsed));
-    },
-    async exportSideChatHistory() {
-      if (disposed) throw new Error("The Cake runtime has been disposed");
-      if (
-        session.isStreaming ||
-        session.isCompacting ||
-        turnController.idleCompactionActive() ||
-        turnController.toolPruningActive() ||
-        session.getSteeringMessages().length ||
-        session.getFollowUpMessages().length ||
-        turnController.pendingRecoveryInputs().length
-      )
-        throw new Error("Wait for both chats to be idle before merging side-chat history");
-      return exportRegularSideChatHistory(cakeSessionId, session.sessionManager.getBranch());
     },
     snapshot: () => makeSnapshot(),
     restoreInput: (input) =>

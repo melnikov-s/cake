@@ -544,7 +544,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     this.addReplyContext(
       messageReplyAttachmentName,
       messageReplyQuote(entryId, quoted.map((part) => part.text).join("\n\n")),
-      quoted.find((part) => !part.taskAttributionPending && part.taskTodoId)?.taskTodoId ??
+      quoted.find((part) => part.taskTodoId)?.taskTodoId ??
         undefined,
     );
   }

@@ -10,7 +10,6 @@ import {
   CakeChatTarget,
   CakeChatControlUpdate,
 } from "../../contracts/cake-chats/cake-chat-data";
-import { RequestInspectionResult } from "../../contracts/conversations/request-inspection";
 import {
   CakeChatCatalogUpdate,
   DiscussionCatalogUpdate,
@@ -24,15 +23,6 @@ import { TurnId } from "../../contracts/conversations/conversation-data";
 import { RendererConnectionMiddleware } from "./RendererConnectionMiddleware";
 
 export const CakeChatRpc = RpcGroup.make(
-  Rpc.make("cakeChats.requestInspection", {
-    payload: {
-      sessionId: CakeChatTarget.fields.sessionId,
-      action: Schema.Literals(["history", "payload", "clear"]),
-      id: Schema.optionalKey(Schema.String),
-    },
-    success: RequestInspectionResult,
-    error: CakeChatError,
-  }),
   Rpc.make("cakeChats.observeCatalog", {
     payload: CakeChatCatalogQuery,
     success: CakeChatCatalogUpdate,

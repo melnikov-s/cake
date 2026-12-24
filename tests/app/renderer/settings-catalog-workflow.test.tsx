@@ -514,13 +514,8 @@ describe("settings catalog through the cake tool", () => {
     const [update] = withChatContextLimit(
       h.registry.definitions().filter((operation) => operation.command === "settings.update"),
       async () => ({
-        systemTokens: 1,
-        memoryTokens: 1,
-        messageTokens: 1,
-        totalTokens: 3,
-        limitTokens: 183_616,
-        configuredLimitTokens: 500_000,
-        modelLimitTokens: 200_000,
+        tokens: 3,
+        limit: 200_000,
       }),
     );
     if (!update) throw new Error("Expected settings.update");
@@ -536,7 +531,7 @@ describe("settings catalog through the cake tool", () => {
         effective: {
           configuredLimitTokens: 500_000,
           thisChat: {
-            limitTokens: 183_616,
+            limitTokens: 200_000,
             configuredLimitTokens: 500_000,
             modelLimitTokens: 200_000,
           },

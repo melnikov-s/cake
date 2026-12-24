@@ -569,28 +569,28 @@ export const history = Effect.fn("SessionChats.history")(function* (
   return yield* handle.history(input.cursor).pipe(asError("history"));
 });
 
-/** Reads chat memory for the interface. `empty` is the answer while the chat runs on Pi Durable. */
+/** Reads chat memory for the interface. */
 const readMemory = Effect.fn("SessionChats.readMemory")(function* <A, E, R>(
   operation: string,
   sessionId: string,
-  empty: A,
   read: (scope: ChatScope) => Effect.Effect<A, E, R>,
 ) {
   const scope = chatScope(sessionId);
-  const storage = scope ? yield* chatStorage(scope.chatId).pipe(asError(operation)) : undefined;
-  if (!scope || !storage) return empty;
+  if (!scope)
+    return yield* new SessionChatError({ operation, message: "Only a permanent chat has memory" });
+  const storage = yield* chatStorage(scope.chatId).pipe(asError(operation));
   return yield* read(scope).pipe(Effect.provideContext(storage), asError(operation));
 });
 
 /** Which subject each saved message of a permanent chat is under, for its headings. */
 export const chatSections = ({ sessionId }: SessionChatTarget) =>
-  readMemory("chatSections", sessionId, { messages: [] }, readChatSections);
+  readMemory("chatSections", sessionId, readChatSections);
 
 export const chatSubjects = ({
   sessionId,
   limit,
 }: SessionChatTarget & { readonly limit: number }) =>
-  readMemory("chatSubjects", sessionId, { subjects: [], more: false }, (scope) =>
+  readMemory("chatSubjects", sessionId, (scope) =>
     browseSubjects(scope, limit),
   );
 
@@ -603,7 +603,6 @@ export const subjectMessages = ({
   readMemory<ChatMessagePage, ChatMemoryError, ChatMemoryStorage>(
     "subjectMessages",
     sessionId,
-    { messages: [] },
     ({ sideChatId }) =>
       Effect.flatMap(ChatMemoryStorage, (memory) =>
         memory.subjectMessages({
@@ -750,11 +749,6 @@ export const readAttachment = Effect.fn("SessionChats.readAttachment")(function*
 export const inspect = Effect.fn("SessionChats.inspect")(function* (
   input: SessionChatTarget & SessionInspectionQuery,
 ) {
-  if (input.kind === "topic-memory" && !isCakeChatSessionId(input.sessionId))
-    return yield* new SessionChatError({
-      operation: "inspect",
-      message: "Topic memory is only available in its owning permanent chat.",
-    });
   // Exact source views must also work for a producer that has never been opened
   // in this process. The message-reference domain owns catalog lookup/acquisition.
   if (input.kind === "messages-read")

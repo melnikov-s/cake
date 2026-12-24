@@ -330,7 +330,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   const allItemKeys = transcriptItemKeys(allItems);
   const matchesFocus = (item: TranscriptItem) => {
     if (!focused || item.kind === "loading-state") return true;
-    if (item.kind === "activity-group" || item.kind === "side-chat-import")
+    if (item.kind === "activity-group")
       return transcriptItemParts(item).some((part) => matchedPartIds.has(part.id));
     return matchedPartIds.has(item.id);
   };
@@ -487,21 +487,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         ...item,
         userContent: item.userContent?.filter((part) => matchedPartIds.has(part.id)),
       };
-    if (!focused || item.kind !== "side-chat-import") return item;
-    // Group containers must not leak their untagged siblings into focused chat.
-    return {
-      ...item,
-      parts: item.parts
-        .filter((part) => matchedPartIds.has(part.id))
-        .map((part: TranscriptContentPart) =>
-          "userContent" in part
-            ? {
-                ...part,
-                userContent: part.userContent?.filter((content) => matchedPartIds.has(content.id)),
-              }
-            : part,
-        ),
-    };
+    return item;
   });
   // Both chats open older-only Focus directly. Only Project Chat also finishes
   // a range that spans a page boundary; separate ranges remain a reader action.
