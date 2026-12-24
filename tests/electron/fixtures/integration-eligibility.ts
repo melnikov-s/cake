@@ -105,6 +105,19 @@ export async function settingsEligibility(page: Page) {
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
 }
 
+/** Moves the open chat from the default preset to another one. */
+export async function choosePreset(page: Page, from: { name: string }, to: { name: string }) {
+  const trigger = page.getByRole("button", { name: "Model configuration", exact: true });
+  await expect(trigger).toContainText(from.name.split(" ")[0]!);
+  await trigger.click();
+  const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
+  await picker.getByRole("button", { name: /Change model/ }).click();
+  await picker.getByRole("button", { name: new RegExp(`^${to.name}(?!: Use as default)`) }).click();
+  const apply = picker.getByRole("button", { name: "Apply", exact: true });
+  if (await apply.isVisible()) await apply.click();
+  await expect(trigger).toHaveText(to.name);
+}
+
 export async function modelChoice(
   page: Page,
   kind:
@@ -117,6 +130,7 @@ export async function modelChoice(
     | "missing-default",
 ) {
   const trigger = page.getByRole("button", { name: "Model configuration", exact: true });
+  const permanent = kind === "permanent" || kind === "project-chat";
   const plain = kind !== "mixed-draft" && kind !== "bound-pi";
   if (plain) {
     await expect(trigger).toHaveText(kind === "missing-default" ? "Choose model" : pi.name);
@@ -151,6 +165,14 @@ export async function modelChoice(
     await model.click();
     await picker.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(trigger).toContainText("Rich fixture");
+  } else if (permanent) {
+    // A permanent chat can change its model and integration at any time.
+    await expect(choice).toHaveText("All");
+    await picker.getByRole("button", { name: /Change model/ }).click();
+    await expect(picker.getByRole("button", { name: /^Fixture model/ })).toBeAttached();
+    await expect(picker.getByRole("button", { name: /^Activity model/ })).toBeAttached();
+    await capture(page, `${kind}-picker`);
+    await page.keyboard.press("Escape");
   } else {
     await expect(choice).toHaveCount(0);
     if (plain) {

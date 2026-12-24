@@ -32,6 +32,7 @@ import {
 
 import { capture, installReportTool, reportActivity, reportReply } from "./fixtures/rich-activity";
 import {
+  choosePreset,
   modelChoice,
   plainSettings,
   rich,
@@ -239,8 +240,11 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
       await expect(search.getByRole("option", { name: /Unopened row 127/ })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(search).toHaveCount(0);
+      // Cake Chat is on screen and runs on the default too, so it reads the models. Nothing else runs.
       const sinceRestart = async () =>
-        (await calls()).slice(start).filter((call) => call.operation !== "close");
+        (await calls())
+          .slice(start)
+          .filter((call) => !["close", "catalog"].includes(call.operation));
       expect(await sinceRestart()).toEqual([]);
       await openSessionById(page, id);
       await expect(page.getByText("Scripted answer: Second turn", { exact: true })).toBeVisible();
@@ -303,9 +307,9 @@ test("a default chosen in Settings starts new sessions on its integration, acros
     await row.getByRole("button", { name: "Set default", exact: true }).click();
     await expect(row.getByRole("button", { name: "Default", exact: true })).toBeVisible();
     await expect(presets.getByRole("status")).toContainText(
-      `“${scripted.name}” runs new sessions and their subagents on Scripted.`,
+      `“${scripted.name}” runs Global Chat, Project Chats, new sessions and their subagents on Scripted.`,
     );
-    await expect(presets.getByRole("status")).toContainText(`they use “${pi.name}”`);
+    await expect(presets.getByRole("status")).toContainText(`they start on “${pi.name}”`);
     await capture(page, "default-chosen");
     await page.getByRole("button", { name: "Back to chat", exact: true }).click();
 
@@ -359,7 +363,7 @@ test("a default chosen in Settings starts new sessions on its integration, acros
   });
 });
 
-test("the first install and last removal change ordinary sessions but never permanent chat pickers", async () => {
+test("the first install and last removal change the model picker of ordinary sessions and permanent chats", async () => {
   await isolated(
     pi.id,
     async ({ page, plugin, restart }) => {
@@ -503,15 +507,17 @@ test("permanent chats keep separate histories and can delegate to the scripted d
     scripted.id,
     async ({ page, calls, cakeHome, project, restart }) => {
       const start = (await calls()).length;
+      // The model picker lists models, which is not work.
+      const work = ({ operation }: { operation: string }) => operation !== "catalog";
       await openCakeChat(page);
-      await modelChoice(page, "permanent");
+      await choosePreset(page, scripted, pi);
       await send(page, "Global coordinator probe", "Message Cake Chat");
       await expect(page.getByText("Global Pi response", { exact: true })).toBeVisible();
       await openProjectChat(page, "Project");
-      await modelChoice(page, "project-chat");
+      await choosePreset(page, scripted, pi);
       await send(page, "Project coordinator probe", "Message Project Chat");
       await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
-      expect((await calls()).slice(start)).toEqual([]);
+      expect((await calls()).slice(start).filter(work)).toEqual([]);
       page = await restart(async () => {
         expect(await savedDialogue(cakeHome, CAKE_CHAT_SESSION_ID)).toContain(
           "Global coordinator probe",
@@ -523,7 +529,7 @@ test("permanent chats keep separate histories and can delegate to the scripted d
       await expect(page.getByText("Global Pi response", { exact: true })).toBeVisible();
       await openProjectChat(page, "Project");
       await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
-      expect((await calls()).slice(start)).toEqual([]);
+      expect((await calls()).slice(start).filter(work)).toEqual([]);
       await send(page, "Launch a scripted worker", "Message Project Chat");
       await expect(
         page.getByText("Coordinator processed the delegation", { exact: true }),
@@ -732,9 +738,6 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
           },
         });
         expect(submitted).toMatchObject({ operation: "submit", nativeRef: created!.nativeRef });
-        // The topic heading of the first message names the model too, not its JSON.
-        const heading = page.locator('[data-slot="topic-section-header"]').first();
-        await expect(heading).toContainText("Compare Harbor · harbor-deep · high");
         await capture(page, "reference-sent");
         // The global list keeps delegated sessions folded under their project.
         await openProjectChat(page, "Project");

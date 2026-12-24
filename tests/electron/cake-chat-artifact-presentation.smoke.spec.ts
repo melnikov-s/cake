@@ -27,7 +27,7 @@ import { compileFixtureInlineWidget } from "./fixtures/inline-widget";
 import { CakeOperationRegistry } from "../../src/services/agent/runtime/cake-operation-registry";
 import { openProjectChat } from "./fixtures/workspace-navigation";
 import { fakeClientEvents } from "../helpers/fakes/clientEvents";
-import { seedPermanentChat } from "../helpers/permanentChat";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 import { fixtureAnswer } from "../fixtures/pi-model";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -157,6 +157,7 @@ export default function Prototype() {
         await seedPermanentChat(
           paths.cakeHome,
           [
+            asked(`Show ${reference}`, index),
             {
               message: {
                 ...fixtureAnswer("", [

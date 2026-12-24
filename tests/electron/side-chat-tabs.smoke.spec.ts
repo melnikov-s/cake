@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { sideChatTabsScenario } from "../../scripts/visual-capture/side-chat-tabs";
 import { seedSideChatTabs, sideChatTabTitles } from "../fixtures/side-chat-tabs";
+import { openSideChatList } from "./fixtures/side-chats";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -36,9 +37,9 @@ test("a single Side Chat keeps its heading and pane close action without a redun
     await expect(
       page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
     ).toBeFocused();
-    await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Open side chats" })
+    await (
+      await openSideChatList(page, 1)
+    )
       .getByRole("button", { name: sideChatTabTitles[0], exact: true })
       .click();
     const pane = page.getByRole("complementary", { name: sideChatTabTitles[0], exact: true });
@@ -86,9 +87,9 @@ for (const action of ["Merge into main chat", "Close and resolve"] as const) {
       await page
         .getByRole("button", { name: "Open Project Chat for Tab fixture", exact: true })
         .click();
-      await page.getByRole("button", { name: "Side chats, 3 open", exact: true }).click();
-      await page
-        .getByRole("dialog", { name: "Open side chats" })
+      await (
+        await openSideChatList(page, 3)
+      )
         .getByRole("button", { name: sideChatTabTitles[1], exact: true })
         .click();
       const strip = page.getByRole("tablist", { name: "Side chats", exact: true });

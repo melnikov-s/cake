@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
-import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+} from "../../src/contracts/application/application-data";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { showSessions } from "./fixtures/workspace-navigation";
 
@@ -113,7 +116,13 @@ test("Project Chat isolates history and restores its root workspace, while globa
         data: {
           ...defaultApplicationState(),
           projects: [
-            { path: project, name: "Zombies", addedAt: timestamp, lastOpenedAt: timestamp },
+            {
+              path: project,
+              name: "Zombies",
+              addedAt: timestamp,
+              lastOpenedAt: timestamp,
+              settings: { ...defaultProjectSettings(), browserDefaultUrl: `${origin}/start` },
+            },
           ],
           unreadSessionIds: [sessionId],
           ...(existsSync(codeServerPath) ? { vscodeServerPath: codeServerPath } : null),
@@ -199,8 +208,9 @@ test("Project Chat isolates history and restores its root workspace, while globa
       await expect(input).toBeFocused();
       await input.fill("/");
       // Pi owns its command descriptions; assert the command and its source, not the wording.
-      await expect(page.getByRole("option", { name: /^\/compact .*Pi CLI$/ })).toBeVisible();
       await expect(page.getByRole("option", { name: /model .*Switch model Pi CLI/ })).toBeVisible();
+      // Cake compacts a permanent chat by itself.
+      await expect(page.getByRole("option", { name: /^\/compact / })).toHaveCount(0);
       await expect(
         page.getByRole("option", {
           name: /schedule .*Schedule a message to this conversation Cake/,
@@ -365,8 +375,10 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await page.getByRole("button", { name: "Main", exact: true }).click();
 
     await page.getByRole("button", { name: "Browser", exact: true }).click();
-    await page.getByRole("textbox", { name: "Browser address" }).fill(`${origin}/project`);
-    await page.getByRole("textbox", { name: "Browser address" }).press("Enter");
+    const address = page.getByRole("textbox", { name: "Browser address" });
+    await expect(address).toHaveValue(`${origin}/start`);
+    await address.fill(`${origin}/project`);
+    await address.press("Enter");
     await expect
       .poll(() =>
         app!.evaluate(
@@ -413,7 +425,8 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await input.click();
     await input.pressSequentially("/");
     await expect(page.getByRole("listbox", { name: "Slash commands" })).toBeVisible();
-    await expect(page.getByRole("option", { name: /^\/compact / })).toBeVisible();
+    await expect(page.getByRole("option", { name: /^\/sidechat / })).toBeVisible();
+    await expect(page.getByRole("option", { name: /^\/compact / })).toHaveCount(0);
     await expect(page.getByRole("option", { name: /^\/model / })).toBeVisible();
     await input.pressSequentially("skill:project");
     const projectSkill = page.getByRole("option", {
@@ -437,7 +450,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
     const skillRequest = JSON.parse(requests[2]);
     expect(
       skillRequest.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
-    ).toEqual(["bash", "cake", "mcp", "read"]);
+    ).toEqual(["bash", "cake", "codemode", "read"]);
 
     // Mouse selection and Enter on a skill option both complete without sending; a second
     // Enter sends the prepared skill (229df7e3).

@@ -602,6 +602,8 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect.poll(count).toBe(older + 200);
     await newer.scrollIntoViewIfNeeded();
     await expect(transcript.getByText(/^Workspace review 131:/)).toBeInViewport();
+    // The newer page holds another 130 stops, so the navigator followed the reader there.
+    await ticks.last().press("Home");
     // Show both nearby A occurrences are independently addressable.
     await mark(3).click();
     await expect(transcript.getByText(toggleTooltip, { exact: true })).toBeInViewport();

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { JsonValue, ToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Effect, type Schema } from "effect";
@@ -30,6 +31,10 @@ import {
   type ChatScope,
   makeChatMemoryStorageLive,
 } from "../../src/services/storage/ChatMemoryStorage";
+import {
+  makeSessionBindingStorageLive,
+  SessionBindingStorage,
+} from "../../src/services/storage/SessionBindingStorage";
 import { UNTITLED_TOPIC_TITLE } from "../../src/utils/topic-title";
 import { fixtureAnswer } from "../fixtures/pi-model";
 
@@ -120,15 +125,15 @@ interface Chat {
 }
 const chatPlace = (cakeHome: string, { project, home = homedir() }: Chat) => {
   const workingDirectory = project ?? home;
+  const sessionDirectory = project
+    ? join(cakeHome, "pi", "project-chats", hash(project))
+    : join(cakeHome, "pi", "global-chat");
   return {
     chatId: project ? projectChatId(project) : CAKE_CHAT_SESSION_ID,
     workingDirectory,
-    directory: cakeWorkspaceSessionDirectory(
-      workingDirectory,
-      project
-        ? join(cakeHome, "pi", "project-chats", hash(project))
-        : join(cakeHome, "pi", "global-chat"),
-    ),
+    sessionDirectory,
+    /** Pi keeps the files of each working directory apart. */
+    directory: cakeWorkspaceSessionDirectory(workingDirectory, sessionDirectory),
   };
 };
 
@@ -286,7 +291,7 @@ export async function seedPermanentSideChat(
     readonly record?: object;
   },
 ) {
-  const { chatId, workingDirectory, directory } = chatPlace(cakeHome, chat);
+  const { chatId, workingDirectory, sessionDirectory, directory } = chatPlace(cakeHome, chat);
   const parent = (await withChatMemory(cakeHome, (memory) => memory.sources({ chatId }))).at(-1);
   if (!parent) throw new Error("Seed the parent chat first");
   const manager = SessionManager.open(
@@ -308,6 +313,23 @@ export async function seedPermanentSideChat(
       startedAt: entries[0]?.message.timestamp ?? 0,
       reason: "fork",
     }),
+  );
+  await Effect.runPromise(
+    SessionBindingStorage.pipe(
+      Effect.flatMap((bindings) =>
+        bindings.bind({
+          sessionId,
+          integration: "pi",
+          nativeRef: sessionId,
+          workingDirectory,
+          sessionDirectory,
+          createdAt: 0,
+          fork: { readOnly: false, instructions: "", through: `entry-${at}-text` },
+        }),
+      ),
+      Effect.provide(makeSessionBindingStorageLive(join(cakeHome, "state"))),
+      Effect.provide(NodeServices.layer),
+    ),
   );
   const ids = await append(cakeHome, manager, { chatId, sideChatId }, entries);
   const records = join(cakeHome, "state", "reviews", hash(workingDirectory), hash(chatId));

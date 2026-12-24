@@ -36,6 +36,7 @@ import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtur
 import { chooseNextNativeMenuItem } from "../../tests/electron/fixtures/native-menu";
 import { provokeRendererCrash } from "../../tests/electron/renderer-crash-fixture.ts";
 import { inDisplayOrder } from "../../tests/electron/fixtures/transcript-order.ts";
+import { openSideChatList } from "../../tests/electron/fixtures/side-chats";
 import { showTodos } from "../../tests/electron/fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "../../tests/electron/fixtures/inline-widget.ts";
 import {
@@ -446,8 +447,11 @@ const sideChatActions: VisualCaptureScenario = {
       return;
     }
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-    await page.getByRole("button", { name: "Side chats, 1 open" }).click();
-    await page.getByRole("dialog", { name: "Open side chats" }).getByRole("button").click();
+    await (
+      await openSideChatList(page, 1)
+    )
+      .getByRole("button", { name: "Quick greeting", exact: true })
+      .click();
     const conversation = page.getByRole("complementary", { name: "Quick greeting", exact: true });
     await expect(conversation.getByText("Hi! What’s on your mind?")).toBeVisible();
     const actions = conversation.getByRole("group", { name: "Side chat actions" });

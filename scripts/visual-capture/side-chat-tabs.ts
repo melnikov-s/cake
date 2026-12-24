@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { seedSideChatTabs, sideChatTabTitles } from "../../tests/fixtures/side-chat-tabs";
+import { openSideChatList } from "../../tests/electron/fixtures/side-chats";
 import type { VisualCaptureScenario } from "./scenarios";
 
 export const sideChatTabsScenario: VisualCaptureScenario = {
@@ -14,9 +15,9 @@ export const sideChatTabsScenario: VisualCaptureScenario = {
     await expect(
       page.getByRole("combobox", { name: "Message Project Chat", exact: true }),
     ).toBeFocused();
-    await page.getByRole("button", { name: "Side chats, 5 open", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Open side chats" })
+    await (
+      await openSideChatList(page, 5)
+    )
       .getByRole("button", { name: sideChatTabTitles[0], exact: true })
       .click();
     const strip = page.getByRole("tablist", { name: "Side chats", exact: true });

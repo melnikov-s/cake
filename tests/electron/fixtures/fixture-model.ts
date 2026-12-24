@@ -1,3 +1,4 @@
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -233,4 +234,17 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+/** Seeded chats open with this model, which they never ask for anything. */
+export async function seedIdleModel(cakeHome: string) {
+  await writeFixtureModels(cakeHome, { baseUrl: "http://127.0.0.1:1" });
+  await mkdir(join(cakeHome, "state"), { recursive: true });
+  await writeFile(
+    join(cakeHome, "state", "application.json"),
+    JSON.stringify({
+      version: 7,
+      data: { ...defaultApplicationState(), ...fixtureDefaultPreset() },
+    }),
+  );
 }

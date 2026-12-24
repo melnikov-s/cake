@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { asked, seedPermanentChat, seedPermanentSideChat } from "../helpers/permanentChat";
+import { seedIdleModel } from "./fixtures/fixture-model";
+import { openSideChatList } from "./fixtures/side-chats";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -14,6 +16,7 @@ test("hidden Side Chats stay cold at startup; opening and reentering hydrates on
   const cakeHome = join(directory, "cake");
   const userData = join(directory, "user-data");
   await Promise.all([home, userData].map((path) => mkdir(path, { recursive: true })));
+  await seedIdleModel(cakeHome);
   const { ids } = await seedPermanentChat(cakeHome, [asked("Selected conversation is ready", 1)], {
     home,
   });
@@ -55,7 +58,7 @@ test("hidden Side Chats stay cold at startup; opening and reentering hydrates on
     await expect(page.getByText("Selected conversation is ready", { exact: true })).toBeVisible({
       timeout: 30_000,
     });
-    await page.getByRole("button", { name: "Side chats, 15 open", exact: true }).click();
+    await openSideChatList(page, 15);
     await expect(page.getByText("Hidden Side Chat 14", { exact: true })).toBeVisible();
     const runtimeCount = () =>
       output
@@ -94,7 +97,7 @@ test("hidden Side Chats stay cold at startup; opening and reentering hydrates on
     );
     await page.getByRole("button", { name: "Close side chat", exact: true }).click();
     await expect(page.getByText("Original hidden transcript 7", { exact: true })).not.toBeVisible();
-    await page.getByRole("button", { name: "Side chats, 15 open", exact: true }).click();
+    await openSideChatList(page, 15);
     await page.getByText("Hidden Side Chat 7", { exact: true }).click();
     await expect(page.getByText("Original hidden transcript 7", { exact: true })).toBeVisible();
     if (!baseline) expect(runtimeCount()).toBeLessThanOrEqual(2);

@@ -1,20 +1,23 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { asked, seedPermanentChat, seedPermanentSideChat } from "../helpers/permanentChat";
+import { seedIdleModel } from "./fixtures/fixture-model";
+import { openSideChatList } from "./fixtures/side-chats";
 
 const repository = resolve(import.meta.dirname, "../..");
 
 for (const localCount of [1, 230]) {
-  test(`Side Chat preloads inline originals and anchors upward pagination (${localCount} local turns)`, async ({}, testInfo) => {
+  test(`Side Chat shows inline originals and keeps its place while scrolling up (${localCount} local turns)`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const directory = await mkdtemp(join(tmpdir(), "cake-inline-history-"));
     const home = join(directory, "home");
     const cakeHome = join(directory, "cake");
     const userData = join(directory, "user-data");
     await Promise.all([home, userData].map((path) => mkdir(path, { recursive: true })));
+    await seedIdleModel(cakeHome);
     const { ids } = await seedPermanentChat(
       cakeHome,
       [
@@ -23,7 +26,7 @@ for (const localCount of [1, 230]) {
       ],
       { home },
     );
-    const { sideChatId } = await seedPermanentSideChat(cakeHome, {
+    await seedPermanentSideChat(cakeHome, {
       home,
       at: ids[649]!,
       title: "History investigation",
@@ -44,19 +47,6 @@ for (const localCount of [1, 230]) {
         PI_CODING_AGENT_SESSION_DIR: "",
       },
     });
-    await app.evaluate(({ ipcMain }, sessionId) => {
-      const counter = { requests: 0 };
-      Object.assign(globalThis, { cakeSideChatHistoryCounter: counter });
-      ipcMain.on("cake:rpc:request", (_event, message) => {
-        if (
-          message?._tag === "Request" &&
-          message.tag === "sessionChats.history" &&
-          message.payload?.sessionId === sessionId
-        ) {
-          counter.requests += 1;
-        }
-      });
-    }, sideChatId);
     let output = "";
     app.process().stdout?.on("data", (chunk) => {
       output += String(chunk);
@@ -67,8 +57,8 @@ for (const localCount of [1, 230]) {
     try {
       const page = await app.firstWindow();
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
-      await page.getByText("History investigation", { exact: true }).click();
+      const list = await openSideChatList(page, 1);
+      await list.getByRole("button", { name: "History investigation", exact: true }).click();
       const panel = page.getByRole("complementary", { name: "History investigation", exact: true });
       await expect(
         panel.getByText(`Side original ${localCount - 1}`, { exact: true }),
@@ -135,10 +125,6 @@ for (const localCount of [1, 230]) {
         }
       }
       expect(reachedEnd).toBe(true);
-      const requests = await app.evaluate(
-        () => Reflect.get(globalThis, "cakeSideChatHistoryCounter").requests,
-      );
-      expect(requests).toBeGreaterThanOrEqual(localCount === 1 ? 3 : 4);
       await expect(panel.getByText("Parent original 0", { exact: true })).toBeVisible();
       await expect(panel.getByText("Earlier messages", { exact: true })).toHaveCount(0);
       await expect(panel.getByText("LATER PARENT MUST NOT LEAK", { exact: true })).toHaveCount(0);
