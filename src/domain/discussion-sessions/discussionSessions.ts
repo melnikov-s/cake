@@ -70,6 +70,7 @@ import {
   closeSideChat,
   mergeSideChat as mergeIntoChat,
   chatStorage,
+  forkedMessage,
   startSideChat,
 } from "../cake-chats/chatForks";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
@@ -299,6 +300,21 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
   return { record: linked, handle, sessionId: snapshot.sessionId };
 });
 
+/** Where a side chat on ordinary sessions is saved. Undefined for one of Pi Durable. */
+const memoryStorage = Effect.fn("DiscussionSessions.memoryStorage")(function* (
+  { parentSessionId }: DiscussionSessionRecord,
+  sideChatId: string,
+) {
+  if (!isMemorySideChatId(sideChatId)) return undefined;
+  return (
+    (yield* chatStorage(parentSessionId).pipe(asError("sideChat"))) ??
+    (yield* new DiscussionSessionError({
+      operation: "sideChat",
+      message: "The memory of this side chat's main chat is unavailable",
+    }))
+  );
+});
+
 const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguration")(function* (
   record: DiscussionSessionRecord,
 ) {
@@ -327,7 +343,7 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
   }
   // Reuse the originating conversation's composition, not a side-chat allowlist.
   // Controls retain parent authority; messaging carries the fork's own identity.
-  if (isCakeChatSideChatId(record.sidecarSessionId)) {
+  if (record.sidecarSessionId && isCakeChatSideChatId(record.sidecarSessionId)) {
     const available = yield* Effect.serviceOption(CakeChatConfiguration);
     if (available._tag === "None")
       return yield* new DiscussionSessionError({
@@ -344,7 +360,28 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
       newSession: false,
       sideChatSessionId: record.sidecarSessionId,
     });
-    return { runtime: options.runtime, hooks: options } satisfies SidecarConfiguration;
+    const storage = yield* memoryStorage(record, record.sidecarSessionId);
+    // A fork has this message in its context. Any session after that starts without it.
+    const message =
+      storage && record.anchor.view === "message"
+        ? yield* forkedMessage(record.parentSessionId, record.anchor.entryId).pipe(
+            Effect.provide(storage),
+            asError("acquire"),
+          )
+        : undefined;
+    return {
+      runtime: {
+        ...options.runtime,
+        ...(message
+          ? {
+              additionalSystemPrompt: [options.runtime.additionalSystemPrompt, message]
+                .filter(Boolean)
+                .join("\n\n"),
+            }
+          : null),
+      },
+      hooks: options,
+    } satisfies SidecarConfiguration;
   }
   if (isCakeChatSideChat(record))
     return yield* new DiscussionSessionError({
@@ -779,15 +816,15 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
   const settings = yield* Effect.serviceOption(CakeChatConfiguration);
   const current = yield* chatConfiguration({ chatId: parentSessionId }).pipe(asError("start"));
   const { model, thinkingLevel } = input;
+  // The interface names the model that answers, which need not be the one that was chosen.
   const configuration: ChatConfiguration | undefined =
-    model && (current?.provider !== model.provider || current.modelId !== model.id)
-      ? {
-          provider: model.provider,
-          modelId: model.id,
-          thinkingLevel: thinkingLevel ?? "off",
-          fastMode: false,
-        }
-      : current && { ...current, ...(thinkingLevel ? { thinkingLevel } : null) };
+    current ??
+    (model && {
+      provider: model.provider,
+      modelId: model.id,
+      thinkingLevel: thinkingLevel ?? "off",
+      fastMode: false,
+    });
   if (Option.isNone(settings) || !configuration)
     return yield* new DiscussionSessionError({
       operation: "start",
@@ -825,7 +862,7 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
   }
   const source = yield* sessions.acquireSession(sourceSessionId).pipe(asError("start"));
   // Removed first: a message must never be answered in both chats.
-  yield* source.removeQueuedMessage(input.queuedPartId).pipe(asError("start"));
+  yield* source.removeQueuedMessage(queuedPart.turnId ?? input.queuedPartId).pipe(asError("start"));
   const turnId = TurnId.make(
     yield* prepared.handle.prompt(queuedPart.text, attachments).pipe(
       Effect.tapError(() => source.followUp(queuedPart.text, attachments).pipe(Effect.ignore)),
@@ -974,21 +1011,6 @@ export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChat
     return { turnId, thread: projectThread(prepared.record) };
   },
 );
-
-/** Where a side chat on ordinary sessions is saved. Undefined for one of Pi Durable. */
-const memoryStorage = Effect.fn("DiscussionSessions.memoryStorage")(function* (
-  { parentSessionId }: DiscussionSessionRecord,
-  sideChatId: string,
-) {
-  if (!isMemorySideChatId(sideChatId)) return undefined;
-  return (
-    (yield* chatStorage(parentSessionId).pipe(asError("sideChat"))) ??
-    (yield* new DiscussionSessionError({
-      operation: "sideChat",
-      message: "The memory of this side chat's main chat is unavailable",
-    }))
-  );
-});
 
 /** The attachments a side chat can read, for the main chat that gets its dialogue. */
 const shareAttachments = Effect.fn("DiscussionSessions.shareAttachments")(function* (

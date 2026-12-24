@@ -527,22 +527,23 @@ const secondRun = Effect.fn("Test.secondRun")(function* (deleted: string) {
   step("transcript without a deleted session");
 });
 
+const anchorOf = (entryId: string) => ({
+  path: `session:${chatId}/message/${entryId}`,
+  view: "message" as const,
+  start: { diffLine: 0 },
+  end: { diffLine: 0 },
+  selectedText: "",
+  contextBefore: "",
+  contextAfter: "",
+  diff: "",
+  messageId: entryId,
+  entryId,
+});
 const discuss = Effect.fn("Test.discuss")(function* (entryId: string, text: string) {
   const { thread } = yield* discussionSessions.startCakeChatSideChat(
     {
       parentSessionId: chatId,
-      anchor: {
-        path: `session:${chatId}/message/${entryId}`,
-        view: "message",
-        start: { diffLine: 0 },
-        end: { diffLine: 0 },
-        selectedText: "",
-        contextBefore: "",
-        contextAfter: "",
-        diff: "",
-        messageId: entryId,
-        entryId,
-      },
+      anchor: anchorOf(entryId),
       text,
     },
     project,
@@ -605,8 +606,23 @@ const forkedWork = Effect.gen(function* () {
   step("side chat forks the session");
 
   // Merging tells the main agent what was merged, and shows it in the transcript.
+  let noted = false;
+  const watching = yield* chat.updates.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        noted ||= JSON.stringify(update).includes('"chat-note:');
+      }),
+    ),
+    Effect.forkScoped,
+  );
   yield* discussionSessions.merge(side.target);
-  assert.ok((yield* chat.snapshot()).parts.some(({ id }) => id.startsWith("chat-note:")));
+  // Nothing asks the main chat for its transcript here: the note arrives by itself.
+  yield* until(
+    "note",
+    Effect.sync(() => noted),
+    (seen) => seen,
+  );
+  yield* Fiber.interrupt(watching);
   yield* send(chat, "After the merge");
   assertPrefix(main, request());
   assert.match(lastUser(request()), /<cake-chat-note>[\s\S]*After the merge$/);
@@ -619,6 +635,52 @@ const forkedWork = Effect.gen(function* () {
   yield* send(chat, "After closing");
   assert.doesNotMatch(lastUser(request()), /<cake-chat-note>/);
   step("closed side chat");
+
+  // Without a fork, a side chat still knows the message it was opened on.
+  yield* chat.applyConfiguration(choose(second));
+  const opened = yield* memory.message(chatId, anchor);
+  const baseline = yield* discuss(anchor, "On another model");
+  assert.equal(request().model, second.modelId);
+  assert.ok(opened && systemOf(request()).includes(JSON.stringify(opened.text)));
+  assert.match(systemOf(request()), /This starts from one assistant message/);
+  const [started] = yield* memory.sources({ chatId, sideChatId: baseline.sideChatId });
+  assert.notEqual(started?.reason, "fork");
+  yield* chat.applyConfiguration(choose(first));
+  step("side chat without a fork");
+
+  // A waiting message can go to a side chat instead. Only one of the chats answers it.
+  yield* holding(chat, "Busy for a while");
+  yield* chat.followUp("Take this aside");
+  const item = (yield* chat.snapshot()).parts.at(-1);
+  assert.equal(item?.kind === "text" && item.deliveryState, "queued");
+  assert.ok(item);
+  say("Taken aside.");
+  const { thread } = yield* discussionSessions.startCakeChatSideChat(
+    {
+      parentSessionId: chatId,
+      queuedPartId: item.id,
+      anchor: { ...anchorOf(anchor), path: `session:${chatId}`, view: "session" },
+      text: "",
+    },
+    project,
+  );
+  assert.deepEqual((yield* chat.pendingMessages()).items, []);
+  const aside = { chatId, sideChatId: thread.sidecarSessionId! };
+  const taken = yield* until(
+    "aside",
+    Effect.flatMap(memory.sources(aside), (all) =>
+      all[0] ? memory.sourceMessages(all[0].sessionId) : Effect.succeed([]),
+    ),
+    (messages) => messages.length === 2,
+  );
+  assert.deepEqual(
+    taken.map(({ text }) => text),
+    ["Take this aside", "Taken aside."],
+  );
+  server.release();
+  yield* idle;
+  assert.ok(!(yield* saved).some(({ text }) => text === "Take this aside"));
+  step("queued message to a side chat");
 
   // A subagent fork starts from the same prefix.
   const before = server.assistantRequests.length;

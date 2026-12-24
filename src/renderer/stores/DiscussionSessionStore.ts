@@ -1,3 +1,4 @@
+import { isPermanentChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import { Store, child, createStore } from "r-state-tree";
 import type { ModelPreset, UiPart } from "../../contracts/conversations/session-contract";
 import type { ReviewThread } from "../models/ReviewThread";
@@ -108,7 +109,9 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
       configuration: {},
       chat: {
         sendQueuedToSideChat: this.props.sendQueuedToSideChat,
-        estimatedContextUsage: true,
+        ...(isPermanentChatId(this.sessionId)
+          ? { contextUsage: true }
+          : { estimatedContextUsage: true }),
         history: this.history,
         commands: () => [],
         placeholder: () =>

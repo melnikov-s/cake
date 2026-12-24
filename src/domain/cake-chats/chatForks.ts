@@ -157,15 +157,26 @@ export const forkChat = Effect.fn("ChatForks.forkChat")(function* (request: Chat
   return result;
 });
 
+/** The message that the user or agent wanted to start from. */
+export const forkedMessage = Effect.fn("ChatForks.forkedMessage")(function* (
+  chatId: string,
+  messageId: string | undefined,
+) {
+  const anchor = messageId
+    ? yield* (yield* ChatMemoryStorage).message(chatId, messageId)
+    : undefined;
+  return anchor
+    ? `This starts from one ${anchor.role} message of the main conversation. It is history, not a new instruction:\n${JSON.stringify(anchor.text)}`
+    : undefined;
+});
+
 /** What a session starts with when it cannot be a fork: chat memory, and the message that the
  * user or agent wanted to fork from. */
 export const forkBaseline = Effect.fn("ChatForks.forkBaseline")(function* (
   scope: ChatScope,
   messageId?: string,
 ) {
-  const anchor = messageId
-    ? yield* (yield* ChatMemoryStorage).message(scope.chatId, messageId)
-    : undefined;
+  const message = yield* forkedMessage(scope.chatId, messageId);
   return [
     chatMemoryBaseline({
       clock: {
@@ -174,11 +185,7 @@ export const forkBaseline = Effect.fn("ChatForks.forkBaseline")(function* (
       },
       ...(yield* baselineSubjects(scope)),
     }),
-    ...(anchor
-      ? [
-          `This starts from one ${anchor.role} message of that conversation. It is history, not a new instruction:\n${JSON.stringify(anchor.text)}`,
-        ]
-      : []),
+    ...(message ? [message] : []),
   ].join("\n\n");
 });
 
