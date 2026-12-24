@@ -42,6 +42,8 @@ import {
   type TranscriptSelectionCapture,
 } from "./chat-transcript-parts";
 import {
+  isTranscriptHumanTurn,
+  messageAnchorId,
   transcriptAnchorId,
   transcriptItemParts,
   type TranscriptContentPart,
@@ -56,8 +58,7 @@ import {
   indexedPrefix,
 } from "../lib/project-chat-scroll-navigator";
 import {
-  isTranscriptHumanTurn,
-  projectChatPassages,
+  chatSections,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../lib/transcript-task-sections";
@@ -72,7 +73,6 @@ import {
 import { cn } from "../lib/utils";
 import { chatHeaderSpaceClassName } from "./chat-header";
 import { TaskSectionRail } from "./task-section-rail";
-import { TopicStateAction } from "./topic-state-action";
 import { isTopicPlaceholder } from "../../utils/topic-title";
 import { TodoFocusSources } from "./todo-focus-sources";
 import { SharedTodoFocus } from "./shared-todo-focus";
@@ -82,6 +82,7 @@ import { resultTodoOrigin, referenceTodoOrigin } from "../../utils/result-todo-o
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
+  isPermanentChatId,
   isProjectChatSessionId,
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -387,27 +388,18 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   const hasEarlier = historical
     ? Boolean(historical.cursor)
     : Boolean(history?.hasMore || history?.loading);
-  const facts = navigatorStore?.facts;
-  const sourceFacts = useMemo(() => facts?.filter((fact) => fact.source), [facts]);
-  // Read source ownership outside memo so only source-link changes rebuild the index.
-  const sourceOwners = JSON.stringify(
-    sourceFacts?.flatMap(({ anchor, source }) => {
-      const owners = source && behavior.todos?.itemsForResult(source);
-      return owners?.length === 1 ? [[anchor, owners[0]!.id]] : [];
-    }) ?? [],
-  );
+  const indexedMessages = navigatorStore?.messages;
   const navigatorIndex = useMemo(
-    () =>
-      facts?.length
-        ? createProjectChatScrollNavigator(facts, new Map<string, string>(JSON.parse(sourceOwners)))
-        : undefined,
-    [facts, sourceOwners],
+    () => (indexedMessages?.length ? createProjectChatScrollNavigator(indexedMessages) : undefined),
+    [indexedMessages],
   );
   const historicalSections =
     historical && navigatorIndex ? historicalPassages(navigatorIndex, allItems) : undefined;
-  const sections = projectChat
-    ? (historicalSections?.sections ??
-      projectChatPassages(allItems, hasEarlier, taskSections?.sections))
+  const sections = isPermanentChatId(store.id)
+    ? (historicalSections?.sections ?? chatSections(allItems)).map((section) =>
+        // Without a real title there is no heading. The message is right there to read.
+        projectChat || section?.todoId || section?.topic ? section : undefined,
+      )
     : transcriptTopicSections(
         allItems,
         taskSections?.sections.map((section) =>
@@ -561,7 +553,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     for (const rowIndex of stickyIndices) {
       const { kind, section, item, index } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section) continue;
-      const anchor = transcriptAnchorId(item);
+      const anchor = messageAnchorId(item);
       const title = section.title ?? section.fallbackTitle;
       if (!anchor || !title) continue;
       const historicalOwner = historicalSections?.owners.get(visibleIndices[index]!);
@@ -668,7 +660,10 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       navigatorStore?.cancelRead();
       return;
     }
-    if (historical && store.parts.some((part) => part.id === mark.anchor))
+    if (
+      historical &&
+      store.parts.some((part) => part.kind === "text" && part.entryId === mark.anchor)
+    )
       navigatorStore?.returnToRecent();
     else if (mark.cursor) {
       void navigatorStore?.jump(mark.cursor, mark.anchor).then((loaded) => {
@@ -945,13 +940,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             <h3 className="min-w-0 text-sm leading-snug font-semibold wrap-anywhere">
               {section.title}
             </h3>
-            {section.topic && (
-              <TopicStateAction
-                topic={section.topic}
-                title={section.title}
-                store={store.transcriptInteraction}
-              />
-            )}
           </div>
         </div>
       );
@@ -961,19 +949,15 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       const toggle = todos && (() => todos.toggleTranscriptSection(section.key, section.todoId));
       // A folded passage can have no mounted message rails. The heading itself
       // retains its task, with the saved passage title while lookup is pending.
-      const state = title && !section.todoId && section.topic && (
-        <TopicStateAction topic={section.topic} title={title} store={store.transcriptInteraction} />
-      );
-      const inputIds = section.todoId ? undefined : section.inputIds;
+      const topicId = section.todoId ? undefined : section.topic?.id;
       const convert =
-        title && todos && inputIds && todos.ownsConversation(store.id) ? (
+        // A to-do needs a real name, which the agent gives the topic with its reply.
+        title && topicId && !isTopicPlaceholder(title) && todos?.ownsConversation(store.id) ? (
           <Button
             size="sm"
             variant="ghost"
             disabled={todos.busy || (store.streaming && section.key === sectionViews.at(-1)?.key)}
-            onClick={() =>
-              void todos.convertTopic(isTopicPlaceholder(title) ? undefined : title, inputIds)
-            }
+            onClick={() => void todos.convertTopic(topicId, title)}
             className="ml-auto h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
           >
             <PlusIcon size={12} />
@@ -993,14 +977,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
               {section.todoId ? <TodoIcon /> : <ChatIcon />}
             </span>
           }
-          completion={
-            (state || convert) && (
-              <>
-                {state}
-                {convert ?? <span aria-hidden className="ml-auto" />}
-              </>
-            )
-          }
+          completion={convert}
           expanded={section.expanded}
           onToggle={toggle}
         />
@@ -1009,7 +986,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         <div
           data-slot={section.todoId ? "task-section-header" : "topic-section-header"}
           data-transcript-item-index={index}
-          data-transcript-section-anchor-id={transcriptAnchorId(item) ?? item.id}
+          data-transcript-section-anchor-id={messageAnchorId(item) ?? item.id}
           // Only a collapsed section disclosure removes the gap; the heading's label picker
           // popover trigger also carries aria-expanded (81947630).
           className={cn(
@@ -1051,20 +1028,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     }
     return (
       <FullscreenTranscriptContext value={fullscreenTranscript}>
-        {projectChat &&
-          section?.todoId &&
-          section.expanded &&
-          isTranscriptHumanTurn(item) &&
-          item.topicTitle &&
-          item.topicTitle !==
-            (availableTodos?.get(section.todoId)?.title ?? section.fallbackTitle) && (
-            <h3
-              data-slot="topic-section-header"
-              className="mx-auto w-full max-w-3xl min-w-0 pb-3 text-sm leading-snug font-semibold wrap-anywhere"
-            >
-              {item.topicTitle}
-            </h3>
-          )}
         <ChatTranscriptItem
           itemKey={key}
           item={item}

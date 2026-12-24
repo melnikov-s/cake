@@ -15,7 +15,7 @@ export const makeProjectTodoHandlers = (configuration: CakeChatRuntimeConfigurat
       focus(sessionId, scope, id, configuration, before),
     "projectTodos.focusSource": ({ sessionId, scope, id, ref, offset }) =>
       readFocusSource(sessionId, scope, id, ref, offset),
-    "projectTodos.convertTopic": ({ scope, topic }) => convertTopic(scope, topic),
+    "projectTodos.convertTopic": convertTopic,
     "projectTodos.archive": ({ scope, query, offset, limit }) =>
       archivePage(scope, query, offset, limit, true),
     "projectTodos.lookup": ({ scope, ids }) => lookup(scope, ids),

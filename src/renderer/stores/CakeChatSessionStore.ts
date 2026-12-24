@@ -203,26 +203,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     return createStore(ProjectTodosStore, {
       conversationId: this.sessionId,
       sharedFocusRevision: this.props.sharedFocusRevision,
-      topicConverted: (inputIds, todoId) => {
-        // Durable refreshes the live page. Earlier originals are a window-local projection.
-        const converted = new Set(inputIds);
-        this.model.earlierParts.forEach((part, index) => {
-          const focus = part.taskFocus;
-          if (focus?.inputIds.length && focus.inputIds.every((id) => converted.has(id))) {
-            this.model.earlierParts[index] = {
-              ...part,
-              ...(part.kind === "text" ? { taskTodoId: todoId } : null),
-              taskFocus: { ...focus, todoId },
-            };
-          } else if (
-            part.kind === "text" &&
-            part.projectChatInput &&
-            inputIds.includes(part.projectChatInput.id) &&
-            !part.taskTodoId
-          )
-            this.model.earlierParts[index] = { ...part, taskTodoId: todoId };
-        });
-      },
       list: () => {
         if (this.sessionId === CAKE_CHAT_SESSION_ID) {
           const owner = this.props.cakeChatTodos?.();
@@ -565,9 +545,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         sendQueuedToSideChat: (sessionId, partId) => this.sendQueuedToSideChat(sessionId, partId),
         contextUsage: true,
         history: this.history,
-        ...(this.isProjectChat
-          ? { projectChatScrollNavigator: this.projectChatScrollNavigator }
-          : null),
+        projectChatScrollNavigator: this.projectChatScrollNavigator,
         commands: () => this.model.commands,
         selectedTodoId: () => this.todos.focusedItems[0]?.id,
         canReplyToTodo: this.isProjectChat

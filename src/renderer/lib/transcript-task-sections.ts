@@ -1,11 +1,13 @@
 import type { TranscriptItem } from "../../utils/chat-transcript-items";
 
+import { isTranscriptHumanTurn } from "../../utils/chat-transcript-items";
 import {
-  isTranscriptHumanTurn,
-  passageBoundaries,
-  passageFact,
-} from "../../utils/project-chat-passages";
-export { isTranscriptHumanTurn } from "../../utils/project-chat-passages";
+  PENDING_TOPIC_TITLE,
+  turnTime,
+  UNKNOWN_TODO_TITLE,
+  UNTITLED_TOPIC_TITLE,
+  untitledHistoryTitle,
+} from "../../utils/topic-title";
 import type { MessageTopic } from "../../contracts/cake-chats/project-chat-topic";
 
 export interface TopicSection {
@@ -16,8 +18,7 @@ export interface TopicSection {
   title?: string;
   /** Display-only fallback when the linked item isn't in the open list. */
   fallbackTitle?: string;
-  inputIds?: readonly string[];
-  /** The durable topic behind this heading, when it can be closed or reopened. */
+  /** The topic behind this heading, which can become a to-do. */
   topic?: MessageTopic;
 }
 
@@ -28,12 +29,10 @@ export function transcriptTopicSections(
 ): (TopicSection | undefined)[] {
   const sections: (TopicSection | undefined)[] = [];
   let tracked = false;
-  let topic:
-    | { title: string; startIndex: number; todoIds: Set<string>; durable: MessageTopic | undefined }
-    | undefined;
+  let topic: { title: string; startIndex: number; todoIds: Set<string> } | undefined;
   const finish = () => {
     if (!topic) return;
-    const { title, startIndex, todoIds, durable } = topic;
+    const { title, startIndex, todoIds } = topic;
     const todoId = todoIds.size === 1 ? todoIds.values().next().value : undefined;
     for (let i = startIndex; i < sections.length; i++)
       sections[i] = {
@@ -41,7 +40,6 @@ export function transcriptTopicSections(
         startIndex,
         todoId,
         start: i === startIndex,
-        ...(durable && !todoId ? { topic: durable } : null),
       };
   };
   items.forEach((item, index) => {
@@ -61,7 +59,6 @@ export function transcriptTopicSections(
         title,
         startIndex: index,
         todoIds: new Set(explicitTodo ? [explicitTodo] : []),
-        durable: item.kind === "text" && item.topic ? { ...item.topic } : undefined,
       };
     }
     if (topic && human && !item.taskAttributionPending && item.taskTodoId)
@@ -73,46 +70,62 @@ export function transcriptTopicSections(
   return sections;
 }
 
-/** Project Chat titles every loaded row, recovering the owner at a page edge. */
-export function projectChatPassages(
-  items: readonly TranscriptItem[],
-  hasEarlier: boolean,
-  sources?: readonly { todoId: string | undefined }[],
-) {
-  const stops = passageBoundaries(
-    items.map((item, index) => {
-      const fact = passageFact(item);
-      const original =
-        (fact.kind === "human" || fact.kind === "reply") && item.kind === "text"
-          ? item.projectChatInput
-          : undefined;
-      const topic = item.kind === "text" && item.topicTitle?.trim();
-      return {
-        ...fact,
-        ...(topic ? { title: topic, newTopic: true as const } : null),
-        exactReply: item.kind === "text" && item.taskTodoId !== undefined,
-        ...(original?.title ? { edgeTitle: original.title } : null),
-        ...(original?.earlierIds ? { earlierIds: original.earlierIds } : null),
-        linkedTodo: sources?.[index]?.todoId,
-      };
-    }),
-    hasEarlier,
-  );
-  const sections: TopicSection[] = [];
-  stops.forEach((stop, i) => {
-    const { index: startIndex, todoId, title, inputIds, topic } = stop;
-    const end = stops[i + 1]?.index ?? items.length;
-    for (let index = startIndex; index < end; index++) {
-      const start = index === startIndex;
-      sections.push({
-        start,
-        startIndex,
-        todoId,
-        ...(todoId ? { fallbackTitle: title } : { title }),
-        ...(start && inputIds ? { inputIds } : null),
-        ...(topic ? { topic } : null),
-      });
+interface Subject {
+  readonly todoId?: string | undefined;
+  readonly topic?: MessageTopic | undefined;
+}
+export const subjectKey = ({ todoId, topic }: Subject) => todoId ?? topic?.id;
+export const subjectSection = ({
+  todoId,
+  topic,
+}: Subject): Omit<TopicSection, "start" | "startIndex"> =>
+  todoId
+    ? { todoId, fallbackTitle: UNKNOWN_TODO_TITLE }
+    : { todoId: undefined, title: topic?.title || UNTITLED_TOPIC_TITLE, ...(topic && { topic }) };
+
+/** What a section is called while none of its messages has a subject. Activity alone has no
+ * heading. */
+function untitledSection(item: TranscriptItem) {
+  if (item.kind !== "text") return undefined;
+  if (isTranscriptHumanTurn(item) && item.deliveryState) return PENDING_TOPIC_TITLE;
+  return isTranscriptHumanTurn(item) || item.role === "assistant"
+    ? untitledHistoryTitle(turnTime(item))
+    : "Session updates";
+}
+
+/** A permanent chat files each message under a to-do or a topic, and a section is a run of
+ * messages with the same one. Every other row belongs to the section it is in: a new message is
+ * filed under the current subject too, until its agent moves it. */
+export function chatSections(items: readonly TranscriptItem[]) {
+  const sections: (TopicSection | undefined)[] = [];
+  let startIndex = 0;
+  let current: string | undefined;
+  let section: ReturnType<typeof subjectSection> | undefined;
+  let asked = false;
+  items.forEach((item, index) => {
+    const human = isTranscriptHumanTurn(item);
+    const own: Subject | undefined =
+      item.kind === "text" && (item.taskTodoId || item.topic)
+        ? // Copied: the renderer updates a message's own topic object in place.
+          { todoId: item.taskTodoId ?? undefined, topic: item.topic && { ...item.topic } }
+        : undefined;
+    const key = own && subjectKey(own);
+    if (own && key !== current) {
+      section = subjectSection(own);
+      // The first reply of a loaded page can answer a message before the page.
+      if (current === undefined && !asked && !human) {
+        startIndex = 0;
+        for (let row = 0; row < index; row++)
+          sections[row] = { ...section, start: row === 0, startIndex };
+      } else startIndex = index;
+      current = key;
+    } else if (!section) {
+      const title = untitledSection(item);
+      if (title) section = { todoId: undefined, title };
+      startIndex = index;
     }
+    asked ||= human;
+    sections.push(section && { ...section, start: index === startIndex, startIndex });
   });
   return sections;
 }

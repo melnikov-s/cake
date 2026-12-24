@@ -42,8 +42,10 @@ import { projectChatTopicPromotion } from "../../../../src/services/pi-durable/d
 import { durableAssistantEntryId } from "../../../../src/services/pi-durable/durable-operation-context";
 import { readProjectChatSections } from "../../../../src/services/pi-durable/durable-project-chat-sections";
 import { groupTranscriptParts } from "../../../../src/utils/chat-transcript-items";
-import { projectChatPassages } from "../../../../src/renderer/lib/transcript-task-sections";
-import { createProjectChatScrollNavigator } from "../../../../src/renderer/lib/project-chat-scroll-navigator";
+import {
+  createProjectChatScrollNavigator,
+  projectChatPassages,
+} from "../../../helpers/durable-chat-headings";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import {
   durableInputText,

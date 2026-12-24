@@ -116,7 +116,6 @@ function createResultIndexer() {
 export class ProjectTodosStore extends Store<{
   conversationId?: string;
   sharedFocusRevision?(scope: string): string;
-  topicConverted?(inputIds: readonly string[], todoId: string): void;
   list(): TodoListSource | undefined;
   /** Other authoritative lists shown only in global Cake Chat. */
   registeredLists?(): readonly TodoListSource[] | undefined;
@@ -918,27 +917,21 @@ export class ProjectTodosStore extends Store<{
     }
     this.paneRequest = { id: item.id, scroll, focus };
   }
-  /** Without a title, the chat names the discussion first. */
-  async convertTopic(title: string | undefined, inputIds: readonly string[]) {
+  async convertTopic(topicId: string, title: string) {
     const source = this.source;
     if (source?.chat !== "Project Chat" || this.busy || this.signal.aborted) return;
     this.busy = true;
     this.error = undefined;
     try {
-      const id = await ClientContext.consume(this)!.projectTodos.convertTopic(
-        // The display helper counts code points; the mutation limit is UTF-16.
+      await ClientContext.consume(this)!.projectTodos.convertTopic(
         {
           scope: source.scope,
-          topic: {
-            ...(title
-              ? { title: title.slice(0, PROJECT_TODO_TITLE_LIMIT).toWellFormed().trimEnd() }
-              : null),
-            inputIds,
-          },
+          topicId,
+          // The display helper counts code points; the mutation limit is UTF-16.
+          title: title.slice(0, PROJECT_TODO_TITLE_LIMIT).toWellFormed().trimEnd(),
         },
         { signal: this.signal },
       );
-      if (!this.signal.aborted) this.props.topicConverted?.(inputIds, id);
     } catch (error) {
       if (!this.signal.aborted) {
         this.error = describeError(error).message;

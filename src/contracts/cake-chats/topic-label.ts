@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { MessageTopic } from "./project-chat-topic";
 
 /** What the small naming call sees for one message whose reply left out its label. */
 export interface TopicLabelRequest {
@@ -25,6 +24,6 @@ export interface TopicLabelAnswer extends Schema.Schema.Type<typeof TopicLabelAn
 
 export const TopicStateChange = Schema.Struct({
   topicId: Schema.String.check(Schema.isPattern(/^topic-[1-9][0-9]*$/), Schema.isMaxLength(25)),
-  state: MessageTopic.fields.state,
+  state: Schema.Literals(["active", "resolved"]),
 });
 export interface TopicStateChange extends Schema.Schema.Type<typeof TopicStateChange> {}

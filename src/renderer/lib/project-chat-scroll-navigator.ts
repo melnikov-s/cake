@@ -1,22 +1,21 @@
-import type { IndexedPassageFact } from "../../contracts/cake-chats/project-chat-sections";
-import { transcriptAnchorId, type TranscriptItem } from "../../utils/chat-transcript-items";
-import type { TopicSection } from "./transcript-task-sections";
-import { passageBoundaries } from "../../utils/project-chat-passages";
+import type { ChatSectionMessage } from "../../contracts/cake-chats/chat-sections";
+import { messageAnchorId, type TranscriptItem } from "../../utils/chat-transcript-items";
+import { subjectKey, subjectSection, type TopicSection } from "./transcript-task-sections";
 
-export function createProjectChatScrollNavigator(
-  facts: readonly IndexedPassageFact[],
-  sourceTodos: ReadonlyMap<string, string>,
-) {
-  const stops = passageBoundaries(
-    facts.map((fact) => ({ ...fact, linkedTodo: sourceTodos.get(fact.anchor) })),
-  );
-  const stopIndex = new Map(stops.map((stop, i) => [stop.row.anchor, i]));
-  const positions = new Map(facts.map((fact, index) => [fact.anchor, index]));
-  const marks = stops.map(({ row, todoId, title }) => ({
-    anchor: row.anchor,
-    cursor: row.cursor,
-    todoId,
-    title,
+export function createProjectChatScrollNavigator(messages: readonly ChatSectionMessage[]) {
+  const stops = messages.flatMap((message, index) => {
+    const previous = messages[index - 1];
+    return previous && subjectKey(previous) === subjectKey(message)
+      ? []
+      : [{ index, anchor: message.id, cursor: message.cursor, section: subjectSection(message) }];
+  });
+  const stopIndex = new Map(stops.map((stop, i) => [stop.anchor, i]));
+  const positions = new Map(messages.map((message, index) => [message.id, index]));
+  const marks = stops.map(({ anchor, cursor, section }) => ({
+    anchor,
+    ...(cursor === undefined ? null : { cursor }),
+    todoId: section.todoId,
+    title: section.title ?? section.fallbackTitle ?? "",
   }));
   return { stops, stopIndex, positions, marks };
 }
@@ -25,7 +24,7 @@ type ScrollNavigatorIndex = ReturnType<typeof createProjectChatScrollNavigator>;
 
 export function firstIndexedRow(index: ScrollNavigatorIndex, items: readonly TranscriptItem[]) {
   for (const [row, item] of items.entries()) {
-    const anchor = transcriptAnchorId(item);
+    const anchor = messageAnchorId(item);
     const position = anchor === undefined ? undefined : index.positions.get(anchor);
     if (position !== undefined) return { index: row, position };
   }
@@ -52,23 +51,15 @@ export function historicalPassages(index: ScrollNavigatorIndex, items: readonly 
   let startIndex = 0;
   const owners = new Map<number, number>();
   const sections = items.map((item, row): TopicSection => {
-    const anchor = transcriptAnchorId(item);
+    const anchor = messageAnchorId(item);
     const exact = anchor === undefined ? undefined : index.stopIndex.get(anchor);
     if (exact !== undefined) {
       current = exact;
       startIndex = row;
     }
-    const stop = index.stops[current]!;
     const start = row === startIndex;
     if (start) owners.set(row, current);
-    return {
-      start,
-      startIndex,
-      todoId: stop.todoId,
-      ...(stop.todoId ? { fallbackTitle: stop.title } : { title: stop.title }),
-      ...(start && exact !== undefined && stop.inputIds ? { inputIds: stop.inputIds } : null),
-      ...(stop.topic ? { topic: stop.topic } : null),
-    };
+    return { ...index.stops[current]!.section, start, startIndex };
   });
   return { sections, owners };
 }

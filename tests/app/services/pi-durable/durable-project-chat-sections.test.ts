@@ -16,9 +16,11 @@ import { expect, it, vi } from "vitest";
 import { readProjectChatSections } from "../../../../src/services/pi-durable/durable-project-chat-sections";
 import { readDurableOriginalPage } from "../../../../src/services/pi-durable/durable-chat-history";
 import { TaskAttributionDoc } from "../../../../src/services/pi-durable/durable-task-attribution";
-import { createProjectChatScrollNavigator } from "../../../../src/renderer/lib/project-chat-scroll-navigator";
 
-import { projectChatPassages } from "../../../../src/renderer/lib/transcript-task-sections";
+import {
+  createProjectChatScrollNavigator,
+  projectChatPassages,
+} from "../../../helpers/durable-chat-headings";
 import { groupTranscriptParts } from "../../../../src/utils/chat-transcript-items";
 
 const ctx = BACKGROUND_CONTEXT;

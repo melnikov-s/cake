@@ -1,6 +1,5 @@
 import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
 import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
-import type { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
 import {
@@ -21,6 +20,8 @@ import { readColdPage } from "../../services/integrations/history";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { Cause, Duration, Effect, Option } from "effect";
+import { chatStorage } from "../cake-chats/chatForks";
+import { chatSections as readChatSections } from "../cake-chats/chatTranscript";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
 import {
   inheritTaskInputProtection,
@@ -584,21 +585,17 @@ export const history = Effect.fn("SessionChats.history")(function* (
   return yield* handle.history(input.cursor).pipe(asError("history"));
 });
 
-export const projectChatSections = Effect.fn("SessionChats.projectChatSections")(function* (
-  target: SessionChatTarget,
-) {
-  if (!isProjectChatSessionId(target.sessionId))
-    return yield* new SessionChatError({
-      operation: "projectChatSections",
-      message: "Not a Project Chat",
-    });
-  const handle = yield* acquire(target.sessionId);
-  if (!handle.projectChatSections)
-    return yield* new SessionChatError({
-      operation: "projectChatSections",
-      message: "This conversation does not have a section index",
-    });
-  return yield* handle.projectChatSections().pipe(asError("projectChatSections"));
+/** Which subject each saved message of a permanent chat is under, for its headings. */
+export const chatSections = Effect.fn("SessionChats.chatSections")(function* ({
+  sessionId,
+}: SessionChatTarget) {
+  const storage = yield* chatStorage(sessionId).pipe(asError("chatSections"));
+  // Pi Durable has no index.
+  if (!storage) return { messages: [] };
+  return yield* readChatSections(sessionId).pipe(
+    Effect.provideContext(storage),
+    asError("chatSections"),
+  );
 });
 
 export const listQueuedMessages = Effect.fn("SessionChats.listQueuedMessages")(function* (
@@ -785,20 +782,6 @@ export const resolveProjectChatRecovery = Effect.fn("SessionChats.resolveProject
     yield* handle.publishSessionChanged().pipe(asError("resolveProjectChatRecovery"));
   },
 );
-
-/** Closing a topic only stops new messages joining it. Its history stays listed and searchable. */
-export const setTopicState = Effect.fn("SessionChats.setTopicState")(function* ({
-  sessionId,
-  ...change
-}: SessionChatTarget & TopicStateChange) {
-  const handle = isCakeChatSessionId(sessionId) ? yield* acquire(sessionId) : undefined;
-  if (!handle?.setTopicState)
-    return yield* new SessionChatError({
-      operation: "setTopicState",
-      message: "Only available in permanent Cake chats",
-    });
-  yield* handle.setTopicState(change).pipe(asError("setTopicState"));
-});
 
 /** The Context dialog's "Fix all"; progress also publishes with the chat's context status. */
 export const compact = Effect.fn("SessionChats.compact")(function* (

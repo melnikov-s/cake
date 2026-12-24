@@ -7,7 +7,7 @@ import {
   refusedChatCommand,
   sessionEnd,
 } from "../../../src/domain/cake-chats/chatSessionPolicy";
-import { sourceRows, withNotes } from "../../../src/domain/cake-chats/chatTranscript";
+import { noTimeline, sourceRows, withNotes } from "../../../src/domain/cake-chats/chatTranscript";
 
 const pi = {
   provider: "openai",
@@ -129,6 +129,7 @@ describe("the rows of a chat's session", () => {
     });
     const times = {
       notes: [note("before", 5), note("between", 15), note("last", 40), note("next page", 60)],
+      subjects: noTimeline.subjects,
       sentAt: new Map([
         ["one", 10],
         ["two", 20],

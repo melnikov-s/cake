@@ -61,6 +61,7 @@ import {
   page,
   sourceRows,
   withNotes,
+  withSubjects,
   noTimeline,
   timeline,
   type PermanentChat,
@@ -209,13 +210,30 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     runtime.initialConfiguration ??
     cakeDefaultModelConfiguration(runtime.modelPresets?.());
 
+  /** Turns whose message has no saved ID until they settle, by the row that shows it. */
+  const waitingRows = (rows: readonly UiPart[]) => {
+    const waiting = new Map<string, string>();
+    for (const [turnId, { input }] of running) {
+      const row = rows.findLast(
+        (part) =>
+          part.kind === "text" &&
+          part.role === "user" &&
+          part.text === visibleText(input) &&
+          !waiting.has(part.id) &&
+          !(part.entryId && times.subjects.byMessage.has(part.entryId)),
+      );
+      if (row) waiting.set(row.id, turnId);
+    }
+    return waiting;
+  };
   const present = (inner: ConversationSnapshot | undefined): IntegrationSnapshot => {
     const base = inner ?? emptySnapshot(chat);
     contextWindow = base.usage?.context?.contextWindow ?? contextWindow;
-    const rows = sourceRows(
+    const received = sourceRows(
       base.parts,
       current?.setup?.continues !== undefined && base.historyCursor === undefined,
     );
+    const rows = withSubjects(received, times, waitingRows(received));
     const known = new Set(rows.map(({ id }) => id));
     const whole = base.historyCursor === undefined;
     const from = whole
@@ -293,6 +311,15 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     Effect.catch((cause) => Effect.logError("Could not show a permanent chat", cause)),
   );
 
+  /** A row of the running reply, which the session reports by itself. */
+  const labelled = (part: UiPart): UiPart => {
+    if (part.kind !== "text") return part;
+    const [row = part] = withSubjects([part], times, waitingRows([part]));
+    if (row !== part || part.role === "user") return row;
+    const label = [...running.keys()].map((id) => times.subjects.byTurn.get(id)).findLast(Boolean);
+    return label ? { ...part, ...label } : part;
+  };
+
   /** Forwards what the session shows. The chat reports turns, queue and streaming by itself. */
   const forward = (owner: Current, update: SessionRuntimeUpdate) => {
     if (closed || current !== owner) return;
@@ -311,7 +338,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         return;
       case "part-updated":
         if (event.part.kind === "text" && event.part.queuedInput) return;
-        emit({ ...event, part: event.part });
+        emit({ ...event, part: labelled(event.part) });
         return;
       case "usage-updated":
         contextWindow = event.usage.context?.contextWindow ?? contextWindow;
@@ -866,6 +893,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     ),
   );
 
+  // Filing, moving and renaming change headings that are already on screen.
+  yield* memory.changes(chatId).pipe(
+    Stream.drop(1),
+    Stream.runForEach(() => (closed ? Effect.void : publish)),
+    Effect.forkIn(lifetime),
+  );
+
   const session: IntegrationSession = {
     snapshot: () => promise(snapshot()),
     submit: (input) => promise(submit(input)),
@@ -887,9 +921,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           cursor,
           current && { sessionId: current.source.sessionId, handle: current.handle },
         ).pipe(
-          Effect.map(({ parts, cursor: older }): IntegrationSnapshot => ({
+          Effect.map(({ parts, ...cursors }): IntegrationSnapshot => ({
             ...piSnapshot({ ...emptySnapshot(chat), parts }),
-            ...(older === undefined ? null : { cursor: older }),
+            ...cursors,
           })),
         ),
       ),

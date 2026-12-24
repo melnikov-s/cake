@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Layer, Schedule } from "effect";
+import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -13,6 +13,11 @@ import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets
 import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
+import * as sessionChats from "../../../src/domain/conversations/sessionChats";
+import { convertTopic } from "../../../src/domain/projects/projectChatTopic";
+import { createProjectChatScrollNavigator } from "../../../src/renderer/lib/project-chat-scroll-navigator";
+import { chatSections } from "../../../src/renderer/lib/transcript-task-sections";
+import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
 import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
@@ -153,6 +158,12 @@ const wholeTranscript = Effect.fn("Test.wholeTranscript")(function* (chat: CakeS
   return parts;
 });
 
+/** The headings the interface shows over these rows. */
+const headings = (parts: readonly UiPart[]) =>
+  chatSections(groupTranscriptParts([...parts])).flatMap((section) =>
+    section?.start ? [section.title ?? section.todoId] : [],
+  );
+
 const firstRun = Effect.gen(function* () {
   const application = yield* ApplicationState;
   const chat = yield* acquireAvailable(chatId);
@@ -236,6 +247,27 @@ const firstRun = Effect.gen(function* () {
   const [topic] = yield* memory.subjects([filed.subjectId]);
   assert.equal(topic?.title, "Naming the release", JSON.stringify(request().messages.at(-1)));
   step("memory tools");
+
+  // Its heading shows at once, and changes while the chat is open.
+  const heading = headings((yield* chat.snapshot()).parts);
+  assert.deepEqual(heading, ["Untitled topic", "Naming the release"]);
+  const renamed = yield* chat.updates.pipe(
+    Stream.map((update) =>
+      update._tag === "Snapshot"
+        ? headings(update.snapshot.parts)
+        : update.event.type === "snapshot-updated"
+          ? headings(update.event.snapshot.parts)
+          : [],
+    ),
+    Stream.filter((titles) => titles.includes("Release name")),
+    Stream.runHead,
+    Effect.timeout("10 seconds"),
+    Effect.forkChild({ startImmediately: true }),
+  );
+  yield* memory.renameTopic(filed.subjectId, "Release name");
+  yield* Fiber.join(renamed);
+  yield* memory.renameTopic(filed.subjectId, "Naming the release");
+  step("live headings");
 
   // The prompt cache expires while nobody writes.
   ahead += 31 * 60_000;
@@ -330,6 +362,7 @@ const firstRun = Effect.gen(function* () {
     () => lastUser(request()).endsWith("Start something slow"),
   );
   assert.deepEqual(yield* sessions.currentTurnIds(target), [held]);
+  assert.equal(headings((yield* chat.snapshot()).parts).at(-1), "Naming the release");
   assert.deepEqual(yield* sessions.executingTurnIds(target), [held]);
   yield* chat.followUp("Queued for later");
   assert.deepEqual(
@@ -386,6 +419,44 @@ const firstRun = Effect.gen(function* () {
     );
   assert.ok(rows.indexOf("user: Hello there") < rows.indexOf("user: Now on Claude"));
   step("one transcript");
+
+  // The navigator covers every session the chat ran on, and opens a page at a section.
+  const titles = ["Untitled topic", "Naming the release"];
+  assert.deepEqual(headings(yield* wholeTranscript(chat)), titles);
+  const { messages } = yield* sessionChats.chatSections({ sessionId: chatId });
+  const { marks } = createProjectChatScrollNavigator(messages);
+  assert.deepEqual(
+    marks.map(({ title }) => title),
+    titles,
+  );
+  for (const { cursor, anchor } of marks) {
+    assert.ok(cursor && chat.history);
+    let page = yield* chat.history(cursor);
+    assert.ok(page.parts.some((part) => part.kind === "text" && part.entryId === anchor));
+    const read = [...page.parts];
+    while (page.newerCursor) {
+      page = yield* chat.history(page.newerCursor);
+      read.push(...page.parts);
+    }
+    assert.equal(
+      words(read).filter((text) => text === "user: Now on Claude").length,
+      1,
+      JSON.stringify(words(read)),
+    );
+    assert.equal(
+      words(read).filter((text) => text === "user: Do the big task").length,
+      1,
+      JSON.stringify(words(read)),
+    );
+    assert.equal(words(read).at(-1), "user: Start something slow");
+  }
+  const todoId = yield* convertTopic({
+    scope: project,
+    topicId: filed.subjectId,
+    title: "Name the release",
+  });
+  assert.deepEqual(headings(yield* wholeTranscript(chat)), ["Untitled topic", todoId]);
+  step("sections and Make to-do");
   return (yield* sources)[0]?.sessionId;
 });
 

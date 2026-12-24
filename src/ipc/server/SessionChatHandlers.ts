@@ -48,7 +48,7 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.followUp": (input) => deliverFromRenderer(input, "follow-up"),
   "sessionChats.abort": sessionChats.abort,
   "sessionChats.history": sessionChats.history,
-  "sessionChats.projectChatSections": sessionChats.projectChatSections,
+  "sessionChats.chatSections": sessionChats.chatSections,
   "sessionChats.listQueuedMessages": sessionChats.listQueuedMessages,
   "sessionChats.reorderQueuedMessage": sessionChats.reorderQueuedMessage,
   "sessionChats.clearQueue": sessionChats.clearQueue,
@@ -68,7 +68,6 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.readAttachment": sessionChats.readAttachment,
   "sessionChats.compactMemory": sessionChats.compactMemory,
   "sessionChats.resolveProjectChatRecovery": sessionChats.resolveProjectChatRecovery,
-  "sessionChats.setTopicState": sessionChats.setTopicState,
   "sessionChats.compact": ({ instructions, ...target }) =>
     sessionChats.compact(target, instructions),
   "sessionChats.editMessage": (input) =>

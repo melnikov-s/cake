@@ -69,6 +69,23 @@ export function transcriptAnchorId(item: TranscriptItem) {
   return "parts" in item ? item.parts[0]?.id : item.id;
 }
 
+/** The message a row shows, or else the row itself. */
+export const messageAnchorId = (item: TranscriptItem) =>
+  (item.kind === "text" ? item.entryId : undefined) ?? transcriptAnchorId(item);
+
+export function isTranscriptHumanTurn(
+  item: TranscriptItem,
+): item is Extract<TranscriptItem, { kind: "text" }> & { role: "user" } {
+  return (
+    item.kind === "text" &&
+    item.role === "user" &&
+    !item.crossSession &&
+    !item.subagentReport &&
+    !item.agentSource &&
+    !item.scheduled
+  );
+}
+
 export function errorNoticeFollowsUser(items: TranscriptItem[], index: number) {
   const item = items[index];
   const previous = items[index - 1];

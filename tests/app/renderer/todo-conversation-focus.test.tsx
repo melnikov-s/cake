@@ -81,11 +81,9 @@ for (const global of [false, true]) {
     const session = fixture.root.cakeChatCollectionStore.registry.load(sessionId);
     applyPartUpdate(
       session.model.parts,
-      { ...user("1", global ? null : a), topicTitle: "Label wording" },
+      { ...user("1", a) },
       sessionId,
     );
-    if (global)
-      applyPartUpdate(session.model.parts, { ...user("2", a), topicTitle: null }, sessionId);
     const view = render(
       <StoreProvider store={fixture.root}>
         <ChatTranscript
@@ -97,22 +95,19 @@ for (const global of [false, true]) {
     try {
       await settleListLayout();
       if (global) {
-        // The attributed follow-up is folded away; only the topic heading can
-        // request the archived task, not an adjacent message's rail.
+        // The message is folded away. Only its heading can request the archived task.
         await userEvent.setup().click(screen.getByRole("button", { name: "Task A" }));
-        expect(screen.queryByText("2")).toBeNull();
+        expect(screen.queryByText("1")).toBeNull();
         act(() => applySnapshot(fixture.models.cakeChatTodos, { todos }));
         await settleListLayout();
       }
       expect(view.container.querySelector("[data-scroll-navigator-mark]")).toBeNull();
-      expect(screen.getByRole("heading", { name: "Label wording" })).toBeDefined();
       expect(screen.queryByRole("button", { name: "Make to-do" })).toBeNull();
       expect(history.lookup.mock.calls.map(([input]) => input)).toEqual([
         { scope: session.todos.source?.scope, ids: [a] },
       ]);
       lookup.resolve([closed]);
       expect(await screen.findByRole("button", { name: headingAction(global) })).toBeDefined();
-      expect(screen.getAllByRole("heading", { name: "Label wording" })).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Reopen: Task A" })).toBeDefined();
       expect(history.archive).not.toHaveBeenCalled();
     } finally {
@@ -546,7 +541,7 @@ it("filters exact message associations inside grouped history without session or
   }
 });
 
-it("interrupts source rows without changing the discussion or borrowing pane selection", async () => {
+it("keeps reports and their cards in the discussion they arrive in", async () => {
   const sourceA = "20000000-0000-4000-8000-000000000011";
   const sourceB = "20000000-0000-4000-8000-000000000012";
   using fixture = createRendererStoreFixture();
@@ -624,11 +619,6 @@ it("interrupts source rows without changing the discussion or borrowing pane sel
   );
   try {
     const u = userEvent.setup();
-    const row = (id: string) =>
-      view.container.querySelector(`[data-transcript-anchor-id="${id}"]`)!;
-    const attributedTodo = (id: string) => row(id).getAttribute("data-task-todo-id");
-    const heading = (id: string) =>
-      view.container.querySelector(`[data-transcript-section-anchor-id="${id}"]`)!;
     // Rows are absolutely placed; read them in their laid-out order.
     const headings = () =>
       screen
@@ -644,33 +634,12 @@ it("interrupts source rows without changing the discussion or borrowing pane sel
         );
     await settleListLayout();
     expect(session.todos.focusedItems).toEqual([]);
-    expect(headings().map((h) => h.getAttribute("aria-label"))).toEqual([
-      "Task A",
-      "Task B",
-      "Task A",
-    ]);
-    expect(attributedTodo("b-report")).toBe(b);
-    expect(heading("b-report").textContent).toContain("Task B");
-    expect(heading("b-report").textContent).not.toContain("Task A");
-    expect(attributedTodo("b-card")).toBe(b);
-    expect(attributedTodo("unknown-report")).toBeNull();
-    expect(attributedTodo("a-continuation")).toBe(a);
-    expect(heading("a-continuation").textContent).toContain("Task A");
-    expect(attributedTodo("matching-report")).toBe(a);
-    expect(attributedTodo("a-after-matching")).toBe(a);
-
-    // A collapsed unrelated to-do row never joins the surrounding A section.
-    await u.click(screen.getByRole("button", { name: "Task B" }));
-    expect(attributedTodo("b-report")).toBeNull();
-    expect(view.container.querySelector('[data-transcript-anchor-id="b-card"]')).toBeNull();
+    expect(headings().map((h) => h.getAttribute("aria-label"))).toEqual(["Task A"]);
+    await u.click(headings()[0]!);
+    expect(screen.queryByText("a-continuation")).toBeNull();
+    expect(screen.queryByText("Unknown source")).toBeNull();
+    await u.click(headings()[0]!);
     expect(screen.getByText("a-continuation")).toBeDefined();
-    expect(attributedTodo("a-continuation")).toBe(a);
-    await u.click(headings().find((heading) => heading.getAttribute("aria-label") === "Task A")!);
-    expect(screen.queryByText("a-answer")).toBeNull();
-    expect(screen.getByText("a-after-matching")).toBeDefined();
-    expect(screen.getByText("Unknown source")).toBeDefined();
-    await u.click(screen.getByRole("button", { name: "Task B" }));
-    expect(attributedTodo("b-card")).toBe(b);
     expect(session.todos.focusedItems).toEqual([]);
     expect(session.model.uiParts.map((part) => part.id)).toEqual(parts.map((part) => part.id));
   } finally {

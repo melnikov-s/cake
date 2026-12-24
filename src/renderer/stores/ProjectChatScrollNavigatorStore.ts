@@ -1,5 +1,5 @@
 import { batch, computed, Store } from "r-state-tree";
-import type { IndexedPassageFact } from "../../contracts/cake-chats/project-chat-sections";
+import type { ChatSectionMessage } from "../../contracts/cake-chats/chat-sections";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { Conversation } from "../models/Conversation";
 import { describeError } from "../lib/error-details";
@@ -14,7 +14,7 @@ interface HistoryWindow {
 /** Visible Project Chat owns index demand and a separate, bounded jump window.
  * A jump never advances or fills gaps in the ordinary contiguous pager. */
 export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation }> {
-  facts: readonly IndexedPassageFact[] | undefined;
+  messages: readonly ChatSectionMessage[] | undefined;
   window: HistoryWindow | undefined;
   loading = false;
   error: string | undefined;
@@ -46,24 +46,18 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
     const window = this.window;
     if (!window) return false;
     if (window.newerCursor) return true;
-    // The cursor only says we reached the end when the detached page was read.
-    // Compare settled Durable message positions so later arrivals still point
-    // readers to the live transcript, without refreshing or moving this window.
-    const lastLoaded = window.parts.findLast(
-      (part) => part.kind === "text" && part.entryId && /^[1-9]\d*$/.test(part.entryId),
-    );
+    // The cursor only says we reached the end when the detached page was read. Later messages
+    // still point readers to the live transcript, without refreshing or moving this window.
     const lastLive = this.props.model.parts.findLast(
       (part) =>
         part.kind === "text" &&
         part.deliveryState !== "queued" &&
         part.deliveryState !== "steering" &&
-        part.piId &&
-        /^[1-9]\d*$/.test(part.piId),
+        part.piId,
     );
     return (
-      lastLoaded?.kind === "text" &&
       lastLive !== undefined &&
-      Number(lastLive.piId) > Number(lastLoaded.entryId)
+      !window.parts.some((part) => part.kind === "text" && part.entryId === lastLive.piId)
     );
   }
 
@@ -95,12 +89,11 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
     void (async () => {
       while (this.indexDirty && !request.signal.aborted) {
         this.indexDirty = false;
-        const { facts } = await client.sessionChats.projectChatSections(target, {
+        const { messages } = await client.sessionChats.chatSections(target, {
           signal: request.signal,
         });
         if (request.signal.aborted) return;
-        if (facts) this.applyIndex(facts);
-        else this.indexDirty = true;
+        this.applyIndex(messages);
       }
     })()
       .catch((error: unknown) => {
@@ -111,57 +104,28 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
       });
   }
 
-  private applyIndex(facts: readonly IndexedPassageFact[]) {
-    const earlier = this.props.model.earlierParts;
-    const window = this.window;
+  private applyIndex(messages: readonly ChatSectionMessage[]) {
     // The recent page receives fresh parts from the normal snapshot stream.
-    // Earlier windows are detached, so update their identity-only overlays too.
-    const loadedInputs = new Map<string, IndexedPassageFact | undefined>();
-    for (const part of [...earlier, ...(window?.parts ?? [])]) {
-      if (part.kind === "text" && part.projectChatInput)
-        loadedInputs.set(part.projectChatInput.id, undefined);
-    }
-    if (loadedInputs.size) {
-      for (const fact of facts) {
-        if (
-          fact.inputId &&
-          loadedInputs.has(fact.inputId) &&
-          (!loadedInputs.get(fact.inputId) || fact.kind === "human")
-        )
-          loadedInputs.set(fact.inputId, fact);
-      }
-    }
+    // Earlier pages and windows are detached, so correct their subjects here.
+    const subjects = new Map(messages.map((message) => [message.id, message]));
     const correct = (part: UiPart): UiPart => {
-      const fact =
-        part.kind === "text" && part.projectChatInput && loadedInputs.get(part.projectChatInput.id);
-      if (!fact || part.kind !== "text") return part;
-      const todoId = fact.todoId ?? null;
-      // A waiting topic can turn out to continue the previous one, which removes its heading.
-      const topicTitle =
-        part.role !== "user" || part.topicTitle === undefined
-          ? part.topicTitle
-          : fact.newTopic
-            ? fact.title
-            : null;
+      if (part.kind !== "text" || part.entryId === undefined) return part;
+      const message = subjects.get(part.entryId);
+      if (!message) return part;
+      const taskTodoId = message.todoId ?? null;
       if (
-        (part.taskTodoId ?? null) === todoId &&
-        part.taskAttributionPending === fact.pending &&
-        part.topicTitle === topicTitle &&
-        part.topic?.id === fact.topic?.id &&
-        part.topic?.state === fact.topic?.state
+        (part.taskTodoId ?? null) === taskTodoId &&
+        part.topic?.id === message.topic?.id &&
+        part.topic?.title === message.topic?.title
       )
         return part;
       const { topic: _previous, ...rest } = part;
-      return {
-        ...rest,
-        taskTodoId: todoId,
-        taskAttributionPending: fact.pending,
-        topicTitle,
-        ...(fact.topic ? { topic: fact.topic } : null),
-      };
+      return { ...rest, taskTodoId, ...(message.topic ? { topic: message.topic } : null) };
     };
+    const earlier = this.props.model.earlierParts;
+    const window = this.window;
     batch(() => {
-      this.facts = facts;
+      this.messages = messages;
       earlier.forEach((part, i) => {
         const corrected = correct(part);
         if (corrected !== part) earlier[i] = corrected;
@@ -210,7 +174,7 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
         { signal: request.signal },
       );
       if (request.signal.aborted) return false;
-      if (anchor && !page.parts.some((part) => part.id === anchor))
+      if (anchor && !page.parts.some((part) => part.kind === "text" && part.entryId === anchor))
         throw new Error("This section was not found in Project Chat history.");
       if (page.cursor === cursor || page.newerCursor === cursor)
         throw new Error("Project Chat history did not advance.");

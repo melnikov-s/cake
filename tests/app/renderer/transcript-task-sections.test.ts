@@ -3,11 +3,12 @@ import { applySnapshot } from "r-state-tree";
 import { Message } from "../../../src/renderer/models/Message";
 import { messageSnapshots } from "../../../src/renderer/reducers/SessionPartReducer";
 import {
-  projectChatPassages,
+  chatSections,
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../../../src/renderer/lib/transcript-task-sections";
 import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
+import type { MessageTopic } from "../../../src/contracts/cake-chats/project-chat-topic";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { researchOrigin } from "../../fixtures/subagent-report";
 
@@ -53,104 +54,69 @@ it("keeps background, pending inputs and follow-ups under their topic and never 
   expect(starts([user("Legacy opener"), answer("Reply"), user("Old follow-up")])).toEqual([]);
 });
 
-it("keeps Project Chat passages independent of topic changes and incoming reports, including page edges", () => {
+const copy = { id: "topic-copy", title: "Copy" };
+const release = { id: "topic-release", title: "Release" };
+const filed = (part: Extract<UiPart, { kind: "text" }>, topic: MessageTopic) => ({
+  ...part,
+  taskTodoId: null,
+  topic,
+});
+const headings = (parts: UiPart[]) => {
+  const items = groupTranscriptParts(parts);
+  return chatSections(items).flatMap((section, index) =>
+    section?.start ? [[items[index]?.id, section.title ?? section.todoId]] : [],
+  );
+};
+
+it("starts a heading where the subject of a message or reply changes", () => {
   const parts: UiPart[] = [
-    { ...user("start", "A"), topicTitle: "First topic" },
-    { ...answer("paged reply"), taskTodoId: "A" },
-    { ...user("report", "B"), subagentReport: researchOrigin },
-    answer("automatic reply"),
-    { ...user("subtopic", "A"), topicTitle: "Second topic" },
-    { ...user("switch", "B"), topicTitle: null },
-    { ...user("return", "A"), topicTitle: null },
-    user("one-off", null),
-    answer("one-off reply"),
-    user("another return", "A"),
+    filed(user("first"), copy),
+    { ...user("report"), subagentReport: researchOrigin },
+    filed(answer("reply to the report"), copy),
+    filed(user("second"), release),
+    { ...answer("answer"), taskTodoId: null, topic: release },
+    { ...user("other report"), subagentReport: researchOrigin },
+    filed(answer("reply filed elsewhere"), copy),
+    user("to-do", "A"),
+    { ...answer("done"), taskTodoId: "A" },
+    { ...user("just sent"), deliveryState: "sending" },
+    { ...answer("streaming"), status: "streaming" },
   ];
-  const sections = projectChatPassages(groupTranscriptParts(parts), false);
-  expect(sections.map((s) => s?.todoId)).toEqual([
-    "A",
-    "A",
-    "A",
-    "A",
-    "A",
-    "B",
-    "A",
-    undefined,
-    undefined,
-    "A",
+  expect(headings(parts)).toEqual([
+    ["first", "Copy"],
+    ["second", "Release"],
+    ["reply filed elsewhere", "Copy"],
+    ["to-do", "A"],
   ]);
-  expect(sections.flatMap((s, i) => (s?.start ? [i] : []))).toEqual([0, 5, 6, 7, 9]);
-  const page = projectChatPassages(groupTranscriptParts(parts.slice(1)), true);
-  expect(page[0]).toMatchObject({ start: true, todoId: "A" });
-  expect(page.slice(1, 4).every((s) => !s?.start)).toBe(true);
-  expect(
-    projectChatPassages(groupTranscriptParts(parts.slice(2, 4)), true).every((s) => !!s.title),
-  ).toBe(true);
+  // Renaming or moving changes the heading without another transcript.
+  const renamed = parts.map((part) =>
+    part.kind === "text" && part.topic?.id === release.id
+      ? { ...part, topic: { ...release, title: "Release 2.0" } }
+      : part,
+  );
+  expect(headings(renamed)[1]).toEqual(["second", "Release 2.0"]);
+  const moved = parts.map((part) =>
+    part.kind === "text" && part.topic?.id === release.id ? filed(part, copy) : part,
+  );
+  expect(headings(moved)).toEqual([
+    ["first", "Copy"],
+    ["to-do", "A"],
+  ]);
 });
 
-it("keeps the topic on follow-ups, streaming, activity and pending until the original is confirmed", () => {
-  const parts: UiPart[] = [
-    { ...user("1", null), topicTitle: "Release timing" },
-    answer("reply"),
-    { ...user("2"), subagentReport: researchOrigin },
-    { ...user("3", null), topicTitle: null },
-    answer("second"),
-    { ...user("4"), taskAttributionPending: true },
-    { ...answer("typing"), status: "streaming", taskAttributionPending: true },
-  ];
-  const project = () =>
-    projectChatPassages(
-      [...groupTranscriptParts(parts), { kind: "loading-state", id: "wait" }],
-      false,
-    );
-  expect(project().every((section) => section.title === "Release timing")).toBe(true);
-  expect(project().filter((s) => s.start)).toHaveLength(1);
-  expect(project()[0]?.inputIds).toBeUndefined();
-  parts[5] = user("4", "confirmed");
-  parts[6] = { ...answer("typing"), status: "streaming", taskTodoId: "confirmed" };
-  expect(project().filter((s) => s.start)).toMatchObject([
-    { title: "Release timing", inputIds: ["1", "3"] },
-    { todoId: "confirmed", fallbackTitle: "To-do" },
+it("gives a page that starts inside a turn the subject of its reply", () => {
+  const report: UiPart = { ...user("report"), subagentReport: researchOrigin };
+  expect(headings([report, filed(answer("reply"), copy), user("next", "A")])).toEqual([
+    ["report", "Copy"],
+    ["next", "A"],
   ]);
-  expect(
-    project()
-      .slice(5)
-      .every((s) => s.todoId === "confirmed"),
-  ).toBe(true);
-  parts.push({ ...user("5"), taskAttributionPending: true }, answer("prose"));
-  expect(project().at(-1)).toMatchObject({ title: "New message", todoId: undefined });
-});
-
-it("bounds untitled history by turns, dates it instead of quoting it, and splits on real titles or exact owners", () => {
-  const sent = (i: number) => new Date(2026, 10, 3, 9, i).getTime();
-  const parts = Array.from({ length: 121 }, (_, i) => [
-    { ...user(String(i + 1)), renderKey: `user-${sent(i)}` },
-    answer("response " + i),
-  ]).flat();
-  const project = () => projectChatPassages(groupTranscriptParts(parts), false);
-  const sections = project();
-  expect(sections.filter((s) => s.start)).toHaveLength(11);
-  expect(sections.flatMap((s) => (s.start ? [s.title] : [])).slice(0, 3)).toEqual([
-    "Untitled · Nov 3, 9:00 AM",
-    "Untitled · Nov 3, 9:12 AM",
-    "Untitled · Nov 3, 9:24 AM",
+  expect(headings([report, filed(user("question"), copy)])).toEqual([
+    ["report", "Session updates"],
+    ["question", "Copy"],
   ]);
-  expect(
-    sections.every(
-      (s, i) => !!s.title && (i % 2 === 0 || s.startIndex === sections[i - 1]?.startIndex),
-    ),
-  ).toBe(true);
-  expect(project()).toEqual(sections);
-  parts[6] = { ...user("4"), topicTitle: "A different subject" };
-  parts[9] = { ...answer("different owner"), taskTodoId: "archived" };
-  parts[11] = { ...answer("not linked"), taskTodoId: null };
-  expect(project()[6]).toMatchObject({ start: true, title: "A different subject" });
-  expect(project()[9]).toMatchObject({
-    start: true,
-    todoId: "archived",
-    fallbackTitle: "To-do",
-  });
-  expect(project()[11]?.todoId).toBeUndefined();
+  expect(headings([{ ...user("sent"), deliveryState: "sending" }])).toEqual([
+    ["sent", "New message"],
+  ]);
 });
 
 it("starts one section at each A → B → A transition, not on follow-ups or status updates", () => {

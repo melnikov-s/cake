@@ -3,7 +3,7 @@ import {
   type MessageTopic,
 } from "../contracts/cake-chats/project-chat-topic";
 import type { PassageFact } from "../contracts/cake-chats/project-chat-sections";
-import type { TranscriptItem } from "./chat-transcript-items";
+import { isTranscriptHumanTurn, type TranscriptItem } from "./chat-transcript-items";
 import {
   isTopicPlaceholder,
   PENDING_TOPIC_TITLE,
@@ -12,19 +12,6 @@ import {
   untitledHistoryTitle,
 } from "./topic-title";
 import { transcriptTitle } from "./transcript-title";
-
-export function isTranscriptHumanTurn(
-  item: TranscriptItem,
-): item is Extract<TranscriptItem, { kind: "text" }> & { role: "user" } {
-  return (
-    item.kind === "text" &&
-    item.role === "user" &&
-    !item.crossSession &&
-    !item.subagentReport &&
-    !item.agentSource &&
-    !item.scheduled
-  );
-}
 
 /** Shared by the body projection and the durable index; neither owns section policy.
  * A row's own words are never a heading: `title` is what to show until a real one exists. */

@@ -1,8 +1,9 @@
-import { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
+import { ChatTopicId } from "../../contracts/cake-chats/chat-memory";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   ProjectTodo,
+  ProjectTodoCreate,
   ProjectTodoListInput,
   ProjectTodoRecommendation,
   ProjectTodoUserMutation,
@@ -90,7 +91,8 @@ export const ProjectTodoRpc = RpcGroup.make(
   Rpc.make("projectTodos.convertTopic", {
     payload: Schema.Struct({
       scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
-      topic: ProjectChatTopic,
+      topicId: ChatTopicId,
+      title: ProjectTodoCreate.fields.title,
     }),
     success: Schema.String.check(Schema.isUUID(4)),
     error: ProjectError,

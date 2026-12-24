@@ -15,8 +15,10 @@ import { messageReference } from "../../src/contracts/conversations/message-refe
 import type { UiPart } from "../../src/contracts/conversations/session-contract";
 import type { JsonObject } from "../../src/contracts/serialization/json-contract";
 import type { ProjectTodo } from "../../src/contracts/projects/project-todos";
-import { createProjectChatScrollNavigator } from "../../src/renderer/lib/project-chat-scroll-navigator";
-import { projectChatPassages } from "../../src/renderer/lib/transcript-task-sections";
+import {
+  createProjectChatScrollNavigator,
+  projectChatPassages,
+} from "../helpers/durable-chat-headings";
 import { groupTranscriptParts } from "../../src/utils/chat-transcript-items";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import {

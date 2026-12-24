@@ -2,6 +2,12 @@ import { Effect, Option, Schema } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { ChatMessage, ChatNote, ChatSource } from "../../contracts/cake-chats/chat-memory";
 import {
+  cakeChatSideChatParentId,
+  isCakeChatSessionId,
+  isMemorySideChatId,
+} from "../../contracts/cake-chats/cake-chat-identity";
+import type { ChatSectionIndex } from "../../contracts/cake-chats/chat-sections";
+import {
   messageReference,
   MessageListInput,
   type MessageReadInput,
@@ -16,10 +22,23 @@ import {
   readMessage,
   readOriginal,
 } from "../../services/integrations/history-sources";
-import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
+import {
+  ChatMemoryStorage,
+  type ChatPlacement,
+  type ChatScope,
+} from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { chatNotePart } from "./chatForks";
 import { compactionNotice } from "./chatSessionPolicy";
+
+/** The chat an address names, or undefined for an ordinary session and a Durable side chat. */
+export function chatScope(address: string): ChatScope | undefined {
+  if (isCakeChatSessionId(address)) return { chatId: address };
+  const chatId = cakeChatSideChatParentId(address);
+  return chatId !== undefined && isMemorySideChatId(address)
+    ? { chatId, sideChatId: address }
+    : undefined;
+}
 
 /** A permanent chat, and where the sessions it runs on keep their files. */
 export interface PermanentChat {
@@ -55,23 +74,57 @@ export function sourceRows(parts: readonly UiPart[], continues: boolean) {
   return rows.slice(request + 1);
 }
 
-/** Where a chat's notes go among the rows of one of its sessions. */
+/** The subject of a row, as the transcript shows it. A to-do's title comes from its list. */
+type SubjectLabel = Pick<Extract<UiPart, { kind: "text" }>, "taskTodoId" | "topic">;
+
+const subjectLabel = ({ id, kind, title }: ChatPlacement["subject"]): SubjectLabel =>
+  kind === "todo"
+    ? { taskTodoId: id }
+    : { taskTodoId: null, topic: { id, ...(title ? { title } : null) } };
+
+/** What chat memory knows about the rows of one of its sessions. */
 export interface Timeline {
   readonly notes: readonly ChatNote[];
   /** When each saved message was sent. An integration does not always say. */
   readonly sentAt: ReadonlyMap<string, number>;
+  readonly subjects: {
+    readonly byMessage: ReadonlyMap<string, SubjectLabel>;
+    readonly byTurn: ReadonlyMap<string, SubjectLabel>;
+  };
 }
-export const noTimeline: Timeline = { notes: [], sentAt: new Map() };
+export const noTimeline: Timeline = {
+  notes: [],
+  sentAt: new Map(),
+  subjects: { byMessage: new Map(), byTurn: new Map() },
+};
 export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
   { scope }: PermanentChat,
   sessionId: string,
 ) {
-  // Notes tell the main chat about its side chats, so a side chat has none.
-  if (scope.sideChatId) return noTimeline;
   const memory = yield* ChatMemoryStorage;
   const messages = yield* memory.sourceMessages(sessionId);
+  const known = new Map(
+    (yield* memory.subjects(
+      [...new Set(messages.map(({ subjectId }) => subjectId))],
+      scope.sideChatId,
+    )).map((subject) => [subject.id, subjectLabel(subject)]),
+  );
+  const byMessage = new Map<string, SubjectLabel>();
+  // A forked side chat starts with the main chat's messages, under their own IDs.
+  if (scope.sideChatId)
+    for (const { messageId, subject } of yield* memory.placements({ chatId: scope.chatId }))
+      byMessage.set(messageId, subjectLabel(subject));
+  const byTurn = new Map<string, SubjectLabel>();
+  for (const { role, messageId, turnId, subjectId } of messages) {
+    const label = known.get(subjectId);
+    if (!label) continue;
+    if (messageId) byMessage.set(messageId, label);
+    if (turnId && (role === "user" || !byTurn.has(turnId))) byTurn.set(turnId, label);
+  }
   return {
-    notes: yield* memory.notes(scope.chatId),
+    // Notes tell the main chat about its side chats, so a side chat has none.
+    notes: scope.sideChatId ? [] : yield* memory.notes(scope.chatId),
+    subjects: { byMessage, byTurn },
     sentAt: new Map(
       messages.flatMap(({ messageId, createdAt }) => (messageId ? [[messageId, createdAt]] : [])),
     ),
@@ -105,12 +158,57 @@ export function withNotes(
   return [...result, ...waiting.map(chatNotePart)];
 }
 
-/** `before` counts rows; `native` is the source's own cursor; `until` is when the next page starts. */
+const isUserRow = (row: UiPart) => row.kind === "text" && row.role === "user";
+/** Written by the user or by the chat's agent, not a report or a scheduled message. */
+const isDialogueRow = (row: UiPart) =>
+  row.kind === "text" &&
+  !(row.crossSession || row.subagentReport || row.agentSource || row.scheduled);
+const labelOf = (row: UiPart, { subjects }: Timeline, waiting: ReadonlyMap<string, string>) => {
+  if (row.kind !== "text") return undefined;
+  const own = row.entryId === undefined ? undefined : subjects.byMessage.get(row.entryId);
+  if (own) return own;
+  const turnId =
+    row.role === "assistant"
+      ? row.responseToTurnIds?.find((id) => subjects.byTurn.has(id))
+      : (row.queuedInput?.turnId ?? waiting.get(row.id));
+  return turnId === undefined ? undefined : subjects.byTurn.get(turnId);
+};
+
+/**
+ * Puts the subject on each message. Memory keeps the last reply of a turn, so what the agent said
+ * before it goes with the turn's other messages. `waiting` names the turns of messages that the
+ * session has not finished yet, by row.
+ */
+export function withSubjects(
+  rows: readonly UiPart[],
+  times: Timeline,
+  waiting: ReadonlyMap<string, string> = new Map(),
+): UiPart[] {
+  const labels = rows.map((row) => labelOf(row, times, waiting));
+  const starts = rows.flatMap((row, index) => (index === 0 || isUserRow(row) ? [index] : []));
+  let last: SubjectLabel | undefined;
+  return starts.flatMap((start, turn) => {
+    const known = labels.slice(start, starts[turn + 1]);
+    const label = known.find((item) => item !== undefined) ?? last;
+    last = known.findLast((item) => item !== undefined) ?? last;
+    return rows.slice(start, starts[turn + 1]).map((row, offset): UiPart => {
+      const own = known[offset] ?? (isDialogueRow(row) ? label : undefined);
+      return own && row.kind === "text" ? { ...row, ...own } : row;
+    });
+  });
+}
+
+/** `before` counts rows; `native` is the source's own cursor; `until` is when the next page starts.
+ * `at` names a message to show, and `from` counts the rows of the whole source, for a page that is
+ * read on its own instead of backwards from the end. */
 const Cursor = Schema.fromJsonString(
   Schema.Struct({
     source: Schema.String,
     before: Schema.optionalKey(Schema.Int),
     native: Schema.optionalKey(Schema.String),
+    at: Schema.optionalKey(Schema.String),
+    from: Schema.optionalKey(Schema.Int),
+    whole: Schema.optionalKey(Schema.Literal(true)),
     until: Schema.optionalKey(Schema.Number),
   }),
 );
@@ -119,6 +217,8 @@ export const historyCursor = Schema.encodeSync(Cursor);
 export interface TranscriptPage {
   readonly parts: UiPart[];
   readonly cursor?: string;
+  /** The page after this one. Only for a page that is read on its own. */
+  readonly newerCursor?: string;
 }
 
 const readRows = Effect.fn("ChatTranscript.readRows")(function* (
@@ -153,6 +253,77 @@ const readRows = Effect.fn("ChatTranscript.readRows")(function* (
   );
 });
 
+/** Rows shown before a message that the user jumps to. */
+const rowsBefore = 20;
+/** Reads a source from its start, which its context limit keeps short enough. */
+const readWhole = Effect.fn("ChatTranscript.readWhole")(function* (
+  chat: PermanentChat,
+  source: ChatSource,
+  live: Pick<CakeSessionHandle, "history"> | undefined,
+) {
+  let page = yield* readRows(chat, source, undefined, live);
+  let parts = page.parts;
+  while (page.cursor !== undefined) {
+    const { cursor } = page;
+    page = yield* readRows(chat, source, cursor, live);
+    if (page.cursor === cursor) break;
+    const known = new Set(parts.map(({ id }) => id));
+    parts = [...page.parts.filter(({ id }) => !known.has(id)), ...parts];
+  }
+  if (parts === page.parts) return parts;
+  // A page of its own cannot tell whether the request is on an older one.
+  const continues =
+    !imported(source) &&
+    (yield* (yield* ChatMemoryStorage).sourceSetup(source.sessionId))?.continues !== undefined;
+  return sourceRows(parts, continues);
+});
+
+/** A page around a message, or before or after such a page. */
+const windowPage = Effect.fn("ChatTranscript.windowPage")(function* (
+  chat: PermanentChat,
+  sources: readonly ChatSource[],
+  index: number,
+  { at, from, before }: typeof Cursor.Type,
+  live: Pick<CakeSessionHandle, "history"> | undefined,
+) {
+  const source = sources[index]!;
+  const { sessionId } = source;
+  const times = yield* timeline(chat, sessionId);
+  const rows = withSubjects(yield* readWhole(chat, source, live), times);
+  const found =
+    at === undefined ? -1 : rows.findIndex((row) => row.kind === "text" && row.entryId === at);
+  if (at !== undefined && found < 0)
+    return yield* Effect.fail(new Error("This message is no longer in the chat's history"));
+  const start = Math.max(
+    0,
+    from ?? (before === undefined ? found - rowsBefore : before - rowsPerPage),
+  );
+  const end = Math.min(rows.length, before ?? start + rowsPerPage);
+  const own = rows.slice(start, end);
+  const next = sources[index + 1];
+  const previous = sources[index - 1];
+  const notice = start === 0 ? compactionNotice(source) : undefined;
+  const parts = withNotes(
+    own,
+    times,
+    start > 0 ? (firstTime(own, times) ?? Infinity) : previous ? source.startedAt : 0,
+    end < rows.length ? firstTime(rows.slice(end), times) : next?.startedAt,
+  );
+  const cursor =
+    start > 0
+      ? historyCursor({ source: sessionId, whole: true, before: start })
+      : previous && historyCursor({ source: previous.sessionId });
+  const newerCursor =
+    end < rows.length
+      ? historyCursor({ source: sessionId, from: end })
+      : next && historyCursor({ source: next.sessionId, from: 0 });
+  return {
+    parts: notice ? [notice, ...parts] : parts,
+    ...(cursor ? { cursor } : null),
+    ...(newerCursor ? { newerCursor } : null),
+  } satisfies TranscriptPage;
+});
+
 /** One page of all the sessions a chat ran on. Without a cursor, the end of the newest one. */
 export const page = Effect.fn("ChatTranscript.page")(function* (
   chat: PermanentChat,
@@ -166,18 +337,16 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
   const source = sources[index];
   if (!source) return { parts: [] };
   const { sessionId } = source;
-  const rows = yield* readRows(
-    chat,
-    source,
-    at?.native,
-    live?.sessionId === sessionId ? live.handle : undefined,
-  );
+  const handle = live?.sessionId === sessionId ? live.handle : undefined;
+  if (at?.at !== undefined || at?.from !== undefined || at?.whole)
+    return yield* windowPage(chat, sources, index, at, handle);
+  const rows = yield* readRows(chat, source, at?.native, handle);
   const end = Math.min(at?.before ?? rows.parts.length, rows.parts.length);
   const start = rows.cursor === undefined && !at?.native ? Math.max(0, end - rowsPerPage) : 0;
-  const own = rows.parts.slice(start, end);
   const older = sources[index - 1];
   const until = at?.until ?? sources[index + 1]?.startedAt;
   const times = yield* timeline(chat, sessionId);
+  const own = withSubjects(rows.parts, times).slice(start, end);
   const more =
     start > 0 ? { before: start } : rows.cursor === undefined ? undefined : { native: rows.cursor };
   if (more) {
@@ -197,6 +366,24 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
     parts: notice ? [notice, ...parts] : parts,
     ...(older ? { cursor: historyCursor({ source: older.sessionId }) } : null),
   };
+});
+
+/** Where every saved message of a chat is filed. Empty for a chat that Pi Durable still runs. */
+export const chatSections = Effect.fn("ChatTranscript.sections")(function* (sessionId: string) {
+  const scope = chatScope(sessionId);
+  if (!scope) return { messages: [] } satisfies ChatSectionIndex;
+  const placements = yield* (yield* ChatMemoryStorage).placements(scope);
+  return {
+    messages: placements.map(({ messageId: id, sourceSessionId, subject }, index) => ({
+      id,
+      ...(subject.kind === "todo"
+        ? { todoId: subject.id }
+        : { topic: { id: subject.id, ...(subject.title ? { title: subject.title } : null) } }),
+      ...(placements[index - 1]?.subject.id === subject.id
+        ? null
+        : { cursor: historyCursor({ source: sourceSessionId, at: id }) }),
+    })),
+  } satisfies ChatSectionIndex;
 });
 
 const originals = Effect.fn("ChatTranscript.originals")(function* ({ scope }: PermanentChat) {

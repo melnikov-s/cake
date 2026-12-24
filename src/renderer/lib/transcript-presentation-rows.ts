@@ -8,7 +8,6 @@ export interface TranscriptSectionView {
   title?: string;
   sticky?: boolean;
   fallbackTitle?: string;
-  inputIds?: readonly string[];
   topic?: MessageTopic;
 }
 
@@ -83,10 +82,7 @@ function sameSection(
       previous.title === next.title &&
       previous.sticky === next.sticky &&
       previous.fallbackTitle === next.fallbackTitle &&
-      previous.inputIds?.length === next.inputIds?.length &&
-      (!previous.inputIds || previous.inputIds.every((id, i) => id === next.inputIds?.[i])) &&
       previous.topic?.id === next.topic?.id &&
-      previous.topic?.state === next.topic?.state &&
       previous.start === next.start &&
       previous.expanded === next.expanded)
   );

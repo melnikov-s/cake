@@ -3,7 +3,7 @@ import { chmodSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
 import {
   CHAT_TOPIC_TITLE_MAX,
   ChatMemoryError,
@@ -32,6 +32,12 @@ interface Period {
   readonly from: number;
   /** Exclusive. */
   readonly to: number;
+}
+
+export interface ChatPlacement {
+  readonly messageId: string;
+  readonly sourceSessionId: string;
+  readonly subject: Pick<ChatSubject, "id" | "kind" | "title">;
 }
 
 interface ChatActivity {
@@ -126,6 +132,9 @@ export class ChatMemoryStorage extends Context.Service<
     ) => Result<readonly ChatMessage[]>;
     /** Saved dialogue of a session, to show when the session itself is gone. */
     readonly sourceMessages: (sessionId: string) => Result<readonly ChatMessage[]>;
+    /** The subject of every message that its session gave an ID, over all sessions of the chat or
+     * side chat, oldest first. */
+    readonly placements: (scope: ChatScope) => Result<readonly ChatPlacement[]>;
     /** Undefined before the first message. */
     readonly activity: (scope: ChatScope) => Result<ChatActivity | undefined>;
     /** The dialogue a side chat has not merged yet, oldest first. */
@@ -152,6 +161,9 @@ export class ChatMemoryStorage extends Context.Service<
       keys: readonly string[],
       turnId: string,
     ) => Result<void>;
+    /** Emits once subscribed, then after each change to the dialogue, subjects or notes that a
+     * chat or one of its side chats shows. Bursts are merged. */
+    readonly changes: (chatId: string) => Stream.Stream<void>;
   }
 >()("cake/services/storage/ChatMemoryStorage") {}
 
@@ -238,6 +250,15 @@ const decodeConfiguration = Schema.decodeUnknownSync(
 );
 const decodeMessage = Schema.decodeUnknownSync(ChatMessage);
 const decodeNote = Schema.decodeUnknownSync(ChatNote);
+const decodePlacement = Schema.decodeUnknownSync(
+  Schema.Struct({
+    messageId: Schema.String,
+    sourceSessionId: Schema.String,
+    id: ChatSubject.fields.id,
+    kind: ChatSubject.fields.kind,
+    title: ChatSubject.fields.title,
+  }),
+);
 const decodeId = Schema.decodeUnknownSync(
   Schema.UndefinedOr(Schema.Struct({ id: ChatSubject.fields.id })),
 );
@@ -490,6 +511,11 @@ function makeOperations(db: DatabaseSync) {
         .run(next, topicId);
       if (!changes) throw new Error(`Unknown topic ${topicId}`);
     },
+    /** The chats with messages under a subject. */
+    subjectChats: (id: string): readonly string[] =>
+      all("SELECT DISTINCT chat_id AS chatId FROM messages WHERE subject_id = ?", id).map((row) =>
+        String(row.chatId),
+      ),
     currentSubject(scope: ChatScope) {
       const id = currentId(scope);
       return id === undefined ? undefined : requireSubject(id, scope.sideChatId);
@@ -584,6 +610,18 @@ function makeOperations(db: DatabaseSync) {
          ORDER BY m.created_at, m.id`,
         sessionId,
       ).map((row) => decodeMessage(row)),
+    placements: (scope: ChatScope): readonly ChatPlacement[] =>
+      all(
+        `SELECT m.message_id AS messageId, m.source_session_id AS sourceSessionId,
+           s.id, s.kind, s.title
+         FROM ${joined} JOIN sources o ON o.session_id = m.source_session_id
+         WHERE o.chat_id = ? AND o.side_chat_id IS ? AND m.message_id IS NOT NULL
+         ORDER BY o.started_at, o.session_id, m.created_at, m.id`,
+        ...inScope(scope),
+      ).map((row) => {
+        const { messageId, sourceSessionId, ...subject } = decodePlacement(row);
+        return { messageId, sourceSessionId, subject };
+      }),
     activity(scope: ChatScope): ChatActivity | undefined {
       const row = db
         .prepare(
@@ -690,6 +728,16 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
             : Effect.fail(
                 opened._tag === "Failure" ? opened.failure : failure(name)("Unavailable"),
               );
+      const changed = yield* PubSub.unbounded<string>();
+      /** Reports the chats whose transcript the write can have changed. */
+      const writing = <A>(write: Result<A>, chatIds: (result: A) => readonly string[]) =>
+        Effect.tap(write, (result) =>
+          Effect.sync(() => {
+            for (const chatId of new Set(chatIds(result))) PubSub.publishUnsafe(changed, chatId);
+          }),
+        );
+      const topicChats = (topicId: string) =>
+        effect("subjectChats")(topicId).pipe(Effect.orElseSucceed((): readonly string[] => []));
       return ChatMemoryStorage.of({
         startSource: effect("startSource"),
         sources: effect("sources"),
@@ -697,12 +745,36 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         sourceSetup: effect("sourceSetup"),
         chooseConfiguration: effect("chooseConfiguration"),
         chosenConfiguration: effect("chosenConfiguration"),
-        forget: effect("forget"),
-        save: effect("save"),
-        importSource: effect("importSource"),
-        file: effect("file"),
-        moveTopic: effect("moveTopic"),
-        renameTopic: effect("renameTopic"),
+        changes: (chatId) =>
+          Stream.unwrap(
+            PubSub.subscribe(changed).pipe(
+              Effect.map((subscription) =>
+                Stream.concat(
+                  Stream.succeed(undefined),
+                  Stream.fromSubscription(subscription).pipe(
+                    Stream.filter((id) => id === chatId),
+                    Stream.map(() => undefined),
+                  ),
+                ),
+              ),
+            ),
+          ).pipe(Stream.buffer({ capacity: 1, strategy: "sliding" })),
+        forget: (chatId, keys) => writing(effect("forget")(chatId, keys), () => [chatId]),
+        save: (messages) =>
+          writing(effect("save")(messages), () => messages.map(({ chatId }) => chatId)),
+        importSource: (source, messages) =>
+          writing(effect("importSource")(source, messages), () => [source.chatId]),
+        file: (scope, turnIds, subject) =>
+          writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
+        // The topic is gone afterwards, so its chats are read first.
+        moveTopic: (topicId, subject) =>
+          Effect.flatMap(topicChats(topicId), (chatIds) =>
+            writing(effect("moveTopic")(topicId, subject), () => chatIds),
+          ),
+        renameTopic: (topicId, title) =>
+          Effect.flatMap(topicChats(topicId), (chatIds) =>
+            writing(effect("renameTopic")(topicId, title), () => chatIds),
+          ),
         currentSubject: effect("currentSubject"),
         subjects: effect("subjects"),
         recentSubjects: effect("recentSubjects"),
@@ -712,12 +784,14 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         message: effect("message"),
         userMessages: effect("userMessages"),
         sourceMessages: effect("sourceMessages"),
+        placements: effect("placements"),
         activity: effect("activity"),
         sideChatMessages: effect("sideChatMessages"),
-        mergeSideChat: effect("mergeSideChat"),
+        mergeSideChat: (scope, mergedAt, note) =>
+          writing(effect("mergeSideChat")(scope, mergedAt, note), () => [scope.chatId]),
         addSideChatTodo: effect("addSideChatTodo"),
         sideChatTodos: effect("sideChatTodos"),
-        addNote: effect("addNote"),
+        addNote: (note) => writing(effect("addNote")(note), () => [note.chatId]),
         notes: effect("notes"),
         pendingNotes: effect("pendingNotes"),
         notesCarried: effect("notesCarried"),

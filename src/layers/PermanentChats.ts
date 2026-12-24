@@ -1,9 +1,7 @@
 import { Effect, Equal, Hash, Layer, RcMap, Scope, Stream } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
-  cakeChatSideChatParentId,
   isCakeChatSessionId,
-  isMemorySideChatId,
 } from "../contracts/cake-chats/cake-chat-identity";
 import {
   chatMemoryBaseline,
@@ -18,7 +16,12 @@ import {
   refusedChatCommand,
   refusedChatCommandMessage,
 } from "../domain/cake-chats/chatSessionPolicy";
-import { inspectChatMessages, page, type PermanentChat } from "../domain/cake-chats/chatTranscript";
+import {
+  chatScope,
+  inspectChatMessages,
+  page,
+  type PermanentChat,
+} from "../domain/cake-chats/chatTranscript";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
@@ -39,22 +42,13 @@ import { coreChatOperations } from "../services/pi-durable/core-chat-operations"
 import { coordinatorSystemPrompt } from "../services/pi-durable/coordinator-system-prompt";
 import { PROJECT_VOICE_INSTRUCTIONS } from "../services/pi-durable/durable-task-attribution";
 import { ApplicationState } from "../services/storage/ApplicationState";
-import { ChatMemoryStorage, type ChatScope } from "../services/storage/ChatMemoryStorage";
+import { ChatMemoryStorage } from "../services/storage/ChatMemoryStorage";
 import { loadPresetContext } from "../services/storage/load-preset-context";
 import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
 import { toJsonValue } from "../utils/to-json-value";
 import { coordinatorCakeOperations } from "./AgentOperations";
 import { nativeOnly } from "./IntegrationTools";
-
-/** The chat an address names, or undefined for an ordinary session and a Durable side chat. */
-function chatScope(address: string): ChatScope | undefined {
-  if (isCakeChatSessionId(address)) return { chatId: address };
-  const chatId = cakeChatSideChatParentId(address);
-  return chatId !== undefined && isMemorySideChatId(address)
-    ? { chatId, sideChatId: address }
-    : undefined;
-}
 
 /** The chat keeps the queue, so it works the same on every integration. */
 const capabilities: IntegrationCapabilities = {

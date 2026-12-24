@@ -1,11 +1,10 @@
 import { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
-import { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import {
   AttachmentReadInput,
   AttachmentDisplayContent,
 } from "../../contracts/conversations/attachment-reference-control";
 import { Schema } from "effect";
-import { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
+import { ChatSectionIndex } from "../../contracts/cake-chats/chat-sections";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   QueuedSessionCommand,
@@ -54,9 +53,9 @@ export const SessionChatRpc = RpcGroup.make(
     success: ConversationHistoryPage,
     error: SessionChatError,
   }),
-  Rpc.make("sessionChats.projectChatSections", {
+  Rpc.make("sessionChats.chatSections", {
     payload: SessionChatTarget,
-    success: ProjectChatSectionIndex,
+    success: ChatSectionIndex,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.setQueuePaused", {
@@ -132,10 +131,6 @@ export const SessionChatRpc = RpcGroup.make(
   }),
   Rpc.make("sessionChats.resolveProjectChatRecovery", {
     payload: { ...SessionChatTarget.fields, ...ProjectChatRecoveryRequest.fields },
-    error: SessionChatError,
-  }),
-  Rpc.make("sessionChats.setTopicState", {
-    payload: { ...SessionChatTarget.fields, ...TopicStateChange.fields },
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.compact", {
