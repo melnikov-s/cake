@@ -96,6 +96,11 @@ export class ChatMemoryStorage extends Context.Service<
       readonly limit: number;
     }) => Result<ChatMessagePage>;
     readonly message: (chatId: string, messageId: string) => Result<ChatMessage | undefined>;
+    /** The user messages of these turns, oldest first. An automatic input is not one. */
+    readonly userMessages: (
+      scope: ChatScope,
+      turnIds: readonly string[],
+    ) => Result<readonly ChatMessage[]>;
     /** Saved dialogue of a session, to show when the session itself is gone. */
     readonly sourceMessages: (sessionId: string) => Result<readonly ChatMessage[]>;
     /** Adds a side chat's dialogue to its chat. Returns the subjects it touched. */
@@ -444,6 +449,14 @@ function makeOperations(db: DatabaseSync) {
         chatId,
         messageId,
       ).map((row) => decodeMessage(row))[0],
+    userMessages: (scope: ChatScope, turnIds: readonly string[]) =>
+      all(
+        `SELECT ${messageColumns} FROM messages m WHERE m.chat_id = ? AND m.side_chat_id IS ?
+           AND m.role = 'user' AND m.turn_id IN (SELECT value FROM json_each(?))
+         ORDER BY m.created_at, m.id`,
+        ...inScope(scope),
+        JSON.stringify(turnIds),
+      ).map((row) => decodeMessage(row)),
     sourceMessages: (sessionId: string) =>
       all(
         `SELECT ${messageColumns} FROM messages m WHERE m.source_session_id = ?
@@ -525,6 +538,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         search: effect("search"),
         subjectMessages: effect("subjectMessages"),
         message: effect("message"),
+        userMessages: effect("userMessages"),
         sourceMessages: effect("sourceMessages"),
         mergeSideChat: effect("mergeSideChat"),
       });

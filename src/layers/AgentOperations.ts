@@ -30,6 +30,10 @@ import {
 import { createProjectSessionOperations } from "../domain/project-sessions/cake-session-operations";
 import { createGlobalControlOperations } from "../domain/application/cake-global-control-operations";
 import { createAgentControlOperations } from "../domain/subagents/cake-subagent-operations";
+import {
+  createChatMemoryOperations,
+  withFiledWork,
+} from "../domain/cake-chats/cake-chat-memory-operations";
 import { createCoordinatorOperations } from "../domain/cake-chats/cake-coordinator-operations";
 import { withChatContextLimit } from "../domain/cake-chats/cake-chat-context-limit-setting";
 import { createProjectCanvasOperations } from "../domain/project-canvas/project-canvas-operations";
@@ -201,8 +205,9 @@ export function coordinatorCakeOperations(
 ): CoordinatorCakeOperations {
   const control = options.globalControl;
   if (!control) throw new Error("The coordinator control is unavailable");
+  const { chatMemory } = options;
   return (bridge, access) => {
-    return [
+    const definitions = [
       ...withChatContextLimit(
         createGlobalControlOperations(control, bridge.resolveModel),
         bridge.contextStatus,
@@ -276,6 +281,7 @@ export function coordinatorCakeOperations(
         ? [createProjectTodoRecommendationOperation(options.recommendProjectTodo)]
         : []),
       ...(options.projectCanvas ? createProjectCanvasOperations(options.projectCanvas) : []),
+      ...(chatMemory ? createChatMemoryOperations(chatMemory) : []),
       ...(options.cakeChatWorktrees
         ? createCakeChatWorktreeOperations(options.cakeChatWorktrees)
         : []),
@@ -288,5 +294,6 @@ export function coordinatorCakeOperations(
         !options.allowedCakeOperations ||
         options.allowedCakeOperations.includes(operation.command),
     );
+    return chatMemory ? withFiledWork(definitions, chatMemory) : definitions;
   };
 }

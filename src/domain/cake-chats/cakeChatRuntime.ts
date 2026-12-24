@@ -54,6 +54,7 @@ import type {
 } from "../../contracts/projects/project-settings-schema";
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
+import { chatMemoryCommands } from "./cake-chat-memory-operations";
 import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
 import { accessibleTopicSessions, readProjectTopicSource } from "./projectTopicSources";
 import { labelTopicMessage, utilityModelSelection } from "../utility-work/utilityWork";
@@ -181,6 +182,8 @@ const CAKE_CHAT_OPERATIONS = [
   "todos.select",
   "todos.snooze",
   "todos.unsnooze",
+  "todos.promote-topic",
+  ...chatMemoryCommands,
   "models.list",
   "models.info",
   "models.reference",

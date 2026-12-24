@@ -26,6 +26,7 @@ import type { WorktreeLandingControl } from "../worktrees/worktree-agent-control
 import type { GlobalControlTool } from "./cake-operation-control";
 import type { ProjectTodoControl, ProjectTodoRecommendation } from "../projects/project-todos";
 import type { ProjectChatInstructionsControl } from "../projects/project-chat-instructions";
+import type { ChatMemoryControl } from "../cake-chats/chat-memory-operations";
 import type { CakeChatInstructionsControl } from "../cake-chats/cake-chat-instructions";
 import type { CakeChatProjectControl } from "../projects/agent-projects";
 
@@ -201,6 +202,8 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
     signal: AbortSignal,
   ): Promise<ProjectTodoRecommendation>;
   projectCanvas?: ProjectCanvasControl;
+  /** Permanent chats on ordinary sessions only. */
+  chatMemory?: ChatMemoryControl;
   cakeChatWorktrees?: CakeChatWorktreeControl;
   cakeChatProjects?: CakeChatProjectControl;
   /** Parent Project Session gateway granted to an auxiliary runtime, not coordinator authority. */

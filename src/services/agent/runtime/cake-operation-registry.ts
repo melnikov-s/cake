@@ -69,7 +69,7 @@ const cakeTopics = [
   },
   {
     name: "memory",
-    summary: "Shared automation notes",
+    summary: "Past dialogue by subject, text and date",
   },
   {
     name: "projects",

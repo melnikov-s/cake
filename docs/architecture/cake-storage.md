@@ -132,6 +132,18 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 new message continues. `chat-memory-prompt.ts` writes the baseline of a new session and the note
 on each user message. The baseline is written once per session, so the cached prefix stays the same.
 
+The agent works with memory through the operations in `cake-chat-memory-operations.ts`. They exist
+only when a chat's runtime options carry a `chatMemory` control, made by `makeChatMemoryControl`
+from the chat's scope and its executing turn IDs.
+
+- `memory.set-subject` files the executing user message. `todos.create`, `todos.promote-topic` and
+  starting work on a to-do file it too.
+- `memory.search`, `memory.discussed` and `memory.read` default to the Project Chat's own project.
+  Global Cake Chat must name one. Days are local to the user's time zone, so a day can last 23 or
+  25 hours.
+- `memory.source` reads the session behind a message through its integration, with tool calls and
+  reasoning. If that session is gone or was imported, it returns the saved dialogue and says so.
+
 `importDurableChats.ts` moves the dialogue that chats had on Pi Durable into these tables, once per
 chat. It only reads the old `coordinator.sqlite` files and leaves them on disk. An imported message
 keeps its old ID, so existing links to it work. Labelled messages go under their to-do or topic,

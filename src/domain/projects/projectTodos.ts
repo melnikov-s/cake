@@ -167,6 +167,12 @@ const owners = Effect.fn("ProjectTodos.owners")(function* (
   return result;
 });
 
+/** The to-do a session works for, open or done, in whichever list owns it. */
+export const ofSession = Effect.fn("ProjectTodos.ofSession")(function* (sessionId: string) {
+  const { snapshot, todoArchive } = yield* ApplicationState;
+  return (yield* owners(snapshot(), sessionId, todoArchive))[0]?.item;
+});
+
 const ownershipError = (sessionId: string, existing: readonly Owner[]) =>
   error(
     `Project Session ${sessionId} already belongs to ${existing

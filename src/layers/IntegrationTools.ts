@@ -259,7 +259,8 @@ export function createIntegrationTools(input: {
       });
   const definitions = granted.filter(
     ({ command }) =>
-      !nativeOnly.has(command) && !(options.globalControl && command === "todos.create"),
+      !nativeOnly.has(command) &&
+      !(options.globalControl && !options.chatMemory && command === "todos.create"),
   );
   if (!definitions.length) return { tools, interruptCalls, closeQuestions };
   const registry = new CakeOperationRegistry(definitions, options.sessionReferences?.project);
