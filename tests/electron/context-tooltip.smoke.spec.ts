@@ -144,7 +144,7 @@ for (const scope of scopes) {
           ? "Estimated active model context"
           : scope === "project-session"
             ? "Cache"
-            : "Next: Continue",
+            : "Next message: Continues this context",
       );
       // Chromium's native bubble isn't a DOM tooltip. Check every possible title
       // owner under the pointer as well as counting the visible custom portals.
@@ -166,10 +166,9 @@ for (const scope of scopes) {
       } else {
         await expect(target).toHaveAccessibleName("Browse context");
         await expect(target).toHaveAccessibleDescription(
-          /^Estimated active context [\d,]+ of [\d,]+ tokens\. System [\d,]+; memory [\d,]+; messages [\d,]+\. Cache: Likely warm\s+Expires: ≈30 min\s+Next: Continue$/,
+          /^Estimated active context 51,500 of 255,600 tokens\. Cache: Warm, ≈30 min left\s+Next message: Continues this context$/,
         );
         await expect(tooltip).toContainText("51,500 of 255,600 tokens.");
-        await expect(tooltip).toContainText("Cache: Likely warm\nExpires: ≈30 min\nNext: Continue");
       }
       await page.mouse.move(1, 1);
       await expect(tooltip).toHaveCount(0);

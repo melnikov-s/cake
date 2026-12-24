@@ -12,7 +12,11 @@ import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { ChatConfigurationSelector } from "../../../src/renderer/components/chat-configuration-selector";
 import { ChatSubmitAction } from "../../../src/renderer/components/chat-submit-action";
-import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import {
+  applyConversationLifecycle,
+  applyConversationSnapshot,
+  applyConversationUpdate,
+} from "../../../src/renderer/reducers/ConversationReducer";
 import { chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
 import { configurationModel, configurationSnapshot } from "./chat-configuration-workflow-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -117,25 +121,16 @@ const queuedSnapshot = (actions: Parameters<typeof projectSnapshot>[2]) =>
 
 describe("Integration settings and project sessions", () => {
   it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
-    "keeps permanent %s on Pi without plugin discovery or the ordinary directory",
+    "lets permanent chat %s choose any integration, before its first message and later",
     async (sessionId) => {
       const user = userEvent.setup();
-      const discover = vi.fn(list);
-      const ordinary = vi.fn(async () => [model]);
-      const coordinatorList = vi.fn(async () => [base]);
-      const localPreset = {
-        id: "00000000-0000-4000-8000-000000000002",
-        name: "Local Pi",
-        provider: base.provider,
-        modelId: base.id,
-        thinkingLevel: "medium" as const,
-        fastMode: false,
-      };
+      const applyConfiguration = vi.fn<Client["sessionChats"]["applyConfiguration"]>();
       using f = createRendererStoreFixture({
         projects: [project],
         client: {
-          integrationPlugins: { list: discover },
-          models: { list: ordinary, coordinatorList },
+          integrationPlugins: { list },
+          models: { list: async () => [base, model], coordinatorList: async () => [base] },
+          sessionChats: { applyConfiguration },
         },
       });
       const { root } = f;
@@ -147,46 +142,66 @@ describe("Integration settings and project sessions", () => {
       const chats = root.cakeChatCollectionStore;
       await chats.initialize();
       chats.pendingSessions.create(sessionId);
-      const config = chats.registry.load(sessionId).conversationSessionStore.configurationStore;
+      const owner = chats.registry.load(sessionId);
+      const config = owner.conversationSessionStore.configurationStore;
       const request = () => chats.pendingSessions.newSessionRequest(sessionId)?.configuration;
-      // The restored draft predates a preset's reassignment to a plugin.
-      const stale = { ...localPreset, preset: { id: preset.id } };
-      chats.pendingSessions.conversation(sessionId)!.setConfiguration(stale);
-      expect(request()?.preset?.id).toBe(localPreset.id);
-      expect(root.settingsStore.modelPresets.defaultConfiguration?.integration).toBe(plugin.id);
-      expect(config.integration).toBe("pi");
-      expect(config.presets).toEqual([localPreset]);
+      // The default applies as it is, and the backend looks it up when the chat starts.
+      expect(config.integration).toBe(plugin.id);
+      expect(request()).toBeUndefined();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-      await user.click(screen.getByRole("button", { name: "Model configuration" }));
-      await waitFor(() =>
-        expect(config.connectedModelsByProvider[0]?.models.map((entry) => entry.name)).toEqual([
-          base.name,
-        ]),
-      );
-      expect(screen.queryByLabelText("Integration")).toBeNull();
-      expect(screen.queryByText(preset.name)).toBeNull();
-      const trigger = screen.getByRole("button", { name: "Model configuration" });
-      const dialog = screen.getByRole("dialog");
-      expect(trigger.textContent).toBe("Local Pi· Medium");
-      expect(trigger.hasAttribute("aria-description")).toBe(false);
-      expect(dialog.textContent).not.toMatch(/Permanent chat|Session integration|Pi Durable/);
-      const initial = [trigger.innerHTML, dialog.innerHTML];
-      expect(discover).not.toHaveBeenCalled();
-      await act(async () => root.modelCatalogStore.integrations.load());
-      expect(root.modelCatalogStore.integrations.hasCustom).toBe(true);
-      expect([trigger.innerHTML, dialog.innerHTML]).toEqual(initial);
-      expect(trigger.hasAttribute("aria-description")).toBe(false);
-      expect(coordinatorList).toHaveBeenCalledTimes(1);
-      await act(async () => {
-        await config.selectPreset(preset);
-        expect(config.error).toMatch(/cannot be changed/);
-        await config.selectConfiguration(stale);
-        expect(config.error).toMatch(/cannot be changed/);
-        await config.selectThinkingLevel("high");
+      const choose = async (integration: string, name: string) => {
+        await user.click(screen.getByRole("button", { name: "Model configuration" }));
+        await user.click(await screen.findByRole("combobox", { name: /Integration/ }));
+        await user.click(screen.getByRole("option", { name: integration }));
+        await user.click(await screen.findByRole("button", { name: new RegExp(name) }));
+        await user.click(screen.getByRole("button", { name: "Apply" }));
+      };
+      await choose(pi.name, base.name);
+      expect(request()).toMatchObject({ provider: base.provider, modelId: base.id });
+      expect(config.integration).toBe("pi");
+      await choose(plugin.name, model.name);
+      expect(request()).toMatchObject({ integration: plugin.id, modelId: model.id });
+
+      act(() => {
+        chats.pendingSessions.markMaterialized(sessionId);
+        applyConversationSnapshot(owner.model, {
+          ...configurationSnapshot(sessionId, [base]),
+          model: { provider: base.provider, id: base.id, name: base.name },
+        });
+        applyConversationLifecycle(owner.model, {
+          _tag: "Runtime",
+          sessionId,
+          ready: true,
+          streaming: false,
+          activeTurnIds: [],
+        });
       });
-      expect(request()).toMatchObject({ preset: { id: localPreset.id }, thinkingLevel: "high" });
-      expect(discover).toHaveBeenCalledTimes(1);
-      expect(ordinary).not.toHaveBeenCalled();
+      expect(config.integration).toBe("pi");
+      await choose(plugin.name, model.name);
+      expect(applyConfiguration).toHaveBeenCalledExactlyOnceWith(
+        {
+          sessionId,
+          configuration: expect.objectContaining({ integration: plugin.id, modelId: model.id }),
+        },
+        expect.anything(),
+      );
+      expect(config.error).toBeUndefined();
+      // Cake's own queue and the context meter stay, whatever the chat runs on next.
+      act(() =>
+        applyConversationSnapshot(owner.model, {
+          ...configurationSnapshot(sessionId, []),
+          integration: plugin.id,
+          model: { provider: model.provider, id: model.id, name: model.id },
+        }),
+      );
+      const { chatStore } = owner.conversationSessionStore;
+      expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toContain(
+        model.name,
+      );
+      expect(config.supportsQueue).toBe(true);
+      expect(config.canConfigure).toBe(true);
+      expect(chatStore.nativeControls).toBe(true);
+      expect(chatStore.contextInspector).toBeTruthy();
     },
   );
   it("uses projected turn identities to edit, move, pause, promote and send through the owner's queue", async () => {

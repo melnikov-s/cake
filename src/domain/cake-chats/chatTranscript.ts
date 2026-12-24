@@ -370,10 +370,8 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
   };
 });
 
-/** Where every saved message of a chat is filed. Empty for a chat that Pi Durable still runs. */
-export const chatSections = Effect.fn("ChatTranscript.sections")(function* (sessionId: string) {
-  const scope = chatScope(sessionId);
-  if (!scope) return { messages: [] } satisfies ChatSectionIndex;
+/** Where every saved message of a chat is filed. */
+export const chatSections = Effect.fn("ChatTranscript.sections")(function* (scope: ChatScope) {
   const placements = yield* (yield* ChatMemoryStorage).placements(scope);
   return {
     messages: placements.map(({ messageId: id, sourceSessionId, subject }, index) => ({

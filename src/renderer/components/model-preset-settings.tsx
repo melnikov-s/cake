@@ -5,7 +5,7 @@ import type { ModelPresetCreateInput } from "../../contracts/model-presets/model
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import { modelPresetDragType } from "../lib/model-preset-drag";
 import { cn } from "../lib/utils";
-import { integrationName, modelEligibility } from "./settings-model-eligibility";
+import { integrationName } from "./settings-model-eligibility";
 import { IntegrationChoice } from "./integration-choice";
 import { IntegrationOptions } from "./integration-options";
 import { ModelPicker, reasoningLabel } from "./model-picker";
@@ -40,7 +40,7 @@ const unresolvedLabel = (status: ModelPresetResolutionStatus) => {
   return undefined;
 };
 
-/** A default on another integration covers sessions only. Say what everything else uses. */
+/** Some work always runs on Pi. Say what it uses when the default is on another integration. */
 const IntegrationDefaultScope = observer(function IntegrationDefaultScope({
   settings,
 }: {
@@ -63,13 +63,10 @@ const IntegrationDefaultScope = observer(function IntegrationDefaultScope({
         </span>
       )}
       <span>
-        “{preset.name}” runs new sessions and their subagents on{" "}
-        {integrationName(catalog, preset.integration)}. Global Chat, Project Chats and Side Chats
-        always run on Pi:{" "}
-        {fallback
-          ? `without a Pi model of their own, they use “${fallback.name}”.`
-          : "add a Pi preset for them, or choose a Pi model in each chat."}{" "}
-        Automations and project icons need a Pi model too.
+        “{preset.name}” runs Global Chat, Project Chats, new sessions and their subagents on{" "}
+        {integrationName(catalog, preset.integration)}. Side chats of those sessions run on Pi:{" "}
+        {fallback ? `they start on “${fallback.name}”.` : "add a Pi preset for them."} Automations
+        and project icons need a Pi model too.
       </span>
     </Callout>
   );
@@ -89,7 +86,6 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
   const hasCustom = integrations.hasCustom;
   const missingOwner = (owner?: string) =>
     integrations.unavailable(owner, Boolean(integrations.error));
-  const permanentDefault = settings.coordinatorCatalog.defaultPresetId;
   const models = groups.flatMap((group) => group.models);
   const selected = models.find(
     (model) => model.provider === draft.provider && model.id === draft.modelId,
@@ -235,7 +231,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                       className="block break-words text-xs text-muted-foreground"
                       title={preset.integration}
                     >
-                      {modelEligibility(settings.catalog, preset.integration)}
+                      {integrationName(settings.catalog, preset.integration)}
                     </small>
                   )}
                   {(preset.modelId || hasCustom) && (
@@ -257,13 +253,6 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                       {presetDefaultLabel(defaultStatus)}
                     </Badge>
                   )}
-                  {hasCustom &&
-                    preset.id !== settings.defaultPresetId &&
-                    preset.id === permanentDefault && (
-                      <Badge size="xs" className="mt-1">
-                        Permanent chat default
-                      </Badge>
-                    )}
                   {unavailable && (
                     <Badge variant="destructive" size="xs" className="mt-1">
                       {unavailable}
@@ -355,7 +344,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
               />
               {hasCustom && (
                 <small className="break-words text-xs text-muted-foreground" title={integration}>
-                  {modelEligibility(settings.catalog, integration)}
+                  {integrationName(settings.catalog, integration)}
                 </small>
               )}
               {catalog?.error && (

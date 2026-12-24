@@ -8,10 +8,7 @@ import {
 } from "../../contracts/conversations/session-contract";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
 import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
-import {
-  isCakeChatSideChatId,
-  isCakeChatSessionId,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { isPermanentChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import type { StoreEvent } from "../events/StoreEvent";
 import {
   ConversationComposerStore,
@@ -156,7 +153,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   get canSubmit() {
     return (
       (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
-      !this.contextInspectorStore.projectPausedTurn &&
       !this.configurationStore.integrationStatus &&
       !this.configurationStore.needsModelSelection &&
       (this.configurationStore.supportsQueue ||
@@ -249,6 +245,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
             { signal: this.signal },
           ),
         ),
+      permanentChat: isPermanentChatId(this.sessionId),
       operations: this.props.operations,
       operationOwner: this.configurationOperationOwner,
       presets: this.props.modelPresets,
@@ -260,10 +257,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   get contextInspectorStore(): ContextInspectorStore {
     return createStore(ContextInspectorStore, {
       sessionId: this.sessionId,
-      status: () => this.model.usage?.cakeChatContext,
-      projectPausedTurn: () => this.model.usage?.projectChatPausedTurn,
+      chat: () => ({
+        parts: this.model.uiParts,
+        ...(this.model.usage ? { usage: this.model.usage } : null),
+        ...(this.model.model ? { model: this.model.model } : null),
+      }),
       isPending: () => this.props.configuration.deferredNewSession?.() ?? false,
-      isBusy: () => this.streaming || this.model.activeTurnIds.length > 0,
     });
   }
 
@@ -289,7 +288,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   @child
   get chatStore(): ChatStore {
     const capabilities = this.props.chat;
-    const durable = isCakeChatSessionId(this.sessionId) || isCakeChatSideChatId(this.sessionId);
+    const durable = isPermanentChatId(this.sessionId);
     return createStore(ChatStore, {
       id: () => this.sessionId,
       retainTranscript: () => this.model.retainTranscript(),

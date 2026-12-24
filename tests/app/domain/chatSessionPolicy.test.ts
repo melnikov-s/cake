@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { stripChatContext, withChatContext } from "../../../src/contracts/cake-chats/chat-context";
 import type { ChatNote } from "../../../src/contracts/cake-chats/chat-memory";
+import { sessionEnd } from "../../../src/utils/chat-session-end";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import {
-  carriedWork,
-  refusedChatCommand,
-  sessionEnd,
-} from "../../../src/domain/cake-chats/chatSessionPolicy";
+import { carriedWork, refusedChatCommand } from "../../../src/domain/cake-chats/chatSessionPolicy";
 import { noTimeline, sourceRows, withNotes } from "../../../src/domain/cake-chats/chatTranscript";
 
 const pi = {
@@ -49,7 +46,8 @@ describe("when a permanent chat starts a new session", () => {
 
   it("keeps the session for another reasoning level, speed or preset name", () => {
     expect(end()).toBeUndefined();
-    expect(end({ wanted: { ...pi, thinkingLevel: "high", fastMode: true } })).toBeUndefined();
+    const wanted = { ...pi, thinkingLevel: "high", fastMode: true };
+    expect(end({ wanted })).toBeUndefined();
   });
   it("starts one for another model or integration", () => {
     expect(end({ wanted: { ...pi, modelId: "gpt-5.7" } })).toBe("model-changed");

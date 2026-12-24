@@ -370,7 +370,7 @@ export const SettingsPage = observer(function SettingsPage({
                           Model configuration
                         </strong>
                         <small className="text-xs text-muted-foreground">
-                          {hasCustom && !configuration.props.coordinator
+                          {hasCustom && !configuration.canSelectIntegration
                             ? "This session stays with its original integration."
                             : "Model, reasoning effort, and priority mode for this chat."}
                         </small>

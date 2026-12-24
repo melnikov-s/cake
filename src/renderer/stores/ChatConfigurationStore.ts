@@ -1,7 +1,4 @@
-import {
-  isCoordinatorSelection,
-  isPiSelection,
-} from "../../contracts/model-presets/cake-model-selection";
+import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
 import { Store, child, computed, createStore } from "r-state-tree";
 import type {
   ChatConfiguration,
@@ -23,7 +20,9 @@ export interface ChatConfigurationStoreProps {
   session(): Conversation | undefined;
   integration?(): string | undefined;
   allowIntegrationSelection?: boolean;
-  coordinator?: boolean;
+  /** Another model or integration starts with the next message, so any can be chosen at any time.
+   * Cake keeps the queue. */
+  permanentChat?: boolean;
   operations: {
     start(owner?: string): string;
     finish(operationId: string): void;
@@ -57,15 +56,20 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   get catalog() {
     return ModelCatalogContext.consume(this)!;
   }
-  get directory() {
-    return this.props.coordinator ? this.catalog.coordinator : this.catalog;
+  get permanentChat() {
+    return this.props.permanentChat ?? false;
+  }
+  /** Pi's models, which a permanent chat lists without waiting for other integrations. */
+  private get piDirectory() {
+    return this.permanentChat ? this.catalog.coordinator : this.catalog;
+  }
+  private get offersIntegrations() {
+    return this.permanentChat || Boolean(this.props.allowIntegrationSelection);
   }
 
   get ownerLabel() {
-    // Only ordinary Project Sessions can have a choice of owner. Permanent
-    // chats and other fixed Pi surfaces never consult plugin discovery here.
-    if (this.props.coordinator || !this.props.allowIntegrationSelection || this.needsModelSelection)
-      return undefined;
+    // Surfaces that always run on Pi never consult plugin discovery here.
+    if (!this.offersIntegrations || this.needsModelSelection) return undefined;
     if (this.integration === "pi") return this.catalog.integrations.hasCustom ? "Pi" : undefined;
     return this.catalog.integrations.nameOf(this.integration);
   }
@@ -89,7 +93,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     if (this.integration === "pi") return undefined;
     const directory = this.catalog.integrations;
     // A live binding is authoritative. An unsent draft only names a prospective owner.
-    if (this.canSelectIntegration && !directory.loaded)
+    if (this.deferred && this.canSelectIntegration && !directory.loaded)
       return directory.error ? "Not verified" : "Checking…";
     return directory.unavailable(this.integration) ? "Unavailable" : undefined;
   }
@@ -110,14 +114,15 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     if (this.integrationStatus === "Not verified") return this.catalog.integrations.error?.message;
     if (this.integration !== "pi" && this.catalog.problem(this.integration))
       return this.catalog.problem(this.integration);
-    return this.deferred || this.props.coordinator ? this.directory.error?.message : undefined;
+    return this.canSelectIntegration ? this.catalog.error?.message : undefined;
   }
 
   openModelPicker() {
     this.browser.show("");
-    if (this.props.coordinator) {
-      if (!this.runtimeModelOptions?.length) void this.directory.ensureLoaded();
-    } else if (this.deferred || this.integration !== "pi") void this.directory.ensureLoaded();
+    if (this.permanentChat && !this.runtimeModelOptions?.length)
+      void this.piDirectory.ensureLoaded();
+    if (this.deferred || this.permanentChat || this.integration !== "pi")
+      void this.catalog.ensureLoaded();
     else if (this.props.allowIntegrationSelection && !this.catalog.integrations.loaded)
       void this.catalog.integrations.load();
   }
@@ -136,8 +141,8 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return createStore(ModelReferenceStore, {
       piGroups: () => this.piModelsByProvider,
       loadPiModels: () => {
-        if (this.props.coordinator && !this.runtimeModelOptions?.length)
-          void this.directory.ensureLoaded();
+        if (this.permanentChat && !this.runtimeModelOptions?.length)
+          void this.piDirectory.ensureLoaded();
       },
       presets: () => this.props.presets(),
     });
@@ -150,7 +155,6 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return this.fastModeOverride ?? this.session?.fastMode ?? false;
   }
   get integration() {
-    if (this.props.coordinator) return "pi";
     return (
       (this.deferred
         ? this.effectiveConfiguration?.integration
@@ -159,9 +163,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get canSelectIntegration() {
-    return (
-      !this.props.coordinator && this.deferred && Boolean(this.props.allowIntegrationSelection)
-    );
+    return this.permanentChat || (this.deferred && this.offersIntegrations);
   }
 
   get capabilities() {
@@ -200,7 +202,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get supportsQueue() {
-    return this.integration === "pi" || Boolean(this.capabilities?.queue);
+    return this.integration === "pi" || this.permanentChat || Boolean(this.capabilities?.queue);
   }
 
   get supportsSteering() {
@@ -212,7 +214,12 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   }
 
   get canConfigure() {
-    return this.deferred || this.integration === "pi" || Boolean(this.capabilities?.configure);
+    return (
+      this.deferred ||
+      this.integration === "pi" ||
+      this.permanentChat ||
+      Boolean(this.capabilities?.configure)
+    );
   }
 
   get presets() {
@@ -256,7 +263,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   private get piModelsByProvider() {
     return this.integration === "pi"
       ? this.connectedModelsByProvider
-      : this.groupByProvider(this.catalog.models.filter(isPiSelection), true);
+      : this.groupByProvider(this.piDirectory.models.filter(isPiSelection), true);
   }
 
   @computed
@@ -269,7 +276,9 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     if (!options?.length && this.integrationStatus) return [];
     const models = options?.length
       ? options
-      : this.directory.models.filter((model) => (model.integration ?? "pi") === this.integration);
+      : (this.integration === "pi" ? this.piDirectory : this.catalog).models.filter(
+          (model) => (model.integration ?? "pi") === this.integration,
+        );
     return this.groupByProvider(models, connectedOnly);
   }
 
@@ -303,16 +312,14 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     return [...groups.entries()].map(([id, group]) => ({ id, ...group }));
   }
 
-  get deferredModelName() {
-    const selected = this.effectiveConfiguration;
-    return this.deferred && selected
-      ? this.directory.models.find(
-          (model) =>
-            (model.integration ?? "pi") === this.integration &&
-            model.provider === selected.provider &&
-            model.id === selected.modelId,
-        )?.name
-      : undefined;
+  /** The name of a model that no session runs on yet. */
+  catalogModelName(selected: { provider: string; modelId: string } | undefined) {
+    return this.catalog.models.find(
+      (model) =>
+        (model.integration ?? "pi") === this.integration &&
+        model.provider === selected?.provider &&
+        model.id === selected.modelId,
+    )?.name;
   }
 
   get deferred() {
@@ -351,8 +358,6 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   async selectConfiguration(configuration: ChatConfiguration) {
     if (
       !this.canConfigure ||
-      (this.props.coordinator &&
-        !isCoordinatorSelection(configuration, { presets: this.props.presets() })) ||
       (!this.canSelectIntegration && (configuration.integration ?? "pi") !== this.integration)
     ) {
       this.reportError(new Error("This session’s integration cannot be changed."));

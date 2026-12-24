@@ -83,26 +83,12 @@ const snapshot: ConversationSnapshot = {
   usage: {
     tokens: { input: 51_500, output: 10, cacheRead: 0, cacheWrite: 0, total: 51_510 },
     cost: 0,
+    context: { tokens: 51_500, contextWindow: 255_600, percent: 20 },
     ...(isSession
-      ? { context: { tokens: 51_500, contextWindow: 255_600, percent: 20 } }
+      ? null
       : {
-          cakeChatContext: {
-            systemTokens: 4_500,
-            memoryTokens: 18_600,
-            messageTokens: 28_400,
-            totalTokens: 51_500,
-            configuredLimitTokens: 255_600,
-            modelLimitTokens: 255_600,
-            limitTokens: 255_600,
-            cache: {
-              provider: "openai-codex",
-              modelId: "gpt-5.6",
-              requestedAt: Date.now(),
-              inputTokens: 51_500,
-              cacheReadTokens: 0,
-              cacheWriteTokens: 0,
-            },
-          },
+          chatContext: { limitTokens: 255_600, current: { changesModel: false } },
+          cache: { expiresAt: Date.now() + 30 * 60_000, lifetimeMs: 30 * 60_000 },
         }),
   },
 };

@@ -534,8 +534,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
           "text",
       },
       configuration: {
-        coordinator:
-          this.sessionId === CAKE_CHAT_SESSION_ID || isProjectChatSessionId(this.sessionId),
         deferredNewSession: () => this.props.pendingSessions.isPending(this.sessionId),
         effectiveConfiguration: () => this.props.pendingSessions.configuration(this.sessionId),
         setPendingConfiguration: (configuration) =>

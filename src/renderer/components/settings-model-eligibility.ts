@@ -17,9 +17,3 @@ export function integrationName(catalog: ModelCatalogStore, integration = "pi") 
     integration;
   return integrationLabel(catalog.integrations, integration, name);
 }
-
-export function modelEligibility(catalog: ModelCatalogStore, integration = "pi") {
-  return integration === "pi"
-    ? "Pi · Sessions and permanent chats"
-    : `${integrationName(catalog, integration)} · Sessions only`;
-}

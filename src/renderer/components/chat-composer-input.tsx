@@ -241,7 +241,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
           value={reference.model}
           error={
             references.problem(reference.model) ??
-            configuration.directory.error?.message ??
+            configuration.catalog.error?.message ??
             references.error
           }
           onSelect={(model) =>

@@ -473,7 +473,7 @@ describe("references to integration models", () => {
   });
 
   it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
-    "lets permanent chat %s name an integration while its own model stays on Pi",
+    "lets permanent chat %s name an integration in a message without changing its own model",
     async (sessionId) => {
       const user = userEvent.setup();
       let finish = () => {};

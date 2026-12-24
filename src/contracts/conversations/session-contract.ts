@@ -6,6 +6,7 @@ import { AgentUpdateSource } from "./agent-update";
 import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
 import { ProjectChatPausedTurn } from "../cake-chats/project-chat-recovery";
+import { ChatContextStatus } from "../cake-chats/chat-context-status";
 import { CakeChatContextStatus } from "../cake-chats/context-policy";
 import { MessageTopic } from "../cake-chats/project-chat-topic";
 import { MessageReference } from "./message-reference";
@@ -558,6 +559,8 @@ export const modelOptionSchema = Schema.Struct({
 });
 
 export const sessionUsageSchema = Schema.Struct({
+  chatContext: Schema.optional(ChatContextStatus),
+  /** From Pi Durable, and shown nowhere. Goes with it. */
   cakeChatContext: Schema.optional(CakeChatContextStatus),
   /** Blocks sending: the next turn cannot fit and summaries failed to make room. */
   projectChatPausedTurn: Schema.optional(ProjectChatPausedTurn),

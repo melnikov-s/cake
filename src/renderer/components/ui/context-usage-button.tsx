@@ -15,9 +15,6 @@ const format = (tokens: number) =>
  */
 export function ContextUsageButton({
   ref,
-  system,
-  memory,
-  messages,
   total,
   limit,
   cacheState,
@@ -25,9 +22,6 @@ export function ContextUsageButton({
   onClick,
 }: {
   ref?: Ref<HTMLButtonElement>;
-  system?: number;
-  memory?: number;
-  messages?: number;
   total?: number;
   limit?: number;
   cacheState: string;
@@ -37,12 +31,8 @@ export function ContextUsageButton({
   const { anchor, show, hide } = useTooltip();
   const available = total !== undefined && limit !== undefined;
   const percent = available && limit > 0 ? Math.round((total / limit) * 100) : undefined;
-  const breakdown =
-    system !== undefined && memory !== undefined && messages !== undefined
-      ? ` System ${system.toLocaleString("en")}; memory ${memory.toLocaleString("en")}; messages ${messages.toLocaleString("en")}.`
-      : "";
   const description = available
-    ? `Estimated active context ${total.toLocaleString("en")} of ${limit.toLocaleString("en")} tokens.${breakdown} ${detail}`
+    ? `Estimated active context ${total.toLocaleString("en")} of ${limit.toLocaleString("en")} tokens. ${detail}`
     : detail;
   const attributes = {
     "aria-label": onClick ? "Browse context" : "Context usage",

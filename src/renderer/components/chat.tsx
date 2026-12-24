@@ -6,7 +6,6 @@ import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import { AnnotationSummary } from "@/components/annotation-summary";
 import { ContextInspector } from "./context-inspector";
-import { ChatTurnRecovery } from "./chat-turn-recovery";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { ChatComposer } from "@/components/chat-composer";
 import { ChatComposerInput } from "@/components/chat-composer-input";
@@ -357,9 +356,6 @@ export const Chat = observer(function Chat({
           embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
         )}
       >
-        {store.contextInspector?.projectPausedTurn && (
-          <ChatTurnRecovery store={store.contextInspector} />
-        )}
         <DictationSubmission store={store} />
         <ChatComposer
           className={embedded ? "chat-embedded-workbench-composer" : undefined}

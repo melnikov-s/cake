@@ -168,6 +168,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   const status = configuration.integrationStatus;
   const sessionConfiguration = selectedModel
     ? {
+        ...(plugin ? { integration } : null),
         options: session?.options,
         provider: selectedModel.provider,
         modelId: selectedModel.modelId,
@@ -197,9 +198,11 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   const modelName =
     status ??
     (effectiveConfiguration?.provider === selectedModel?.provider &&
-    effectiveConfiguration?.modelId === selectedModel?.modelId
+    effectiveConfiguration?.modelId === selectedModel?.modelId &&
+    selectedModel?.name !== selectedModel?.modelId
       ? selectedModel?.name
-      : configuration.deferredModelName);
+      : (configuration.catalogModelName(effectiveConfiguration) ??
+        (configuration.deferred ? undefined : selectedModel?.name)));
   const facts = [
     `Integration: ${agent}`,
     `Model: ${modelName ?? (effectiveConfiguration?.modelId || "Default model")}`,

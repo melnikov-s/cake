@@ -1,4 +1,8 @@
-import { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
+import {
+  ChatMessagePage,
+  ChatSubjectId,
+  ChatSubjects,
+} from "../../contracts/cake-chats/chat-memory";
 import {
   AttachmentReadInput,
   AttachmentDisplayContent,
@@ -56,6 +60,23 @@ export const SessionChatRpc = RpcGroup.make(
   Rpc.make("sessionChats.chatSections", {
     payload: SessionChatTarget,
     success: ChatSectionIndex,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.chatSubjects", {
+    payload: {
+      ...SessionChatTarget.fields,
+      limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })),
+    },
+    success: ChatSubjects,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.subjectMessages", {
+    payload: {
+      ...SessionChatTarget.fields,
+      subjectId: ChatSubjectId,
+      before: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+    },
+    success: ChatMessagePage,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.setQueuePaused", {
@@ -123,14 +144,6 @@ export const SessionChatRpc = RpcGroup.make(
   Rpc.make("sessionChats.inspect", {
     payload: { ...SessionChatTarget.fields, ...SessionInspectionQuery.fields },
     success: jsonValueSchema,
-    error: SessionChatError,
-  }),
-  Rpc.make("sessionChats.compactMemory", {
-    payload: SessionChatTarget.fields,
-    error: SessionChatError,
-  }),
-  Rpc.make("sessionChats.resolveProjectChatRecovery", {
-    payload: { ...SessionChatTarget.fields, ...ProjectChatRecoveryRequest.fields },
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.compact", {

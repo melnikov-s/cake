@@ -1,13 +1,7 @@
-import { batch, child, createStore, Store } from "r-state-tree";
-import { ContextTopicBrowserStore } from "./ContextTopicBrowserStore";
-import type {
-  ProjectChatPausedTurn,
-  ProjectChatRecoveryRequest,
-} from "../../contracts/cake-chats/project-chat-recovery";
-import {
-  isCakeChatSessionId,
-  isProjectChatSessionId,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { batch, child, computed, createStore, Store } from "r-state-tree";
+import { ChatSubjectsStore } from "./ChatSubjectsStore";
+import { isPermanentChatId } from "../../contracts/cake-chats/cake-chat-identity";
+import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
 import {
   decodeContextInspection,
   type ContextInspectionNode,
@@ -15,27 +9,33 @@ import {
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 import { estimateContextTokens } from "../lib/context-token-estimate";
-import {
-  cakeChatCacheFreshness,
-  cakeChatSummaryReason,
-  type CakeChatContextStatus,
-} from "../../contracts/cake-chats/context-policy";
+import { promptCachePrediction } from "../../utils/prompt-cache-prediction";
+import { sessionEnd } from "../../utils/chat-session-end";
 
-/** Window-local context reader and explicit permanent-chat memory action. Browsing is read-only. */
+const nextMessage = {
+  unknown: "Unknown",
+  start: "Starts the conversation",
+  continue: "Continues this context",
+  "model-changed": "Starts fresh: the model changed",
+  "cache-expired": "Starts fresh: the prompt cache expired",
+  "context-limit": "Starts fresh: the context limit is reached",
+} as const;
+
+/** What a model's context holds. For a permanent chat, how full it is, what the next message will
+ * do and what the chat has been about. Only reads. */
 export class ContextInspectorStore extends Store<{
   sessionId: string;
   isPending(): boolean;
-  isBusy(): boolean;
-  status?(): CakeChatContextStatus | undefined;
-  projectPausedTurn?(): ProjectChatPausedTurn | undefined;
+  chat?(): Pick<ConversationSnapshot, "parts" | "usage"> & {
+    model?: { provider: string; modelId: string } | undefined;
+  };
 }> {
   private now = Date.now();
 
   constructor(props: ContextInspectorStore["props"]) {
     super(props);
     this.effect(() => {
-      const status = this.props.status?.();
-      if (!status?.cache) return;
+      if (!this.status) return;
       this.now = Date.now();
       const timer = setInterval(() => {
         this.now = Date.now();
@@ -45,119 +45,65 @@ export class ContextInspectorStore extends Store<{
     this.effect(() => () => this.close());
   }
 
+  get isPermanentChat() {
+    return isPermanentChatId(this.props.sessionId);
+  }
+  @computed
   get status() {
-    return this.props.status?.();
+    return this.isPermanentChat ? this.props.chat?.().usage?.chatContext : undefined;
   }
-  /** Ticks each second while cache expiry is shown. */
-  get clock() {
-    return this.now;
+  get tokens() {
+    if (!this.status) return undefined;
+    // A session that has not answered yet has counted nothing.
+    return this.props.chat?.().usage?.context?.tokens ?? 0;
   }
-  get projectPausedTurn() {
-    return this.usesTopicMemory ? this.props.projectPausedTurn?.() : undefined;
+  /** Rows of the session that is current. Those above belong to earlier ones. */
+  @computed
+  private get session() {
+    const { parts = [], usage, model } = this.props.chat?.() ?? {};
+    const start = parts.findLastIndex(({ id }) => id.startsWith("chat-compaction:"));
+    return {
+      parts: parts.slice(start + 1),
+      usage,
+      model: model && { provider: model.provider, modelId: model.modelId },
+    };
   }
-
-  recoveringProjectTurn: ProjectChatRecoveryRequest["action"] | undefined;
-  projectRecoveryError: string | undefined;
-
-  async resolveProjectRecovery(action: ProjectChatRecoveryRequest["action"]) {
-    const paused = this.projectPausedTurn;
-    if (!paused || this.recoveringProjectTurn || this.signal.aborted) return;
-    this.recoveringProjectTurn = action;
-    this.projectRecoveryError = undefined;
-    try {
-      await ClientContext.consume(this)!.sessionChats.resolveProjectChatRecovery(
-        { sessionId: this.props.sessionId, taskId: paused.taskId, action },
-        { signal: this.signal },
-      );
-    } catch (error) {
-      if (!this.signal.aborted) this.projectRecoveryError = describeError(error).message;
-    } finally {
-      if (!this.signal.aborted) this.recoveringProjectTurn = undefined;
-    }
-  }
-
   get cache() {
-    return cakeChatCacheFreshness(this.status?.cache, this.now);
+    const { parts, usage, model } = this.session;
+    return this.status?.current
+      ? promptCachePrediction(parts, model, this.now, usage?.cache)
+      : undefined;
   }
-  get cacheExpiry() {
+  get cacheLabel() {
     const cache = this.cache;
-    if (cache.expiresAt === undefined) return cache.state === "uncertain" ? "Uncertain" : "Unknown";
-    if (cache.expiresAt <= this.now) return "Expired";
-    return `≈${Math.ceil((cache.expiresAt - this.now) / 60_000)} min`;
+    if (!cache) return "Unknown";
+    return cache.remainingMs === undefined
+      ? cache.state === "uncertain"
+        ? "Uncertain"
+        : "Expired"
+      : `Warm, ≈${Math.ceil(cache.remainingMs / 60_000)} min left`;
   }
-  get usageTooltip() {
-    const cache = {
-      "likely-warm": "Likely warm",
-      "likely-cold": "Likely cold",
-      uncertain: "Uncertain",
-      unknown: "Unknown",
-    }[this.cache.state];
-    const next = this.projectPausedTurn
-      ? "Paused — choose whether to continue"
-      : !this.status
-        ? "Unknown"
-        : this.summaryReason === "limit"
-          ? "Reset context (limit)"
-          : this.summaryReason === "cache-cold"
-            ? "May reset context (cache)"
-            : this.status.totalTokens === 0
-              ? "Start"
-              : "Continue";
-    return `Cache: ${cache}\nExpires: ${this.cacheExpiry}\nNext: ${next}`;
-  }
-  get nextSend() {
-    if (!this.status) return "Next message: context status unavailable";
-    if (this.status.totalTokens === 0) return "Next message starts the conversation";
-    if (this.summaryReason === "limit")
-      return "Next message resets context · context limit reached";
-    if (this.summaryReason === "cache-cold")
-      return "Next message may reset context · prompt cache expired";
-    return "Next message continues the current context";
-  }
-  get summaryReason() {
-    const reason = this.status ? cakeChatSummaryReason(this.status, this.now) : undefined;
-    return reason === "cache-unknown" ? undefined : reason;
-  }
-  get usesTopicMemory() {
-    return isCakeChatSessionId(this.props.sessionId);
-  }
-  get pausedTurnTitle() {
-    return isProjectChatSessionId(this.props.sessionId)
-      ? "Project Chat turn paused"
-      : "Cake Chat turn paused";
-  }
-  get canCompact() {
+  get next(): keyof typeof nextMessage {
+    const { status } = this;
+    if (!status) return "unknown";
+    if (!status.current) return "start";
+    if (status.current.changesModel) return "model-changed";
+    const { model, ...snapshot } = this.session;
     return (
-      this.usesTopicMemory &&
-      !this.props.isPending() &&
-      !this.props.isBusy() &&
-      !this.projectPausedTurn &&
-      !this.compacting
+      sessionEnd({
+        snapshot,
+        started: undefined,
+        wanted: model,
+        configuredLimit: status.limitTokens,
+        now: this.now,
+      }) ?? "continue"
     );
   }
-  compacting = false;
-  compactionError: string | undefined;
-  compactionComplete = false;
-
-  async compact() {
-    if (!this.canCompact || this.signal.aborted) return;
-    this.compacting = true;
-    this.compactionError = undefined;
-    this.compactionComplete = false;
-    try {
-      // Closing the reader cancels reads, not an already authorized compaction.
-      await ClientContext.consume(this)!.sessionChats.compactMemory(
-        { sessionId: this.props.sessionId },
-        { signal: this.signal },
-      );
-      if (this.signal.aborted) return;
-      await this.refresh();
-      if (!this.signal.aborted) this.compactionComplete = true;
-    } catch (error) {
-      if (!this.signal.aborted) this.compactionError = describeError(error).message;
-    } finally {
-      if (!this.signal.aborted) this.compacting = false;
-    }
+  get nextLabel() {
+    return nextMessage[this.next];
+  }
+  get usageTooltip() {
+    return `Cache: ${this.cacheLabel}\nNext message: ${this.nextLabel}`;
   }
 
   open = false;
@@ -172,30 +118,20 @@ export class ContextInspectorStore extends Store<{
   private controller: AbortController | undefined;
 
   get estimatedTokens(): number | undefined {
-    if (!this.open || this.loading || this.error || (this.usesTopicMemory && !this.controller))
-      return undefined;
+    if (!this.open || this.loading || this.error || this.isPermanentChat) return undefined;
     return estimateContextTokens(this.sources);
   }
 
-  view: "topics" | "context" = "topics";
-
   @child
-  get topicBrowser(): ContextTopicBrowserStore {
-    return createStore(ContextTopicBrowserStore, {
+  get subjects(): ChatSubjectsStore {
+    return createStore(ChatSubjectsStore, {
       sessionId: this.props.sessionId,
       isPending: this.props.isPending,
     });
   }
 
-  showView(view: ContextInspectorStore["view"]) {
-    this.view = view;
-    if (view === "context" && !this.controller) void this.refresh();
-  }
-
   refreshView() {
-    return this.usesTopicMemory && this.view === "topics"
-      ? this.topicBrowser.refresh()
-      : this.refresh();
+    return this.isPermanentChat ? this.subjects.refresh() : this.refresh();
   }
 
   show() {
@@ -210,8 +146,7 @@ export class ContextInspectorStore extends Store<{
     this.controller = undefined;
     batch(() => {
       this.open = false;
-      this.view = "topics";
-      if (!this.signal.aborted && this.usesTopicMemory) this.topicBrowser.close();
+      if (!this.signal.aborted && this.isPermanentChat) this.subjects.close();
       this.loading = false;
       this.error = undefined;
       this.sources = [];

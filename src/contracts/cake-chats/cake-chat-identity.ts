@@ -50,8 +50,8 @@ export const isMemorySideChatId = (sessionId: string | undefined) => {
   );
 };
 /** A side chat of a permanent chat, whatever it runs on. */
+export const isCakeChatSideChatId = (sessionId: string | undefined) =>
+  cakeChatSideChatConversationId(sessionId) !== undefined || isMemorySideChatId(sessionId);
 /** A Project Chat, the global Cake Chat or a side chat of one. */
 export const isPermanentChatId = (sessionId: string) =>
   isCakeChatSessionId(sessionId) || isCakeChatSideChatId(sessionId);
-export const isCakeChatSideChatId = (sessionId: string | undefined) =>
-  cakeChatSideChatConversationId(sessionId) !== undefined || isMemorySideChatId(sessionId);

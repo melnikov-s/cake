@@ -589,8 +589,12 @@ export class ChatStore extends Store<ChatStoreProps> {
     return this.props.queuePaused?.() ?? false;
   }
 
+  /** Cake queues for Pi and for permanent chats, whatever those run on. */
   get nativeControls() {
-    return (this.configuration?.integration ?? "pi") === "pi";
+    return (
+      (this.configuration?.integration ?? "pi") === "pi" ||
+      Boolean(this.configuration?.permanentChat)
+    );
   }
 
   // Queue mutation support belongs to the opened owner, not to the catalog.
@@ -636,7 +640,10 @@ export class ChatStore extends Store<ChatStoreProps> {
 
   get canSteerQueuedPrompt() {
     return (
-      this.queueAction("queueSteer") && !this.queuePaused && Boolean(this.props.steerQueuedPrompt)
+      this.queueAction("queueSteer") &&
+      !(this.configuration?.permanentChat && !this.configuration.supportsSteering) &&
+      !this.queuePaused &&
+      Boolean(this.props.steerQueuedPrompt)
     );
   }
   get canStopAndSendQueuedPrompt() {

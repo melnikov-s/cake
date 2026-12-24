@@ -9,8 +9,8 @@ export const rich = {
   name: "Report review",
   integration: "rich-fixture",
 };
-const piEligibility = "Pi · Sessions and permanent chats";
-const richEligibility = "Rich fixture · Sessions only";
+const piEligibility = "Pi";
+const richEligibility = "Rich fixture";
 
 // Original Models and Providers copy and actions from 351d15cd0. The preset's
 // user-defined name ("Local Pi") is not an integration label.

@@ -1,7 +1,6 @@
 import {
   coordinatorModelCatalog,
   cakeDefaultModelConfiguration,
-  isCoordinatorSelection,
   isPiSelection,
 } from "../../contracts/model-presets/cake-model-selection";
 import { defaultPresetOrder, isActiveDefault } from "../../contracts/model-presets/default-presets";
@@ -195,7 +194,7 @@ export class ModelPresetSettingsStore extends Store {
     return "available";
   }
 
-  /** A default that only sessions follow: Pi-only chats and background work cannot use it. */
+  /** A default that Pi-only side chats and background work cannot use. */
   get integrationDefault() {
     const preset = this.presets.find((candidate) => candidate.id === this.defaultPresetId);
     return isPiSelection(preset) ? undefined : preset;
@@ -241,18 +240,13 @@ export class ModelPresetSettingsStore extends Store {
     return this.presets.filter((preset) => (preset.integration ?? "pi") === "pi");
   }
 
+  /** What a side chat of a session on another integration starts on. */
   get coordinatorCatalog() {
     return coordinatorModelCatalog({
       presets: this.presets,
       defaultPresetId: this.defaultPresetId,
       defaultPresetOrder: this.defaultOrder,
     });
-  }
-
-  get coordinatorDefaultConfiguration() {
-    const selection =
-      cakeDefaultModelConfiguration(this.coordinatorCatalog) ?? this.piDefaultConfiguration;
-    return selection && isCoordinatorSelection(selection, this) ? selection : undefined;
   }
 
   get piDefaultConfiguration() {

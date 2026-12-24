@@ -53,6 +53,13 @@ export const ChatSubjectView = Schema.Struct({
 });
 export interface ChatSubjectView extends Schema.Schema.Type<typeof ChatSubjectView> {}
 
+/** Most recently discussed first. */
+export const ChatSubjects = Schema.Struct({
+  subjects: Schema.Array(ChatSubjectView),
+  more: Schema.Boolean,
+});
+export interface ChatSubjects extends Schema.Schema.Type<typeof ChatSubjects> {}
+
 /** An ordinary session a permanent chat runs or ran on, oldest first. The last one is current. */
 export const ChatSource = Schema.Struct({
   sessionId: identity,
@@ -110,11 +117,12 @@ export interface ChatMessageSave extends Omit<ChatMessage, "subjectId"> {
 }
 
 /** Newest messages first between pages, oldest first inside a page. */
-export interface ChatMessagePage {
-  readonly messages: readonly ChatMessage[];
+export const ChatMessagePage = Schema.Struct({
+  messages: Schema.Array(ChatMessage),
   /** Pass as `before` to read older messages. */
-  readonly before?: string;
-}
+  before: Schema.optionalKey(Schema.String),
+});
+export interface ChatMessagePage extends Schema.Schema.Type<typeof ChatMessagePage> {}
 
 /** Something that happened beside a permanent chat, such as the merge of a side chat. Its agent
  * reads it with the next message, and its transcript shows it at `createdAt`. */

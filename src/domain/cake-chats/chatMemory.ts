@@ -121,6 +121,18 @@ export const baselineSubjects = Effect.fn("ChatMemory.baselineSubjects")(functio
   };
 });
 
+/** What the user can browse: every subject of a chat, most recently discussed first. */
+export const browseSubjects = Effect.fn("ChatMemory.browseSubjects")(function* (
+  scope: ChatScope,
+  limit: number,
+) {
+  const found = yield* (yield* ChatMemoryStorage).recentSubjects(scope, limit + 1);
+  return {
+    subjects: yield* describeSubjects(found.slice(0, limit)),
+    more: found.length > limit,
+  };
+});
+
 /** One dialogue message to remember, as the runtime that carried it knows it. */
 export interface DialogueMessage {
   readonly turnId: string;

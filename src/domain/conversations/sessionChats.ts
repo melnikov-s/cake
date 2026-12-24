@@ -1,5 +1,4 @@
 import { reviewChatReminder } from "../../contracts/reviews/review-chat-context";
-import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import * as artifactPresentationContext from "../artifacts/artifactPresentationContext";
 import { prepareForChat } from "../projects/projectTodos";
 import {
@@ -21,7 +20,10 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { Cause, Duration, Effect, Option } from "effect";
 import { chatStorage } from "../cake-chats/chatForks";
-import { chatSections as readChatSections } from "../cake-chats/chatTranscript";
+import type { ChatMemoryError, ChatMessagePage } from "../../contracts/cake-chats/chat-memory";
+import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
+import { browseSubjects } from "../cake-chats/chatMemory";
+import { chatScope, chatSections as readChatSections } from "../cake-chats/chatTranscript";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
 import {
   inheritTaskInputProtection,
@@ -585,18 +587,51 @@ export const history = Effect.fn("SessionChats.history")(function* (
   return yield* handle.history(input.cursor).pipe(asError("history"));
 });
 
-/** Which subject each saved message of a permanent chat is under, for its headings. */
-export const chatSections = Effect.fn("SessionChats.chatSections")(function* ({
-  sessionId,
-}: SessionChatTarget) {
-  const storage = yield* chatStorage(sessionId).pipe(asError("chatSections"));
-  // Pi Durable has no index.
-  if (!storage) return { messages: [] };
-  return yield* readChatSections(sessionId).pipe(
-    Effect.provideContext(storage),
-    asError("chatSections"),
-  );
+/** Reads chat memory for the interface. `empty` is the answer while the chat runs on Pi Durable. */
+const readMemory = Effect.fn("SessionChats.readMemory")(function* <A, E, R>(
+  operation: string,
+  sessionId: string,
+  empty: A,
+  read: (scope: ChatScope) => Effect.Effect<A, E, R>,
+) {
+  const scope = chatScope(sessionId);
+  const storage = scope ? yield* chatStorage(scope.chatId).pipe(asError(operation)) : undefined;
+  if (!scope || !storage) return empty;
+  return yield* read(scope).pipe(Effect.provideContext(storage), asError(operation));
 });
+
+/** Which subject each saved message of a permanent chat is under, for its headings. */
+export const chatSections = ({ sessionId }: SessionChatTarget) =>
+  readMemory("chatSections", sessionId, { messages: [] }, readChatSections);
+
+export const chatSubjects = ({
+  sessionId,
+  limit,
+}: SessionChatTarget & { readonly limit: number }) =>
+  readMemory("chatSubjects", sessionId, { subjects: [], more: false }, (scope) =>
+    browseSubjects(scope, limit),
+  );
+
+/** What was said about a subject. A side chat also sees its own messages. */
+export const subjectMessages = ({
+  sessionId,
+  subjectId,
+  before,
+}: SessionChatTarget & { readonly subjectId: string; readonly before?: string }) =>
+  readMemory<ChatMessagePage, ChatMemoryError, ChatMemoryStorage>(
+    "subjectMessages",
+    sessionId,
+    { messages: [] },
+    ({ sideChatId }) =>
+      Effect.flatMap(ChatMemoryStorage, (memory) =>
+        memory.subjectMessages({
+          subjectId,
+          limit: 30,
+          ...(sideChatId ? { sideChatId } : null),
+          ...(before ? { before } : null),
+        }),
+      ),
+  );
 
 export const listQueuedMessages = Effect.fn("SessionChats.listQueuedMessages")(function* (
   target: SessionChatTarget,
@@ -754,34 +789,6 @@ export const inspect = Effect.fn("SessionChats.inspect")(function* (
     : acquire(input.sessionId);
   return yield* handle.inspectSession(input).pipe(asError("inspect"));
 });
-
-export const compactMemory = Effect.fn("SessionChats.compactMemory")(function* (
-  target: SessionChatTarget,
-) {
-  const handle = yield* acquire(target.sessionId);
-  yield* handle.compactMemory().pipe(asError("compactMemory"));
-  yield* handle.publishSessionChanged().pipe(asError("compactMemory"));
-});
-
-export const resolveProjectChatRecovery = Effect.fn("SessionChats.resolveProjectChatRecovery")(
-  function* ({ sessionId, taskId, action }: SessionChatTarget & ProjectChatRecoveryRequest) {
-    if (!isCakeChatSessionId(sessionId))
-      return yield* new SessionChatError({
-        operation: "resolveProjectChatRecovery",
-        message: "Only available in permanent Cake chats",
-      });
-    const handle = yield* acquire(sessionId);
-    if (!handle.resolveProjectChatRecovery)
-      return yield* new SessionChatError({
-        operation: "resolveProjectChatRecovery",
-        message: "Only available in permanent Cake chats",
-      });
-    yield* handle
-      .resolveProjectChatRecovery({ taskId, action })
-      .pipe(asError("resolveProjectChatRecovery"));
-    yield* handle.publishSessionChanged().pipe(asError("resolveProjectChatRecovery"));
-  },
-);
 
 /** The Context dialog's "Fix all"; progress also publishes with the chat's context status. */
 export const compact = Effect.fn("SessionChats.compact")(function* (

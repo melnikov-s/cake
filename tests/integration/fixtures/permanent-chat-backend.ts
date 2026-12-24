@@ -317,14 +317,20 @@ const firstRun = Effect.gen(function* () {
   step("limit during a reply");
 
   // Another model, another integration, and back.
+  const forecast = Effect.map(chat.snapshot(), ({ usage }) => usage?.chatContext?.current);
+  assert.deepEqual(yield* forecast, { changesModel: false });
   yield* chat.applyConfiguration(choose(second));
   assert.equal((yield* sources).length, 4);
   assert.equal((yield* chat.snapshot()).model?.id, second.modelId);
+  assert.deepEqual(yield* forecast, { changesModel: true });
   yield* send(chat, "Second model");
+  assert.deepEqual(yield* forecast, { changesModel: false });
   assert.equal(request().model, second.modelId);
   assert.equal((yield* sources).at(-1)?.reason, "model-changed");
   const asked = server.assistantRequests.length;
   yield* chat.applyConfiguration(choose(claude));
+  const chosen = yield* chat.snapshot();
+  assert.deepEqual([chosen.integration, chosen.models], ["cake.claude", []]);
   yield* send(chat, "Now on Claude");
   assert.equal(server.assistantRequests.length, asked);
   assert.equal((yield* sources).at(-1)?.integration, "cake.claude");
@@ -450,6 +456,24 @@ const firstRun = Effect.gen(function* () {
     );
     assert.equal(words(read).at(-1), "user: Start something slow");
   }
+  const { subjects, more } = yield* sessionChats.chatSubjects({ sessionId: chatId, limit: 50 });
+  assert.equal(more, false);
+  assert.equal(subjects[0]?.title, "Naming the release");
+  assert.ok(subjects.every(({ kind, lastDiscussedAt }) => kind === "topic" && lastDiscussedAt));
+  assert.equal((yield* sessionChats.chatSubjects({ sessionId: chatId, limit: 1 })).more, true);
+  const dialogue: string[] = [];
+  let older: string | undefined;
+  do {
+    const page = yield* sessionChats.subjectMessages({
+      sessionId: chatId,
+      subjectId: filed.subjectId,
+      ...(older ? { before: older } : null),
+    });
+    dialogue.unshift(...page.messages.map(({ text }) => text));
+    older = page.before;
+  } while (older);
+  assert.ok(dialogue.includes("Now on Claude"), JSON.stringify(dialogue));
+  assert.ok(!dialogue.includes("Hello there"));
   const todoId = yield* convertTopic({
     scope: project,
     topicId: filed.subjectId,

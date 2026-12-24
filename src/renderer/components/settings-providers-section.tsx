@@ -1,6 +1,6 @@
 import { observer } from "r-state-tree/react";
 import type { ProviderSettingsStore } from "../stores/ProviderSettingsStore";
-import { modelEligibility } from "./settings-model-eligibility";
+import { integrationName } from "./settings-model-eligibility";
 import { Button } from "./ui/button";
 import { StatusDot } from "./ui/status-dot";
 import { ErrorNotice } from "./error-notice";
@@ -82,7 +82,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                       <small className="block break-words text-xs text-muted-foreground">
                         {provider.models.length && provider.models.every((model) => "type" in model)
                           ? "Pi · Non-chat models"
-                          : modelEligibility(providers.catalog, provider.integration)}
+                          : integrationName(providers.catalog, provider.integration)}
                       </small>
                     )}
                     <small className="block truncate text-xs text-muted-foreground">

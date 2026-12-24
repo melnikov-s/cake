@@ -107,16 +107,17 @@ describe("Model preset settings workflow", () => {
       [remote, preset],
     );
     await fixture.publishPresets({ presets: [remote, preset], defaultPresetId: remote.id });
-    expect(row(remote.name).getByText("Remote engine · Sessions only")).toBeDefined();
-    expect(row(preset.name).getByText("Pi · Sessions and permanent chats")).toBeDefined();
-    expect(row(preset.name).getByText("Permanent chat default")).toBeDefined();
+    expect(row(remote.name).getByText("Remote engine")).toBeDefined();
+    expect(row(preset.name).getByText("Pi")).toBeDefined();
     await fixture.user.click(row(remote.name).getByRole("button", { name: "Edit" }));
-    expect(screen.getAllByText("Remote engine · Sessions only")).toHaveLength(2);
+    const inForm = (text: string) =>
+      screen.getAllByText(text, { ignore: "option" }).filter((label) => label.closest("form"));
+    expect(inForm("Remote engine")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Preset model" }).textContent).toContain(
       "Other model",
     );
     await fixture.user.selectOptions(screen.getByLabelText("Integration"), "pi");
-    expect(screen.getAllByText("Pi · Sessions and permanent chats")).toHaveLength(2);
+    expect(inForm("Pi")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Save preset" })).toHaveProperty("disabled", true);
     await fixture.user.click(screen.getByRole("button", { name: "Cancel" }));
     await fixture.user.click(screen.getByRole("button", { name: "Utility model" }));
@@ -143,15 +144,15 @@ describe("Model preset settings workflow", () => {
       [preset, remote],
     );
     await fixture.publishPresets({ presets: [preset, remote], defaultPresetId: preset.id });
-    expect(screen.queryByText(/always run on Pi/)).toBeNull();
+    expect(screen.queryByText(/need a Pi model/)).toBeNull();
 
     await fixture.user.click(row(remote.name).getByRole("button", { name: "Set default" }));
     expect(setDefault).toHaveBeenCalledWith(remote.id, expect.anything());
-    const scope = await screen.findByText(/always run on Pi/);
+    const scope = await screen.findByText(/need a Pi model/);
     expect(scope.textContent).toContain(
-      "“Remote” runs new sessions and their subagents on Remote engine.",
+      "“Remote” runs Global Chat, Project Chats, new sessions and their subagents on Remote engine.",
     );
-    expect(scope.textContent).toContain(`they use “${preset.name}”`);
+    expect(scope.textContent).toContain(`they start on “${preset.name}”`);
     expect(screen.queryByText(/can’t be used right now/)).toBeNull();
 
     await fixture.publishPresets({ presets: [remote], defaultPresetId: remote.id });
@@ -180,7 +181,7 @@ describe("Model preset settings workflow", () => {
     expect(within(choice).getByRole("option", { name: "Shared (first)" })).toBeDefined();
     expect(within(choice).getByRole("option", { name: "Pi (third)" })).toBeDefined();
     await fixture.user.selectOptions(choice, "Shared (second)");
-    expect(screen.getByText("Shared (second) · Sessions only")).toBeDefined();
+    expect(screen.getByText("Shared (second)", { ignore: "option" })).toBeDefined();
   });
 
   it("shows only the saved preset name while its owner is still loading", async () => {
@@ -206,7 +207,7 @@ describe("Model preset settings workflow", () => {
       { integrationPlugins: { list: async () => [{ id: "pi", name: "Pi", builtin: true }] } },
       [{ ...preset, integration: "removed" }],
     );
-    expect(screen.queryByText(/Sessions only/)).toBeNull();
+    expect(screen.queryByText("Pi")).toBeNull();
     expect(row(preset.name).getByText("Integration unavailable: removed")).toBeDefined();
     expect(row(preset.name).getByRole("button", { name: "Set default" })).toHaveProperty(
       "disabled",
@@ -315,7 +316,7 @@ describe("Model preset settings workflow", () => {
     ).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "New preset" }));
     expect(screen.queryByLabelText("Integration")).toBeNull();
-    expect(screen.queryByText(/Sessions and permanent chats/)).toBeNull();
+    expect(screen.queryByText("Pi")).toBeNull();
     expect(
       screen.getByText("Runs lightweight background tasks such as naming sessions."),
     ).toBeDefined();
@@ -354,7 +355,7 @@ describe("Model preset settings workflow", () => {
     const remove = vi.fn<Client["modelPresets"]["remove"]>(async () => ({ presets: [] }));
     using fixture = await renderSettings({ modelPresets: { setDefault, remove } });
     expect(row(preset.name).getByTitle("Use for new conversations")).toBeDefined();
-    expect(screen.queryByText(/Sessions and permanent chats/)).toBeNull();
+    expect(screen.queryByText("Pi")).toBeNull();
     await fixture.user.click(row(preset.name).getByRole("button", { name: "Set default" }));
     expect(await screen.findByRole("button", { name: "Default", pressed: true })).toBeDefined();
     await waitFor(() =>

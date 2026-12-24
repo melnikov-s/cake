@@ -1,5 +1,4 @@
 import { Store, child, createStore, observable, snapshot } from "r-state-tree";
-import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
 import type {
   ChatConfiguration,
   ModelPreset,
@@ -26,7 +25,6 @@ interface NewCakeChatSessionRequest {
 }
 
 export interface CakeChatPendingSessionsStoreProps {
-  modelPresets?(): readonly ModelPreset[];
   defaultConfiguration?(): ChatConfiguration | undefined;
 }
 
@@ -91,17 +89,14 @@ export class CakeChatPendingSessionsStore extends Store<CakeChatPendingSessionsS
 
   configuration(sessionId: string) {
     if (!this.isPending(sessionId)) return undefined;
-    const saved = this.conversation(sessionId)?.configuration;
-    // A restored draft may reference a preset that now belongs to a plugin.
-    return saved && isCoordinatorSelection(saved, { presets: this.props.modelPresets?.() ?? [] })
-      ? saved
-      : this.props.defaultConfiguration?.();
+    return this.conversation(sessionId)?.configuration ?? this.props.defaultConfiguration?.();
   }
 
   newSessionRequest(sessionId: string) {
     if (!this.isPending(sessionId)) return undefined;
     const request: NewCakeChatSessionRequest = {};
-    const configuration = this.configuration(sessionId);
+    // Without a choice, the backend starts on the default that applies then.
+    const configuration = this.conversation(sessionId)?.configuration;
     if (configuration !== undefined) request.configuration = configuration;
     return request;
   }

@@ -14,6 +14,7 @@ import type { InternalInput } from "../../contracts/conversations/internal-input
 import type {
   ChatConfiguration,
   ConversationSnapshot,
+  SessionUsage,
   UiPart,
 } from "../../contracts/conversations/session-contract";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
@@ -47,13 +48,10 @@ import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { describeSubjects, rememberReply, rememberUserMessage, todoTarget } from "./chatMemory";
 import {
-  activeContextLimit,
   carriedWork,
   compactionNotice,
   refusedChatCommand,
   refusedChatCommandMessage,
-  sameModel,
-  sessionEnd,
 } from "./chatSessionPolicy";
 import {
   firstTime,
@@ -68,6 +66,7 @@ import {
   type Timeline,
 } from "./chatTranscript";
 import { chatNotesText } from "./chatForks";
+import { activeContextLimit, sameModel, sessionEnd } from "../../utils/chat-session-end";
 
 /** Characters of tool output that a new session gets when it has to finish a reply. */
 const carriedMaximum = 60_000;
@@ -278,6 +277,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       : [];
     const snapshot = piSnapshot({
       ...Struct.omit(shown(base), ["historyCursor"]),
+      usage: withLimit(base.usage),
       ...(earlier.cursor === undefined ? null : { historyCursor: earlier.cursor }),
       commands: base.commands.filter(({ name }) => !refusedChatCommand(`/${name}`)),
       streaming: base.streaming || running.size > 0,
@@ -290,14 +290,38 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     });
     return { ...snapshot, queuePaused: paused, activeTurnIds: [...running.keys()] };
   };
+  const withLimit = (usage: SessionUsage | undefined): SessionUsage => {
+    const next = configurationNow();
+    return {
+      ...(usage ?? {
+        tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        cost: 0,
+      }),
+      chatContext: {
+        limitTokens: activeContextLimit(configuredLimit(), contextWindow),
+        ...(current
+          ? { current: { changesModel: next !== undefined && changesModel(next) } }
+          : null),
+      },
+    };
+  };
   /** The model chosen for the next message, even while the current session has another. */
   const shown = (inner: ConversationSnapshot): ConversationSnapshot => {
     const next = configurationNow();
     if (!next || (current && !changesModel(next))) return inner;
     const { provider, modelId, integration, thinkingLevel, fastMode, preset, options } = next;
-    const name = inner.models.find((item) => item.provider === provider && item.id === modelId);
+    const sameIntegration = (inner.integration ?? "pi") === (integration ?? "pi");
+    const models = sameIntegration ? inner.models : [];
+    const name = models.find((item) => item.provider === provider && item.id === modelId);
     return {
-      ...Struct.omit(inner, ["integration", "preset", "options", "effectiveOptions"]),
+      ...Struct.omit(inner, [
+        "integration",
+        "preset",
+        "options",
+        "effectiveOptions",
+        ...(sameIntegration ? [] : (["integrationCapabilities"] as const)),
+      ]),
+      models,
       model: { provider, id: modelId, name: name?.name ?? modelId },
       thinkingLevel,
       fastMode,
@@ -356,7 +380,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         return;
       case "usage-updated":
         contextWindow = event.usage.context?.contextWindow ?? contextWindow;
-        emit(event);
+        emit({ ...event, usage: withLimit(event.usage) });
         return;
       case "part-removed":
         emit(event);

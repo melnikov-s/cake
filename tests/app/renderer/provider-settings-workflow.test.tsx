@@ -144,13 +144,13 @@ describe("Provider settings workflow without an active chat", () => {
     fixture.root.settingsStore.selectPage("providers");
     const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
     try {
-      expect(providerCard("remote · Anthropic").getByText("Remote · Sessions only")).toBeDefined();
+      expect(providerCard("remote · Anthropic").getByText("Remote")).toBeDefined();
       await act(async () => {
         await catalog.integrations.change({ id: "remote" });
       });
       expect(screen.getAllByRole("article")).toHaveLength(1);
       expect(providerCard("Anthropic").getByText("1 model")).toBeDefined();
-      expect(screen.queryByText(/Sessions and permanent chats|Sessions only/)).toBeNull();
+      expect(screen.queryByText("Pi")).toBeNull();
     } finally {
       view.unmount();
     }
@@ -167,9 +167,9 @@ describe("Provider settings workflow without an active chat", () => {
       },
       models: { list: async () => [model(), model({ integration: "remote" })], login },
     });
-    expect(providerCard("Anthropic").getByText("Pi · Sessions and permanent chats")).toBeDefined();
+    expect(providerCard("Anthropic").getByText("Pi")).toBeDefined();
     const remote = providerCard("remote · Anthropic");
-    expect(remote.getByText("Remote engine · Sessions only")).toBeDefined();
+    expect(remote.getByText("Remote engine")).toBeDefined();
     await fixture.user.click(remote.getByRole("button", { name: "Add API key" }));
     expect(login).toHaveBeenCalledWith(
       { integration: "remote", provider: "anthropic", authType: "api_key" },

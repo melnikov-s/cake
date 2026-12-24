@@ -80,6 +80,28 @@ function renderWorkspace(
     client: {
       projectSessions: { open: async () => undefined },
       cakeChats: { open: async () => undefined },
+      projectTodos: {
+        focus: async ({ id }) => ({
+          ranges: [
+            {
+              id: "1",
+              sessionId: chatId,
+              parts: [
+                {
+                  id: `${id}-prompt`,
+                  kind: "text",
+                  role: "user",
+                  text: `Task ${id.endsWith("0") ? "A" : "B"} prompt`,
+                  status: "complete",
+                  taskTodoId: id,
+                },
+              ],
+            },
+          ],
+          before: null,
+          linkedRefs: [],
+        }),
+      },
       browser: {
         open: async (sessionId) => browserState(sessionId),
         state: async (sessionId) => browserState(sessionId),
@@ -297,11 +319,11 @@ it.each<Mode>(["browser", "vscode"])(
     // The selection bar titles focus; the transcript has no task headings of its own.
     expect(expanded()).toEqual([undefined, undefined]);
     expect(companion.queryByRole("button", { name: /^Focus to-do:/ })).toBeNull();
-    expect(companion.getByText("Task A prompt")).toBeDefined();
+    expect(await companion.findByText("Task A prompt")).toBeDefined();
     expect(companion.queryByText("Task A answer")).toBeNull();
     expect(companion.queryByText("Task B prompt")).toBeNull();
     act(() => session.todos.selectConversation(items[1]!.id));
-    expect(companion.getByText("Task B prompt")).toBeDefined();
+    expect(await companion.findByText("Task B prompt")).toBeDefined();
     expect(companion.queryByText("Task A prompt")).toBeNull();
     expect(session.todos.focusedItemIds).toEqual([items[1]!.id]);
     act(() => session.todos.clearFocus());
@@ -310,6 +332,7 @@ it.each<Mode>(["browser", "vscode"])(
     expect(session.todos.transcriptFocusRequest).toBeUndefined();
     expect(companion.getByText("Task A answer")).toBeDefined();
     expect(companion.getByText("Task B answer")).toBeDefined();
+    await settleListLayout();
     await openTask();
     await f.user.click(companion.getByRole("button", { name: "All messages" }));
     expect(expanded()).toEqual(["true", "true"]);

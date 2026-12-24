@@ -1,4 +1,3 @@
-import { summaryReasonText } from "../lib/context-reset-text";
 import { useEffect, useRef } from "react";
 import { observer } from "r-state-tree/react";
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
@@ -11,8 +10,7 @@ import { Button } from "./ui/button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
-import { ContextTopicBrowser } from "./context-topic-browser";
-import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
+import { ChatSubjects } from "./chat-subjects";
 
 export const ContextInspector = observer(function ContextInspector({
   store,
@@ -22,48 +20,16 @@ export const ContextInspector = observer(function ContextInspector({
   usage?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const status = usage ? store.status : undefined;
-  const activeTokens = status?.totalTokens;
-  const headerTokens = activeTokens ?? store.estimatedTokens;
-  const summary = status?.lastSummary;
-  const topicMemory = store.usesTopicMemory;
-  const showOutline = !topicMemory || store.view === "context";
+  const { status, tokens, isPermanentChat } = store;
+  const headerTokens = tokens ?? store.estimatedTokens;
   const statistics: [string, string][] = status
     ? [
-        ["Active", status.totalTokens.toLocaleString()],
-        ["System", status.systemTokens.toLocaleString()],
-        ["Memory", status.memoryTokens.toLocaleString()],
-        ["Messages", status.messageTokens.toLocaleString()],
-        ["Baseline", (status.systemTokens + status.memoryTokens).toLocaleString()],
+        ["Tokens", (tokens ?? 0).toLocaleString()],
         ["Limit", status.limitTokens.toLocaleString()],
-        ["Model window", status.modelLimitTokens.toLocaleString()],
-        [
-          "Cache",
-          {
-            "likely-warm": "Likely warm",
-            "likely-cold": "Likely cold",
-            uncertain: "Uncertain",
-            unknown: "Unknown",
-          }[store.cache.state],
-        ],
+        ["Prompt cache", store.cacheLabel],
+        ["Next message", store.nextLabel],
       ]
     : [];
-  if (summary) {
-    statistics.push(
-      [
-        "Last context reset",
-        new Date(summary.completedAt).toLocaleString(undefined, {
-          dateStyle: "short",
-          timeStyle: "short",
-        }),
-      ],
-      [
-        "Context change",
-        `${summary.beforeTokens.toLocaleString()} → ${summary.afterTokens.toLocaleString()}`,
-      ],
-      ["Update reason", summaryReasonText[summary.reason][0]],
-    );
-  }
   useEffect(() => () => store.close(), [store]);
   const close = () => {
     store.close();
@@ -74,12 +40,9 @@ export const ContextInspector = observer(function ContextInspector({
       {usage ? (
         <ContextUsageButton
           ref={trigger}
-          system={store.status?.systemTokens}
-          memory={store.status?.memoryTokens}
-          messages={store.status?.messageTokens}
-          total={store.status?.totalTokens}
-          limit={store.status?.limitTokens}
-          cacheState={store.cache.state}
+          total={tokens}
+          limit={status?.limitTokens}
+          cacheState={store.cache?.state ?? "unknown"}
           detail={store.usageTooltip}
           onClick={() => store.show()}
         />
@@ -111,36 +74,20 @@ export const ContextInspector = observer(function ContextInspector({
                   <p
                     className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground"
                     title={
-                      activeTokens !== undefined
-                        ? "Estimated active context, including instructions, tools, memory, messages and tool results. Browsing earlier originals does not add them."
+                      tokens !== undefined
+                        ? "What the last reply was given, including instructions and tools. Reading earlier messages here adds nothing."
                         : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
                     }
                   >
                     {formatEstimatedContextTokens(headerTokens)} ·{" "}
-                    {activeTokens !== undefined ? "active context" : "current text"}
+                    {tokens !== undefined ? "active context" : "current text"}
                   </p>
                 )}
               </div>
               <div className="flex items-center gap-1">
-                {store.usesTopicMemory && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!store.canCompact}
-                    onClick={() => void store.compact()}
-                  >
-                    {store.compacting ? "Resetting…" : "Reset context"}
-                  </Button>
-                )}
                 <IconButton
-                  tooltip={
-                    showOutline
-                      ? "Refresh context"
-                      : store.topicBrowser.selected
-                        ? "Refresh topic history"
-                        : "Refresh topics"
-                  }
-                  disabled={showOutline ? store.loading : Boolean(store.topicBrowser.loading)}
+                  tooltip={isPermanentChat ? "Refresh messages" : "Refresh context"}
+                  disabled={isPermanentChat ? store.subjects.loading : store.loading}
                   onClick={() => void store.refreshView()}
                 >
                   <ReloadIcon />
@@ -150,43 +97,11 @@ export const ContextInspector = observer(function ContextInspector({
                 </IconButton>
               </div>
             </header>
-            {topicMemory && (
-              <div className="px-4 pt-3">
-                <SegmentedControlGroup size="sm" aria-label="Context view">
-                  <SegmentedControlButton
-                    size="sm"
-                    active={!showOutline}
-                    onClick={() => store.showView("topics")}
-                  >
-                    Topic memory
-                  </SegmentedControlButton>
-                  <SegmentedControlButton
-                    size="sm"
-                    active={showOutline}
-                    onClick={() => store.showView("context")}
-                  >
-                    Model context
-                  </SegmentedControlButton>
-                </SegmentedControlGroup>
-              </div>
-            )}
             <div
               className="min-h-0 space-y-3 overflow-auto px-4 py-3"
-              key={showOutline ? (store.loading ? "loading" : "context") : "topics"}
+              key={store.loading ? "loading" : "context"}
             >
-              {store.compacting && <LoadingSpinner label="Resetting context" />}
-              {store.compactionError && (
-                <Callout variant="error" role="alert">
-                  {store.compactionError}
-                </Callout>
-              )}
-              {store.compactionComplete && (
-                <p role="status" className="px-1 text-xs font-medium text-muted-foreground">
-                  Context reset.
-                </p>
-              )}
-              {!showOutline && <ContextTopicBrowser store={store.topicBrowser} />}
-              {showOutline && status && (
+              {status && (
                 <div className="rounded-lg border border-border/75 bg-card/50 p-2">
                   <table
                     role="table"
@@ -217,19 +132,11 @@ export const ContextInspector = observer(function ContextInspector({
                       ))}
                     </tbody>
                   </table>
-                  {summary && (
-                    <p
-                      data-slot="update-reason"
-                      className="mt-1.5 px-1 text-xs leading-snug text-muted-foreground"
-                    >
-                      <span className="text-foreground">Why context was reset:</span>{" "}
-                      {summaryReasonText[summary.reason][1]}
-                    </p>
-                  )}
                 </div>
               )}
-              {showOutline && store.loading && <LoadingSpinner label="Loading context" />}
-              {showOutline && store.error && (
+              {isPermanentChat && <ChatSubjects store={store.subjects} />}
+              {store.loading && <LoadingSpinner label="Loading context" />}
+              {store.error && (
                 <Callout variant="error" role="alert">
                   <span>{store.error}</span>
                   <Button
@@ -242,12 +149,12 @@ export const ContextInspector = observer(function ContextInspector({
                   </Button>
                 </Callout>
               )}
-              {showOutline && !store.loading && !store.error && store.sources.length === 0 && (
+              {!isPermanentChat && !store.loading && !store.error && store.sources.length === 0 && (
                 <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
                   No assembled context yet.
                 </p>
               )}
-              {showOutline && store.sources.length > 0 && (
+              {store.sources.length > 0 && (
                 <div className="space-y-1">
                   {store.sources.map((node) => (
                     <ContextInspectorNode key={node.id} node={node} store={store} />
