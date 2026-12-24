@@ -1111,11 +1111,6 @@ export function createSessionRuntimeHandle(input: {
       cancellableRuntimeOperation("inspectSession", (signal) =>
         shared.runtime.inspectSession(query, signal),
       ),
-    projectChatSections: () =>
-      call("projectChatSections", (runtime) => {
-        if (!runtime.projectChatSections) throw new Error("Not a Project Chat");
-        return runtime.projectChatSections();
-      }),
     history: (cursor) =>
       call("history", (runtime) => {
         if (!runtime.history) throw new Error("This conversation does not paginate history");
@@ -1178,26 +1173,6 @@ export function createSessionRuntimeHandle(input: {
               message: "Message editing is unavailable",
             }),
           ),
-    convertTopic: (topic) =>
-      call("convertTopic", (runtime) => {
-        if (!runtime.convertTopic) throw new Error("Only available in Project Chat");
-        return runtime.convertTopic(topic);
-      }),
-    setTopicState: shared.runtime.setTopicState
-      ? (change) =>
-          call("setTopicState", (runtime) => {
-            if (!runtime.setTopicState) throw new Error("Only available in permanent Cake chats");
-            return runtime.setTopicState(change);
-          })
-      : undefined,
-    resolveProjectChatRecovery: shared.runtime.resolveProjectChatRecovery
-      ? (request) =>
-          call("resolveProjectChatRecovery", (runtime) => {
-            if (!runtime.resolveProjectChatRecovery)
-              throw new Error("Only available in Project Chat");
-            return runtime.resolveProjectChatRecovery(request);
-          })
-      : undefined,
     setUserMessageMarkdown: (entryId, renderAsMarkdown) =>
       call("setUserMessageMarkdown", (runtime) =>
         runtime.setUserMessageMarkdown(entryId, renderAsMarkdown),
@@ -1256,18 +1231,6 @@ export function createSessionRuntimeHandle(input: {
     navigate: (entryId, options) =>
       execute("navigate", (runtime) => runtime.navigate(entryId, options)),
     compact: (instructions) => execute("compact", (runtime) => runtime.compact(instructions)),
-    compactMemory: Effect.fn("CakeSessionRuntimes.compactMemory")(function* () {
-      if ((yield* Ref.get(shared.activeTurns)).size > 0)
-        return yield* new SessionRuntimeError({
-          operation: "compactMemory",
-          message: "Wait for this chat to finish before compacting.",
-        });
-      yield* maintain("compactMemory", (runtime) => {
-        if (!runtime.compactMemory)
-          throw new Error("Memory compaction is only available for permanent chats.");
-        return runtime.compactMemory();
-      });
-    }),
     compactIfIdle: Effect.fn("CakeSessionRuntimes.compactIfIdle")(function* (instructions) {
       // Accepted work can precede the runtime's asynchronous preparation.
       if ((yield* Ref.get(shared.activeTurns)).size > 0) return { status: "busy" as const };

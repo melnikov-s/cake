@@ -390,17 +390,10 @@ describe("CakeSessionRuntimes", () => {
         assert.match(unsupported.message, /Idle-only compaction is unavailable/);
         const toolUnsupported = yield* Effect.flip(handle.toolPruneIfIdle());
         assert.match(toolUnsupported.message, /Idle-only tool pruning is unavailable/);
-        const memoryUnsupported = yield* Effect.flip(handle.compactMemory());
-        assert.match(
-          memoryUnsupported.message,
-          /Memory compaction is only available for permanent chats/,
-        );
         yield* handle.prompt("Preparing work");
         yield* Deferred.await(started);
         assert.deepEqual(yield* handle.compactIfIdle(), { status: "busy" });
         assert.deepEqual(yield* handle.toolPruneIfIdle(), { status: "busy" });
-        const memoryBusy = yield* Effect.flip(handle.compactMemory());
-        assert.match(memoryBusy.message, /Wait for this chat to finish/);
         yield* Deferred.succeed(release, undefined);
       }),
   );

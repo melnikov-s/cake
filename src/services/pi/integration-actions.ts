@@ -1,6 +1,3 @@
-import { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
-import { TopicStateChange } from "../../contracts/cake-chats/topic-label";
-import { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
 import { Effect, Schema } from "effect";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { PiPendingMessageReorder } from "../../contracts/conversations/pending-message-data";
@@ -66,23 +63,6 @@ export function piActions(handle: CakeSessionHandle) {
         optional(Schema.decodeUnknownSync(ProjectSessionPresentationMode), presentation),
         optional(Schema.decodeUnknownSync(ConversationResponseMode), response),
       ),
-    ...(handle.projectChatSections ? { projectChatSections: handle.projectChatSections } : null),
-    convertTopic: ([topic]) =>
-      handle.convertTopic?.(Schema.decodeUnknownSync(ProjectChatTopic)(topic)),
-    ...(handle.setTopicState
-      ? {
-          setTopicState: ([change]) =>
-            handle.setTopicState?.(Schema.decodeUnknownSync(TopicStateChange)(change)),
-        }
-      : null),
-    ...(handle.resolveProjectChatRecovery
-      ? {
-          resolveProjectChatRecovery: ([request]) =>
-            handle.resolveProjectChatRecovery?.(
-              Schema.decodeUnknownSync(ProjectChatRecoveryRequest)(request),
-            ),
-        }
-      : null),
     setUserMessageMarkdown: ([id, markdown]) =>
       handle.setUserMessageMarkdown(string(id), boolean(markdown)),
     queueCommand: ([command]) => handle.queueCommand(string(command)),
@@ -97,7 +77,6 @@ export function piActions(handle: CakeSessionHandle) {
       handle.setPiSetting(Schema.decodeUnknownSync(piSettingUpdateSchema)(setting)),
     navigate: ([id, options]) => handle.navigate(string(id), navigate(options)),
     compact: ([instructions]) => handle.compact(optional(string, instructions)),
-    compactMemory: handle.compactMemory,
     compactIfIdle: ([instructions]) => handle.compactIfIdle(optional(string, instructions)),
     toolPruneIfIdle: handle.toolPruneIfIdle,
     rename: ([name, onlyIfUnnamed]) =>

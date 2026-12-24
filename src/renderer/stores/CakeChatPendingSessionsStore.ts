@@ -1,8 +1,5 @@
 import { Store, child, createStore, observable, snapshot } from "r-state-tree";
-import type {
-  ChatConfiguration,
-  ModelPreset,
-} from "../../contracts/conversations/session-contract";
+import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { CakeChatSummary } from "../../contracts/cake-chats/cake-chat-data";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { PendingConversationStore } from "./PendingConversationStore";

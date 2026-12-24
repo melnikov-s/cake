@@ -59,7 +59,6 @@ export function messageSnapshots(
     const identity = {
       id: projectionId(ownerId, part.id),
       partKey: part.id,
-      taskFocus: part.taskFocus,
     };
     if (part.kind === "text") {
       const { entryId, subagentReport, ...fields } = part;
@@ -81,7 +80,6 @@ export function messageSnapshots(
               incompleteResponse: part.incompleteResponse,
               topicTitle: part.topicTitle,
               topic: part.topic,
-              projectChatInput: part.projectChatInput,
             }
           : null),
         responseToTurnIds: part.responseToTurnIds,

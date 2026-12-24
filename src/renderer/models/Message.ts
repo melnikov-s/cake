@@ -49,12 +49,10 @@ export class Message extends Model {
   scheduled: ScheduledOrigin | undefined;
   queuedInput: Extract<UiPart, { kind: "text" }>["queuedInput"];
   response: PromptCacheResponse | undefined;
-  taskFocus: UiPart["taskFocus"];
   taskTodoId: string | null | undefined;
   taskAttributionPending: boolean | undefined;
   topicTitle: string | null | undefined;
   topic: Extract<UiPart, { kind: "text" }>["topic"];
-  projectChatInput: Extract<UiPart, { kind: "text" }>["projectChatInput"];
   name: string | undefined;
   command: string | undefined;
   excludeFromContext: boolean | undefined;
@@ -106,7 +104,6 @@ export class Message extends Model {
     if (part.id !== this.partKey || part.kind !== this.kind) return false;
     this.sideChatImport = part.sideChatImport;
     this.originalHistory = part.originalHistory;
-    this.taskFocus = part.taskFocus;
     switch (part.kind) {
       case "context":
         this.title = part.title;
@@ -138,7 +135,6 @@ export class Message extends Model {
         this.taskAttributionPending = part.taskAttributionPending;
         this.topicTitle = part.topicTitle;
         this.topic = part.topic;
-        this.projectChatInput = part.projectChatInput;
         return true;
       case "skill":
         this.piId = part.entryId;
@@ -230,7 +226,6 @@ export class Message extends Model {
       ...part,
       ...(this.sideChatImport ? { sideChatImport: this.sideChatImport } : null),
       ...(this.originalHistory ? { originalHistory: true } : null),
-      ...(this.taskFocus ? { taskFocus: this.taskFocus } : null),
     };
   }
 
@@ -271,7 +266,6 @@ export class Message extends Model {
           response: this.response,
           ...(this.taskTodoId === undefined ? null : { taskTodoId: this.taskTodoId }),
           ...(this.taskAttributionPending ? { taskAttributionPending: true } : null),
-          ...(this.projectChatInput ? { projectChatInput: this.projectChatInput } : null),
           ...(this.topicTitle !== undefined ? { topicTitle: this.topicTitle } : null),
           ...(this.topic ? { topic: this.topic } : null),
         };

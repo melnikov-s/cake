@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect";
-import { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
 import {
   IdleCompactionResult,
   toolPruneUnsupportedMessage,
@@ -259,16 +258,6 @@ export function sessionCommands(
       );
     },
     editMessage: (...args) => send("editMessage", ...args),
-    ...(supports("projectChatSections")
-      ? { projectChatSections: () => command("projectChatSections", ProjectChatSectionIndex, []) }
-      : null),
-    convertTopic: (topic) => command("convertTopic", Schema.String, [topic]),
-    ...(supports("setTopicState")
-      ? { setTopicState: (change) => send("setTopicState", change) }
-      : null),
-    ...(supports("resolveProjectChatRecovery")
-      ? { resolveProjectChatRecovery: (request) => send("resolveProjectChatRecovery", request) }
-      : null),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
     inspectSession: (query) =>
@@ -286,7 +275,6 @@ export function sessionCommands(
     setPiSetting: (update) => send("setRuntimeSetting", update),
     navigate: (...args) => send("navigate", ...args),
     compact: (...args) => send("compact", ...args),
-    compactMemory: () => send("compactMemory"),
     compactIfIdle: (...args) => command("compactIfIdle", IdleCompactionResult, args),
     toolPruneIfIdle: () => command("toolPruneIfIdle", IdleCompactionResult, []),
     rename: (name, onlyIfUnnamed) =>

@@ -1,6 +1,5 @@
 import {
   coordinatorModelCatalog,
-  cakeDefaultModelConfiguration,
   isPiSelection,
 } from "../../contracts/model-presets/cake-model-selection";
 import { defaultPresetOrder, isActiveDefault } from "../../contracts/model-presets/default-presets";

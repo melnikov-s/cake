@@ -22,7 +22,7 @@ export const ProjectTopicBrowseRequest = Schema.TaggedUnion({
 export type ProjectTopicBrowseRequest = typeof ProjectTopicBrowseRequest.Type;
 
 const ProjectTopicLabel = Schema.Struct({ id: topicId, title: Schema.String, state });
-export interface ProjectTopicLabel extends Schema.Schema.Type<typeof ProjectTopicLabel> {}
+interface ProjectTopicLabel extends Schema.Schema.Type<typeof ProjectTopicLabel> {}
 
 const ProjectTopicPassage = Schema.Struct({
   ...source,

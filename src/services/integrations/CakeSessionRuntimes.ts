@@ -1,7 +1,3 @@
-import type { ProjectChatRecoveryRequest } from "../../contracts/cake-chats/project-chat-recovery";
-import type { ProjectChatSectionIndex } from "../../contracts/cake-chats/project-chat-sections";
-import type { ProjectChatTopic } from "../../contracts/cake-chats/project-chat-topic";
-import type { TopicStateChange } from "../../contracts/cake-chats/topic-label";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
 import type { IdleCompactionResult } from "../../contracts/project-sessions/session-compaction";
@@ -183,11 +179,6 @@ import type { SideChatHistory, SideChatHistoryImport } from "../pi/side-chat-his
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 
 export interface CakeSessionHandle {
-  readonly convertTopic?: (topic: ProjectChatTopic) => Effect.Effect<string, SessionRuntimeError>;
-  readonly setTopicState?: (change: TopicStateChange) => Effect.Effect<void, SessionRuntimeError>;
-  readonly resolveProjectChatRecovery?: (
-    request: ProjectChatRecoveryRequest,
-  ) => Effect.Effect<void, SessionRuntimeError>;
   readonly nativeRef?: string;
   readonly switchModel: (
     configuration: ChatConfiguration,
@@ -244,7 +235,6 @@ export interface CakeSessionHandle {
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
   ) => Effect.Effect<string, SessionRuntimeError>;
-  readonly projectChatSections?: () => Effect.Effect<ProjectChatSectionIndex, SessionRuntimeError>;
   readonly history?: (
     cursor: string,
   ) => Effect.Effect<
@@ -324,7 +314,6 @@ export interface CakeSessionHandle {
     options: { readonly summarize: boolean; readonly customInstructions?: string },
   ) => Effect.Effect<void, SessionRuntimeError>;
   readonly compact: (instructions?: string) => Effect.Effect<void, SessionRuntimeError>;
-  readonly compactMemory: () => Effect.Effect<void, SessionRuntimeError>;
   readonly compactIfIdle: (
     instructions?: string,
   ) => Effect.Effect<IdleCompactionResult, SessionRuntimeError>;

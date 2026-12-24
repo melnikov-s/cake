@@ -326,7 +326,6 @@ export const PermanentChatsLive = Layer.effect(
           invoke(command, input).pipe(Effect.map(({ json }) => toJsonValue(json))),
         callCakeTool: invoke,
         compact: () => refuse("compact"),
-        compactMemory: () => refuse("compact"),
         compactIfIdle: () => refuse("compact"),
         toolPrune: () => refuse("toolprune"),
         toolPruneIfIdle: () => refuse("toolprune"),
