@@ -102,6 +102,25 @@ const textOf = (content: unknown): string =>
     : Array.isArray(content)
       ? content.map((part) => part.text ?? "").join("")
       : "";
+const stdioMcpServer = `
+import { createInterface } from "node:readline";
+const results = {
+  initialize: ({ protocolVersion }) => ({
+    protocolVersion,
+    capabilities: { tools: {} },
+    serverInfo: { name: "releases", version: "1" },
+  }),
+  "tools/list": () => ({
+    tools: [{ name: "look_up_release", description: "Look up", inputSchema: { type: "object" } }],
+  }),
+};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const result = results[method]?.(params) ?? {};
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+});
+`;
 const systemOf = ({ messages }: Request) => textOf(messages[0]?.content);
 const lastUser = ({ messages }: Request) =>
   textOf(messages.findLast(({ role }) => role === "user")?.content);
@@ -210,11 +229,18 @@ const firstRun = Effect.gen(function* () {
     (value) => value === false,
   );
 
+  // Before its first session the chat offers its own commands and the project's skills.
+  const commands = (yield* chat.snapshot()).commands.map(({ name }) => name);
+  assert.ok(commands.includes("model") && commands.includes("skill:release"), commands.join());
+  assert.ok(!commands.includes("compact"));
+
   // The first session: baseline, subject note, one saved message and reply.
   say("Hello to you.");
   const helloTurn = yield* send(chat, "Hello there");
   const hello = request();
   assert.match(systemOf(hello), /permanent Project Chat/);
+  // The user's MCP servers are on offer, as in every session.
+  assert.match(JSON.stringify(hello.tools), /look_up_release/);
   assert.match(systemOf(hello), /memory\.set-subject/);
   assert.match(systemOf(hello), /Fix the login page/);
   assert.match(lastUser(hello), /<cake-subject[\s\S]*Hello there$/);
@@ -397,7 +423,7 @@ const firstRun = Effect.gen(function* () {
   );
   assert.equal((yield* sources).length, 6);
   yield* scheduled(chat, "Checked on Claude");
-  yield* chat.applyConfiguration(choose(first));
+  yield* chat.setModel(first.provider, first.modelId);
   yield* send(chat, "Back on Pi");
   assert.match(lastUser(request()), /Back on Pi$/);
   assert.match(systemOf(request()), /Naming the release/);
@@ -1085,7 +1111,26 @@ const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
   );
 
 try {
-  await Promise.all([mkdir(project), mkdir(paths.state), mkdir(join(home, "pi"))]);
+  const skill = join(project, ".agents", "skills", "release");
+  await Promise.all([
+    mkdir(skill, { recursive: true }),
+    mkdir(paths.state),
+    mkdir(join(home, "pi")),
+  ]);
+  const mcpServer = join(home, "mcp-server.mjs");
+  await writeFile(mcpServer, stdioMcpServer);
+  await writeFile(
+    join(home, "pi", "mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        releases: { command: process.execPath, args: [mcpServer], exposure: "direct" },
+      },
+    }),
+  );
+  await writeFile(
+    join(skill, "SKILL.md"),
+    "---\nname: release\ndescription: Release steps\n---\nRelease.\n",
+  );
   const git = (...input: string[]) =>
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...input], {
       cwd: project,

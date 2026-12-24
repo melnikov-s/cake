@@ -671,7 +671,8 @@ describe("permanent Cake Chat", () => {
           target: { sessionId, tools: cakeChatControlTools() },
           newSession: false,
         });
-        expect(options.runtime.tools).toEqual(["cake", "read", "bash", "mcp"]);
+        // A fixed list would leave out the MCP servers that the user configured.
+        expect(options.runtime.tools).toBeUndefined();
         expect(options.runtime.cakeChatPreferences?.()).toEqual(defaultCakeChatPreferences());
         const configured = configureCakeSessionRuntime({
           ...options.runtime,
@@ -1191,7 +1192,7 @@ describe("permanent Cake Chat", () => {
         target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
         newSession: true,
       });
-      expect(options.runtime.tools).toEqual(["cake", "read", "bash", "mcp", "edit", "write"]);
+      expect(options.runtime.tools).toBeUndefined();
       expect(options.runtime.allowedCakeOperations).toContain("sessions.create");
       expect(options.runtime.allowedCakeOperations).toContain("settings.cake-chat.get");
       expect(options.runtime.allowedCakeOperations).toContain("settings.cake-chat.update");

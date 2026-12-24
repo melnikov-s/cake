@@ -57,6 +57,9 @@ function renderChat(
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
   const handoff = Promise.withResolvers<void>();
+  const empty = async () => ({ steering: [], followUp: [] });
+  const steerQueuedMessage = vi.fn<Client["sessionChats"]["steerQueuedMessage"]>(empty);
+  const removeQueuedMessage = vi.fn<Client["sessionChats"]["removeQueuedMessage"]>(empty);
   const startSideChat = vi.fn<Client["cakeChats"]["startSideChat"]>(async () => {
     if (options.fail) throw new Error("Side chat service unavailable");
     if (options.queued) await handoff.promise;
@@ -66,7 +69,7 @@ function renderChat(
     projects: [projectRecord({ path: "/project", name: "Project" })],
     client: {
       artifacts: { effective: async () => [] },
-      sessionChats: { prompt },
+      sessionChats: { prompt, steerQueuedMessage, removeQueuedMessage },
       cakeChats: { start, startSideChat },
       discussionSessions: { setResolved: async () => ({ ...thread, status: "resolved" }) },
     },
@@ -156,6 +159,8 @@ function renderChat(
     prompt,
     start,
     startSideChat,
+    steerQueuedMessage,
+    removeQueuedMessage,
     thread,
     handoff,
     chat,
@@ -252,6 +257,18 @@ describe.each([
     await waitFor(() => expect(fixture.prompt).toHaveBeenCalledTimes(1));
     expect(fixture.prompt.mock.calls[0]![0]).toMatchObject({ sessionId, text: "Keep this here" });
     expect(fixture.startSideChat).not.toHaveBeenCalled();
+  });
+  it("steers and removes a queued message by its input, not by its row", async () => {
+    using fixture = renderChat(sessionId, { queued: true });
+    const target = { sessionId, partId: "10000000-0000-4000-8000-000000000003" };
+    await fixture.user.click(
+      screen.getByRole("button", { name: "Send now as steering: Waiting question" }),
+    );
+    expect(fixture.steerQueuedMessage.mock.calls[0]![0]).toEqual(target);
+    await fixture.user.click(
+      screen.getByRole("button", { name: "Cancel queued message: Waiting question" }),
+    );
+    expect(fixture.removeQueuedMessage.mock.calls[0]![0]).toEqual(target);
   });
   it("sends only the selected admitted queue ID, keeps the draft, and opens the resulting side chat", async () => {
     using fixture = renderChat(sessionId, { originalHistory: true, queued: true });

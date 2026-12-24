@@ -19,7 +19,7 @@ import {
 } from "../../contracts/agent/agent-list-data";
 import { ClientWorkspaces } from "../../services/clients/ClientWorkspaces";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
-import { PiAgentResources } from "../../services/pi/PiAgentResources";
+import { promptCommands } from "./promptCommands";
 import { AgentAvailability } from "../../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -122,37 +122,8 @@ export const loadStagedSlashCommands = Effect.fn("Projects.loadStagedSlashComman
   request: Payload<"load-staged-slash-commands">,
 ) {
   yield* requireAllowed(request.path);
-  const resources = yield* PiAgentResources;
-  const { skills, promptTemplates } = yield* mapProjectError(
-    "loadStagedSlashCommands",
-    resources.loadPromptResources({ workingDirectory: request.path }),
-  );
   return {
-    commands: [
-      ...promptTemplates.map((prompt) => ({
-        name: prompt.name,
-        description: prompt.description,
-        ...(prompt.argumentHint ? { argumentHint: prompt.argumentHint } : undefined),
-        source: "prompt" as const,
-        sourceInfo: {
-          path: prompt.path,
-          source: prompt.source,
-          scope: prompt.scope,
-          origin: prompt.origin,
-        },
-      })),
-      ...skills.map((skill) => ({
-        name: `skill:${skill.name}`,
-        description: skill.description,
-        source: "skill" as const,
-        sourceInfo: {
-          path: skill.path,
-          source: skill.source,
-          scope: skill.scope,
-          origin: skill.origin,
-        },
-      })),
-    ],
+    commands: yield* mapProjectError("loadStagedSlashCommands", promptCommands(request.path)),
   };
 });
 

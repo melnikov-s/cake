@@ -24,6 +24,7 @@ import {
 } from "../domain/cake-chats/chatTranscript";
 import { importDurableChat } from "../domain/cake-chats/importDurableChats";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
+import { promptCommands } from "../domain/projects/promptCommands";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
 import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
@@ -40,6 +41,7 @@ import {
 import { openIntegrationSession } from "../services/integrations/session";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
+import { PiAgentResources } from "../services/pi/PiAgentResources";
 import { PiModels } from "../services/pi/PiModels";
 import { coreChatOperations } from "../services/agent/runtime/core-chat-operations";
 import {
@@ -157,6 +159,7 @@ export const PermanentChatsLive = Layer.effect(
     const application = yield* ApplicationState;
     const imports = yield* DurableChatImports;
     const models = yield* PiModels;
+    const resources = yield* PiAgentResources;
     const lifetime = yield* Scope.Scope;
     const work = yield* makeChangeSignal();
     // The chat has no session file and no native session, so there is nothing to bind.
@@ -258,6 +261,9 @@ export const PermanentChatsLive = Layer.effect(
                   chat,
                   options,
                   emit,
+                  promptCommands: promptCommands(chat.workingDirectory).pipe(
+                    Effect.provideService(PiAgentResources, resources),
+                  ),
                   compose: (configuration) =>
                     provided(
                       composeInstructions(
@@ -307,7 +313,7 @@ export const PermanentChatsLive = Layer.effect(
         applyConfiguration: (configuration) =>
           provided(active.configure(configuration)).pipe(Effect.mapError(chatError("configure"))),
         setModel: (provider, modelId) =>
-          provided(active.adjust({ provider, modelId, integration: undefined })).pipe(
+          provided(active.chooseModel({ provider, modelId })).pipe(
             Effect.mapError(chatError("setModel")),
           ),
         setThinkingLevel: (thinkingLevel) =>

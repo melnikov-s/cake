@@ -24,7 +24,7 @@ export interface CakeMcpIntegrationOptions {
 
 /**
  * Supplies named, builtin, replaceable MCP/tool-search/codemode factories only
- * for primary Project Session runtimes and project investigators without a fixed
+ * for primary sessions, permanent chats and project investigators without a fixed
  * tool allowlist. Other auxiliary runtimes receive no factories, even when personal
  * MCP config exists. Investigators use normal MCP discovery; their mutation
  * prohibition is prompt policy, not a transport sandbox.

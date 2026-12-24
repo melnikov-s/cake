@@ -215,6 +215,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     options.builtinIntegrations,
   ).pipe(Layer.provide(Layer.merge(RegistryLive, BootstrapLive)));
   const GitLive = makeGitLive();
+  const AgentResourcesLive = makePiAgentResourcesLive(paths.piAgent);
   const PiLive = Layer.mergeAll(
     ModelsLive,
     RegistryLive,
@@ -225,14 +226,14 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
           Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),
         ),
       ),
-      Layer.provide(Layer.mergeAll(PlatformLive, StorageLive, ModelsLive)),
+      Layer.provide(Layer.mergeAll(PlatformLive, StorageLive, ModelsLive, AgentResourcesLive)),
     ),
     makeWidgetPackagesLive({ directory: join(paths.home, "widget-packages") }).pipe(
       Layer.provide(BootstrapLive),
     ),
     makePiSettingsLive(paths.piAgent).pipe(Layer.provide(BootstrapLive)),
     makeMcpSettingsLayer(paths.piAgent),
-    makePiAgentResourcesLive(paths.piAgent),
+    AgentResourcesLive,
     AgentAvailability.layer,
   );
   const ManagedWorktreesCapabilityLive = ManagedWorktreesLive.pipe(

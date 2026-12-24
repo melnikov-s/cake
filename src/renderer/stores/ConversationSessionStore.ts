@@ -597,7 +597,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   /** Queue rows have their own display namespace; public queue operations use turn IDs. */
   private queueTarget(partId: string) {
-    if (this.configurationStore.integration === "pi") return partId;
+    // Pi knows a queued message by its row, and a permanent chat's own queue by its input.
+    if (this.configurationStore.integration === "pi" && !this.configurationStore.permanentChat)
+      return partId;
     return this.runtimeQueuedPrompts.find((row) => row.id === partId)?.turnId ?? partId;
   }
 

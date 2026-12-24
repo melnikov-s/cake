@@ -11,11 +11,12 @@ import {
   Struct,
 } from "effect";
 import type { InternalInput } from "../../contracts/conversations/internal-input";
-import type {
-  ChatConfiguration,
-  ConversationSnapshot,
-  SessionUsage,
-  UiPart,
+import {
+  builtinSlashCommands,
+  type ChatConfiguration,
+  type ConversationSnapshot,
+  type SessionUsage,
+  type UiPart,
 } from "../../contracts/conversations/session-contract";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -112,6 +113,8 @@ export interface PermanentChatOptions {
   readonly options: CakeSessionRuntimeAcquireOptions;
   /** The complete text Cake adds to the system prompt of a session that starts now. */
   readonly compose: (configuration: ChatConfiguration) => Effect.Effect<string, unknown>;
+  /** The user's prompts and skills, which the chat offers before it has a session. */
+  readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], unknown>;
   readonly emit: (event: IntegrationEvent) => void;
 }
 
@@ -137,7 +140,10 @@ const withText = (input: IntegrationInput, text: string): IntegrationInput => ({
   text,
   ...(input.metadata ? { metadata: Struct.omit(input.metadata, ["internal"]) } : null),
 });
-const emptySnapshot = (chat: PermanentChat): ConversationSnapshot => ({
+const emptySnapshot = (
+  chat: PermanentChat,
+  commands: ConversationSnapshot["commands"] = [],
+): ConversationSnapshot => ({
   workspacePath: chat.workingDirectory,
   sessionId: chat.address,
   sessionFile: "",
@@ -147,7 +153,7 @@ const emptySnapshot = (chat: PermanentChat): ConversationSnapshot => ({
   availableThinkingLevels: [],
   streaming: false,
   diagnostics: [],
-  commands: [],
+  commands,
   compatibility: { resources: [], diagnostics: [] },
   extensionUi: { statuses: [] },
   tree: [],
@@ -177,6 +183,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   chat,
   options,
   compose,
+  promptCommands,
   emit,
 }: PermanentChatOptions) {
   const { scope: memoryScope, address } = chat;
@@ -246,7 +253,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     return waiting;
   };
   const present = (inner: ConversationSnapshot | undefined): IntegrationSnapshot => {
-    const base = inner ?? emptySnapshot(chat);
+    const base = inner ?? emptySnapshot(chat, idleCommands);
     contextWindow = base.usage?.context?.contextWindow ?? contextWindow;
     const received = sourceRows(
       base.parts,
@@ -350,13 +357,30 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     return started !== undefined && !sameModel(started, next);
   };
   let idle: Earlier = yield* page(chat);
+  let idleCommands: ConversationSnapshot["commands"] = [];
+  const readIdleCommands = Effect.suspend(() =>
+    (configurationNow()?.integration ?? "pi") === "pi" ? promptCommands : Effect.succeed([]),
+  ).pipe(
+    Effect.map((commands) => [
+      ...builtinSlashCommands.filter(({ name }) => runtime.slashCommands?.includes(name) ?? true),
+      ...commands,
+    ]),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read a permanent chat's commands", cause).pipe(
+        Effect.as(idleCommands),
+      ),
+    ),
+  );
   const snapshot = Effect.fn("PermanentChat.snapshot")(function* () {
     if (current) {
       times = yield* timeline(chat, current.source.sessionId);
       const { sessionId, parts } = current.earlier;
       if (sessionId !== undefined)
         earlierRows = withSubjects(parts, yield* timeline(chat, sessionId));
-    } else idle = yield* page(chat);
+    } else {
+      idle = yield* page(chat);
+      idleCommands = yield* readIdleCommands;
+    }
     return present(current ? yield* current.handle.snapshot() : undefined);
   });
   const publish = snapshot().pipe(
@@ -1074,17 +1098,24 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         ),
     },
   };
+  const adjust = (
+    change: Partial<ChatConfiguration>,
+    without: readonly ("integration" | "options" | "preset")[] = [],
+  ) =>
+    Effect.suspend(() => {
+      const configuration = configurationNow();
+      return configuration
+        ? configure({ ...Struct.omit(configuration, without), ...change })
+        : Effect.fail(new Error(missingCakeDefaultModel));
+    });
   return {
     session,
     configure,
     /** Changes one setting and keeps the others. */
-    adjust: (change: Partial<ChatConfiguration>) =>
-      Effect.suspend(() => {
-        const configuration = configurationNow();
-        return configuration
-          ? configure({ ...configuration, ...change })
-          : Effect.fail(new Error(missingCakeDefaultModel));
-      }),
+    adjust,
+    /** Chooses a Pi model by its name, also while the chat runs on another integration. */
+    chooseModel: (model: Pick<ChatConfiguration, "provider" | "modelId">) =>
+      adjust(model, ["integration", "options", "preset"]),
     sourceIds,
     /** Shows what changed in chat memory, such as the note of a merged side chat. */
     refresh: publish,
