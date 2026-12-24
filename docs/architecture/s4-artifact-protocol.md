@@ -49,7 +49,7 @@ artifact (explicitly clearing the target) or from another artifact (replacing it
 Closing the presentation alone sends no context change. Only the first outside
 send after a targeted send emits a clear notice; fresh conversations, viewing
 without sending, and subsequent outside sends do not. This transition is recovered
-from Pi's existing branch/inbox or Durable input originals, not window visibility.
+from Pi's existing branch/inbox, not window visibility.
 Revision metadata and exact references identify immutable content at submission, not fresh live content
 on later turns; current revisions and mutable widget state require fresh reads.
 Artifact metadata remains data, and target identity grants no additional access.
@@ -226,8 +226,7 @@ network requests, forms, and parent access remain disabled. Optional payload
 This is explicit geometry, not automatic content measurement.
 
 Publication and the first scope link use the existing artifact storage workflow.
-Regular Pi records its normal custom artifact pointer; Durable records successful
-`html.present` metadata in its original tool result, which also reconstructs the
+Pi records its normal custom artifact pointer, which also reconstructs the
 inline surface on history replay and result-only pages. Existing results can be
 shown again with `artifacts.present`. Static publication supplies no model-visible
 rendered pixels and must not be described as visual verification. Interactive
@@ -322,7 +321,7 @@ policy. Other failures propagate; an existing link's selection is never changed.
 Project Sessions continue to require an effective link before presentation.
 Regular Pi appends a metadata-only `cake.artifact/v1` pointer with
 `presentation: "selected-revision"`. Permanent chats retain exact metadata (including
-digest) in their successful `artifacts.present` Pi Durable tool-result original;
+digest) in the successful `artifacts.present` tool result of their session;
 the shared transcript projection recognizes only validated successful presentation
 results, including when the originating call is on another history page. There is
 no second transcript or renderer-only presentation event. Each call is an independent

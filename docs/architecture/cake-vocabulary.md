@@ -127,17 +127,15 @@ duplication, and loss; they are not global application versions.
 The Pi-owned conversation backing a materialized Cake Session. For regular Pi,
 this is the transcript identified by `PiSessionId` and represented by Pi's session
 files, with Pi-owned messages, tool history, branches, compaction, and format.
-Permanent Cake Chat instead uses Pi Durable's SDK-owned SQLite originals and
-checkpoints. The shared ownership term does not imply that Durable uses JSONL or
-`SessionManager`; see [Pi backends](./cake-architecture.md#pi-backends).
+A permanent chat runs on a chain of them; see
+[Pi backends](./cake-architecture.md#pi-backends).
 
 ### Pi Session Runtime
 
 A live, scoped Pi resource operating on a Pi Session. It accepts prompts and
 other runtime operations and emits live events. Releasing it does not delete
-the Pi Session. Regular-Pi turns and queues have runtime lifetime; permanent Cake
-Chat's persisted inbox and execution recovery follow the
-[Durable storage contract](./cake-storage.md#permanent-cake-chat), not the regular-Pi lifetime.
+the Pi Session. Turns and queues have runtime lifetime. A permanent chat keeps its own
+queue, so that it survives a change of session.
 
 ### Conversation
 
@@ -145,9 +143,7 @@ The transcript-bearing concept presented by Cake. Every materialized Cake
 Session has exactly one Conversation. Pi remains the durable authority for that
 Conversation's messages, tool history, branches, compaction, and transcript
 format. Cake projects purpose-built `ConversationSnapshot` and
-`ConversationEvent` values; raw SDK objects stay inside `src/services/pi` or
-`src/services/pi-durable`, according to the backend. Shared presentation does not
-require identical history-loading or recovery mechanics.
+`ConversationEvent` values; raw SDK objects stay inside `src/services/pi`.
 
 A Conversation is not a Cake Session: it does not own Project routing,
 lifecycle, relationships, review threads, or artifact links. A staged, unsent
@@ -229,9 +225,8 @@ session links carry individual cues without classifying or reordering to-dos.
 
 A permanent conversational assistant, either Global Chat or a Project Chat
 bound to one registered Project. Both use the same runtime, tools, conversation UI,
-and independently observed Conversation. Each scope owns separate Pi Durable
-originals, persisted inbox, checkpoints, topic associations, request inspection and side-chat
-Harness. Project Chat is not an ordinary task Project Session or a Session Family.
+and independently observed Conversation. Each scope owns separate sessions, dialogue,
+topics and side chats in [chat memory](./cake-storage.md#permanent-chat-memory). Project Chat is not an ordinary task Project Session or a Session Family.
 
 Global Chat retains its stable identity. A Project Chat's stable address derives
 from the registered project path and is discoverable through sessions.list/app.state.
@@ -264,8 +259,9 @@ Session the anchor can be at session, assistant-message, review or source scope.
 the Side Chat's transcript. Existing domain types and storage use `DiscussionSession`.
 
 Either permanent chat can also parent Side Chats, anchored to a whole
-message or a selected passage. A permanent chat’s Side Chat is a native fork of the parent’s
-Durable conversation after the anchored exchange. It continues from the parent’s
+message or a selected passage. A permanent chat’s Side Chat is a fork of the parent’s
+session after the anchored exchange, or starts from chat memory if the integration cannot
+fork. A fork continues from the parent’s
 exact context, separately from the parent, and keeps its quick-check tools. Both
 native forks and regular sidecars inherit their originating conversation's applicable
 permissions and tools, preserving explicit user restrictions. Their
@@ -372,9 +368,7 @@ coordinator owns correlation and settlement, not each workflow's product state.
 
 Cake's scoped adapter around **exactly one Pi Session Runtime for exactly one
 Cake Session**. It attaches the Cake Session kind's capabilities, hooks, and
-projection policy without replacing Pi's execution machinery. The backing engine
-is regular Pi or Pi Durable according to the Cake Session kind; this does not
-create a second Cake-owned engine or transcript.
+projection policy without replacing Pi's execution machinery.
 
 ### Cake Session Handle
 

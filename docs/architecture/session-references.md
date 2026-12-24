@@ -51,7 +51,7 @@ satisfies the operation's declared output schema. No typed output contract is
 silently weakened.
 
 Cross-session envelopes and generated notice headers are shortened in disposable
-provider context, both for regular Pi and Pi Durable. Persisted envelopes and
+provider context. Persisted envelopes and
 renderer provenance retain canonical routing metadata. This does not create a
 second transcript or modify Pi originals.
 

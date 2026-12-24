@@ -1,10 +1,10 @@
 # Cake storage ownership
 
 Cake stores Cake-owned facts in versioned documents through focused Effect
-Services. Regular Pi owns its session files and credentials; permanent Cake Chat
-uses Pi Durable's SDK-owned SQLite storage. Storage format, location, and migration
-never change authority. These engines intentionally have different persistence
-and recovery contracts, not two stores for the same transcript.
+Services. The integration owns its session files and credentials. Storage format,
+location, and migration never change authority. Cake keeps its own copy of only one kind
+of transcript: the dialogue of [permanent chats](#permanent-chat-memory), without tool
+calls and reasoning, because a chat outlives the sessions it runs on.
 
 ## Storage roots
 
@@ -42,7 +42,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── widget-sessions/
 │   ├── subagent-sessions/
 │   └── global-chat/
-│       ├── coordinator.sqlite     # Pi Durable; permanent Cake Chat
+│       ├── coordinator.sqlite     # Old Pi Durable history; imported once, never written
 │       └── scratch/               # Neutral working directory for Cake Chat read/bash
 ├── logs/
 │   └── worktrees/                 # <worktree name>.log: output of configured lifecycle commands
@@ -51,7 +51,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 ```
 
 This is an ownership-oriented root map, not an exhaustive file inventory. See
-[Permanent Cake Chat](#permanent-cake-chat).
+[Permanent chat memory](#permanent-chat-memory).
 
 `cache/artifact-projections` contains disposable, read-only, digest-verified
 exact-revision files derived from the authoritative artifact repository. Cache
@@ -84,7 +84,7 @@ it. `promptFile` can select an existing Markdown file beneath the prompts root.
 Each new prompt and duplicated preset gets its own file, independently of model
 identity. Removing a preset leaves its file intact.
 
-Regular Pi, Durable Cake Chat and bounded completions reread referenced files
+Sessions and bounded completions reread referenced files
 when composing guidance; externally edited contents therefore apply to the next
 prompt. Existing sessions resolve their selected preset identity against current
 configuration, so old inline context in Pi history does not override a configured
@@ -137,8 +137,7 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 ### Running a permanent chat on ordinary sessions
 
 `PermanentChatsLive` wraps the ordinary `CakeSessionRuntimes`. It answers for permanent chat IDs and
-`<chat>:side-chat:<uuid>` addresses, and passes every other session through. Until the cutover it is
-off unless `makeBackendLive` gets `permanentChatsOnSessions`; Pi Durable then runs the chats.
+`<chat>:side-chat:<uuid>` addresses, and passes every other session through.
 
 `permanentChat.ts` runs one chat on a chain of Pi or Claude sessions, its sources. The last one is
 current. A source is opened like any session, with the profile `ChatSourceSession`. Its tools know
@@ -189,11 +188,22 @@ The interface reads the same memory and saves nothing of its own.
   the next message will do. The inspector lists subjects with `sessionChats.chatSubjects`.
 - A side chat that could not fork gets the message it was opened on in its system prompt.
 
-`importDurableChats.ts` moves the dialogue that chats had on Pi Durable into these tables, once per
-chat. It only reads the old `coordinator.sqlite` files and leaves them on disk. An imported message
-keeps its old ID, so existing links to it work. Labelled messages go under their to-do or topic,
-and older ones under one topic per day. Tool calls, reasoning, images and side chats that were never
-merged are not imported.
+### Importing dialogue from Pi Durable
+
+Permanent chats used to run on Pi Durable, with a `coordinator.sqlite` per chat.
+`importDurableChats.ts` moves their dialogue into chat memory, once per chat, in the background
+when the backend starts. It only reads the old files and leaves them on disk.
+
+- `DurableChatImports` runs one import per chat and process. `PermanentChatsLive` waits for a chat's
+  own import before it opens or reads the chat, and starts it if its turn has not come yet.
+- The imported messages and their source, marked `pi-durable`, are written in one transaction. The
+  source is how the next start knows that the chat is done.
+- A failed import is logged. The chat opens without its old dialogue, and the next start tries again.
+- An imported message keeps its old ID, so existing links to it work. Labelled messages go under
+  their to-do or topic, and older ones under one topic per day. Tool calls, reasoning, images and
+  side chats that were never merged are not imported.
+- Those side chats stay in the list and can be closed, but opening or merging one fails with an
+  explanation. Their IDs end in a number instead of a UUID.
 
 ## Focused storage Services
 
@@ -225,7 +235,7 @@ than those helpers.
 ## Versioning and migration
 
 Every standalone Cake-owned stored document has an explicit envelope. This does
-not redefine Pi's JSONL or the Durable SDK's SQLite format:
+not redefine Pi's JSONL format:
 
 ```ts
 interface StoredDocument {
@@ -261,8 +271,7 @@ explicit recovery policy; they are never silently reinterpreted.
 
 Versioned files are the default. Introduce a database only when a concrete
 capability needs cross-record queries, multi-entity transactions, indexing,
-high write concurrency, or scale that files cannot support. Using Pi Durable's
-supplied SQLite adapter for Cake Chat does not change this Cake-owned storage default.
+high write concurrency, or scale that files cannot support.
 
 ### Completed to-dos
 
@@ -329,8 +338,7 @@ One backend process owns Cake's storage and live coordinators. Desktop IPC and
 network endpoints may share that acquired backend; separate Electron and Node
 backends must not concurrently use the same data directory. This is the
 [documented deployment assumption](../development/headless-backend.md#security-and-data-isolation),
-not a claim that all storage supplies cross-process locking. Pi Durable explicitly
-provides no database ownership lock across backend processes.
+not a claim that all storage supplies cross-process locking.
 
 Atomic file replacement protects one document. It does not atomically combine
 Cake metadata, a Git checkout, and a Pi transcript. A database transaction over
@@ -347,7 +355,7 @@ framework or an exactly-once guarantee:
 | Worktree landing — `worktreeLandings` and its process-scoped coordinator | Accepted work owns a repository queue slot independently of renderer lifetime                                                           | Queue position/progress are process-local; persisted conflict/squash-message pauses can be adopted, and merge-and-resolve intent remains durable until completion. See [worktree ownership](./effect-architecture.md#filesystem-git-worktrees-vs-code-and-terminals). |
 | Result reporting — response journal and delivery worker                  | Recipient transcript receipt, not queue insertion, confirms handoff                                                                     | Durable outbox intents retry with stable message identities and Pi consumption receipts. Active Project work is reconciled before interruption notices; digest receipts prevent reattaching an already-admitted update.                                               |
 | Scheduled Project messages — scheduled delivery workflow/storage         | The durable intent remains cancellable until delivery; normal Pi admission is the handoff                                               | Pending schedules persist; after handoff, primary-session admission recovery retains unfinished input intents. This is not a general idempotent command bus.                                                                                                          |
-| Permanent Cake Chat — Pi Durable                                         | SDK-owned admission, inbox, tasks, and checkpoints                                                                                      | Process-crash recovery follows the SDK contract; replay-unsafe Cake mutations require inspecting live state rather than blind repetition. See [Durable ownership](#permanent-cake-chat).                                                                              |
+| Permanent chats                                                          | Chat memory, the current session, and a recovery record of unfinished inputs                                                            | Startup offers unfinished inputs again. See [permanent chats](#running-a-permanent-chat-on-ordinary-sessions).                                                                                                                                                        |
 
 Surviving a client disconnect is not the same as surviving a backend restart.
 A lost acceptance receipt is uncertainty, not proof that an operation failed;
@@ -424,8 +432,8 @@ clears that metadata before Pi opens it. Neither operation moves or modifies
 the Pi transcript. Pi remains the transcript-format and session engine authority.
 
 `state/resolved-project-metadata/resolution.json` is a versioned index of resolved
-IDs keyed by their normal session directory. The permanent Durable coordinator
-has no resolve/archive lifecycle.
+IDs keyed by their normal session directory. A permanent chat has no
+resolve/archive lifecycle.
 Backend updates are serialized and atomically replace the metadata document.
 Catalogs read the IDs once per listing and exclude resolved sessions before
 opening Pi transcripts to derive titles; no LSM, transcript scan, or second
@@ -508,7 +516,7 @@ of a stopped queue does not turn it into automatically resumable work. Queue edi
 recovery intent before acknowledging.
 
 Cross-session inputs use the message ID as the admission ID. An already consumed or pending
-identity is not delivered again; permanent chats use Durable's idempotent request IDs.
+identity is not delivered again.
 Automatic reports use a separate deterministic message ID, never the worker's originating
 input ID, so recipient settlement cannot overwrite the worker's obligation. Queue withdrawal
 matches the recipient admission ID recorded by the delivery journal.
@@ -561,21 +569,10 @@ Project Session Side Chats and other regular-Pi sidecars use their narrower Pi r
 Cake stores review/message anchors and sidecar references, while sidecar replies
 remain only in their Pi Session files. Side Chats from Global Chat or Project Chat use the same
 `DiscussionSession` records, keyed by the parent chat's identity and location.
-Their transcripts are Pi Durable forks inside the parent chat's
-`coordinator.sqlite` (see below): the record stores only the fork's session ID
-(`<Cake Chat ID>:side-chat:<conversation ID>`) and no transcript file. A failed fork does not create a Side Chat. Legacy regular-Pi sidecars
-retain the fixed branch context captured at creation, not later parent messages.
-
-An explicit side-chat merge imports only new dialogue into the owning permanent
-chat's Pi Durable history, including when the source is a regular-Pi sidecar.
-Source entry identities and merge provenance live with the imported Pi originals,
-not in a Cake transcript mirror. Repeated merges do not duplicate messages; later
-merges append a new historical group at that point in the parent's conversation.
-The source remains independently usable. Imported requests are historical data,
-not newly admitted inputs, and imports start neither model turns nor tool calls.
-Attachment references receive parent-scoped access through the retained-input
-vault. Parent archive reads, and transcript presentation consume the same
-retained imported originals.
+The record stores the side chat's address and no transcript file. Its dialogue is in
+[chat memory](#permanent-chat-memory), apart from the main chat's until the user merges it.
+Merging starts neither model turns nor tool calls, and gives the main chat access to the
+side chat's attachments.
 
 Window state stores stable Cake/Pi identifiers and Working Directories, never
 absolute transcript filenames. Restart resolution asks Pi beneath the current
@@ -587,27 +584,20 @@ never stores provider secrets or utility-completion transcripts.
 
 ### Permanent Cake Chat
 
-The coordinator's sole transcript authority is Pi Durable's supplied SQLite
-adapter at `<CAKE_HOME>/pi/global-chat/coordinator.sqlite`. Project Chats use the same
-adapter at `<CAKE_HOME>/pi/project-chats/<sha256-of-registered-path>/coordinator.sqlite`.
-Each database has its own root, topic directory, inbox, request identity and native forks.
-Catalog discovery does not open unstarted project databases. It owns originals,
-inbox, execution checkpoints, and recovery. Cake does not implement a second SQL
-store, mirror JSONL, or archive the coordinator through Project Session storage.
-Its direct `read`/`bash` tools start in the disposable sibling `scratch/`
-directory, never a project root.
-The Context inspector reads the active SDK context without expanding history,
-starting a model request, or replacing the head. Its assembled-context view is
-separate from outbound request capture, which owns provider-transformed bodies.
+A permanent chat keeps its dialogue in [chat memory](#permanent-chat-memory) and runs on
+[ordinary sessions](#running-a-permanent-chat-on-ordinary-sessions). Their files are under
+`<CAKE_HOME>/pi/global-chat` and `<CAKE_HOME>/pi/project-chats/<sha256-of-registered-path>`,
+apart from the project's own sessions. The agent of a Project Chat cannot edit files: on Pi it
+has no edit tools, and on Claude Code a hook refuses them when they run.
 Application storage separately owns shared instructions, the active context limit,
 and the Subagent default model. The latter supports Inherit, Default preset,
 Utility, a preset, or a specific model; absence means Inherit.
-The permanent coordinator can read and update only its dedicated instructions with
+A permanent chat can read and update only its dedicated instructions with
 `settings.cake-chat.get` and `settings.cake-chat.update`. Updates use the existing
 application-state transaction, preserve other preferences, and require the exact
 previous instructions to reject stale replacements. The user-facing setting remains
 Settings → Application → Cake Chat → Cake Chat instructions. Saved changes apply to
-the next Chat message without a reload; they are never summarized into memory.
+the chat's next session, because a session's instructions never change.
 These application preferences remain shared by permanent chats, separate from per-project
 guidance. Only global Cake Chat exposes the shared-instruction writer, so Project Chat
 cannot mistake it for a project save.
@@ -620,7 +610,7 @@ Project settings dialog labels it **Project Chat instructions**, while the exist
 `settings.customInstructions` remains **Project Session instructions** for coding
 sessions only. Missing Project Chat guidance decodes to empty; existing user text
 is neither moved, copied, nor deleted, and the storage envelope remains version seven.
-The permanent chat rereads its registered project's guidance for each message.
+The permanent chat reads its registered project's guidance when it starts a session.
 Coding runtimes and global Cake Chat never include this per-project text.
 
 `settings.project-chat.get/update` require an exact registered `projectPath`,
@@ -647,206 +637,10 @@ Project Sessions use `project.settings.*` instead. All callers run the same back
 handler, so writes still require the Project's selected-project authorization
 (granted to every registered Project at startup and on registration).
 
-Side Chats fork the coordinator conversation with Durable `fork()` after the
-completed reply that closes the anchored exchange. The fork inherits Cake Chat's
-exact model context and agent (prompt, model and tools) as of that entry, runs on
-the coordinator's own Harness (one process owns the database), and survives
-restart with it. Side Chat dialogue stays separate unless the user explicitly imports it. The coordinator's
-run-boundary context reset, topic index, message count and snapshots consider
-only root changes. Side Chats use their own sender identity for messages and the
-parent’s authority for shared controls. Provider
-requests from a fork carry Cake Chat's provider session identity, so their first
-request reads Cake Chat's prompt cache. Durable treats a head marker as dropping
-the system prompt and would re-send a complete baseline system message after it.
-Cake Chat's run resets already carry the system message, so each reset is followed
-by an empty `pi.system` marker in the same commit: tool rounds and later runs extend
-the cached prefix, and Durable patches the prompt only when it really changes. A
-fork whose branch point predates that marker gets one in its creating commit, so
-its first request repeats Cake Chat's prefix exactly. That relies on Durable 1.1.0 prompt planning, which
-is experimental.
-
-Permanent Chat retains its active prefix on warm and uncertain turns. A likely
-expired cache may justify a topic-directory reset when there are topics; a
-restart alone does not. Regular Project Sessions do not acquire a
-cache-expiry compaction trigger. The context-policy document stores request/completion
-times, requested retention separately from resolved provider-payload policy, reported
-reads/aggregate writes and available five-minute/one-hour creation counters. Missing
-provider callbacks and legacy fields remain absent, not invented. Anthropic's rolling
-partial-prefix estimates retain one-hour creation evidence across requests/restart;
-unallocated mixed-TTL reads do not refresh either estimated clock. These estimates are
-not whole-prefix hits or confirmed remote expiry/eviction. OpenAI retention options and
-Bedrock cache points are retained separately, without borrowing Anthropic semantics.
-
-SDK automatic threshold/background compaction remains disabled. At the root provider
-boundary, an actual context-overflow error can trigger one blocking reset through the
-same topic reset path and one retry per admitted run input. The attempt marker is
-committed before recovery, so restart does not rearm it. Originals remain authoritative;
-current user input and tool call/results stay verbatim and ordered, without rerunning
-tools. Repeated overflow or an irreducible current input fails visibly.
-
-Reaching the context limit partway through a reply resets the same way and continues
-that reply. The new head keeps this turn's user messages and its tool rounds, each call
-with its results. When they take more than half the limit, the oldest rounds leave first
-and the head says how many calls already ran; the newest round always stays, because the
-model has not read it yet. A reply's reported usage measured the context it was sent
-with, so its copy in a new head carries none: counting it would make every mid-reply reset
-look too large. If the provider still measures a compacted reply at the limit and another
-reset would not bring it under, the turn ends once with an error naming the system
-prompt, the messages or the tool results as too large. Those errors give sizes as "500k":
-Durable retries an error whose text contains a bare HTTP status such as 500.
-
-Admission reserves
-model output room (by default up to 16,384 tokens, capped by model output capacity), and
-the request output cap uses that same reserve.
-Side-chat requests retain their separate SDK behavior rather than mutating the root head.
-
-The Context inspector's **Reset context** action applies the same topic handoff
-without waiting for cache expiry or generating a reply. A busy chat rejects the
-request. Failed preparation or a changed context leaves the original head intact.
-
-#### Topic recall in Global Cake Chat and Project Chat
-
-Each chat has one Pi conversation and composer. A topic is a subject that may never
-need coming back to; a to-do is work to finish. Both are open or closed, and every new
-human message is filed in exactly one place while it is answered: an open to-do, an
-open topic, or a new topic. A topic that became a to-do keeps remembering that to-do's
-messages while it stays open, so its history is not split.
-
-The answering model names the place in a hidden label (see
-[attribution](cake-architecture.md)). Cake checks it against what is open right now:
-
-| The label says                                | The message goes to                                                           |
-| --------------------------------------------- | ----------------------------------------------------------------------------- |
-| An open to-do                                 | That to-do. No topic is created for it.                                       |
-| `recallTopicId` of an open topic              | That topic                                                                    |
-| `recallTopicId` of a closed topic             | A new topic, using the label's title or the closed topic's                    |
-| `newTopic` with a title                       | A new topic                                                                   |
-| Same subject as the previous message          | The previous message's topic. After a to-do, one topic titled like that to-do |
-| Same subject, but that topic has since closed | A new topic with the same title                                               |
-| Nothing usable                                | Its own new topic, "Untitled topic", until it is named                        |
-
-No path links a new message to a closed topic; `topic_link` can still add an original from
-before it closed. Explicitly reopening it with
-`topic_set_state` or from its heading makes it available again; if the same turn's label
-had named it while it was closed, the message moves there. A message that closes the
-topic it was continuing is filed there first. Looking up, searching or reading a closed
-topic files nothing.
-
-**Missing or invalid labels.** The untitled topic is separate, so a follow-up that
-"continues the previous message" stays with it instead of falling into the topic before
-it. `TaskAttributionDoc.unlabelled` lists such messages. They are settled in this order:
-
-1. A label at the start of the reply's next text after a tool call, at no cost.
-2. A tool that links the message to a to-do, at no cost.
-3. One small model request after the reply has ended. It uses the utility model, or the
-   chat's own model at its lowest effort when none is set. It sees the message, the start
-   of the reply, the previous message and the open topic and to-do titles. Its answer is
-   checked like a label: an ID that is not open now becomes a new topic.
-
-A message known to start a new subject, but without a usable title, only asks for the
-title. A failed request is retried after a later reply or a restart, three attempts in
-all; after that the topic stays open and untitled, and a follow-up's label can still name
-it. Messages with a normal label never cause a request, and no reply waits for one. When
-an untitled topic turns out to be an existing one, its messages and links move there and
-the old ID keeps pointing to it (`mergedInto`). A reply stopped before any text files its
-message the same way.
-
-An assistant original is linked only through its exact Pi generation inputs. Legacy
-history is not assigned by title, time, or proximity. Messages with attachments or images
-are filed like any other, but only plain dialogue enters the search corpus.
-`topic_link` can explicitly add the same eligible original to multiple topics,
-including authorized Project Sessions in the owning Project Chat. Global Cake Chat only links its own dialogue. It neither grants access nor
-imports the rest of that session.
-
-`project-topics.sqlite` contains derived FTS5 token postings, indexing progress
-and topic/source joins. Pi retains the originals and each chat's topic
-registry in each conversation. `topics_search` uses BM25 over bounded overlapping passages and returns
-up to eight distinct original refs by default, with offsets in the visible dialogue
-projection. Compare several hits, then read topic history in transcript order to
-check later decisions or corrections regardless of their search rank. Search can filter to
-one topic across linked sessions, to open or closed topics with `state`, or cover all of
-the owning chat's topics. `topics_list`, `topic_sessions`, and `topic_history` expose a
-bounded directory, linked sessions and exact originals. History groups by session
-ID and preserves Pi entry order inside each session, regardless of link order or
-message timestamps. No matching result is not proof of absence: coverage is
-explicit, lexical, and capped at the first 32,000 UTF-16 units per original.
-Page original reads beyond that cap if needed.
-
-This corpus excludes tool/reasoning/attachment content and automatic inputs;
-external source access is checked against current project ownership and private
-session/recipient policy before retrieval. It is not a new browsing permission.
-Search re-reads the original and omits missing or inaccessible sources. New
-postings store a passage length and fingerprint, not a second body, so a passage
-changed out of band under the same ID is also suppressed rather than returned
-for a stale match. Legacy prototype postings have no fingerprint and can rank
-live passages using old terms. Stale postings and explicit links are not pruned:
-they may affect ranking or use search candidate slots, and replacement text is
-not indexed under the same ID. Normal Pi edits create new originals; link those
-explicitly rather than silently transferring the old membership.
-
-New `topics_search` and `topic_history` tool results keep ordered source IDs,
-UTF-16 ranges, full visible-original fingerprints, and pagination metadata in the
-Pi result record, not dialogue text. Both chats' reset/delta handoffs also keep
-recent excerpts as ranges. Before a root model request, Cake rechecks ownership,
-links and source identity and materializes only the selected ranges in memory.
-Reopened context uses the same check, without rerunning search or substituting a
-new result at the old range. Missing, changed, or unauthorized ranges are not
-sent. Context budgeting uses the materialized request, not the stored handles.
-Archives still show raw durable records (including historical inline results);
-archive tools do not expand new references into more persisted tool output.
-
-Neither chat uses a summary model or a summary tree. At the first root provider
-request or manual context reset after
-upgrade, an existing chat can carry up to four 300-character leads from a committed
-summary head or up to eight directly referenced retained nodes. The leads are optional,
-fit after the topic context, and are not topic links or evidence. The cutover marker
-commits atomically with the replacement head, even with no leads. An interrupted
-request reuses that head; a later reset discards the leads without reading old summary records again.
-No originals or legacy index data are deleted or backfilled. Old untagged originals
-and exact tool records remain available via `archive_search` and `archive_read`.
-
-On upgrade, Cake imports a still-matching foreground pause separately from the
-summary leads. The paused input and queued follow-ups keep their original SDK
-receipts. Opening the chat does not replay it or drain the queue. **Reset and
-continue** admits one Pi continuation for that input, leaving queued follow-ups
-behind it. **Stop paused turn** abandons recovery and leaves follow-ups paused.
-Restart resumes an authorized continuation, not an unanswered legacy pause.
-Superseded and stopped failures are never offered as a recovery choice.
-
-Topic state is independent of to-do status, and nothing closes a topic automatically.
-The user closes or reopens one from its transcript heading or the Context inspector's
-Topics list (`sessionChats.setTopicState`); at the user's direction the model uses
-`topic_set_state`. Stored states stay `active` and `resolved`. Historical search, links
-and originals survive either state.
-A reset supplies all active topic IDs and titles that fit the request, with the
-current topic first and no fixed topic count. Up to four recent exact excerpts
-use only the room left after the complete directory. If the request cannot fit
-every topic, it reports the omitted count; page `topics_list {state:"active"}`
-for the rest. Between resets the next input appends only changed topics,
-current-topic selection, and previously omitted active IDs/titles as space
-returns, preserving the cached prefix. Directory coverage and lifecycle revision
-persist separately: an omitted topic stays pending across a restart, and an
-explicit resolve or reopen is applied before any reveal. The model is not told about
-closed topics up front. `currentTopicId`, or `currentTodoId` when the chat also has
-topics, says where the previous human message went; labels are stripped from history, so
-the model cannot see its own. Changes that cannot fit
-remain pending; a new reset folds them into the active-only directory. Earlier
-partial heads without coverage metadata recover from their committed directory
-and lifecycle blocks, not from inferred summaries. Looking up or discussing a
-closed topic does not reopen it.
-
-The directory uses durable metadata and originals, not inferred summary text.
-Both permanent chats reset deterministically at the context limit or on provider overflow.
-A likely expired cache can also refresh a topic directory, but an uncertain cache
-or a directory with no topics does not discard the verbatim prefix on its own.
-
-#### Original archive
-
-`archive_search` and `archive_read` browse original dialogue and exact tool
-records from the owning conversation or visible fork history. They do not consult
-or rebuild a summary index. Searching one chat never searches another. A fork sees
-its inherited prefix and its own originals, not later parent or sibling messages.
-Use `messages.read` for an already-known exact reference.
+Side Chats fork the chat's session after the completed reply that closes the anchored
+exchange, and keep its exact prompt, model and tools, so that their first request reads its
+prompt cache. If the integration cannot fork, they start from the memory baseline. Side Chats
+use their own sender identity for messages and the parent's authority for shared controls.
 
 Automation notes are intentional, exact text shared across runs of the same
 saved automation. The Notes pane browses them with source-session identity, and

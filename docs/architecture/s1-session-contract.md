@@ -4,11 +4,9 @@ A **Cake Session** is the abstract Cake domain entity for one conversational
 session. The [Cake glossary](./cake-vocabulary.md) distinguishes Project Sessions,
 permanent chats, Side Chats, Subagent Sessions and Automation Sessions. Every materialized Cake Session has exactly one
 **Conversation** backed by exactly one Pi Session; Pi remains the durable
-transcript authority. This common ownership does not imply one storage engine:
-Project and regular-Pi auxiliary sessions use coding-agent session files, while
-the permanent coordinator uses [Pi Durable](./cake-storage.md#permanent-cake-chat).
-The JSONL, branching, queue, and lifecycle details below describe Project Sessions,
-not a replacement contract for that coordinator.
+transcript authority. A permanent chat is the exception: it runs on
+[one session after another](./cake-storage.md#running-a-permanent-chat-on-ordinary-sessions).
+The JSONL, branching, queue, and lifecycle details below describe Project Sessions.
 
 A **Project Session** is the top-level Project-associated aggregate root users
 open from the sidebar. It has one primary Conversation and coordinates or

@@ -1,6 +1,6 @@
 # Cake development
 
-Cake is Pi's desktop GUI. Pi owns execution/transcripts; Cake owns workflows/presentation. Never persist a second transcript.
+Cake is Pi's desktop GUI. Pi owns execution/transcripts; Cake owns workflows/presentation. Never persist a second transcript, except the dialogue of permanent chats in `chat-memory.sqlite`.
 
 Current explicit user direction overrides Cake workflow defaults, including family channels/check-ins, not security boundaries or tool limits. No instruction-file edit or repeated approval needed. Name concrete limits; verify execution, not just posting. Poll only when requested; cancel check-ins on completion/stop.
 

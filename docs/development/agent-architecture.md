@@ -102,11 +102,10 @@ Project investigators, including context-forked subagents, load them afresh;
 inherited conversation history is not current instruction authority. Existing
 worktrees need the updated file before newly loaded prompts can include it.
 
-Permanent Project Chat does **not** load `AGENTS.md`: its resource loader in
-`src/services/pi-durable/durable-chat-commands.ts` disables context files.
-`src/domain/cake-chats/cakeChatRuntime.ts` instead appends the registered project's
-**Project Chat instructions** setting on each message. Changing the repo file
-therefore does not update a live or future Project Chat prompt.
+Permanent Project Chat is not told to follow `AGENTS.md`. `src/layers/PermanentChats.ts`
+composes everything Cake tells its session, including the registered project's
+**Project Chat instructions** setting, once when the session starts. Changing the setting
+therefore takes effect with the chat's next session.
 
 To cover Cake's permanent Project Chat without changing other projects, a user
 must append the **Own the product while dogfooding** section from `AGENTS.md` to
@@ -124,18 +123,18 @@ gap. Delivered instructions are not a guarantee of model compliance.
 
 ## Personal instruction scopes
 
-Settings → Prompts separates universal Global instructions from Durable-chat,
-User-session and Delegated-session instructions. Global guidance is read at each
-turn for permanent chats, normal sessions, private
+Settings → Prompts separates universal Global instructions from permanent-chat,
+User-session and Delegated-session instructions. A permanent chat reads Global guidance when
+it starts a session. It is read at each turn for normal sessions, private
 subagents and automation runs. Normal sessions select scope from persisted
 `SessionPurpose`, not parentage; takeover selects User-session guidance on the next
 turn. Private subagents always select Delegated-session guidance, including seeded
 context forks. Automations receive global guidance plus their own role-specific instructions, not normal-session guidance. Utility completions
 such as titles, summaries and classifiers are not conversational sessions.
 
-Durable-chat instructions reuse `cakeChatPreferences.instructions` and the existing
+Permanent-chat instructions reuse `cakeChatPreferences.instructions` and the existing
 `settings.cake-chat.*` controls without copying or moving saved text. They apply to
-Global Cake Chat, permanent Project Chats and their Durable side chats. Normal Project Session side chats select User-session guidance, even
+Global Cake Chat, permanent Project Chats and their side chats. Normal Project Session side chats select User-session guidance, even
 when branching delegated work. Global and project-specific settings remain in
 their existing fields; new user/delegated fields decode to empty for old documents.
 No live-settings rewrite is needed. Project Chat guidance and coding-project
@@ -143,17 +142,13 @@ guidance retain their distinct existing routing.
 
 ## Core ownership rules
 
-- Pi owns agent sessions, transcript history, model/provider state, and execution.
-  Regular Project Sessions use Pi's coding agent and JSONL history, branching,
-  and compaction. Permanent Cake Chat intentionally uses Pi Durable's SDK-owned
-  SQLite originals, inbox, checkpoints, and recovery; shared presentation does
-  not imply identical engine or persistence mechanics.
+- Pi, or another integration, owns agent sessions, transcript history, model/provider
+  state, and execution. Permanent chats run on such sessions, one after another.
 - Cake owns the desktop application model, project/session navigation, renderer
   projections, window and workflow state, artifacts, reviews, and other
   GUI-specific persistence. Never create a second Cake-owned copy of
-  a Pi transcript.
-- `src/services/pi` is the regular-Pi Service boundary; `src/services/pi-durable`
-  contains the permanent coordinator's Durable adapter. Other Cake modules use
+  a transcript. The one exception is the dialogue of permanent chats in chat memory.
+- `src/services/pi` is the Pi Service boundary. Other Cake modules use
   Cake-owned values and domain operations rather than raw SDK objects.
 - The shared backend owns Pi runtimes, filesystem access, and persistence.
   Electron main hosts it locally and adds native capabilities; remote Electron

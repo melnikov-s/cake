@@ -331,12 +331,12 @@ an already-dispatched desktop request; that desktop work remains bounded by its
 native deadline. Timers also cannot fire while the host event loop is blocked.
 
 All Cake commands also have a **five-minute maximum caller wait** at
-`CakeOperationRegistry.invoke`, shared by registered Pi tools, Durable chats and
+`CakeOperationRegistry.invoke`, shared by registered Pi tools, permanent chats and
 internal/direct Cake dispatch. This includes execution and result projection;
 earlier caller cancellation and shorter native deadlines still win. There are
 no automatic retries. The only time not counted is an `interview.open` question
 waiting for the user: `waitForPerson` in `cake-operation-deadline.ts` pauses the
-budget, including the outer one of a Durable chat, and resumes it after the answer. Even handlers that ignore cancellation
+budget, including the outer one of a permanent chat, and resumes it after the answer. Even handlers that ignore cancellation
 cannot hold the caller indefinitely. As with native deadlines, a blocked host
 event loop can delay the timer; this is not process preemption.
 
@@ -465,9 +465,9 @@ paths do not. The editor listener serves only active editor leases, not app asse
 ## Disconnects and recovery
 
 - Accepted turns continue after clients disconnect or sharing is disabled. **Stop**
-  is separate. Regular-Pi Project turns and queues do not survive backend restart as
-  live work. Permanent Cake Chat instead has Pi Durable-owned checkpoints and inbox
-  recovery; reconnecting the transport supplies neither engine's execution recovery.
+  is separate. Turns do not survive a backend restart as live work. Startup recovery offers
+  unfinished inputs again, for Project Sessions and permanent chats alike; reconnecting
+  the transport recovers no execution.
 - Reconnect refreshes authoritative state without replaying mutations. If a send
   receipt is lost, inspect refreshed history before deliberately keeping or discarding
   the draft for resend. An uncertain receipt is not proof the prompt was rejected.

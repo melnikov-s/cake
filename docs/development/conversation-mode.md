@@ -56,11 +56,9 @@ alone confirms neither playback nor hearing. The observation is model context on
 submission, not editable text or an inherited preference.
 
 - **Project Sessions (plain Pi)** read the previous mode from the active Pi branch.
-- **Cake Chat (Pi Durable)** records each input's mode in its durable admission metadata
-  and reads the newest Cake input's mode from the durable inbox, then history. The decision
-  is made once at admission and stored with the submission, so restarts recover the mode,
-  and Durable's request-ID dedup never duplicates a voice turn. Worker reports and other
-  sessions' messages keep the current mode without adding guidance.
+- **Permanent chats** pass each message to their current session, which records its mode like
+  a Project Session does. Worker reports and other sessions' messages keep the current mode
+  without adding guidance.
 
 ## Speech input and text processing
 

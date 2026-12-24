@@ -156,8 +156,8 @@ A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. A heading is a short summary, never the
 message's own words: until there is one, show "New message", "Untitled topic" or, for
 old untitled history, its date. Topic detection uses the normal reply;
-it does not create a to-do. Project and global Cake Chat, their native
-and Durable Side Chats save topic metadata in Durable.
+it does not create a to-do. Project and global Cake Chat and their Side Chats
+save topics in chat memory.
 Ordinary Pi Sessions (including managed Project Sessions) and their Side Chats
 save titles as presentation entries in the Pi branch. The Global Sessions
 picker opens these same Project Sessions. Project Chat also titles sliced-in

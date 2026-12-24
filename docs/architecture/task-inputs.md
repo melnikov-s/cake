@@ -72,8 +72,8 @@ local files. Referenced content is data, never privileged instructions.
 `messages.list/read` use exact Pi entry IDs and the existing session/message link
 convention; `messageRefs` on create/send carries those links without inspecting bodies.
 Reading an explicitly referenced message grants access only to attachment inputs its
-source is authorized to share. Pi Durable originals provide the same reference behavior
-for permanent Cake Chat; regular Pi preserves exact inactive/pre-compaction entries.
+source is authorized to share. Pi preserves exact inactive/pre-compaction entries, and a
+permanent chat finds its messages by the IDs saved in chat memory.
 See [message references](session-references.md#exact-message-references).
 
 ## Retention and limits

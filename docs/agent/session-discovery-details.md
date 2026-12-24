@@ -22,5 +22,5 @@ Compact sessions rows include id/status/lifecycle/outcome/tokens/cache/age/ttl a
 tokens (K/M) estimates active model-visible context, including summaries but not originals hidden behind them, never lifetime history/billing.
 age is recorded model activity, not mtime. cache is warm, expired? (estimated window elapsed) or ?; ttl is estimated remaining time when creation-token evidence exists, negative after expiry, ? when unknown.
 No field proves cache hit/miss; only a prefix may be reusable. Size/activity may lag. Never wake a session to ask size.
-Regular estimates use persisted active Pi projection after pagination without runtime start. Permanent chats use Pi Durable's committed active head, not all history; older/unstarted chats may be unknown and next independent runs rebuild bounded memory.
+Regular estimates use persisted active Pi projection after pagination without runtime start. A permanent chat reports its current session, not all history; an unstarted chat is unknown.
 sessions.info supplies identity/deepLink/workspace/effective lifecycle/outcome/activity metadata, not transcript/context reads.

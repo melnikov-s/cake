@@ -218,7 +218,7 @@ boundary also requires a Pi entry identity: already-visible FYIs beside a queued
 are not consumed originals, even though their display rows have user role and no queue
 badge. Consumed automatic updates retain their transport's Pi identity, so a newer
 consumed update still invalidates older replies. Reasoning,
-context, tools, queued inputs and planned final answers are not evidence. Durable appends the
+context, tools, queued inputs and planned final answers are not evidence. Pi appends the
 assistant original before starting its tool round; a whole turn need not finish first.
 Acknowledgment pages Pi-owned originals back to the latest consumed input when the bounded
 GUI snapshot starts mid-turn. It stops at that boundary, never broadening eligibility to
@@ -233,10 +233,7 @@ Omission, failure, abort and restart leave the workflow obligation intact. Handl
 removes pending payloads and retains small conversation-scoped ID/evidence receipts, so
 retries cannot duplicate handled results. Exact conversation history remains solely Pi-owned.
 
-Durable memory labels embedded handoffs as received work, separately from the real user
-input; provenance and pending-at-intake are supplied to compression. Historical intake is
-not current communication state: the durable workflow inbox/receipts remain authoritative
-even if a lossy summary drops details, and pending reminders are reattached on user turns.
+A permanent chat gets its pending reports again with the next user message.
 This does not reconstruct reports already removed by older admission-based delivery.
 
 ### Workboard delivery and quiet decisions

@@ -135,9 +135,7 @@ workingDirectoryTerminals
 
 Shared conversation functions live in `conversations`; Project Sessions, Cake
 Chat Sessions, Side Chats, Automation Sessions and Subagent Sessions do not implement
-parallel Cake-owned conversation engines. Regular Pi and Pi Durable are distinct
-external backends behind these shared operations; their persistence and recovery
-guarantees remain different. Kind-specific modules own creation (`start`),
+parallel Cake-owned conversation engines. Kind-specific modules own creation (`start`),
 lifecycle, catalog metadata, and the acquire options that attach Cake policy to
 the shared conversation hooks (`admitTurn`, `onSessionChanged`,
 `onTurnSettled`). Once a Project Session, permanent chat or Side Chat exists, the
@@ -451,12 +449,9 @@ for integration status.
 ## Pi services
 
 Cake exposes focused Pi capabilities, not one god service. `PiLive` supplies the
-regular coding-agent integration; `BackendLive` also provides `CakeChatDurable`
-for the permanent coordinator. Raw SDK types stop in `services/pi` or
-`services/pi-durable`, respectively. The latter uses Pi Durable's SQLite adapter,
-not a JSONL mirror or a Cake-owned SQL transcript store. See
-[Pi backends](./cake-architecture.md#pi-backends) and the
-[Durable storage contract](./cake-storage.md#permanent-cake-chat).
+regular coding-agent integration. Raw SDK types stop in `services/pi`. See
+[Pi backends](./cake-architecture.md#pi-backends) and
+[permanent chats](./cake-storage.md#running-a-permanent-chat-on-ordinary-sessions).
 
 ### `CakeSessionRuntimes`
 
@@ -539,8 +534,7 @@ Pi Extension execution is session-bound and belongs to `CakeSessionRuntimes`. Th
 no separate public `PiExtensions` service.
 
 Feature agent operations live beside their Cake domain workflows. The shared backend
-injects constructors from `layers/CakeOperations.ts` into the regular-Pi and Durable
-Services. That composition consumes feature controls and supplies each engine runtime
+injects constructors from `layers/CakeOperations.ts` into the Pi Services. That composition consumes feature controls and supplies each engine runtime
 with an already-configured `operations(bridge)` factory; engine options contain only
 Pi configuration and callbacks used directly by the adapter, not the feature-control
 bundle. Neither engine adapter imports feature implementations. `contracts/agent/`
@@ -584,8 +578,7 @@ Pi Session Runtime loads them, so they are exposed through the session handle.
 
 ### Pi projection boundary
 
-Raw regular-Pi objects and events stop inside `services/pi`; Durable SDK objects
-stop inside `services/pi-durable`. Pure translation modules map each backend's
+Raw Pi objects and events stop inside `services/pi`. Pure translation modules map its
 supported history, events, resources, errors, and queue/inbox state to Cake-owned
 conversation values. Ordinary Pi forks preserve reconstructed
 compacted work logs through a schema-validated hidden Pi custom provenance
@@ -603,11 +596,8 @@ Pi session history reconstructed through Pi from JSONL
 + live events from the active Pi Session Runtime
 ```
 
-Permanent Cake Chat instead reads SDK-owned originals plus live/inbox state;
-its summary nodes and resets are not GUI history. Original-history pagination
-and recovery follow the [Durable storage contract](./cake-storage.md#permanent-cake-chat).
-Neither adapter persists a second Cake transcript or duplicate durable event
-log, and Cake never tails or writes Pi JSONL directly.
+A permanent chat pages through the sessions it ran on, newest first. If a session is gone,
+its dialogue comes from [chat memory](./cake-storage.md#permanent-chat-memory). Cake never tails or writes Pi JSONL directly.
 
 A live Conversation observation begins with one coherent snapshot and continues with
 ordered typed events without a subscription gap. Cold Project Session observations
@@ -910,7 +900,7 @@ catalog replacements. Request records are not artifact-storage entities.
 
 Cake-owned documents default to versioned files; the envelope, migration order,
 and atomic-write contract are defined in [storage ownership](./cake-storage.md#versioning-and-migration).
-Pi's JSONL and Durable SQLite stores retain their own formats. An atomic document
+Pi's JSONL files retain their own format. An atomic document
 write is not a transaction spanning Cake metadata, Git, and Pi; see the
 [workflow recovery boundaries](./cake-storage.md#workflow-recovery-boundaries).
 
@@ -1045,7 +1035,6 @@ src/
 ├── contracts/                # Feature-named shared schemas, errors, values, and pure codecs
 ├── services/                 # Outside-world capabilities and Live implementations
 │   ├── pi/                   # Regular coding-agent adapter and shared runtime leases
-│   ├── pi-durable/           # Permanent Cake Chat's Durable SDK adapter
 │   ├── git/
 │   ├── storage/
 │   ├── vscode/
@@ -1138,7 +1127,7 @@ implementations, and renderer code cannot import backend/domain/Service/preload
 implementations. Shared modules cannot become a transitive route around this boundary.
 Node builtins (including bare imports), Electron, and Effect Node platform packages
 are forbidden in renderer, client, protocol, and shared modules. Pi packages terminate
-beneath `services/pi` or `services/pi-durable`.
+beneath `services/pi`.
 
 Review value and type-only imports, re-exports, static dynamic imports,
 TypeScript import types/import-equals, and `require` against this matrix, including

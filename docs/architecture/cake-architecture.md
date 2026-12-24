@@ -34,15 +34,14 @@ VS Code owns source browsing, editing, Source Control, and native Git diffs.
 The two Pi backends are an intentional product distinction, not competing
 transcript authorities:
 
-| Conversation                                       | Engine and persistence                                         | Focused contract                                         |
-| -------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------- |
-| Project Sessions and regular-Pi auxiliary sessions | Pi coding agent; Pi session files and `SessionManager`         | [Pi contract](./pi-1.0-contract.md)                      |
-| Permanent Cake Chat coordinator                    | Pi Durable; SDK-owned SQLite originals, inbox, and checkpoints | [Durable storage](./cake-storage.md#permanent-cake-chat) |
+| Conversation                                       | Engine and persistence                                 | Focused contract                                       |
+| -------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| Project Sessions and regular-Pi auxiliary sessions | Pi coding agent; Pi session files and `SessionManager` | [Pi contract](./pi-1.0-contract.md)                    |
+| Permanent chats                                    | A chain of ordinary sessions; Cake saves the dialogue  | [Chat memory](./cake-storage.md#permanent-chat-memory) |
 
 Shared Conversation values and `Chat` presentation do not imply identical engine
-APIs, queue durability, or restart behavior. Cake Chat's bounded summary memory
-uses the same Durable SDK storage authority; regular Project Session execution
-remains with the coding agent.
+APIs, queue durability, or restart behavior. Execution
+remains with the integration.
 
 ## Sources of truth
 
@@ -52,7 +51,7 @@ projection lifetime are distinct.
 | Concern                                                                  | Authority                                   | Cake's boundary                                                                      |
 | ------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Regular-Pi conversation history, branches, compaction, session names     | Pi Session files and `SessionManager`       | Project validated Conversation values; never persist a second transcript             |
-| Permanent Cake Chat history, inbox, execution checkpoints                | Pi Durable's SQLite adapter                 | Project original history and live state through shared Conversation contracts        |
+| Permanent chat dialogue, topics and sources                              | `ChatMemoryStorage`, one SQLite database    | Outlive the sessions a chat runs on; no tool calls or reasoning                      |
 | Models, providers, authentication, Pi settings and resources             | Pi                                          | Expose controls through the Pi adapter                                               |
 | Model presets and utility/non-chat preferences                           | Cake application storage                    | Resolve explicit selections through Pi; never silently substitute a model            |
 | Projects, workflow statuses, routing, Managed Worktree policy            | Cake                                        | Store metadata, not copies of Git or Pi state                                        |
@@ -139,7 +138,7 @@ projections needed by a surface. References do not transfer ownership.
   worktree guidance carry the move instead of redeclaring unchanged sources.
   Genuine instruction/tool changes remain inspectable in the timeline.
   Application-generated Workboard wake inputs carry typed admission provenance,
-  persisted in regular Pi metadata or the Durable input envelope and retained by
+  persisted in Pi metadata and retained by
   recovery. Project and Session Chat present these as Workboard summary context
   pills, not user-authored bubbles or raw transport markup/storage identities.
   The exact model payload remains in Pi and Browse context. Never infer internal
@@ -163,7 +162,7 @@ projections needed by a surface. References do not transfer ownership.
   until settlement; it is not transcript history or a second execution queue.
   Regular Pi records input-consumption identities in its own transcript metadata,
   allowing restart to reconstruct unconsumed inputs without replaying consumed
-  messages. Permanent Cake Chat's inbox and task checkpoints remain Pi Durable-owned.
+  messages. A permanent chat keeps its own queue and recovery record.
   Scheduled delivery and report outboxes retain their separately defined intents.
 - **Instructions & prompts → Post-process prompts on send** opts ordinary composer
   submissions into utility-model copyediting. The preference defaults off, including
@@ -184,10 +183,10 @@ projections needed by a surface. References do not transfer ownership.
   Needed code changes require findings handed off to a fresh Project Session.
   Fresh-context subagents require an explicit request; context forks are allowed subagents.
   Requested different models use fresh-context investigators directly.
-  The shared backend captures Pi Durable's settled model context at a completed reply
-  and seeds a private Pi-owned subagent transcript. Historical system context carries
-  no live coordinator authority or tool grants; the worker gets current investigation-only
-  project resources in its managed worktree. The unfinished exchange must be supplied
+  The integration forks the chat's session after a completed reply, and the worker keeps its
+  prompt and tools, so that it reuses the prompt cache. Its first message says that it is now
+  a read-only subagent, and file edits are refused when they run. Without a fork, the worker
+  starts from chat memory. The unfinished exchange must be supplied
   in initialPrompt. No Discussion record, message anchor, pane, tab or merge-history
   affordance is created. Public handles, recovery, exact result links, notification/reply
   delivery and idle cleanup use the existing subagent lifecycle. Unsupported hosts fail
@@ -285,13 +284,11 @@ projections needed by a surface. References do not transfer ownership.
   must not retire a checkout still used by another active Session.
 - Private Subagent Sessions are not selectable Project Sessions or Session Family
   children. Project agents use private delegation only on explicit user request.
-  Permanent chats have direct read, bash and mcp for quick checks, with a neutral
-  scratch working directory, short bash timeout and capped output (not filesystem
-  confinement). Global Cake Chat additionally activates native edit/write for small,
+  Permanent chats have direct read, bash and mcp for quick checks. They work in the project's
+  root, or in the home directory for global Cake Chat. Global Cake Chat additionally activates native edit/write for small,
   explicitly user-authorized non-project tasks, including ordinary external user
-  configuration, without project registration. Project Chat does not activate these
-  tools; their runtime wrappers reject Project Chat and legacy investigation-fork
-  bindings even if a saved/inherited declaration names them. Project changes still
+  configuration, without project registration. Project Chat does not get these
+  tools on Pi. On Claude Code it sees them, but a hook refuses them when they run. Project changes still
   require independent Project Sessions and managed worktrees. Cake/Pi managed settings
   and credentials remain protected by instruction policy and supported settings controls;
   this feature does not sandbox unrestricted shell/MCP tools or infer blanket task authority. It delegates deeper project-dependent investigations to
@@ -428,9 +425,8 @@ disconnection. This does not give every operation process-restart durability;
 that guarantee belongs to its engine or focused workflow contract.
 
 `src/services/pi` is the regular-Pi integration boundary. `CakeSessionRuntimes`,
-`PiModels`, and `PiAgentResources` expose focused Cake capabilities. Permanent Cake
-Chat's Durable SDK adapter lives in `src/services/pi-durable`, with runtime leases
-still owned by `CakeSessionRuntimes`. Each Cake Session Runtime wraps one Pi-owned
+`PiModels`, and `PiAgentResources` expose focused Cake capabilities. `PermanentChatsLive`
+wraps `CakeSessionRuntimes` and runs permanent chats on its ordinary sessions. Each Cake Session Runtime wraps one Pi-owned
 runtime and returns a scoped Handle. Raw SDK objects and events stop at their
 adapter boundary.
 
@@ -609,7 +605,7 @@ is a refactoring signal, not precedent.
   with evidence of a prior decision. A continuation retires the previous result for reconciliation;
   an already surfaced request remains dismissible, and confirmed session resolution clears it.
   Notification-mode reports linked to an explicitly
-  flagged open to-do in the recipient durable chat's own list wait in the existing report inbox
+  flagged open to-do in the recipient permanent chat's own list wait in the existing report inbox
   under that request, preserving its reason. Other reports remain in the quiet inbox/digest;
   structured blocked outcomes retain immediate escalation. Composer pills sit beneath Activity,
   above the input, independent of Workspace search or transcript focus. Opening a pill admits its held
@@ -671,7 +667,7 @@ is a refactoring signal, not precedent.
   background updates and composer focus never repeat the navigation.
   User context deltas coalesce in the Project record; read-only send preparation copies
   them into the existing recoverable input. A bound receipt is acknowledged only after
-  Pi Durable has placed that input in originals, not on preparation or queue admission.
+  the chat's session has consumed that input, not on preparation or queue admission.
   Newer concurrent edits invalidate an older receipt and remain pending (at-least-once
   context delivery, not exactly-once prose). Conversation selection is excluded from these reminders and
   the system baseline. Each submitted input captures its own task. Message replies and the
@@ -681,78 +677,17 @@ is a refactoring signal, not precedent.
   identity, scope and item snapshot. Only the originating UI action supplies the draft's
   chat-scoped reply target, never the attachment name or contents. Removing that attachment
   removes its target. The open conversation wins; otherwise conflicting explicit targets
-  leave the turn without a to-do, and its label only chooses a topic. Changing selection cannot
+  leave the turn without a to-do. Changing selection cannot
   rewrite an admitted turn. A bounded baseline in Project Chat’s live system context also survives
   recreation/reset.
   Permanent Project Chat and Cake Chat group contiguous related conversation with a margin
   rail, labeling task switches rather than every message. A → B → A labels A again on return.
-  Without explicit task context, newly admitted human inputs start unresolved and ungrouped
-  until early attribution; they never optimistically extend the preceding heading, status or rail.
-  This also applies to shared-list side chats forked from permanent chats, not ordinary
-  coding-session task management. A stable instruction asks the main conversational agent
-  to label every human message: a hidden `<cake-todo>` JSON prefix before any visible response
-  text, with the exact admitted `cake-turn` UUID and an open chat-scoped `todoId`, or JSON null
-  for a topic. Labels are stripped from the model's own history, so the instruction says that
-  earlier replies only look unlabelled.
-  The admission token lives in Durable's existing input envelope and is exposed once on
-  that input at the provider boundary. A labelled message costs no extra inference,
-  classification-only tool round, duplicate history payload or per-turn full-list fetch. Existing baseline/reminders and normal creation-tool results
-  supply identities, including to-dos created during the response.
-  Opening a row assigns every submission there to that task, regardless of subject.
-  From All messages, an explicit reply to one task or an attributed message assigns just that turn.
-  Draft attachments carry UI identity separately from text. Multiple targets outside a selection
-  remain without a to-do. Durable validates the active target in its chat at admission, then projects
-  its identity from the original before streaming. It does not inherit this choice on later turns.
-  Opening Needs Attention uses a different handoff: the next human input captures its ID in the
-  durable input envelope and is assigned directly before response streaming, without attribution
-  inference or to-do creation/title generation. Model-requested `todos.create` is rejected for
-  that selected message. Subsequent coherent follow-ups retain the context; a valid prefix with
-  `newTopic: true` permits a deliberate user topic transition and ends the handoff. A newer
-  attention selection replaces it. Incoming reports do neither. Admission recovers
-  context from queued inputs and originals, so withdrawal, queue edits, steering and restart need
-  no parallel selection store; late results can only settle their own input, not a newer selection.
-  Without this handoff, genuine topic switches choose another identity or none, and returning
-  to an earlier task labels it again. The provider-boundary adapter removes complete and split/incomplete metadata from
-  live and persisted assistant text, validates complete prefix decisions against the exact
-  consumed human inputs and current open list, and commits identity-only metadata beside
-  Durable originals before forwarding the first visible response text. Normal to-do creation
-  tools can precede the prefix. Missing or invalid labels let prose flow immediately. In a
-  permanent chat such a message opens its own untitled topic at that moment, so neither it nor
-  a follow-up can fall into the previous one. A label at the start of a later tool round's text
-  can still place it; a trailer in text already on screen cannot. What is still unlabelled when
-  the reply ends gets one small background request. Order, retries and validation are in
-  [topic recall](cake-storage.md#topic-recall-in-global-cake-chat-and-project-chat).
-  Duplicate, invalid, completed, missing, incomplete and stale labels all count as missing.
-  Side chats have headings but no topics: there a missing label leaves the turn without either.
-  An already committed prefix survives later failure or abort.
-  Settled metadata and manual corrections cannot be overwritten by later or replayed results.
-  Reload preserves unresolved and settled states; old settled associations are not reclassified.
-  Original-history projection gives every answering assistant message the preceding human input's
-  identity, including live previews and page edges. Pi's model-input boundaries, not visual grouping,
-  determine ownership: new human, automatic and incoming session/subagent inputs stop inheritance;
-  display-only source cards do not assign identity. The filtered conversation matches explicit per-message identity
-  or exact source links, never a source session or neighboring UI row. It checks earlier
-  originals even when recent matches exist, offers Show more only for confirmed older matches,
-  and only declares no matches after history is exhausted.
-  The static instruction changes the system prefix once on deployment; per-input UUID
-  markers are stable across tool rounds and later requests. Prefixes add generation tokens;
-  removing metadata from subsequent context may invalidate the cached suffix beginning there.
-  This trades some prefix/cache cost for early headers, not another model request or a buffered
-  answer; no zero-latency or zero-cache-impact guarantee is made. Response attribution preparation
-  reads only the active run's submissions/originals; explicit-context admission additionally finds
-  the newest relevant input in the durable inbox/originals and reads its settled identity metadata.
-  Neither creates scheduled work.
-  For explicit user-requested historical grouping repairs, the owning permanent chat exposes
-  `messages.set-todo` with the original user entry ID and an existing chat-scoped to-do ID (or
-  null). It updates settled identity-only attribution, never originals or the to-do itself;
-  pending turns, non-user entries and entries outside the owning conversation are rejected.
-  Known incoming session/subagent/exact-message associations are projected without a model call.
+  A message continues the subject of the one before it. The note on each user message names
+  that subject, and the agent calls `memory.set-subject` when the user moved to another one.
+  To-do tools file the message as well. The turn moves as a whole, so its heading follows. See
+  [chat memory](cake-storage.md#permanent-chat-memory) for how messages are filed and found.
   In Project Chat, the Scroll Navigator keeps each chronological Topic or To-do
-  occurrence, including sections outside the loaded transcript. A derived Durable
-  index keeps only bounded labels, source identities and original-history addresses.
-  Older chats backfill in bounded steps while the Scroll Navigator is visible; completed
-  steps survive restart. An index from before titles were summarized rebuilds the same way.
-  Attribution remains in its original metadata document.
+  occurrence, including sections outside the loaded transcript, from chat memory.
   A heading or stop never quotes a message. It shows the topic's summarized title, or the
   to-do's; "New message" until the reply says where the newest message belongs; "Untitled
   topic" while a topic waits for its name. A label title that only repeats the message's
@@ -770,7 +705,7 @@ is a refactoring signal, not precedent.
   retain their identity outside the loaded task list. Other discussions split at
   subject changes or twelve human turns; a split by length keeps its title.
   Make to-do validates the original inputs, creates a project item and records
-  the assignment in Durable. Replies inherit those inputs, not adjacent reports.
+  the assignment in chat memory. Replies inherit those inputs, not adjacent reports.
   Other chats retain their existing topic and legacy to-do presentation.
   Loaded to-do headings read the current title and completion state live, without a
   status subtitle, and sit above their messages,
@@ -934,16 +869,16 @@ with timings, pagination sizes, animation recipes, or operation inventories.
 
 ## Focused references
 
-| When the task touches…                                                  | Read…                                                                                                             |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Domain terminology                                                      | [Cake vocabulary](./cake-vocabulary.md)                                                                           |
-| Services, runtime composition, RPC, Streams, storage, source boundaries | [Effect architecture](./effect-architecture.md)                                                                   |
-| Persistent storage                                                      | [Cake storage](./cake-storage.md)                                                                                 |
-| Pi adapter assumptions and extension compatibility                      | [Pi contract](./pi-1.0-contract.md), [Pi compatibility](./s3-pi-compatibility.md)                                 |
-| Project lifecycle and Session Families                                  | [Session contract](./s1-session-contract.md), [family contract](./session-family-contract.md)                     |
-| Feature behavior and its tests                                          | [Source](../../src/), [workflow tests](../../tests/app/)                                                          |
-| Artifacts and widgets                                                   | [Artifact protocol](./s4-artifact-protocol.md)                                                                    |
-| Interviews                                                              | [Interview ownership](./interviews.md)                                                                            |
-| Standalone backend, sharing, browser/remote hosts                       | [Headless backend](../development/headless-backend.md)                                                            |
-| Permanent Cake Chat and memory                                          | [Durable runtime](../../src/services/pi-durable/), [tests](../../tests/app/services/pi-durable/)                  |
-| Renderer workflow verification                                          | [Store testing](../development/renderer-store-testing.md), [Electron testing](../development/electron-testing.md) |
+| When the task touches…                                                  | Read…                                                                                                                                                                 |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain terminology                                                      | [Cake vocabulary](./cake-vocabulary.md)                                                                                                                               |
+| Services, runtime composition, RPC, Streams, storage, source boundaries | [Effect architecture](./effect-architecture.md)                                                                                                                       |
+| Persistent storage                                                      | [Cake storage](./cake-storage.md)                                                                                                                                     |
+| Pi adapter assumptions and extension compatibility                      | [Pi contract](./pi-1.0-contract.md), [Pi compatibility](./s3-pi-compatibility.md)                                                                                     |
+| Project lifecycle and Session Families                                  | [Session contract](./s1-session-contract.md), [family contract](./session-family-contract.md)                                                                         |
+| Feature behavior and its tests                                          | [Source](../../src/), [workflow tests](../../tests/app/)                                                                                                              |
+| Artifacts and widgets                                                   | [Artifact protocol](./s4-artifact-protocol.md)                                                                                                                        |
+| Interviews                                                              | [Interview ownership](./interviews.md)                                                                                                                                |
+| Standalone backend, sharing, browser/remote hosts                       | [Headless backend](../development/headless-backend.md)                                                                                                                |
+| Permanent Cake Chat and memory                                          | [Runtime](../../src/layers/PermanentChats.ts), [chat](../../src/domain/cake-chats/permanentChat.ts), [tests](../../tests/integration/permanent-chat-sessions.test.ts) |
+| Renderer workflow verification                                          | [Store testing](../development/renderer-store-testing.md), [Electron testing](../development/electron-testing.md)                                                     |

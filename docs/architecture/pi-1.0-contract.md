@@ -4,10 +4,8 @@ This is the regular coding-agent contract: Cake pins
 `@earendil-works/pi-coding-agent` 1.0.0 and keeps its ordinary application imports
 beneath `src/services/pi`. `PiLive` provides `CakeSessionRuntimes`, `PiModels`, and
 `PiAgentResources`; Cake domain operations and RPC never expose raw Pi objects.
-The permanent coordinator intentionally uses the separate
-[Pi Durable storage contract](./cake-storage.md#permanent-cake-chat) through
-`src/services/pi-durable`. JSONL and `AgentSession` guarantees here do not describe
-that coordinator's SQLite storage or recovery.
+Permanent chats run on the same sessions, with their
+[dialogue in chat memory](./cake-storage.md#permanent-chat-memory).
 
 The deterministic adapter contract exercises these public APIs directly:
 
@@ -67,12 +65,8 @@ Ordinary primary Project Sessions without an explicit tool allowlist load Pi's
 named, builtin, replaceable `mcp`, `codemode`, and `tool-search` extensions.
 Cake Chat, auxiliary Discussion/Subagent runtimes, and explicit tool allowlists
 (including empty lists) do not receive these factories. Pi's builtin disable and
-replacement-extension rules remain effective. Cake Chat runs on Pi Durable, where
-those extensions cannot bind, so it has its own small `mcp` tool
-(`src/services/pi-durable/cake-chat-mcp.ts`) over the same servers: the agent
-directory's `mcp.json` plus servers its extensions register (such as the Tool
-Gateway). It supports header, environment and `!command` credentials but not
-OAuth sign-in.
+replacement-extension rules remain effective. The sessions of permanent
+chats are the exception: they receive all three.
 
 Backend bootstrap delegates the agent home to Pi's `getAgentDir()` and never
 sets `PI_CODING_AGENT_DIR`. Cake and terminal Pi share configuration, resources
@@ -90,9 +84,7 @@ lists, `-codemode`, project overrides and disabled extensions remain authoritati
 Tool search still begins inactive; server exposure and Pi settings activate it.
 MCP auto-activation separately respects `autoEnableCodemode: false`.
 
-Global settings reload also refreshes the permanent Durable Cake Chat's Pi settings
-and coordinator instructions without replacing its engine, inbox or history. It is
-not a Project Session edit; the coordinator retains its restricted tool registry. MCP calls use Pi's tool/permission pipeline, including
+MCP calls use Pi's tool/permission pipeline, including
 script-issued calls, cancellation, resources, and tool-result conversion.
 
 `/mcp`, `/mcp login`, `/mcp logout`, and `/mcp reconnect` use existing conversation
@@ -107,8 +99,7 @@ awaits `session_shutdown` with reason `quit` before Pi invalidates contexts.
 Repeated disposal shares one Promise. Reload dispatches its own shutdown through
 Pi, without a duplicate Cake dispatch.
 
-Starting with the 1.4.0 cohort, Cake pins regular Pi and Durable together,
-including Chord and both pi-ai import surfaces. Pi restores the recorded active tool
+Pi restores the recorded active tool
 loadout on resume when Cake has not supplied an explicit selection. Newly
 registered extension tools retain Pi's default-active policy; opt-in tools remain
 inactive. Cake does not maintain a compensating tool-state cache. Nested script
@@ -126,16 +117,7 @@ changes to process/global settings.
 For regular-Pi compaction, `reserveTokens` controls the trigger threshold, not a
 summary output cap. Compaction and branch summaries use Pi's model output defaults
 (subject to remaining context capacity). Cake delegates both and does not impose
-a replacement cap. The Durable coordinator's separate normal-request admission
-reserve is unchanged.
-
-Durable 1.4 requires explicit document checkpoint policies; Cake's documents keep
-ordinary mutations as deltas (`checkpointWhen: () => false`). Its tool adapter
-returns `output` rather than the removed `content` result field. Display-only
-writes persist immediately while a conversation is busy rather than remaining in
-its input queue. Opening Durable SQLite storage migrates it to schema version 2;
-back up coordinator databases before deployment because Pi 1.3 and earlier cannot
-open the migrated databases.
+a replacement cap.
 
 Use MCP commands in an established conversation. Pi does not persist
 command-only input in a new session, and Cake's staged-chat promotion currently
@@ -143,19 +125,10 @@ releases that transient runtime, so a follow-up command in that draft can fail
 with "has not been assembled". This is a separate draft-lifecycle gap; MCP does
 not synthesize user or assistant entries to force persistence.
 
-## Pi and Durable 1.6 upgrade
+## Pi 1.6 upgrade
 
-Cake pins the Pi and Chord cohort to 1.6.0. Existing TypeBox tool declarations
-import from `typebox` directly; Pi validates arguments through pi-schema. The
-Durable coordinator uses `observeCommits()` and keeps progress persistence
-immediate so commit-driven snapshots still show partial messages and tool
-output before a turn settles.
-
-Take a consistent backup of the coordinator databases before deploying. Both
-1.4 and 1.6 use SQLite schema version 2, but 1.6 writes newer `pi.live` document
-and generation/tool task versions. Do not downgrade in place after 1.6 has
-written to a database. Restore the pre-upgrade backup for rollback; turns and
-other changes made after that backup are not included.
+Existing TypeBox tool declarations import from `typebox` directly; Pi validates arguments
+through pi-schema.
 
 ## Native image presentation
 
@@ -198,7 +171,7 @@ Pi persist a fallback. Process-wide first-instance registration and registration
 only from `session_start` do not satisfy this contract. Cake does not synthesize
 session events in catalog loaders or share provider closures across sessions.
 
-Provider-only loaders (Durable Cake Chat, restricted auxiliary/isolated sessions,
+Provider-only loaders (restricted auxiliary/isolated sessions,
 and the shared catalog) register agent-directory extension providers and run their
 requests without binding those extensions' event handlers. This does not make an
 extension's process-global state safe across independent sessions.
