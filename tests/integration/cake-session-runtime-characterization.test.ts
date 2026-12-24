@@ -42,7 +42,7 @@ import {
   type CakeSessionRuntimeOptions,
 } from "../../src/services/pi/runtime/cake-session-runtime";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
-import { durableAnswer } from "../fixtures/durable-chat";
+import { fixtureAnswer } from "../fixtures/pi-model";
 
 const temporaryDirectories: string[] = [];
 const servers: Server[] = [];
@@ -247,7 +247,7 @@ describe("CakeSessionRuntime characterization", () => {
         i % 2 === 0
           ? { role: "user", content: `Entry ${i}`, timestamp: 1_000 + i }
           : {
-              ...durableAnswer(`Entry ${i}`),
+              ...fixtureAnswer(`Entry ${i}`),
               provider: "fixture-provider",
               model: "fixture-model",
               timestamp: 1_000 + i,

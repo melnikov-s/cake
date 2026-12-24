@@ -91,6 +91,8 @@ export type ProjectCakeOperations = (bridge: {
 
 export type CoordinatorCakeOperations = (
   bridge: {
+    host?: CakeOperationHost;
+    publishSnapshot?(): Promise<void>;
     sessionId: string;
     resolveModel(
       selection: CakeModelSelection | undefined,

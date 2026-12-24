@@ -3,7 +3,7 @@ import {
   SettingsManager,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import { durableModel } from "../../../fixtures/durable-chat";
+import { fixtureModel } from "../../../fixtures/pi-model";
 import { artifactTarget } from "../../../fixtures/artifact-presentation";
 import {
   addArtifactPresentationReminder,
@@ -42,7 +42,7 @@ function createFixture(
 ) {
   const sessionManager = SessionManager.inMemory("/project");
   const session = {
-    model: durableModel,
+    model: fixtureModel,
     settingsManager: SettingsManager.inMemory(),
     isStreaming: false,
     isCompacting: false,
@@ -371,7 +371,7 @@ describe("CakeSessionRuntime turn controller", () => {
       const delivered = deferred();
       const prompt = vi.fn<AgentSession["prompt"]>(async () => delivered.resolve());
       const { controller, session } = createFixture({
-        model: { ...durableModel, input: ["text", "image"] },
+        model: { ...fixtureModel, input: ["text", "image"] },
         prompt,
       });
       const compact = controller.withToolPruning(async () => {
@@ -411,7 +411,7 @@ describe("CakeSessionRuntime turn controller", () => {
   it("does not navigate away from an attached send admitted before Pi starts streaming", async () => {
     const delivery = deferred();
     const { controller, session } = createFixture({
-      model: { ...durableModel, input: ["text", "image"] },
+      model: { ...fixtureModel, input: ["text", "image"] },
       prompt: vi.fn(async () => delivery.promise),
     });
     const accepted = controller.prompt("Review both", "prompt", attachedInputs);
@@ -434,7 +434,7 @@ describe("CakeSessionRuntime turn controller", () => {
   it("keeps a complete held input through abort and removes it without later delivery", async () => {
     const navigation = deferred();
     const { controller, session, abortSettled } = createFixture({
-      model: { ...durableModel, input: ["text", "image"] },
+      model: { ...fixtureModel, input: ["text", "image"] },
     });
     const compact = controller.withToolPruning(() => navigation.promise);
     const accepted = controller.prompt("Review both", "prompt", attachedInputs, false, "turn-1");
@@ -507,7 +507,7 @@ describe("CakeSessionRuntime turn controller", () => {
 
   it("sends an ordinary attached input once without compaction", async () => {
     const { controller, session } = createFixture({
-      model: { ...durableModel, input: ["text", "image"] },
+      model: { ...fixtureModel, input: ["text", "image"] },
     });
     await controller.prompt("Review both", "prompt", attachedInputs);
     expect(session.prompt).toHaveBeenCalledExactlyOnceWith(
@@ -717,7 +717,7 @@ describe("CakeSessionRuntime turn controller", () => {
       const settingsManager = SettingsManager.inMemory();
       settingsManager.setBlockImages(blocked);
       const { controller, session } = createFixture({
-        model: { ...durableModel, input: blocked ? ["text", "image"] : ["text"] },
+        model: { ...fixtureModel, input: blocked ? ["text", "image"] : ["text"] },
         settingsManager,
       });
       await expect(controller.prompt("Inspect", "prompt", [attachment])).rejects.toThrow(

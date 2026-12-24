@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { visibleTaskAttributionContent } from "../../../../src/services/pi/runtime/task-attribution-presentation";
 import { partsFromMessage } from "../../../../src/services/pi/runtime/message-projection";
-import { durableAnswer } from "../../../fixtures/durable-chat";
+import { fixtureAnswer } from "../../../fixtures/pi-model";
 
 const payload = {
   turnId: "00000000-0000-4000-8000-000000000001",
@@ -126,7 +126,7 @@ it("does not carry incomplete metadata across a reasoning/tool boundary or acros
 it.each([false, true])(
   "projects raw live/persisted assistant blocks without leaking metadata (streaming=%s)",
   (streaming) => {
-    const message = durableAnswer(
+    const message = fixtureAnswer(
       "",
       blocks(tag().slice(0, 5), tag().slice(5), 'Answer {"keep":true}'),
     );

@@ -13,7 +13,6 @@ import type { Microphone } from "../../../src/renderer/dictation/microphone";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { projectActivity, projectSnapshot } from "../../../src/services/integrations/projection";
-import { createDurableTurnStop } from "../../../src/services/pi-durable/durable-turn-stop";
 import { snapshot as runtimeSnapshot } from "../helpers/piRuntimeFixture";
 import { partsFromMessage } from "../../../src/services/pi/runtime/message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
@@ -521,43 +520,30 @@ it.each(
   },
 );
 it.each(["streamed", "settled"])(
-  "does not announce unfinished trusted text when Durable Stop freezes the latest delta (%s)",
+  "does not announce unfinished trusted text when Stop ends the latest delta (%s)",
   async (schedule) => {
     using f = cakeChatVoiceFixture({ project: true });
     await f.enter();
     vi.useFakeTimers();
-    const projected = (text: string) =>
+    const time = Date.now();
+    const project = (text: string, stopReason?: "aborted") =>
       partsFromMessage(
         {
           role: "assistant",
           timestamp: time,
           content: [{ type: "text", text: "[[cake:result]] " + text }],
+          ...(stopReason ? { stopReason } : null),
         },
-        "live",
-        true,
+        stopReason ? "saved" : "live",
+        !stopReason,
+        stopReason && "finding",
       ).map((part) => ({ ...part, backgroundInputId: "worker" }));
-    const time = Date.now();
-    const controller = createDurableTurnStop({
-      stop: async () => {},
-      isDisposed: () => false,
-      publish: () => {},
-      onEvent: (event) => {
-        if (event.type === "snapshot")
-          f.publish([...event.snapshot.parts], event.snapshot.streaming);
-      },
-    });
-    const initial = { ...runtimeSnapshot, streaming: true, parts: projected("Checking a log,") };
-    controller.project(initial);
     const partial = "Checking a log, the current theory is";
-    const delta = projected(partial);
-    controller.updateLiveParts(delta, 1);
     if (schedule === "streamed") {
-      f.publish(initial.parts, true);
-      f.publish(delta, true);
+      f.publish(project("Checking a log,"), true);
+      f.publish(project(partial), true);
     }
-    await controller.abort();
-    await controller.waitForStop();
-    f.publish([...controller.project(initial).parts]);
+    f.publish(project(partial, "aborted"));
     await act(async () => vi.advanceTimersByTimeAsync(1500));
     expect(document.body.textContent).toContain(partial);
     expect(f.synthesize.mock.calls.map(([req]) => req.text)).toEqual([]);

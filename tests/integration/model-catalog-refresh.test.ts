@@ -3,21 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Result } from "effect";
 import { expect, it, vi } from "vitest";
-import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { modelHandlers } from "../../src/ipc/server/ModelHandlers";
-import {
-  configureCakeSessionRuntime,
-  createCoordinatorRuntime,
-  createProjectSessionRuntime,
-} from "../../src/layers/CakeOperations";
+import { createProjectSessionRuntime } from "../../src/layers/CakeOperations";
 import { makeCakeSessionRuntimesLive } from "../../src/services/pi/CakeSessionRuntimes";
 import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
 import { withPiModelRegistry } from "../helpers/fakes/piModels";
 import { makePiModelsLive } from "../../src/services/pi/live/PiModelsLive";
-import { makeCakeChatDurableLive } from "../../src/services/pi-durable/CakeChatDurable";
 import { makeRuntimeRecoveryStorageTestLayer, options } from "../app/helpers/piRuntimeFixture";
 
-it("refreshes the picker and already-open standard and Durable runtimes from one network pass", async () => {
+it("refreshes the picker and already-open sessions, also of a permanent chat, from one network pass", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cake-model-refresh-"));
   const agentDir = join(directory, "agent");
   const provider = "openai";
@@ -65,12 +59,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
             await Effect.runPromise(Deferred.await(finishConstructor));
           }
           return runtime;
-        }).pipe(
-          Layer.provide(
-            makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
-          ),
-          Layer.provide(makeRuntimeRecoveryStorageTestLayer()),
-        ),
+        }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
       ),
     ),
   );
@@ -132,20 +121,18 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
       Effect.gen(function* () {
         const sessions = yield* CakeSessionRuntimes;
         const standard = yield* sessions.acquire(options(location));
-        const durable = yield* sessions.acquire({
+        const chat = yield* sessions.acquire({
           profile: { _tag: "CakeChatSession" },
           runtime: {
             ...options(location).runtime,
-            sessionId: CAKE_CHAT_SESSION_ID,
-            sessionDir: join(directory, "coordinator"),
+            sessionId: "chat-source",
             globalControl: { tools: [], invoke: async () => ({}) },
-            cakeChatPreferences: () => ({ instructions: "" }),
           },
         });
         expect((yield* modelHandlers["models.list"]()).models).not.toContainEqual(
           expect.objectContaining(model),
         );
-        for (const runtime of [standard, durable]) {
+        for (const runtime of [standard, chat]) {
           const snapshot = yield* runtime.snapshot();
           expect(snapshot.model).toMatchObject({ provider, id: existing });
           expect(snapshot.preset?.id).toBe(defaultPreset.id);
@@ -162,7 +149,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
         expect((yield* modelHandlers["models.list"]()).models).toContainEqual(
           expect.objectContaining(model),
         );
-        for (const runtime of [standard, durable]) {
+        for (const runtime of [standard, chat]) {
           expect((yield* runtime.snapshot()).models).toContainEqual(expect.objectContaining(model));
           yield* runtime.setModel(provider, remote.id);
           expect((yield* runtime.snapshot()).model).toMatchObject({ provider, id: remote.id });
@@ -217,7 +204,7 @@ it("refreshes the picker and already-open standard and Durable runtimes from one
         }
         expect(requests).toBe(4);
         const late = yield* Fiber.join(opening);
-        for (const runtime of [standard, durable, late]) {
+        for (const runtime of [standard, chat, late]) {
           yield* runtime.setModel(provider, second.id);
           expect((yield* runtime.snapshot()).model?.id).toBe(second.id);
         }

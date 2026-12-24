@@ -32,7 +32,7 @@ import {
   type RuntimeRecoveryRecord,
 } from "../../../../src/services/storage/RuntimeRecoveryStorage";
 import { fakeRuntime, options } from "../../helpers/piRuntimeFixture";
-import { durableModel } from "../../../fixtures/durable-chat";
+import { fixtureModel } from "../../../fixtures/pi-model";
 import { addResponseModeReminder } from "../../../../src/contracts/conversations/response-mode-reminders";
 import { passiveNoticeContext } from "../../../../src/contracts/conversations/passive-notice";
 import type { InternalInput } from "../../../../src/contracts/conversations/internal-input";
@@ -133,7 +133,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   const settings = SettingsManager.inMemory();
   const sessionManager = SessionManager.inMemory("/project");
   const session = {
-    model: { ...durableModel, input: ["text", "image"] },
+    model: { ...fixtureModel, input: ["text", "image"] },
     settingsManager: settings,
     sessionManager,
     get isStreaming() {

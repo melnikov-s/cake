@@ -1,14 +1,9 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SubmissionId } from "@earendil-works/pi-durable";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
-import {
-  durableInputText,
-  durableQueuedParts,
-} from "../../../src/services/pi-durable/durable-input-presentation";
 import { queuePart } from "./prompt-queue-workflow-fixture";
 import { renderConversationSession } from "./conversation-session-workflow-fixture";
 
@@ -68,14 +63,7 @@ describe.each(["project", "cake-chat", "project-chat"] as const)(
       });
       // RPC acknowledgement does not clear an optimistic card; projection does.
       expect(queue.getByRole("status").textContent).toBe("Queueing…");
-      const canonical =
-        profile === "project"
-          ? queuePart(1, "Follow up")
-          : durableQueuedParts(
-              { id: 1 as SubmissionId, mode: "followUp", content: "Follow up" },
-              "20000000-0000-4000-8000-000000000001",
-            )[0]!;
-      fixture.publish({ parts: [canonical] });
+      fixture.publish({ parts: [queuePart(1, "Follow up")] });
       expect(labels()).toEqual(["Follow up"]);
       expect(queue.queryByRole("status")).toBeNull();
       expect(queue.getByRole("button", { name: "Send now as steering: Follow up" })).toHaveProperty(
@@ -175,19 +163,8 @@ describe.each(["project", "cake-chat", "project-chat"] as const)(
         const text =
           variant === "attachment-only" ? "" : variant === "same-text-attachment" ? "B" : "C";
         const attachments = variant === "text" ? [] : [reference];
-        const projected = (index: number, text: string, attachments: Attachment[] = []) =>
-          profile === "project"
-            ? queuePart(index, text, { attachments })
-            : durableQueuedParts(
-                {
-                  id: index as SubmissionId,
-                  mode: "followUp",
-                  content: durableInputText(text, attachments, false),
-                },
-                `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-              )[0]!;
-        const b = projected(2, "B");
-        const c = projected(3, text, attachments);
+        const b = queuePart(2, "B");
+        const c = queuePart(3, text, { attachments });
         const acknowledgement = Promise.withResolvers<void>();
         const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => {
           await acknowledgement.promise;

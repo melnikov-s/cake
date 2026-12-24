@@ -585,7 +585,6 @@ export type IntegrationActivityEvent =
   | {
       readonly type: "part-updated";
       readonly part: IntegrationPart;
-      readonly projectionRevision?: number;
     }
   | { readonly type: "part-removed"; readonly partId: string }
   | { readonly type: "streaming"; readonly streaming: boolean }
@@ -593,13 +592,11 @@ export type IntegrationActivityEvent =
       readonly type: "usage-updated";
       readonly usage: IntegrationUsage;
       readonly diagnostics?: readonly string[];
-      readonly projectionRevision?: number;
     }
   | { readonly type: "extension-ui"; readonly event: IntegrationExtensionEvent }
   | {
       readonly type: "snapshot-updated";
       readonly snapshot: IntegrationSnapshot;
-      readonly projectionRevision?: number;
     };
 export type IntegrationLifecycle =
   | {

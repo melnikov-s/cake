@@ -15,8 +15,7 @@ import { createCakeChatWorktreeOperations } from "../../../src/domain/worktrees/
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { coreChatOperations } from "../../../src/services/agent/runtime/core-chat-operations";
-import { durableArchiveRecallInstructions } from "../../../src/services/pi-durable/durable-archive-recall";
-import { TASK_ATTRIBUTION_INSTRUCTIONS } from "../../../src/services/pi-durable/durable-task-attribution";
+import { chatMemoryInstructions } from "../../../src/contracts/cake-chats/chat-memory-prompt";
 import { presetGuidance } from "../../../src/contracts/model-presets/preset-context";
 
 const unused = async (): Promise<never> => {
@@ -187,9 +186,8 @@ describe("core coordinator calling reference", () => {
       const docs = `/Users/user/.pi/agent/cake-docs/${"a".repeat(64)}`;
       const assembled = [
         coordinatorSystemPrompt("", docs, reference),
-        durableArchiveRecallInstructions("project-chat:fixture"),
+        chatMemoryInstructions(chat),
         projectTodoBaseline(emptyProjectTodos(), chat),
-        TASK_ATTRIBUTION_INSTRUCTIONS,
         presetGuidance({
           id: "00000000-0000-4000-8000-000000000001",
           prompt: "Be concise; retain necessary constraints.",
@@ -212,7 +210,7 @@ describe("core coordinator calling reference", () => {
         expect(
           assembled.split("\n").filter((item) => item.startsWith(`${command} {`)),
         ).toHaveLength(1);
-      expect(assembled.match(/<original-conversation /g)).toHaveLength(1);
+      expect(assembled.match(/^## Find and read past dialogue$/gm)).toHaveLength(1);
       expect(assembled.split(PROJECT_TODO_CREATION_RULE)).toHaveLength(2);
     },
   );

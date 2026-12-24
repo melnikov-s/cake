@@ -63,7 +63,6 @@ import {
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { AttachmentUploadError } from "../../../src/contracts/filesystem/attachment-uploads-errors";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
-import { voiceWorkerParent } from "../helpers/voice-worker-fixture";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { shareRuns } from "../helpers/sharedRun";
 import { bob } from "../../fixtures/shared-integration";
@@ -191,7 +190,6 @@ interface Fixture {
     | SessionFamilyStorage
     | TaskInputStorage
   >;
-  readonly parentAdapter: Pick<CakeSessionRuntime, "notifySubagentCompletion">;
   readonly parentOptions: CakeSessionRuntimeAcquireOptions;
   readonly childStarted: Queue.Queue<string>;
   readonly persisted: Map<string, () => ConversationSnapshot>;
@@ -232,7 +230,6 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   childTurnResult?: PiTurnResult,
   familyFiles = new Map<string, string>(),
 ): Effect.fn.Return<Fixture> {
-  const parentAdapter: Fixture["parentAdapter"] = {};
   const persisted = savedTranscripts;
   const childStarted = yield* Queue.unbounded<string>();
   const childTurns = yield* Queue.unbounded<{
@@ -319,7 +316,6 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
     return {
       sessionId,
       sessionFile: `/sessions/${sessionId}.jsonl`,
-      ...(isParent ? parentAdapter : null),
       get streaming() {
         return streaming;
       },
@@ -510,7 +506,6 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   };
   return {
     layer,
-    parentAdapter,
     parentOptions,
     childStarted,
     childTurns,
@@ -1873,7 +1868,7 @@ describe("Cake Chat project investigators", () => {
       }),
   );
   it.effect(
-    "a gated voice fork survives interruption and a window switch, admits one durable result and never wakes for FYI",
+    "a fork of a Project Chat keeps running after an FYI, which wakes nobody, and reports once",
     () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture(false, [], "Startup waits on indexing.");
@@ -1889,34 +1884,19 @@ describe("Cake Chat project investigators", () => {
           },
         };
         yield* Effect.gen(function* () {
-          const services =
-            yield* Effect.context<Effect.Services<ReturnType<typeof forkAgentContext>>>();
-          const parent = yield* Effect.acquireRelease(
-            Effect.promise(() =>
-              voiceWorkerParent(sessionId, async (input) => {
-                const started = await Effect.runPromiseWith(services)(
-                  forkAgentContext(input, caller, "/project", "tool-launch"),
-                );
-                return started.handleId;
-              }),
-            ),
-            (parent) => Effect.promise(() => parent.close()),
+          yield* forkAgentContext(
+            {
+              name: "Startup",
+              initialPrompt: "Check slow startup",
+              resultDelivery: "reply",
+              workspacePath: "/project",
+              worktreeName: "startup",
+            },
+            caller,
+            "/project",
+            "tool-launch",
           );
-          fixture.parentAdapter.notifySubagentCompletion = parent.notify;
-          assert.ok(yield* Effect.promise(parent.enter));
-          yield* Effect.promise(() => parent.ask("Investigate startup"));
           const worker = yield* Queue.take(fixture.childTurns);
-          assert.equal(yield* Ref.get(fixture.active), 1);
-          assert.deepEqual(parent.spoken, ["I'll check startup."]);
-          assert.ok(parent.voice.speaking);
-          parent.voice.interrupt();
-          yield* Effect.promise(() => parent.ask("What day is it?"));
-          assert.deepEqual(parent.spoken, ["I'll check startup.", "It's Tuesday."]);
-          assert.equal(parent.requests.length, 3);
-          parent.window.sessionId = "another";
-          assert.equal(parent.voice.phase, "off");
-          assert.equal(yield* Ref.get(fixture.active), 1);
-
           const id = crypto.randomUUID();
           yield* sessionChats.deliver(
             {
@@ -1938,7 +1918,6 @@ describe("Cake Chat project investigators", () => {
           );
           const storage = yield* SessionFamilyStorage;
           assert.equal((yield* storage.state()).passiveNotices?.[0]?.id, id);
-          assert.equal(parent.requests.length, 3);
           assert.deepEqual(yield* Ref.get(fixture.parentMessages), []);
           const coordinator = yield* SubagentCoordinator;
           const [running] = yield* coordinator.storage.list();
@@ -1951,25 +1930,10 @@ describe("Cake Chat project investigators", () => {
           )
             yield* Effect.yieldNow;
           assert.equal((yield* coordinator.storage.get(running.handleId))?.status, "complete");
-          assert.deepEqual(parent.deliveries, [running.completionId]);
-          assert.equal(parent.requests.length, 4);
-          const reports = parent.parts.filter(
-            (part) => part.kind === "text" && part.subagentReport?.handleId === running.handleId,
-          );
-          assert.equal(reports.length, 1);
-          const report = reports[0];
-          assert.ok(report?.kind === "text" && report.entryId);
-          assert.match(report.text, /Startup waits on indexing/);
-          assert.doesNotMatch(report.text, /PRIVATE_TOOL_OUTPUT/);
-          const results = parent.parts.filter(
-            (part) => part.kind === "text" && part.voiceLine === "result",
-          );
-          assert.equal(results.length, 1);
-          const result = results[0];
-          assert.ok(result?.kind === "text");
-          assert.equal(result.backgroundInputId, report.entryId);
-          assert.equal(result.text, "Indexing delays startup.");
-          assert.deepEqual(parent.spoken, ["I'll check startup.", "It's Tuesday."]);
+          const [report, ...others] = yield* Ref.get(fixture.completions);
+          assert.deepEqual(others, []);
+          assert.match(JSON.stringify(report), /Startup waits on indexing/);
+          assert.doesNotMatch(JSON.stringify(report), /PRIVATE_TOOL_OUTPUT/);
         }).pipe(
           Effect.provide(
             Layer.mergeAll(

@@ -2179,8 +2179,6 @@ describe("Project Sessions domain", () => {
                     savedAnswer && id === input.turnId
                       ? { stopReason: "stop", respondsToSessionId: "parent", text: answer, entryId }
                       : undefined,
-                  inputReceipt: async (id) =>
-                    savedAnswer && id === input.turnId ? "consumed" : undefined,
                   abort: async () => assert.fail("Resolve must not Stop Pi"),
                 }),
               }),

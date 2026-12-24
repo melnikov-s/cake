@@ -18,7 +18,6 @@ import {
   forwardTaskInputControl,
   safeCoordinatorProjection,
 } from "../../../../src/domain/cake-chats/taskInputControls";
-import { durableInputText } from "../../../../src/services/pi-durable/durable-input-presentation";
 import {
   imageContent,
   promptText,
@@ -277,7 +276,7 @@ describe("task-input isolation", () => {
             },
           ];
           const refs = yield* prepareTaskInputs(owner, true, raw);
-          const globalText = durableInputText("Research the inputs", refs, false);
+          const globalText = promptText("Research the inputs", [...refs]);
           expect(imageContent([...refs])).toEqual([]);
           for (const sentinel of [
             markdown,
@@ -322,7 +321,7 @@ describe("task-input isolation", () => {
           expect(imageContent([...recipient])).toEqual([
             { type: "image", data: image.data, mimeType: image.mimeType },
           ]);
-          // Resolved forwards use the same live and durable attachment presentation
+          // Resolved forwards use the same live and saved attachment presentation
           // as direct user inputs, including inside a Cake Chat assignment envelope.
           const sender = {
             version: 1 as const,

@@ -10,7 +10,6 @@ import {
   CakeSessionRuntimes,
   SessionRuntimeError,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
-import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/session-discovery";
@@ -370,7 +369,6 @@ it.effect(
       const sessionId = manager.getSessionId();
       const target = { workingDirectory, sessionId, sessionDirectory };
       const native = makeCakeSessionRuntimesLive(noOpen).pipe(
-        Layer.provide(Layer.mock(CakeChatDurable, {})),
         Layer.provide(makeRuntimeRecoveryStorageTestLayer()),
       );
       const registry = Layer.effect(

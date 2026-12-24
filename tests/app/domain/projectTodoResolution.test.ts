@@ -981,6 +981,7 @@ it.effect("isolates the live working set from history and restores only the inde
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "cake-todo-archive-" });
+    const ref = sessionLink(a, "42");
     const item = (n: number) => ({
       id: `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
       title: `Archived ${n}`,
@@ -990,6 +991,7 @@ it.effect("isolates the live working set from history and restores only the inde
       state: "done" as const,
       completion: { by: "sessions" as const, revision: 3 },
       associations: [link(n === 0 ? a.slice(-8) : `old-${n}`)],
+      ...(n === 0 ? { responses: { representative: ref, score: 3, refs: [ref] } } : null),
     });
     const active = {
       id: "30000000-0000-4000-8000-000000000000",
@@ -1046,7 +1048,6 @@ it.effect("isolates the live working set from history and restores only the inde
       }),
     ).pipe(Layer.provide(live));
     const owner = ApplicationState.layer.pipe(Layer.provide(traced));
-    const ref = sessionLink(a, "42");
     yield* Effect.gen(function* () {
       yield* (yield* ApplicationState).initialize();
       const working = yield* todos.list(project);
@@ -1083,7 +1084,6 @@ it.effect("isolates the live working set from history and restores only the inde
         .create(project, { title: "Duplicate", description: "", associations: [link(a)] })
         .pipe(Effect.flip);
       expect(conflict.message).toContain(item(0).id);
-      yield* todos.attachAttributedResponse(project, item(0).id, ref, 3);
       const edited = yield* todos.update(project, {
         id: item(0).id,
         expectedRevision: 3,

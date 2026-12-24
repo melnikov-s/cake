@@ -14,7 +14,7 @@ import * as agentMessaging from "../../../src/domain/application/agentSessionMes
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { SessionCoordinationStorage } from "../../../src/services/storage/SessionCoordinationStorage";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
-import { durableAnswer } from "../../fixtures/durable-chat";
+import { fixtureAnswer } from "../../fixtures/pi-model";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -246,7 +246,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
                           id: `reply-${index}-${replyIndex}`,
                           parentId: null,
                           timestamp: "2026-01-01T00:00:00.000Z",
-                          message: { ...durableAnswer(reply.text), timestamp: index },
+                          message: { ...fixtureAnswer(reply.text), timestamp: index },
                         })),
                     ]),
                   ),

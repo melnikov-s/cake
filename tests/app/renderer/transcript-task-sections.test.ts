@@ -33,7 +33,7 @@ it("keeps background, pending inputs and follow-ups under their topic and never 
     answer("Reply"),
     { ...user("followup", null), topicTitle: null },
     { ...user("report"), subagentReport: researchOrigin },
-    { ...user("pending"), taskAttributionPending: true },
+    user("pending"),
     { ...user("second", null), topicTitle: "Release" },
     { ...user("same topic, now with a to-do", "A"), topicTitle: null },
   ];
@@ -224,7 +224,7 @@ it("keeps composed attachments in their own turn across switches, repeats and un
     image("none-shot"),
     user("a-return", "A"),
     image("a-return-shot"),
-    { ...user("pending"), taskAttributionPending: true },
+    user("pending"),
     image("pending-shot"),
   ]);
   const result = transcriptTaskSections(items);
@@ -377,7 +377,7 @@ it("keeps multiple unrelated and unassigned reports out of the surrounding discu
 });
 
 it("starts a pending follow-up ungrouped, then honors settled continuation, switch and null decisions", () => {
-  const pending: UiPart = { ...user("follow-up"), taskAttributionPending: true };
+  const pending: UiPart = user("follow-up");
   const model = Message.create(messageSnapshots([pending], "chat")[0]);
   const sections = () =>
     transcriptTaskSections(
@@ -391,20 +391,18 @@ it("starts a pending follow-up ungrouped, then honors settled continuation, swit
   expect(sections().map((section) => section.todoId)).toEqual(["A", "A", undefined, undefined]);
   expect(sections().filter((section) => section.start)).toHaveLength(1);
   expect(model.update(user("follow-up", "A"))).toBe(true);
-  expect(model.value).not.toHaveProperty("taskAttributionPending");
   expect(sections().filter((section) => section.start)).toHaveLength(1);
   expect(model.update(user("follow-up", "B"))).toBe(true);
   expect(sections().map((section) => section.todoId)).toEqual(["A", "A", "B", "B"]);
   // Full snapshot refreshes distinguish unresolved from explicit none.
   applySnapshot(model, messageSnapshots([pending], "chat")[0]!);
   applySnapshot(model, messageSnapshots([user("follow-up", null)], "chat")[0]!);
-  expect(model.value).not.toHaveProperty("taskAttributionPending");
   expect(sections().map((section) => section.todoId)).toEqual(["A", "A", undefined, undefined]);
 });
 
 it("never substitutes source/focus links for human decisions across missing, pending, null and returning topics", () => {
   const queued = { ...user("queued"), deliveryState: "queued" as const };
-  const pending = { ...user("pending"), taskAttributionPending: true };
+  const pending = user("pending");
   const parts: UiPart[] = [
     user("a", "A"),
     answer("a-answer"),

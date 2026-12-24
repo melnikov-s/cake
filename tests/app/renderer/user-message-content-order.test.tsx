@@ -166,34 +166,13 @@ describe("shared human message content order", () => {
     expect(firstLongQuote.textContent).toBe(firstPreview);
   });
 
-  it.each(["original", "imported"] as const)(
-    "uses the same composition in %s history",
-    async (context) => {
-      const input = parts("Read this content", true, true).map((part) => ({
-        ...part,
-        ...(context === "original"
-          ? { originalHistory: true }
-          : {
-              sideChatImport: {
-                groupId: "merge",
-                threadId: "thread",
-                title: "Notes",
-                sourceSessionId: "side",
-                sourceEntryId: "input",
-                sourceTimestamp: 0,
-                importedAt: 1,
-              },
-            }),
-      }));
-      using fixture = renderTranscriptRendering(input);
-      if (context === "imported")
-        await fixture.user.click(
-          screen.getByRole("button", { name: "Merged from Notes 1 messages" }),
-        );
-      else expect(screen.queryByText("Original history")).toBeNull();
-      assertOrder(fixture.container, true, true, "Read this content");
-    },
-  );
+  it("uses the same composition in original history", () => {
+    using fixture = renderTranscriptRendering(
+      parts("Read this content", true, true).map((part) => ({ ...part, originalHistory: true })),
+    );
+    expect(screen.queryByText("Original history")).toBeNull();
+    assertOrder(fixture.container, true, true, "Read this content");
+  });
 
   it("suppresses truly empty human rows without suppressing submitted annotations", () => {
     using fixture = renderTranscriptRendering([

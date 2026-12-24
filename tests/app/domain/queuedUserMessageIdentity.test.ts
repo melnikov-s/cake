@@ -11,7 +11,7 @@ import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { createCakeSessionRuntimeTurnController } from "../../../src/services/pi/runtime/cake-session-runtime-turn-controller";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import type { CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
-import { durableModel } from "../../fixtures/durable-chat";
+import { fixtureModel } from "../../fixtures/pi-model";
 import { queuedPrompts } from "../../../src/renderer/lib/queued-prompts";
 import { heldAttentionHarness } from "../helpers/heldAttentionHarness";
 import { snapshot } from "../helpers/piRuntimeFixture";
@@ -65,7 +65,7 @@ const send = (text = typed) =>
 function streamingQueue() {
   const followUp: string[] = [];
   const session = {
-    model: durableModel,
+    model: fixtureModel,
     settingsManager: SettingsManager.inMemory(),
     isStreaming: true,
     isCompacting: false,

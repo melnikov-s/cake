@@ -82,7 +82,6 @@ export type SessionRuntimeEvent =
   | {
       readonly type: "snapshot-updated";
       readonly snapshot: ConversationSnapshot;
-      readonly projectionRevision?: number;
     }
   | {
       readonly type: "turn-accepted";

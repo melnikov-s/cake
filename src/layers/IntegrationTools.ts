@@ -246,6 +246,7 @@ export function createIntegrationTools(input: {
   const api = sessionApi(options, sessionId, selectionNow);
   const granted = options.globalControl
     ? coordinatorCakeOperations(owned)({
+        host,
         sessionId,
         resolveModel: api.resolveModelSelection,
         info: api.info,

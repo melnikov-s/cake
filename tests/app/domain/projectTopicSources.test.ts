@@ -5,13 +5,8 @@ import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import {
-  accessibleTopicSessions,
-  readProjectTopicSource,
-} from "../../../src/domain/cake-chats/projectTopicSources";
+import { accessibleTopicSessions } from "../../../src/domain/cake-chats/projectTopicSources";
 import { findLocation } from "../../../src/domain/project-sessions/projectSessionMetadata";
-import { readTopicDialogue } from "../../../src/services/pi/PiMessageHistory";
-import { topicDialoguePage } from "../../../src/services/pi/runtime/topic-dialogue";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
@@ -24,11 +19,8 @@ import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage
 vi.mock(import("../../../src/domain/project-sessions/projectSessionMetadata"), () => ({
   findLocation: vi.fn(),
 }));
-vi.mock(import("../../../src/services/pi/PiMessageHistory"), () => ({
-  readTopicDialogue: vi.fn(),
-}));
 
-it("checks project ownership, registration and task input protection before exposing linked session identities or contents", async () => {
+it("checks project ownership, registration and task input protection before exposing linked session identities", async () => {
   const projectPath = "/project";
   const location = {
     projectPath,
@@ -41,14 +33,6 @@ it("checks project ownership, registration and task input protection before expo
     Effect.succeed({
       ...location,
       projectPath: sessionId === "foreign" ? "/elsewhere" : projectPath,
-    }),
-  );
-  vi.mocked(readTopicDialogue).mockReturnValue(
-    Effect.succeed({
-      role: "assistant",
-      position: 1,
-      timestamp: "",
-      ...topicDialoguePage("Exact visible evidence", 0, 40),
     }),
   );
   let allowed = true;
@@ -114,18 +98,8 @@ it("checks project ownership, registration and task input protection before expo
       .mock.calls.map(([target]) => target.sessionId)
       .sort(),
   ).toEqual(["foreign", "same-project"]);
-  const source = { sessionId: "same-project", entryId: "id" };
-  const read = () =>
-    Effect.runPromise(
-      readProjectTopicSource(projectPath, source, 0, 40).pipe(Effect.provide(authority)),
-    );
-  expect(await read()).toMatchObject({ text: "Exact visible evidence" });
-  expect(readTopicDialogue).toHaveBeenCalledTimes(1);
-
-  protectedSessions.add(source.sessionId);
-  expect(await read()).toBeUndefined();
+  protectedSessions.add("same-project");
   expect(await access()).toEqual([]);
-  expect(readTopicDialogue).toHaveBeenCalledTimes(1);
   allowed = false;
   vi.mocked(findLocation).mockClear();
   expect(await access()).toEqual([]);

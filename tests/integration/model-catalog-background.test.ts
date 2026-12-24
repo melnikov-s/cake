@@ -14,15 +14,10 @@ import {
 } from "../../src/domain/model-preferences/integration-models";
 import { runCatalogWorker } from "../../src/domain/model-preferences/model-catalog-changes";
 import { modelHandlers } from "../../src/ipc/server/ModelHandlers";
-import {
-  configureCakeSessionRuntime,
-  createCoordinatorRuntime,
-  createProjectSessionRuntime,
-} from "../../src/layers/CakeOperations";
+import { createProjectSessionRuntime } from "../../src/layers/CakeOperations";
 import { ClientEvents } from "../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../src/services/clients/ClientEventsLive";
 import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
-import { makeCakeChatDurableLive } from "../../src/services/pi-durable/CakeChatDurable";
 import { makeCakeSessionRuntimesLive } from "../../src/services/pi/CakeSessionRuntimes";
 import { makePiModelsLive } from "../../src/services/pi/live/PiModelsLive";
 import { makeRuntimeRecoveryStorageTestLayer, options } from "../app/helpers/piRuntimeFixture";
@@ -91,9 +86,6 @@ const fixture = Effect.fn("ModelCatalogTest.fixture")(function* (input: {
         ClientEventsLive,
         makePiModelsLive(agentDir),
         makeCakeSessionRuntimesLive(createProjectSessionRuntime).pipe(
-          Layer.provide(
-            makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
-          ),
           Layer.provide(makeRuntimeRecoveryStorageTestLayer()),
         ),
       ),

@@ -1,11 +1,12 @@
 import { zstdDecompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { Option } from "effect";
+import { Option, Schema } from "effect";
 import { createModels, createProvider, normalizeContext, type Model } from "@earendil-works/pi-ai";
 import { stream, streamSimple } from "@earendil-works/pi-ai/api/anthropic-messages";
 import * as codexResponses from "@earendil-works/pi-ai/api/openai-codex-responses";
 import {
   ANTHROPIC_FAST_MODE_BETA,
+  FastModePayload,
   OPENAI_FAST_MODE_SERVICE_TIER,
   applyFastModePayload,
   observeFastModeResponse,
@@ -13,7 +14,7 @@ import {
   servedFastModeSpeed,
   supportsFastMode,
 } from "../../../src/services/pi/fast-mode";
-import { durableModels } from "../../../src/services/pi-durable/durable-models";
+import { createCodexFastRouting } from "../../../src/services/pi/codex-fast-routing";
 import { createCakeSessionRuntimeConfigurationState } from "../../../src/services/pi/runtime/cake-session-runtime-configuration";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
@@ -250,6 +251,32 @@ describe("served speed", () => {
   });
 });
 
+/** Sends requests as Cake's Pi runtime does, with the Fast mode payload and Codex routing. */
+function fastModels(
+  runtime: Pick<ReturnType<typeof createModels>, "completeSimple">,
+  fastMode: () => boolean,
+): Pick<ReturnType<typeof createModels>, "completeSimple"> {
+  const routeCodex = createCodexFastRouting();
+  return {
+    completeSimple: (model, context, options) => {
+      const fast = fastMode();
+      const observe = observeFastModeResponse(model);
+      return runtime.completeSimple(
+        model,
+        context,
+        routeCodex(model, fast, {
+          ...options,
+          onPayload: (payload) =>
+            applyFastModePayload(Schema.decodeUnknownSync(FastModePayload)(payload), model, fast),
+          onProviderStreamEvent: (data) => {
+            if (fast) Option.map(decodeFastModeResponseEvent(data), observe);
+          },
+        }),
+      );
+    },
+  };
+}
+
 describe("Anthropic Fast mode through Pi's Messages adapter", () => {
   const opus: Model<"anthropic-messages"> = {
     provider: "anthropic",
@@ -305,7 +332,7 @@ describe("Anthropic Fast mode through Pi's Messages adapter", () => {
       requests.push(new Request(input, init));
       return sse(speed);
     };
-    await durableModels(runtime, () => true).completeSimple(
+    await fastModels(runtime, () => true).completeSimple(
       opus,
       normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }] }),
       { fetch, maxRetries: 0 },
@@ -387,7 +414,7 @@ it.each([
     });
   });
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const result = await durableModels(runtime, () => fast).completeSimple(
+  const result = await fastModels(runtime, () => fast).completeSimple(
     model,
     normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }] }),
     { fetch, transport: "sse", maxRetries: 0 },
@@ -416,7 +443,7 @@ it.each([
 it("isolates concurrent Codex headers, respecting overrides, eligibility and the resolved destination", async () => {
   const { model, runtime } = codexFixture("gpt-6.3-astra");
   let fast = true;
-  const models = durableModels(runtime, () => fast);
+  const models = fastModels(runtime, () => fast);
   const shared = Object.freeze({ "x-trace": "caller" });
   const send = async (
     target = model,
@@ -466,7 +493,7 @@ it("isolates concurrent Codex headers, respecting overrides, eligibility and the
       send(
         proxy.model,
         {},
-        durableModels(proxy.runtime, () => true),
+        fastModels(proxy.runtime, () => true),
       ),
       send({ ...model, baseUrl: codexBackend + "/codex/responses/" }),
     ]),

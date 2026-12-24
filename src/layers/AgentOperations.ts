@@ -150,17 +150,7 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       ...(options.messageBoardControl
         ? createMessageBoardOperations(options.messageBoardControl)
         : []),
-      ...(bridge.host
-        ? createCakeInterviewOperations(bridge.host, {
-            requestInterview: options.requestInterview
-              ? async (record, signal) => {
-                  // Publish Pi-owned interview metadata before requesting the answer.
-                  await bridge.publishSnapshot?.();
-                  return options.requestInterview?.(record, signal);
-                }
-              : async () => undefined,
-          })
-        : []),
+      ...interviewOperations(options, bridge),
       ...(options.vscodeControl ? createCakeVscodeOperations(options.vscodeControl) : []),
       ...(options.browserControl ? createCakeBrowserOperations(options.browserControl) : []),
       ...(options.worktreeLandingControl
@@ -199,6 +189,22 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
     ];
   };
 }
+
+const interviewOperations = (
+  options: CakeOperationOptions,
+  bridge: Pick<Parameters<CoordinatorCakeOperations>[0], "host" | "publishSnapshot">,
+) =>
+  bridge.host
+    ? createCakeInterviewOperations(bridge.host, {
+        requestInterview: options.requestInterview
+          ? async (record, signal) => {
+              // Publish Pi-owned interview metadata before requesting the answer.
+              await bridge.publishSnapshot?.();
+              return options.requestInterview?.(record, signal);
+            }
+          : async () => undefined,
+      })
+    : [];
 
 export function coordinatorCakeOperations(
   options: CakeOperationOptions,
@@ -294,6 +300,9 @@ export function coordinatorCakeOperations(
         !options.allowedCakeOperations ||
         options.allowedCakeOperations.includes(operation.command),
     );
-    return chatMemory ? withFiledWork(definitions, chatMemory) : definitions;
+    return [
+      ...(chatMemory ? withFiledWork(definitions, chatMemory) : definitions),
+      ...(options.allowBlockingUserInput ? interviewOperations(options, bridge) : []),
+    ];
   };
 }

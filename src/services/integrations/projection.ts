@@ -277,19 +277,16 @@ export const PresentationEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("snapshot-updated"),
     snapshot: conversationSnapshotSchema,
-    projectionRevision: Schema.optionalKey(Schema.Number),
   }),
   Schema.Struct({
     type: Schema.Literal("part-updated"),
     sessionId: id,
     part: uiPartSchema,
-    projectionRevision: Schema.optionalKey(Schema.Number),
   }),
   Schema.Struct({ type: Schema.Literal("part-removed"), sessionId: id, partId: id }),
   Schema.Struct({ type: Schema.Literal("streaming"), sessionId: id, streaming: Schema.Boolean }),
   Schema.Struct({
     type: Schema.Literal("usage-updated"),
-    projectionRevision: Schema.optionalKey(Schema.Number),
     sessionId: id,
     usage: sessionUsageSchema,
     diagnostics: Schema.optionalKey(Schema.Array(Schema.String)),

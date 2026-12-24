@@ -20,30 +20,26 @@ afterEach(() => {
 });
 
 describe("Cake SDK execution timing diagnostics", () => {
-  it.each(["pi", "durable"] as const)(
-    "reuses %s SDK duration without inventing timing for unmeasured phases",
-    (runtime) => {
-      const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-      const clock = vi.spyOn(performance, "now");
-      reportSlowCakeToolExecution(runtime, {
-        toolName: "cake",
-        toolCallId: callId,
-        durationMs: 1_200,
-        isError: false,
-      });
-      expect(clock).not.toHaveBeenCalled();
-      expect(warning).toHaveBeenCalledExactlyOnceWith("Slow Cake tool execution", {
-        runtime,
-        boundary: "sdk-execute",
-        call: cakeToolCallKey(callId),
-        durationMs: 1_200,
-        isError: false,
-        unmeasured,
-      });
-      expect(cakeToolCallKey(callId)).toMatch(/^[0-9a-f]{16}$/);
-      expect(JSON.stringify(warning.mock.calls)).not.toContain("PRIVATE");
-    },
-  );
+  it("reuses the SDK's duration without inventing timing for unmeasured phases", () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const clock = vi.spyOn(performance, "now");
+    reportSlowCakeToolExecution({
+      toolName: "cake",
+      toolCallId: callId,
+      durationMs: 1_200,
+      isError: false,
+    });
+    expect(clock).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledExactlyOnceWith("Slow Cake tool execution", {
+      boundary: "sdk-execute",
+      call: cakeToolCallKey(callId),
+      durationMs: 1_200,
+      isError: false,
+      unmeasured,
+    });
+    expect(cakeToolCallKey(callId)).toMatch(/^[0-9a-f]{16}$/);
+    expect(JSON.stringify(warning.mock.calls)).not.toContain("PRIVATE");
+  });
 
   it("correlates the wider SDK span with unchanged overlapping gateway phases", async () => {
     let now = 0;
@@ -71,7 +67,7 @@ describe("Cake SDK execution timing diagnostics", () => {
       command: "context.compact",
       result: "PRIVATE_RESULT",
     });
-    reportSlowCakeToolExecution("pi", {
+    reportSlowCakeToolExecution({
       toolName: "cake",
       toolCallId: callId,
       durationMs: 1_500,
@@ -92,7 +88,6 @@ describe("Cake SDK execution timing diagnostics", () => {
       [
         "Slow Cake tool execution",
         {
-          runtime: "pi",
           boundary: "sdk-execute",
           call: cakeToolCallKey(callId),
           durationMs: 1_500,
@@ -146,9 +141,9 @@ describe("Cake SDK execution timing diagnostics", () => {
   it("ignores missing durations, fast execution and unrelated tools", () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const execution = { toolName: "cake", toolCallId: callId, isError: false };
-    reportSlowCakeToolExecution("pi", execution);
-    reportSlowCakeToolExecution("durable", { ...execution, durationMs: 999 });
-    reportSlowCakeToolExecution("pi", { ...execution, toolName: "PRIVATE", durationMs: 5_000 });
+    reportSlowCakeToolExecution(execution);
+    reportSlowCakeToolExecution({ ...execution, durationMs: 999 });
+    reportSlowCakeToolExecution({ ...execution, toolName: "PRIVATE", durationMs: 5_000 });
     expect(warning).not.toHaveBeenCalled();
   });
 
@@ -163,9 +158,8 @@ describe("Cake SDK execution timing diagnostics", () => {
       args: { command: "PRIVATE_COMMAND", input: "PRIVATE_INPUT" },
       timestamp: 900_000,
     };
-    reportSlowCakeToolExecution("pi", event);
+    reportSlowCakeToolExecution(event);
     expect(warning).toHaveBeenCalledExactlyOnceWith("Slow Cake tool execution", {
-      runtime: "pi",
       boundary: "sdk-execute",
       call: cakeToolCallKey(callId),
       durationMs: 1_000,

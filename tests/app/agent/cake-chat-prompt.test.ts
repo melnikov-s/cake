@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
-import { durableArchiveRecallInstructions } from "../../../src/services/pi-durable/durable-archive-recall";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";
 import pullRequestLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-pull-request.md?raw";
@@ -37,12 +36,6 @@ describe("compact Cake Chat guidance", () => {
     expect(generated).toContain("Never use FYI to request action or a response");
     expect(generated).toContain("delivery: prompt for a question or assignment");
     expect(generated).toContain("use resultDelivery: reply when you need a response");
-  });
-
-  it("scopes recall instructions to the exact conversation reference", () => {
-    expect(durableArchiveRecallInstructions("test-chat")).toMatch(
-      /^\n<original-conversation reference="cake:\/\/session\/test-chat">\n[\s\S]+\n<\/original-conversation>$/,
-    );
   });
 
   it("preserves user instructions verbatim", () => {

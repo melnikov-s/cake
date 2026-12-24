@@ -14,7 +14,6 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
-import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { makeCakeSessionRuntimesLive } from "../../../src/services/pi/CakeSessionRuntimes";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/session-discovery";
@@ -51,7 +50,6 @@ const onComputer = <A, E, R>(use: (computer: Computer) => Effect.Effect<A, E, R>
     const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const sessionDirectory = join(root, "sessions");
     const native = makeCakeSessionRuntimesLive(noOpen).pipe(
-      Layer.provide(Layer.mock(CakeChatDurable, {})),
       Layer.provide(makeRuntimeRecoveryStorageTestLayer()),
     );
     const registry = Layer.effect(

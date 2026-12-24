@@ -58,7 +58,6 @@ import {
 } from "../../../src/services/pi/CakeSessionRuntimes";
 import { type CakeSessionRuntimeSetup } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
-import {} from "../../../src/services/pi/side-chat-history";
 import { makeProjectSessionRuntimeTestLayer } from "./projectSessionRuntimeTestLayer";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
 import type { ApplicationState } from "../../../src/services/storage/ApplicationState";
@@ -1396,7 +1395,7 @@ describe("Cake Chat side chats", () => {
         assert.equal(fixture.rendererBindings.at(-1)?.sessionId, recipientId);
         assert.equal(fixture.rendererBindings.at(-1)?.connectionId, 12);
         // The message is answered in one chat only, and stays put unless the handoff can finish.
-        const removed = `${CAKE_CHAT_SESSION_ID}:remove:queued-user`;
+        const removed = `${CAKE_CHAT_SESSION_ID}:remove:user`;
         assert.equal(fixture.queueOperations.includes(removed), failure === undefined);
         assert.deepEqual(
           fixture.prompts.map(([text, delivery]) => [text, delivery]),

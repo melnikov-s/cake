@@ -262,7 +262,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       if (part.kind === "tool" && part.state === "running") running.set(part.id, part);
       else running.delete(part.id);
   };
-  const publishRows = (part: UiPart, projectionRevision?: number) =>
+  const publishRows = (part: UiPart) =>
     Effect.forEach(
       withCards(part, cards?.cards ?? new Map(), sessionId),
       (row) =>
@@ -272,7 +272,6 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             type: "part-updated",
             sessionId,
             part: row,
-            ...(projectionRevision === undefined ? null : { projectionRevision }),
           },
         }),
       { discard: true },
@@ -652,9 +651,6 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           event: {
             type: "snapshot-updated",
             snapshot,
-            ...(event.type === "snapshot-updated" && event.projectionRevision !== undefined
-              ? { projectionRevision: event.projectionRevision }
-              : null),
           },
         });
         // An integration can also change the order by itself.
@@ -696,7 +692,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         }
         if (value.type === "part-updated") {
           trackRunning([value.part]);
-          yield* publishRows(value.part, value.projectionRevision);
+          yield* publishRows(value.part);
           return;
         }
         if (value.type === "part-removed") running.delete(value.partId);

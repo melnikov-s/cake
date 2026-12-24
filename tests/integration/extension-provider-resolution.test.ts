@@ -1,18 +1,8 @@
-import {
-  configureCakeSessionRuntime,
-  createCoordinatorRuntime,
-  createProjectSessionRuntime as createCakeSessionRuntime,
-} from "../../src/layers/CakeOperations";
+import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../src/layers/CakeOperations";
 import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Effect } from "effect";
-import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
-import {
-  CakeChatDurable,
-  makeCakeChatDurableLive,
-} from "../../src/services/pi-durable/CakeChatDurable";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   cakeWorkspaceSessionDirectory,
@@ -105,32 +95,19 @@ async function openRuntime(
     modelPresets,
     ...overrides,
   };
-  const runtime = options.cakeChat
-    ? await Effect.runPromise(
-        Effect.flatMap(CakeChatDurable, (durable) =>
-          durable.createRuntime({
-            ...runtimeOptions,
-            sessionId: CAKE_CHAT_SESSION_ID,
-            sessionDir: join(directory, "global-chat"),
-            globalControl: { tools: [], invoke: async () => ({ ok: true }) },
-            cakeChatPreferences: () => ({ instructions: "" }),
-          }),
-        ).pipe(
-          Effect.provide(
-            makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
-          ),
-        ),
-      )
-    : await createCakeSessionRuntime({
-        ...runtimeOptions,
-        ...(options.auxiliary ? { auxiliary: true, tools: ["read"] } : {}),
-      });
+  const runtime = await createCakeSessionRuntime({
+    ...runtimeOptions,
+    ...(options.auxiliary ? { auxiliary: true, tools: ["read"] } : null),
+    ...(options.cakeChat
+      ? { globalControl: { tools: [], invoke: async () => ({ ok: true }) } }
+      : null),
+  });
   runtimes.push(runtime);
   return runtime;
 }
 
 describe("extension provider model resolution", () => {
-  it.each([{}, { auxiliary: true }])(
+  it.each([{}, { auxiliary: true }, { cakeChat: true }])(
     "does not silently fall back when registration is deferred (%j)",
     async (options) => {
       const directory = await createProject("agent-directory", true);
@@ -237,22 +214,7 @@ describe("extension provider model resolution", () => {
     },
   );
 
-  it("keeps an unregistered Cake Chat preset visible and rejects input without falling back", async () => {
-    const directory = await createProject("agent-directory", true);
-    vi.stubEnv("OPENAI_API_KEY", "fallback-bait");
-    const runtime = await openRuntime(directory, { cakeChat: true });
-    expect((await runtime.snapshot()).model).toMatchObject({
-      provider: choice.provider,
-      id: choice.modelId,
-    });
-    await expect(runtime.prompt("No fallback", "prompt", [])).rejects.toThrow(
-      /Selected model fixture-provider\/fixture-model is unavailable/,
-    );
-  });
-
   it("gives a Cake Chat session the agent directory's extension providers", async () => {
-    // The Durable coordinator registers agent-directory model providers without
-    // binding regular Project Session extension behavior.
     const directory = await createProject("agent-directory");
     process.env.OPENAI_API_KEY = "fallback-bait";
     try {

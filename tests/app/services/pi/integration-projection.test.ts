@@ -30,15 +30,6 @@ const usage = {
   tokens: { input: 21, output: 12, cacheRead: 6, cacheWrite: 2, total: 41 },
   cost: 0.0034,
   context: { tokens: 29, contextWindow: 1000, percent: 2.9 },
-  cakeChatContext: {
-    systemTokens: 2,
-    memoryTokens: 3,
-    messageTokens: 24,
-    totalTokens: 29,
-    limitTokens: 1000,
-    configuredLimitTokens: 1200,
-    modelLimitTokens: 1000,
-  },
 };
 const tool = {
   id: "tool-call-1",
@@ -247,8 +238,8 @@ const older = partsFromMessage(
   "legacy",
 );
 const deltas = [
-  { type: "part-updated", sessionId, part: tool, projectionRevision: 2 },
-  { type: "usage-updated", sessionId, usage, projectionRevision: 3, diagnostics: ["A diagnostic"] },
+  { type: "part-updated", sessionId, part: tool },
+  { type: "usage-updated", sessionId, usage, diagnostics: ["A diagnostic"] },
   {
     type: "extension-ui",
     sessionId,
@@ -279,7 +270,7 @@ const testLayer = Layer.mergeAll(
           if (!initial) return rich;
           initial = false;
           for (const event of deltas) runtime.onEvent(event);
-          runtime.onEvent({ type: "snapshot", snapshot: { ...rich, projectionRevision: 4 } });
+          runtime.onEvent({ type: "snapshot", snapshot: rich });
           return snapshot;
         },
         async history(cursor) {

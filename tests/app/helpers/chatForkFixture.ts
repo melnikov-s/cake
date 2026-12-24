@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import type { CakeIntegration } from "../../../src/integration-sdk";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
+import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
 import {
   IntegrationRegistry,
   makeIntegrationRegistry,
@@ -46,6 +48,11 @@ export const forkServices = (capabilities: CakeIntegration["capabilities"] = {})
   });
   const registry = makeIntegrationRegistry(integration("pi"));
   const layer = Layer.mergeAll(
+    DurableChatImports.layer,
+    Layer.succeed(CakeChatConfiguration, {
+      agentDirectory: "/cake/agent",
+      location: { workingDirectory: "/home", sessionDirectory: "/cake/cake-chat" },
+    }),
     Layer.effect(
       IntegrationRegistry,
       registry.register(integration("cake.other")).pipe(Effect.as(registry)),

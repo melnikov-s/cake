@@ -224,23 +224,24 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   };
   const { chatSource } = options;
   const savedInstructions = options.fork?.instructions ?? chatSource?.instructions;
-  const chatOperations = chatSource
-    ? options.coordinator
-        ?.operations({
-          sessionId: chatSource.address,
-          resolveModel: (selection, launch) =>
-            currentApi().resolveModelSelection(selection, launch),
-          info: async () => ({ sessionId: chatSource.address, kind: "cake-chat" }),
-          usage: async () => currentApi().usage(),
-          contextStatus: async () => currentApi().contextStatus(),
-          compact: () => Promise.reject(new Error("Cake compacts this chat by itself")),
-          setModel: chatSource.setModel,
-        })
-        .filter(({ command }) => command !== "context.compact")
-    : undefined;
+  const chatOperations = (host: CakeOperationHost) =>
+    chatSource &&
+    options.coordinator
+      ?.operations({
+        host,
+        publishSnapshot: input.publishSnapshot,
+        sessionId: chatSource.address,
+        resolveModel: (selection, launch) => currentApi().resolveModelSelection(selection, launch),
+        info: async () => ({ sessionId: chatSource.address, kind: "cake-chat" }),
+        usage: async () => currentApi().usage(),
+        contextStatus: async () => currentApi().contextStatus(),
+        compact: () => Promise.reject(new Error("Cake compacts this chat by itself")),
+        setModel: chatSource.setModel,
+      })
+      .filter(({ command }) => command !== "context.compact");
   const gateway = createCakeGatewayExtension(
     (pi) =>
-      chatOperations ??
+      chatOperations(pi) ??
       options.operations?.({
         host: pi,
         resolveWidgetTemplate: (skill) => resolveWidgetTemplate(skill),

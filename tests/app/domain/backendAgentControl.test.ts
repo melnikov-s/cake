@@ -64,7 +64,6 @@ import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { DiscussionSessionEnvironment } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
 import {
   messageReference,
@@ -489,7 +488,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
         );
       }),
     ),
-    Layer.mock(CakeChatDurable, {}),
     ScheduledMessages.layer.pipe(
       Layer.provide(
         Layer.succeed(ScheduledMessageStorage, {

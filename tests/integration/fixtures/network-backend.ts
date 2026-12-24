@@ -1,11 +1,6 @@
 import { AgentControlTestLive } from "../../app/helpers/agentControlTestLayer";
-import {
-  configureCakeSessionRuntime,
-  createCoordinatorRuntime,
-} from "../../../src/layers/CakeOperations";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { projectPiSettings } from "../../../src/services/pi/runtime/settings-translation";
-import { makeCakeChatDurableLive } from "../../../src/services/pi-durable/CakeChatDurable";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
 import { unusedAutomationEndpointCapabilities } from "../../app/helpers/automationEndpointCapabilities";
 import { DiscussionSessionEnvironment } from "../../../src/services/discussion-sessions/DiscussionSessionEnvironment";
@@ -316,7 +311,6 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     coordinator,
     host,
     runtimes,
-    makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
     SessionCatalogChanges.layer,
     SubagentCoordinatorLive.pipe(
       Layer.provideMerge(

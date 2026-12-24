@@ -1,10 +1,5 @@
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import { unusedAutomationEndpointCapabilities } from "../helpers/automationEndpointCapabilities";
-import {
-  configureCakeSessionRuntime,
-  createCoordinatorRuntime,
-} from "../../../src/layers/CakeOperations";
-import { makeCakeChatDurableLive } from "../../../src/services/pi-durable/CakeChatDurable";
 import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
 import { DesktopHost } from "../../../src/services/electron/DesktopHost";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
@@ -67,7 +62,6 @@ const unexpectedCapability = (): never => {
 export const unusedEndpointServices = Layer.mergeAll(
   unusedAutomationEndpointCapabilities,
   ClientConnectionsLive,
-  makeCakeChatDurableLive(createCoordinatorRuntime, configureCakeSessionRuntime),
   Layer.mock(DesktopHost, { current: () => ({ kind: "local" }) }),
   Layer.mock(DesktopSharing, { keepsProcessAlive: () => false }),
   Layer.mock(Dictation, {}),

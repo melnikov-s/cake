@@ -588,55 +588,6 @@ describe("permanent Cake Chat", () => {
       );
     },
   );
-  it.effect("names a topic with the utility model, or the chat's own model without one", () => {
-    const f = fixture();
-    f.setCompletion('{"subjectId":null,"title":"Release schedule"}');
-    const timestamp = "2026-01-01T00:00:00.000Z";
-    const state = {
-      ...defaultApplicationState(),
-      projects: [
-        { path: "/project", name: "Project", addedAt: timestamp, lastOpenedAt: timestamp },
-      ],
-    };
-    f.setState(state);
-    const chatModel = {
-      provider: "p",
-      modelId: "chat-model",
-      thinkingLevel: "off" as const,
-      fastMode: false,
-    };
-    const request = { message: "How?", attachments: [], reply: "", subjects: [] };
-    return Effect.gen(function* () {
-      const options = yield* acquireOptions({
-        configuration: {
-          ...configuration,
-          location: chatLocations.projectLocation(location, "/project"),
-        },
-        target: {
-          sessionId: chatLocations.projectChatSessionId("/project"),
-          tools: cakeChatControlTools(),
-        },
-        newSession: false,
-      });
-      const label = (model?: typeof chatModel) =>
-        Effect.promise(() =>
-          options.runtime.labelTopic!(request, model, new AbortController().signal),
-        );
-      expect(yield* label(chatModel)).toEqual({ subjectId: null, title: "Release schedule" });
-      f.setState({
-        ...state,
-        utilityModel: { provider: "p", modelId: "utility", thinkingLevel: "low" },
-      });
-      yield* label(chatModel);
-      expect(f.completions).toEqual(["chat-model", "utility"]);
-      f.setState(state);
-      yield* Effect.promise(() =>
-        expect(
-          options.runtime.labelTopic!(request, undefined, new AbortController().signal),
-        ).rejects.toThrow("No model can name this topic"),
-      );
-    }).pipe(Effect.provide(f.layer));
-  });
   it.effect(
     "catalogs registered Project Chats without starting Harnesses and validates scope locations",
     () => {
@@ -926,22 +877,6 @@ describe("permanent Cake Chat", () => {
         expect(prompt()).not.toContain("selectedId");
         expect(globalPrompt()).not.toContain("selectedId");
         expect(globalPrompt()).toContain(globalTodo.id);
-        expect(global.runtime.cakeChatTodos?.().map((item) => item.id)).toEqual([globalTodo.id]);
-        expect(options.runtime.cakeChatTodos?.().map((item) => item.id)).toEqual([todo.id]);
-        for (const [chat, expected] of [
-          [configured, todo.id],
-          [sideChat.runtime, todo.id],
-          [global.runtime, globalTodo.id],
-        ] as const) {
-          const lookup = chat.lookupCakeChatTodos;
-          if (!lookup) throw new Error("Expected chat-scoped to-do lookup");
-          const found = yield* Effect.promise(() => lookup([todo.id, globalTodo.id], todoSignal));
-          expect(found.map((item) => item.id)).toEqual([expected]);
-        }
-        const lookupFocused = global.runtime.lookupFocusedTodo;
-        if (!lookupFocused) throw new Error("Expected an explicit permanent Focus lookup");
-        expect((yield* Effect.promise(() => lookupFocused(todo.id, todoSignal)))?.id).toBe(todo.id);
-        expect(sideChat.runtime.lookupFocusedTodo).toBeUndefined();
         expect(prompt()).not.toContain("Global commitment");
         expect(f.state().cakeChatTodos?.items.map((item) => item.title)).toEqual([
           "Global commitment",

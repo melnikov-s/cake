@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { assistantDisplayText } from "../../../../src/services/pi/runtime/voice-reply";
 import { partsFromMessage } from "../../../../src/services/pi/runtime/message-projection";
 import { projectSessionEntries } from "../../../../src/services/pi/runtime/session-projection";
-import { durableAnswer } from "../../../fixtures/durable-chat";
+import { fixtureAnswer } from "../../../fixtures/pi-model";
 
 it("holds every voice prefix split alongside topic metadata without exposing controls in live, stopped or saved text", () => {
   const metadata = '<cake-todo>{"turnId":"x","todoId":null}</cake-todo>';
@@ -10,10 +10,10 @@ it("holds every voice prefix split alongside topic metadata without exposing con
     const marker = "[[cake:" + voiceLine + "]]";
     for (let i = 1; i < marker.length; i++) {
       const start = metadata + marker.slice(0, i);
-      const partial = durableAnswer(start);
+      const partial = fixtureAnswer(start);
       expect(partsFromMessage(partial, "a", true)).toEqual([]);
       expect(partsFromMessage({ ...partial, stopReason: "aborted" }, "a")).toEqual([]);
-      const complete = durableAnswer("", [
+      const complete = fixtureAnswer("", [
         { type: "text", text: start },
         { type: "text", text: marker.slice(i) + " Summary.\nDetails." },
       ]);
@@ -41,7 +41,7 @@ it("holds every voice prefix split alongside topic metadata without exposing con
 it("keeps adjacent display details below the spoken line for every prefix split", () => {
   const marker = "[[cake:display]]";
   const slots = (texts: string[]) =>
-    durableAnswer(
+    fixtureAnswer(
       "",
       texts.map((text) => ({ type: "text", text })),
     );
@@ -69,7 +69,7 @@ it("protects ordinary multiline prose through every inline display split and inc
   const marker = "[[cake:display]]";
   const project = (slots: string[], streaming: boolean) =>
     partsFromMessage(
-      durableAnswer(
+      fixtureAnswer(
         "",
         slots.map((text) => ({ type: "text", text })),
       ),
@@ -129,10 +129,10 @@ it("does not expose a redundant display header split across deltas", () => {
   const prefix = "[[cake:answer]] Yes.\n\n";
   const marker = "[[cake:display]]";
   for (let i = 0; i <= marker.length; i++)
-    expect(partsFromMessage(durableAnswer(prefix + marker.slice(0, i)), "a", true)).toMatchObject([
+    expect(partsFromMessage(fixtureAnswer(prefix + marker.slice(0, i)), "a", true)).toMatchObject([
       { text: "Yes.\n\n", voiceLine: "answer" },
     ]);
-  expect(assistantDisplayText(durableAnswer(prefix + marker + " Details.").content)).toBe(
+  expect(assistantDisplayText(fixtureAnswer(prefix + marker + " Details.").content)).toBe(
     "Yes.\n\nDetails.",
   );
 });
@@ -141,7 +141,7 @@ it("preserves ambiguous raw display boundaries in visible inline code across eve
   const marker = "[[cake:display]]";
   const start = literal.indexOf(marker);
   const check = (slots: string[]) => {
-    const message = durableAnswer(
+    const message = fixtureAnswer(
       "",
       slots.map((text) => ({ type: "text", text })),
     );
@@ -156,8 +156,8 @@ it("preserves ambiguous raw display boundaries in visible inline code across eve
 it("leaves literal markup in user and ordinary assistant code examples untouched", () => {
   const text = "Example: `[[cake:answer]]`";
   const details = "Example.\n\n```\n[[cake:display]] literal\n```";
-  expect(assistantDisplayText(durableAnswer("[[cake:answer]] " + details).content)).toBe(details);
-  expect(partsFromMessage(durableAnswer(text), "a")).toMatchObject([{ text }]);
+  expect(assistantDisplayText(fixtureAnswer("[[cake:answer]] " + details).content)).toBe(details);
+  expect(partsFromMessage(fixtureAnswer(text), "a")).toMatchObject([{ text }]);
   expect(partsFromMessage({ role: "user", content: "[[cake:answer]] literal" }, "u")).toMatchObject(
     [{ text: "[[cake:answer]] literal" }],
   );

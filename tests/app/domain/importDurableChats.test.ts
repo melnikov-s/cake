@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import type { CatalogModel } from "../../../src/contracts/models/catalog";
+import { ModelCatalogError } from "../../../src/contracts/models/model-errors";
+import type { PiModel } from "../../../src/contracts/pi/model-data";
 import { setSessionFastMode, upsertProject } from "../../../src/domain/application/application";
 import {
   projectChatSessionId,
@@ -27,12 +28,7 @@ import {
   makeChatMemoryStorageLive,
 } from "../../../src/services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
-import {
-  assistant,
-  durableModel,
-  user,
-  writeDurableChat,
-} from "../../helpers/durableChatDatabase";
+import { assistant, durableModel, user, writeDurableChat } from "../../helpers/durableChatDatabase";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 
 const project = "/project";
@@ -208,12 +204,11 @@ it.effect("fills chat memory before anyone else reads it", () =>
 describe("the model of an imported chat", () => {
   const gpt = { provider: "openai", modelId: "gpt-old" };
   const preset = { id: "9f4bc2bc-0f41-43a6-a25e-18eff85a146f", prompt: "Be brief" };
-  const signedOut: CatalogModel = {
-    integration: "pi",
+  const signedOut: PiModel = {
     provider: gpt.provider,
+    providerName: "OpenAI",
     id: gpt.modelId,
     name: "GPT",
-    contextWindow: 1_000,
     reasoning: true,
     supportedThinkingLevels: ["high"],
     fastMode: true,
@@ -257,7 +252,12 @@ describe("the model of an imported chat", () => {
     withOldChats((global) =>
       importing(durableModel(gpt, "high"))(global).pipe(
         Effect.map((chosen) => expect(chosen).toMatchObject({ ...gpt, fastMode: false })),
-        Effect.provide(fakePiModels({ list: () => Effect.fail(new Error("offline")) })),
+        Effect.provide(
+          fakePiModels({
+            list: () =>
+              Effect.fail(new ModelCatalogError({ operation: "load", message: "offline" })),
+          }),
+        ),
       ),
     ),
   );

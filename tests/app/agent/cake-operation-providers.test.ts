@@ -768,33 +768,38 @@ describe("Backend-owned Cake operation composition", () => {
     );
   });
 
-  it("configures the native sidecar interview-only factory with publish-before-request ordering", async () => {
+  it("offers questions only in a chat that may wait, and shows them before asking", async () => {
     const events: string[] = [];
-    const setup = {
-      ...options("/workspace"),
-      auxiliary: true,
-      tools: ["read"],
-      requestInterview: async (record: InterviewRecord) => {
-        expect(record.sessionId).toBe("sidecar");
-        events.push("request");
-        return {};
-      },
-    };
-    const worker = configureCakeSessionRuntime(setup);
-    expect(worker.interviewOperations).toBeUndefined();
-    const sidecar = configureCakeSessionRuntime({ ...setup, allowBlockingUserInput: true });
-    if (!sidecar.interviewOperations) throw new Error("Missing sidecar interview capability");
-    const definitions = sidecar.interviewOperations({
-      host: {
-        appendEntry: () => {
-          events.push("append");
+    const operations = (allowBlockingUserInput: boolean) =>
+      coordinatorCakeOperations({
+        cwd: "/workspace",
+        globalControl: { tools: [], invoke: vi.fn() },
+        allowedCakeOperations: ["session.info"],
+        allowBlockingUserInput,
+        requestInterview: async (record: InterviewRecord) => {
+          expect(record.sessionId).toBe("sidecar");
+          events.push("request");
+          return {};
         },
-      },
-      publishSnapshot: async () => {
-        events.push("publish");
-      },
-    });
-    expect(definitions.map((definition) => definition.command)).toEqual(["interview.open"]);
+      })({
+        host: { appendEntry: () => void events.push("append") },
+        publishSnapshot: async () => void events.push("publish"),
+        sessionId: "sidecar",
+        resolveModel: () => ({
+          provider: "p",
+          modelId: "m",
+          thinkingLevel: "off",
+          fastMode: false,
+        }),
+        setModel: async () => undefined,
+        info: async () => ({}),
+        usage: async () => ({}),
+        contextStatus: async () => ({}),
+        compact: async () => ({}),
+      });
+    expect(operations(false).map(({ command }) => command)).toEqual(["session.info"]);
+    const definitions = operations(true);
+    expect(definitions.map(({ command }) => command)).toEqual(["session.info", "interview.open"]);
     await new CakeOperationRegistry(definitions).invoke(
       {
         command: "interview.open",

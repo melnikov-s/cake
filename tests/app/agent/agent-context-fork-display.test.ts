@@ -1,9 +1,6 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { expect, it } from "vitest";
-import {
-  appendAgentContextFork,
-  agentContextForkEntryType,
-} from "../../../src/services/pi/runtime/agent-context-fork";
+import { agentContextForkEntryType } from "../../../src/services/pi/runtime/agent-context-fork";
 import { projectConversationDisplay } from "../../../src/services/pi/runtime/conversation-display-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { internalInputEntryType } from "../../../src/services/pi/runtime/internal-input-projection";
@@ -15,9 +12,11 @@ const task = "Investigate the new task. Keep literal <chat>quoted user content</
 
 it("groups exactly the inherited Pi entries as context, leaving only the added task as dialogue and retaining full model input", () => {
   const session = SessionManager.inMemory("/project");
-  appendAgentContextFork(session, {
+  session.appendCustomEntry(agentContextForkEntryType, {
     entryId: "source-boundary",
-    messages: [{ role: "user", content: inheritedText, timestamp: 1 }],
+    inheritedEntryIds: [
+      session.appendMessage({ role: "user", content: inheritedText, timestamp: 1 }),
+    ],
   });
   const input = {
     role: "user" as const,
