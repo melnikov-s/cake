@@ -37,7 +37,7 @@ import {
   fixtureTextReply,
   startFixtureModelServer,
 } from "../../electron/fixtures/fixture-model";
-import { assistant, user, writeDurableChat } from "../../helpers/durableChatDatabase";
+import { assistant, durableModel, user, writeDurableChat } from "../../helpers/durableChatDatabase";
 import { installFakeClaude } from "../../helpers/fakeClaude";
 
 // One Project Chat on the production backend, from its first message through every way in which
@@ -926,6 +926,8 @@ const importedChat = (start: "first" | "second") =>
         `assistant: old answer ${oldTurns}`,
       ]);
       yield* send(chat, "What came before?");
+      // It still runs on the model it had, not on the default one.
+      assert.equal(request().model, second.modelId);
       // The new session knows of the old topics, but not every old message.
       const sent = JSON.stringify(request().messages);
       assert.match(sent, /Conversation on /);
@@ -1059,6 +1061,8 @@ try {
           [turn * 2 + 1, assistant(`old answer ${turn}`, turn * 60_000 + 1)],
         ]),
       ),
+      [],
+      durableModel({ provider: second.provider, modelId: second.modelId }, "high"),
     );
     await mkdir(paths.cakeChat, { recursive: true });
     await writeFile(join(paths.cakeChat, "coordinator.sqlite"), "damaged");

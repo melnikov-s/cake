@@ -1,21 +1,24 @@
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, Logger } from "effect";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { describe, expect } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { upsertProject } from "../../../src/domain/application/application";
+import type { CatalogModel } from "../../../src/contracts/models/catalog";
+import { setSessionFastMode, upsertProject } from "../../../src/domain/application/application";
 import {
   projectChatSessionId,
   projectLocation,
 } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { chatStorage } from "../../../src/domain/cake-chats/chatForks";
 import {
   durableSourceId,
   importDurableChats,
 } from "../../../src/domain/cake-chats/importDurableChats";
 import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
+import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
@@ -23,11 +26,20 @@ import {
   ChatMemoryStorage,
   makeChatMemoryStorageLive,
 } from "../../../src/services/storage/ChatMemoryStorage";
-import { assistant, user, writeDurableChat } from "../../helpers/durableChatDatabase";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import {
+  assistant,
+  durableModel,
+  user,
+  writeDurableChat,
+} from "../../helpers/durableChatDatabase";
+import { fakePiModels } from "../../helpers/fakes/piModels";
 
 const project = "/project";
 const chatId = projectChatSessionId(project);
 const day = (date: number, hour = 12) => new Date(2026, 9, date, hour).getTime();
+
+const nextStart = Layer.fresh(DurableChatImports.layer);
 
 const withOldChats = <A, E>(
   use: (location: {
@@ -130,8 +142,7 @@ it.effect("files old dialogue under its to-dos and topics, once", () =>
         ),
       );
       yield* importDurableChats(global);
-      // The next start of Cake.
-      yield* importDurableChats(global).pipe(Effect.provide(DurableChatImports.layer));
+      yield* importDurableChats(global).pipe(Effect.provide(nextStart));
 
       const subjects = yield* memory.recentSubjects({ chatId }, 20);
       const dialogue: Record<string, readonly string[]> = {};
@@ -173,6 +184,138 @@ it.effect("skips a database that can't be read and still imports the others", ()
     }),
   ),
 );
+
+it.effect("fills chat memory before anyone else reads it", () =>
+  withOldChats((global) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        writeDurableChat(projectLocation(global, project).sessionDirectory, {
+          1: user("said long ago", day(1)),
+        }),
+      );
+      const memory = Context.get(yield* chatStorage(chatId), ChatMemoryStorage);
+      expect(yield* memory.message(chatId, "1")).toMatchObject({ text: "said long ago" });
+    }).pipe(
+      Effect.provideService(CakeChatConfiguration, {
+        agentDirectory: global.workingDirectory,
+        location: global,
+      }),
+      Effect.provide(Layer.mock(SessionBindingStorage, {})),
+    ),
+  ),
+);
+
+describe("the model of an imported chat", () => {
+  const gpt = { provider: "openai", modelId: "gpt-old" };
+  const preset = { id: "9f4bc2bc-0f41-43a6-a25e-18eff85a146f", prompt: "Be brief" };
+  const signedOut: CatalogModel = {
+    integration: "pi",
+    provider: gpt.provider,
+    id: gpt.modelId,
+    name: "GPT",
+    contextWindow: 1_000,
+    reasoning: true,
+    supportedThinkingLevels: ["high"],
+    fastMode: true,
+    input: ["text"],
+    authenticated: false,
+    available: false,
+    authTypes: [],
+  };
+  const importing = (documents: Parameters<typeof writeDurableChat>[3]) =>
+    Effect.fnUntraced(function* (global: Parameters<typeof importDurableChats>[0]) {
+      yield* Effect.promise(() =>
+        writeDurableChat(
+          projectLocation(global, project).sessionDirectory,
+          { 1: user("still here", day(1)) },
+          [],
+          documents,
+        ),
+      );
+      yield* importDurableChats(global);
+      const memory = yield* ChatMemoryStorage;
+      expect(yield* memory.message(chatId, "1")).toMatchObject({ text: "still here" });
+      return yield* memory.chosenConfiguration({ chatId });
+    });
+  const catalog = fakePiModels({ list: () => Effect.succeed([signedOut]) });
+
+  it.effect("stays the same, with its reasoning level, preset and fast mode", () =>
+    withOldChats((global) =>
+      Effect.gen(function* () {
+        yield* setSessionFastMode(chatId, true);
+        expect(yield* importing(durableModel(gpt, "high", preset))(global)).toEqual({
+          ...gpt,
+          thinkingLevel: "high",
+          preset,
+          fastMode: true,
+        });
+      }).pipe(Effect.provide(catalog)),
+    ),
+  );
+
+  it.effect("stays the same when the catalog can't be read", () =>
+    withOldChats((global) =>
+      importing(durableModel(gpt, "high"))(global).pipe(
+        Effect.map((chosen) => expect(chosen).toMatchObject({ ...gpt, fastMode: false })),
+        Effect.provide(fakePiModels({ list: () => Effect.fail(new Error("offline")) })),
+      ),
+    ),
+  );
+
+  it.effect("never replaces a later choice, also when the import failed before it", () =>
+    withOldChats((global) =>
+      Effect.gen(function* () {
+        const memory = yield* ChatMemoryStorage;
+        const { sessionDirectory } = projectLocation(global, project);
+        const database = join(sessionDirectory, "coordinator.sqlite");
+        yield* Effect.promise(async () => {
+          await mkdir(sessionDirectory, { recursive: true });
+          await writeFile(database, "damaged");
+        });
+        yield* importDurableChats(global);
+        const later = {
+          provider: "openai",
+          modelId: "gpt-new",
+          thinkingLevel: "low" as const,
+          fastMode: false,
+        };
+        yield* memory.chooseConfiguration({ chatId }, later);
+        yield* Effect.promise(() => rm(database));
+        const chosen = importing(durableModel(gpt, "high"))(global);
+        expect(yield* chosen.pipe(Effect.provide(nextStart))).toEqual(later);
+      }).pipe(Effect.provide(catalog)),
+    ),
+  );
+
+  it.effect.each([
+    ["was never chosen", durableModel(null, "off"), undefined],
+    ["is missing", durableModel({ ...gpt, modelId: "gpt-gone" }, "high"), /is gone/],
+    ["is retired", durableModel({ provider: "antigravity", modelId: "x" }, "high"), /is gone/],
+    ["can't be read", { "pi.agent": [["base", { model: 3 }]] }, /Could not read the model/],
+  ] as const)("becomes the default when it %s", ([, documents, warning]) =>
+    withOldChats((global) => {
+      const logged: string[] = [];
+      return importing(documents)(global).pipe(
+        Effect.map((chosen) => {
+          expect(chosen).toBeUndefined();
+          const warnings = logged.filter((line) => line.startsWith("Warn"));
+          if (warning) expect(warnings.join()).toMatch(warning);
+          else expect(warnings).toEqual([]);
+        }),
+        Effect.provide(
+          Layer.merge(
+            catalog,
+            Logger.layer([
+              Logger.make(({ logLevel, message }) => {
+                logged.push(`${logLevel} ${JSON.stringify(message)}`);
+              }),
+            ]),
+          ),
+        ),
+      );
+    }),
+  );
+});
 
 it.effect("holds up only those who need the chat, also when the first of them gives up", () =>
   Effect.gen(function* () {
