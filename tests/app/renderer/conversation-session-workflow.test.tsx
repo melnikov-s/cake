@@ -19,6 +19,8 @@ describe.each(["project", "cake-chat"] as const)("%s shared conversation lifecyc
   it("queues a busy Enter send first, then repeated Enter steers it and finally sends it now", async () => {
     const turnId = TurnId.make("10000000-0000-4000-8000-000000000001");
     const queued = queuedUserPart("Correction", turnId);
+    // A permanent chat's own queue knows a message by its input, and Pi by its row.
+    const partId = profile === "cake-chat" ? turnId : queued.id;
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => {
       fixture.publish({ parts: [workingAssistantPart, queued] });
       return turnId;
@@ -54,7 +56,7 @@ describe.each(["project", "cake-chat"] as const)("%s shared conversation lifecyc
     await fixture.user.keyboard("{Enter}");
     await waitFor(() =>
       expect(steerQueuedMessage).toHaveBeenCalledExactlyOnceWith(
-        { sessionId: fixture.sessionId, partId: "queued-part" },
+        { sessionId: fixture.sessionId, partId },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
@@ -65,7 +67,7 @@ describe.each(["project", "cake-chat"] as const)("%s shared conversation lifecyc
     await fixture.user.keyboard("{Enter}");
     await waitFor(() =>
       expect(sendQueuedMessageNow).toHaveBeenCalledExactlyOnceWith(
-        { sessionId: fixture.sessionId, partId: "queued-part" },
+        { sessionId: fixture.sessionId, partId },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
