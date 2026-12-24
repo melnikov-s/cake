@@ -63,7 +63,7 @@ import {
   readDurableOriginalPage,
   readTaskRanges,
 } from "../../../../src/services/pi-durable/durable-chat-history";
-import { todoMessageMatches } from "../../../../src/renderer/lib/todo-message-matches";
+import { durableTodoMatches } from "../../../helpers/durable-todo-focus";
 import type { ProjectTodo } from "../../../../src/contracts/projects/project-todos";
 import {
   messageReference,
@@ -392,7 +392,7 @@ it("reopens both A ranges around B with exact work ownership across a split hist
   const b = todo(B);
   const sessionId = CAKE_CHAT_SESSION_ID;
   const focused = (page: Awaited<ReturnType<typeof read>>, task = a) =>
-    page.parts.filter((part) => todoMessageMatches(part, sessionId, task));
+    page.parts.filter((part) => durableTodoMatches(part, sessionId, task));
   const f = await fixture(file);
   const first = f.hold();
   const sentA = await f.submit("Ask A1", f.engine.root, "followUp", A);

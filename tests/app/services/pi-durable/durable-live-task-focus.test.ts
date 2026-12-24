@@ -3,7 +3,7 @@ import { Harness, LiveDoc, MemoryStorage, createRegistry } from "@earendil-works
 import { createAssistantMessageEventStream, type Message } from "@earendil-works/pi-durable-ai";
 import { expect, it, vi } from "vitest";
 import type { ProjectTodo } from "../../../../src/contracts/projects/project-todos";
-import { todoMessageMatches } from "../../../../src/renderer/lib/todo-message-matches";
+import { durableTodoMatches } from "../../../helpers/durable-todo-focus";
 import {
   readDurableOriginalPage,
   readTaskRanges,
@@ -143,7 +143,7 @@ it.each(["proven", "unknown", "ambiguous", "old task"] as const)(
         );
       }, context);
       expect(reply).toBeDefined();
-      expect(todoMessageMatches(reply!, "project-chat", todo)).toBe(proof === "proven");
+      expect(durableTodoMatches(reply!, "project-chat", todo)).toBe(proof === "proven");
       expect(reply?.taskFocus).toEqual(
         proof === "proven"
           ? { inputIds: [entry], todoId: todo.id, active: true }

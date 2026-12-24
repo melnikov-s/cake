@@ -85,7 +85,7 @@ it("starts a heading where the subject of a message or reply changes", () => {
   expect(headings(parts)).toEqual([
     ["first", "Copy"],
     ["second", "Release"],
-    ["reply filed elsewhere", "Copy"],
+    ["other report", "Copy"],
     ["to-do", "A"],
   ]);
   // Renaming or moving changes the heading without another transcript.

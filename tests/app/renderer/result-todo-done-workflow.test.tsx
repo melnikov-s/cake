@@ -5,16 +5,6 @@ import { Effect, Layer, ManagedRuntime } from "effect";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, MemoryStorage } from "@earendil-works/pi-durable";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-durable-ai";
-import { openDurableChatEngine } from "../../../src/services/pi-durable/durable-chat-engine";
-import { TaskAttributionDoc } from "../../../src/services/pi-durable/durable-task-attribution";
-import { taskAttributionOperations } from "../../../src/services/pi-durable/durable-task-attribution-operations";
-import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
-import { durableInputText } from "../../../src/services/pi-durable/durable-input-presentation";
-import { readDurableOriginalPage } from "../../../src/services/pi-durable/durable-chat-history";
-import { durableAnswer, durableModels } from "../../fixtures/durable-chat";
 import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
@@ -679,52 +669,40 @@ it.each(chats)(
     const headingAction = kind === "Project Chat" ? "Focus to-do" : "Show in To-do";
     const A = f.items.workerTodo.id;
     const B = f.items.sessionTodo.id;
-    // Real admission, main-response stream, durable metadata and history projection.
-    const models = durableModels();
-    const classify = vi.spyOn(models.models, "completeSimple");
-    let currentDecision: string | null = A;
-    let responseGate: Promise<void> | undefined;
-    let requestStarted = () => {};
-    vi.mocked(models.models.streamSimple).mockImplementation((_model, request) => {
-      models.requests.push(structuredClone(request));
-      const stream = createAssistantMessageEventStream();
-      const user = request.messages.findLast((message) => message.role === "user");
-      const wire =
-        user?.role === "user"
-          ? typeof user.content === "string"
-            ? user.content
-            : user.content
-                .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                .join("\n")
-          : "";
-      const id = [...wire.matchAll(/cake-turn id="([^"]+)"/g)].at(-1)?.[1];
-      if (!id) throw new Error("Missing current turn identity");
-      const message = durableAnswer(
-        `<cake-todo>${JSON.stringify({ turnId: id, todoId: currentDecision })}</cake-todo>` +
-          "Research options and Fix the build are names, not task associations.",
-      );
-      void (async () => {
-        requestStarted();
-        await responseGate;
-        stream.push({ type: "done", reason: "stop", message });
-      })();
-      return stream;
-    });
-    const todos = await f.list();
-    const engine = await openDurableChatEngine({
-      storage: new MemoryStorage(),
-      registry: createRegistry(),
-      models: models.models,
-      agent: { model: { provider: "fixture", modelId: "fixture" } },
-      topics: { existing: false, handoff: async () => undefined },
-      todos: () => todos.items,
-      onChanged: () => {},
-      onReport: (error) => {
-        throw error;
-      },
-    });
+    const weather = { id: "topic-weather", title: "Weather in Oslo" };
+    const questions = [
+      "Discuss this",
+      "What about follow-ups?",
+      "Switch topics",
+      "Back to this",
+      "Unrelated: what is the weather in Oslo?",
+    ];
+    const reply = "Research options and Fix the build are names, not task associations.";
     let attributed: UiPart[] = [];
-    const projectHistory = () =>
+    const show = (subjects: readonly (string | typeof weather)[]) => {
+      attributed = subjects.flatMap((subject, index): UiPart[] => {
+        const label =
+          typeof subject === "string"
+            ? { taskTodoId: subject }
+            : { taskTodoId: null, topic: subject };
+        const row = { kind: "text", status: "complete", ...label } as const;
+        return [
+          {
+            ...row,
+            id: `question-${index}`,
+            entryId: `question-${index}`,
+            role: "user",
+            text: questions[index]!,
+          },
+          {
+            ...row,
+            id: `answer-${index}`,
+            entryId: `answer-${index}`,
+            role: "assistant",
+            text: reply,
+          },
+        ];
+      });
       act(() =>
         applyConversationSnapshot(f.chat.model, {
           sessionId: f.chat.sessionId,
@@ -741,195 +719,43 @@ it.each(chats)(
           tree: [],
         }),
       );
-    try {
-      const decisions = [A, A, B, A, null];
-      const questions = [
-        "Discuss this",
-        "What about follow-ups?",
-        "Switch topics",
-        "Back to this",
-        "Unrelated: what is the weather in Oslo?",
-      ];
-      for (const [index, decision] of decisions.entries()) {
-        if (index !== 1)
-          await f.commit(
-            projectTodos.mutateUser(f.scope, { _tag: "Select", selectedId: decision }),
-          );
-        const text = questions[index]!;
-        const prepared = await f.commit(projectTodos.prepareForChat(f.chat.sessionId, text));
-        let releaseDecision: (() => void) | undefined;
-        const pendingDecision =
-          index === 1
-            ? new Promise<void>((resolve) => {
-                releaseDecision = resolve;
-              })
-            : undefined;
-        currentDecision = decision;
-        responseGate = pendingDecision;
-        const started = new Promise<void>((resolve) => {
-          requestStarted = resolve;
-        });
-        const submission = await engine.root.submit(
-          {
-            type: "input",
-            content: durableInputText(
-              prepared.text,
-              [],
-              false,
-              false,
-              undefined,
-              undefined,
-              {
-                _tag: "UserWithReminders",
-                text: prepared.text,
-                userText: text,
-                notices: [],
-              },
-              undefined,
-              false,
-              engine.root.id,
-            ),
-          },
-          BACKGROUND_CONTEXT,
-        );
-        await started;
-        if (!pendingDecision) await submission.wait(BACKGROUND_CONTEXT);
-        if (pendingDecision) {
-          try {
-            const pending = await engine.harness.snapshot(
-              TaskAttributionDoc,
-              engine.root.id,
-              BACKGROUND_CONTEXT,
-            );
-            attributed = (
-              await readDurableOriginalPage(
-                engine.root,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                pending?.inputs,
-              )
-            ).parts;
-            expect(
-              attributed.some((part) => part.kind === "text" && part.taskAttributionPending),
-            ).toBe(true);
-            projectHistory();
-            await waitFor(() =>
-              expect(
-                f.view.container.querySelectorAll('[data-slot="task-section-label"]'),
-              ).toHaveLength(1),
-            );
-            // A new unresolved input must not extend the previous task's section attribution.
-            const followup = Array.from(
-              f.view.container.querySelectorAll('[data-slot="transcript-item"]'),
-            ).find((row) => row.textContent?.includes(text));
-            expect(followup).toBeDefined();
-            expect(followup!.getAttribute("data-task-todo-id")).toBeNull();
-          } finally {
-            releaseDecision?.();
-          }
-        }
-        await submission.wait(BACKGROUND_CONTEXT);
-        const doc = await engine.harness.snapshot(
-          TaskAttributionDoc,
-          engine.root.id,
-          BACKGROUND_CONTEXT,
-        );
-        attributed = (
-          await readDurableOriginalPage(
-            engine.root,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            doc?.inputs,
-          )
-        ).parts;
-        projectHistory();
-        await waitFor(() =>
-          expect(
-            f.view.container.querySelectorAll('[data-slot="task-section-label"]'),
-          ).toHaveLength([1, 1, 2, 3, 3][index]!),
-        );
-      }
-      expect(classify).not.toHaveBeenCalled();
-      expect(models.requests).toHaveLength(5);
-      expect(
-        attributed
-          .filter((part) => part.kind === "text" && part.role === "user")
-          .map((part) => (part.kind === "text" ? part.taskTodoId : undefined)),
-      ).toEqual(decisions);
-      // Repair an already-rendered historical switch through the real metadata operation.
-      const switched = attributed.filter((part) => part.kind === "text" && part.role === "user")[2];
-      if (switched?.kind !== "text" || !switched.entryId) throw new Error("Missing user original");
-      const entryId = switched.entryId;
-      const controls = new CakeOperationRegistry(
-        taskAttributionOperations({
-          conversation: () => engine.root,
-          todos: () => todos.items,
-        }),
-      );
-      const repair = async (todoId: string) => {
-        await controls.invoke(
-          { command: "messages.set-todo", input: { entryId, todoId } },
-          { signal: new AbortController().signal, toolCallId: "repair", runtime: {} },
-        );
-        const doc = await engine.harness.snapshot(
-          TaskAttributionDoc,
-          engine.root.id,
-          BACKGROUND_CONTEXT,
-        );
-        attributed = (
-          await readDurableOriginalPage(
-            engine.root,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            doc?.inputs,
-          )
-        ).parts;
-        projectHistory();
-      };
-      const topicTitles = () =>
-        Array.from(
-          f.view.container.querySelectorAll<HTMLElement>('[data-slot="task-section-header"]'),
+    };
+    const titles = () =>
+      Array.from(f.view.container.querySelectorAll<HTMLElement>('[data-slot$="-section-header"]'))
+        .sort(
+          (a, b) => Number(a.dataset.transcriptItemIndex) - Number(b.dataset.transcriptItemIndex),
         )
-          .sort(
-            (a, b) => Number(a.dataset.transcriptItemIndex) - Number(b.dataset.transcriptItemIndex),
-          )
-          .map((heading) =>
-            kind === "Project Chat"
-              ? heading.querySelector('[aria-label^="Focus to-do:"]')?.textContent
-              : heading.querySelector("h3")?.textContent,
-          );
-      const originalTopics = ["Research options", "Fix the build", "Research options"];
-      expect(topicTitles()).toEqual(originalTopics);
-      await repair(A);
-      await waitFor(() =>
-        expect(
-          screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
-        ).toHaveLength(kind === "Project Chat" ? 1 : 3),
-      );
-      // Project Chat keeps one rail per contiguous task, retaining a distinct
-      // saved subject inside it. Global chat keeps its original topic headings.
-      if (kind === "Project Chat") {
-        expect(topicTitles()).toEqual(["Research options"]);
-        expect(screen.getByRole("heading", { name: "Fix the build" })).toBeDefined();
-        // A turn without a to-do continues its subject as a topic, never under its own words.
-        expect(screen.getByRole("heading", { name: "Research options" })).toBeDefined();
-        expect(screen.queryByRole("heading", { name: /weather in Oslo/ })).toBeNull();
-      } else expect(topicTitles()).toEqual(originalTopics);
-      expect(screen.queryByRole("button", { name: `${headingAction}: Fix the build` })).toBeNull();
-      await repair(B);
-      await waitFor(() =>
-        expect(
-          screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
-        ).toHaveLength(2),
-      );
-    } finally {
-      await engine.close();
+        .map(
+          (heading) =>
+            (
+              heading.querySelector(`[aria-label^="${headingAction}:"]`) ??
+              heading.querySelector("h3")
+            )?.textContent,
+        );
+    const steps: [(string | typeof weather)[], string[]][] = [
+      [[A], ["Research options"]],
+      [[A, A], ["Research options"]],
+      [
+        [A, A, B],
+        ["Research options", "Fix the build"],
+      ],
+      [
+        [A, A, B, A, weather],
+        ["Research options", "Fix the build", "Research options", "Weather in Oslo"],
+      ],
+      // The agent moves one message, and then moves it back.
+      [
+        [A, A, A, A, weather],
+        ["Research options", "Weather in Oslo"],
+      ],
+      [
+        [A, A, B, A, weather],
+        ["Research options", "Fix the build", "Research options", "Weather in Oslo"],
+      ],
+    ];
+    for (const [subjects, expected] of steps) {
+      show(subjects);
+      await waitFor(() => expect(titles()).toEqual(expected));
     }
     expect(
       screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
@@ -986,7 +812,7 @@ it.each(chats)(
       screen.getAllByRole("button", { name: `${headingAction}: Startup findings` }),
     ).toHaveLength(2);
 
-    // The very same durable projection must not enable task sections in an ordinary session.
+    // The very same labels must not enable task sections in an ordinary session.
     f.view.unmount();
     act(() =>
       applySnapshot(f.models.sessionCatalog, {
@@ -1042,10 +868,44 @@ it.each(chats)(
   async (kind) => {
     await using f = await renderChat(kind);
     const headingAction = kind === "Project Chat" ? "Focus to-do" : "Show in To-do";
-    // The Benchmark notice separates the source card from its exact original.
-    // Keep both contiguous sections rather than regrouping the transcript.
+    // Reports have no subject of their own: each goes with the reply to it.
+    const reply = (id: string, todoId: string): UiPart => ({
+      id,
+      entryId: id,
+      kind: "text",
+      role: "assistant",
+      text: "Noted.",
+      status: "complete",
+      taskTodoId: todoId,
+    });
+    const at = (id: string) => parts.findIndex((part) => part.id === id);
+    act(() =>
+      applyConversationSnapshot(f.chat.model, {
+        sessionId: f.chat.sessionId,
+        sessionFile: "/chat.sqlite",
+        parts: [
+          ...parts.slice(0, at("session-progress")),
+          reply("about research", f.items.workerTodo.id),
+          ...parts.slice(at("session-progress"), at("different-source")),
+          reply("about the build", f.items.sessionTodo.id),
+          parts[at("different-source")]!,
+          reply("about startup", f.items.sourceTodo.id),
+        ],
+        models: [],
+        thinkingLevel: "off",
+        availableThinkingLevels: ["off"],
+        streaming: false,
+        diagnostics: [],
+        commands: [],
+        compatibility: { resources: [], diagnostics: [] },
+        extensionUi: { statuses: [] },
+        tree: [],
+      }),
+    );
+    const heading = f.view.container.querySelector('[data-slot$="-section-header"]');
+    expect(heading?.textContent).toContain("Research options");
     expect(screen.getAllByRole("button", { name: `${headingAction}: Fix the build` })).toHaveLength(
-      2,
+      1,
     );
     expect(
       screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
@@ -1068,7 +928,7 @@ it.each(chats)(
     await f.clickPane("Reopen", "Fix the build");
     expect((await f.read(f.items.sessionTodo.id)).state).toBe("open");
     expect(screen.getAllByRole("button", { name: `${headingAction}: Fix the build` })).toHaveLength(
-      2,
+      1,
     );
     expect(f.view.container.querySelectorAll("[data-part-id]")).toHaveLength(count);
   },

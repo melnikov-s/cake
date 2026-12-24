@@ -176,6 +176,19 @@ from the chat's scope and its executing turn IDs.
 - `memory.source` reads the session behind a message through its integration, with tool calls and
   reasoning. If that session is gone or was imported, it returns the saved dialogue and says so.
 
+The interface reads the same memory and saves nothing of its own.
+
+- `chatTranscript.ts` labels the rows of a source with their subjects, on the current page and on
+  older ones. `ChatMemoryStorage.changes` announces every write, so a heading changes at once when
+  a message is moved, a topic is renamed or a side chat is merged.
+- `sessionChats.chatSections` indexes the messages of all sources for the section navigator, with
+  the page each one is on. `projectTodos.focus` reads a to-do's dialogue from every chat it was
+  discussed in.
+- `usage.chatContext` in a snapshot holds the limit and whether another model waits for the next
+  message. The meter adds the tokens and cache of the current source, and asks `sessionEnd` what
+  the next message will do. The inspector lists subjects with `sessionChats.chatSubjects`.
+- A side chat that could not fork gets the message it was opened on in its system prompt.
+
 `importDurableChats.ts` moves the dialogue that chats had on Pi Durable into these tables, once per
 chat. It only reads the old `coordinator.sqlite` files and leaves them on disk. An imported message
 keeps its old ID, so existing links to it work. Labelled messages go under their to-do or topic,

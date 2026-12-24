@@ -103,8 +103,12 @@ export function chatSections(items: readonly TranscriptItem[]) {
   let current: string | undefined;
   let section: ReturnType<typeof subjectSection> | undefined;
   let asked = false;
+  // A report has no subject of its own. It belongs with the reply to it.
+  let report: number | undefined;
   items.forEach((item, index) => {
     const human = isTranscriptHumanTurn(item);
+    if (human) report = undefined;
+    else if (item.kind === "text" && item.role === "user") report ??= index;
     const own: Subject | undefined =
       item.kind === "text" && (item.taskTodoId || item.topic)
         ? // Copied: the renderer updates a message's own topic object in place.
@@ -114,17 +118,16 @@ export function chatSections(items: readonly TranscriptItem[]) {
     if (own && key !== current) {
       section = subjectSection(own);
       // The first reply of a loaded page can answer a message before the page.
-      if (current === undefined && !asked && !human) {
-        startIndex = 0;
-        for (let row = 0; row < index; row++)
-          sections[row] = { ...section, start: row === 0, startIndex };
-      } else startIndex = index;
+      startIndex = current === undefined && !asked && !human ? 0 : (report ?? index);
+      for (let row = startIndex; row < index; row++)
+        sections[row] = { ...section, start: row === startIndex, startIndex };
       current = key;
     } else if (!section) {
       const title = untitledSection(item);
       if (title) section = { todoId: undefined, title };
       startIndex = index;
     }
+    if (own) report = undefined;
     asked ||= human;
     sections.push(section && { ...section, start: index === startIndex, startIndex });
   });

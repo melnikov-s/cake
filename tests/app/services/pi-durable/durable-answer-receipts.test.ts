@@ -19,7 +19,7 @@ import { cakeChatSideChatSessionId } from "../../../../src/contracts/cake-chats/
 import { defaultCakeChatPreferences } from "../../../../src/contracts/cake-chats/cake-chat-preferences";
 import type { ProjectTodo } from "../../../../src/contracts/projects/project-todos";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
-import { todoMessageMatches } from "../../../../src/renderer/lib/todo-message-matches";
+import { durableTodoMatches } from "../../../helpers/durable-todo-focus";
 import { observeDurableAnswerReceipts } from "../../../../src/services/pi-durable/durable-answer-receipts";
 import {
   readDurableOriginalPage,
@@ -49,7 +49,7 @@ it("recovers legacy Focus from more than 200 Pi admissions across pages and reop
   const sessionId = projectChatSessionId(directory);
   const focus = (parts: readonly UiPart[], id: string, owner = sessionId) =>
     parts.flatMap((part) =>
-      part.kind === "text" && part.role === "assistant" && todoMessageMatches(part, owner, todo(id))
+      part.kind === "text" && part.role === "assistant" && durableTodoMatches(part, owner, todo(id))
         ? [part.text]
         : [],
     );
