@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   chatDate,
   chatMemoryBaseline,
+  chatMemoryInstructions,
   chatSubjectNote,
 } from "../../../src/contracts/cake-chats/chat-memory-prompt";
 import type { ChatSubjectView } from "../../../src/contracts/cake-chats/chat-memory";
+import { UNTITLED_TOPIC_TITLE } from "../../../src/utils/topic-title";
 
 const clock = { now: Date.UTC(2026, 11, 24, 3, 5), timeZone: "America/New_York" };
 const topic: ChatSubjectView = {
@@ -38,7 +40,7 @@ describe("chat memory prompt", () => {
       '- 7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11 | "Fix it" | needs attention | created Sun 2026-12-20 07:00',
     );
     expect(text).toContain("- topic-a | topic | ");
-    expect(text).toContain("Read its latest messages before answering.");
+    expect(text).toContain("Read its latest messages with memory.read {subjectId} before answering.");
   });
   it("does not claim a compaction in a new chat", () => {
     expect(chatMemoryBaseline({ clock, openTodos: [], recent: [] })).not.toContain("compacted");
@@ -48,5 +50,15 @@ describe("chat memory prompt", () => {
     expect(note).toContain("topic topic-a");
     expect(note.match(/<\/cake-subject>/g)).toHaveLength(1);
     expect(chatSubjectNote(undefined, clock)).toContain("no current subject");
+  });
+  it("asks for a name only while the topic has none", () => {
+    expect(chatSubjectNote(topic, clock)).not.toContain("memory.rename-topic");
+    expect(chatSubjectNote({ ...topic, title: UNTITLED_TOPIC_TITLE }, clock)).toContain(
+      "name the topic with memory.rename-topic",
+    );
+  });
+  it("tells only global Cake Chat that a project is required", () => {
+    expect(chatMemoryInstructions("Project Chat")).toContain("omit it for this project");
+    expect(chatMemoryInstructions("Cake Chat")).toContain("project: required");
   });
 });
