@@ -47,10 +47,11 @@ import type {
   SessionRuntimeUpdate,
 } from "../integrations/CakeSessionRuntimes";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
-import type {
-  RuntimeRecoveryInput,
-  RuntimeRecoveryRecord,
-  RuntimeRecoveryStorage,
+import {
+  type RuntimeRecoveryInput,
+  type RuntimeRecoveryRecord,
+  type RuntimeRecoveryStorage,
+  savedTurnOutcome,
 } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
@@ -422,6 +423,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   // Full input text is saved only for an explicitly opened owner that can replay it.
   const journal =
     retain && integration.capabilities?.recover && session.recover ? journalStore : undefined;
+  if (journalStore) {
+    const saved = yield* journalStore.get(sessionId).pipe(Effect.orElseSucceed(() => undefined));
+    const latestTurnOutcome =
+      saved && (saved.integration ?? "pi") === integrationId ? savedTurnOutcome(saved) : undefined;
+    if (latestTurnOutcome) status = { ...status, latestTurnOutcome };
+    if (latestTurnOutcome && saved?.lastCompletedAt !== undefined)
+      status = { ...status, lastCompletedAt: saved.lastCompletedAt };
+  }
   const journalGate = yield* Semaphore.make(1);
   /** Reads, decides and saves as one step, so that no two changes overwrite each other. */
   const changeJournal = <E>(

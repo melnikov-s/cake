@@ -56,6 +56,14 @@ export const RuntimeRecoveryRecord = Schema.Struct({
 });
 export interface RuntimeRecoveryRecord extends Schema.Schema.Type<typeof RuntimeRecoveryRecord> {}
 
+/** How the last turn ended, as far as the record still tells after a restart. */
+export const savedTurnOutcome = ({ state }: RuntimeRecoveryRecord) =>
+  state === "complete" || state === "failed"
+    ? state
+    : state === "stopped"
+      ? ("aborted" as const)
+      : undefined;
+
 export function canceledRequests(
   record: RuntimeRecoveryRecord,
   inputs: readonly RuntimeRecoveryInput[],

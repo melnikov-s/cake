@@ -3,6 +3,7 @@ import {
   RuntimeRecoveryStorage,
   canceledRequests,
   type RuntimeRecoveryInput,
+  savedTurnOutcome,
 } from "../storage/RuntimeRecoveryStorage";
 import { stat } from "node:fs/promises";
 import {
@@ -586,12 +587,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             : recovery?.state === "blocked"
               ? (recovery.issue ?? "Cannot resume this session")
               : undefined;
-        const latestTurnOutcome =
-          recovery?.state === "complete" || recovery?.state === "failed"
-            ? recovery.state
-            : recovery?.state === "stopped"
-              ? ("aborted" as const)
-              : undefined;
+        const latestTurnOutcome = recovery && savedTurnOutcome(recovery);
         const lastCompletedAt = recovery?.lastCompletedAt;
         const completion = lastCompletedAt === undefined ? {} : { lastCompletedAt };
         if (!shared)

@@ -256,7 +256,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
         // Preserve the fresh global chat's pending configuration, but reconcile an
         // already materialized identity using exact evidence, not the whole catalog.
         const model = this.props.sessionModel(sessionId);
-        const live = !model.historyOnly && (model.readyForCommands || model.sessionFile.length > 0);
+        const live = !model.historyOnly && (model.readyForCommands || model.transcriptCurrent);
         // A restored observation can materialize the runtime while lookup is in flight.
         if (summary.unstarted && !live) this.createPendingSession(sessionId);
         else this.registry.reconcile(new Set([sessionId]));

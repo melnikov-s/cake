@@ -14,7 +14,7 @@ import type { SessionUsage, UiPart } from "../../../src/contracts/conversations/
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
-import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
+import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { renderTranscriptContent as render } from "./render-transcript-content";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -80,23 +80,28 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
   });
   const owner = f.root.cakeChatCollectionStore.registry.load(sessionId);
   f.root.cakeChatCollectionStore.pendingSessions.markMaterialized(sessionId);
+  let revision = 0;
   const publish = (next: SessionUsage, rows = parts) =>
     act(() =>
-      applyConversationSnapshot(owner.model, {
-        sessionId,
-        sessionFile: "/chat",
-        parts: rows,
-        models: [],
-        model: { provider: "openai", id: "gpt-5.6", name: "GPT-5.6" },
-        thinkingLevel: "off",
-        availableThinkingLevels: ["off"],
-        streaming: false,
-        diagnostics: [],
-        commands: [],
-        compatibility: { resources: [], diagnostics: [] },
-        extensionUi: { statuses: [] },
-        tree: [],
-        usage: next,
+      applyConversationUpdate(owner.model, {
+        _tag: "Snapshot",
+        revision: ++revision,
+        snapshot: {
+          sessionId,
+          sessionFile: "",
+          parts: rows,
+          models: [],
+          model: { provider: "openai", id: "gpt-5.6", name: "GPT-5.6" },
+          thinkingLevel: "off",
+          availableThinkingLevels: ["off"],
+          streaming: false,
+          diagnostics: [],
+          commands: [],
+          compatibility: { resources: [], diagnostics: [] },
+          extensionUi: { statuses: [] },
+          tree: [],
+          usage: next,
+        },
       }),
     );
   publish(initial);
