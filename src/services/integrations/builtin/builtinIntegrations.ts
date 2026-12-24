@@ -1,5 +1,6 @@
 import type { IntegrationIcon } from "../../../contracts/integrations/icons";
 import type { CakeIntegration, IntegrationHistory } from "../../../integration-sdk";
+import antigravityIcon from "./antigravity/antigravity-icon.png?inline";
 import claudeIcon from "./claude/claude-icon.png?inline";
 
 /** An official integration that ships inside Cake. Everything except `load` is static, so
@@ -38,6 +39,22 @@ export const builtinIntegrations: readonly BuiltinIntegration[] = [
     readHistory: async (dataDir) => {
       const { claudeHistory } = await import("./claude/history");
       return claudeHistory(process.env, () => dataDir);
+    },
+  },
+  {
+    id: "cake.antigravity",
+    name: "Antigravity",
+    agentName: "Antigravity",
+    description:
+      "Runs sessions on your installed Antigravity CLI, with your own sign-in and settings.",
+    icon: {
+      mimeType: "image/png",
+      data: antigravityIcon.slice(antigravityIcon.indexOf(",") + 1),
+    },
+    load: () => import("./antigravity/adapter"),
+    readHistory: async (dataDir) => {
+      const { antigravityHistory } = await import("./antigravity/history");
+      return antigravityHistory(process.env, () => dataDir);
     },
   },
 ];

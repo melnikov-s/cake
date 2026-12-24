@@ -169,16 +169,20 @@ it.effect("damaged saved choices fall back to the integration's own icon, one by
   }).pipe(Effect.provide(platform)),
 );
 
-it.effect("Claude shows its own logo while it is off, so its sessions stay recognizable", () =>
-  Effect.gen(function* () {
-    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-    const { icon } = yield* shown("cake.claude").pipe(
-      Effect.provide(cake(directory, builtinIntegrations)),
-    );
-    if (!(icon instanceof Object)) return expect.fail("Claude's logo is an image");
-    // Only bytes that really are an image can be shown.
-    expect(usableIcon(icon)).toEqual(icon);
-  }).pipe(Effect.provide(platform)),
+it.effect(
+  "Claude and Antigravity show their own logos while off, so sessions stay recognizable",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      for (const id of ["cake.claude", "cake.antigravity"] as const) {
+        const { icon } = yield* shown(id).pipe(
+          Effect.provide(cake(directory, builtinIntegrations)),
+        );
+        if (!(icon instanceof Object)) return expect.fail(`${id}'s logo is an image`);
+        // Only bytes that really are an image can be shown.
+        expect(usableIcon(icon)).toEqual(icon);
+      }
+    }).pipe(Effect.provide(platform)),
 );
 
 it.effect(
@@ -217,7 +221,10 @@ it.effect(
       for (const file of ["lake.svg", "missing.png"])
         expect((yield* Effect.flip(choose(`${directory}/${file}`))).message).toContain(file);
       expect(events).toEqual([]);
-      expect((yield* choose(`${directory}/lake.jpg`)).at(-1)).toMatchObject({
+      const updated = (yield* choose(`${directory}/lake.jpg`)).find(
+        (entry) => entry.id === "cake.claude",
+      );
+      expect(updated).toMatchObject({
         icon: { mimeType: "image/png", data: png },
         iconChosen: true,
       });

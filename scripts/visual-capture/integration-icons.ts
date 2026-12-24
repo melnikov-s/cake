@@ -69,8 +69,11 @@ export function createIntegrationIconsScenario(base: VisualCaptureScenario): Vis
       "picker",
       "chosen",
     ],
-    // A session on Claude must never start a claude program installed on this machine.
-    environment: (paths) => ({ CAKE_CLAUDE_EXECUTABLE: join(paths.cakeHome, "no-claude") }),
+    // A session on Claude or Antigravity must never start a CLI installed on this machine.
+    environment: (paths) => ({
+      CAKE_CLAUDE_EXECUTABLE: join(paths.cakeHome, "no-claude"),
+      CAKE_ANTIGRAVITY_EXECUTABLE: join(paths.cakeHome, "no-agy"),
+    }),
     async seed(paths, theme) {
       const cleanup = await base.seed(paths, theme);
       const state = join(paths.cakeHome, "state");

@@ -146,6 +146,41 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 
 **Testing it.** Never run the real `claude` in a test. `installFakeClaude` in `tests/helpers/fakeClaude.ts` installs `tests/fixtures/fake-claude.ts`, which speaks the real SDK's protocol and writes real-looking transcripts. It names itself with `CAKE_CLAUDE_EXECUTABLE`, so an installed `claude` is never found. `tests/setup.ts` and the Electron setup point that variable at a missing file, so a test that forgets the fake can't reach the real program either.
 
+## Antigravity
+
+The built-in Antigravity integration (`cake.antigravity`) runs Project Sessions on the `agy` CLI the user already installed, speaking Google's official ACP (Agent Client Protocol) over stdio (`agy acp`). The user's own Google sign-in, settings, rules, skills and MCP servers apply.
+
+**Turning it on.** Switch on **Antigravity** in **Settings → Integrations**. The row then shows the plan and account in use, such as `Google AI Pro · ada@example.com`, or what is wrong and what to do:
+
+| Problem                | What the row says to do                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `agy` is missing       | Install Antigravity CLI.                                                                                       |
+| It is older than 1.5.1 | Run `agy update` in Terminal.                                                                                  |
+| It is signed out       | Run `agy login` in Terminal. Cake has no Antigravity sign-in of its own and stores no Antigravity credentials. |
+
+Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program, set `CAKE_ANTIGRAVITY_EXECUTABLE` to its path.
+
+**Environment.** Ambient `GEMINI_API_KEY`, `GOOGLE_API_KEY` and Google Cloud variables are removed before starting `agy acp` so they never override the user's Google account sign-in. `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `BROWSER=false` and `SSH_CONNECTION` keep background probes and signed-out checks from popping open a browser window or self-updating mid-session.
+
+**Models and thinking levels.** Antigravity reports thinking levels (`thought_level`) per model via ACP `configOptions`. When reading the catalog, Cake opens a disposable session, checks each model's available thinking levels, and deletes the disposable session immediately. Thinking levels appear as the session's **Effort** option.
+
+**Tools, permissions and questions.** Sessions run with full access: non-question `session/request_permission` calls are approved automatically, while `interaction_*` permission questions and `elicitation/create` (`ask_question`) forms route to Cake's question card (`interview.open`). Cake exposes its own tools (`cake`) over a per-session loopback Streamable HTTP MCP server (`mcpCapabilities.http: true`), marked eager via `_meta.antigravity.eagerMcpServers` on `agy` 1.5.26+, and appends Cake instructions via `_meta.antigravity.systemPrompt.append`.
+
+**Where it lives:** `src/services/integrations/builtin/antigravity/`.
+
+| File                                      | What it does                                                                                   |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `program.ts`                              | Finds `agy`, checks its version, builds the clean environment and formats the account label    |
+| `acp.ts`                                  | NDJSON JSON-RPC 2.0 ACP client over `agy acp` stdio                                            |
+| `antigravity.ts`                          | Starts `agy acp`, probes models/effort/commands, and builds the catalog                        |
+| `session.ts`                              | Runs one session: turns, queue, steering, stop, live model/effort changes and restart recovery |
+| `conversation.ts`, `edit-diff.ts`         | Turns ACP updates and saved transcripts into Cake rows with pre-edit unified diffs             |
+| `native.ts`, `history.ts`, `outcome.ts`   | Read `transcript_full.jsonl` / `transcript.jsonl` offline and inspect SQLite turn outcomes     |
+| `input.ts`, `instructions.ts`, `tools.ts` | Encodes messages/attachments, builds instructions, serves Cake HTTP MCP and interview cards    |
+| `store.ts`, `snapshot.ts`                 | Saves usage, turn receipts and instructions fingerprint in the private directory               |
+
+**Testing it.** Never run the real `agy` in a test. `installFakeAgy` in `tests/helpers/fakeAgy.ts` installs `tests/fixtures/fake-agy.ts`, which speaks `agy acp` JSON-RPC 2.0 over stdio and writes real-looking `transcript_full.jsonl` files and SQLite trajectory databases. It names itself with `CAKE_ANTIGRAVITY_EXECUTABLE`, and `tests/setup.ts` and the Electron setup point that variable at `/nowhere/agy`, so a test that forgets the fake can never reach the real program or logged-in account.
+
 ## Install a trusted integration
 
 In Cake, ask for `cake:create-integration` or run `/skill:cake:create-integration`. The built-in skill includes the current SDK, runnable examples, and offline build and verification instructions. It does not require a Cake checkout.

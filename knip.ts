@@ -22,8 +22,9 @@ export default {
     "tests/integration/fixtures/claude-backend.ts",
     // Installed by path by the scripted integration tests.
     "tests/fixtures/catalog-integration.ts",
-    // Run as the `claude` program by the Claude integration tests.
+    // Run as the `claude` and `agy` programs by the built-in integration tests.
     "tests/fixtures/fake-claude.ts",
+    "tests/fixtures/fake-agy.ts",
     // Installed as a plugin by the shared-session Electron test.
     "tests/fixtures/shared-integration.ts",
     // Bundled dynamically by the isolated tooltip lifecycle Electron test.
