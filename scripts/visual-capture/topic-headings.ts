@@ -50,8 +50,8 @@ export function createTopicHeadingsScenario(
           ];
           if (body.includes(followUp.user)) return [say(followUp.reply)];
           if (body.includes(memory.user)) {
-            if (!body.includes("name-topic"))
-              return setSubject("name-topic", { newTopic: memory.title });
+            if (!body.includes("call-topic-1"))
+              return setSubject("call-topic-1", { newTopic: memory.title });
             if (hold) return "hold";
             return body.includes("look-up-topics")
               ? [say(memory.reply)]
@@ -65,14 +65,14 @@ export function createTopicHeadingsScenario(
           }
           if (!body.includes(link.user)) return undefined;
           if (body.includes("track-link")) return [say(link.reply)];
-          return body.includes("name-link")
+          return body.includes("call-link-1")
             ? [
                 call("track-link", "cake", {
                   command: "todos.promote-topic",
                   input: { title: link.title },
                 }),
               ]
-            : setSubject("name-link", { newTopic: link.title });
+            : setSubject("call-link-1", { newTopic: link.title });
         },
       });
     },
