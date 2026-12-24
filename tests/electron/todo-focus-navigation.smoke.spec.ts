@@ -29,9 +29,9 @@ for (const entry of ["pane", "message"] as const) {
     await seedPermanentChat(
       paths.cakeHome,
       [
-        asked(paragraphs("Earlier"), 1, { topic: "Unrelated" }),
-        asked(latest, 1, { todoId: todoA }),
-        asked(paragraphs("Later"), 1, { topic: "Unrelated" }),
+        asked(paragraphs("Earlier"), 100, { topic: "Unrelated" }),
+        asked(latest, 101, { todoId: todoA }),
+        asked(paragraphs("Later"), 102, { topic: "Unrelated" }),
       ],
       { project: paths.project },
     );

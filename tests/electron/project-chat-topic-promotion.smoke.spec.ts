@@ -27,44 +27,39 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
   const userData = join(root, "user-data");
   const applicationFile = join(cakeHome, "state", "application.json");
   const requests: string[] = [];
+  const setSubject = (id: string, newTopic: string) =>
+    fixtureCakeCall(id, { command: "memory.set-subject", input: { newTopic } });
   const server = await startFixtureModelServer({
     assistant(body) {
-      if (body.includes("You summarize part of a Cake chat's history"))
-        return fixtureTextReply("talk: Release notes, focus restoration and shortcut discovery.");
-      const index = requests.push(body) - 1;
-      const id = [...body.matchAll(/cake-turn id=\\"([^\\]+)\\"/g)].at(-1)?.[1];
-      if (!id) return fixtureTextReply("No human turn ID in request");
-      const prefix = (topicTitle?: string) =>
-        `<cake-todo>${JSON.stringify({
-          turnId: id,
-          todoId: null,
-          ...(topicTitle ? { newTopic: true, topicTitle } : null),
-        })}</cake-todo>`;
-      switch (index) {
+      switch (requests.push(body) - 1) {
         case 0:
-          return fixtureTextReply(prefix("Release notes") + "Publish on Friday.");
+          return setSubject("topic-1", "Release notes");
         case 1:
-          return fixtureTextReply(
-            prefix("Workspace focus") + "Escape should return focus to the toggle.",
-          );
+          return fixtureTextReply("Publish on Friday.");
         case 2:
+          return setSubject("topic-2", "Workspace focus");
+        case 3:
+          return fixtureTextReply("Escape should return focus to the toggle.");
+        case 4:
           return fixtureCakeCall("create-promotion", {
             command: "todos.promote-topic",
-            input: { turnId: id, target: { title: newTitle } },
+            input: { title: newTitle },
           });
-        case 3:
-          return undefined; // Hold the next round to prove publication before the answer.
-        case 4:
-          return fixtureTextReply(prefix("Shortcut discussion") + "Mention Escape in the tooltip.");
         case 5:
+          return undefined; // Hold the next round to prove publication before the answer.
+        case 6:
+          return setSubject("topic-3", "Shortcut discussion");
+        case 7:
+          return fixtureTextReply("Mention Escape in the tooltip.");
+        case 8:
           return fixtureCakeCall("link-promotion", {
             command: "todos.promote-topic",
-            input: { turnId: id, target: { todoId: existingId } },
+            input: { todoId: existingId },
           });
-        case 6:
+        case 9:
           return undefined;
         default:
-          return fixtureTextReply(prefix() + "Unexpected extra round.");
+          return fixtureTextReply("Unexpected extra round.");
       }
     },
   });
@@ -159,9 +154,9 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
       chat.navigator.getByRole("button", { name: "Topic: Workspace focus" }),
     ).toHaveCount(1);
     await chat.send("Let's implement the focus change.");
-    await expect.poll(() => requests.length).toBe(4);
-    expect(requests[2]).toContain("todos.promote-topic");
-    expect(requests[3]).toContain('\\"turns\\": 2');
+    await expect.poll(() => requests.length).toBe(6);
+    expect(requests[4]).toContain("todos.promote-topic");
+    expect(requests[5]).toContain('\\"messages\\": 3');
     await expect(chat.navigator.getByRole("button", { name: `To-do: ${newTitle}` })).toHaveCount(1);
     await expect(
       chat.transcript.getByRole("button", { name: `Focus to-do: ${newTitle}` }),
@@ -185,8 +180,8 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
       chat.navigator.getByRole("button", { name: "Topic: Shortcut discussion" }),
     ).toHaveCount(1);
     await chat.send("Add the tooltip to our existing shortcut work.");
-    await expect.poll(() => requests.length).toBe(7);
-    expect(requests[6]).toContain('\\"turns\\": 2');
+    await expect.poll(() => requests.length).toBe(10);
+    expect(requests[9]).toContain('\\"messages\\": 3');
     await expect(
       chat.navigator.getByRole("button", { name: `To-do: ${existingTitle}` }),
     ).toHaveCount(1);
@@ -196,7 +191,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
     server.write("Tooltip work linked.");
     server.release();
     await expect(chat.transcript.getByText("Tooltip work linked.")).toBeVisible();
-    await expect(chat.transcript).not.toContainText("cake-todo");
+    await expect(chat.transcript).not.toContainText("cake-subject");
     await app!.close();
     app = undefined;
     const reopened = await open();
@@ -220,7 +215,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
     expect(state.data.projects[0].todos.items.map((item: { title: string }) => item.title)).toEqual(
       [existingTitle, newTitle],
     );
-    expect(requests).toHaveLength(7);
+    expect(requests).toHaveLength(10);
   } finally {
     await app?.close();
     await server.close();

@@ -121,9 +121,7 @@ export async function modelChoice(
   if (plain) {
     await expect(trigger).toHaveText(kind === "missing-default" ? "Choose model" : pi.name);
     await expect(trigger).not.toHaveAttribute("aria-description", /.+/);
-    await expect(
-      page.getByText(/^(Pi|Session integration|Permanent chat|Local Pi Durable)$/i),
-    ).toHaveCount(0);
+    await expect(page.getByText(/^(Pi|Session integration|Permanent chat)$/i)).toHaveCount(0);
     const dock = page.locator('[data-slot="composer-dock"]:visible');
     if (kind === "missing-default") {
       await expect(dock.getByRole("status")).toContainText(

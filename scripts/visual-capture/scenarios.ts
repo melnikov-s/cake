@@ -4238,10 +4238,11 @@ const scrollNavigator = (longHistory = false, reviews = 48): VisualCaptureScenar
       "Workspace tooltip",
     ];
     const tasks = [copy.id, copy.id, todo.id, null, copy.id];
-    const topic = (title?: string | null) => (title ? { topic: title } : null);
+    // A question without a title continues the subject before it.
+    const topic = (title?: string | null) => (title ? { topic: title } : undefined);
     if (longHistory) {
       for (let i = 0; i < reviews; i++) {
-        text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
+        text.push(`Workspace review ${i + 1}: ${text[i % 2 ? 0 : 4]!}`, text[i % 2 ? 1 : 5]!);
         // Exercise a missing owner next to a real archived owner.
         tasks.push(
           i === 0

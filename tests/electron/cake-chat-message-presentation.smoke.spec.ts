@@ -34,7 +34,7 @@ const partId = (session: SessionManager, kind: string, id: string) => {
       ? part.id === `entry-${id}-context-0`
       : kind === "missing"
         ? part.kind === "tool" && part.messageReference
-        : "entryId" in part && part.entryId === id,
+        : part.id === `entry-${id}-custom` || ("entryId" in part && part.entryId === id),
   );
   if (!part) throw new Error(`Missing projected ${kind} source`);
   return part.id;

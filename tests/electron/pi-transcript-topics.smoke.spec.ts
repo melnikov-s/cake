@@ -8,6 +8,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../fixtures/window-state";
 import {
+  fixtureCakeCall,
   fixtureDefaultPreset,
   startFixtureModelServer,
   writeFixtureModels,
@@ -21,6 +22,11 @@ const prompts = [
   "What is a solar eclipse?",
   "Switching subjects: how does sourdough rise?",
   "How long should I let it rise?",
+];
+const cakeChatTopics = [
+  { prompt: "Why are rainbows curved?", title: "Rainbows" },
+  { prompt: "How do seed banks store seeds?", title: "Seed banks" },
+  { prompt: "Switching subjects: how do caves form?", title: "Cave formation" },
 ];
 const titles = ["Solar eclipses", "Sourdough fermentation"];
 const replies = [
@@ -36,7 +42,21 @@ test("an ordinary managed Project Session saves subject changes without creating
   const cakeHome = join(root, "cake");
   const userData = join(root, "user-data");
   const appState = join(cakeHome, "state", "application.json");
-  const models = await startFixtureModelServer();
+  const models = await startFixtureModelServer({
+    assistant(body) {
+      const { messages }: { messages: Array<{ role: string; content: unknown }> } =
+        JSON.parse(body);
+      if (messages.at(-1)?.role === "tool") return undefined;
+      const user = JSON.stringify(messages.findLast(({ role }) => role === "user")?.content);
+      const topic = cakeChatTopics.find(({ prompt }) => user.includes(prompt));
+      return topic
+        ? fixtureCakeCall("file-message", {
+            command: "memory.set-subject",
+            input: { newTopic: topic.title },
+          })
+        : undefined;
+    },
+  });
   const launch = () =>
     electron.launch({
       args: [repository],
@@ -52,17 +72,11 @@ test("an ordinary managed Project Session saves subject changes without creating
     });
   let app: Awaited<ReturnType<typeof launch>> | undefined;
   let request = 0;
-  const answer = async (
-    surface: Locator,
-    prompt: string,
-    reply: string,
-    title?: string,
-    durable = false,
-  ) => {
+  const answer = async (surface: Locator, prompt: string, reply: string, title?: string) => {
     const count = ++request;
     await expect.poll(() => models.assistantRequests.length).toBe(count);
     const body = models.assistantRequests[count - 1]!;
-    expect(body).toContain(durable ? "## Label every human message" : "## Transcript topics");
+    expect(body).toContain("## Transcript topics");
     // Read only the current user turn, not the protocol examples in the system prompt.
     const payload: { messages: Array<{ role: string; content: unknown }> } = JSON.parse(body);
     const user = JSON.stringify(
@@ -80,6 +94,16 @@ test("an ordinary managed Project Session saves subject changes without creating
     models.write(`do>${decision}</cake-todo>${reply}`);
     await expect(surface.getByText(reply, { exact: true })).toBeVisible();
     await expect(surface).not.toContainText(/cake-turn|cake-todo|topicTitle/);
+    models.release();
+    await expect(surface.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  };
+  /** A permanent chat's agent files the message with a tool call, then answers. */
+  const answerInCakeChat = async (surface: Locator, prompt: string, reply: string) => {
+    request += 2;
+    await expect.poll(() => models.assistantRequests.length).toBe(request);
+    expect(models.assistantRequests.at(-1)).toContain(prompt);
+    models.write(reply);
+    await expect(surface.getByText(reply, { exact: true })).toBeVisible();
     models.release();
     await expect(surface.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   };
@@ -225,50 +249,39 @@ test("an ordinary managed Project Session saves subject changes without creating
     expect(await todos()).toEqual(afterLaunch);
     await side.getByRole("button", { name: "Close side chat", exact: true }).click();
 
-    // Global Sessions is a cross-project picker, not a second Pi engine. The
-    // permanent global Cake Chat and its native side chats use Durable instead.
+    // Global Cake Chat and its side chats keep their topics in chat memory instead.
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await page.mouse.move(360, 100);
     const globalComposer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
     await globalComposer.fill("Why are rainbows curved?");
     await globalComposer.press("Enter");
-    await answer(
-      chat(),
-      "Why are rainbows curved?",
-      "A rainbow is part of a circle.",
-      "Rainbows",
-      true,
-    );
+    await answerInCakeChat(chat(), "Why are rainbows curved?", "A rainbow is part of a circle.");
     await checkTopics(chat(), ["Rainbows"]);
     await globalComposer.fill("/sidechat How do seed banks store seeds?");
     await globalComposer.press("Enter");
-    await answer(
+    await answerInCakeChat(
       side,
       "How do seed banks store seeds?",
       "Seeds are dried and kept cold.",
-      "Seed banks",
-      true,
     );
     await side
       .getByRole("combobox", { name: "Reply to side chat" })
       .fill("Switching subjects: how do caves form?");
     await side.getByRole("combobox", { name: "Reply to side chat" }).press("Enter");
-    await answer(
+    await answerInCakeChat(
       side,
       "Switching subjects: how do caves form?",
       "Water dissolves soluble rock.",
-      "Cave formation",
-      true,
     );
     // The fork owns its two new topics. The inherited opener is not quoted as a third one.
     await checkTopics(side, ["Seed banks", "Cave formation"]);
     await expect(side.getByRole("heading", { name: "Why are rainbows curved?" })).toHaveCount(0);
     await side.screenshot({
-      path: info.outputPath("global-durable-side-chat-topics.png"),
+      path: info.outputPath("global-side-chat-topics.png"),
       animations: "disabled",
     });
     expect(await todos()).toEqual(afterLaunch);
-    expect(models.assistantRequests).toHaveLength(8);
+    expect(models.assistantRequests).toHaveLength(11);
   } catch (error) {
     await info.attach("fixture-requests", {
       body: JSON.stringify({ calls: models.assistantRequests.length, events: models.events }),

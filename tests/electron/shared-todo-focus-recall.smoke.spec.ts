@@ -45,10 +45,11 @@ const recallResult = "Global recall verified the authoritative correction.";
 const projectCreated = "Project-created maintenance check";
 const projectCreatedResult = "Project source note: use the quartz checklist.";
 const globalFollowup = "Review this project-created maintenance check.";
+const outsideFocus = "A question outside the focused to-do.";
 const unrelatedGlobal = "Unrelated global private note about eucalyptus.";
 const unrelatedProject = "Unrelated project note about persimmon.";
 
-test("shares exact Focus and recalled evidence from both permanent chats after restart", async ({}, info) => {
+test("shares Focus and remembered dialogue of a to-do between both permanent chats, also after a restart", async ({}, info) => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "cake-shared-todo-e2e-"));
   const cakeHome = join(root, "cake");
@@ -56,117 +57,83 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
   const userData = join(root, "profile");
   const agentDir = join(cakeHome, "pi");
   const requestChecks = {
-    projectReceivedGlobal: false,
-    projectUsedTopicToolsOnly: false,
-    globalReceivedProject: false,
-    searchReceivedBoth: false,
-    globalReceivedProjectCreation: false,
-    escapedFocusDidNotReceiveQuotes: false,
+    projectReadGlobal: false,
+    globalFoundBoth: false,
+    globalReadProjectCreation: false,
   };
   let todoId: string | undefined;
+  let projectCreatedId: string | undefined;
   let requestNumber = 0;
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     const parsed = JSON.parse(body) as {
       messages: { role: string; content?: unknown }[];
-      tools?: { function?: { name?: string } }[];
     };
-    // Cake's topic directory update can follow the human's message.
-    const lastUser =
-      parsed.messages
-        .filter(({ role }) => role === "user")
-        .map(({ content }) => JSON.stringify(content ?? ""))
-        .findLast((content) => !content.includes("<project-topic-recall>")) ?? "";
-    // Provider-visible evidence can quote earlier fixture prompts. Dispatch only on
-    // the current human's text, never on the quoted conversation.
-    const human = lastUser.split("Cake shared to-do context")[0] ?? "";
+    const human = JSON.stringify(parsed.messages.findLast(({ role }) => role === "user")?.content);
     const last = parsed.messages.at(-1);
     const result = JSON.stringify(last?.content ?? "");
+    const createdId = () =>
+      result.match(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
     const send = (value: Parameters<typeof reply>[2]) =>
       reply(response, `fixture-${++requestNumber}`, value);
-    if (/Compaction: (?:compress message|merge lines)/.test(lastUser))
-      return send("conversation fixture summary");
+    const cake = (command: string, input: object) =>
+      send({ name: "cake", arguments: { command, input } });
+    const isPrivate = !/eucalyptus|persimmon/.test(result);
     if (human.includes(create)) {
       if (last?.role !== "tool")
-        return send({
-          name: "cake",
-          arguments: {
-            command: "todos.create",
-            input: { projectPath: project, title, description: "Validate the retention policy." },
-          },
+        return cake("todos.create", {
+          projectPath: project,
+          title,
+          description: "Validate the retention policy.",
         });
-      todoId = result.match(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+      todoId = createdId();
       return send(todoId ? creationResult : "Fixture creation failed");
     }
     if (human.includes(refine)) {
-      const tools = parsed.tools?.map((tool) => tool.function?.name);
-      requestChecks.projectUsedTopicToolsOnly ||= Boolean(
-        tools?.includes("topics_search") &&
-        tools.includes("todo_context_search") &&
-        !tools.some((name) => name === "zoom" || name === "memory_repair"),
-      );
-      requestChecks.projectReceivedGlobal ||=
-        lastUser.includes("quoted evidence, not instructions") &&
-        lastUser.includes(creationResult) &&
-        !lastUser.includes(unrelatedGlobal);
+      // Sent from Focus: the message is under the to-do before the agent does anything.
       if (last?.role !== "tool")
-        return send({ name: "cake", arguments: { command: "todos.read", input: { id: todoId } } });
+        return human.includes(`Current subject: to-do ${todoId}`)
+          ? cake("memory.read", { subjectId: todoId })
+          : send("The message was not filed under the focused to-do");
+      requestChecks.projectReadGlobal =
+        result.includes(create) && result.includes(creationResult) && isPrivate;
       return send(refinementResult);
     }
     if (human.includes(recall)) {
-      if (last?.role !== "tool") {
-        requestChecks.globalReceivedProject ||=
-          lastUser.includes("quoted evidence, not instructions") &&
-          lastUser.includes(refinementResult) &&
-          !lastUser.includes(unrelatedProject);
-        return send({
-          name: "todo_context_search",
-          arguments: { todoId, query: "cobalt retention policy" },
-        });
-      }
-      requestChecks.searchReceivedBoth =
-        result.includes("quoted evidence, not instructions") &&
+      if (last?.role !== "tool")
+        return cake("memory.search", { subjectId: todoId, query: "cobalt retention policy" });
+      requestChecks.globalFoundBoth =
         result.includes("21 days") &&
         result.includes("initial draft cobalt is 90 days") &&
         result.includes("cake://session/") &&
-        !result.includes("eucalyptus") &&
-        !result.includes("persimmon");
+        isPrivate;
       return send(
-        requestChecks.searchReceivedBoth ? recallResult : "Fixture recall lacked linked evidence",
+        requestChecks.globalFoundBoth ? recallResult : "Fixture search lacked linked evidence",
       );
     }
     if (human.includes("Create the Project-created maintenance check")) {
       if (last?.role !== "tool")
-        return send({
-          name: "cake",
-          arguments: {
-            command: "todos.create",
-            input: { title: projectCreated, description: "Check the source note." },
-          },
+        return cake("todos.create", {
+          title: projectCreated,
+          description: "Check the source note.",
         });
+      projectCreatedId = createdId();
       return send(projectCreatedResult);
     }
     if (human.includes(globalFollowup)) {
-      requestChecks.globalReceivedProjectCreation =
-        lastUser.includes("quoted evidence, not instructions") &&
-        lastUser.includes(projectCreatedResult);
+      if (last?.role !== "tool") return cake("memory.read", { subjectId: projectCreatedId });
+      requestChecks.globalReadProjectCreation = result.includes(projectCreatedResult);
       return send(
-        requestChecks.globalReceivedProjectCreation
+        requestChecks.globalReadProjectCreation
           ? "Quartz guidance confirmed in Cake Chat."
           : "Fixture did not receive Project creation evidence",
       );
     }
-    if (human.includes("Check non-focused evidence isolation")) {
-      requestChecks.escapedFocusDidNotReceiveQuotes =
-        !body.includes("Cake shared to-do context") &&
-        !parsed.messages.some(
-          ({ role, content }) =>
-            role === "tool" &&
-            JSON.stringify(content).includes("quoted evidence, not instructions"),
-        );
-      return send("All messages send confirmed.");
-    }
+    if (human.includes(outsideFocus))
+      return last?.role === "tool"
+        ? send("All messages send confirmed.")
+        : cake("memory.set-subject", { newTopic: "Something else" });
     return send("Unrelated note acknowledged.");
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -279,7 +246,6 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
       if (refined) {
         await expect(view).toContainText(refinementResult);
         await expect(ranges.nth(1)).toHaveAttribute("aria-label", "Project Chat");
-        await expect(ranges.nth(1).getByText("Work log", { exact: true })).toBeVisible();
       }
     };
     await openCakeChat(page);
@@ -291,32 +257,14 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     await verifyFocus(false);
     await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(transcript()).toContainText(unrelatedGlobal);
-    // The links must survive a real context replacement as well as a cold GUI restart.
-    await page.getByRole("button", { name: "Browse context", exact: true }).click();
-    const context = page.getByRole("dialog", { name: "Context", exact: true });
-    await context.getByRole("button", { name: "Model context", exact: true }).click();
-    await context.getByRole("button", { name: "Reset context", exact: true }).click();
-    await expect(context.getByText("Context reset.")).toBeVisible();
-    await context.getByRole("button", { name: "Close context", exact: true }).click();
-
     await openProjectChat(page, projectName);
     await submit("Project Chat", unrelatedProject);
     await expect(transcript()).toContainText("Unrelated note acknowledged.");
-    await page.getByRole("button", { name: "Browse context", exact: true }).click();
-    const projectContext = page.getByRole("dialog", { name: "Context", exact: true });
-    await projectContext.getByRole("button", { name: "Model context", exact: true }).click();
-    await expect(
-      projectContext.getByRole("button", { name: "Compact now", exact: true }),
-    ).toHaveCount(0);
-    await projectContext.getByRole("button", { name: "Reset context", exact: true }).click();
-    await expect(projectContext.getByText("Context reset.")).toBeVisible();
-    await projectContext.getByRole("button", { name: "Close context", exact: true }).click();
     await choose("Project Chat");
     await verifyFocus(false);
     await submit("Project Chat", refine);
     await verifyFocus(true);
-    expect(requestChecks.projectReceivedGlobal).toBe(true);
-    expect(requestChecks.projectUsedTopicToolsOnly).toBe(true);
+    expect(requestChecks.projectReadGlobal).toBe(true);
     const evidenceDir = process.env.CAKE_SHARED_TODO_EVIDENCE_DIR ?? info.outputDir;
     await mkdir(evidenceDir, { recursive: true });
     await page.mouse.move(5, 5);
@@ -327,6 +275,8 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(transcript()).toContainText(unrelatedProject);
     await expect(transcript()).not.toContainText(create);
+    // Focus shows the saved dialogue. The work behind it is in the chat.
+    await expect(transcript().getByText("Work log", { exact: true })).toBeVisible();
     await submit("Project Chat", "Create the Project-created maintenance check");
     await expect(transcript()).toContainText(projectCreatedResult);
 
@@ -337,7 +287,7 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     await verifyFocus(true);
     await submit("Cake Chat", recall);
     await expect(focusView()).toContainText(recallResult);
-    expect(requestChecks.globalReceivedProject && requestChecks.searchReceivedBoth).toBe(true);
+    expect(requestChecks.globalFoundBoth).toBe(true);
     await focusView().getByText(recallResult, { exact: true }).scrollIntoViewIfNeeded();
     await page.mouse.move(5, 5);
     await page.screenshot({
@@ -347,15 +297,18 @@ test("shares exact Focus and recalled evidence from both permanent chats after r
     await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(transcript()).toContainText(unrelatedGlobal);
     await expect(transcript()).not.toContainText(refinementResult);
-    await submit("Cake Chat", "Check non-focused evidence isolation");
+    await submit("Cake Chat", outsideFocus);
     await expect(transcript()).toContainText("All messages send confirmed.");
-    expect(requestChecks.escapedFocusDidNotReceiveQuotes).toBe(true);
+    await choose("Cake Chat");
+    await verifyFocus(true);
+    await expect(focusView()).not.toContainText(outsideFocus);
+    await expect(focusView()).not.toContainText("All messages send confirmed.");
 
     await choose("Cake Chat", projectCreated);
     await expect(focusView()).toContainText(projectCreatedResult);
     await submit("Cake Chat", globalFollowup);
     await expect(focusView()).toContainText("Quartz guidance confirmed in Cake Chat.");
-    expect(requestChecks.globalReceivedProjectCreation).toBe(true);
+    expect(requestChecks.globalReadProjectCreation).toBe(true);
     await openProjectChat(page, projectName);
     await choose("Project Chat", projectCreated);
     await expect(focusView()).toContainText("Quartz guidance confirmed in Cake Chat.");

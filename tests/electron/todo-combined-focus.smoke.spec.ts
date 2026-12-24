@@ -28,8 +28,9 @@ const title = "Investigate slow project startup and repeated configuration reads
 const todoId = "00000000-0000-4000-8000-000000000011";
 const otherTodoId = "00000000-0000-4000-8000-000000000012";
 const latestUnrelated = "Unrelated history 809";
+/** With its last turn, one page of Focus. */
 const batch = (stage: string) =>
-  Array.from({ length: 11 }, (_, index) => `${stage} owned range ${index + 1}`);
+  Array.from({ length: 38 }, (_, index) => `${stage} owned range ${index + 1}`);
 const original = [
   "Investigate slow project startup.",
   "I’ll trace project loading and compare the slow steps.",

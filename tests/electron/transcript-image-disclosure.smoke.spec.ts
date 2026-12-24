@@ -120,7 +120,9 @@ for (const global of [false, true]) {
       await expect(shot).toHaveCount(0);
       await expect(transcript.getByText("Screenshot turn 1", { exact: true })).toBeVisible();
       await expect(transcript.getByText("Screenshot turn 2", { exact: true })).toHaveCount(0);
-      await expect(transcript.locator("figure img")).toHaveCount(0);
+      // Global Cake Chat filters its own transcript, so B keeps its image. Focus in a Project
+      // Chat shows the saved text.
+      await expect(transcript.locator("figure img")).toHaveCount(global ? 1 : 0);
       await page.getByRole("button", { name: "All messages", exact: true }).click();
       // Clearing focus restores every turn; task A's image keeps the fold the reader chose.
       await expect(expand).toHaveAttribute("aria-expanded", "false");

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { openProjectChat } from "./fixtures/workspace-navigation";
 import { fixtureAnswer } from "../fixtures/pi-model";
-import { seedPermanentChat } from "../helpers/permanentChat";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 test("Project and global Cake Chat restore Pi-recorded ordinary tool timers after reload", async () => {
   test.setTimeout(90_000);
@@ -36,6 +36,7 @@ test("Project and global Cake Chat restore Pi-recorded ordinary tool timers afte
       { id: "archive", name: "archive_search", arguments: { query: "tool timers" }, durationMs: 5 },
     ];
     const entries = [
+      asked("Check the tools", 999_999),
       {
         message: {
           ...fixtureAnswer(

@@ -15,8 +15,7 @@ import {
 import { openSession } from "./fixtures/workspace-navigation";
 
 const navigator = "src/renderer/stores/ConversationNavigatorStore.ts#ConversationNavigatorStore.";
-const runtime = "src/services/pi-durable/durable-chat-runtime.ts#createDurableCakeChatRuntime";
-const history = "src/services/pi-durable/durable-chat-history.ts#readDurableOriginalPage";
+const events = "src/domain/conversations/conversations.ts#projectEvent";
 const reducer = "src/renderer/reducers/ConversationReducer.ts#applyConversationEvent";
 const changes = [
   {
@@ -36,13 +35,13 @@ Check that selecting a match never resets a manually closed family.`,
     count: 3,
   },
   {
-    name: "durable-chat",
+    name: "context-updates",
     revision: "60f605c83b6d40f5e574532c2a00a2eb840c8aa3",
     response: `### Change flow
-- [Durable Chat separates transcript work from context updates](#review/${runtime})
-  - **Load earlier messages** → [Use original entries for page boundaries, not raw storage chunks](#review/${history})
-  - **Memory or usage changes** → [Publish usage and diagnostics without a transcript snapshot](#review/${runtime})
-    - **Conversation event** → [Forward diagnostics with UsageUpdated](#review/src/domain/conversations/conversations.ts#projectEvent)
+- [Transcript work is separate from context updates](#review/${events})
+  - **Load earlier messages** → [Use original entries for page boundaries, not raw storage chunks](#review/${events})
+  - **Memory or usage changes** → [Publish usage and diagnostics without a transcript snapshot](#review/${events})
+    - **Conversation event** → [Forward diagnostics with UsageUpdated](#review/${events})
       - **Renderer** → [Update usage and diagnostics without replacing messages](#review/${reducer})
 
 Check cursor progress and preservation of tool-result batches.`,
@@ -184,9 +183,9 @@ for (const change of changes)
         await window.evaluate((native) => native.setContentSize(820, 780));
         await expect.poll(() => page.evaluate(() => innerWidth)).toBe(820);
         expect(await flow.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-        if (change.name === "durable-chat")
+        if (change.name === "context-updates")
           await page.screenshot({
-            path: info.outputPath("durable-chat-narrow.png"),
+            path: info.outputPath("context-updates-narrow.png"),
             scale: "css",
             animations: "disabled",
           });

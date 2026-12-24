@@ -12,7 +12,7 @@ import { windowState } from "../fixtures/window-state";
 import { CAKE_TITLE_BAR_HEIGHT } from "../../src/services/electron/Electron";
 import { emitRendererEvent } from "./main-harness";
 import { openProjectChat, openSession } from "./fixtures/workspace-navigation";
-import { isUtilityRequest } from "./fixtures/fixture-model";
+import { fixtureCakeCall, isUtilityRequest } from "./fixtures/fixture-model";
 
 const repository = resolve(import.meta.dirname, "../..");
 const partial = "Streaming fullscreen response. ".repeat(180);
@@ -31,22 +31,12 @@ for (const surface of ["project", "global", "session"] as const) {
     const agentDir = join(cakeHome, "pi");
     const userData = join(temporary, "user-data");
     const responses: ServerResponse[] = [];
-    const turnIds: string[] = [];
     const server = createServer(async (request, response) => {
       // Consume the request before starting our explicitly controlled stream.
       const raw = Buffer.concat(await request.toArray()).toString();
       // Utility work (to-do descriptions, titles, labels) is not a chat turn: leave it
       // pending so only the turns driven below are counted.
       if (isUtilityRequest(raw)) return;
-      const body = JSON.parse(raw) as {
-        messages: Array<{ role: string; content: string | Array<{ text?: string }> | null }>;
-      };
-      const content = body.messages.findLast((message) => message.role === "user")?.content;
-      const wire =
-        typeof content === "string"
-          ? content
-          : (content?.map((part) => part.text ?? "").join("\n") ?? "");
-      turnIds.push([...wire.matchAll(/cake-turn id="([^"]+)"/g)].at(-1)?.[1] ?? "");
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.flushHeaders();
       responses.push(response);
@@ -181,6 +171,8 @@ for (const surface of ["project", "global", "session"] as const) {
         await workspace.getByRole("button", { name: /^To-dos / }).click();
         // Next-message to-do selection became local view focus in e52180ef, which would hide
         // the reply under test. Choosing a task for the message now means attaching it.
+        // The row's actions take the pointer only while it is hovered.
+        await workspace.getByRole("button", { name: "Current task", exact: true }).hover();
         await workspace
           .getByRole("button", { name: "Attach to-do as context: Current task", exact: true })
           .click();
@@ -196,20 +188,21 @@ for (const surface of ["project", "global", "session"] as const) {
         await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
         await composer.press("Enter");
         await expect.poll(() => responses.length).toBe(count + 1);
-        const response = responses[count]!;
+        let response = responses[count]!;
         if (surface === "project") {
-          expect(turnIds[count]).toBeTruthy();
-          response.write(
-            chunk({
-              role: "assistant",
-              content: `<cake-todo>${JSON.stringify({ turnId: turnIds[count], todoId: firstTodo })}</cake-todo>`,
+          response.end(
+            fixtureCakeCall(`subject-${count}`, {
+              command: "memory.set-subject",
+              input: { todoId: firstTodo },
             }),
           );
+          await expect.poll(() => responses.length).toBe(count + 2);
+          response = responses[count + 1]!;
           // Attribution must reach the actual transcript while the provider is
           // still held before its first visible response character.
           // The second input continues this group; its original header may be
           // virtualized above the long response, so check the new row's rail below.
-          if (count === 0)
+          if (entry === "keyboard")
             await expect(
               page.locator('[data-slot="task-section-label"]').filter({ hasText: "Earlier task" }),
             ).toBeVisible();
@@ -220,7 +213,7 @@ for (const surface of ["project", "global", "session"] as const) {
           ).toHaveAttribute("data-task-todo-id", firstTodo);
           await expect(
             page.locator('[data-slot="message"]').filter({ hasText: partial.trim() }),
-          ).toHaveCount(count);
+          ).toHaveCount(entry === "keyboard" ? 0 : 1);
         }
         response.write(chunk({ role: "assistant", content: partial }));
         const message = page

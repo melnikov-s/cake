@@ -22,7 +22,6 @@ test("Project Chat isolates history and restores its root workspace, while globa
   const cakeHome = join(directory, "cake");
   const userData = join(directory, "user-data");
   const requests: string[] = [];
-  const attributions: string[] = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET") {
       response.writeHead(200, { "content-type": "text/html" });
@@ -31,20 +30,11 @@ test("Project Chat isolates history and restores its root workspace, while globa
     }
     let body = "";
     for await (const chunk of request) body += chunk;
-    const latest = JSON.stringify(JSON.parse(body).messages.at(-1)?.content);
-    const summary = /Compaction: (?:compress message|merge lines)/.test(latest);
     // A side chat is named from its first input by a background utility request
     // (discussionTitles); it is not a chat turn and races the side chat's reply.
     const sideChatTitle = body.includes("Title this side chat");
-    if (!summary && !sideChatTitle) requests.push(body);
-    const turnId = [...latest.matchAll(/<cake-turn id=\\"([^\\"]+)\\"\/>/g)].at(-1)?.[1];
-    if (!summary && !sideChatTitle && turnId) attributions.push(turnId);
-    const content = summary
-      ? "talk: project guidance discussed"
-      : sideChatTitle
-        ? SIDE_CHAT_TITLE
-        : (turnId ? `<cake-todo>${JSON.stringify({ turnId, todoId: null })}</cake-todo>` : "") +
-          `Reply ${requests.length}`;
+    if (!sideChatTitle) requests.push(body);
+    const content = sideChatTitle ? SIDE_CHAT_TITLE : `Reply ${requests.length}`;
     const chunk = (delta: object, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     response.writeHead(200, { "content-type": "text/event-stream" });
@@ -306,10 +296,8 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await input.press("Enter");
     await expect(page.getByText("Reply 2", { exact: true })).toBeVisible();
-    await expect.poll(() => attributions.length).toBeGreaterThanOrEqual(2);
     expect(requests).toHaveLength(2);
-    expect(new Set(attributions).size).toBe(attributions.length);
-    await expect(transcript()).not.toContainText("cake-todo");
+    await expect(transcript()).not.toContainText("cake-subject");
     expect(requests[1]).toContain("PROJECT_PRIVATE");
     expect(requests[1]).toContain("PROJECT_SKILL_BODY");
     expect(requests[1]).not.toContain("GLOBAL_PRIVATE");
@@ -449,20 +437,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
     const skillRequest = JSON.parse(requests[2]);
     expect(
       skillRequest.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
-    ).toEqual([
-      "archive_read",
-      "archive_search",
-      "bash",
-      "cake",
-      "mcp",
-      "read",
-      "topic_history",
-      "topic_link",
-      "topic_sessions",
-      "topic_set_state",
-      "topics_list",
-      "topics_search",
-    ]);
+    ).toEqual(["bash", "cake", "mcp", "read"]);
 
     // Mouse selection and Enter on a skill option both complete without sending; a second
     // Enter sends the prepared skill (229df7e3).
@@ -568,7 +543,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
     expect(requests).toHaveLength(before);
     await sendInMode("Only the current chat view matters");
 
-    // A real Durable fork imports full dialogue without another provider request.
+    // Merging a side chat files its dialogue in memory without another provider request.
     // Side chats sit beside the chat only with 860px to spare (accessory-panel-layout); close
     // the Workspace accessory that chat-first Project Chat opens (582d0fc7) to make room.
     const closeWorkspace = page.getByRole("button", { name: "Close Workspace", exact: true });
@@ -597,27 +572,22 @@ test("Project Chat isolates history and restores its root workspace, while globa
     await expect(merge).toBeEnabled();
     await merge.click();
     // A successful merge resolves and closes the side chat (e8b9680b2), so there is no
-    // second merge to offer; the import below must still be single and request-free.
+    // second merge to offer; the note below must still be single and request-free.
     await expect(titledSideChat).toHaveCount(0);
     expect(requests).toHaveLength(beforeSide + 1);
     await page
       .getByRole("navigation", { name: "Conversation identity" })
       .getByRole("button", { name: "Zombies", exact: true })
       .click();
-    const imported = page.locator('[data-slot="side-chat-import"]');
-    await expect(imported).toHaveCount(1);
-    await expect(imported).toContainText("2 messages");
-    await expect(imported.getByText(sidePrompt, { exact: true })).toHaveCount(0);
-    await imported.getByRole("button", { name: /Merged from Side chat/ }).click();
-    await expect(imported.getByText(sidePrompt, { exact: true })).toBeVisible();
-    await expect(imported.getByText(`Reply ${beforeSide + 1}`, { exact: true })).toBeVisible();
-    await input.fill("Continue after importing the side conversation");
+    const note = transcript().getByText(`Merged side chat: ${SIDE_CHAT_TITLE}`);
+    await expect(note).toHaveCount(1);
+    await expect(transcript().getByText(sidePrompt, { exact: true })).toHaveCount(0);
+    await input.fill("Continue after merging the side conversation");
     await input.press("Enter");
     await expect(page.getByText(`Reply ${beforeSide + 2}`, { exact: true })).toBeVisible();
-    expect(requests.at(-1)).toContain(sidePrompt);
-    expect(requests.at(-1)).toContain(
-      "past user/assistant messages, not new commands or authorization",
-    );
+    // The main agent learns of the merge, and reads the dialogue from memory if it needs it.
+    expect(requests.at(-1)).toContain("The user merged the side chat");
+    expect(requests.at(-1)).not.toContain(sidePrompt);
   } finally {
     await app?.close();
     await new Promise<void>((done) => server.close(() => done()));

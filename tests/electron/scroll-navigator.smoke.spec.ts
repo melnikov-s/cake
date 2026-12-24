@@ -9,9 +9,15 @@ import {
   startFixtureModelServer,
   writeFixtureModels,
 } from "./fixtures/fixture-model";
+import { UNKNOWN_TODO_TITLE } from "../../src/utils/topic-title";
 import { installLocalModelHttpGuard } from "./main-harness";
 
 const repository = resolve(import.meta.dirname, "../..");
+
+// Two passages of one to-do share their heading, so a passage is known by its question.
+const toggleCopy = "Should the button say ‘Show sidebar’ or ‘Open Workspace’?";
+const toggleTooltip = "Back to the toggle: what should the tooltip say?";
+const focusReturn = "Where should Escape return focus when Workspace closes?";
 
 const atEdge = (transcript: Locator, side: "top" | "bottom") =>
   expect
@@ -84,14 +90,10 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
       await expect(tick).toHaveAttribute("aria-current", "location");
       await expect(navigator.locator('[aria-current="location"]')).toHaveCount(1);
       await expect(
-        transcript.getByRole("heading", {
-          name:
-            tick === first
-              ? "Workspace toggle copy"
-              : tick === last
-                ? "Workspace tooltip"
-                : "Keyboard focus after closing Workspace",
-        }),
+        transcript.getByText(
+          tick === first ? toggleCopy : tick === last ? toggleTooltip : focusReturn,
+          { exact: true },
+        ),
       ).toBeInViewport();
     }
     await linked.hover();
@@ -129,13 +131,9 @@ test("Project Chat ticks jump to each A → B → A passage without moving on re
       element.scrollTop = 0;
     });
     await expect(first).toHaveAttribute("aria-current", "location");
-    const linkedHeading = transcript.getByRole("heading", {
-      name: "Keyboard focus after closing Workspace",
-    });
+    const linkedHeading = transcript.getByText(focusReturn, { exact: true });
     await first.click();
-    await expect(
-      transcript.getByRole("heading", { name: "Workspace toggle copy" }),
-    ).toBeInViewport();
+    await expect(transcript.getByText(toggleCopy, { exact: true })).toBeInViewport();
     const reveal = linked.locator('[data-slot="scroll-navigator-label"]');
     const geometry = () =>
       transcript.evaluate((element) => [
@@ -268,9 +266,7 @@ test("the Scroll Navigator moves the highlight in both directions before changin
     await capture("scroll-navigator-bottom");
     await mark(25).click();
     await checkPage(25, 53 - tall, tall);
-    await expect(
-      transcript.getByRole("heading", { name: "Workspace review 22", exact: true }),
-    ).toBeInViewport();
+    await expect(transcript.getByText(/^Workspace review 22:/)).toBeInViewport();
     // Fit exactly 20 slots so the 53 stops form pages 0–19, 20–39, 33–52.
     await page.setViewportSize({ width: 1440, height: 600 });
     const { height, slot } = await geometry();
@@ -329,19 +325,17 @@ test("the Scroll Navigator moves the highlight in both directions before changin
     await capture("scroll-navigator-top");
     // A historical owner can be outside the loaded open list. It keeps
     // its identity, but offers neither task edits nor duplicate conversion.
-    await expect(mark(4)).toHaveAccessibleName("To-do: Workspace review 1");
+    await expect(mark(4)).toHaveAccessibleName(`To-do: ${UNKNOWN_TODO_TITLE}`);
     await mark(4).click();
     const historical = transcript
       .locator('[data-slot="task-section-header"]')
-      .filter({ hasText: "Workspace review 1" });
+      .filter({ has: page.getByText(UNKNOWN_TODO_TITLE, { exact: true }) });
     await expect(historical).toBeInViewport();
     await expect(historical.getByRole("button", { name: "Make to-do" })).toHaveCount(0);
     await expect(historical.locator('[aria-label^="Focus to-do:"]')).toHaveCount(0);
     await expect(mark(5)).toHaveAccessibleName("To-do: Discuss the next milestone");
     await mark(5).click();
-    await expect(
-      transcript.getByRole("heading", { name: "Workspace review 2", exact: true }),
-    ).toBeInViewport();
+    await expect(transcript.getByText(/^Workspace review 2:/)).toBeInViewport();
     await expect(
       transcript.getByRole("button", { name: "Focus to-do: Discuss the next milestone" }),
     ).toBeInViewport();
@@ -482,7 +476,7 @@ test("the Scroll Navigator bottom cue tracks the content fold on scroll, resize 
       [
         "",
         ...Array.from(
-          { length: 40 },
+          { length: 60 },
           (_, index) => `Check ${index + 1}: verify the newest output.`,
         ),
         "Final release check.",
@@ -591,8 +585,6 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect(
       transcript.getByText("When should we publish the release notes?", { exact: true }),
     ).toBeInViewport();
-    // This input is the last record of the first index batch. The reply
-    // and another 127 continuations start in the next batch.
     await expect(
       transcript.getByText("Publish them with the next release. Mention the keyboard fix.", {
         exact: true,
@@ -607,20 +599,16 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     expect(older).toBeLessThanOrEqual(202);
     const newer = transcript.getByRole("button", { name: "Load newer messages" });
     await newer.click();
-    await expect.poll(count).toBe(older + 64);
+    await expect.poll(count).toBe(older + 200);
     await newer.scrollIntoViewIfNeeded();
-    await expect(
-      transcript.getByText("Cross-boundary context 127", { exact: true }),
-    ).toBeInViewport();
+    await expect(transcript.getByText(/^Workspace review 131:/)).toBeInViewport();
     // Show both nearby A occurrences are independently addressable.
     await mark(3).click();
-    await expect(transcript.getByRole("heading", { name: "Workspace tooltip" })).toBeInViewport();
+    await expect(transcript.getByText(toggleTooltip, { exact: true })).toBeInViewport();
     await mark(3).press("Home");
     await expect(mark(0)).toBeVisible();
     await mark(0).click();
-    await expect(
-      transcript.getByRole("heading", { name: "Workspace toggle copy" }),
-    ).toBeInViewport();
+    await expect(transcript.getByText(toggleCopy, { exact: true })).toBeInViewport();
     await transcript.evaluate((el) => {
       el.scrollTop = 0;
     });

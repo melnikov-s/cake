@@ -12,14 +12,14 @@ const memory = {
   title: "How messages get topics",
   preface: "I’ll look up our earlier discussion of this first.",
   reply:
-    "After you send the message, but before you see the reply. The model answering you picks the topic as the first thing it writes.",
+    "After you send the message, but before you see the reply. The model answering you picks the topic before it does anything else.",
 };
 const followUp = {
   user: "No, I mean we only care about topics that are still open, right?",
   reply: "Right. A closed topic stays searchable, but it takes no new messages.",
 };
 
-/** The reported conversation: a tracked subject, then a new one whose reply left out its label. */
+/** The reported conversation: a tracked subject, then a new one with a follow-up. */
 export function createTopicHeadingsScenario(
   seed: VisualCaptureScenario["seed"],
   openProjectChat: (page: Page) => Promise<void>,
@@ -27,8 +27,8 @@ export function createTopicHeadingsScenario(
   let hold = false;
   return {
     name: "topic-headings",
-    description: "Project Chat topic headings after a reply that left out its topic label",
-    states: ["default", "navigator", "replying", "closed"],
+    description: "Project Chat headings of a to-do, a topic and its follow-up",
+    states: ["default", "navigator", "replying"],
     async seed(paths, theme) {
       await seed(paths, theme);
       hold = false;
@@ -45,34 +45,34 @@ export function createTopicHeadingsScenario(
               },
             ],
           });
-          // The small naming call has no turn marker of its own.
-          const turnId = [...body.matchAll(/<cake-turn id=\\"([0-9a-f-]+)\\"\/>/g)].at(-1)?.[1];
-          if (!turnId)
-            return body.includes("subject of this chat message") ||
-              body.includes("which subject this chat message")
-              ? [say(JSON.stringify({ subjectId: null, title: memory.title }))]
-              : undefined;
-          const label = (fields: object = {}) =>
-            `<cake-todo>${JSON.stringify({ turnId, todoId: null, ...fields })}</cake-todo>`;
-          if (body.includes(followUp.user)) return [say(label() + followUp.reply)];
+          const setSubject = (id: string, input: object) => [
+            call(id, "cake", { command: "memory.set-subject", input }),
+          ];
+          if (body.includes(followUp.user)) return [say(followUp.reply)];
           if (body.includes(memory.user)) {
+            if (!body.includes("name-topic"))
+              return setSubject("name-topic", { newTopic: memory.title });
             if (hold) return "hold";
             return body.includes("look-up-topics")
               ? [say(memory.reply)]
               : [
                   say(memory.preface),
-                  call("look-up-topics", "topics_search", { query: "topic memory" }),
+                  call("look-up-topics", "cake", {
+                    command: "memory.search",
+                    input: { query: "topic memory" },
+                  }),
                 ];
           }
-          return body.includes("track-link")
-            ? [say(link.reply)]
-            : [
-                say(label({ newTopic: true, topicTitle: link.title })),
+          if (!body.includes(link.user)) return undefined;
+          if (body.includes("track-link")) return [say(link.reply)];
+          return body.includes("name-link")
+            ? [
                 call("track-link", "cake", {
                   command: "todos.promote-topic",
-                  input: { turnId, target: { title: link.title } },
+                  input: { title: link.title },
                 }),
-              ];
+              ]
+            : setSubject("name-link", { newTopic: link.title });
         },
       });
     },
@@ -99,19 +99,11 @@ export function createTopicHeadingsScenario(
         await expect(page.getByText(followUp.reply, { exact: true })).toBeVisible();
         await idle();
       }
-      const chat = page.locator('[data-slot="chat"]').last();
       const navigator = page.getByRole("navigation", { name: "Scroll Navigator" }).last();
       await expect(navigator.getByRole("button")).toHaveCount(2);
-      if (state === "closed") {
-        const close = `Close topic: ${memory.title}`;
-        await chat.getByRole("button", { name: close, exact: true }).click();
-        await expect(chat.getByText("Closed", { exact: true })).toBeVisible();
-      }
       if (state === "navigator" || state === "replying")
         await navigator.getByRole("button").last().hover();
       else await page.mouse.move(1, 1);
-      // Naming runs after the reply, so let its heading settle.
-      await page.waitForTimeout(1_500);
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
     region: (page) => page.locator('[data-slot="chat"]').last(),
