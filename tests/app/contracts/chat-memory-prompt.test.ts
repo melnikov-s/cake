@@ -40,7 +40,9 @@ describe("chat memory prompt", () => {
       '- 7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11 | "Fix it" | needs attention | created Sun 2026-12-20 07:00',
     );
     expect(text).toContain("- topic-a | topic | ");
-    expect(text).toContain("Read its latest messages with memory.read {subjectId} before answering.");
+    expect(text).toContain(
+      "Read its latest messages with memory.read {subjectId} before answering.",
+    );
   });
   it("does not claim a compaction in a new chat", () => {
     expect(chatMemoryBaseline({ clock, openTodos: [], recent: [] })).not.toContain("compacted");

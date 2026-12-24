@@ -36,7 +36,7 @@ const MATCHES = 10;
 const MESSAGES = 20;
 const SUBJECTS = 100;
 /** Text on one page, so that reading a long subject cannot fill the context at once. */
-export const PAGE_CHARS = 20_000;
+const PAGE_CHARS = 20_000;
 const MESSAGE_CHARS = 6_000;
 const CAKE_CHAT_NAME = "Cake Chat";
 

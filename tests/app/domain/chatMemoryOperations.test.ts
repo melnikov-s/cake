@@ -1,0 +1,185 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Schema } from "effect";
+import type { CakeOperationOptions } from "../../../src/contracts/agent/cake-operation-options";
+import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
+import type { ProjectTodoControl } from "../../../src/contracts/projects/project-todos";
+import type { JsonObject, JsonValue } from "../../../src/contracts/serialization/json-contract";
+import { makeChatMemoryControl } from "../../../src/domain/cake-chats/chatMemoryControl";
+import * as todos from "../../../src/domain/projects/projectTodos";
+import { coordinatorCakeOperations } from "../../../src/layers/AgentOperations";
+import { createIntegrationTools } from "../../../src/layers/IntegrationTools";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
+import type { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import type { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
+import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import {
+  answer,
+  ask,
+  chat,
+  project,
+  topicNamed,
+  withPermanentChats,
+} from "../helpers/permanentChatFixture";
+
+const signal = new AbortController().signal;
+const model = { provider: "p", modelId: "m", thinkingLevel: "off", fastMode: false } as const;
+const unused = async (): Promise<never> => {
+  throw new Error("Not used here");
+};
+const RegistryResult = Schema.Struct({ result: Schema.Json });
+type Invoke = (command: string, input: JsonObject) => Promise<JsonValue>;
+
+/** How each kind of agent reaches the same operations. */
+const agents: Record<string, (options: CakeOperationOptions) => Invoke> = {
+  Pi: (options) => {
+    const registry = new CakeOperationRegistry(
+      coordinatorCakeOperations(options)({
+        sessionId: chat.chatId,
+        resolveModel: () => model,
+        setModel: unused,
+        info: unused,
+        usage: unused,
+        contextStatus: unused,
+        compact: unused,
+      }),
+    );
+    return async (command, input) =>
+      (
+        await registry.invoke(
+          { command, input },
+          { runtime: { sessionId: chat.chatId }, toolCallId: "call", signal },
+        )
+      ).json;
+  },
+  "another integration": (options) => {
+    const { tools } = createIntegrationTools({
+      options: { ...options, sessionId: chat.chatId, resolveModelSelection: () => model },
+      lifetime: signal,
+      selectionNow: () => undefined,
+      session: () => undefined,
+      skills: async () => [],
+      execute: unused,
+    });
+    const cake = tools.find(({ name }) => name === "cake");
+    if (!cake) throw new Error("The cake tool is missing");
+    return async (command, input) =>
+      Schema.decodeUnknownSync(Schema.Json)(await cake.execute({ command, input }, signal));
+  },
+};
+
+/** The current message is turn t1, filed under topic-start with a saved reply. */
+const withAgent = <A, E>(
+  agent: (options: CakeOperationOptions) => Invoke,
+  use: (
+    invoke: (command: string, input: JsonObject) => Effect.Effect<JsonValue, Error>,
+    created: JsonObject[],
+  ) => Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>,
+) =>
+  withPermanentChats(
+    Effect.gen(function* () {
+      yield* ask(chat, "t0", 5, { text: "toolbar history", subject: topicNamed("old") });
+      yield* ask(chat, "t1", 10, { subject: topicNamed("start") });
+      yield* answer(chat, "t1", 11);
+      const services = yield* Effect.context<
+        ApplicationState | CakeSessionRuntimes | ChatMemoryStorage
+      >();
+      const run = Effect.runPromiseWith(services);
+      const created: JsonObject[] = [];
+      const projectTodos: ProjectTodoControl = {
+        select: unused,
+        list: unused,
+        read: unused,
+        update: unused,
+        updateMany: unused,
+        create: (input) => run(todos.create(project, input)),
+      };
+      const invoke = agent({
+        cwd: project,
+        projectTodos,
+        globalControl: {
+          tools: cakeChatControlTools(),
+          async invoke({ arguments: input }) {
+            created.push(
+              Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(input),
+            );
+            return { sessionId: "worker" };
+          },
+        },
+        chatMemory: makeChatMemoryControl({
+          scope: chat,
+          executingTurnIds: () => Effect.succeed(["t1"]),
+          sourceLocation: () => Effect.succeed(undefined),
+          timeZone: () => "America/New_York",
+          run,
+        }),
+      });
+      return yield* use(
+        (command, input) =>
+          Effect.tryPromise({
+            try: async () => {
+              const json = await invoke(command, input);
+              const wrapped = Schema.is(RegistryResult)(json);
+              return wrapped ? json.result : json;
+            },
+            catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+          }),
+        created,
+      );
+    }),
+  ).pipe(Effect.provide(fakeCakeSessionRuntimes()));
+
+const said = Effect.fnUntraced(function* (subjectId: string) {
+  const page = yield* (yield* ChatMemoryStorage).subjectMessages({ subjectId, limit: 10 });
+  return page.messages.map(({ text }) => text);
+});
+
+describe.each(Object.entries(agents))("memory operations for %s", (_name, agent) => {
+  it.effect("files, finds and reads", () =>
+    withAgent(agent, (invoke) =>
+      Effect.gen(function* () {
+        expect(
+          yield* invoke("memory.set-subject", { newTopic: "Toolbar icon spacing" }),
+        ).toMatchObject({ title: "Toolbar icon spacing" });
+        expect(yield* said("topic-start")).toEqual([]);
+        expect(yield* invoke("memory.search", { query: "toolbar" })).toMatchObject({
+          matches: [{ turnId: "t0" }],
+        });
+        expect(yield* invoke("memory.discussed", { to: "today" })).toMatchObject({
+          subjects: [{ title: "Toolbar icon spacing" }, { title: "Topic old" }],
+        });
+        expect(yield* invoke("memory.read", { subjectId: "topic-old" })).toMatchObject({
+          messages: [{ text: "toolbar history" }],
+        });
+        expect(yield* invoke("memory.source", { sessionId: "session" })).toMatchObject({
+          from: "saved-dialogue",
+        });
+        expect(
+          yield* invoke("memory.rename-topic", { topicId: "topic-old", title: "History" }),
+        ).toMatchObject({ title: "History" });
+        expect(yield* invoke("todos.promote-topic", { title: "Fix spacing" })).toMatchObject({
+          messages: 2,
+        });
+      }),
+    ),
+  );
+
+  it.effect("files the message under the to-do it creates, and starts work on that one", () =>
+    withAgent(agent, (invoke, created) =>
+      Effect.gen(function* () {
+        const receipt = yield* invoke("todos.create", { title: "Fix toolbar", description: "" });
+        const { id } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
+          receipt,
+        );
+        expect(yield* said(id)).toEqual(["question t1", "answer t1"]);
+        yield* invoke("sessions.create", {
+          workspacePath: project,
+          name: "Toolbar",
+          initialPrompt: "Fix it",
+        });
+        expect(created).toEqual([expect.objectContaining({ todoId: id })]);
+        expect(yield* said(id)).toEqual(["question t1", "answer t1"]);
+      }),
+    ),
+  );
+});

@@ -42,10 +42,7 @@ const refOf = (messageId: string, { chatId }: ChatScope = chat) =>
 interface Computer {
   readonly root: string;
   readonly sessionDirectory: string;
-  readonly read: (
-    input: MemorySource,
-    scope?: ChatScope,
-  ) => ReturnType<typeof source>;
+  readonly read: (input: MemorySource, scope?: ChatScope) => ReturnType<typeof source>;
 }
 
 /** The real history readers of Pi and Claude, over files in a temporary directory. */

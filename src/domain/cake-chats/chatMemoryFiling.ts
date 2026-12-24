@@ -26,7 +26,7 @@ const fail = (message: string) => new ChatMemoryError({ operation: "file", messa
 
 /** The newest user message that is executing. A steered message joins the turn it interrupts, and
  * is then the one the agent files. Undefined while only automatic inputs execute. */
-export const currentMessage = Effect.fn("ChatMemory.currentMessage")(function* ({
+const currentMessage = Effect.fn("ChatMemory.currentMessage")(function* ({
   scope,
   executingTurnIds,
 }: FilingContext) {

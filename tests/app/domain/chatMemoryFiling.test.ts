@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import type { StartedWork } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
 import * as filing from "../../../src/domain/cake-chats/chatMemoryFiling";
 import * as todos from "../../../src/domain/projects/projectTodos";
@@ -203,7 +204,7 @@ describe("filing the message that started work", () => {
         yield* todos.ensureSession(project, "worker", "Tracked by Cake", "");
         const tracked = yield* todos.ofSession("worker");
         if (!tracked) throw new Error("Expected a tracked to-do");
-        const works = [
+        const works: readonly (StartedWork & { readonly id: string })[] = [
           { command: "todos.create", input: {}, result: { id: todo.id, revision: 0 }, id: todo.id },
           {
             command: "sessions.fork",

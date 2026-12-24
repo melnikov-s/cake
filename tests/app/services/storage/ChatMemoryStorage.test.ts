@@ -344,4 +344,23 @@ describe("ChatMemoryStorage", () => {
       }),
     ),
   );
+
+  it.effect("finds the user messages of turns, in this chat only", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([
+          user("t2", 20, newTopic("one")),
+          user("t1", 10, newTopic("one")),
+          reply("t1", 11, newTopic("one")),
+        ]);
+        const keys = (messages: readonly { readonly key: string }[]) =>
+          messages.map(({ key }) => key);
+        expect(keys(yield* memory.userMessages({ chatId }, ["t2", "t1", "automatic"]))).toEqual([
+          "t1",
+          "t2",
+        ]);
+        expect(yield* memory.userMessages({ chatId: otherChat }, ["t1"])).toEqual([]);
+      }),
+    ),
+  );
 });

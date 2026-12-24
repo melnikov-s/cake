@@ -22,7 +22,7 @@ export interface SourceContext extends RecallContext {
   /** Where the integration keeps this session, if no binding says so. */
   readonly sourceLocation: (source: ChatSource) => Effect.Effect<SourceLocation | undefined>;
 }
-export interface SourceLocation {
+interface SourceLocation {
   readonly workingDirectory: string;
   readonly sessionDirectory: string;
 }
