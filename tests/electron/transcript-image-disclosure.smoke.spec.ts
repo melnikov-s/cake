@@ -1,17 +1,12 @@
-import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, UserEntry, createRegistry } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
-import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { showTodos } from "./fixtures/workspace-navigation";
+import { seedPermanentChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 const titleA = "Investigate slow project startup and repeated configuration reads";
@@ -31,46 +26,28 @@ for (const global of [false, true]) {
       paths,
       global ? "light" : "dark",
     );
-    const hash = createHash("sha256").update(paths.project).digest("hex");
-    const directory = join(paths.cakeHome, "pi", "project-chats", hash);
-    await rm(directory, { recursive: true, force: true });
-    await mkdir(directory, { recursive: true });
-    const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
+    // Only these three turns, in place of the scenario's own.
+    await rm(join(paths.cakeHome, "pi", "project-chats"), { recursive: true, force: true });
+    await rm(join(paths.cakeHome, "state", "chat-memory.sqlite"));
+    await seedPermanentChat(
+      paths.cakeHome,
+      [
+        { todoId: "00000000-0000-4000-8000-000000000011" },
+        { todoId: "00000000-0000-4000-8000-000000000012" },
+        { topic: "Another screenshot" },
+      ].map((subject, timestamp) => ({
+        ...subject,
+        message: {
+          role: "user" as const,
+          timestamp,
+          content: [
+            { type: "text" as const, text: `Screenshot turn ${timestamp}` },
+            { type: "image" as const, mimeType: "image/png", data: pixels },
+          ],
+        },
+      })),
+      global ? {} : { project: paths.project },
     );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        for (const [index, todoId] of [
-          "00000000-0000-4000-8000-000000000011",
-          "00000000-0000-4000-8000-000000000012",
-          null,
-        ].entries()) {
-          const entry = await tx.appendEntry(UserEntry, root.id, {
-            model: [
-              {
-                role: "user",
-                timestamp: index,
-                content: [
-                  { type: "text", text: `Screenshot turn ${index}` },
-                  { type: "image", mimeType: "image/png", data: pixels },
-                ],
-              },
-            ],
-          });
-          (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(entry.id)] = {
-            pending: false,
-            todoId,
-          };
-        }
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
     // The global surface uses the same to-do identities and history fixture.
     if (global) {
       const file = join(paths.cakeHome, "state", "application.json");
@@ -80,7 +57,6 @@ for (const global of [false, true]) {
       // copy, so each title names one global to-do.
       application.data.projects[0].todos = emptyProjectTodos();
       await writeFile(file, JSON.stringify(application));
-      await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
     }
     const app = await electron.launch({
       args: [repository],

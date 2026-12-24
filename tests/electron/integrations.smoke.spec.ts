@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import {
   fleet,
   pi,
@@ -7,10 +9,6 @@ import {
   restoreObligation,
   type Call,
 } from "../fixtures/integration-acceptance";
-import { createHash } from "node:crypto";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,6 +37,7 @@ import {
   rich,
   settingsEligibility,
 } from "./fixtures/integration-eligibility";
+import { projectChatId, withChatMemory } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 async function integrations(page: Page) {
@@ -469,21 +468,15 @@ for (const owner of ["pi", "rich"] as const) {
   });
 }
 
-async function durableUserMessage(directory: string) {
-  const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-  try {
-    const entries = await storage.scanEntries(
-      { conversationId: ROOT_CONVERSATION_ID, order: "descending" },
-      32,
-      undefined,
-      BACKGROUND_CONTEXT,
-    );
-    // scanEntries pages the whole conversation, including memory and system entries.
-    return JSON.stringify(entries.items.find((entry) => entry.kind === "pi.user")?.model);
-  } finally {
-    await storage.close(BACKGROUND_CONTEXT);
-  }
-}
+const savedDialogue = (cakeHome: string, chatId: string) =>
+  withChatMemory(cakeHome, (memory) =>
+    memory.sources({ chatId }).pipe(
+      Effect.flatMap((sources) =>
+        Effect.forEach(sources, ({ sessionId }) => memory.sourceMessages(sessionId)),
+      ),
+      Effect.map((sources) => sources.flat().map(({ text }) => text)),
+    ),
+  );
 
 function coordinatorReply(body: string, project: string) {
   const last = JSON.parse(body).messages.at(-1);
@@ -505,7 +498,7 @@ function coordinatorReply(body: string, project: string) {
   return fixtureTextReply("Unexpected coordinator request");
 }
 
-test("permanent chats keep separate local Pi Durable histories and can delegate to the scripted default", async () => {
+test("permanent chats keep separate histories and can delegate to the scripted default", async () => {
   await isolated(
     scripted.id,
     async ({ page, calls, cakeHome, project, restart }) => {
@@ -519,12 +512,11 @@ test("permanent chats keep separate local Pi Durable histories and can delegate 
       await send(page, "Project coordinator probe", "Message Project Chat");
       await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
       expect((await calls()).slice(start)).toEqual([]);
-      const hash = createHash("sha256").update(project).digest("hex");
       page = await restart(async () => {
-        expect(await durableUserMessage(join(cakeHome, "pi/global-chat"))).toContain(
+        expect(await savedDialogue(cakeHome, CAKE_CHAT_SESSION_ID)).toContain(
           "Global coordinator probe",
         );
-        expect(await durableUserMessage(join(cakeHome, "pi/project-chats", hash))).toContain(
+        expect(await savedDialogue(cakeHome, projectChatId(project))).toContain(
           "Project coordinator probe",
         );
       });

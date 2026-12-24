@@ -1,22 +1,27 @@
 import { showTodos } from "./fixtures/workspace-navigation";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, Harness, UserEntry, createRegistry } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
+import { Effect } from "effect";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
+import {
+  findVisualCaptureScenario,
+  taskRailsDialogue,
+} from "../../scripts/visual-capture/scenarios";
 import {
   CAKE_CHAT_SESSION_ID,
   PROJECT_CHAT_PREFIX,
 } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
-import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution";
-import { durableAnswer } from "../fixtures/durable-chat";
+import {
+  asked,
+  projectChatId,
+  replied,
+  seedPermanentChat,
+  withChatMemory,
+} from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 const title = "Investigate slow project startup and repeated configuration reads";
@@ -54,61 +59,24 @@ for (const mode of [
     const theme = globalChat ? "light" : "dark";
     await findVisualCaptureScenario("project-chat-task-rails")!.seed(paths, theme);
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    const directory = join(paths.cakeHome, "pi", "project-chats", hash);
+    const entries: (typeof taskRailsDialogue)[number][] = [];
     if (mode === "history" || mode === "exhausted" || olderOnly) {
       // Large seeded chats can exceed 30s before Focus is available.
       test.setTimeout(120_000);
-      const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-      const harness = await Harness.open(
-        storage,
-        { models: createModels(), registry: createRegistry() },
-        BACKGROUND_CONTEXT,
-      );
-      try {
-        const chat = await harness.root(BACKGROUND_CONTEXT);
-        await chat.commit(async (tx) => {
-          let timestamp = 2_000_000_000_000;
-          const append = async (text: string, task: string | null, answer?: string) => {
-            const message = await tx.appendEntry(UserEntry, chat.id, {
-              model: [{ role: "user", content: text, timestamp: timestamp++ }],
-            });
-            (await tx.doc(TaskAttributionDoc, chat.id)).inputs[String(message.id)] = {
-              pending: false,
-              todoId: task,
-            };
-            if (answer) {
-              const reply = await tx.appendEntry(AssistantEntry, chat.id, {
-                model: [{ ...durableAnswer(answer), timestamp: timestamp++ }],
-              });
-              await tx.createSubmission({
-                type: "input",
-                conversationId: chat.id,
-                status: "done",
-                entry: message.id,
-                answer: reply.id,
-              });
-            }
-          };
-          if (mode === "exhausted") {
-            const doc = await tx.doc(TaskAttributionDoc, chat.id);
-            for (const input of Object.values(doc.inputs))
-              if (input.todoId === todoId) input.todoId = null;
-          }
-          for (let i = 0; i < (mode === "history" ? 1010 : 810); i += 1) {
-            await append(`Unrelated history ${i}`, otherTodoId);
-            if ((mode === "history" && i === 199) || (olderOnly && i === 399)) {
-              if (mode === "history")
-                for (const text of batch("Middle")) await append(text, todoId);
-              await append("Middle task update", todoId, "Middle task answer");
-            }
-          }
-          if (mode === "history") for (const text of batch("Latest")) await append(text, todoId);
-          if (!olderOnly) await append("Latest task update", todoId, "Latest task answer");
-        }, BACKGROUND_CONTEXT);
-      } finally {
-        await harness.close(BACKGROUND_CONTEXT);
-        await storage.close(BACKGROUND_CONTEXT);
+      let timestamp = 2_000_000_000_000;
+      const append = (text: string, todoId: string, answer?: string) => {
+        entries.push(asked(text, timestamp++, { todoId }));
+        if (answer) entries.push(replied(answer, timestamp++));
+      };
+      for (let i = 0; i < (mode === "history" ? 1010 : 810); i += 1) {
+        append(`Unrelated history ${i}`, otherTodoId);
+        if ((mode === "history" && i === 199) || (olderOnly && i === 399)) {
+          if (mode === "history") for (const text of batch("Middle")) append(text, todoId);
+          append("Middle task update", todoId, "Middle task answer");
+        }
       }
+      if (mode === "history") for (const text of batch("Latest")) append(text, todoId);
+      if (!olderOnly) append("Latest task update", todoId, "Latest task answer");
     }
     if (globalChat) {
       const file = join(paths.cakeHome, "state", "application.json");
@@ -118,8 +86,23 @@ for (const mode of [
       application.data.cakeChatTodos = application.data.projects[0].todos;
       application.data.projects[0].todos = emptyProjectTodos();
       await writeFile(file, JSON.stringify(application));
-      await cp(directory, join(paths.cakeHome, "pi", "global-chat"), { recursive: true });
     }
+    if (mode === "exhausted")
+      await withChatMemory(paths.cakeHome, (memory) =>
+        memory.subjectMessages({ subjectId: todoId, limit: 100 }).pipe(
+          Effect.flatMap(({ messages }) =>
+            memory.file(
+              { chatId: projectChatId(paths.project) },
+              messages.map(({ turnId }) => turnId),
+              { _tag: "NewTopic", title: "Startup" },
+            ),
+          ),
+        ),
+      );
+    // The scenario seeds Project Chat only.
+    if (globalChat) await seedPermanentChat(paths.cakeHome, [...taskRailsDialogue, ...entries]);
+    else if (entries.length)
+      await seedPermanentChat(paths.cakeHome, entries, { project: paths.project });
     const app = await electron.launch({
       args: [repository],
       cwd: repository,

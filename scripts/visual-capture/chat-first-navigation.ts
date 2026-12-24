@@ -15,6 +15,7 @@ import {
 import type { ReviewThreadRecord } from "../../src/contracts/reviews/review-contract.ts";
 import type { SubagentHistory } from "../../src/services/storage/SubagentStorage.ts";
 import { SubagentHandleId } from "../../src/contracts/subagents/subagent-data.ts";
+import { dialogue, seedPermanentChat } from "../../tests/helpers/permanentChat.ts";
 import type { VisualCaptureScenario } from "./scenarios.ts";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -54,10 +55,9 @@ const usage = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-/** Uses the existing Pi/Durable fixture writers; only fixture data is synthetic, not the UI or tools. */
+/** Uses the existing fixture writers; only fixture data is synthetic, not the UI or tools. */
 export function createChatFirstNavigationScenario(
   seedBase: VisualCaptureScenario["seed"],
-  seedChat: (directory: string, texts: readonly string[]) => Promise<void>,
 ): VisualCaptureScenario {
   let project = "";
   let previewUrl = "";
@@ -201,14 +201,21 @@ export function createChatFirstNavigationScenario(
         );
       const chatHash = digest(project);
       const chatId = `project-chat:${chatHash}`;
-      await seedChat(join(paths.cakeHome, "pi", "project-chats", chatHash), [
-        "Keep the navigation work together. What is ready to review?",
-        "The layout is ready for review. Icon placement needs your choice.\n\nThe header menu keeps side chats and subagents with their conversation; Sessions keeps actual Project Sessions.",
-      ]);
-      await seedChat(join(paths.cakeHome, "pi", "global-chat"), [
-        "What is happening across my projects?",
-        "Navigation work is active. Each project keeps its own Project Chat home.",
-      ]);
+      await seedPermanentChat(
+        paths.cakeHome,
+        dialogue([
+          "Keep the navigation work together. What is ready to review?",
+          "The layout is ready for review. Icon placement needs your choice.\n\nThe header menu keeps side chats and subagents with their conversation; Sessions keeps actual Project Sessions.",
+        ]),
+        { project },
+      );
+      await seedPermanentChat(
+        paths.cakeHome,
+        dialogue([
+          "What is happening across my projects?",
+          "Navigation work is active. Each project keeps its own Project Chat home.",
+        ]),
+      );
       const otherProjects = [
         "docs-site",
         "orchard",
@@ -226,10 +233,11 @@ export function createChatFirstNavigationScenario(
       }));
       for (const other of otherProjects) {
         await mkdir(other.path, { recursive: true });
-        await seedChat(join(paths.cakeHome, "pi", "project-chats", digest(other.path)), [
-          `Review the ${other.name} work.`,
-          "Project Chat remains the project home.",
-        ]);
+        await seedPermanentChat(
+          paths.cakeHome,
+          dialogue([`Review the ${other.name} work.`, "Project Chat remains the project home."]),
+          { project: other.path },
+        );
       }
       await writeFile(
         join(paths.cakeHome, "state", "session-families.json"),

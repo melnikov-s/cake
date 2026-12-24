@@ -1,20 +1,11 @@
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
-import {
-  CAKE_CHAT_SESSION_ID,
-  cakeChatSideChatSessionId,
-} from "../../src/contracts/cake-chats/cake-chat-identity";
+import { asked, seedPermanentChat, seedPermanentSideChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 test("hidden Side Chats stay cold at startup; opening and reentering hydrates only the requested transcript", async () => {
   test.setTimeout(90_000);
@@ -22,71 +13,19 @@ test("hidden Side Chats stay cold at startup; opening and reentering hydrates on
   const home = join(directory, "home");
   const cakeHome = join(directory, "cake");
   const userData = join(directory, "user-data");
-  const database = join(cakeHome, "pi", "global-chat", "coordinator.sqlite");
-  const reviews = join(cakeHome, "state", "reviews", digest(home), digest(CAKE_CHAT_SESSION_ID));
-  const timestamp = new Date(0).toISOString();
-  await Promise.all(
-    [home, userData, join(cakeHome, "pi", "global-chat"), reviews].map((path) =>
-      mkdir(path, { recursive: true }),
-    ),
-  );
-  // Seed native Durable forks through their persistence authority, without model/network calls.
-  const harness = await Harness.open(
-    await openNodeSqliteStorage(database),
-    { models: createModels(), registry: createRegistry() },
-    BACKGROUND_CONTEXT,
-  );
+  await Promise.all([home, userData].map((path) => mkdir(path, { recursive: true })));
+  const { ids } = await seedPermanentChat(cakeHome, [asked("Selected conversation is ready", 1)], {
+    home,
+  });
   const sidecarIds: string[] = [];
-  try {
-    const root = await harness.root(BACKGROUND_CONTEXT);
-    const at = await root.commit(
-      (tx) =>
-        tx.appendEntry(root.id, {
-          kind: "pi.user",
-          model: [{ role: "user", content: "Selected conversation is ready", timestamp: 1 }],
-        }),
-      BACKGROUND_CONTEXT,
-    );
-    for (let index = 0; index < 15; index += 1) {
-      const fork = await root.fork(at.id, { ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
-      await fork.commit(
-        (tx) =>
-          tx.appendEntry(fork.id, {
-            kind: "pi.user",
-            model: [{ role: "user", content: `Original hidden transcript ${index}`, timestamp: 2 }],
-          }),
-        BACKGROUND_CONTEXT,
-      );
-      const id = `hidden-thread-${index}`;
-      const sessionId = cakeChatSideChatSessionId(fork.id);
-      sidecarIds.push(sessionId);
-      await writeFile(
-        join(reviews, `${digest(id)}.json`),
-        JSON.stringify({
-          id,
-          title: `Hidden Side Chat ${index}`,
-          workspacePath: home,
-          sessionId: CAKE_CHAT_SESSION_ID,
-          anchor: {
-            path: `session:${CAKE_CHAT_SESSION_ID}`,
-            view: "session",
-            start: { diffLine: 0 },
-            end: { diffLine: 0 },
-            selectedText: "",
-            contextBefore: "",
-            contextAfter: "",
-            diff: "",
-          },
-          agentSessionId: sessionId,
-          pendingComments: [],
-          status: "open",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        }),
-      );
-    }
-  } finally {
-    await harness.close(BACKGROUND_CONTEXT);
+  for (let index = 0; index < 15; index += 1) {
+    const { sideChatId, sessionId } = await seedPermanentSideChat(cakeHome, {
+      home,
+      at: ids[0]!,
+      title: `Hidden Side Chat ${index}`,
+      entries: [asked(`Original hidden transcript ${index}`, 2)],
+    });
+    sidecarIds.push(sideChatId, sessionId);
   }
   const baseline = process.env.CAKE_DEMAND_BASELINE === "1";
   const label = baseline ? "before" : "after";

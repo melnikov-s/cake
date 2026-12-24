@@ -1,17 +1,12 @@
-import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, UserEntry, createRegistry } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
-import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution";
 import { showTodos } from "./fixtures/workspace-navigation";
 import { inDisplayOrder } from "./fixtures/transcript-order";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 const titleA = "Investigate slow project startup and repeated configuration reads";
@@ -29,42 +24,17 @@ for (const entry of ["pane", "message"] as const) {
     const scenario = findVisualCaptureScenario("project-chat-task-rails")!;
     const theme = entry === "pane" ? "dark" : "light";
     await scenario.seed(paths, theme);
-    const hash = createHash("sha256").update(paths.project).digest("hex");
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "project-chats", hash, "coordinator.sqlite"),
+    const paragraphs = (when: string) =>
+      Array.from({ length: 100 }, (_, i) => `${when} unrelated paragraph ${i}.`).join("\n\n");
+    await seedPermanentChat(
+      paths.cakeHome,
+      [
+        asked(paragraphs("Earlier"), 1, { topic: "Unrelated" }),
+        asked(latest, 1, { todoId: todoA }),
+        asked(paragraphs("Later"), 1, { topic: "Unrelated" }),
+      ],
+      { project: paths.project },
     );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const chat = await harness.root(BACKGROUND_CONTEXT);
-      await chat.commit(async (tx) => {
-        for (const [text, todoId] of [
-          [
-            Array.from({ length: 100 }, (_, i) => `Earlier unrelated paragraph ${i}.`).join("\n\n"),
-            null,
-          ],
-          [latest, todoA],
-          [
-            Array.from({ length: 100 }, (_, i) => `Later unrelated paragraph ${i}.`).join("\n\n"),
-            null,
-          ],
-        ] as const) {
-          const message = await tx.appendEntry(UserEntry, chat.id, {
-            model: [{ role: "user", content: [{ type: "text", text }], timestamp: 1 }],
-          });
-          (await tx.doc(TaskAttributionDoc, chat.id)).inputs[String(message.id)] = {
-            pending: false,
-            todoId,
-          };
-        }
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
     const app = await electron.launch({
       args: [repository],
       cwd: repository,

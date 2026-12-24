@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect, type Locator } from "@playwright/test";
+import { dialogue, seedPermanentChat } from "../../tests/helpers/permanentChat.ts";
 import type { VisualCaptureScenario } from "./scenarios";
 
 async function expectGlyph(control: Locator, size: number) {
@@ -32,14 +33,7 @@ async function expectGlyph(control: Locator, size: number) {
 }
 
 /** Real chrome and compact to-dos share a window, with explicit role-based glyph boxes. */
-export function createInterfaceIconsScenario(
-  todos: VisualCaptureScenario,
-  seedChat: (
-    directory: string,
-    texts: readonly string[],
-    taskIds?: readonly (string | null)[],
-  ) => Promise<void>,
-): VisualCaptureScenario {
+export function createInterfaceIconsScenario(todos: VisualCaptureScenario): VisualCaptureScenario {
   return {
     name: "interface-icons",
     description:
@@ -47,15 +41,18 @@ export function createInterfaceIconsScenario(
     states: ["todos", "sessions", "terminal", "actions"],
     async seed(paths, theme) {
       await todos.seed(paths, theme);
-      const hash = createHash("sha256").update(paths.project).digest("hex");
-      await seedChat(
-        join(paths.cakeHome, "pi", "project-chats", hash),
-        [
-          "Review the startup investigation.",
-          "The startup review is ready.",
-          "Keep the navigation consistent.",
-        ],
-        ["00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000011"],
+      const todoId = "00000000-0000-4000-8000-000000000011";
+      await seedPermanentChat(
+        paths.cakeHome,
+        dialogue(
+          [
+            "Review the startup investigation.",
+            "The startup review is ready.",
+            "Keep the navigation consistent.",
+          ],
+          [todoId],
+        ),
+        { project: paths.project },
       );
     },
     async prepare(page, state) {

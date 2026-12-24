@@ -4,16 +4,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Locator } from "@playwright/test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry, UserEntry, AssistantEntry } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
 import { openProjectChat, openSession } from "./fixtures/workspace-navigation";
 import { pointAt } from "./fixtures/pointer";
 import { writeFixtureModels } from "./fixtures/fixture-model";
+import { seedPermanentChat } from "../helpers/permanentChat";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const usage = {
@@ -69,69 +66,49 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
     let parentId: string | null = null;
     const users = new Map<number, string>();
     const assistants = new Map<number, string>();
-    const durableDirectory =
-      surface === "Project Chat"
-        ? join(cakeHome, "pi", "project-chats", sessionId.slice("project-chat:".length))
-        : join(cakeHome, "pi", "global-chat");
-    await mkdir(durableDirectory, { recursive: true });
-    const storage = await openNodeSqliteStorage(join(durableDirectory, "coordinator.sqlite"));
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        for (let turn = 1; turn <= 12; turn++) {
-          const user = {
-            role: "user" as const,
-            content: [{ type: "text" as const, text: `Question ${turn}` }],
-            timestamp: turn * 2,
-          };
-          const userEntry = await tx.appendEntry(UserEntry, root.id, { model: [user] });
-          users.set(turn, coordinator ? String(userEntry.id) : `user-${turn}`);
-          const links =
-            turn === 12
-              ? `\n\n[${linkedAnswerLabel}](cake://session/${sessionId}?message=${assistants.get(6)}) · [Linked request](cake://session/${sessionId}?message=${users.get(6)})`
-              : "";
-          const text = [
-            `Answer ${turn}.${links}`,
-            ...Array.from({ length: turn % 2 === 0 ? 8 : 3 }, () => "Long detail. ".repeat(30)),
-          ].join("\n\n");
-          const assistant = {
-            role: "assistant" as const,
-            content: [
-              { type: "thinking" as const, thinking: `Reasoning ${turn}` },
-              { type: "text" as const, text },
-            ],
-            timestamp: turn * 2 + 1,
-            api: "anthropic-messages",
-            provider: "anthropic",
-            model: "fixture",
-            stopReason: "stop" as const,
-            usage,
-          };
-          const assistantEntry = await tx.appendEntry(AssistantEntry, root.id, {
-            model: [assistant],
-          });
-          assistants.set(turn, coordinator ? String(assistantEntry.id) : `assistant-${turn}`);
-          entries.push(
-            { type: "message", id: `user-${turn}`, parentId, timestamp, message: user },
-            {
-              type: "message",
-              id: `assistant-${turn}`,
-              parentId: `user-${turn}`,
-              timestamp,
-              message: assistant,
-            },
-          );
-          parentId = `assistant-${turn}`;
-        }
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
+    const chat = surface === "Project Chat" ? { project } : {};
+    for (let turn = 1; turn <= 12; turn++) {
+      const user = {
+        role: "user" as const,
+        content: [{ type: "text" as const, text: `Question ${turn}` }],
+        timestamp: turn * 2,
+      };
+      const seed = async (message: typeof user | typeof assistant, id: string) =>
+        coordinator ? (await seedPermanentChat(cakeHome, [{ message }], chat)).ids[0]! : id;
+      users.set(turn, await seed(user, `user-${turn}`));
+      const links =
+        turn === 12
+          ? `\n\n[${linkedAnswerLabel}](cake://session/${sessionId}?message=${assistants.get(6)}) · [Linked request](cake://session/${sessionId}?message=${users.get(6)})`
+          : "";
+      const text = [
+        `Answer ${turn}.${links}`,
+        ...Array.from({ length: turn % 2 === 0 ? 8 : 3 }, () => "Long detail. ".repeat(30)),
+      ].join("\n\n");
+      const assistant = {
+        role: "assistant" as const,
+        content: [
+          { type: "thinking" as const, thinking: `Reasoning ${turn}` },
+          { type: "text" as const, text },
+        ],
+        timestamp: turn * 2 + 1,
+        api: "anthropic-messages",
+        provider: "anthropic",
+        model: "fixture",
+        stopReason: "stop" as const,
+        usage,
+      };
+      assistants.set(turn, await seed(assistant, `assistant-${turn}`));
+      entries.push(
+        { type: "message", id: `user-${turn}`, parentId, timestamp, message: user },
+        {
+          type: "message",
+          id: `assistant-${turn}`,
+          parentId: `user-${turn}`,
+          timestamp,
+          message: assistant,
+        },
+      );
+      parentId = `assistant-${turn}`;
     }
     // The saved model must resolve: the unavailable-model notice under the transcript
     // would otherwise grow it (and move the followed end) while the reader navigates.

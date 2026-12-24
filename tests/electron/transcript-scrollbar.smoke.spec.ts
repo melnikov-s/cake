@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { seedCakeChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 const visible = "[data-scrollbar-visible]";
@@ -14,10 +14,9 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
   const cakeHome = join(directory, "cake-home");
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
-    await seedCakeChatHistory(
-      cakeHome,
-      Array.from({ length: 100 }, (_, index) => `Message line ${index + 1}`).join("\n"),
-    );
+    await seedPermanentChat(cakeHome, [
+      asked(Array.from({ length: 100 }, (_, index) => `Message line ${index + 1}`).join("\n"), 1),
+    ]);
     app = await electron.launch({
       args: [repository],
       cwd: repository,

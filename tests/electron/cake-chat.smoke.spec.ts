@@ -328,7 +328,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     await showSessions(page);
     await expect(coordinator.getByRole("img")).toHaveCount(0);
     await expect(page.locator("[data-context-state]")).toHaveCount(0);
-    const database = join(cakeHome, "pi", "global-chat", "coordinator.sqlite");
+    const database = join(cakeHome, "state", "chat-memory.sqlite");
     await expect
       .poll(() =>
         access(database).then(

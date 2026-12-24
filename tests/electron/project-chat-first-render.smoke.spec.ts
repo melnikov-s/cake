@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { seedCakeChatHistory, seedPermanentChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -22,12 +22,9 @@ test("Project Chat's first transcript has its own history, including cross-proje
     await mkdir(join(cakeHome, "state"), { recursive: true });
     for (const project of projects) {
       await mkdir(project.path);
-      await seedPermanentChatHistory(
-        join(cakeHome, "pi", "project-chats", project.hash),
-        project.text,
-      );
+      await seedPermanentChat(cakeHome, [asked(project.text, 1)], { project: project.path });
     }
-    await seedCakeChatHistory(cakeHome, "GLOBAL_ONLY_HISTORY");
+    await seedPermanentChat(cakeHome, [asked("GLOBAL_ONLY_HISTORY", 1)]);
     await writeFile(
       join(cakeHome, "state", "application.json"),
       JSON.stringify({

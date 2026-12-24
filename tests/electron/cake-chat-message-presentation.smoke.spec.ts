@@ -1,13 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  Harness,
-  createRegistry,
-  AssistantEntry,
-  ToolResultEntry,
-  UserEntry,
-} from "@earendil-works/pi-durable";
-import { createModels } from "@earendil-works/pi-durable-ai";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
@@ -20,13 +10,13 @@ import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-i
 import { readMessageReference } from "../../src/services/pi/runtime/message-references";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { formatSessionDigestReminder } from "../../src/contracts/cake-chats/session-digest-reminder";
-import { durableInputText } from "../../src/services/pi-durable/durable-input-presentation";
 import { researchOrigin } from "../fixtures/subagent-report";
 import { projectSessionEntries } from "../../src/services/pi/runtime/session-projection";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import { appendMessageReferences } from "../../src/contracts/conversations/message-reference-forwarding";
 import { protectedResponseNotice } from "../../src/contracts/conversations/reference-notification";
 import { openCakeChat, openProjectChat, openSession } from "./fixtures/workspace-navigation";
+import { reported, seedPermanentChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 const usage = {
@@ -36,6 +26,18 @@ const usage = {
   cacheWrite: 0,
   totalTokens: 0,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+
+const partId = (session: SessionManager, kind: string, id: string) => {
+  const part = projectSessionEntries(session.getEntries()).find((part) =>
+    kind === "notification"
+      ? part.id === `entry-${id}-context-0`
+      : kind === "missing"
+        ? part.kind === "tool" && part.messageReference
+        : "entryId" in part && part.entryId === id,
+  );
+  if (!part) throw new Error(`Missing projected ${kind} source`);
+  return part.id;
 };
 
 for (const [delivery, theme] of [
@@ -145,17 +147,11 @@ for (const [delivery, theme] of [
                   timestamp: 2,
                   usage,
                 }
-              : {
-                  role: "user",
-                  content: durableInputText(
-                    `Background subagent complete: ${researchOrigin.task}\n\n${links}`,
-                    [],
-                    true,
-                    false,
-                    researchOrigin,
-                  ),
-                  timestamp: 2,
-                },
+              : reported(
+                  `Background subagent complete: ${researchOrigin.task}\n\n${links}`,
+                  2,
+                  researchOrigin,
+                ).message,
         },
         {
           kind: "running-only",
@@ -237,7 +233,7 @@ for (const [delivery, theme] of [
       const ordinaryIds = new Map<string, string>();
       partIds.set(viewer.getSessionId(), ordinaryIds);
       for (const { kind, message } of records) {
-        // Pi Project Sessions store ordinary assistant links, not Durable input envelopes.
+        // Project Sessions store ordinary assistant links, not worker reports.
         const ordinary =
           kind === "linked"
             ? {
@@ -252,54 +248,28 @@ for (const [delivery, theme] of [
               }
             : message;
         const id = viewer.appendMessage(ordinary);
-        if (kind === "running-only") continue;
-        const part = projectSessionEntries(viewer.getEntries()).find((part) =>
-          kind === "notification"
-            ? part.id === `entry-${id}-context-0`
-            : kind === "missing"
-              ? part.kind === "tool" && part.messageReference
-              : part.kind === "text" && part.entryId === id,
-        );
-        if (!part) throw new Error(`Missing projected ${kind} source`);
-        ordinaryIds.set(kind, part.id);
+        if (kind !== "running-only") ordinaryIds.set(kind, partId(viewer, kind, id));
       }
       for (const sessionId of [CAKE_CHAT_SESSION_ID, projectId]) {
-        const directory =
-          sessionId === CAKE_CHAT_SESSION_ID
-            ? join(paths.cakeHome, "pi", "global-chat")
-            : join(paths.cakeHome, "pi", "project-chats", hash);
-        await mkdir(directory, { recursive: true });
-        const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-        const harness = await Harness.open(
-          storage,
-          { models: createModels(), registry: createRegistry() },
-          BACKGROUND_CONTEXT,
+        const { file, ids } = await seedPermanentChat(
+          paths.cakeHome,
+          records.map(({ kind, message }) => ({
+            message,
+            ...(kind === "linked" && delivery === "subagent"
+              ? { origin: { _tag: "SubagentCompletion", details: researchOrigin } as const }
+              : null),
+          })),
+          sessionId === projectId ? { project: paths.project } : {},
         );
-        const ids = new Map<string, string>();
-        partIds.set(sessionId, ids);
-        try {
-          const conversation = await harness.root(BACKGROUND_CONTEXT);
-          await conversation.commit(async (tx) => {
-            for (const { kind, message } of records) {
-              const entry = await tx.appendEntry(
-                message.role === "assistant"
-                  ? AssistantEntry
-                  : message.role === "toolResult"
-                    ? ToolResultEntry
-                    : UserEntry,
-                conversation.id,
-                { model: [message] },
-              );
-              ids.set(
-                kind,
-                `entry-${entry.id}-${kind === "notification" ? "context-0" : message.role === "assistant" ? "text-0" : message.role === "toolResult" ? "tool" : "text"}`,
-              );
-            }
-          }, BACKGROUND_CONTEXT);
-        } finally {
-          await harness.close(BACKGROUND_CONTEXT);
-          await storage.close(BACKGROUND_CONTEXT);
-        }
+        const session = SessionManager.open(file);
+        partIds.set(
+          sessionId,
+          new Map(
+            records.flatMap(({ kind }, index) =>
+              kind === "running-only" ? [] : [[kind, partId(session, kind, ids[index]!)] as const],
+            ),
+          ),
+        );
       }
       app = await electron.launch({
         args: [repository],

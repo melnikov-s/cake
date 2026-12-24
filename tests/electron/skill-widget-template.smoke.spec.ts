@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
-import { seedCakeChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 type Element = {
@@ -44,7 +44,7 @@ test("a portable skill and added library create independent native drawings with
     join(cakeHome, "state/application.json"),
     JSON.stringify({ schemaVersion: 1, projects: [] }),
   );
-  await seedCakeChatHistory(cakeHome, "Create a Hello World diagram in Excalidraw.");
+  await seedPermanentChat(cakeHome, [asked("Create a Hello World diagram in Excalidraw.", 1)]);
   let app: ElectronApplication | undefined;
   const launch = () =>
     electron.launch({

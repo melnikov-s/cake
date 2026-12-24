@@ -1,7 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry, UserEntry } from "@earendil-works/pi-durable";
-import { createModels } from "@earendil-works/pi-durable-ai";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
@@ -11,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
-import { durableInputText } from "../../src/services/pi-durable/durable-input-presentation";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { openProjectChat, openSession } from "./fixtures/workspace-navigation";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -59,41 +55,26 @@ test("Project Chat response cards route conversation links, report missing files
     ),
   });
   const hash = createHash("sha256").update(paths.project).digest("hex");
-  const chatDirectory = join(paths.cakeHome, "pi", "project-chats", hash);
-  await mkdir(chatDirectory, { recursive: true });
-  const storage = await openNodeSqliteStorage(join(chatDirectory, "coordinator.sqlite"));
-  const harness = await Harness.open(
-    storage,
-    { models: createModels(), registry: createRegistry() },
-    BACKGROUND_CONTEXT,
-  );
-  try {
-    const conversation = await harness.root(BACKGROUND_CONTEXT);
-    await conversation.commit(async (tx) => {
-      await tx.appendEntry(UserEntry, conversation.id, {
-        model: [
-          {
-            role: "user",
-            timestamp: 3,
-            content: durableInputText("", [], true, false, undefined, undefined, {
-              _tag: "AgentUpdate",
-              update: {
-                id: "response-card",
-                text: "Read workgroups.md and sessions.md with boards.read. Also [workspace document](../reference.md).",
-                source: {
-                  title: "Investigation update",
-                  href: `cake://session/${producer.getSessionId()}`,
-                },
-              },
-            }),
+  await seedPermanentChat(
+    paths.cakeHome,
+    [
+      {
+        ...asked("", 3),
+        origin: {
+          _tag: "AgentUpdate",
+          update: {
+            id: "response-card",
+            text: "Read workgroups.md and sessions.md with boards.read. Also [workspace document](../reference.md).",
+            source: {
+              title: "Investigation update",
+              href: `cake://session/${producer.getSessionId()}`,
+            },
           },
-        ],
-      });
-    }, BACKGROUND_CONTEXT);
-  } finally {
-    await harness.close(BACKGROUND_CONTEXT);
-    await storage.close(BACKGROUND_CONTEXT);
-  }
+        },
+      },
+    ],
+    { project: paths.project },
+  );
   await writeFile(
     join(directory, "reference.md"),
     "# Reference document\n\nUseful document content.",

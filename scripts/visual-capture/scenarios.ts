@@ -51,7 +51,6 @@ import {
   cakeChatSideChatSessionId,
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
-import { createContextTopicBrowserScenario } from "./context-topic-browser.ts";
 import { createTopicHeadingsScenario } from "./topic-headings.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
@@ -75,21 +74,16 @@ import { promisify } from "node:util";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  Harness,
-  ROOT_CONVERSATION_ID,
-  createRegistry,
-  UserEntry,
-  AssistantEntry,
-  ToolResultEntry,
-  type EntryId,
-} from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
-import { durableInputText } from "../../src/services/pi-durable/durable-input-presentation.ts";
-import { ChatMetadataDoc } from "../../src/services/pi-durable/durable-chat-metadata.ts";
-import { TaskAttributionDoc } from "../../src/services/pi-durable/durable-task-attribution.ts";
+  asked,
+  dialogue,
+  replied,
+  reported,
+  seedPermanentChat,
+  seedPermanentSideChat,
+  toolCalled,
+  withChatMemory,
+} from "../../tests/helpers/permanentChat.ts";
 import { investigatorOrigin, investigatorMarkdown } from "../../tests/fixtures/subagent-report.ts";
 import { subagentTaskTitle } from "../../src/contracts/subagents/subagent-presentation.ts";
 import { expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
@@ -428,84 +422,13 @@ const sideChatActions: VisualCaptureScenario = {
   states: ["default", "draft"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
-    const directory = join(paths.cakeHome, "pi", "global-chat");
-    await seedDurableChat(directory, ["Hello", "How can I help?"]);
-    const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      const entries = await root.entries({ order: "descending" }, 1, undefined, BACKGROUND_CONTEXT);
-      const at = entries.items[0]!.id;
-      const fork = await root.fork(at, { ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
-      await fork.commit(async (tx) => {
-        await tx.appendEntry(UserEntry, fork.id, {
-          model: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 2 }],
-        });
-        await tx.appendEntry(AssistantEntry, fork.id, {
-          model: [
-            {
-              role: "assistant",
-              content: [{ type: "text", text: "Hi! What’s on your mind?" }],
-              timestamp: 3,
-              api: "anthropic-messages",
-              provider: "anthropic",
-              model: "visual-fixture",
-              stopReason: "stop",
-              usage: {
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                totalTokens: 0,
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-              },
-            },
-          ],
-        });
-      }, BACKGROUND_CONTEXT);
-      const recordDirectory = join(
-        paths.cakeHome,
-        "state",
-        "reviews",
-        sha256(homedir()),
-        sha256(CAKE_CHAT_SESSION_ID),
-      );
-      await mkdir(recordDirectory, { recursive: true });
-      const timestamp = new Date(0).toISOString();
-      await writeFile(
-        join(recordDirectory, `${sha256("visual-side-chat")}.json`),
-        JSON.stringify({
-          id: "visual-side-chat",
-          title: "Quick greeting",
-          workspacePath: homedir(),
-          sessionId: CAKE_CHAT_SESSION_ID,
-          agentSessionId: cakeChatSideChatSessionId(fork.id),
-          anchor: {
-            path: `session:${CAKE_CHAT_SESSION_ID}/message/${at}`,
-            view: "message",
-            messageId: String(at),
-            entryId: String(at),
-            start: { diffLine: 0 },
-            end: { diffLine: 0 },
-            selectedText: "",
-            contextBefore: "",
-            contextAfter: "",
-            diff: "",
-          },
-          pendingComments: [],
-          status: "open",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        }),
-      );
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+    const { ids } = await seedPermanentChat(paths.cakeHome, dialogue(["Hello", "How can I help?"]));
+    await seedPermanentSideChat(paths.cakeHome, {
+      at: ids[1]!,
+      recordId: "visual-side-chat",
+      title: "Quick greeting",
+      entries: [asked("hi", 2), replied("Hi! What’s on your mind?", 3)],
+    });
   },
   async prepare(page, state) {
     if (state === "draft") {
@@ -4029,6 +3952,29 @@ const projectChatAttentionResults: VisualCaptureScenario = {
       : page.locator('[data-slot="side-chat-layout"]'),
 };
 
+/** Four turns about two to-dos, and one about neither. */
+export const taskRailsDialogue = dialogue(
+  [
+    "Investigate slow project startup.",
+    "I’ll trace project loading and compare the slow steps.",
+    "Check repeated config reads too.",
+    "I’m comparing the trace without changing code.\n\n![Startup trace](cake://artifact/task-rail-trace@r1)",
+    "Separately, improve project navigation.",
+    "I’ll keep the sidebar compact and preserve the shortcuts.",
+    "Back to startup—compare a cold launch too.",
+    "I’ll add a cold-launch comparison to the same investigation.",
+    "Thanks. What does ⌘K open?",
+    "The command menu.",
+  ],
+  [
+    "00000000-0000-4000-8000-000000000011",
+    "00000000-0000-4000-8000-000000000011",
+    "00000000-0000-4000-8000-000000000012",
+    "00000000-0000-4000-8000-000000000011",
+    null,
+  ],
+);
+
 const projectChatTaskRails: VisualCaptureScenario = {
   name: "project-chat-task-rails",
   description:
@@ -4065,28 +4011,7 @@ const projectChatTaskRails: VisualCaptureScenario = {
       },
       new Date(0).toISOString(),
     );
-    await seedDurableChat(
-      join(paths.cakeHome, "pi", "project-chats", hash),
-      [
-        "Investigate slow project startup.",
-        "I’ll trace project loading and compare the slow steps.",
-        "Check repeated config reads too.",
-        "I’m comparing the trace without changing code.\n\n![Startup trace](cake://artifact/task-rail-trace@r1)",
-        "Separately, improve project navigation.",
-        "I’ll keep the sidebar compact and preserve the shortcuts.",
-        "Back to startup—compare a cold launch too.",
-        "I’ll add a cold-launch comparison to the same investigation.",
-        "Thanks. What does ⌘K open?",
-        "The command menu.",
-      ],
-      [
-        "00000000-0000-4000-8000-000000000011",
-        "00000000-0000-4000-8000-000000000011",
-        "00000000-0000-4000-8000-000000000012",
-        "00000000-0000-4000-8000-000000000011",
-        null,
-      ],
-    );
+    await seedPermanentChat(paths.cakeHome, taskRailsDialogue, { project: paths.project });
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -4208,38 +4133,24 @@ const compactTodoResponses: VisualCaptureScenario = {
   states: ["rows", "disclosure"],
   async seed(paths, theme) {
     await projectChatTaskRails.seed(paths, theme);
-    const hash = createHash("sha256").update(paths.project).digest("hex");
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "project-chats", hash, "coordinator.sqlite"),
+    const chatId = projectChatSessionId(paths.project);
+    const answers = (
+      await withChatMemory(paths.cakeHome, (memory) =>
+        memory
+          .sources({ chatId })
+          .pipe(Effect.flatMap((sources) => memory.sourceMessages(sources[0]!.sessionId))),
+      )
+    ).filter(({ role }) => role === "assistant");
+    const refs = [answers[0]!, answers[3]!].map(
+      ({ messageId }) => `cake://session/${encodeURIComponent(chatId)}?message=${messageId}`,
     );
-    try {
-      const root = await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-      if (!root) throw new Error("Missing project chat fixture");
-      const entries = (
-        await storage.scanEntries(
-          { conversationId: root.id, order: "ascending" },
-          32,
-          undefined,
-          BACKGROUND_CONTEXT,
-        )
-      ).items.filter((entry) => entry.kind === "pi.assistant");
-      const first = entries[0];
-      const later = entries[3];
-      if (!first || !later) throw new Error("Missing exact fixture answers");
-      const refs = [first, later].map(
-        (entry) =>
-          `cake://session/${encodeURIComponent(`project-chat:${hash}`)}?message=${entry.id}`,
-      );
-      const file = join(paths.cakeHome, "state", "application.json");
-      const application = JSON.parse(await readFile(file, "utf8"));
-      const [linked, descriptionOnly] = application.data.projects[0].todos.items;
-      linked.associations = [{ kind: "source", ref: "README.md", title: "Investigation notes" }];
-      linked.responses = { refs, representative: refs[1], score: 59 };
-      descriptionOnly.associations = [];
-      await writeFile(file, JSON.stringify(application));
-    } finally {
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+    const file = join(paths.cakeHome, "state", "application.json");
+    const application = JSON.parse(await readFile(file, "utf8"));
+    const [linked, descriptionOnly] = application.data.projects[0].todos.items;
+    linked.associations = [{ kind: "source", ref: "README.md", title: "Investigation notes" }];
+    linked.responses = { refs, representative: refs[1], score: 59 };
+    descriptionOnly.associations = [];
+    await writeFile(file, JSON.stringify(application));
   },
   async prepare(page, state) {
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
@@ -4327,6 +4238,7 @@ const scrollNavigator = (longHistory = false, reviews = 48): VisualCaptureScenar
       "Workspace tooltip",
     ];
     const tasks = [copy.id, copy.id, todo.id, null, copy.id];
+    const topic = (title?: string | null) => (title ? { topic: title } : null);
     if (longHistory) {
       for (let i = 0; i < reviews; i++) {
         text.push(text[i % 2 ? 0 : 4]!, text[i % 2 ? 1 : 5]!);
@@ -4351,8 +4263,7 @@ const scrollNavigator = (longHistory = false, reviews = 48): VisualCaptureScenar
       tasks.push(null, null);
       titles.push("Shortcut hints", null);
     }
-    await seedDurableChat(
-      join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)),
+    const turns = dialogue(
       text.map((line, i) =>
         i % 2 === 0
           ? line
@@ -4364,31 +4275,39 @@ const scrollNavigator = (longHistory = false, reviews = 48): VisualCaptureScenar
               ),
             ].join("\n\n"),
       ),
-      tasks,
-      {
-        titles,
-        toolReplyIndex: 5,
-        ...(reviews > 48
-          ? {
-              boundaryInput: 6,
-              extraReplies: (index: number) =>
-                index === 7
-                  ? Array.from({ length: 127 }, (_, i) => `Cross-boundary context ${i + 1}`)
-                  : index === text.length - 1
-                    ? Array.from({ length: 231 }, (_, i) => `Final turn continuation ${i + 1}`)
-                    : [],
-            }
-          : null),
-      },
+      tasks.map((todoId, i) => todoId ?? topic(titles[i])),
     );
-    await seedDurableChat(
-      join(paths.cakeHome, "pi", "global-chat"),
+    const continued = (start: number, count: number, label: string) =>
+      reviews > 48
+        ? Array.from({ length: count }, (_, i) => replied(`${label} ${i + 1}`, start))
+        : [];
+    await seedPermanentChat(
+      paths.cakeHome,
       [
-        ...text.slice(0, 110),
-        ...Array.from({ length: 42 }, (_, index) => `Release follow-up ${index + 1}`),
+        ...turns.slice(0, 5),
+        ...toolCalled(
+          "scroll-navigator-read",
+          "read",
+          { path: "workspace-panel.tsx" },
+          "Workspace button",
+          5,
+        ),
+        ...turns.slice(5, 8),
+        ...continued(7, 127, "Cross-boundary context"),
+        ...turns.slice(8),
+        ...continued(text.length - 1, 231, "Final turn continuation"),
       ],
-      [...Array<string | null>(26).fill(null)],
-      { titles: [...titles, ...Array<null>(21).fill(null)] },
+      { project: paths.project },
+    );
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue(
+        [
+          ...text.slice(0, 110),
+          ...Array.from({ length: 42 }, (_, index) => `Release follow-up ${index + 1}`),
+        ],
+        [...titles.slice(0, 55), ...Array<null>(21).fill(null)].map(topic),
+      ),
     );
   },
   async prepare(page, state) {
@@ -4425,21 +4344,23 @@ const scrollNavigatorShort: VisualCaptureScenario = {
   states: ["default"],
   async seed(paths, theme) {
     await projectChatTodos.seed(paths, theme);
-    await seedDurableChat(
-      join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)),
-      [
-        "What should we check before publishing?",
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue(
         [
-          "Check the keyboard shortcut, the toolbar label, and the restored reading position.",
-          ...Array.from(
-            { length: 7 },
-            (_, index) =>
-              `Review point ${index + 1}. Check the same behavior with the Workspace pane closed.`,
-          ),
-        ].join("\n\n"),
-      ],
-      [null],
-      { titles: ["Release checklist"] },
+          "What should we check before publishing?",
+          [
+            "Check the keyboard shortcut, the toolbar label, and the restored reading position.",
+            ...Array.from(
+              { length: 7 },
+              (_, index) =>
+                `Review point ${index + 1}. Check the same behavior with the Workspace pane closed.`,
+            ),
+          ].join("\n\n"),
+        ],
+        [{ topic: "Release checklist" }],
+      ),
+      { project: paths.project },
     );
   },
   async prepare(page) {
@@ -4487,7 +4408,7 @@ const stickyTaskHeadings: VisualCaptureScenario = {
       }
     }
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", hash), texts, taskIds);
+    await seedPermanentChat(paths.cakeHome, dialogue(texts, taskIds), { project: paths.project });
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -4564,17 +4485,20 @@ const adjacentTaskHeadings: VisualCaptureScenario = {
     application.data.projects[0].todos.items = items;
     await writeFile(file, JSON.stringify(application));
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    await seedDurableChat(
-      join(paths.cakeHome, "pi", "project-chats", hash),
-      [
-        "Normalize the default-branch worktree labels.",
-        "I’ll check the worktree label presentation.",
-        "Investigate the standalone send it command.",
-        "I’ll check how standalone dictation commands are handled.",
-        "Thanks. What does ⌘K open?",
-        "The command menu.",
-      ],
-      [items[0].id, items[1].id, null],
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue(
+        [
+          "Normalize the default-branch worktree labels.",
+          "I’ll check the worktree label presentation.",
+          "Investigate the standalone send it command.",
+          "I’ll check how standalone dictation commands are handled.",
+          "Thanks. What does ⌘K open?",
+          "The command menu.",
+        ],
+        [items[0].id, items[1].id, null],
+      ),
+      { project: paths.project },
     );
   },
   async prepare(page) {
@@ -4615,17 +4539,20 @@ const pdfTaskSwitch: VisualCaptureScenario = {
     application.data.projects[0].todos.items = [todo];
     await writeFile(file, JSON.stringify(application));
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    await seedDurableChat(
-      join(paths.cakeHome, "pi", "project-chats", hash),
-      [
-        "it doesn't resize when it should, like window resize",
-        "Auto-fit should recalculate whenever the window or reader area changes size—both shrinking and growing, while preserving manual zoom.",
-        "yes, check that too",
-        "I’ll include reader-area resizing in the same PDF fix.",
-        "merge and resolve and sessions as they finish",
-        "I’ll review completed sessions across the project. That is separate from the PDF resize fix.",
-      ],
-      [todo.id, todo.id, null],
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue(
+        [
+          "it doesn't resize when it should, like window resize",
+          "Auto-fit should recalculate whenever the window or reader area changes size—both shrinking and growing, while preserving manual zoom.",
+          "yes, check that too",
+          "I’ll include reader-area resizing in the same PDF fix.",
+          "merge and resolve and sessions as they finish",
+          "I’ll review completed sessions across the project. That is separate from the PDF resize fix.",
+        ],
+        [todo.id, todo.id, null],
+      ),
+      { project: paths.project },
     );
   },
   async prepare(page) {
@@ -4663,42 +4590,6 @@ const pdfTaskSwitch: VisualCaptureScenario = {
   region: (page) => page.locator('[data-slot="side-chat-layout"]'),
 };
 
-const pendingTaskTurn: VisualCaptureScenario = {
-  name: "project-chat-pending-task-turn",
-  description: "An unresolved human topic switch does not inherit the preceding task rail",
-  states: ["default"],
-  async seed(paths, theme) {
-    await pdfTaskSwitch.seed(paths, theme);
-    const hash = createHash("sha256").update(paths.project).digest("hex");
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "project-chats", hash, "coordinator.sqlite"),
-    );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      const latest = (await root.entries({}, 100, undefined, BACKGROUND_CONTEXT)).items.find(
-        (entry) => entry.kind === "pi.user",
-      );
-      if (!latest) throw new Error("Missing pending human turn");
-      await root.commit(async (tx) => {
-        (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(latest.id)] = {
-          pending: true,
-          todoId: null,
-        };
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
-  },
-  prepare: (page) => pdfTaskSwitch.prepare(page, "default"),
-  region: (page) => page.locator('[data-slot="side-chat-layout"]'),
-};
-
 const cakeChatScenario: VisualCaptureScenario = {
   name: "cake-chat",
   description:
@@ -4714,12 +4605,15 @@ const cakeChatScenario: VisualCaptureScenario = {
   ],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
-    await seedDurableChat(join(paths.cakeHome, "pi", "global-chat"), [
-      "I prefer coding tasks to run in their own worktrees.",
-      "I'll coordinate the work here and use independent Project Sessions for implementation.",
-      "Will I still see my original conversation history?",
-      "Yes. Your original messages and replies remain visible here. Topics help the model find relevant originals after the active context resets.",
-    ]);
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue([
+        "I prefer coding tasks to run in their own worktrees.",
+        "I'll coordinate the work here and use independent Project Sessions for implementation.",
+        "Will I still see my original conversation history?",
+        "Yes. Your original messages and replies remain visible here. Topics help the model find relevant originals after the active context resets.",
+      ]),
+    );
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -5021,55 +4915,13 @@ const cakeChatConversationScenario: VisualCaptureScenario = {
   environment: conversationCountdownScenario.environment,
   async seed(paths, theme) {
     await conversationCountdownScenario.seed(paths, theme);
-    const directory = join(paths.cakeHome, "pi", "global-chat");
-    await mkdir(directory, { recursive: true });
-    const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    const assistant = (text: string, timestamp: number) => ({
-      role: "assistant" as const,
-      content: [{ type: "text" as const, text }],
-      timestamp,
-      api: "openai-completions" as const,
-      provider: "conversation-visual",
-      model: "fixture",
-      stopReason: "stop" as const,
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-    });
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        // A spoken turn admitted exactly as the runtime does: recorded mode plus transition guidance.
-        const spoken = durableInputText("What's running right now?", [], false, false, undefined, {
-          mode: "voice",
-          remind: true,
-        });
-        await tx.appendEntry(UserEntry, root.id, {
-          model: [{ role: "user", content: [{ type: "text", text: spoken }], timestamp: 0 }],
-        });
-        await tx.appendEntry(AssistantEntry, root.id, {
-          model: [
-            assistant(
-              "Two sessions are running. The release notes draft is waiting on your review, and the test fix is still going.",
-              1,
-            ),
-          ],
-        });
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+    await seedPermanentChat(paths.cakeHome, [
+      asked(addResponseModeReminder("What's running right now?", "voice"), 0),
+      replied(
+        "Two sessions are running. The release notes draft is waiting on your review, and the test fix is still going.",
+        1,
+      ),
+    ]);
   },
   async prepare(page, state, application) {
     if (!application) throw new Error("Cake Chat conversation requires Electron");
@@ -5165,178 +5017,63 @@ const subagentReportsScenario: VisualCaptureScenario = {
   ],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
-    );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        await tx.appendEntry(AssistantEntry, root.id, {
-          model: [
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "toolCall",
-                  id: "failed-start-call",
-                  name: "cake",
-                  arguments: {
-                    command: "subagents.start",
-                    input: { projectPath: "/missing-project", task: "Inspect a missing project" },
-                  },
-                },
-              ],
-              timestamp: 4,
-              api: "anthropic-messages",
-              provider: "anthropic",
-              model: "visual-fixture",
-              stopReason: "toolUse",
-              usage: {
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                totalTokens: 0,
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-              },
-            },
-          ],
-        });
-        await tx.appendEntry(ToolResultEntry, root.id, {
-          model: [
-            {
-              role: "toolResult",
-              toolCallId: "failed-start-call",
-              toolName: "cake",
-              content: [
-                {
-                  type: "text",
-                  text: "That project is not registered. Select an exact project root from app.state.",
-                },
-              ],
-              isError: true,
-              timestamp: 5,
-            },
-          ],
-          data: { diagnostics: [] },
-        });
-        // A worker started on the incident's inherited configuration: long provider
-        // name, extra-high reasoning and Fast mode.
-        await tx.appendEntry(AssistantEntry, root.id, {
-          model: [
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "toolCall",
-                  id: "worker-start-call",
-                  name: "cake",
-                  arguments: {
-                    command: "subagents.start",
-                    input: { task: "Build the paper explainer site" },
-                  },
-                },
-              ],
-              timestamp: 5,
-              api: "anthropic-messages",
-              provider: "anthropic",
-              model: "visual-fixture",
-              stopReason: "toolUse",
-              usage: {
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                totalTokens: 0,
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-              },
-            },
-          ],
-        });
-        await tx.appendEntry(ToolResultEntry, root.id, {
-          model: [
-            {
-              role: "toolResult",
-              toolCallId: "worker-start-call",
-              toolName: "cake",
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    continuation: "resume",
-                    handleId: "10000000-0000-4000-8000-000000000005",
-                    task: "Build the paper explainer site",
-                    status: "queued",
-                    fastMode: true,
-                    resolvedModel: {
-                      requested: "current",
-                      source: "current",
-                      provider: "anthropic-250k-prefer-using-this-one",
-                      modelId: "claude-opus-5-5",
-                      thinkingLevel: "xhigh",
-                      fallbacks: [],
-                    },
-                  }),
-                },
-              ],
-              isError: false,
-              timestamp: 5,
-            },
-          ],
-          data: { diagnostics: [] },
-        });
-        for (const [status, findings] of [
-          ["complete", investigatorMarkdown],
+    await seedPermanentChat(paths.cakeHome, [
+      ...toolCalled(
+        "failed-start-call",
+        "cake",
+        {
+          command: "subagents.start",
+          input: { projectPath: "/missing-project", task: "Inspect a missing project" },
+        },
+        "That project is not registered. Select an exact project root from app.state.",
+        4,
+        { isError: true },
+      ),
+      // A worker started on the incident's inherited configuration: long provider
+      // name, extra-high reasoning and Fast mode.
+      ...toolCalled(
+        "worker-start-call",
+        "cake",
+        { command: "subagents.start", input: { task: "Build the paper explainer site" } },
+        JSON.stringify({
+          continuation: "resume",
+          handleId: "10000000-0000-4000-8000-000000000005",
+          task: "Build the paper explainer site",
+          status: "queued",
+          fastMode: true,
+          resolvedModel: {
+            requested: "current",
+            source: "current",
+            provider: "anthropic-250k-prefer-using-this-one",
+            modelId: "claude-opus-5-5",
+            thinkingLevel: "xhigh",
+            fallbacks: [],
+          },
+        }),
+        5,
+      ),
+      ...(
+        [
+          ["complete", investigatorOrigin.handleId, investigatorMarkdown],
           [
             "error",
+            "10000000-0000-4000-8000-000000000003",
             "Permission denied reading the requested transcript. No findings could be verified.",
           ],
           [
             "aborted",
+            "10000000-0000-4000-8000-000000000004",
             "Investigation cancelled. Partial findings: the session reported passing checks; publication status was not verified.",
           ],
-        ] as const) {
-          const origin = {
-            ...investigatorOrigin,
-            handleId:
-              status === "complete"
-                ? investigatorOrigin.handleId
-                : status === "error"
-                  ? "10000000-0000-4000-8000-000000000003"
-                  : "10000000-0000-4000-8000-000000000004",
-            status,
-          };
-          await tx.appendEntry(UserEntry, root.id, {
-            model: [
-              {
-                role: "user",
-                content: [
-                  {
-                    type: "text",
-                    text: durableInputText(
-                      `Background subagent ${status}: ${origin.task.slice(0, 500)}\n\n${findings}`,
-                      [],
-                      true,
-                      false,
-                      origin,
-                    ),
-                  },
-                ],
-                timestamp: 6,
-              },
-            ],
-          });
-        }
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+        ] as const
+      ).map(([status, handleId, findings]) =>
+        reported(
+          `Background subagent ${status}: ${investigatorOrigin.task.slice(0, 500)}\n\n${findings}`,
+          6,
+          { ...investigatorOrigin, handleId, status },
+        ),
+      ),
+    ]);
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -5423,16 +5160,20 @@ export async function seedBlindersComparison(paths: ScenarioFixturePaths) {
   const chat = join(paths.cakeHome, "pi", "project-chats", sha256(paths.project));
   const scratch = join(chat, "scratch", "captures");
   await mkdir(scratch, { recursive: true });
-  await seedDurableChat(chat, [
-    "Can you show me the light-theme settings?",
-    [
-      "Here’s the Appearance panel in light mode.",
-      "",
-      "![Appearance settings in light mode](captures/appearance-light.png)",
-      "",
-      "![Second copy of the Appearance settings](captures/appearance-light.png)",
-    ].join("\n"),
-  ]);
+  await seedPermanentChat(
+    paths.cakeHome,
+    dialogue([
+      "Can you show me the light-theme settings?",
+      [
+        "Here’s the Appearance panel in light mode.",
+        "",
+        "![Appearance settings in light mode](captures/appearance-light.png)",
+        "",
+        "![Second copy of the Appearance settings](captures/appearance-light.png)",
+      ].join("\n"),
+    ]),
+    { project: paths.project },
+  );
   return join(scratch, "appearance-light.png");
 }
 
@@ -5455,20 +5196,24 @@ const relativeChatImagesScenario: VisualCaptureScenario = {
       join(chat, "scratch", "pgj", "top-light.png"),
       await readFile(resolve("src/assets/cake.png")),
     );
-    await seedDurableChat(chat, [
-      "Show me the light-theme capture.",
-      [
-        "Saved it in my scratch directory:",
-        "",
-        "![Top bar, light theme](pgj/top-light.png)",
-        "",
-        "Before ![Inline capture](pgj/top-light.png) after.",
-        "",
-        "This one was never written:",
-        "",
-        "![Missing capture](pgj/missing.png)",
-      ].join("\n"),
-    ]);
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue([
+        "Show me the light-theme capture.",
+        [
+          "Saved it in my scratch directory:",
+          "",
+          "![Top bar, light theme](pgj/top-light.png)",
+          "",
+          "Before ![Inline capture](pgj/top-light.png) after.",
+          "",
+          "This one was never written:",
+          "",
+          "![Missing capture](pgj/missing.png)",
+        ].join("\n"),
+      ]),
+      { project: paths.project },
+    );
   },
   async prepare(page, state) {
     const nestingWarnings: string[] = [];
@@ -5551,7 +5296,7 @@ const resultTodoActionsScenario: VisualCaptureScenario = {
         },
       },
     );
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", hash), [text]);
+    await seedPermanentChat(paths.cakeHome, dialogue([text]), { project: paths.project });
     const file = join(paths.cakeHome, "state", "application.json");
     const state = JSON.parse(await readFile(file, "utf8"));
     state.version = 9;
@@ -5647,30 +5392,30 @@ const widgetSentMessageScenario: VisualCaptureScenario = {
   states: ["default", "hover"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
-    const hash = createHash("sha256").update(paths.project).digest("hex");
     const text =
       "Sergey clicked Fix in the Delta PRs widget. Treat this as his request: please fix this PR in visual-capture-project.\n\n- #2500003 PR maintainer: skip unchanged PRs\n  https://delta.example.com/shop/world/pull/2500003\n  Binks comments: 1 unresolved review thread\n\nThe widget posted nothing to Delta.";
-    // Admitted exactly as an artifact's chat.prompt: an AgentUpdate whose source is the widget.
-    const admitted = durableInputText(
-      text,
-      [],
-      true,
-      false,
-      undefined,
-      { mode: "text", remind: false },
-      {
-        _tag: "AgentUpdate",
-        update: {
-          id: "090a3fd9-501b-48ea-b785-2a148d686553",
-          text,
-          source: { title: "Artifact delta-pr-tracker", href: "cake://artifact/delta-pr-tracker" },
+    await seedPermanentChat(
+      paths.cakeHome,
+      [
+        // Sent exactly as an artifact's chat.prompt: an AgentUpdate whose source is the widget.
+        {
+          ...asked(text, 0),
+          origin: {
+            _tag: "AgentUpdate",
+            update: {
+              id: "090a3fd9-501b-48ea-b785-2a148d686553",
+              text,
+              source: {
+                title: "Artifact delta-pr-tracker",
+                href: "cake://artifact/delta-pr-tracker",
+              },
+            },
+          },
         },
-      },
+        replied("I started a Project Session to address the review thread on #2500003.", 1),
+      ],
+      { project: paths.project },
     );
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", hash), [
-      admitted,
-      "I started a Project Session to address the review thread on #2500003.",
-    ]);
   },
   async prepare(page, state) {
     await page
@@ -5704,51 +5449,23 @@ const reportHeadersScenario: VisualCaptureScenario = {
   states: [...reportHeaderCases.map(([state]) => state), "collapsed"],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
-    );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        for (const [index, [, status, failurePhase, title]] of reportHeaderCases.entries()) {
-          const origin = {
+    await seedPermanentChat(
+      paths.cakeHome,
+      reportHeaderCases.map(([, status, failurePhase, title], index) => {
+        const task = `${title}\n\nKeep the full assignment inspectable.`;
+        return reported(
+          `Background subagent ${status}: ${task}\n\n## Bottom line\n\nThe report remains readable.\n\n${"The detailed findings preserve the evidence and verification for review. ".repeat(75)}`,
+          index + 10,
+          {
             ...investigatorOrigin,
             handleId: `10000000-0000-4000-8000-${String(index + 10).padStart(12, "0")}`,
-            task: `${title}\n\nKeep the full assignment inspectable.`,
+            task,
             status,
             ...(failurePhase ? { failurePhase } : {}),
-          };
-          await tx.appendEntry(UserEntry, root.id, {
-            model: [
-              {
-                role: "user",
-                content: [
-                  {
-                    type: "text",
-                    text: durableInputText(
-                      `Background subagent ${status}: ${origin.task}\n\n## Bottom line\n\nThe report remains readable.\n\n${"The detailed findings preserve the evidence and verification for review. ".repeat(75)}`,
-                      [],
-                      true,
-                      false,
-                      origin,
-                    ),
-                  },
-                ],
-                timestamp: index + 10,
-              },
-            ],
-          });
-        }
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+          },
+        );
+      }),
+    );
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -6178,34 +5895,10 @@ const incomingTaskSectionsScenario: VisualCaptureScenario = {
         },
       ],
     });
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
-    );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        await tx.appendEntry(UserEntry, root.id, {
-          model: [{ role: "user", content: reply, timestamp: 20 }],
-        });
-        await tx.appendEntry(UserEntry, root.id, {
-          model: [
-            {
-              role: "user",
-              content: addSessionDigestReminder("What else is left this week?", notice),
-              timestamp: 21,
-            },
-          ],
-        });
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+    await seedPermanentChat(paths.cakeHome, [
+      asked(reply, 20),
+      asked(addSessionDigestReminder("What else is left this week?", notice), 21),
+    ]);
     const file = join(paths.cakeHome, "state", "application.json");
     const state = JSON.parse(await readFile(file, "utf8"));
     const todo = (id: string, title: string, description: string, associations: unknown[]) => ({
@@ -6438,24 +6131,10 @@ const sessionMessagesScenario: VisualCaptureScenario = {
         )
         .join("\n")}\n`,
     );
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
+    await seedPermanentChat(
+      paths.cakeHome,
+      messages.map((message) => ({ message })),
     );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        for (const message of messages)
-          await tx.appendEntry(UserEntry, root.id, { model: [message] });
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -6485,12 +6164,16 @@ const projectChatSourceCards: VisualCaptureScenario = {
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
     const source = "cake://session/visual-assistant-markdown-code?message=";
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", sha256(paths.project)), [
-      "Include the original request.",
-      `Here is the [original request](${source}user-1).`,
-      "Can I also see the response?",
-      `Here are the [request](${source}user-1) and [response](${source}assistant-1).`,
-    ]);
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue([
+        "Include the original request.",
+        `Here is the [original request](${source}user-1).`,
+        "Can I also see the response?",
+        `Here are the [request](${source}user-1) and [response](${source}assistant-1).`,
+      ]),
+      { project: paths.project },
+    );
   },
   async prepare(page, state) {
     await page
@@ -6651,10 +6334,14 @@ const historicalReportSources: VisualCaptureScenario = {
         }),
       ),
     ]);
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", projectHash), [
-      "Which historical reports should I review?",
-      `Here are the [resolved review](${sessionLink(archivedId, "old-review")}), the [queue-edit report](${sessionLink(taskId, "old-report")}), and an [older reference](${sessionLink(missingId, "old-reference")}).`,
-    ]);
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue([
+        "Which historical reports should I review?",
+        `Here are the [resolved review](${sessionLink(archivedId, "old-review")}), the [queue-edit report](${sessionLink(taskId, "old-report")}), and an [older reference](${sessionLink(missingId, "old-reference")}).`,
+      ]),
+      { project: paths.project },
+    );
   },
   async prepare(page) {
     await page
@@ -7154,24 +6841,10 @@ const sessionMessageVariantsScenario: VisualCaptureScenario = {
         )
         .join("\n")}\n`,
     );
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
+    await seedPermanentChat(
+      paths.cakeHome,
+      messages.map((message) => ({ message })),
     );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        for (const message of messages)
-          await tx.appendEntry(UserEntry, root.id, { model: [message] });
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
   },
   async prepare(page, state) {
     if (state === "default" || state === "reference" || state === "original") {
@@ -7331,62 +7004,36 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
         },
       ],
     });
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
-    );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        // Standalone cards come from messages.present; Markdown links stay links.
-        // Use an original outside the batch rather than duplicating an incoming report.
-        const ref = `cake://session/${sourceId}?message=standalone`;
-        await tx.appendEntry(ToolResultEntry, root.id, {
-          model: [
-            {
-              role: "toolResult",
-              toolName: "cake",
-              toolCallId: "present-standalone",
-              content: [{ type: "text", text: JSON.stringify({ ref }) }],
-              details: {
-                command: "messages.present",
-                result: {
-                  ref,
-                  link: ref,
-                  sessionId: sourceId,
-                  entryId: "standalone",
-                  parentId: "contrast",
-                  timestamp,
-                  role: "assistant",
-                  active: true,
-                  inputRefs: [],
-                  hasImages: false,
-                },
-              },
-              isError: false,
-              timestamp: 9,
+    // Standalone cards come from messages.present; Markdown links stay links.
+    // Use an original outside the batch rather than duplicating an incoming report.
+    const ref = `cake://session/${sourceId}?message=standalone`;
+    await seedPermanentChat(paths.cakeHome, [
+      ...toolCalled(
+        "present-standalone",
+        "cake",
+        { command: "messages.present", input: { ref } },
+        JSON.stringify({ ref }),
+        9,
+        {
+          details: {
+            command: "messages.present",
+            result: {
+              ref,
+              link: ref,
+              sessionId: sourceId,
+              entryId: "standalone",
+              parentId: "contrast",
+              timestamp,
+              role: "assistant",
+              active: true,
+              inputRefs: [],
+              hasImages: false,
             },
-          ],
-          data: { diagnostics: [] },
-        });
-        await tx.appendEntry(UserEntry, root.id, {
-          model: [
-            {
-              role: "user",
-              content: addSessionDigestReminder("Show me the updates.", reminder),
-              timestamp: 10,
-            },
-          ],
-        });
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+          },
+        },
+      ),
+      asked(addSessionDigestReminder("Show me the updates.", reminder), 10),
+    ]);
   },
   async prepare(page, state) {
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
@@ -7684,7 +7331,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
       })),
     })!;
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", hash), [reminder]);
+    await seedPermanentChat(paths.cakeHome, dialogue([reminder]), { project: paths.project });
     const file = join(paths.cakeHome, "state", "application.json");
     const state = JSON.parse(await readFile(file, "utf8"));
     state.data.projects[0].todos = {
@@ -7877,11 +7524,11 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
         );
       },
     );
-    await seedDurableChat(join(paths.cakeHome, "pi", "project-chats", hash), [
-      reports[0]!,
-      "Reports received.",
-      reports[1]!,
-    ]);
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue([reports[0]!, "Reports received.", reports[1]!]),
+      { project: paths.project },
+    );
   },
   async prepare(page, state) {
     const openChat = async () => {
@@ -8068,31 +7715,9 @@ const cakeChatSessionUpdatesScenario: VisualCaptureScenario = {
           : [],
       ),
     });
-    const storage = await openNodeSqliteStorage(
-      join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
-    );
-    const harness = await Harness.open(
-      storage,
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      await root.commit(async (tx) => {
-        await tx.appendEntry(UserEntry, root.id, {
-          model: [
-            {
-              role: "user",
-              content: addSessionDigestReminder("Can you draft the release notes?", reminder),
-              timestamp: 10,
-            },
-          ],
-        });
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-      await storage.close(BACKGROUND_CONTEXT);
-    }
+    await seedPermanentChat(paths.cakeHome, [
+      asked(addSessionDigestReminder("Can you draft the release notes?", reminder), 10),
+    ]);
     return openRequestInspectorFixture(paths, { holdResponse: true });
   },
   async prepare(page, state) {
@@ -10961,10 +10586,7 @@ const userMessageContentOrderScenario: VisualCaptureScenario = {
   region: combinedAnnotatedMessage,
 };
 
-const chatFirstNavigation = createChatFirstNavigationScenario(
-  assistantMarkdownCode.seed,
-  seedDurableChat,
-);
+const chatFirstNavigation = createChatFirstNavigationScenario(assistantMarkdownCode.seed);
 
 async function openSeededProjectChat(page: Page) {
   await assistantMarkdownCode.prepare(page, "default");
@@ -10986,9 +10608,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   scrollNavigatorShort,
   createSidebarSurfacesScenario(chatFirstNavigation),
   ...sidebarSessionGroupsScenarios,
-  createProjectThumbnailsScenario(
-    createChatFirstNavigationScenario(assistantMarkdownCode.seed, seedDurableChat),
-  ),
+  createProjectThumbnailsScenario(createChatFirstNavigationScenario(assistantMarkdownCode.seed)),
   sessionChangesScenario,
   semanticReviewHeaderScenario,
   createSessionChangesToolbarScenario(10),
@@ -11115,7 +10735,6 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   incomingTaskSectionsScenario,
   cakeChatArtifactScenario,
   contextOutlineScenario,
-  createContextTopicBrowserScenario(assistantMarkdownCode.seed, openSeededProjectChat),
   createTopicHeadingsScenario(assistantMarkdownCode.seed, openSeededProjectChat),
   queuedPromptsScenario,
   queuedAttentionScenario,
@@ -11126,7 +10745,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   projectChatDelegatedCompletion,
   globalChatTodos,
   createTodoResolvedSessionScenario(projectChatTodos),
-  createInterfaceIconsScenario(projectChatTodos, seedDurableChat),
+  createInterfaceIconsScenario(projectChatTodos),
   projectChatAttention,
   projectChatAttentionResults,
   projectChatTaskRails,
@@ -11136,7 +10755,6 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createTodoFocusDescriptionScenario(projectChatTaskRails.seed),
   createTodoInlineLabelsScenario(projectChatTaskRails.seed),
   adjacentTaskHeadings,
-  pendingTaskTurn,
   pdfTaskSwitch,
   dictationInputScenario,
   compactComposerScenario,
@@ -11146,137 +10764,6 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
 
 export function findVisualCaptureScenario(name: string) {
   return visualCaptureScenarios.find((scenario) => scenario.name === name);
-}
-
-/** Seeds a Pi Durable chat (Cake Chat or a Project Chat) with alternating user/assistant text. */
-async function seedDurableChat(
-  directory: string,
-  texts: readonly string[],
-  taskIds?: readonly (string | null)[],
-  topics?: {
-    titles: readonly (string | null)[];
-    toolReplyIndex?: number;
-    boundaryInput?: number;
-    extraReplies?(index: number): readonly string[];
-  },
-) {
-  await mkdir(directory, { recursive: true });
-  const storage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-  const harness = await Harness.open(
-    storage,
-    { models: createModels(), registry: createRegistry() },
-    BACKGROUND_CONTEXT,
-  );
-  try {
-    const root = await harness.root(BACKGROUND_CONTEXT);
-    await root.commit(async (tx) => {
-      // Catalog rows read advisory metadata rather than counting transcript entries.
-      const metadata = await tx.doc(ChatMetadataDoc, root.id);
-      const extras = texts.map((_, index) => topics?.extraReplies?.(index) ?? []);
-      metadata.messageCount =
-        texts.length + extras.reduce((count, replies) => count + replies.length, 0);
-      const boundary = topics?.boundaryInput;
-      const turns: { entry: EntryId; answer: EntryId }[] = [];
-      let input: EntryId | undefined;
-      let rawCount =
-        boundary === undefined
-          ? 0
-          : (await tx.scanEntries({ conversationId: root.id }, 120)).items.length;
-      for (const [index, text] of texts.entries()) {
-        if (index === boundary) {
-          // The first 120-record index batch must end on this question, with
-          // all its replies in subsequent batches.
-          if (rawCount >= 120)
-            throw new Error("Scroll Navigator fixture missed its first batch boundary");
-          while (rawCount < 119) {
-            await tx.appendEntry(root.id, { kind: "fixture.scroll-navigator-padding", data: null });
-            rawCount++;
-          }
-        }
-        rawCount++;
-        if (index % 2 === 0) {
-          const entry = await tx.appendEntry(UserEntry, root.id, {
-            model: [{ role: "user", content: [{ type: "text", text }], timestamp: index }],
-          });
-          const todoId = taskIds?.[index / 2];
-          input = todoId ? entry.id : undefined;
-          if (todoId !== undefined)
-            (await tx.doc(TaskAttributionDoc, root.id)).inputs[String(entry.id)] = {
-              pending: false,
-              todoId,
-              ...(topics ? { topicTitle: topics.titles[index / 2] } : null),
-            };
-        } else {
-          const appendReply = (text: string, tools = false) =>
-            tx.appendEntry(AssistantEntry, root.id, {
-              model: [
-                {
-                  role: "assistant",
-                  content: [
-                    ...(tools
-                      ? [
-                          {
-                            type: "toolCall" as const,
-                            id: "scroll-navigator-read",
-                            name: "read",
-                            arguments: { path: "workspace-panel.tsx" },
-                          },
-                        ]
-                      : []),
-                    { type: "text", text },
-                  ],
-                  timestamp: index,
-                  api: "anthropic-messages",
-                  provider: "anthropic",
-                  model: "visual-fixture",
-                  stopReason: "stop",
-                  usage: {
-                    input: 0,
-                    output: 0,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    totalTokens: 0,
-                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                  },
-                },
-              ],
-            });
-          const answer = await appendReply(text, index === topics?.toolReplyIndex);
-          if (input) turns.push({ entry: input, answer: answer.id });
-          if (index === topics?.toolReplyIndex) {
-            rawCount++;
-            await tx.appendEntry(ToolResultEntry, root.id, {
-              model: [
-                {
-                  role: "toolResult",
-                  toolCallId: "scroll-navigator-read",
-                  toolName: "read",
-                  content: [{ type: "text", text: "Workspace button" }],
-                  isError: false,
-                  timestamp: index,
-                },
-              ],
-              data: { diagnostics: [] },
-            });
-          }
-          for (const extra of extras[index]!) {
-            await appendReply(extra);
-            rawCount++;
-          }
-        }
-      }
-      for (const turn of turns)
-        await tx.createSubmission({
-          conversationId: root.id,
-          type: "input",
-          status: "done",
-          ...turn,
-        });
-    }, BACKGROUND_CONTEXT);
-  } finally {
-    await harness.close(BACKGROUND_CONTEXT);
-    await storage.close(BACKGROUND_CONTEXT);
-  }
 }
 
 /** Mirrors Cake/Pi's per-working-directory session layout for an isolated fixture. */

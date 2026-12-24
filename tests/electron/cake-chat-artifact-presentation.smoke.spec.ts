@@ -1,12 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  AssistantEntry,
-  ToolResultEntry,
-  Harness,
-  createRegistry,
-} from "@earendil-works/pi-durable";
-import { createModels } from "@earendil-works/pi-durable-ai";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -36,6 +27,8 @@ import { compileFixtureInlineWidget } from "./fixtures/inline-widget";
 import { CakeOperationRegistry } from "../../src/services/agent/runtime/cake-operation-registry";
 import { openProjectChat } from "./fixtures/workspace-navigation";
 import { fakeClientEvents } from "../helpers/fakes/clientEvents";
+import { seedPermanentChat } from "../helpers/permanentChat";
+import { fixtureAnswer } from "../fixtures/pi-model";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -118,110 +111,75 @@ export default function Prototype() {
     const projectHash = createHash("sha256").update(paths.project).digest("hex");
     const projectId = `project-chat:${projectHash}`;
     for (const sessionId of [CAKE_CHAT_SESSION_ID, projectId]) {
-      const directory =
-        sessionId === CAKE_CHAT_SESSION_ID
-          ? globalLocation.sessionDirectory
-          : join(paths.cakeHome, "pi", "project-chats", projectHash);
-      await mkdir(directory, { recursive: true });
-      const durableStorage = await openNodeSqliteStorage(join(directory, "coordinator.sqlite"));
-      const harness = await Harness.open(
-        durableStorage,
-        { models: createModels(), registry: createRegistry() },
-        BACKGROUND_CONTEXT,
+      const operations = new CakeOperationRegistry(
+        createCakeArtifactOperations(undefined, {
+          persistArtifact: (artifact) =>
+            runtime.runPromise(
+              workflows
+                .create({
+                  sessionId,
+                  lineageId: decodeArtifactLineageId(artifact.id),
+                  snapshot: artifact,
+                  workingDirectory: paths.project,
+                })
+                .pipe(Effect.map(artifactRevisionToRecord)),
+            ),
+          resolveArtifact: (reference) => runtime.runPromise(access.resolve(sessionId, reference)),
+          resolveArtifactForPresentation: (reference) =>
+            runtime.runPromise(access.resolveForPresentation(sessionId, reference)),
+        }),
       );
-      try {
-        const conversation = await harness.root(BACKGROUND_CONTEXT);
-        const operations = new CakeOperationRegistry(
-          createCakeArtifactOperations(undefined, {
-            persistArtifact: (artifact) =>
-              runtime.runPromise(
-                workflows
-                  .create({
-                    sessionId,
-                    lineageId: decodeArtifactLineageId(artifact.id),
-                    snapshot: artifact,
-                    workingDirectory: paths.project,
-                  })
-                  .pipe(Effect.map(artifactRevisionToRecord)),
-              ),
-            resolveArtifact: (reference) =>
-              runtime.runPromise(access.resolve(sessionId, reference)),
-            resolveArtifactForPresentation: (reference) =>
-              runtime.runPromise(access.resolveForPresentation(sessionId, reference)),
-          }),
+      for (const [index, reference] of [
+        "inline-visual@r2",
+        "inline-visual",
+        "inline-visual@r2",
+        "existing-document@r1",
+        "new-headers",
+      ].entries()) {
+        const toolCallId = `present-${index}`;
+        const request =
+          reference === "new-headers"
+            ? {
+                command: "html.present",
+                input: {
+                  id: sessionId === CAKE_CHAT_SESSION_ID ? "global-headers" : "project-headers",
+                  title: "Three header styles",
+                  height: 360,
+                  html: "<style>header{padding:20px;margin:8px;border:1px solid #888}</style><header>Minimal Studio</header><header>Editorial</header><header>Modern Dark</header><script>document.body.textContent='SCRIPT RAN'</script>",
+                },
+              }
+            : { command: "artifacts.present", input: { reference } };
+        const result = await operations.invoke(request, {
+          runtime: { sessionId },
+          toolCallId,
+          signal: new AbortController().signal,
+        });
+        await seedPermanentChat(
+          paths.cakeHome,
+          [
+            {
+              message: {
+                ...fixtureAnswer("", [
+                  { type: "toolCall", id: toolCallId, name: "cake", arguments: request },
+                ]),
+                stopReason: "toolUse",
+                timestamp: index,
+              },
+            },
+            {
+              message: {
+                role: "toolResult",
+                toolName: "cake",
+                toolCallId,
+                content: result.content,
+                details: result.details,
+                isError: false,
+                timestamp: index,
+              },
+            },
+          ],
+          sessionId === projectId ? { project: paths.project } : {},
         );
-        for (const [index, reference] of [
-          "inline-visual@r2",
-          "inline-visual",
-          "inline-visual@r2",
-          "existing-document@r1",
-          "new-headers",
-        ].entries()) {
-          const toolCallId = `present-${index}`;
-          const request =
-            reference === "new-headers"
-              ? {
-                  command: "html.present",
-                  input: {
-                    id: sessionId === CAKE_CHAT_SESSION_ID ? "global-headers" : "project-headers",
-                    title: "Three header styles",
-                    height: 360,
-                    html: "<style>header{padding:20px;margin:8px;border:1px solid #888}</style><header>Minimal Studio</header><header>Editorial</header><header>Modern Dark</header><script>document.body.textContent='SCRIPT RAN'</script>",
-                  },
-                }
-              : { command: "artifacts.present", input: { reference } };
-          const result = await operations.invoke(request, {
-            runtime: { sessionId },
-            toolCallId,
-            signal: new AbortController().signal,
-          });
-          await conversation.commit(async (tx) => {
-            await tx.appendEntry(AssistantEntry, conversation.id, {
-              model: [
-                {
-                  role: "assistant",
-                  content: [
-                    {
-                      type: "toolCall",
-                      id: toolCallId,
-                      name: "cake",
-                      arguments: request,
-                    },
-                  ],
-                  timestamp: index,
-                  api: "anthropic-messages",
-                  provider: "anthropic",
-                  model: "visual-fixture",
-                  stopReason: "toolUse",
-                  usage: {
-                    input: 0,
-                    output: 0,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    totalTokens: 0,
-                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                  },
-                },
-              ],
-            });
-            await tx.appendEntry(ToolResultEntry, conversation.id, {
-              model: [
-                {
-                  role: "toolResult",
-                  toolName: "cake",
-                  toolCallId,
-                  content: result.content,
-                  details: result.details,
-                  isError: false,
-                  timestamp: index,
-                },
-              ],
-            });
-          }, BACKGROUND_CONTEXT);
-        }
-      } finally {
-        await harness.close(BACKGROUND_CONTEXT);
-        await durableStorage.close(BACKGROUND_CONTEXT);
       }
     }
     const before = await readFile(join(artifactRoot, "catalog.json"), "utf8");

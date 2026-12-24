@@ -6,7 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 
-import { seedCakeChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const artifactId = "editable-excalidraw";
@@ -100,10 +100,9 @@ test("installed Excalidraw edits shared live state and reopens retained output w
     join(cakeHome, "state", "application.json"),
     JSON.stringify({ schemaVersion: 1, projects: [] }),
   );
-  await seedCakeChatHistory(
-    cakeHome,
-    `cake://artifact/${artifactId}\n\n![Live drawing](cake://artifact/${artifactId})`,
-  );
+  await seedPermanentChat(cakeHome, [
+    asked(`cake://artifact/${artifactId}\n\n![Live drawing](cake://artifact/${artifactId})`, 1),
+  ]);
   const launch = () =>
     electron.launch({
       args: [repositoryRoot],

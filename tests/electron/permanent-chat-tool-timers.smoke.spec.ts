@@ -1,15 +1,12 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry } from "@earendil-works/pi-durable";
-import { createModels } from "@earendil-works/pi-durable-ai";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { openProjectChat } from "./fixtures/workspace-navigation";
+import { fixtureAnswer } from "../fixtures/pi-model";
+import { seedPermanentChat } from "../helpers/permanentChat";
 
 test("Project and global Cake Chat restore Pi-recorded ordinary tool timers after reload", async () => {
   test.setTimeout(90_000);
@@ -23,7 +20,6 @@ test("Project and global Cake Chat restore Pi-recorded ordinary tool timers afte
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
     await findVisualCaptureScenario("assistant-markdown-code")!.seed(paths, "dark");
-    const hash = createHash("sha256").update(paths.project).digest("hex");
     const calls = [
       {
         id: "parity",
@@ -39,63 +35,36 @@ test("Project and global Cake Chat restore Pi-recorded ordinary tool timers afte
       },
       { id: "archive", name: "archive_search", arguments: { query: "tool timers" }, durationMs: 5 },
     ];
-    for (const directory of [
-      join(paths.cakeHome, "pi", "global-chat"),
-      join(paths.cakeHome, "pi", "project-chats", hash),
-    ]) {
-      await mkdir(directory, { recursive: true });
-      const harness = await Harness.open(
-        await openNodeSqliteStorage(join(directory, "coordinator.sqlite")),
-        { models: createModels(), registry: createRegistry() },
-        BACKGROUND_CONTEXT,
-      );
-      try {
-        const conversation = await harness.root(BACKGROUND_CONTEXT);
-        await conversation.commit(async (tx) => {
-          await tx.appendEntry(conversation.id, {
-            kind: "pi.assistant",
-            model: [
-              {
-                role: "assistant",
-                content: calls.map(({ id, name, arguments: args }) => ({
-                  type: "toolCall",
-                  id,
-                  name,
-                  arguments: args,
-                })),
-                api: "openai-completions",
-                provider: "openai",
-                model: "fixture",
-                stopReason: "toolUse",
-                timestamp: 1_000_000,
-                usage: {
-                  input: 0,
-                  output: 0,
-                  cacheRead: 0,
-                  cacheWrite: 0,
-                  totalTokens: 0,
-                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                },
-              },
-            ],
-          });
-          for (const call of calls) {
-            const message = {
-              role: "toolResult" as const,
-              toolCallId: call.id,
-              toolName: call.name,
-              content: [{ type: "text" as const, text: "Done" }],
-              isError: false,
-              timestamp: 1_080_000,
-              durationMs: call.durationMs,
-            };
-            await tx.appendEntry(conversation.id, { kind: "pi.tool-result", model: [message] });
-          }
-        }, BACKGROUND_CONTEXT);
-      } finally {
-        await harness.close(BACKGROUND_CONTEXT);
-      }
-    }
+    const entries = [
+      {
+        message: {
+          ...fixtureAnswer(
+            "",
+            calls.map(({ id, name, arguments: input }) => ({
+              type: "toolCall" as const,
+              id,
+              name,
+              arguments: input,
+            })),
+          ),
+          stopReason: "toolUse" as const,
+          timestamp: 1_000_000,
+        },
+      },
+      ...calls.map(({ id, name, durationMs }) => ({
+        message: {
+          role: "toolResult" as const,
+          toolCallId: id,
+          toolName: name,
+          content: [{ type: "text" as const, text: "Done" }],
+          isError: false,
+          timestamp: 1_080_000,
+          durationMs,
+        },
+      })),
+    ];
+    await seedPermanentChat(paths.cakeHome, entries);
+    await seedPermanentChat(paths.cakeHome, entries, { project: paths.project });
     app = await electron.launch({
       args: [repository],
       cwd: repository,

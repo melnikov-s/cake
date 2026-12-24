@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { seedCakeChatHistory, seedPermanentChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 import { chooseNextNativeMenuItem } from "./fixtures/native-menu";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -21,8 +21,10 @@ test("Remove only releases the active Project Chat dialog and leaves Cake intera
   try {
     await mkdir(project, { recursive: true });
     await mkdir(join(cakeHome, "state"), { recursive: true });
-    await seedPermanentChatHistory(projectHistory, "PRESERVED_PROJECT_HISTORY");
-    await seedCakeChatHistory(cakeHome, "GLOBAL_HISTORY");
+    const { file } = await seedPermanentChat(cakeHome, [asked("PRESERVED_PROJECT_HISTORY", 1)], {
+      project,
+    });
+    await seedPermanentChat(cakeHome, [asked("GLOBAL_HISTORY", 1)]);
     await writeFile(
       applicationPath,
       JSON.stringify({
@@ -76,7 +78,7 @@ test("Remove only releases the active Project Chat dialog and leaves Cake intera
     await input.pressSequentially("Still interactive after removal");
     await expect(input).toHaveValue("Still interactive after removal");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    expect((await stat(join(projectHistory, "coordinator.sqlite"))).size).toBeGreaterThan(0);
+    expect((await stat(file)).size).toBeGreaterThan(0);
     expect(JSON.parse(await readFile(applicationPath, "utf8")).data.projects).toEqual([]);
   } finally {
     await app?.close();

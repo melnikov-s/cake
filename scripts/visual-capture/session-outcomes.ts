@@ -2,15 +2,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../../tests/fixtures/window-state";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry, UserEntry } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
 import { expect } from "@playwright/test";
 import {
   formatSessionDigestReminder,
   type SessionDigestLine,
 } from "../../src/contracts/cake-chats/session-digest-reminder";
+import { asked, seedPermanentChat } from "../../tests/helpers/permanentChat.ts";
 import type { VisualCaptureScenario } from "./scenarios";
 
 export function createSessionOutcomesScenario(): VisualCaptureScenario {
@@ -160,27 +157,7 @@ export function createSessionOutcomesScenario(): VisualCaptureScenario {
         summary: "Scoped renderer check passed",
         resultMessageRef: "cake://session/success-source?message=report",
       });
-      const storage = await openNodeSqliteStorage(
-        join(paths.cakeHome, "pi", "global-chat", "coordinator.sqlite"),
-      );
-      const harness = await Harness.open(
-        storage,
-        { models: createModels(), registry: createRegistry() },
-        BACKGROUND_CONTEXT,
-      );
-      try {
-        const root = await harness.root(BACKGROUND_CONTEXT);
-        await root.commit(async (tx) => {
-          await tx.appendEntry(UserEntry, root.id, {
-            model: [
-              { role: "user", content: formatSessionDigestReminder({ lines })!, timestamp: 10 },
-            ],
-          });
-        }, BACKGROUND_CONTEXT);
-      } finally {
-        await harness.close(BACKGROUND_CONTEXT);
-        await storage.close(BACKGROUND_CONTEXT);
-      }
+      await seedPermanentChat(paths.cakeHome, [asked(formatSessionDigestReminder({ lines })!, 10)]);
     },
     async prepare(page, state) {
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();

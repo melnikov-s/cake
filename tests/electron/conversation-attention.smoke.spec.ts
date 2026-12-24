@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
-import { seedCakeChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 import { store, windowStateDocument } from "../fixtures/window-state";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -44,7 +44,9 @@ for (const theme of ["dark", "light"] as const) {
         join(userData, "window-state.json"),
         windowStateDocument({ settingsStore: store({}, { appearance: store({ theme }) }) }),
       );
-      await seedCakeChatHistory(cakeHome, "Keep the conversation primary while the sessions work.");
+      await seedPermanentChat(cakeHome, [
+        asked("Keep the conversation primary while the sessions work.", 1),
+      ]);
       const app = await electron.launch({
         args: [repository],
         cwd: repository,

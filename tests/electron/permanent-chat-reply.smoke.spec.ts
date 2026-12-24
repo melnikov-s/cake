@@ -1,7 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AssistantEntry, Harness, UserEntry, createRegistry } from "@earendil-works/pi-durable";
-import { createModels } from "@earendil-works/pi-durable-ai";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -13,6 +9,7 @@ import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenario
 import { openProjectChat, openSession } from "./fixtures/workspace-navigation";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { messageReference } from "../../src/contracts/conversations/message-reference";
+import { dialogue, seedPermanentChat } from "../helpers/permanentChat";
 
 const earlierAnswer = (surface: string) =>
   `### Earlier ${surface} answer\n\nKeep the original transcript available so readers can verify which recommendation they are replying to without copying its entire history.`;
@@ -92,81 +89,20 @@ for (const theme of ["dark", "light"] as const)
 
       const hash = createHash("sha256").update(paths.project).digest("hex");
       const entryIds = new Map<string, string>();
-      for (const [surface, directory] of [
-        ["Cake Chat", join(paths.cakeHome, "pi", "global-chat")],
-        ["Project Chat", join(paths.cakeHome, "pi", "project-chats", hash)],
-      ]) {
-        await mkdir(directory!, { recursive: true });
-        const storage = await openNodeSqliteStorage(join(directory!, "coordinator.sqlite"));
-        const harness = await Harness.open(
-          storage,
-          { models: createModels(), registry: createRegistry() },
-          BACKGROUND_CONTEXT,
+      for (const surface of ["Cake Chat", "Project Chat"]) {
+        const { ids } = await seedPermanentChat(
+          paths.cakeHome,
+          dialogue([
+            "Original question",
+            earlierAnswer(surface),
+            ...Array.from({ length: 10 }, (_, index) => [
+              `Later question ${index}`,
+              `Later answer ${index}. ${"More context. ".repeat(30)}`,
+            ]).flat(),
+          ]),
+          surface === "Project Chat" ? { project: paths.project } : {},
         );
-        try {
-          const conversation = await harness.root(BACKGROUND_CONTEXT);
-          await conversation.commit(async (tx) => {
-            await tx.appendEntry(UserEntry, conversation.id, {
-              model: [{ role: "user", content: "Original question", timestamp: 1 }],
-            });
-            const entry = await tx.appendEntry(AssistantEntry, conversation.id, {
-              model: [
-                {
-                  role: "assistant",
-                  content: [{ type: "text", text: earlierAnswer(surface!) }],
-                  timestamp: 2,
-                  api: "anthropic-messages",
-                  provider: "anthropic",
-                  model: "fixture",
-                  stopReason: "stop",
-                  usage: {
-                    input: 0,
-                    output: 0,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    totalTokens: 0,
-                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                  },
-                },
-              ],
-            });
-            entryIds.set(surface!, String(entry.id));
-            for (let index = 0; index < 10; index++) {
-              await tx.appendEntry(UserEntry, conversation.id, {
-                model: [{ role: "user", content: `Later question ${index}`, timestamp: 3 + index }],
-              });
-              await tx.appendEntry(AssistantEntry, conversation.id, {
-                model: [
-                  {
-                    role: "assistant",
-                    content: [
-                      {
-                        type: "text",
-                        text: `Later answer ${index}. ${"More context. ".repeat(30)}`,
-                      },
-                    ],
-                    timestamp: 3 + index,
-                    api: "anthropic-messages",
-                    provider: "anthropic",
-                    model: "fixture",
-                    stopReason: "stop",
-                    usage: {
-                      input: 0,
-                      output: 0,
-                      cacheRead: 0,
-                      cacheWrite: 0,
-                      totalTokens: 0,
-                      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                    },
-                  },
-                ],
-              });
-            }
-          }, BACKGROUND_CONTEXT);
-        } finally {
-          await harness.close(BACKGROUND_CONTEXT);
-          await storage.close(BACKGROUND_CONTEXT);
-        }
+        entryIds.set(surface, ids[1]!);
       }
       app = await electron.launch({
         args: [repository],

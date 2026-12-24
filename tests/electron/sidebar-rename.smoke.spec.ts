@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
-import { seedCakeChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 import { windowState } from "../fixtures/window-state";
 import { openSession, showSessions } from "./fixtures/workspace-navigation";
 
@@ -24,7 +24,7 @@ test("uses native session menus and preserves Cake Chat settings context", async
     mkdir(sessionDirectory, { recursive: true }),
     mkdir(join(cakeHome, "state"), { recursive: true }),
   ]);
-  await seedCakeChatHistory(cakeHome, "Original Cake Chat conversation");
+  await seedPermanentChat(cakeHome, [asked("Original Cake Chat conversation", 1)]);
   await writeFile(
     join(userData, "window-state.json"),
     windowState({ project, sessionId, theme: "system" }),

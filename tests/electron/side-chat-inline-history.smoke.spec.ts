@@ -1,20 +1,11 @@
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry, type EntryId } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createModels } from "@earendil-works/pi-durable-ai";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
-import {
-  CAKE_CHAT_SESSION_ID,
-  cakeChatSideChatSessionId,
-} from "../../src/contracts/cake-chats/cake-chat-identity";
+import { asked, seedPermanentChat, seedPermanentSideChat } from "../helpers/permanentChat";
 
 const repository = resolve(import.meta.dirname, "../..");
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 for (const localCount of [1, 230]) {
   test(`Side Chat preloads inline originals and anchors upward pagination (${localCount} local turns)`, async ({}, testInfo) => {
@@ -23,81 +14,23 @@ for (const localCount of [1, 230]) {
     const home = join(directory, "home");
     const cakeHome = join(directory, "cake");
     const userData = join(directory, "user-data");
-    const database = join(cakeHome, "pi", "global-chat", "coordinator.sqlite");
-    const reviews = join(cakeHome, "state", "reviews", digest(home), digest(CAKE_CHAT_SESSION_ID));
-    await Promise.all(
-      [home, userData, join(cakeHome, "pi", "global-chat"), reviews].map((path) =>
-        mkdir(path, { recursive: true }),
+    await Promise.all([home, userData].map((path) => mkdir(path, { recursive: true })));
+    const { ids } = await seedPermanentChat(
+      cakeHome,
+      [
+        ...Array.from({ length: 650 }, (_, index) => asked(`Parent original ${index}`, index + 1)),
+        asked("LATER PARENT MUST NOT LEAK", 900),
+      ],
+      { home },
+    );
+    const { sideChatId } = await seedPermanentSideChat(cakeHome, {
+      home,
+      at: ids[649]!,
+      title: "History investigation",
+      entries: Array.from({ length: localCount }, (_, index) =>
+        asked(`Side original ${index}`, 1000 + index),
       ),
-    );
-    const harness = await Harness.open(
-      await openNodeSqliteStorage(database),
-      { models: createModels(), registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    let sideChatId: string;
-    try {
-      const root = await harness.root(BACKGROUND_CONTEXT);
-      let at: EntryId | undefined;
-      for (let index = 0; index < 650; index++) {
-        const entry = await root.commit(
-          (tx) =>
-            tx.appendEntry(root.id, {
-              kind: "pi.user",
-              model: [{ role: "user", content: `Parent original ${index}`, timestamp: index + 1 }],
-            }),
-          BACKGROUND_CONTEXT,
-        );
-        at = entry.id;
-      }
-      if (at === undefined) throw new Error("Missing fork point");
-      const fork = await root.fork(at, { ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
-      sideChatId = cakeChatSideChatSessionId(fork.id);
-      await root.commit(
-        (tx) =>
-          tx.appendEntry(root.id, {
-            kind: "pi.user",
-            model: [{ role: "user", content: "LATER PARENT MUST NOT LEAK", timestamp: 900 }],
-          }),
-        BACKGROUND_CONTEXT,
-      );
-      for (let index = 0; index < localCount; index++)
-        await fork.commit(
-          (tx) =>
-            tx.appendEntry(fork.id, {
-              kind: "pi.user",
-              model: [{ role: "user", content: `Side original ${index}`, timestamp: 1000 + index }],
-            }),
-          BACKGROUND_CONTEXT,
-        );
-      const id = "inline-history-thread";
-      await writeFile(
-        join(reviews, `${digest(id)}.json`),
-        JSON.stringify({
-          id,
-          title: "History investigation",
-          workspacePath: home,
-          sessionId: CAKE_CHAT_SESSION_ID,
-          anchor: {
-            path: `session:${CAKE_CHAT_SESSION_ID}`,
-            view: "session",
-            start: { diffLine: 0 },
-            end: { diffLine: 0 },
-            selectedText: "",
-            contextBefore: "",
-            contextAfter: "",
-            diff: "",
-          },
-          agentSessionId: sideChatId,
-          pendingComments: [],
-          status: "open",
-          createdAt: new Date(0).toISOString(),
-          updatedAt: new Date(0).toISOString(),
-        }),
-      );
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT);
-    }
+    });
     const app = await electron.launch({
       args: [repository],
       cwd: repository,

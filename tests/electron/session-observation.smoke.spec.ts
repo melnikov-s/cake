@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
-import { seedCakeChatHistory } from "./durable-chat-fixture";
+import { asked, seedPermanentChat } from "../helpers/permanentChat";
 import { windowState } from "../fixtures/window-state";
 
 import { createSessionInProject, showSessions } from "./fixtures/workspace-navigation";
@@ -19,7 +19,7 @@ test("selects multiple project sessions and Cake Chat with independent transcrip
   const cakeHome = join(temporaryRoot, "cake-home");
   const projectSessions = cakeWorkspaceSessionDirectory(project, join(cakeHome, "pi", "sessions"));
   const cakeChatText = "Cake observation transcript";
-  await seedCakeChatHistory(cakeHome, cakeChatText);
+  await seedPermanentChat(cakeHome, [asked(cakeChatText, 1)]);
   const timestamp = new Date(0).toISOString();
   const sessions = [
     {
