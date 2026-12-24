@@ -20,7 +20,11 @@ import type {
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import type { ChatSource, ChatSourceSetup } from "../../contracts/cake-chats/chat-memory";
+import type {
+  ChatSource,
+  ChatSourceSetup,
+  ChatSubjectTarget,
+} from "../../contracts/cake-chats/chat-memory";
 import { withChatContext } from "../../contracts/cake-chats/chat-context";
 import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
 import {
@@ -112,6 +116,11 @@ export interface PermanentChatOptions {
 
 const error = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
 const visibleText = (input: IntegrationInput) => input.displayText ?? input.text;
+/** A message's live row and its saved one share this. */
+const messageKey = (part: UiPart) =>
+  (part.kind === "text" || part.kind === "skill") && part.renderKey
+    ? { key: `${part.kind}:${part.renderKey}`, saved: part.entryId !== undefined }
+    : undefined;
 const decodeInput = Schema.decodeUnknownEffect(RuntimeRecoveryInput);
 /** The chat's host turned it into plain data, with everything but these fields as metadata. */
 const originalInput = ({ metadata, attachments, ...input }: IntegrationInput) =>
@@ -203,6 +212,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   let times: Timeline = noTimeline;
   /** The current session's `earlier` rows, under the subjects they have now. */
   let earlierRows: readonly UiPart[] = [];
+  /** Messages the last snapshot had from the session's file. */
+  let savedMessages: ReadonlySet<string> = new Set();
 
   const configuredLimit = () => runtime.cakeChatPreferences?.().contextLimitTokens;
   const now = Clock.currentTimeMillis;
@@ -242,6 +253,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
     const rows = withSubjects(received, times, waitingRows(received));
     const known = new Set(rows.map(({ id }) => id));
+    savedMessages = new Set(
+      received.map(messageKey).flatMap((message) => (message?.saved ? [message.key] : [])),
+    );
     const whole = base.historyCursor === undefined;
     const from = whole
       ? current && current.earlier.parts.length + (current.earlier.cursor?.length ?? 0) > 0
@@ -374,10 +388,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         // The reply may go on in a new session.
         if (event.streaming || running.size === 0) emit(event);
         return;
-      case "part-updated":
+      case "part-updated": {
         if (event.part.kind === "text" && event.part.queuedInput) return;
+        // A snapshot overtakes the session's events, so a live row can come after its saved one.
+        const message = messageKey(event.part);
+        if (message && !message.saved && savedMessages.has(message.key)) return;
         emit({ ...event, part: labelled(event.part) });
         return;
+      }
       case "usage-updated":
         contextWindow = event.usage.context?.contextWindow ?? contextWindow;
         emit({ ...event, usage: withLimit(event.usage) });
@@ -546,14 +564,18 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
   const noNotes = { texts: [], keys: [] };
 
+  /** The to-do the user wrote the message for, for example from its Focus. */
+  const pickedTodo = ({ internal }: RuntimeRecoveryInput) =>
+    internal?._tag === "UserWithReminders" && internal.selectedTodoId
+      ? todoTarget(chatId, internal.selectedTodoId)
+      : Effect.succeed(undefined);
+
   const remember = Effect.fn("PermanentChat.remember")(function* (
     input: RuntimeRecoveryInput,
     shownText: string,
     sourceSessionId: string,
+    subject: ChatSubjectTarget | undefined,
   ) {
-    const selected =
-      input.internal?._tag === "UserWithReminders" ? input.internal.selectedTodoId : undefined;
-    const subject = selected ? yield* todoTarget(chatId, selected) : undefined;
     yield* rememberUserMessage(memoryScope, {
       turnId: input.turnId,
       sourceSessionId,
@@ -579,11 +601,15 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // After a restart the session may already have it. Then it only has to go on.
     const received = !steers && (yield* hasReceived(item.turnId));
     const plain: RuntimeRecoveryInput = { ...input, delivery: steers ? "steer" : "prompt" };
-    const added = human && !received ? yield* notes() : noNotes;
-    const given = withContext(plain, added.texts);
+    const picked = human ? yield* pickedTodo(input) : undefined;
+    const read = human && !received ? notes() : Effect.succeed(noNotes);
+    const earlier = picked ? undefined : yield* read;
     running.set(item.turnId, { input: item, steers });
     yield* Effect.gen(function* () {
-      if (human) yield* remember(input, visibleText(item), source.sessionId);
+      if (human) yield* remember(input, visibleText(item), source.sessionId, picked);
+      // The message moved the chat to the to-do that the user picked, so the note names that one.
+      const added = earlier ?? (yield* read);
+      const given = withContext(plain, added.texts);
       if (!received) yield* handle.submit({ ...given, human });
       else yield* handle.recover([given]);
       if (given !== plain && added.keys.length)

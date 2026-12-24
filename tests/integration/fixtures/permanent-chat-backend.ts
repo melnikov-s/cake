@@ -773,6 +773,29 @@ const interrupted = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
   const memory = yield* ChatMemoryStorage;
+  // The interface shows a message once, also when its live row comes late.
+  let shown: UiPart[] = [];
+  const doubled = new Set<string>();
+  yield* chat.updates.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        if (update._tag === "Snapshot") shown = [...update.snapshot.parts];
+        else if (update.event.type === "snapshot-updated") shown = [...update.event.snapshot.parts];
+        else if (update.event.type === "part-removed") {
+          const { partId } = update.event;
+          shown = shown.filter(({ id }) => id !== partId);
+        } else if (update.event.type === "part-updated") {
+          const { part } = update.event;
+          shown = [...shown.filter(({ id }) => id !== part.id), part];
+        }
+        const keys = shown.flatMap((part) =>
+          part.kind === "text" && part.renderKey ? [part.renderKey] : [],
+        );
+        for (const key of keys) if (keys.indexOf(key) !== keys.lastIndexOf(key)) doubled.add(key);
+      }),
+    ),
+    Effect.forkChild,
+  );
   yield* send(chat, "Start the worker");
 
   // A report is not the user's message, but the user reads the answer to it.
@@ -793,6 +816,27 @@ const interrupted = Effect.gen(function* () {
   );
   step("worker report");
 
+  // A message from a to-do's Focus belongs to that to-do, and the model hears so with it.
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "Which login page?",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: {
+      _tag: "UserWithReminders",
+      text: "Which login page?",
+      notices: [],
+      selectedTodoId: "00000000-0000-4000-8000-0000000000b1",
+    },
+  });
+  yield* idle;
+  assert.match(
+    lastUser(request()),
+    /<cake-subject[\s\S]*Current subject: to-do 00000000-0000-4000-8000-0000000000b1[\s\S]*Which login page\?$/,
+  );
+  step("message from a to-do");
+
   // Steering joins the reply. A steer that nobody read goes back to the queue on a stop.
   yield* holding(chat, "Do it slowly");
   yield* chat.steer("Actually do it quickly");
@@ -808,6 +852,7 @@ const interrupted = Effect.gen(function* () {
   yield* chat.steer("Too late to read");
   yield* chat.abort({ by: "user" });
   yield* until("stopped", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+  assert.deepEqual([...doubled], []);
   const waiting = yield* chat.pendingMessages();
   assert.deepEqual(
     waiting.items.map(({ text }) => text),
