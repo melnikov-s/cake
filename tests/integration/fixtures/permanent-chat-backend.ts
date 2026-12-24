@@ -988,12 +988,7 @@ const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
       return yield* run;
     }).pipe(
       Effect.scoped,
-      Effect.provide(
-        makeBackendLive(
-          { paths, homeDirectory: home },
-          () => Layer.empty,
-        ),
-      ),
+      Effect.provide(makeBackendLive({ paths, homeDirectory: home }, () => Layer.empty)),
     ),
   );
 

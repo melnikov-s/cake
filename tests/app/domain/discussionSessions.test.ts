@@ -61,7 +61,7 @@ import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-s
 import {} from "../../../src/services/pi/side-chat-history";
 import { makeProjectSessionRuntimeTestLayer } from "./projectSessionRuntimeTestLayer";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
-import { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import type { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
@@ -1499,13 +1499,14 @@ describe("Cake Chat side chats", () => {
         const opened = fixture.options.length;
         const [listed] = yield* discussionSessions.list(place);
         assert.equal(listed?.sidecarSessionId, sidecarSessionId);
-        const metadata = yield* discussionSessions
-          .observeMetadata(place)
-          .pipe(
-            Effect.provide(
-              Layer.mock(ReviewStorage, { ...reviewPaths, subscribeChanges: () => Effect.succeed(Stream.never) }),
-            ),
-          );
+        const metadata = yield* discussionSessions.observeMetadata(place).pipe(
+          Effect.provide(
+            Layer.mock(ReviewStorage, {
+              ...reviewPaths,
+              subscribeChanges: () => Effect.succeed(Stream.never),
+            }),
+          ),
+        );
         const [first] = yield* metadata.pipe(Stream.take(1), Stream.runCollect);
         assert.deepEqual(
           first?.map(({ sidecarSessionId, status }) => [sidecarSessionId, status]),

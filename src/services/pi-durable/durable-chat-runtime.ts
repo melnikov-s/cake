@@ -110,7 +110,10 @@ import { createDurableProjectTopics, projectTopicInstructions } from "./durable-
 import { sharedTodoInstructions, sharedTodoSearchTool } from "./durable-shared-todo-recall";
 import { durableChatDatabase } from "./durable-chat-location";
 import { createDurableChatCatalog } from "./durable-chat-catalog";
-import { coordinatorSystemPrompt, PROJECT_VOICE_INSTRUCTIONS } from "../agent/runtime/coordinator-system-prompt";
+import {
+  coordinatorSystemPrompt,
+  PROJECT_VOICE_INSTRUCTIONS,
+} from "../agent/runtime/coordinator-system-prompt";
 import { coreChatOperations } from "../agent/runtime/core-chat-operations";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { PresetContextDoc, presetContextSection, PresetState } from "./durable-preset-context";

@@ -97,7 +97,7 @@ import { RendererRequestCoordinator as RendererRequests } from "../../services/r
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { SubagentStorage } from "../../services/storage/SubagentStorage";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
-import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
+import type { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
