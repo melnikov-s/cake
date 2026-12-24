@@ -395,38 +395,6 @@ export const applyReportDescription = Effect.fn("ProjectTodos.applyReportDescrip
   );
 });
 
-/** Automatic evidence does not edit work, user state, or its optimistic revision. */
-export const attachAttributedResponse = Effect.fn("ProjectTodos.attachAttributedResponse")(
-  function* (scope: string, todoId: string, ref: string, score: number) {
-    const [prior] = yield* lookup(scope, [todoId]);
-    if (!prior || prior.responses?.refs.includes(ref)) return;
-    yield* change(scope, [todoId], (value) => {
-      const item = value.items.find((candidate) => candidate.id === todoId);
-      if (!item || item.responses?.refs.includes(ref)) return Effect.succeed(value);
-      const previous = item.responses;
-      // Entry IDs are monotonic within the owning chat's Durable database (including forks).
-      // Use the earliest original on ties, independent of replay order.
-      const wins =
-        !previous ||
-        score > previous.score ||
-        (score === previous.score &&
-          Number(parseSessionLink(ref)?.messageId) <
-            Number(parseSessionLink(previous.representative)?.messageId));
-      const responses = {
-        refs: [...(previous?.refs ?? []), ref],
-        representative: wins ? ref : previous.representative,
-        score: wins ? score : previous.score,
-      };
-      return Effect.succeed({
-        ...value,
-        items: value.items.map((candidate) =>
-          candidate === item ? { ...item, responses } : candidate,
-        ),
-      });
-    });
-  },
-);
-
 export const list = Effect.fn("ProjectTodos.list")(function* (scope: string) {
   const application = yield* ApplicationState;
   const state = application.snapshot();

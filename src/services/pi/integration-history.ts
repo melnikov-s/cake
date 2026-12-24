@@ -33,7 +33,7 @@ const readQuery = Schema.Struct({
   presentation: MessageReadInput.fields.presentation,
 });
 
-/** The regular and Durable adapters keep the native history, render provenance and
+/** The adapter keeps the native history, render provenance and
  * one-observation handoff. Only serializable projections leave the integration. */
 export function makePiHistory(
   native?: CakeSessionRuntimes["Service"],

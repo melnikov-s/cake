@@ -80,7 +80,7 @@ export function createGlobalControlOperations(
         },
       },
   );
-  // Global/Durable Cake Chat uses the same separate batch tool, but each send
+  // A permanent chat uses the same separate batch tool, but each send
   // still crosses its existing trusted control and task-input boundary.
   if (control.tools.some((tool) => tool.command === "sessions.send"))
     operations.push(

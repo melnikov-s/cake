@@ -132,7 +132,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           }),
       });
       const writes = yield* Semaphore.make(1);
-      // Permanent conversations are local Durable addresses, not selectable sessions.
+      // A permanent chat is an address, not a session that somebody can select.
       // A stale record must not displace one or prevent recovery. Leave old files intact.
       const get = (sessionId: string) =>
         isCakeChatSessionId(sessionId) ? Effect.succeed(undefined) : records.get(sessionId);
@@ -152,7 +152,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         if (isCakeChatSessionId(binding.sessionId))
           return yield* new SessionBindingError({
             operation: "bind",
-            message: "Permanent chats always use local Pi Durable",
+            message: "A permanent chat runs on its own sessions, and has no binding itself",
           });
         const current = yield* records.get(binding.sessionId);
         if (current) {

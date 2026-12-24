@@ -9,15 +9,12 @@ export const cakeToolCallKey = (toolCallId: string) =>
  * This overlaps (never adds to) gateway phases. Result timestamps are later
  * publication/commit times and cannot truthfully reconstruct execution starts.
  */
-export function reportSlowCakeToolExecution(
-  runtime: "pi" | "durable",
-  execution: {
-    toolName: string;
-    toolCallId: string;
-    durationMs?: number;
-    isError: boolean;
-  },
-): void {
+export function reportSlowCakeToolExecution(execution: {
+  toolName: string;
+  toolCallId: string;
+  durationMs?: number;
+  isError: boolean;
+}): void {
   if (
     execution.toolName !== "cake" ||
     execution.durationMs === undefined ||
@@ -26,7 +23,6 @@ export function reportSlowCakeToolExecution(
     return;
   // Fixed metadata only: never arguments, result/error text, paths or raw IDs.
   console.warn("Slow Cake tool execution", {
-    runtime,
     boundary: "sdk-execute",
     call: cakeToolCallKey(execution.toolCallId),
     durationMs: execution.durationMs,

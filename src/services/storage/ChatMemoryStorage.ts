@@ -82,10 +82,12 @@ export class ChatMemoryStorage extends Context.Service<
     readonly save: (messages: readonly ChatMessageSave[]) => Result<void>;
     /** Removes messages that no session received, because they were refused or withdrawn. */
     readonly forget: (chatId: string, keys: readonly string[]) => Result<void>;
-    /** Adds a chat's earlier dialogue in one step. Does nothing if this source was added before. */
+    /** Adds a chat's earlier dialogue in one step, and its model unless one was chosen since. Does
+     * nothing if this source was added before. */
     readonly importSource: (
       source: ChatSource,
       messages: readonly ChatMessageSave[],
+      configuration?: SessionChatConfiguration,
     ) => Result<void>;
     /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
     readonly file: (
@@ -477,9 +479,18 @@ function makeOperations(db: DatabaseSync) {
         decodeSource(row),
       )[0],
     save: (messages: readonly ChatMessageSave[]) => transaction(() => saveMessages(messages)),
-    importSource: (source: ChatSource, messages: readonly ChatMessageSave[]) =>
+    importSource: (
+      source: ChatSource,
+      messages: readonly ChatMessageSave[],
+      configuration?: SessionChatConfiguration,
+    ) =>
       transaction(() => {
-        if (addSource(source).changes) saveMessages(messages);
+        if (!addSource(source).changes) return;
+        saveMessages(messages);
+        if (configuration)
+          db.prepare(
+            "INSERT INTO chosen_configurations VALUES (?, ?) ON CONFLICT(address) DO NOTHING",
+          ).run(source.sideChatId ?? source.chatId, JSON.stringify(configuration));
       }),
     file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>
       transaction(() => {
@@ -762,8 +773,8 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         forget: (chatId, keys) => writing(effect("forget")(chatId, keys), () => [chatId]),
         save: (messages) =>
           writing(effect("save")(messages), () => messages.map(({ chatId }) => chatId)),
-        importSource: (source, messages) =>
-          writing(effect("importSource")(source, messages), () => [source.chatId]),
+        importSource: (source, messages, configuration) =>
+          writing(effect("importSource")(source, messages, configuration), () => [source.chatId]),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
         // The topic is gone afterwards, so its chats are read first.

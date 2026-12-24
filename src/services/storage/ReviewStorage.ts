@@ -66,7 +66,7 @@ export interface ReviewStorageService {
     workingDirectory: string,
     sessionId: string,
     threadId: string,
-    /** A Durable side chat lives in Cake Chat's database and has no transcript file. */
+    /** A side chat of a permanent chat has no transcript file of its own. */
     sidecar: { readonly sessionId: string; readonly sessionFile?: string },
   ) => Effect.Effect<ReviewThreadRecord, ReviewStorageError>;
   readonly setDiscussionTitle: (

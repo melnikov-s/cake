@@ -1,16 +1,18 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { InternalInput, withoutPassiveNotices } from "../../contracts/conversations/internal-input";
+import { PresetContext } from "../../contracts/model-presets/preset-context";
+import { ThinkingLevel } from "../../contracts/models/catalog";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { untitledHistoryTitle, UNTITLED_TOPIC_TITLE } from "../../utils/topic-title";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { splitContextReminders } from "../pi/runtime/session-context-reminders";
 
 /**
- * Reads the dialogue and labels of a permanent chat from the Pi Durable database it used to run
- * on. Read-only and best effort: tool calls, reasoning, images and side chats that were never
+ * Reads the dialogue, labels and model of a permanent chat from the Pi Durable database it used to
+ * run on. Read-only and best effort: tool calls, reasoning, images and side chats that were never
  * merged stay behind, and an entry that can't be read is counted and skipped.
  */
 export interface DurableChatMessage {
@@ -27,6 +29,15 @@ export interface DurableChatLabel {
   readonly todoId?: string;
   readonly topic?: { readonly id: string; readonly title: string };
 }
+
+/** What the chat ran on. Fast mode was saved elsewhere. */
+const ChatModel = Schema.Struct({
+  provider: Schema.String,
+  modelId: Schema.String,
+  thinkingLevel: ThinkingLevel,
+  preset: Schema.optionalKey(PresetContext),
+});
+export interface DurableChatModel extends Schema.Schema.Type<typeof ChatModel> {}
 
 export class DurableChatHistoryError extends Schema.TaggedError<DurableChatHistoryError>()(
   "DurableChatHistoryError",
@@ -99,27 +110,50 @@ const Change = Schema.Union([
 const decodeRevision = Schema.decodeUnknownSync(
   Schema.Struct({ kind: Schema.Literals(["base", "delta"]), content: Schema.String }),
 );
+const decodeAgent = Schema.decodeUnknownSync(
+  Schema.Struct({
+    model: Schema.optionalKey(
+      Schema.NullOr(Schema.Struct({ provider: Schema.String, modelId: Schema.String })),
+    ),
+    thinkingLevel: Schema.optionalKey(ThinkingLevel),
+  }),
+);
+const decodePreset = Schema.decodeUnknownSync(
+  Schema.Struct({ preset: Schema.optionalKey(PresetContext) }),
+);
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 const decodeChanges = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Change)));
 const isObject = (value: Schema.Json): value is JsonObject =>
   value instanceof Object && !Array.isArray(value);
 
-/** The label document as of its last revision: a base value, then changes to paths in it. */
-function readLabels(db: DatabaseSync): Labels {
-  let value: Schema.Json = { inputs: {} };
+/** A document of the main chat as of its last revision: a base value, then changes to paths in it. */
+function readDocument(db: DatabaseSync, kind: string): Schema.Json | undefined {
+  let value: Schema.Json | undefined;
   const rows = db
     .prepare(
       `SELECT r.kind, r.content FROM document_revisions r JOIN documents d ON d.id = r.document_id
-       WHERE d.kind = 'cake.task-attribution' AND d.scope_kind = 'conversation' AND d.owner_id = 1
-       ORDER BY r.seq`,
+       WHERE d.kind = ? AND d.scope_kind = 'conversation' AND d.owner_id = 1
+       ORDER BY d.id, r.seq`,
     )
-    .all();
+    .all(kind);
   for (const row of rows) {
     const { kind, content } = decodeRevision(row);
     if (kind === "base") value = decodeJson(content);
-    else for (const change of decodeChanges(content)) value = changed(value, change[1], change[2]);
+    else
+      for (const change of decodeChanges(content))
+        value = changed(value ?? {}, change[1], change[2]);
   }
-  return Schema.decodeUnknownSync(Labels)(value);
+  return value;
+}
+const readLabels = (db: DatabaseSync): Labels =>
+  Schema.decodeUnknownSync(Labels)(readDocument(db, "cake.task-attribution") ?? { inputs: {} });
+
+/** Undefined when nobody chose a model. */
+function readModel(db: DatabaseSync): DurableChatModel | undefined {
+  const { model, thinkingLevel } = decodeAgent(readDocument(db, "pi.agent") ?? {});
+  if (!model) return undefined;
+  const { preset } = decodePreset(readDocument(db, "cake.model-preset") ?? {});
+  return { ...model, thinkingLevel: thinkingLevel ?? "off", ...(preset ? { preset } : null) };
 }
 function changed(value: Schema.Json, path: readonly string[], next?: Schema.Json): Schema.Json {
   const [key, ...rest] = path;
@@ -190,6 +224,8 @@ const decodeRow = Schema.decodeUnknownSync(
 const decodeEntry = Schema.decodeUnknownOption(Entry);
 
 const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: DatabaseSync) {
+  // Its dialogue matters more than its model.
+  const model = Result.try(() => readModel(db));
   const labels = readLabels(db);
   const messages: DurableChatMessage[] = [];
   let skipped = 0;
@@ -254,7 +290,7 @@ const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: Database
         skipped++;
       }
     }
-    if (rows.length < PAGE) return { messages, skipped };
+    if (rows.length < PAGE) return { messages, skipped, model };
     // A long history must not hold up the rest of Cake.
     yield* Effect.yieldNow;
   }

@@ -69,9 +69,7 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
   {
     operation: Schema.String,
     message: Schema.String,
-    reason: Schema.optionalKey(
-      Schema.Literals(["resolution-blocked", "stopped-subagent-parent"]),
-    ),
+    reason: Schema.optionalKey(Schema.Literals(["resolution-blocked", "stopped-subagent-parent"])),
     ...sharedRunField,
   },
 ) {}
@@ -426,7 +424,7 @@ export class CakeSessionRuntimes extends Context.Service<
       fileSnapshot?: SessionFileSnapshot,
     ) => Effect.Effect<PiSessionSummary | undefined, SessionRuntimeError>;
     /** Recovery authority only: exact filename/collision checks and shared-root cwd discovery,
-     * without title/transcript projection. Permanent Cake Chat uses its Durable owner. */
+     * without title/transcript projection. A permanent chat has one once it has saved messages. */
     readonly hasTranscript: (
       target: Pick<
         SessionRuntimeTarget,

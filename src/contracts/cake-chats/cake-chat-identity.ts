@@ -20,16 +20,15 @@ export const cakeChatSideChatParentId = (sessionId: string | undefined) => {
 };
 
 /**
- * A Cake Chat side chat that runs as a native Durable fork lives in Cake Chat's own
- * database. Its sidecar session ID names that fork conversation.
+ * The address of a side chat from before chat memory, when a fork in the chat's own database had
+ * a number. Cake lists such a side chat and can close it, but no longer opens it.
  */
 export const cakeChatSideChatSessionId = (
   conversationId: number,
   parentSessionId = CAKE_CHAT_SESSION_ID,
 ) => `${parentSessionId}${SIDE_CHAT_SEPARATOR}${conversationId}`;
 
-/** The Durable fork conversation a side-chat session ID names, or undefined for Pi sidecars. */
-export const cakeChatSideChatConversationId = (sessionId: string | undefined) => {
+const cakeChatSideChatConversationId = (sessionId: string | undefined) => {
   const parent = cakeChatSideChatParentId(sessionId);
   if (!parent || !sessionId) return undefined;
   const id = Number(sessionId.slice(parent.length + SIDE_CHAT_SEPARATOR.length));

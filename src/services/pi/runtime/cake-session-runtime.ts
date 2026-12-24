@@ -146,16 +146,9 @@ import type { RuntimeUiRequest } from "./runtime-ui-request";
 import { hasAntigravityAdmission } from "./antigravity-transcript";
 import type { ReviewParentContext } from "./sidecar-runtime";
 
-/** Internal capture watermarks, not RPC revisions. */
-export type RuntimeConversationSnapshot = ConversationSnapshot & {
-  projectionRevision?: number;
-  /** Advisory usage is read before the transcript transaction. */
-  usageProjectionRevision?: number;
-};
-
 export type CakeSessionRuntimeEvent =
-  | { type: "snapshot"; requestId?: string; snapshot: RuntimeConversationSnapshot }
-  | { type: "part-updated"; sessionId: string; part: UiPart; projectionRevision?: number }
+  | { type: "snapshot"; requestId?: string; snapshot: ConversationSnapshot }
+  | { type: "part-updated"; sessionId: string; part: UiPart }
   | { type: "part-removed"; sessionId: string; partId: string }
   | { type: "streaming"; sessionId: string; streaming: boolean }
   | {
@@ -163,7 +156,6 @@ export type CakeSessionRuntimeEvent =
       sessionId: string;
       usage: SessionUsage;
       diagnostics?: readonly string[];
-      projectionRevision?: number;
     }
   | { type: "extension-ui"; sessionId: string; event: ExtensionUiEvent };
 
@@ -272,7 +264,6 @@ export interface CakeSessionRuntimeOptions {
   onTurnResult?(turnId: string, result: PiTurnResult): void;
 }
 
-
 /** Transport and admission identity are only requested by the integration queue.
  * The public pending-message view omits hidden reminders and unscheduled IDs. */
 export interface NativePendingMessages {
@@ -310,7 +301,7 @@ export interface CakeSessionRuntime {
   }>;
   getReviewParentContext?(): ReviewParentContext;
   recordReviewRun(run: ReviewRunEntry): void;
-  snapshot(): Promise<RuntimeConversationSnapshot>;
+  snapshot(): Promise<ConversationSnapshot>;
   history?(cursor: string): Promise<{ parts: UiPart[]; cursor?: string; newerCursor?: string }>;
   prompt(
     text: string,

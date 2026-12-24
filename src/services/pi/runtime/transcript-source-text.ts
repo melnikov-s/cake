@@ -1,5 +1,4 @@
 import { Option, Schema } from "effect";
-import type { Message as DurableMessage } from "@earendil-works/pi-durable-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { cakeToolEnvelopeSchema } from "../../../contracts/agent/cake-operation";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
@@ -8,7 +7,7 @@ import { boundedProjectionKey } from "./tool-projection";
 
 /** Readable projection for an exact reference. No other entries, reasoning blocks,
  * arbitrary tool arguments, or model-side transport are part of this view. */
-type OriginalMessage = DurableMessage | Extract<SessionEntry, { type: "message" }>["message"];
+type OriginalMessage = Extract<SessionEntry, { type: "message" }>["message"];
 
 export function transcriptSourceText(message: OriginalMessage, internal?: InternalInput) {
   const sent = new Map<string, string>();

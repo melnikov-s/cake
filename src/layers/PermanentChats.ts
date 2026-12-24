@@ -40,6 +40,7 @@ import {
 import { openIntegrationSession } from "../services/integrations/session";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
+import { PiModels } from "../services/pi/PiModels";
 import { coreChatOperations } from "../services/agent/runtime/core-chat-operations";
 import {
   coordinatorSystemPrompt,
@@ -155,6 +156,7 @@ export const PermanentChatsLive = Layer.effect(
     const bindings = yield* SessionBindingStorage;
     const application = yield* ApplicationState;
     const imports = yield* DurableChatImports;
+    const models = yield* PiModels;
     const lifetime = yield* Scope.Scope;
     const work = yield* makeChangeSignal();
     // The chat has no session file and no native session, so there is nothing to bind.
@@ -174,6 +176,7 @@ export const PermanentChatsLive = Layer.effect(
       importDurableChat(location, chatId).pipe(
         provided,
         Effect.provideService(DurableChatImports, imports),
+        Effect.provideService(PiModels, models),
       );
     const chatError = (operation: string) => (cause: unknown) => runtimeError(operation, cause);
 

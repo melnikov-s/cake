@@ -20,7 +20,7 @@ import {
 import { AttachmentUploadError } from "../../contracts/filesystem/attachment-uploads-errors";
 import { TaskInputStorage } from "./TaskInputStorage";
 
-// Permanent chats and their Durable side chats have non-UUID addresses.
+// Permanent chats and their side chats have non-UUID addresses.
 // Keep every accepted key path-safe.
 const SessionKey = Schema.Union([
   Schema.String.check(Schema.isUUID()),

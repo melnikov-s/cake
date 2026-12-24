@@ -52,9 +52,7 @@ import {
 } from "../services/storage/SessionBindingStorage";
 import { makeSessionCardStorageLive } from "../services/storage/SessionCardStorage";
 import { makeCakeSessionRuntimesLive } from "../services/pi/CakeSessionRuntimes";
-import {
-  createProjectSessionRuntime,
-} from "../layers/CakeOperations";
+import { createProjectSessionRuntime } from "../layers/CakeOperations";
 import { makeProjectSessionRuntimeHostLive } from "../layers/ProjectSessionRuntimeHostLive";
 import { ProjectSessionConfiguration } from "../services/project-sessions/ProjectSessionConfiguration";
 import { makeProjectAccessLive } from "../services/projects/ProjectAccessLive";
@@ -227,7 +225,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
           Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),
         ),
       ),
-      Layer.provide(Layer.merge(PlatformLive, StorageLive)),
+      Layer.provide(Layer.mergeAll(PlatformLive, StorageLive, ModelsLive)),
     ),
     makeWidgetPackagesLive({ directory: join(paths.home, "widget-packages") }).pipe(
       Layer.provide(BootstrapLive),

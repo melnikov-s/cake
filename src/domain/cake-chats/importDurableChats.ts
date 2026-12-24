@@ -1,13 +1,16 @@
-import { Effect } from "effect";
+import { Effect, Option, Result } from "effect";
 import type { ChatMessageSave, ChatSubjectTarget } from "../../contracts/cake-chats/chat-memory";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { isRetiredModel } from "../../contracts/model-presets/retired-model";
 import {
   readDurableChatHistory,
   type DurableChatLabel,
+  type DurableChatModel,
 } from "../../services/storage/DurableChatHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, derivedTopicId } from "../../services/storage/ChatMemoryStorage";
 import type { CakeChatLocation } from "../../services/cake-chats/CakeChatConfiguration";
+import { PiModels } from "../../services/pi/PiModels";
 import { DurableChatImports } from "../../services/cake-chats/DurableChatImports";
 import { chatSourceLocation, projectChatSessionId } from "./cakeChatLocations";
 import { todoTarget } from "./chatMemory";
@@ -18,6 +21,46 @@ export const durableSourceId = (chatId: string) => `durable:${chatId}`;
 /** Dialogue from before Cake filed messages: one topic per day keeps it readable. */
 const dayTitle = (at: number) =>
   `Conversation on ${new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+
+/** The model the chat ran on, if it still exists. Otherwise the chat goes on with the default. */
+const importedConfiguration = Effect.fn("ImportDurableChats.configuration")(function* (
+  chatId: string,
+  model: Result.Result<DurableChatModel | undefined, unknown>,
+) {
+  if (Result.isFailure(model)) {
+    yield* Effect.logWarning(
+      "Could not read the model of an imported chat",
+      { chatId },
+      model.failure,
+    );
+    return undefined;
+  }
+  const chosen = model.success;
+  if (!chosen) return undefined;
+  const { provider, modelId } = chosen;
+  const models = yield* Effect.serviceOption(PiModels);
+  // Signed out, or a catalog that can't be read, says nothing about the choice.
+  const gone =
+    isRetiredModel(chosen) ||
+    (Option.isSome(models) &&
+      (yield* models.value.list().pipe(
+        Effect.map((all) => !all.some((item) => item.provider === provider && item.id === modelId)),
+        Effect.tapError((error) =>
+          Effect.logWarning("Could not check the model of an imported chat", { chatId }, error),
+        ),
+        Effect.orElseSucceed(() => false),
+      )));
+  if (gone) {
+    yield* Effect.logWarning("The model of an imported chat is gone, so it uses the default", {
+      chatId,
+      provider,
+      modelId,
+    });
+    return undefined;
+  }
+  const { fastModeSessionIds } = (yield* ApplicationState).snapshot();
+  return { ...chosen, fastMode: fastModeSessionIds.includes(chatId) };
+});
 
 const importChat = Effect.fn("ImportDurableChats.importChat")(function* (
   chatId: string,
@@ -60,6 +103,7 @@ const importChat = Effect.fn("ImportDurableChats.importChat")(function* (
       subject: current ?? topic(day, day),
     });
   }
+  const configuration = yield* importedConfiguration(chatId, history.model);
   yield* memory.importSource(
     {
       sessionId: sourceSessionId,
@@ -69,16 +113,18 @@ const importChat = Effect.fn("ImportDurableChats.importChat")(function* (
       reason: "import",
     },
     messages,
+    configuration,
   );
   yield* Effect.logInfo("Imported a permanent chat", {
     chatId,
+    ...(configuration ? { model: `${configuration.provider}/${configuration.modelId}` } : null),
     messages: messages.length,
     skipped: history.skipped,
   });
 });
 
 /**
- * Moves the dialogue that a permanent chat had on Pi Durable into chat memory, once. Whoever opens
+ * Moves the dialogue that a permanent chat had on Pi Durable, and its model, into chat memory, once. Whoever opens
  * or searches a chat calls this first, and goes on when the import has ended. The old database is
  * only read. One that can't be read is logged and tried again on the next start.
  */

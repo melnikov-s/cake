@@ -7,8 +7,6 @@ import type {
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { findSessionFileById } from "../storage/session-files";
 import { listMessageReferences, readMessageReference } from "./runtime/message-references";
-import { internalInputOrigins } from "./runtime/internal-input-projection";
-import { topicDialogue, topicDialoguePage } from "./runtime/topic-dialogue";
 
 interface Target {
   readonly sessionId: string;
@@ -42,33 +40,6 @@ export const list = Effect.fn("PiMessageHistory.list")(function* (
 ) {
   const manager = yield* openOriginal(target);
   return listMessageReferences(manager, input);
-});
-
-export const readTopicDialogue = Effect.fn("PiMessageHistory.readTopicDialogue")(function* (
-  target: Target,
-  entryId: string,
-  offset: number,
-  maxChars: number,
-) {
-  const manager = yield* openOriginal(target);
-  if (manager.getSessionId() !== target.sessionId) return;
-  const originals = manager.getEntries();
-  const position = originals.findIndex((item) => item.id === entryId);
-  const entry = originals[position];
-  if (entry?.type !== "message") return;
-  const role = entry.message.role;
-  if (role !== "assistant" && role !== "user") return;
-  const text = topicDialogue(
-    entry.message,
-    role === "user" ? internalInputOrigins(originals).get(entry.id) : undefined,
-  );
-  if (text === undefined) return;
-  return {
-    role,
-    timestamp: entry.timestamp,
-    position,
-    ...topicDialoguePage(text, offset, maxChars),
-  };
 });
 
 export const read = Effect.fn("PiMessageHistory.read")(function* (

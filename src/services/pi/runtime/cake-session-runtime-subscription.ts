@@ -53,7 +53,7 @@ export function createCakeSessionRuntimeSubscription(input: {
   const unsubscribe = session.subscribe((event) => {
     if (input.isDisposed()) return;
     captureTurnResult(event);
-    if (event.type === "tool_execution_end") reportSlowCakeToolExecution("pi", event);
+    if (event.type === "tool_execution_end") reportSlowCakeToolExecution(event);
     if (
       event.type === "message_end" &&
       event.message.role === "assistant" &&

@@ -36,7 +36,7 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     if (record.profile === "ChatSourceSession") continue;
     if (!["active", "blocked", "stopped"].includes(record.state) || record.inputs.length === 0)
       continue;
-    // Durable owns stopped coordinator queues and does not need a new admission.
+    // Left by Pi Durable, which kept a stopped chat's queue itself.
     if (
       record.profile === "CakeChatSession" &&
       record.state === "stopped" &&

@@ -490,8 +490,8 @@ export function partsFromMessage(
         timestamp: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       }),
     )(message);
-    // Durable has no regular-Pi custom entries. Its original tool result is the
-    // presentation authority, including on a page without the assistant tool call.
+    // The tool result is the presentation authority, including on a page without the
+    // assistant's tool call.
     const presentation =
       name === "cake" && !Reflect.get(message, "isError")
         ? Schema.decodeUnknownOption(

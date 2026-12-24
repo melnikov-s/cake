@@ -196,7 +196,7 @@ export const currentPiOptions = Effect.fn("PiIntegration.currentOptions")(functi
 });
 
 /** Capture only configuration at registration. A scoped open is the first point
- * where regular Pi or Durable may acquire a runtime. The retained native turn
+ * where Pi may acquire a runtime. The retained native turn
  * has its own lease and can outlive the pane or caller that admitted it. */
 export const makePiIntegration = Effect.fn("PiIntegration.make")(function* (
   native: CakeSessionRuntimes["Service"],

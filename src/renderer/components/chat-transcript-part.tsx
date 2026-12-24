@@ -484,7 +484,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
 });
 
 /** Reuse canonical previews and part markers in live, inherited and imported turns. */
-export function UserMessageContent({
+function UserMessageContent({
   parts,
   behavior,
 }: {
