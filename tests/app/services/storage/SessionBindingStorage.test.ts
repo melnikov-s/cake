@@ -44,7 +44,7 @@ const configuration = {
 };
 
 it.effect(
-  "keeps permanent Durable addresses outside selectable bindings without treating arbitrary colon IDs as permanent",
+  "keeps permanent chat addresses outside selectable bindings without treating arbitrary colon IDs as permanent",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -57,7 +57,9 @@ it.effect(
           const file = `${root}/session-bindings/${recoveryRecordFileName(id)}`;
           const body = JSON.stringify({ version: 1, data: stale });
           yield* fs.writeFileString(file, body);
-          expect((yield* Effect.flip(storage.bind(stale))).message).toContain("local Pi Durable");
+          expect((yield* Effect.flip(storage.bind(stale))).message).toContain(
+            "runs on its own sessions",
+          );
           expect(yield* storage.get(id)).toBeUndefined();
           expect(yield* storage.resolve(id)).toEqual({ integration: "pi", nativeRef: id });
           expect(yield* fs.readFileString(file)).toBe(body);

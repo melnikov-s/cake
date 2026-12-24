@@ -282,9 +282,7 @@ it.each([
       const options = within(select);
       expect(options.getByRole("option", { name: defaultOption })).toBeDefined();
       expect(options.getByRole("option", { name: "Specific model…" })).toBeDefined();
-      expect(view.container.textContent).not.toMatch(
-        /Pi Durable|Specific Pi model|integration preset/,
-      );
+      expect(view.container.textContent).not.toMatch(/Specific Pi model|integration preset/);
       expect(options.getByRole("option", { name: "Default preset (Astra)" })).toBeDefined();
 
       const choices: readonly (readonly [

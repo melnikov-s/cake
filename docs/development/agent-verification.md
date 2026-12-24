@@ -383,13 +383,7 @@ run cannot measure that server's startup.
   its pending configuration intact; it has no live transcript until materialized.
   Catalog/live snapshots received during lookup take precedence over the older read.
 - Global Cake Chat's observer-start/received/reduced markers separate renderer-side
-  transport wait and reduction from React commit. Backend `durable-chat-runtime-created`
-  and `durable-chat-initial-projection` record runtime construction and the first
-  snapshot transaction/advisory accounting durations once per runtime, without
-  identity. They are not necessarily the selected observation; do not subtract
-  backend receipt times from renderer-local markers or add overlapping work.
-  Advisory accounting still completes before publication; these measurements do
-  not change model context or claim counts have settled earlier.
+  transport wait and reduction from React commit.
 
 Records are bounded to fixed startup stages and initial runtime projections (no polling or per-file
 records). Renderer input is main-frame-only, size-limited, decoded against fixed
@@ -500,10 +494,6 @@ Instrumented boundaries:
 - `pi.localCleanup`, `pi.turn.abort`, `pi.abort`, `pi.drainReloads`,
   `pi.extensions.shutdown`, `pi.session.dispose`, `pi.settings.flush`: regular Pi
   session teardown, rather than one aggregate dispose wait.
-- `durable.publication`, `durable.sideChat.publication`, `durable.engine.close`,
-  `durable.harness.close`, `durable.memory.maintenance`, `durable.memory.worker`:
-  publication, SDK close and Cake-owned memory drains. Harness close starts before
-  the memory drains; both can appear pending concurrently.
 - `git.run`: each outstanding Git Service runner call, identified by hashed working
   directory and operation ID, without command arguments or output.
 

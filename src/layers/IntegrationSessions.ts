@@ -259,7 +259,7 @@ export const IntegrationSessionsLive = Layer.effect(
         )
           return yield* runtimeError(
             "acquire",
-            "Permanent chats require local Pi Durable and the coordinator profile",
+            "A permanent chat needs the Cake Chat profile, and starts its own sessions",
           );
         const row = runtime.sessionId && !permanent ? yield* storage.get(sessionId) : undefined;
         if (

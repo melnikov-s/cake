@@ -202,6 +202,9 @@ when the backend starts. It only reads the old files and leaves them on disk.
 - An imported message keeps its old ID, so existing links to it work. Labelled messages go under
   their to-do or topic, and older ones under one topic per day. Tool calls, reasoning, images and
   side chats that were never merged are not imported.
+- The model and reasoning level the chat used move with it, and its next session starts with them. A
+  choice the user made since is kept. Without a usable old model, the chat uses the default, and the
+  reason is logged.
 - Those side chats stay in the list and can be closed, but opening or merging one fails with an
   explanation. Their IDs end in a number instead of a UUID.
 

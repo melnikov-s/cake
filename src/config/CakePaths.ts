@@ -9,7 +9,7 @@ export interface CakePaths {
   piReviewSessions: string;
   piWidgetSessions: string;
   piSubagentSessions: string;
-  /** Pi Durable storage for the permanent Cake Chat (`coordinator.sqlite`). */
+  /** The sessions of global Cake Chat, and its old Pi Durable history. */
   cakeChat: string;
   state: string;
   prompts: string;

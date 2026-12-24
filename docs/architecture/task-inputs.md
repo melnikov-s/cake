@@ -20,7 +20,7 @@ Pasted text has an 8 MiB UTF-8 limit and retains whitespace/newlines exactly.
 - `prepareTaskInputs` applies kind-specific domain policy before Pi admission.
   Cake Chat gets only validated metadata/opaque IDs. Project Sessions get image
   parts and readable file paths; large logs are not automatically expanded.
-- The durable global runtime rejects any payload-bearing attachment, even if a
+- Global Cake Chat rejects any payload-bearing attachment, even if a
   caller bypasses the normal domain path. Explicit content access is a separate,
   session-scoped capability, never an input-admission side effect.
 - Pi owns the recipient and global transcripts. Storage documents hold inputs and

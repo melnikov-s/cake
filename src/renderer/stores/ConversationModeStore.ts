@@ -42,8 +42,7 @@ interface ConversationModeComposer {
 
 /**
  * Binds voice mode to one conversation's transcript and composer. The runtime behind it
- * (plain Pi or Pi Durable) is irrelevant here: spoken input becomes an ordinary composer
- * submission, so it follows that conversation's own queueing and delivery rules.
+ * is irrelevant here: spoken input becomes an ordinary composer submission, so it follows that conversation's own queueing and delivery rules.
  */
 export function conversationModeTarget(input: {
   sessionId: string;

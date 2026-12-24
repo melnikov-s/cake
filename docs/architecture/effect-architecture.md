@@ -700,17 +700,8 @@ commands for the same Managed Worktree, and queueing distinct Managed Worktree
 landings in FIFO order per Repository while their source preparation runs independently.
 A loading flag is presentation state, not a concurrency policy.
 
-### Diagnostic bodies and transcript image caches
+### Transcript image caches
 
-- **Cake Chat request inspection:** one in-memory cache per backend, shared by all
-  permanent chats, including after their runtimes close. It retains up to **16 MiB
-  of UTF-8 bodies** total. Pressure removes oldest bodies whole; metadata still
-  records their size, status, capture boundary, and why export is unavailable.
-  Bodies larger than the budget are never retained. Retained bodies export unchanged.
-  Metadata is limited to the latest **40 records per chat** and **32 most recently
-  captured chat histories**. Clearing one chat removes its records and bodies and
-  invalidates its in-flight capture callbacks, without clearing neighboring chats.
-  These are diagnostics, not a transcript or persistent recovery data.
 - **Vault-backed transcript images:** one cache per renderer window, up to **8 MiB
   of encoded data URLs** (including prefixes) and **128 ready URLs** across chats
   and worker transcripts. Pressure evicts the oldest unpinned URLs whole; opening

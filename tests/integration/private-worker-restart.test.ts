@@ -291,7 +291,7 @@ it.each([
         messageReadable: true,
         unforwardedDenied: true,
       });
-      // Pi Durable can also summarize earlier messages through the utility model.
+      // A chat can also summarize earlier messages through the utility model.
       const expectedRequests = requests;
       if (shutdown === "busy parent report") expect(workerRequests).toBe(1);
       expect(requests).toBeGreaterThanOrEqual(4);

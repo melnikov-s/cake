@@ -25,10 +25,9 @@ CakeRpcServer → free Cake domain Effects → outside-world Services
   boundary: they apply authoritative snapshots with `applySnapshot` and reduce
   ordered Events transactionally, using direct, batched r-state-tree Model
   mutations for incremental entity changes.
-- Regular-Pi packages stop beneath `src/services/pi`; permanent Cake Chat's
-  Durable SDK stops beneath `src/services/pi-durable`. Raw SDK values do not cross RPC.
-- Pi remains transcript authority: regular sessions use Pi session files, while
-  the permanent coordinator uses Pi Durable's SQLite adapter. Effect Streams and
+- Pi packages stop beneath `src/services/pi`. Raw SDK values do not cross RPC.
+- Pi remains transcript authority through its session files. Permanent chats also
+  keep their dialogue in `chat-memory.sqlite`. Effect Streams and
   renderer Models are projections, not new durable authorities.
 
 ## Services and operations

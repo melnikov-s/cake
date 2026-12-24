@@ -414,7 +414,6 @@ describe("Model preset settings workflow", () => {
       expect(
         within(current).getByText("Model, reasoning effort, and priority mode for this chat."),
       ).toBeDefined();
-      expect(view.container.textContent).not.toContain("Pi Durable");
       expect(within(current).getByText(model.name)).toBeDefined();
     } finally {
       view.unmount();
