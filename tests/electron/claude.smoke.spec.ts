@@ -217,9 +217,16 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
 
     // Pruning takes the tool activity out of Claude's context. Every row and the queue stay.
     const pruned = () => transcript().getByText("Tool activity removed from Claude’s context");
-    await send("/toolprune");
+    const gauge = () => page.locator('[data-slot="session-pane"] [data-context-state]');
+    await expect(gauge()).toHaveAttribute("aria-label", /\/ 200k tokens/);
+    await composer().fill("/toolp");
+    await expect(page.getByRole("option", { name: /\/toolprune/ })).toBeVisible();
+    await capture(page, "claude-toolprune-suggested");
+    await composer().press("Enter");
     await expect(pruned()).toBeVisible();
     await expect(composer()).toHaveValue("");
+    // What is left in the context is known without another reply.
+    await expect(gauge()).toHaveAttribute("aria-label", /% context used; \d+ \/ 200k tokens/);
     await expect(page.getByText("Then this", { exact: true })).toBeVisible();
     await capture(page, "claude-pruned");
 

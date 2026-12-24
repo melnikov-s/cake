@@ -839,10 +839,11 @@ it.live("suggests Claude's commands, runs them, and keeps history from before a 
         const session = yield* openSession;
         const { commands } = yield* until(
           session.handle.snapshot(),
-          (snapshot) => snapshot.commands.length > 0,
+          (snapshot) => snapshot.commands.length > 1,
         );
         // Clearing would leave Cake attached to a conversation that no longer continues.
         expect(commands.map(({ name, source }) => [name, source])).toEqual([
+          ["toolprune", "builtin"],
           ["compact", "extension"],
           ["review", "skill"],
         ]);
@@ -2025,12 +2026,26 @@ it.live("prunes tool activity from Claude's context and keeps the original and e
         yield* settledCount(session, 1);
         const original = yield* transcriptOf(fake);
         const source = yield* Effect.promise(() => readFile(original, "utf8"));
-        const { parts } = yield* handle.snapshot();
+        const { parts, usage: full } = yield* until(handle.snapshot(), ({ usage }) =>
+          Boolean(usage?.context),
+        );
+        expect(full?.context).toEqual({ tokens: 1000, contextWindow: 200000, percent: 0.5 });
         const told = userMessages(fake);
 
         expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
         const next = yield* nativeRefOf;
         expect(next).not.toBe(sessionId);
+        // The window stays on screen, and what the dialogue fills of it follows without a reply.
+        expect((yield* handle.snapshot()).usage?.context?.contextWindow).toBe(200000);
+        const { usage: measured } = yield* until(
+          handle.snapshot(),
+          ({ usage }) => usage?.context?.tokens != null,
+        );
+        expect(measured).toEqual({
+          ...full,
+          cache: undefined,
+          context: { tokens: 30, contextWindow: 200000, percent: 0 },
+        });
         // Nothing was sent to a model, and the original is exactly as it was.
         expect(userMessages(fake)).toBe(told);
         expect(yield* Effect.promise(() => readFile(original, "utf8"))).toBe(source);
@@ -2094,6 +2109,47 @@ it.live("prunes tool activity from Claude's context and keeps the original and e
           "user: And now?",
           "assistant: Echo: And now?",
         ]);
+      }),
+    );
+  }),
+);
+
+it.live("keeps the context window on screen when Claude can't start after a prune", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const { handle } = session;
+        yield* session.ask("Fix the greeting");
+        yield* until(handle.snapshot(), ({ usage }) => Boolean(usage?.context));
+        fake.set({ broken: "Out of order" });
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+        yield* Effect.sleep("500 millis");
+        const { usage, parts } = yield* handle.snapshot();
+        expect(usage?.context).toEqual({ tokens: null, contextWindow: 200000, percent: null });
+        expect(notices(parts).map(({ title }) => title)).toEqual([prunedTitle]);
+        fake.set({});
+        expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
+        yield* until(handle.snapshot(), ({ usage }) => usage?.context?.tokens === 1000);
+      }),
+    );
+  }),
+);
+
+it.live("uses a model that was chosen while Claude started after a prune", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const { handle } = session;
+        yield* session.ask("Fix the greeting");
+        fake.set({ startsAfter: 500 });
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+        yield* handle.setModel("claude", "haiku");
+        expect(controls(fake, "set_model").at(-1)).toMatchObject({ model: "haiku" });
+        expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
       }),
     );
   }),

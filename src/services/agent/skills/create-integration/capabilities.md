@@ -30,7 +30,7 @@ const snapshot = (): IntegrationSnapshot => ({
 
 ## Remove tool activity from the context
 
-Declare `toolPrune: true` and implement `pruneTools()` if you can take tool calls, results and reasoning out of the agent's context while every user and assistant message keeps its role and order. Cake then offers Tool Prune. Your integration decides how:
+Declare `toolPrune: true` and implement `pruneTools()` if you can take tool calls, results and reasoning out of the agent's context while every user and assistant message keeps its role and order. Cake then offers Tool Prune and suggests `/toolprune` in the slash menu. Your integration decides how:
 
 - **In place,** if the agent can edit its own context safely.
 - **In a new native session** otherwise. Prepare it completely, call `request.replaceNativeRef(newRef)`, and switch your live session only after that resolves. Cake keeps its own session ID, queue and cards. If it rejects, go on with the old session, because Cake will open that one again.

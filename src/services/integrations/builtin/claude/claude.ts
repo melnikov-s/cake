@@ -11,6 +11,7 @@ import type {
   IntegrationCatalog,
   IntegrationCommand,
   IntegrationOption,
+  IntegrationUsage,
   ModelSelection,
 } from "../../../../integration-sdk";
 import { readTranscript } from "./native";
@@ -57,6 +58,17 @@ export async function inUse(running: Query): Promise<InUse> {
     onSome: ({ applied }) => applied,
   });
 }
+
+/** How full the context is, by Claude Code's own estimate. This asks no model and no API. */
+export const contextIn = (running: Query): Promise<IntegrationUsage["context"]> =>
+  running.getContextUsage({ detail: "summary" }).then(
+    ({ totalTokens, rawMaxTokens, maxTokens, percentage }) => ({
+      tokens: totalTokens,
+      contextWindow: rawMaxTokens || maxTokens,
+      percent: percentage,
+    }),
+    () => undefined,
+  );
 
 /** What Claude Code reports about itself when it starts. */
 interface Report extends Pick<SDKControlInitializeResponse, "account" | "commands" | "models"> {

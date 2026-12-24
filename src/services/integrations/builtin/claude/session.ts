@@ -23,6 +23,7 @@ import type {
 import { toolPruneCommand } from "../../../../contracts/project-sessions/session-compaction";
 import {
   claudeSelection,
+  contextIn,
   inUse,
   provider,
   refuseCommand,
@@ -807,15 +808,7 @@ export class ClaudeSession implements IntegrationSession {
       this.#showUsage();
     };
     report(this.#notes.usage?.context);
-    query.getContextUsage({ detail: "summary" }).then(
-      ({ totalTokens, rawMaxTokens, maxTokens, percentage }) =>
-        report({
-          tokens: totalTokens,
-          contextWindow: rawMaxTokens || maxTokens,
-          percent: percentage,
-        }),
-      () => undefined,
-    );
+    void contextIn(query).then((context) => context && report(context));
   }
 
   // Stopping, and the queue
@@ -950,16 +943,26 @@ export class ClaudeSession implements IntegrationSession {
     const through = await writePruned(this.#claude.env, from, to, this.#latest());
     if (through === undefined) return "unchanged";
     const { usage, instructions, turn } = this.#notes;
+    const spent = usage && { tokens: usage.tokens, cost: usage.cost };
     const notes: Notes = {
       ...(instructions === undefined ? null : { instructions }),
       ...(turn ? { turn } : null),
-      // How full the context is now shows after the next reply.
-      ...(usage ? { usage: { tokens: usage.tokens, cost: usage.cost } } : null),
+      // The window is as large as before. How full it is now is measured below.
+      ...(spent
+        ? {
+            usage: {
+              ...spent,
+              ...(usage.context
+                ? { context: { ...usage.context, tokens: null, percent: null } }
+                : null),
+            },
+          }
+        : null),
       prunedFrom: {
         sessionId: from,
         through,
         at: Date.now(),
-        ...(usage ? { spent: { tokens: usage.tokens, cost: usage.cost } } : null),
+        ...(spent ? { spent } : null),
       },
     };
     const store = sessionNotes(this.#dataDir, to);
@@ -975,7 +978,20 @@ export class ClaudeSession implements IntegrationSession {
     this.#autonomous = false;
     this.#show(this.#conversation.add(prunedEntry(from, to)));
     this.#publish();
+    void this.#measurePruned();
     return "compacted";
+  }
+
+  /** Only a program that read the pruned session can tell, so the next one starts already now. */
+  async #measurePruned() {
+    // If it can't start, the next message says why.
+    const live = await this.#start().catch(() => undefined);
+    const context = live && (await contextIn(live.query));
+    const { usage } = this.#notes;
+    // A reply in the meantime was measured too.
+    if (!context || !usage || usage.context?.tokens != null) return;
+    this.#note({ usage: { ...usage, context } });
+    this.#showUsage();
   }
 
   /** The last message each way, which Claude Code may still be saving. */
@@ -1153,7 +1169,8 @@ export class ClaudeSession implements IntegrationSession {
 
   async configure(model: ModelSelection) {
     const { model: name, effort } = claudeSelection(model);
-    const live = this.#live;
+    // One that is starting was given the earlier choice.
+    const live = this.#live ?? (await this.#starting?.catch(() => undefined));
     if (live) {
       await live.query.setModel(name);
       await live.query.applyFlagSettings({ effortLevel: effort ?? null });

@@ -14,6 +14,7 @@ import {
   extensionUiEventSchema,
   integrationSlashCommand,
   sessionUsageSchema,
+  toolPruneSlashCommands,
   uiPartSchema,
   type ConversationSnapshot,
   type UiPart,
@@ -64,14 +65,26 @@ export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
 
 const noCards: SessionCards = new Map();
 
-/** An unusable suggestion is dropped, never the conversation that carried it. */
-function slashCommands(integrationId: string, commands: IntegrationSnapshot["commands"] = []) {
+/**
+ * Cake's Tool Prune if the integration can do it, then the integration's own commands, which win
+ * over it. An unusable suggestion is dropped, never the conversation that carried it.
+ */
+function slashCommands(
+  integrationId: string,
+  commands: IntegrationSnapshot["commands"] = [],
+  capabilities: IntegrationCapabilities | undefined,
+) {
   const projected = new Map<string, ReturnType<typeof integrationSlashCommand>>();
   for (const command of commands) {
     const parsed = integrationSlashCommand(integrationId, command);
     if (parsed && !projected.has(parsed.name)) projected.set(parsed.name, parsed);
   }
-  return [...projected.values()];
+  return [
+    ...(capabilities?.toolPrune
+      ? toolPruneSlashCommands.filter(({ name }) => !projected.has(name))
+      : []),
+    ...projected.values(),
+  ];
 }
 
 // A renderer projection is display data, not authority to manufacture a Cake
@@ -198,7 +211,7 @@ export function projectSnapshot(
       ? snapshot
       : {
           diagnostics: snapshot.diagnostics ?? [],
-          commands: slashCommands(binding.integrationId, snapshot.commands),
+          commands: slashCommands(binding.integrationId, snapshot.commands, capabilities),
           ...(snapshot.usage ? { usage: displayUsage(snapshot.usage) } : null),
           ...(snapshot.extensionUi
             ? { extensionUi: Struct.pick(snapshot.extensionUi, ["title", "statuses"]) }

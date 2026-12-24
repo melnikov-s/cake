@@ -744,6 +744,11 @@ const cakeBuiltinSlashCommands = [
 
 export const builtinSlashCommands = [...piBuiltinSlashCommands, ...cakeBuiltinSlashCommands];
 
+/** Cake's own command for sessions of an integration that can prune. */
+export const toolPruneSlashCommands = cakeBuiltinSlashCommands.filter(
+  (command) => command.name === "toolprune",
+);
+
 /** Commands supported by both global Cake Chat and Project Chat. */
 export const cakeChatBuiltinSlashCommands = builtinSlashCommands.filter((command) =>
   ["compact", "model", "sidechat", "schedule"].includes(command.name),

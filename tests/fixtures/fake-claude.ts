@@ -90,6 +90,8 @@ const transcript = join(directory, `${sessionId}.jsonl`);
 /** The file being continued. A session forked into another directory stays where it was made. */
 let file = transcript;
 let parent: string | null = null;
+/** The context it continues with: the messages since the latest compaction. */
+let context: Fields[] = [];
 if (resumed) {
   const { readdirSync } = await import("node:fs");
   const found = readdirSync(projects)
@@ -100,8 +102,6 @@ if (resumed) {
     process.exit(1);
   }
   file = found;
-  // The context it continues with: the messages since the latest compaction.
-  let context: Fields[] = [];
   for (const line of readFileSync(found, "utf8").split("\n").filter(Boolean)) {
     const entry = JSON.parse(line);
     if (entry.uuid) parent = entry.uuid;
@@ -895,7 +895,8 @@ function control(request_id: string, request: Fields): Fields | undefined {
     case "get_context_usage":
       return {
         categories: [],
-        totalTokens: 1000 * turns,
+        // Before its first reply, Claude Code estimates what it resumed.
+        totalTokens: turns ? 1000 * turns : 10 * context.length,
         maxTokens: 160000,
         rawMaxTokens: 200000,
         percentage: turns / 2,
