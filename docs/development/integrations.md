@@ -97,6 +97,8 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 
 **Instructions.** Claude Code loads `AGENTS.md` itself, alongside `CLAUDE.md`, so Cake removes its own copy. It keeps the copy if the user disabled the Claude plugin that reads `AGENTS.md`. Claude Code reuses the system prompt a conversation started with, so when Cake's instructions change, the next message carries the new ones.
 
+**Slash commands.** The menu shows Cake's own commands, then the integration's. `/name` and `/sidechat` work in every integration, `/model` needs `configure`, `/schedule` needs `receipts`, and `/toolprune` needs `toolPrune`. An integration's command wins over Cake's with the same name, in the menu and when it is typed. In Claude sessions that applies to Claude Code's `/model`, and to its `/schedule` skill where the account has it.
+
 **Tool Prune.** Claude Code can't remove tool activity from a conversation, so Cake continues in another Claude session:
 
 1. `prune.ts` reads what Claude has in its context: everything since the latest compaction, including its summary. It writes the user's and Claude's messages, with their IDs, roles and order, to a new transcript file next to the original. Tool calls, results, reasoning and Claude Code's own notes stay out. No model runs, and nothing is sent again as new input.
@@ -105,7 +107,7 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 
 If a step before the switch fails, the session stays with the original. Cake never changes the original, and the notice at the prune names its ID, so it can be opened with `claude --resume` or attached to Cake. Earlier rows, with their tool activity, are still read from it, but only up to the prune: `store.ts` keeps the original's last line at that time (`prunedFrom.through`), so what the original does later by itself never shows up in the pruned session, nor counts as received there.
 
-The slash menu suggests `/toolprune` in every integration that declares `toolPrune`, unless the integration has its own command with that name. Pruning needs an idle session without a running background agent. `/toolprune` can also wait in the queue. If it fails there, the conversation says so and the next message goes out anyway. In a paused queue it waits like any message, also after a restart, until the queue is resumed. The same goes for a queue that Cake paused because `claude` crashed or couldn't start, and for one that a direct prompt went past. `/toolprune` itself is never sent to Claude. Once it runs, it can't be edited, moved or removed.
+Pruning needs an idle session without a running background agent. `/toolprune` can also wait in the queue. If it fails there, the conversation says so and the next message goes out anyway. In a paused queue it waits like any message, also after a restart, until the queue is resumed. The same goes for a queue that Cake paused because `claude` crashed or couldn't start, and for one that a direct prompt went past. `/toolprune` itself is never sent to Claude. Once it runs, it can't be edited, moved or removed.
 
 The transcript format is Claude Code's own and undocumented. After a new Claude Code version, check that it still continues a pruned file, against a local stand-in for the API and never a real account.
 

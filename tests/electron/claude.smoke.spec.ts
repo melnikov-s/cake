@@ -314,6 +314,26 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await send("Are you back?");
     await expect(transcript().getByText("Echo: Are you back?")).toBeVisible({ timeout: 20_000 });
 
+    // Cake's own commands work here too.
+    await composer().fill("/");
+    for (const name of [/\/name/, /\/sidechat/, /\/schedule/])
+      await expect(page.getByRole("option", { name })).toHaveCount(1);
+    await capture(page, "claude-cake-commands");
+    await send("/name Greeting work");
+    await expect(composer()).toHaveValue("");
+    await expect(
+      page.locator(`.session-item[data-session-id="${sessionId}"]`).getByText("Greeting work"),
+    ).toBeVisible();
+    await send("/schedule 10s Check the build");
+    await expect(composer()).toHaveValue("");
+    await expect(transcript().getByText(/^Echo: [^]*Check the build/)).toBeVisible({
+      timeout: 40_000,
+    });
+    await composer().fill("/side");
+    await composer().press("Enter");
+    await expect(page.getByRole("complementary", { name: "Side chat" })).toBeVisible();
+    await capture(page, "claude-side-chat");
+
     // A project's own settings can choose another account. The session says so before it is used.
     fake.set({
       projectAccount: { tokenSource: "ANTHROPIC_AUTH_TOKEN", email: "ada@example.com" },

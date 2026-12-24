@@ -192,6 +192,7 @@ const connect = () =>
 const commands = [
   { name: "compact", description: "Shorten the conversation", argumentHint: "", builtin: true },
   { name: "clear", description: "Start over", argumentHint: "", builtin: true },
+  { name: "model", description: "Set the AI model", argumentHint: "<model>", builtin: true },
   { name: "review", description: "Review the current changes", argumentHint: "[path]" },
 ];
 const models = [

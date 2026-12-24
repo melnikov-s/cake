@@ -187,6 +187,20 @@ it("round-trips Pi parts once, including native-only context, queue and extensio
   );
 });
 
+it("offers Cake's commands that an integration supports, unless it has its own", () => {
+  const offered = (commands: readonly { name: string }[], capabilities = {}) =>
+    projectSnapshot(
+      { ...binding, integrationId: "agent" },
+      { messages: [], streaming: false, commands },
+      capabilities,
+    ).commands.map(({ name, sourceInfo }) => `${name} ${sourceInfo.source}`);
+  assert.deepEqual(offered([]), ["name Cake", "sidechat Cake"]);
+  assert.deepEqual(
+    offered([{ name: "schedule" }], { configure: true, receipts: true, toolPrune: true }),
+    ["model Cake", "name Cake", "sidechat Cake", "toolprune Cake", "schedule agent"],
+  );
+});
+
 it.effect(
   "streams ordered native updates, replaces rich state and preserves an older unpinned attachment page",
   () =>

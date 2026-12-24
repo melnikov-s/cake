@@ -12,9 +12,9 @@ import type {
 import {
   conversationSnapshotSchema,
   extensionUiEventSchema,
+  integrationBuiltinSlashCommands,
   integrationSlashCommand,
   sessionUsageSchema,
-  toolPruneSlashCommands,
   uiPartSchema,
   type ConversationSnapshot,
   type UiPart,
@@ -66,8 +66,8 @@ export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
 const noCards: SessionCards = new Map();
 
 /**
- * Cake's Tool Prune if the integration can do it, then the integration's own commands, which win
- * over it. An unusable suggestion is dropped, never the conversation that carried it.
+ * Cake's commands that work here, then the integration's own, which win over Cake's with the same
+ * name. An unusable suggestion is dropped, never the conversation that carried it.
  */
 function slashCommands(
   integrationId: string,
@@ -80,9 +80,7 @@ function slashCommands(
     if (parsed && !projected.has(parsed.name)) projected.set(parsed.name, parsed);
   }
   return [
-    ...(capabilities?.toolPrune
-      ? toolPruneSlashCommands.filter(({ name }) => !projected.has(name))
-      : []),
+    ...integrationBuiltinSlashCommands(capabilities).filter(({ name }) => !projected.has(name)),
     ...projected.values(),
   ];
 }

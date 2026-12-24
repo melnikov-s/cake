@@ -837,14 +837,18 @@ it.live("suggests Claude's commands, runs them, and keeps history from before a 
     const live = yield* cake(
       Effect.gen(function* () {
         const session = yield* openSession;
-        const { commands } = yield* until(
-          session.handle.snapshot(),
-          (snapshot) => snapshot.commands.length > 1,
+        const { commands } = yield* until(session.handle.snapshot(), (snapshot) =>
+          snapshot.commands.some(({ source }) => source === "skill"),
         );
         // Clearing would leave Cake attached to a conversation that no longer continues.
         expect(commands.map(({ name, source }) => [name, source])).toEqual([
+          ["name", "builtin"],
+          ["sidechat", "builtin"],
+          ["schedule", "builtin"],
           ["toolprune", "builtin"],
           ["compact", "extension"],
+          // Claude's own wins over Cake's.
+          ["model", "extension"],
           ["review", "skill"],
         ]);
         expect(String(yield* Effect.flip(session.handle.prompt("/clear")))).toContain(
