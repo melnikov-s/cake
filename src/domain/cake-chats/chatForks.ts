@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Option } from "effect";
+import { Clock, Context, Effect, Option, Schema } from "effect";
 import type {
   ChatNote,
   ChatNoteSave,
@@ -48,15 +48,18 @@ export type ChatForkResult =
   /** The provider could not reuse the parent's cache, so the session starts from chat memory. */
   | { readonly _tag: "Baseline"; readonly reason: string };
 
-/**
- * What the operations here need, if the chat runs on ordinary sessions. Undefined while it still
- * runs on Pi Durable, which has its own forks and side chats. The cutover deletes this question.
- */
-export const chatStorage = Effect.fn("ChatForks.chatStorage")(function* (chatId: string) {
+class ChatForkUnavailable extends Schema.TaggedError<ChatForkUnavailable>()("ChatForkUnavailable", {
+  message: Schema.String,
+}) {}
+
+/** What the operations here need. Only a backend that runs permanent chats has it. */
+export const chatStorage = Effect.gen(function* () {
   const memory = yield* Effect.serviceOption(ChatMemoryStorage);
   const bindings = yield* Effect.serviceOption(SessionBindingStorage);
-  if (Option.isNone(memory) || Option.isNone(bindings)) return undefined;
-  if (!(yield* memory.value.sources({ chatId })).length) return undefined;
+  if (Option.isNone(memory) || Option.isNone(bindings))
+    return yield* new ChatForkUnavailable({
+      message: "The memory of permanent chats is unavailable in this runtime",
+    });
   return Context.make(ChatMemoryStorage, memory.value).pipe(
     Context.add(SessionBindingStorage, bindings.value),
   );

@@ -143,15 +143,13 @@ const host: IntegrationHost = { resources: async () => ({ instructions: "" }) };
 
 /**
  * Runs permanent chats and their side chats on ordinary sessions, under the chat's own ID.
- * Everything else goes to the ordinary sessions unchanged. While this is off, Pi Durable runs
- * permanent chats. The cutover deletes the switch.
+ * Everything else goes to the ordinary sessions unchanged.
  */
 export const PermanentChatsLive = Layer.effect(
   CakeSessionRuntimes,
   Effect.gen(function* () {
     const sessions = yield* CakeSessionRuntimes;
-    const { location, onSessions } = yield* CakeChatConfiguration;
-    if (!onSessions) return sessions;
+    const { location } = yield* CakeChatConfiguration;
     const memory = yield* ChatMemoryStorage;
     const recovery = yield* RuntimeRecoveryStorage;
     const bindings = yield* SessionBindingStorage;

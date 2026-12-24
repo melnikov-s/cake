@@ -1,6 +1,7 @@
 import * as discussionSessionReferences from "../../../src/domain/discussion-sessions/discussionSessionReferences";
 import type { SessionInspectionQuery } from "../../../src/contracts/conversations/session-query-data";
 import { fork as forkAgentContext } from "../../../src/domain/subagents/agentContextFork";
+import { ChatMemoryError } from "../../../src/contracts/cake-chats/chat-memory";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,21 +14,24 @@ import {
   ChatMemoryStorage,
   makeChatMemoryStorageLive,
 } from "../../../src/services/storage/ChatMemoryStorage";
-import { configuration as chatModel, forkServices, instructions } from "../helpers/chatForkFixture";
+import {
+  emptyChatMemory,
+  configuration as chatModel,
+  forkServices,
+  instructions,
+} from "../helpers/chatForkFixture";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";
 import { SubagentEnvironment } from "../../../src/services/subagents/SubagentEnvironment";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
-import { toJsonValue } from "../../../src/utils/to-json-value";
 import { makeRuntimeRecoveryStorageTestLayer } from "../helpers/piRuntimeFixture";
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import assert from "node:assert/strict";
 import { AttachmentUploadError } from "../../../src/contracts/filesystem/attachment-uploads-errors";
-import { DurableChatError } from "../../../src/services/pi-durable/durable-chat-data";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Logger, Queue, Scope, Stream, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Queue, Scope, Stream, Schema } from "effect";
 import { DiscussionTitleRequests } from "../../../src/services/discussion-sessions/DiscussionTitleRequests";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import {
@@ -52,26 +56,16 @@ import {
   makeCakeSessionRuntimesLayer,
   type CakeSessionRuntimesAdapter,
 } from "../../../src/services/pi/CakeSessionRuntimes";
-import {
-  SessionRuntimeError,
-  type CakeSessionRuntimeSetup,
-} from "../../../src/services/integrations/CakeSessionRuntimes";
+import { type CakeSessionRuntimeSetup } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
-import {
-  SideChatHistoryBusy,
-  type SideChatHistoryMessage,
-} from "../../../src/services/pi/side-chat-history";
+import {} from "../../../src/services/pi/side-chat-history";
 import { makeProjectSessionRuntimeTestLayer } from "./projectSessionRuntimeTestLayer";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import {
-  CAKE_CHAT_SESSION_ID,
-  cakeChatSideChatSessionId,
-} from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
-import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { acquireOptions as acquireChatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
@@ -141,23 +135,16 @@ const makeLayer = (
     readonly inspectSession?: CakeSessionRuntime["inspectSession"];
     readonly investigator?: boolean;
     readonly persistedSidecar?: boolean;
-    /** The persisted side chat's address, if not a Durable one. */
     readonly sidecarSessionId?: string;
     readonly queuedUser?: boolean;
     readonly cakeChat?: boolean;
-    /** Cake Chat forks natively into this Durable conversation instead of refusing. */
-    readonly durableFork?: number;
-    readonly forkFailure?: string;
-    readonly forkSessionId?: string;
+    readonly messageConsumed?: boolean;
     readonly backendControl?: boolean;
     readonly mergeBusy?: "parent" | "source" | "both";
     readonly mergeCheck?: Deferred.Deferred<void>;
     readonly mergeQueued?: "parent" | "source";
     readonly mergeReferences?: readonly string[];
-    readonly mergeFailure?: boolean;
     readonly schedules?: ReadonlyArray<ScheduledMessage>;
-    readonly lateImportDialogue?: boolean;
-    readonly mergeGate?: { entered: Deferred.Deferred<void>; complete: Deferred.Deferred<void> };
     readonly activityGate?: { entered: Deferred.Deferred<void>; complete: Deferred.Deferred<void> };
     /** Binds parent-1 to this integration; the side chat itself stays on local Pi. */
     readonly parentIntegration?: string;
@@ -165,11 +152,7 @@ const makeLayer = (
     readonly modelPresets?: ReadonlyArray<ModelPreset>;
   } = {},
 ) => {
-  const durableFork = options.durableFork;
-  const forkedEntries: string[] = [];
   const isolatedInputs: unknown[] = [];
-  const importedHistories: unknown[] = [];
-  const importedEntries = new Set<string>();
   let storedSchedules = options.schedules ?? [];
   let scheduleSaves = 0;
   let failScheduleSave = false;
@@ -183,30 +166,6 @@ const makeLayer = (
         : [],
   );
   const queuedChats = new Set(options.mergeQueued ? [options.mergeQueued] : []);
-  const historyMessages: SideChatHistoryMessage[] = [
-    {
-      sourceEntryId: "side-user-1",
-      role: "user",
-      timestamp: 1,
-      content: [{ type: "text", text: "Which deployment option should we use?" }],
-      attachments: (options.mergeReferences ?? []).map((id) => ({
-        kind: "input",
-        id,
-        name: "notes.txt",
-        mimeType: "text/plain",
-        byteLength: 10,
-      })),
-      markdown: false,
-    },
-    {
-      sourceEntryId: "side-assistant-1",
-      role: "assistant",
-      timestamp: 2,
-      content: [{ type: "text", text: "The simpler deployment fits this project." }],
-      attachments: [],
-      markdown: true,
-    },
-  ];
   let record: DiscussionSessionRecord = {
     id: "thread-1",
     workingDirectory: options.cakeChat ? "/home" : "/project",
@@ -214,8 +173,7 @@ const makeLayer = (
     ...(options.persistedSidecar
       ? {
           sidecarSessionId:
-            options.sidecarSessionId ??
-            (options.cakeChat ? cakeChatSideChatSessionId(7) : "persisted-sidecar"),
+            options.sidecarSessionId ?? (options.cakeChat ? sideChatId : "persisted-sidecar"),
           ...(options.cakeChat
             ? {}
             : { sidecarSessionFile: "/cake/reviews/thread-1/persisted-sidecar.jsonl" }),
@@ -249,7 +207,6 @@ const makeLayer = (
   const systemPromptIntegrations: string[] = [];
   let parentIndexRefreshes = 0;
   let inspections = 0;
-  let lateImportDialogue = options.lateImportDialogue;
   const createdRecords: Array<{ workingDirectory: string; parentSessionId: string }> = [];
   const linkedSidecars: string[] = [];
   const runtime = (options: CakeSessionRuntimeSetup): CakeSessionRuntime => {
@@ -263,30 +220,6 @@ const makeLayer = (
       sessionFile,
       get streaming() {
         return busyChats.has(sessionId === CAKE_CHAT_SESSION_ID ? "parent" : "source");
-      },
-      exportSideChatHistory: async () => ({
-        sourceSessionId: sessionId,
-        inputReferenceIds: [...(mergeOptions.mergeReferences ?? [])],
-        messages: historyMessages,
-      }),
-      importSideChatHistory: async (history) => {
-        if (lateImportDialogue) {
-          lateImportDialogue = false;
-          historyMessages.push({ ...historyMessages[1]!, sourceEntryId: "during-import" });
-          options.onEvent({ type: "streaming", sessionId, streaming: false });
-          throw new SideChatHistoryBusy({ message: "Source changed during import" });
-        }
-        if (mergeOptions.mergeGate) {
-          await Effect.runPromise(Deferred.succeed(mergeOptions.mergeGate.entered, undefined));
-          await Effect.runPromise(Deferred.await(mergeOptions.mergeGate.complete));
-        }
-        if (mergeOptions.mergeFailure) throw new Error("Import failed");
-        importedHistories.push(history);
-        const newEntries = history.messages.filter(
-          (entry) => !importedEntries.has(entry.sourceEntryId),
-        );
-        for (const entry of newEntries) importedEntries.add(entry.sourceEntryId);
-        return { importedMessages: newEntries.length };
       },
       getReviewParentContext: options.directSessionDir
         ? undefined
@@ -380,6 +313,7 @@ const makeLayer = (
       },
       updateQueuedMessage: async () => ({ steering: [], followUp: [] }),
       removeQueuedMessage: async (partId) => {
+        if (mergeOptions.messageConsumed) throw new Error("Already consumed");
         queueOperations.push(`${sessionId}:remove:${partId}`);
         return { steering: [], followUp: [] };
       },
@@ -429,20 +363,8 @@ const makeLayer = (
       setPiSetting: async () => undefined,
       recordReviewRun: () => undefined,
       rename: async () => undefined,
-      fork: async (entryId) => {
-        if (sessionId !== CAKE_CHAT_SESSION_ID)
-          return { sessionId: "fork", sessionFile: "/fork.jsonl", artifactPointers: [] };
-        forkedEntries.push(entryId);
-        if (entryId !== cakeChatAnchor.entryId)
-          throw new Error("That Cake Chat message is no longer available");
-        if (mergeOptions.forkFailure) throw new Error(mergeOptions.forkFailure);
-        if (durableFork === undefined && mergeOptions.forkSessionId === undefined)
-          throw new Error("Durable fork is unavailable");
-        return {
-          sessionId: mergeOptions.forkSessionId ?? cakeChatSideChatSessionId(durableFork ?? 7),
-          sessionFile: "/cake/cake-chat/coordinator.sqlite",
-          artifactPointers: [],
-        };
+      fork: async () => {
+        return { sessionId: "fork", sessionFile: "/fork.jsonl", artifactPointers: [] };
       },
       toolPrune: async () => ({ sessionId: "toolPrune", sessionFile: "/toolPrune.jsonl" }),
       navigate: async () => undefined,
@@ -541,16 +463,6 @@ const makeLayer = (
   };
   return {
     layer: Layer.mergeAll(
-      Layer.mock(CakeChatDurable, {
-        inspectSideChatMessages: (_directory, _sessionId, query) =>
-          mergeOptions.inspectSession
-            ? Effect.promise(() =>
-                mergeOptions.inspectSession
-                  ? mergeOptions.inspectSession(query)
-                  : Promise.reject(new Error("Unexpected message inspection")),
-              )
-            : Effect.die("Unexpected message inspection"),
-      }),
       AgentControlTestLive,
       DiscussionTitleRequests.layer,
       SessionCatalogChanges.layer,
@@ -600,6 +512,15 @@ const makeLayer = (
       ...(options.mergeReferences
         ? [
             fakeTaskInputStorage({
+              list: (_owner, { after } = {}) => {
+                const from = after === undefined ? 0 : Number(after);
+                const all = options.mergeReferences ?? [];
+                const page = all.slice(from, from + 20);
+                return Effect.succeed({
+                  references: page.map((id) => ({ ...attachmentReference, id })),
+                  nextAfter: from + 20 < all.length ? String(from + 20) : null,
+                });
+              },
               authorizeForward: (owner, refs, recipient) =>
                 Effect.sync(() => {
                   forwardedInputs.push({ owner, refs, recipient });
@@ -696,10 +617,7 @@ const makeLayer = (
     parentIndexRefreshes: () => parentIndexRefreshes,
     createdRecords,
     linkedSidecars,
-    forkedEntries,
     isolatedInputs,
-    importedHistories,
-    historyMessages,
     savedSchedules: () => storedSchedules,
     scheduleSaves: () => scheduleSaves,
     failNextScheduleSave: () => {
@@ -708,7 +626,7 @@ const makeLayer = (
     settleChat: (chat: "parent" | "source") => {
       busyChats.delete(chat);
       queuedChats.delete(chat);
-      const sessionId = chat === "parent" ? CAKE_CHAT_SESSION_ID : cakeChatSideChatSessionId(7);
+      const sessionId = chat === "parent" ? CAKE_CHAT_SESSION_ID : sideChatId;
       runtimeOptions
         .find((options) => options.sessionId === sessionId)
         ?.onEvent({ type: "streaming", sessionId, streaming: false });
@@ -744,371 +662,7 @@ const assembleCakeChat = Effect.gen(function* () {
   return scope;
 });
 
-describe("Cake Chat side-chat merge", () => {
-  const target = {
-    workingDirectory: "/home",
-    parentSessionId: CAKE_CHAT_SESSION_ID,
-    threadId: "thread-1",
-  };
-
-  const source = cakeChatSideChatSessionId(7);
-  const sourceSchedule: ScheduledMessage = {
-    id: "44ee6b4e-e2f5-4103-b0d1-fc1fa91c5b60",
-    targetSessionId: source,
-    createdBySessionId: source,
-    text: "Check the build",
-    sendAt: "2026-02-02T09:00:00.000Z",
-    createdAt: "2026-02-01T09:00:00.000Z",
-    repeatEverySeconds: 600,
-    repeatUntil: "2026-03-01T09:00:00.000Z",
-  };
-
-  it.effect(
-    "merges and resolves a source with no schedules without writing schedule storage",
-    () => {
-      const fixture = makeLayer({ cakeChat: true, persistedSidecar: true });
-      return Effect.gen(function* () {
-        yield* assembleCakeChat;
-        const result = yield* discussionSessions.merge(target);
-        assert.deepEqual(result, { importedMessages: 2 });
-        assert.deepEqual(fixture.importedHistories, [
-          {
-            sourceSessionId: cakeChatSideChatSessionId(7),
-            inputReferenceIds: [],
-            messages: fixture.historyMessages,
-            threadId: "thread-1",
-            title: "Side chat",
-          },
-        ]);
-        assert.deepEqual(fixture.prompts, []);
-        assert.equal(fixture.record().status, "resolved");
-        assert.equal(fixture.scheduleSaves(), 0);
-      }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-    },
-  );
-
-  it.effect(
-    "moves source schedules without replacing destination schedules, even after an import-only retry",
-    () => {
-      const pending: ScheduledMessage = {
-        ...sourceSchedule,
-        id: "7bca8eb0-65a6-4233-8a28-0cdfaf97157a",
-        text: "Check the deployment",
-        pendingOccurrenceId: "awaiting-receipt",
-        cancelRequested: true,
-        deliveryError: "Previous delivery error",
-      };
-      const existing = {
-        ...sourceSchedule,
-        id: "876070c8-58bb-4395-b656-a33eefcd860c",
-        targetSessionId: target.parentSessionId,
-        text: "Already in main chat",
-      };
-      const fixture = makeLayer({
-        cakeChat: true,
-        persistedSidecar: true,
-        schedules: [sourceSchedule, pending, existing],
-      });
-      return Effect.gen(function* () {
-        yield* scheduledMessages.initialize();
-        yield* assembleCakeChat;
-        fixture.failNextScheduleSave();
-        const error = yield* discussionSessions.merge(target).pipe(Effect.flip);
-        assert.match(
-          error.message,
-          /Dialogue was imported, but schedules could not be moved.*Disk unavailable/,
-        );
-        assert.equal(fixture.record().status, "open");
-        assert.deepEqual(fixture.savedSchedules(), [sourceSchedule, pending, existing]);
-        assert.deepEqual(yield* scheduledMessages.list(source), [sourceSchedule, pending]);
-        assert.deepEqual(yield* discussionSessions.merge(target), { importedMessages: 0 });
-        assert.equal(fixture.record().status, "resolved");
-        assert.deepEqual(yield* scheduledMessages.list(source), []);
-        assert.deepEqual(yield* scheduledMessages.list(target.parentSessionId), [
-          { ...sourceSchedule, targetSessionId: target.parentSessionId },
-          {
-            ...pending,
-            targetSessionId: target.parentSessionId,
-            pendingOccurrenceSessionId: source,
-          },
-          existing,
-        ]);
-        yield* discussionSessions.merge(target);
-        assert.equal(fixture.scheduleSaves(), 1);
-        assert.deepEqual(fixture.savedSchedules(), yield* scheduledMessages.list());
-        assert.deepEqual(fixture.prompts, []);
-      }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-    },
-  );
-
-  it.effect(
-    "accepts a schedule addressed to the actual native Side Chat and moves it on merge",
-    () => {
-      const fixture = makeLayer({ cakeChat: true, persistedSidecar: true });
-      return Effect.gen(function* () {
-        yield* scheduledMessages.initialize();
-        yield* assembleCakeChat;
-        const scheduled = yield* scheduledMessages.schedule({
-          targetSessionId: source,
-          text: "Check the build",
-          sendAt: "2099-02-02T09:00:00.000Z",
-        });
-        yield* discussionSessions.merge(target);
-        assert.deepEqual(fixture.savedSchedules(), [
-          { ...scheduled, targetSessionId: target.parentSessionId },
-        ]);
-      }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-    },
-  );
-
-  for (const activity of ["parent", "source", "both", "queued-parent", "queued-source"] as const) {
-    it.effect(
-      `queues merging during ${activity} activity without interrupting or losing late dialogue`,
-      () =>
-        Effect.gen(function* () {
-          const mergeCheck = yield* Deferred.make<void>();
-          const fixture = makeLayer({
-            cakeChat: true,
-            persistedSidecar: true,
-            mergeCheck,
-            schedules: [sourceSchedule],
-            ...(activity === "queued-parent"
-              ? { mergeQueued: "parent" as const }
-              : activity === "queued-source"
-                ? { mergeQueued: "source" as const }
-                : { mergeBusy: activity }),
-          });
-          yield* Effect.gen(function* () {
-            yield* scheduledMessages.initialize();
-            yield* assembleCakeChat;
-            const merging = yield* discussionSessions.merge(target).pipe(Effect.forkChild);
-            yield* Deferred.await(mergeCheck);
-            assert.deepEqual(fixture.importedHistories, []);
-            assert.equal(fixture.record().status, "open");
-            assert.deepEqual(fixture.savedSchedules(), [sourceSchedule]);
-            fixture.historyMessages.push({
-              ...fixture.historyMessages[1]!,
-              sourceEntryId: "late-answer",
-            });
-            fixture.settleChat("parent");
-            fixture.settleChat("source");
-            yield* Fiber.join(merging);
-            assert.equal(fixture.importedHistories.length, 1);
-            assert.deepEqual(fixture.importedHistories[0], {
-              sourceSessionId: cakeChatSideChatSessionId(7),
-              inputReferenceIds: [],
-              messages: fixture.historyMessages,
-              threadId: "thread-1",
-              title: "Side chat",
-            });
-            assert.deepEqual(fixture.prompts, []);
-            assert.deepEqual(fixture.queueOperations, []);
-            assert.equal(fixture.record().status, "resolved");
-            assert.deepEqual(fixture.savedSchedules(), [
-              { ...sourceSchedule, targetSessionId: target.parentSessionId },
-            ]);
-          }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-        }),
-    );
-  }
-
-  it.effect("cancels a queued merge without resolving or consuming dialogue", () =>
-    Effect.gen(function* () {
-      const mergeCheck = yield* Deferred.make<void>();
-      const fixture = makeLayer({
-        cakeChat: true,
-        persistedSidecar: true,
-        mergeBusy: "source",
-        mergeCheck,
-      });
-      yield* Effect.gen(function* () {
-        yield* assembleCakeChat;
-        const merging = yield* discussionSessions.merge(target).pipe(Effect.forkChild);
-        yield* Deferred.await(mergeCheck);
-        yield* Fiber.interrupt(merging);
-        fixture.settleChat("source");
-        assert.equal(fixture.record().status, "open");
-        assert.equal(fixture.importedHistories.length, 0);
-        assert.equal(fixture.historyMessages.length, 2);
-        yield* discussionSessions.merge(target);
-        assert.equal(fixture.importedHistories.length, 1);
-      }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-    }),
-  );
-
-  it.effect("retries a safe-boundary race using buffered activity and fresh dialogue", () => {
-    const fixture = makeLayer({ cakeChat: true, persistedSidecar: true, lateImportDialogue: true });
-    return Effect.gen(function* () {
-      yield* assembleCakeChat;
-      yield* discussionSessions.merge(target);
-      assert.equal(fixture.importedHistories.length, 1);
-      assert.equal(fixture.historyMessages.at(-1)?.sourceEntryId, "during-import");
-      assert.deepEqual(fixture.prompts, []);
-      assert.equal(fixture.record().status, "resolved");
-    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-  });
-
-  it.effect("grants retained attachments to the actual parent before importing", () => {
-    const mergeReferences = Array.from(
-      { length: 21 },
-      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-    );
-    const fixture = makeLayer({ cakeChat: true, persistedSidecar: true, mergeReferences });
-    return Effect.gen(function* () {
-      yield* assembleCakeChat;
-      yield* discussionSessions.merge(target);
-      assert.deepEqual(fixture.forwardedInputs, [
-        {
-          owner: cakeChatSideChatSessionId(7),
-          refs: mergeReferences.slice(0, 20),
-          recipient: CAKE_CHAT_SESSION_ID,
-        },
-        {
-          owner: cakeChatSideChatSessionId(7),
-          refs: mergeReferences.slice(20),
-          recipient: CAKE_CHAT_SESSION_ID,
-        },
-      ]);
-      assert.deepEqual(fixture.grantedInputs, [
-        {
-          recipient: CAKE_CHAT_SESSION_ID,
-          refs: mergeReferences.slice(0, 20).map((ref) => `grant:${ref}`),
-        },
-        { recipient: CAKE_CHAT_SESSION_ID, refs: [`grant:${mergeReferences[20]}`] },
-      ]);
-      assert.equal(fixture.importedHistories.length, 1);
-    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-  });
-
-  it.effect("does not resolve while the dialogue import is pending", () =>
-    Effect.gen(function* () {
-      const mergeGate = {
-        entered: yield* Deferred.make<void>(),
-        complete: yield* Deferred.make<void>(),
-      };
-      const fixture = makeLayer({ cakeChat: true, persistedSidecar: true, mergeGate });
-      yield* Effect.gen(function* () {
-        yield* assembleCakeChat;
-        const merge = yield* discussionSessions.merge(target).pipe(Effect.forkChild);
-        yield* Deferred.await(mergeGate.entered);
-        assert.equal(fixture.record().status, "open");
-        yield* Deferred.succeed(mergeGate.complete, undefined);
-        yield* Fiber.join(merge);
-        assert.equal(fixture.record().status, "resolved");
-      }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-    }),
-  );
-
-  it.effect("surfaces import failures without resolving or prompting", () => {
-    const fixture = makeLayer({
-      cakeChat: true,
-      persistedSidecar: true,
-      mergeFailure: true,
-      schedules: [sourceSchedule],
-    });
-    return Effect.gen(function* () {
-      yield* scheduledMessages.initialize();
-      yield* assembleCakeChat;
-      const error = yield* discussionSessions.merge(target).pipe(Effect.flip);
-      assert.match(error.message, /Import failed/);
-      assert.deepEqual(fixture.savedSchedules(), [sourceSchedule]);
-      assert.equal(fixture.scheduleSaves(), 0);
-      assert.deepEqual(fixture.importedHistories, []);
-      assert.deepEqual(fixture.prompts, []);
-      assert.equal(fixture.record().status, "open");
-    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-  });
-
-  it.effect("does not merge coding-session discussions or unstarted side chats", () => {
-    const fixture = makeLayer({ cakeChat: true });
-    return Effect.gen(function* () {
-      const coding = yield* discussionSessions
-        .merge({ ...target, parentSessionId: "parent-1" })
-        .pipe(Effect.flip);
-      assert.match(coding.message, /Only Project Chat and Cake Chat/);
-      const unstarted = yield* discussionSessions.merge(target).pipe(Effect.flip);
-      assert.match(unstarted.message, /no conversation/);
-      assert.deepEqual(fixture.importedHistories, []);
-    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-  });
-});
-
-describe("native Side Chat control routing", () => {
-  it.effect(
-    "reads saved Side Chat originals and forwarding metadata without assembling or resuming a runtime",
-    () => {
-      const sessionId = cakeChatSideChatSessionId(7);
-      const ref = messageReference(sessionId, "42");
-      const message = {
-        ref,
-        link: ref,
-        sessionId,
-        entryId: "42",
-        parentId: null,
-        timestamp: "2026-01-01",
-        role: "assistant",
-        active: true,
-        inputRefs: [],
-        hasImages: false,
-      };
-      const queries: string[] = [];
-      const fixture = makeLayer({
-        cakeChat: true,
-        persistedSidecar: true,
-        inspectSession: async (query) => {
-          queries.push(query.kind);
-          return toJsonValue(
-            query.kind === "messages-list"
-              ? {
-                  sessionId,
-                  branch: "all",
-                  messages: [message],
-                  total: 1,
-                  offset: 0,
-                  nextOffset: null,
-                }
-              : {
-                  message,
-                  text: "Exact original report",
-                  totalChars: 21,
-                  offset: 0,
-                  nextOffset: null,
-                  truncated: false,
-                },
-          );
-        },
-      });
-      return Effect.gen(function* () {
-        // No sidecar or permanent-chat runtime has been assembled in this process yet.
-        const original = yield* messageReferences.read({ ref });
-        expect(original.text).toBe("Exact original report");
-        const forwarded = yield* describeMessageReferences([ref]);
-        expect(forwarded).toEqual([message]);
-        expect(queries).toEqual(["messages-read", "messages-list"]);
-        expect(fixture.options).toEqual([]);
-        expect(fixture.createdRecords).toEqual([]);
-      }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-    },
-  );
-
-  it.effect("stops a running native fork without Project Session lookup or a renderer", () => {
-    const fixture = makeLayer({ cakeChat: true, persistedSidecar: true, mergeBusy: "source" });
-    const sessionId = cakeChatSideChatSessionId(7);
-    return Effect.gen(function* () {
-      const result = yield* agentControl.invoke(
-        "sessions.abort",
-        { sessionId, reason: "Preserve recovered work" },
-        { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
-      );
-      expect(result).toMatchObject({ ok: true, status: "stopping", target: { sessionId } });
-      expect(fixture.queueOperations).toContain(`${sessionId}:abort`);
-      expect(fixture.record().status).toBe("open");
-      expect(fixture.createdRecords).toEqual([]);
-    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
-  });
-});
-
-/** Global Cake Chat on ordinary sessions: "running" has answered once. */
+/** Global Cake Chat: its session "running" has answered once. */
 const onSessions = Effect.gen(function* () {
   const memory = yield* ChatMemoryStorage;
   const chat = { chatId: CAKE_CHAT_SESSION_ID };
@@ -1145,35 +699,279 @@ const withMemory = (
     return { ...services, layer };
   });
 
-describe("side chats of a chat on ordinary sessions", () => {
-  const sideChatId = memorySideChatId(CAKE_CHAT_SESSION_ID);
-  const scope = { chatId: CAKE_CHAT_SESSION_ID, sideChatId };
-  const target = {
-    workingDirectory: "/home",
-    parentSessionId: CAKE_CHAT_SESSION_ID,
-    threadId: "thread-1",
+const inMemory =
+  (fixture: ReturnType<typeof makeLayer>) =>
+  <A, E, R>(use: Effect.Effect<A, E, R>) =>
+    withMemory(fixture).pipe(
+      Effect.flatMap(({ layer }) => use.pipe(Effect.provide(layer))),
+      Effect.scoped,
+    );
+
+const reviewPaths = {
+  agentSessionDirectory: () => "/reviews",
+  reviewContextPath: () => "/review.md",
+  discussionParentContextPath: () => "/parent.md",
+};
+const sideChatId = memorySideChatId(CAKE_CHAT_SESSION_ID, "5e7a1c0a-1111-4000-8000-000000000007");
+const scope = { chatId: CAKE_CHAT_SESSION_ID, sideChatId };
+const target = {
+  workingDirectory: "/home",
+  parentSessionId: CAKE_CHAT_SESSION_ID,
+  threadId: "thread-1",
+};
+const sideChat = (options: Parameters<typeof makeLayer>[0] = {}) =>
+  makeLayer({ cakeChat: true, persistedSidecar: true, ...options });
+const askSideChat = (turnId: string, createdAt: number, text: string) =>
+  rememberUserMessage(scope, {
+    turnId,
+    createdAt,
+    text,
+    sourceSessionId: "side-session",
+    subject: { _tag: "Topic", id: "topic-main" },
+  });
+/** A side chat with one message, opened from Cake Chat. */
+const discussed = Effect.gen(function* () {
+  yield* onSessions;
+  yield* (yield* ChatMemoryStorage).startSource({
+    ...scope,
+    sessionId: "side-session",
+    integration: "pi",
+    startedAt: 3,
+    reason: "fork",
+  });
+  yield* askSideChat("s1", 4, "Side question");
+  yield* assembleCakeChat;
+});
+/** What the main chat remembers of the subject both talk about. */
+const mainDialogue = Effect.gen(function* () {
+  const memory = yield* ChatMemoryStorage;
+  const page = yield* memory.subjectMessages({ subjectId: "topic-main", limit: 10 });
+  return page.messages.map(({ text }) => text);
+});
+const unmerged = ["Main question", "Main answer"];
+
+describe("Cake Chat side-chat merge", () => {
+  const sourceSchedule: ScheduledMessage = {
+    id: "44ee6b4e-e2f5-4103-b0d1-fc1fa91c5b60",
+    targetSessionId: sideChatId,
+    createdBySessionId: sideChatId,
+    text: "Check the build",
+    sendAt: "2026-02-02T09:00:00.000Z",
+    createdAt: "2026-02-01T09:00:00.000Z",
+    repeatEverySeconds: 600,
+    repeatUntil: "2026-03-01T09:00:00.000Z",
   };
-  const sideChat = () =>
-    makeLayer({ cakeChat: true, persistedSidecar: true, sidecarSessionId: sideChatId });
-  const discussed = Effect.gen(function* () {
-    yield* onSessions;
-    yield* (yield* ChatMemoryStorage).startSource({
-      ...scope,
-      sessionId: "side-session",
-      integration: "pi",
-      startedAt: 3,
-      reason: "fork",
-    });
-    yield* rememberUserMessage(scope, {
-      turnId: "s1",
-      createdAt: 4,
-      text: "Side question",
-      sourceSessionId: "side-session",
-      subject: { _tag: "Topic", id: "topic-main" },
-    });
-    yield* assembleCakeChat;
+
+  it.effect(
+    "moves source schedules without replacing destination schedules, even after a retry",
+    () => {
+      const pending: ScheduledMessage = {
+        ...sourceSchedule,
+        id: "7bca8eb0-65a6-4233-8a28-0cdfaf97157a",
+        text: "Check the deployment",
+        pendingOccurrenceId: "awaiting-receipt",
+        cancelRequested: true,
+        deliveryError: "Previous delivery error",
+      };
+      const existing = {
+        ...sourceSchedule,
+        id: "876070c8-58bb-4395-b656-a33eefcd860c",
+        targetSessionId: target.parentSessionId,
+        text: "Already in main chat",
+      };
+      const fixture = sideChat({ schedules: [sourceSchedule, pending, existing] });
+      return Effect.gen(function* () {
+        yield* scheduledMessages.initialize();
+        yield* discussed;
+        fixture.failNextScheduleSave();
+        const error = yield* discussionSessions.merge(target).pipe(Effect.flip);
+        assert.match(
+          error.message,
+          /Dialogue was imported, but schedules could not be moved.*Disk unavailable/,
+        );
+        assert.equal(fixture.record().status, "open");
+        assert.deepEqual(fixture.savedSchedules(), [sourceSchedule, pending, existing]);
+        assert.deepEqual(yield* scheduledMessages.list(sideChatId), [sourceSchedule, pending]);
+        assert.deepEqual(yield* discussionSessions.merge(target), { importedMessages: 0 });
+        assert.deepEqual(yield* mainDialogue, [...unmerged, "Side question"]);
+        assert.equal(fixture.record().status, "resolved");
+        assert.deepEqual(yield* scheduledMessages.list(sideChatId), []);
+        assert.deepEqual(yield* scheduledMessages.list(target.parentSessionId), [
+          { ...sourceSchedule, targetSessionId: target.parentSessionId },
+          {
+            ...pending,
+            targetSessionId: target.parentSessionId,
+            pendingOccurrenceSessionId: sideChatId,
+          },
+          existing,
+        ]);
+        yield* discussionSessions.merge(target);
+        assert.equal(fixture.scheduleSaves(), 1);
+        assert.deepEqual(fixture.savedSchedules(), yield* scheduledMessages.list());
+        assert.deepEqual(fixture.prompts, []);
+      }).pipe(inMemory(fixture));
+    },
+  );
+
+  it.effect("accepts a schedule addressed to a side chat and moves it on merge", () => {
+    const fixture = sideChat();
+    return Effect.gen(function* () {
+      yield* scheduledMessages.initialize();
+      yield* discussed;
+      const scheduled = yield* scheduledMessages.schedule({
+        targetSessionId: sideChatId,
+        text: "Check the build",
+        sendAt: "2099-02-02T09:00:00.000Z",
+      });
+      yield* discussionSessions.merge(target);
+      assert.deepEqual(fixture.savedSchedules(), [
+        { ...scheduled, targetSessionId: target.parentSessionId },
+      ]);
+    }).pipe(inMemory(fixture));
   });
 
+  for (const activity of ["parent", "source", "both", "queued-parent", "queued-source"] as const) {
+    it.effect(
+      `queues merging during ${activity} activity without interrupting or losing late dialogue`,
+      () =>
+        Effect.gen(function* () {
+          const mergeCheck = yield* Deferred.make<void>();
+          const fixture = sideChat({
+            mergeCheck,
+            schedules: [sourceSchedule],
+            ...(activity === "queued-parent"
+              ? { mergeQueued: "parent" as const }
+              : activity === "queued-source"
+                ? { mergeQueued: "source" as const }
+                : { mergeBusy: activity }),
+          });
+          yield* Effect.gen(function* () {
+            yield* scheduledMessages.initialize();
+            yield* discussed;
+            const merging = yield* discussionSessions.merge(target).pipe(Effect.forkChild);
+            yield* Deferred.await(mergeCheck);
+            assert.deepEqual(yield* mainDialogue, unmerged);
+            assert.equal(fixture.record().status, "open");
+            assert.deepEqual(fixture.savedSchedules(), [sourceSchedule]);
+            yield* askSideChat("s2", 5, "Late question");
+            fixture.settleChat("parent");
+            fixture.settleChat("source");
+            yield* Fiber.join(merging);
+            assert.deepEqual(yield* mainDialogue, [...unmerged, "Side question", "Late question"]);
+            assert.deepEqual(fixture.prompts, []);
+            assert.deepEqual(fixture.queueOperations, []);
+            assert.equal(fixture.record().status, "resolved");
+            assert.deepEqual(fixture.savedSchedules(), [
+              { ...sourceSchedule, targetSessionId: target.parentSessionId },
+            ]);
+          }).pipe(inMemory(fixture));
+        }),
+    );
+  }
+
+  it.effect("cancels a queued merge without resolving or moving dialogue", () =>
+    Effect.gen(function* () {
+      const mergeCheck = yield* Deferred.make<void>();
+      const fixture = sideChat({ mergeBusy: "source", mergeCheck });
+      yield* Effect.gen(function* () {
+        yield* discussed;
+        const merging = yield* discussionSessions.merge(target).pipe(Effect.forkChild);
+        yield* Deferred.await(mergeCheck);
+        yield* Fiber.interrupt(merging);
+        fixture.settleChat("source");
+        assert.equal(fixture.record().status, "open");
+        assert.deepEqual(yield* mainDialogue, unmerged);
+        yield* discussionSessions.merge(target);
+        assert.deepEqual(yield* mainDialogue, [...unmerged, "Side question"]);
+      }).pipe(inMemory(fixture));
+    }),
+  );
+
+  it.effect("grants retained attachments to the actual parent", () => {
+    const mergeReferences = Array.from(
+      { length: 21 },
+      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    );
+    const fixture = sideChat({ mergeReferences });
+    return Effect.gen(function* () {
+      yield* discussed;
+      yield* discussionSessions.merge(target);
+      const pages = [mergeReferences.slice(0, 20), mergeReferences.slice(20)];
+      assert.deepEqual(
+        fixture.forwardedInputs,
+        pages.map((refs) => ({ owner: sideChatId, refs, recipient: CAKE_CHAT_SESSION_ID })),
+      );
+      assert.deepEqual(
+        fixture.grantedInputs,
+        pages.map((refs) => ({
+          recipient: CAKE_CHAT_SESSION_ID,
+          refs: refs.map((ref) => `grant:${ref}`),
+        })),
+      );
+      assert.deepEqual(yield* mainDialogue, [...unmerged, "Side question"]);
+    }).pipe(inMemory(fixture));
+  });
+
+  it.effect("surfaces storage failures without resolving, prompting or moving schedules", () => {
+    const fixture = sideChat({ schedules: [sourceSchedule] });
+    return Effect.gen(function* () {
+      yield* scheduledMessages.initialize();
+      yield* discussed;
+      const memory = yield* ChatMemoryStorage;
+      const error = yield* discussionSessions.merge(target).pipe(
+        Effect.provideService(ChatMemoryStorage, {
+          ...memory,
+          mergeSideChat: () => Effect.die(new Error("Unexpected call")),
+          sideChatMessages: () =>
+            Effect.fail(
+              new ChatMemoryError({ operation: "sideChatMessages", message: "Disk full" }),
+            ),
+        }),
+        Effect.flip,
+      );
+      assert.match(error.message, /Disk full/);
+      assert.deepEqual(fixture.savedSchedules(), [sourceSchedule]);
+      assert.equal(fixture.scheduleSaves(), 0);
+      assert.deepEqual(yield* mainDialogue, unmerged);
+      assert.deepEqual(fixture.prompts, []);
+      assert.equal(fixture.record().status, "open");
+    }).pipe(inMemory(fixture));
+  });
+
+  it.effect("does not merge coding-session discussions or unstarted side chats", () => {
+    const fixture = makeLayer({ cakeChat: true });
+    return Effect.gen(function* () {
+      const coding = yield* discussionSessions
+        .merge({ ...target, parentSessionId: "parent-1" })
+        .pipe(Effect.flip);
+      assert.match(coding.message, /Only Project Chat and Cake Chat/);
+      const unstarted = yield* discussionSessions.merge(target).pipe(Effect.flip);
+      assert.match(unstarted.message, /no conversation/);
+    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
+  });
+});
+
+it.effect("stops a running side chat without Project Session lookup or a renderer", () => {
+  const fixture = sideChat({ mergeBusy: "source" });
+  return Effect.gen(function* () {
+    yield* discussed;
+    const result = yield* agentControl.invoke(
+      "sessions.abort",
+      { sessionId: sideChatId, reason: "Preserve recovered work" },
+      { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      status: "stopping",
+      target: { sessionId: sideChatId },
+    });
+    expect(fixture.queueOperations).toContain(`${sideChatId}:abort`);
+    expect(fixture.record().status).toBe("open");
+    expect(fixture.createdRecords).toEqual([]);
+  }).pipe(inMemory(fixture));
+});
+
+describe("permanent chat side chats", () => {
   it.effect("starts from a fork of the chat's session, kept beside it", () =>
     Effect.gen(function* () {
       const fixture = makeLayer({ cakeChat: true });
@@ -1197,8 +995,6 @@ describe("side chats of a chat on ordinary sessions", () => {
           sessionDir: "/cake/cake-chat",
         });
         expect(fixture.prompts.map(([text]) => text)).toEqual(["Hi"]);
-        // Not a Durable fork.
-        expect(fixture.forkedEntries).toEqual([]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped),
   );
@@ -1227,6 +1023,9 @@ describe("side chats of a chat on ordinary sessions", () => {
           });
         const inspect = (query: SessionInspectionQuery) =>
           discussionSessionReferences.inspectMessages(sideChatId, query);
+        const ref = messageReference(sideChatId, "m0");
+        expect((yield* messageReferences.read({ ref })).text).toBe("First");
+        expect(yield* describeMessageReferences([ref])).toMatchObject([{ entryId: "m0" }]);
         expect(yield* inspect({ kind: "messages-list" })).toMatchObject({
           sessionId: sideChatId,
           total: 2,
@@ -1258,9 +1057,9 @@ describe("side chats of a chat on ordinary sessions", () => {
           "Side question",
         ]);
         expect(yield* memory.pendingNotes(CAKE_CHAT_SESSION_ID)).toHaveLength(1);
-        // The agents are not asked anything, and Durable gets nothing.
+        // The agents are not asked anything.
         expect(fixture.prompts).toEqual([]);
-        expect(fixture.importedHistories).toEqual([]);
+        expect(fixture.scheduleSaves()).toBe(0);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped),
   );
@@ -1307,7 +1106,7 @@ const researchCheckout = Layer.mergeAll(
   }),
 );
 
-describe("subagent forks of a chat on ordinary sessions", () => {
+describe("permanent chat subagent forks", () => {
   it.effect.each([
     { start: "its session", capabilities: {}, forked: true },
     { start: "chat memory", capabilities: { fork: false }, forked: false },
@@ -1398,7 +1197,6 @@ describe("agent-owned context-fork tool boundary", () => {
     (sessionId) =>
       Effect.gen(function* () {
         const fixture = makeLayer({ cakeChat: true, investigator: true });
-        const seeds: string[] = [];
         yield* Effect.gen(function* () {
           const options = yield* acquireChatOptions({
             configuration: {
@@ -1456,7 +1254,6 @@ describe("agent-owned context-fork tool boundary", () => {
             status: "complete",
             allowMutations: false,
           });
-          expect(seeds).toEqual([saved?.privateSessionId]);
           expect(
             fixture.options.find((runtime) => runtime.sessionId === saved?.privateSessionId),
           ).toMatchObject({
@@ -1484,13 +1281,6 @@ describe("agent-owned context-fork tool boundary", () => {
           Effect.provide(
             Layer.mergeAll(
               fixture.layer,
-              Layer.mock(CakeChatDurable, {
-                taskContext: () =>
-                  Effect.succeed({
-                    entryId: "settled",
-                    messages: [{ role: "user", content: "Settled parent context", timestamp: 1 }],
-                  }),
-              }),
               Layer.mock(SubagentEnvironment, {
                 location: (workingDirectory) =>
                   Effect.succeed({
@@ -1498,16 +1288,9 @@ describe("agent-owned context-fork tool boundary", () => {
                     agentDirectory: "/cake",
                     sessionDirectory: "/private",
                   }),
-                prepareContextFork: () =>
-                  Effect.succeed({
-                    entryId: "settled",
-                    seed: (_workingDirectory, recipient) =>
-                      Effect.sync(() => {
-                        seeds.push(recipient);
-                      }),
-                  }),
               }),
               researchCheckout,
+              emptyChatMemory,
             ),
           ),
         );
@@ -1541,26 +1324,17 @@ describe("agent-owned context-fork tool boundary", () => {
         expect(help.text).toContain("parent-owned Subagent Session");
         expect(help.text).not.toContain("context-forked Side Session");
         expect(control.tools.filter((tool) => tool.command === "sessions.fork")).toHaveLength(1);
-        const unavailable = yield* Effect.promise(() =>
-          registry.invoke(
-            {
-              command: "sessions.fork",
-              input: {
-                workspacePath: "/project",
-                worktreeName: "fix",
-                name: "Fix",
-                initialPrompt: "Fix it",
-              },
-            },
-            context,
+        const input = {
+          workspacePath: "/project",
+          worktreeName: "fix",
+          name: "Fix",
+          initialPrompt: "Fix it",
+        };
+        yield* Effect.promise(() =>
+          expect(registry.invoke({ command: "sessions.fork", input }, context)).rejects.toThrow(
+            "memory of permanent chats is unavailable",
           ),
         );
-        expect(unavailable.details).toMatchObject({
-          result: {
-            ok: false,
-            error: "Agent-owned context forks are unavailable in this runtime",
-          },
-        });
         expect(fixture.createdRecords).toEqual([]);
         expect(fixture.prompts).toEqual([]);
       }).pipe(Effect.provide(fixture.layer), Effect.scoped);
@@ -1570,11 +1344,17 @@ describe("agent-owned context-fork tool boundary", () => {
 
 describe("Cake Chat side chats", () => {
   it.effect.each([undefined, "grant", "handoff"] as const)(
-    "prepares queued handoff and forwards attachment access before transfer (%s)",
+    "moves a queued message with its attachments into a new side chat (%s)",
     (failure) => {
-      const fixture = makeLayer({ cakeChat: true, durableFork: 8, queuedUser: true });
+      const fixture = makeLayer({
+        cakeChat: true,
+        queuedUser: true,
+        messageConsumed: failure === "handoff",
+      });
       const events: string[] = [];
+      let recipientId: string | undefined;
       return Effect.gen(function* () {
+        yield* onSessions;
         yield* assembleCakeChat;
         const result = yield* discussionSessions
           .startCakeChatSideChat(
@@ -1587,75 +1367,52 @@ describe("Cake Chat side chats", () => {
             "/home",
             12,
           )
-          .pipe(Effect.result);
+          .pipe(
+            Effect.provide(
+              fakeTaskInputStorage({
+                isRecipient: () => Effect.succeed(false),
+                authorizeForward: (owner, refs, recipient) => {
+                  events.push("authorize");
+                  recipientId = recipient;
+                  assert.deepEqual([owner, refs], [CAKE_CHAT_SESSION_ID, [attachmentReference.id]]);
+                  return Effect.succeed(["forward-token"]);
+                },
+                grant: (recipient, refs) => {
+                  events.push("grant");
+                  assert.deepEqual([recipient, refs], [recipientId, ["forward-token"]]);
+                  return failure === "grant"
+                    ? Effect.fail(
+                        new AttachmentUploadError({ operation: "grant", message: "Grant failed" }),
+                      )
+                    : Effect.succeed([attachmentReference]);
+                },
+              }),
+            ),
+            Effect.result,
+          );
         assert.equal(result._tag, failure ? "Failure" : "Success");
-        assert.deepEqual(
-          events,
-          failure === "grant" ? ["authorize", "grant"] : ["authorize", "grant", "handoff"],
-        );
-        assert.deepEqual(fixture.prompts, []);
-        assert.equal(fixture.rendererBindings.at(-1)?.sessionId, cakeChatSideChatSessionId(8));
+        assert.deepEqual(events, ["authorize", "grant"]);
+        assert.ok(isMemorySideChatId(recipientId));
+        assert.equal(fixture.rendererBindings.at(-1)?.sessionId, recipientId);
         assert.equal(fixture.rendererBindings.at(-1)?.connectionId, 12);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            fixture.layer,
-            Layer.mock(CakeChatDurable, {
-              forkSideChat: () => Effect.succeed(cakeChatSideChatSessionId(8)),
-              transferQueuedToSideChat: (parent, source, target, partId) => {
-                events.push("handoff");
-                assert.deepEqual(
-                  [parent, source, target, partId],
-                  [
-                    CAKE_CHAT_SESSION_ID,
-                    CAKE_CHAT_SESSION_ID,
-                    cakeChatSideChatSessionId(8),
-                    "queued-user",
-                  ],
-                );
-                return failure === "handoff"
-                  ? Effect.fail(
-                      new DurableChatError({ operation: "transfer", message: "Already consumed" }),
-                    )
-                  : Effect.succeed("10000000-0000-4000-8000-000000000009");
-              },
-            }),
-            fakeTaskInputStorage({
-              isRecipient: () => Effect.succeed(false),
-              authorizeForward: (owner, refs, recipient) => {
-                events.push("authorize");
-                assert.deepEqual(
-                  [owner, refs, recipient],
-                  [CAKE_CHAT_SESSION_ID, [attachmentReference.id], cakeChatSideChatSessionId(8)],
-                );
-                return Effect.succeed(["forward-token"]);
-              },
-              grant: (recipient, refs) => {
-                events.push("grant");
-                assert.deepEqual(
-                  [recipient, refs],
-                  [cakeChatSideChatSessionId(8), ["forward-token"]],
-                );
-                return failure === "grant"
-                  ? Effect.fail(
-                      new AttachmentUploadError({ operation: "grant", message: "Grant failed" }),
-                    )
-                  : Effect.succeed([attachmentReference]);
-              },
-            }),
-          ),
-        ),
-      );
+        // The message is answered in one chat only, and stays put unless the handoff can finish.
+        const removed = `${CAKE_CHAT_SESSION_ID}:remove:queued-user`;
+        assert.equal(fixture.queueOperations.includes(removed), failure === undefined);
+        assert.deepEqual(
+          fixture.prompts.map(([text, delivery]) => [text, delivery]),
+          failure ? [] : [["Waiting", "prompt"]],
+        );
+      }).pipe(inMemory(fixture));
     },
   );
 
   it.effect("keeps session-anchor starts rooted at the main conversation with attachments", () => {
-    const fixture = makeLayer({ cakeChat: true, durableFork: 8 });
-    const forks: string[] = [];
+    const fixture = sideChat();
     const attachments = [{ kind: "text" as const, name: "Notes", text: "Keep this context" }];
     return Effect.gen(function* () {
-      yield* assembleCakeChat;
-      for (const source of [CAKE_CHAT_SESSION_ID, cakeChatSideChatSessionId(7)]) {
+      yield* discussed;
+      const started: (string | undefined)[] = [];
+      for (const source of [CAKE_CHAT_SESSION_ID, sideChatId]) {
         const accepted = yield* discussionSessions.startCakeChatSideChat(
           {
             parentSessionId: source,
@@ -1670,9 +1427,14 @@ describe("Cake Chat side chats", () => {
           },
           "/home",
         );
-        assert.equal(accepted.thread.sidecarSessionId, cakeChatSideChatSessionId(8));
+        started.push(accepted.thread.sidecarSessionId);
       }
-      assert.deepEqual(forks, [CAKE_CHAT_SESSION_ID, CAKE_CHAT_SESSION_ID]);
+      const memory = yield* ChatMemoryStorage;
+      for (const id of started) {
+        assert.ok(id);
+        const [source] = yield* memory.sources({ chatId: CAKE_CHAT_SESSION_ID, sideChatId: id });
+        assert.match(source?.sessionId ?? "", /^running-fork-/);
+      }
       assert.deepEqual(
         fixture.createdRecords.map((record) => record.parentSessionId),
         [CAKE_CHAT_SESSION_ID, CAKE_CHAT_SESSION_ID],
@@ -1682,73 +1444,17 @@ describe("Cake Chat side chats", () => {
         "prompt",
         [attachmentReference],
       ]);
-      assert.deepEqual(fixture.isolatedInputs, [
-        { sessionId: cakeChatSideChatSessionId(8), attachments },
-        { sessionId: cakeChatSideChatSessionId(8), attachments },
-      ]);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          fixture.layer,
-          Layer.mock(CakeChatDurable, {
-            forkSideChat: (parent, entryId) =>
-              Effect.sync(() => {
-                assert.equal(entryId, undefined);
-                forks.push(parent);
-                return cakeChatSideChatSessionId(8);
-              }),
-          }),
-        ),
-      ),
-    );
-  });
-
-  it.effect("forks Cake Chat natively instead of copying its conversation", () => {
-    const fixture = makeLayer({ cakeChat: true, durableFork: 7 });
-    return Effect.gen(function* () {
-      yield* assembleCakeChat;
-      const accepted = yield* discussionSessions.startCakeChatSideChat(
-        {
-          anchor: cakeChatAnchor,
-          text: "Why is it larger?",
-          model: { provider: "anthropic", id: "claude" },
-        },
-        "/home",
+      assert.deepEqual(
+        fixture.isolatedInputs,
+        started.map((sessionId) => ({ sessionId, attachments })),
       );
-      yield* Effect.yieldNow;
-
-      const sessionId = cakeChatSideChatSessionId(7);
-      assert.deepEqual(fixture.forkedEntries, ["entry-assistant-2"]);
-      assert.deepEqual(fixture.createdRecords, [
-        { workingDirectory: "/home", parentSessionId: CAKE_CHAT_SESSION_ID },
-      ]);
-      assert.deepEqual(fixture.linkedSidecars, [sessionId]);
-      assert.equal(fixture.record().sidecarSessionId, sessionId);
-      // The fork lives in Cake Chat's database, never a Discussion transcript file.
-      assert.equal(fixture.record().sidecarSessionFile, undefined);
-      const sidecar = fixture.options.find((options) => options.directSessionDir);
-      assert.equal(sidecar?.sessionId, sessionId);
-      assert.equal(sidecar?.newSession, false);
-      assert.ok(sidecar?.globalControl);
-      assert.equal(sidecar?.auxiliary, false);
-      assert.deepEqual(fixture.modelSelections.at(-1), {
-        provider: "anthropic",
-        modelId: "claude",
-      });
-      assert.equal(fixture.prompts.at(-1)?.[0], "Why is it larger?");
-      assert.equal(accepted.thread.sidecarSessionId, sessionId);
-      assert.equal(fixture.preparedContexts(), 0);
-    }).pipe(Effect.provide(fixture.layer));
+    }).pipe(inMemory(fixture));
   });
 
   const assertNoStartedDiscussion = (fixture: ReturnType<typeof makeLayer>) => {
     assert.deepEqual(fixture.createdRecords, []);
     assert.deepEqual(fixture.linkedSidecars, []);
     assert.equal(fixture.record().sidecarSessionId, undefined);
-    assert.equal(
-      fixture.options.some((options) => options.directSessionDir),
-      false,
-    );
     assert.deepEqual(fixture.prompts, []);
   };
 
@@ -1756,119 +1462,70 @@ describe("Cake Chat side chats", () => {
     it.effect(
       `rejects a missing or blank entry ID (${JSON.stringify(entryId)}) before forking`,
       () => {
-        const fixture = makeLayer({ cakeChat: true, durableFork: 7 });
+        const fixture = makeLayer({ cakeChat: true });
         return Effect.gen(function* () {
+          yield* onSessions;
           yield* assembleCakeChat;
           const error = yield* discussionSessions
             .startCakeChatSideChat({ anchor: { ...cakeChatAnchor, entryId }, text: "Hi" }, "/home")
             .pipe(Effect.flip);
           assert.equal(error.operation, "start");
           assert.match(error.message, /no entry to branch from/);
-          assert.deepEqual(fixture.forkedEntries, []);
           assertNoStartedDiscussion(fixture);
-        }).pipe(Effect.provide(fixture.layer));
+        }).pipe(inMemory(fixture));
       },
     );
   }
 
-  for (const entryId of ["invalid", "999999"]) {
-    it.effect(`surfaces a rejected entry ID (${entryId}) without storing a discussion`, () => {
-      const fixture = makeLayer({ cakeChat: true, durableFork: 7 });
-      return Effect.gen(function* () {
-        yield* assembleCakeChat;
-        const error = yield* discussionSessions
-          .startCakeChatSideChat({ anchor: { ...cakeChatAnchor, entryId }, text: "Hi" }, "/home")
-          .pipe(Effect.flip);
-        assert.match(error.message, /Could not create a native Cake Chat side chat/);
-        assert.deepEqual(fixture.forkedEntries, [entryId]);
-        assertNoStartedDiscussion(fixture);
-      }).pipe(Effect.provide(fixture.layer));
-    });
-  }
-
-  it.effect("reports fork failure safely and retains its real cause in backend logs", () => {
-    const cause = "SQLITE_BUSY at /private/coordinator.sqlite";
-    const fixture = makeLayer({ cakeChat: true, forkFailure: cause });
-    const logs: unknown[] = [];
+  it.effect("asks for a message first when the main chat never had one", () => {
+    const fixture = makeLayer({ cakeChat: true });
     return Effect.gen(function* () {
       yield* assembleCakeChat;
       const error = yield* discussionSessions
         .startCakeChatSideChat({ anchor: cakeChatAnchor, text: "Hi" }, "/home")
         .pipe(Effect.flip);
-      assert.equal(error.operation, "start");
-      assert.equal(
-        error.message,
-        "Could not create a native Cake Chat side chat. Try again from a completed reply.",
-      );
-      assert.ok(
-        logs.some(
-          (message) =>
-            Array.isArray(message) &&
-            message.some((part) => part instanceof SessionRuntimeError && part.message === cause),
-        ),
-      );
-      assert.deepEqual(fixture.forkedEntries, [cakeChatAnchor.entryId]);
+      assert.match(error.message, /Send it a message first/);
       assertNoStartedDiscussion(fixture);
-    }).pipe(
-      Effect.provide(fixture.layer),
-      Effect.provide(Logger.layer([Logger.make(({ message }) => logs.push(message))])),
-    );
+    }).pipe(inMemory(fixture));
   });
 
-  it.effect("reports an unavailable parent runtime without storing a discussion", () => {
-    const fixture = makeLayer({ cakeChat: true, durableFork: 7 });
-    return Effect.gen(function* () {
-      const error = yield* discussionSessions
-        .startCakeChatSideChat({ anchor: cakeChatAnchor, text: "Hi" }, "/home")
-        .pipe(Effect.flip);
-      assert.match(error.message, /Could not create a native Cake Chat side chat/);
-      assert.deepEqual(fixture.forkedEntries, []);
-      assertNoStartedDiscussion(fixture);
-    }).pipe(Effect.provide(fixture.layer));
-  });
-
-  for (const forkSessionId of ["regular-pi-fork", ""]) {
-    it.effect(`rejects a non-Durable fork result (${JSON.stringify(forkSessionId)})`, () => {
-      const fixture = makeLayer({ cakeChat: true, forkSessionId });
+  it.effect.each([`${CAKE_CHAT_SESSION_ID}:side-chat:7`, "copied-context-sidecar"])(
+    "lists a side chat from before the cutover, says that it can't be opened, and closes it (%s)",
+    (sidecarSessionId) => {
+      const fixture = sideChat({ sidecarSessionId });
+      const place = { workingDirectory: "/home", parentSessionId: CAKE_CHAT_SESSION_ID };
       return Effect.gen(function* () {
-        yield* assembleCakeChat;
-        const error = yield* discussionSessions
-          .startCakeChatSideChat({ anchor: cakeChatAnchor, text: "Hi" }, "/home")
-          .pipe(Effect.flip);
-        assert.equal(
-          error.message,
-          "Cake Chat did not return a native Durable side chat. No discussion was created.",
+        yield* discussed;
+        const opened = fixture.options.length;
+        const [listed] = yield* discussionSessions.list(place);
+        assert.equal(listed?.sidecarSessionId, sidecarSessionId);
+        const metadata = yield* discussionSessions
+          .observeMetadata(place)
+          .pipe(
+            Effect.provide(
+              Layer.mock(ReviewStorage, { ...reviewPaths, subscribeChanges: () => Effect.succeed(Stream.never) }),
+            ),
+          );
+        const [first] = yield* metadata.pipe(Stream.take(1), Stream.runCollect);
+        assert.deepEqual(
+          first?.map(({ sidecarSessionId, status }) => [sidecarSessionId, status]),
+          [[sidecarSessionId, "open"]],
         );
-        assert.deepEqual(fixture.forkedEntries, [cakeChatAnchor.entryId]);
-        assertNoStartedDiscussion(fixture);
-      }).pipe(Effect.provide(fixture.layer));
-    });
-  }
-
-  it.effect(
-    "leaves stored non-Durable conversations untouched instead of recreating a sidecar",
-    () => {
-      const fixture = makeLayer({ cakeChat: true, persistedSidecar: true });
-      Object.assign(fixture.record(), {
-        sidecarSessionId: "copied-context-sidecar",
-        sidecarSessionFile: "/cake/reviews/thread-1/copied-context-sidecar.jsonl",
-      });
-      const stored = { ...fixture.record() };
-      return Effect.gen(function* () {
-        const error = yield* discussionSessions
-          .observe({
-            workingDirectory: "/home",
-            parentSessionId: CAKE_CHAT_SESSION_ID,
-            threadId: "thread-1",
-          })
-          .pipe(Effect.flip);
-        assert.match(error.message, /no native Durable conversation/);
-        assert.deepEqual(fixture.record(), stored);
-        assert.deepEqual(fixture.createdRecords, []);
-        assert.deepEqual(fixture.linkedSidecars, []);
-        assert.deepEqual(fixture.options, []);
+        const unavailable = /from an older version of Cake/;
+        assert.match(
+          (yield* discussionSessions.observe(target).pipe(Effect.flip)).message,
+          unavailable,
+        );
+        assert.match(
+          (yield* discussionSessions.merge(target).pipe(Effect.flip)).message,
+          unavailable,
+        );
+        assert.equal(fixture.record().status, "open");
+        assert.equal(fixture.options.length, opened);
+        yield* discussionSessions.setResolved(target, true);
+        assert.equal(fixture.record().status, "resolved");
         assert.deepEqual(fixture.prompts, []);
-      }).pipe(Effect.provide(fixture.layer));
+      }).pipe(inMemory(fixture));
     },
   );
 

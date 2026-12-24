@@ -36,9 +36,9 @@ const forkSession = Effect.fn("Subagents.forkSession")(function* (
   parent: SubagentParentRuntime,
   task: PreparedTask,
 ) {
+  const scope = { chatId: parent.parentSessionId };
   const { workingDirectory, resolvedModel } = task;
   const { integration, options, provider, modelId, thinkingLevel } = resolvedModel;
-  const scope = { chatId: parent.parentSessionId };
   const destination = yield* (yield* SubagentEnvironment)
     .location(workingDirectory)
     .pipe(asSubagentError("fork"));
@@ -93,18 +93,7 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
       operation: "fork",
       message: "The Project is not authorized for this permanent chat",
     });
-  const scope = { chatId: parent.parentSessionId };
-  const storage = yield* chatStorage(scope.chatId).pipe(asSubagentError("fork"));
-  const prepareDurable = (yield* SubagentEnvironment).prepareContextFork;
-  if (!storage && !prepareDurable)
-    return yield* new SubagentError({
-      operation: "fork",
-      message: "Agent-owned context forks are unavailable in this runtime",
-    });
-  const context =
-    storage || !prepareDurable
-      ? undefined
-      : yield* prepareDurable(parent.parentSessionId, input.entryId);
+  const storage = yield* chatStorage.pipe(asSubagentError("fork"));
   const resultDelivery = input.resultDelivery ?? "notification";
   const [prepared] = yield* prepareTasks(
     [
@@ -138,29 +127,11 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
       asSubagentError("fork"),
     );
   const task = { ...prepared, workingDirectory: worktree.worktreePath };
-  let inherited: PreparedTask = task;
-  let entryId: string | undefined;
-  if (storage) {
-    const forked = yield* forkSession(input, parent, task).pipe(Effect.provide(storage));
-    yield* protectInputs(forked.sessionId);
-    inherited = { ...task, ...forked };
-    entryId = forked.entryId;
-  } else if (context) {
-    entryId = context.entryId;
-    inherited = {
-      ...task,
-      initializeContext: Effect.fn("Subagents.initializeForkContext")(function* (
-        recipientSessionId: string,
-      ) {
-        yield* context
-          .seed(worktree.worktreePath, recipientSessionId)
-          .pipe(asSubagentError("fork"));
-        yield* protectInputs(recipientSessionId);
-      }),
-    };
-  }
+  const forked = yield* forkSession(input, parent, task).pipe(Effect.provide(storage));
+  yield* protectInputs(forked.sessionId);
+  const { entryId } = forked;
   const started = yield* startPrepared(
-    inherited,
+    { ...task, ...forked },
     anchorPartId ?? `subagent-${crypto.randomUUID()}`,
     resultDelivery !== "ignore",
   );

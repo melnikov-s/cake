@@ -14,7 +14,6 @@ import * as cakeChatLocations from "../cake-chats/cakeChatLocations";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import * as discussionSessionReferences from "./discussionSessionReferences";
 import * as discussionParentContext from "./discussionParentContext";
-import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
@@ -343,7 +342,7 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
   }
   // Reuse the originating conversation's composition, not a side-chat allowlist.
   // Controls retain parent authority; messaging carries the fork's own identity.
-  if (record.sidecarSessionId && isCakeChatSideChatId(record.sidecarSessionId)) {
+  if (isMemorySideChatId(record.sidecarSessionId)) {
     const available = yield* Effect.serviceOption(CakeChatConfiguration);
     if (available._tag === "None")
       return yield* new DiscussionSessionError({
@@ -387,7 +386,7 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
     return yield* new DiscussionSessionError({
       operation: "acquire",
       message:
-        "This Cake Chat side chat has no native Durable conversation. Start a new side chat from the parent message.",
+        "This side chat is from an older version of Cake and can no longer be opened. Start a new one from the main chat.",
     });
   const environment = yield* DiscussionSessionEnvironment;
   const systemPrompt = yield* environment
@@ -878,11 +877,8 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
 });
 
 /**
- * Branches a side chat from one Cake Chat message. Cake Chat forks its Durable
- * conversation after that exchange, so the side chat continues from Cake Chat's
- * exact model context (and its provider prompt cache). A native Durable fork is
- * required before storing a thread; a failed fork never creates a copy-backed
- * or empty discussion.
+ * Branches a side chat from one message of a permanent chat, or from its end. It continues from
+ * the chat's exact context if its integration can fork, and from chat memory otherwise.
  */
 export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChatSideChat")(
   function* (input: CakeChatSideChatStartInput, workingDirectory: string, connectionId?: number) {
@@ -929,86 +925,15 @@ export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChat
         operation: "start",
         message: "That Cake Chat message has no entry to branch from. Choose a completed reply.",
       });
-    const storage = yield* chatStorage(parentSessionId).pipe(asError("start"));
-    if (storage)
-      return yield* startOnSessions({
-        input,
-        workingDirectory,
-        connectionId,
-        parentSessionId,
-        sourceSessionId,
-        ...(latest ? null : { entryId }),
-        ...(queuedPart ? { queuedPart } : null),
-      }).pipe(Effect.provide(storage));
-    const sessions = yield* CakeSessionRuntimes;
-    const environment = yield* DiscussionSessionEnvironment;
-    const forked = yield* Effect.scoped(
-      Effect.gen(function* () {
-        // Keep the main runtime leased while its native Durable fork is created.
-        const handle = yield* sessions.acquireSession(parentSessionId);
-        if (!latest && entryId) return yield* handle.fork(entryId, "Side chat");
-        const durable = yield* CakeChatDurable;
-        return { sessionId: yield* durable.forkSideChat(parentSessionId) };
-      }),
-    ).pipe(
-      Effect.tapError((error) => Effect.logWarning("Could not fork a Cake Chat side chat", error)),
-      Effect.mapError(
-        () =>
-          new DiscussionSessionError({
-            operation: "start",
-            message:
-              "Could not create a native Cake Chat side chat. Try again from a completed reply.",
-          }),
-      ),
-    );
-    if (!isCakeChatSideChatId(forked.sessionId))
-      return yield* new DiscussionSessionError({
-        operation: "start",
-        message: "Cake Chat did not return a native Durable side chat. No discussion was created.",
-      });
-    const record = yield* environment
-      .create(workingDirectory, parentSessionId, input.anchor)
-      .pipe(asError("start"));
-    const linked = yield* environment
-      .linkSidecar(record, { sessionId: forked.sessionId })
-      .pipe(asError("start"));
-    if (!input.queuedPartId || !queuedPart)
-      return yield* deliverFirstPrompt(linked, input, connectionId);
-    // Complete fallible setup before the inbox handoff. The original remains
-    // queued until Durable atomically places the new input and settles the old.
-    const prepared = yield* prepare(linked);
-    yield* bindSidecarRenderer(prepared.sessionId, connectionId);
-    const inputs = yield* TaskInputStorage;
-    const references = queuedPart.attachments.flatMap((attachment) =>
-      attachment.kind === "input" ? [attachment.id] : [],
-    );
-    if (references.length) {
-      const forwarded = yield* inputs
-        .authorizeForward(sourceSessionId, references, forked.sessionId)
-        .pipe(asError("start"));
-      yield* inputs.grant(forked.sessionId, forwarded).pipe(asError("start"));
-    }
-    yield* inheritTaskInputProtection(sourceSessionId, forked.sessionId).pipe(asError("start"));
-    const turnId = TurnId.make(
-      yield* (yield* CakeChatDurable)
-        .transferQueuedToSideChat(
-          parentSessionId,
-          sourceSessionId,
-          forked.sessionId,
-          input.queuedPartId,
-        )
-        .pipe(asError("start")),
-    );
-    // Once committed, catalog enrichment must not turn a successful
-    // handoff into a reported failure (which could invite a duplicate retry).
-    yield* environment
-      .refreshParentIndex(prepared.record)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Side-chat handoff catalog refresh failed", error),
-        ),
-      );
-    return { turnId, thread: projectThread(prepared.record) };
+    return yield* startOnSessions({
+      input,
+      workingDirectory,
+      connectionId,
+      parentSessionId,
+      sourceSessionId,
+      ...(latest ? null : { entryId }),
+      ...(queuedPart ? { queuedPart } : null),
+    }).pipe(Effect.provide(yield* chatStorage.pipe(asError("start"))));
   },
 );
 
@@ -1051,7 +976,7 @@ export const merge = Effect.fn("DiscussionSessions.merge")(function* (
     });
   const sessions = yield* CakeSessionRuntimes;
   const sourceSessionId = record.sidecarSessionId;
-  const storage = yield* memoryStorage(record, sourceSessionId).pipe(asError("merge"));
+  const storage = yield* chatStorage.pipe(asError("merge"));
   const sideChat = { chatId: record.parentSessionId, sideChatId: sourceSessionId };
   const parent = yield* sessions.acquireSession(record.parentSessionId).pipe(asError("merge"));
   const { handle: source } = yield* prepare(record);
@@ -1065,41 +990,18 @@ export const merge = Effect.fn("DiscussionSessions.merge")(function* (
       const pending = yield* handle.pendingMessages();
       if (snapshot.streaming || turns.length > 0 || pending.items.length > 0) return undefined;
     }
-    const history = storage ? undefined : yield* source.exportSideChatHistory();
-    if (!history) yield* shareAttachments(sideChat.sideChatId, sideChat.chatId);
-    if (history?.inputReferenceIds.length) {
-      const inputs = yield* TaskInputStorage;
-      for (let offset = 0; offset < history.inputReferenceIds.length; offset += 20) {
-        const grants = yield* inputs
-          .authorizeForward(
-            sourceSessionId,
-            history.inputReferenceIds.slice(offset, offset + 20),
-            record.parentSessionId,
-          )
-          .pipe(asError("merge"));
-        yield* inputs.grant(record.parentSessionId, grants).pipe(asError("merge"));
-      }
-    }
+    yield* shareAttachments(sideChat.sideChatId, sideChat.chatId);
     return yield* schedules.withDelivery(
       Effect.gen(function* () {
-        // A scheduled input can be accepted by Cake before reaching Durable's inbox.
-        // Check again under the admission gate; Durable also checks both chats and
-        // the freshness of the export inside the import transaction.
+        // A scheduled input can be accepted by Cake before it reaches the chat's queue, so
+        // check again under the admission gate.
         if ((yield* parent.currentTurnIds()).length || (yield* source.currentTurnIds()).length)
           return undefined;
-        const imported = storage
-          ? yield* mergeIntoChat(sideChat, record.title ?? "Side chat").pipe(
-              Effect.provide(storage),
-            )
-          : history
-            ? yield* parent.importSideChatHistory({
-                ...history,
-                threadId: record.id,
-                title: "Side chat",
-              })
-            : undefined;
-        // Import is idempotent by source entry ID. If schedule storage fails, the
-        // source stays open, ownership is unchanged, and even a zero-import retry moves it.
+        const imported = yield* mergeIntoChat(sideChat, record.title ?? "Side chat").pipe(
+          Effect.provide(storage),
+        );
+        // If schedule storage fails, the side chat stays open, and a retry moves the schedules
+        // even though its messages have moved already.
         yield* transferOwnership(sourceSessionId, record.parentSessionId).pipe(
           Effect.mapError(
             (error) =>
@@ -1147,12 +1049,11 @@ export const setResolved = Effect.fn("DiscussionSessions.setResolved")(function*
   );
   const sidecar = record.sidecarSessionId;
   // After a merge there is nothing left to report.
-  const storage = resolved && sidecar ? yield* memoryStorage(record, sidecar) : undefined;
-  if (sidecar && storage)
+  if (resolved && isMemorySideChatId(sidecar) && sidecar)
     yield* closeSideChat(
       { chatId: record.parentSessionId, sideChatId: sidecar },
       record.title ?? "Side chat",
-    ).pipe(Effect.provide(storage), asError("setResolved"));
+    ).pipe(Effect.provide(yield* chatStorage.pipe(asError("setResolved"))), asError("setResolved"));
   if (sidecar && isCakeChatSideChatId(sidecar)) {
     const state = (yield* ApplicationState).snapshot();
     const scopes = [

@@ -77,9 +77,7 @@ export const make = (options: CakeChatLocationOptions): CakeChatLocation => ({
 export const configuration = (options: {
   readonly homeDirectory: string;
   readonly paths: Pick<CakePaths, "cakeChat" | "piAgent">;
-  readonly permanentChatsOnSessions?: boolean;
 }): CakeChatRuntimeConfiguration => ({
-  onSessions: options.permanentChatsOnSessions === true,
   agentDirectory: options.paths.piAgent,
   location: make({
     homeDirectory: options.homeDirectory,

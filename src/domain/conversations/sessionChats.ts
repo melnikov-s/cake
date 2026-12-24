@@ -44,9 +44,6 @@ import { RendererRequestCoordinator } from "../../services/renderer-requests/Ren
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { PiQueuedMessages } from "../../contracts/conversations/pending-message-data";
 import { encodeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
-import { ApplicationState } from "../../services/storage/ApplicationState";
-import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
-import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -178,22 +175,7 @@ const acquireConfigured = Effect.fn("SessionChats.acquireConfigured")(function* 
   sessionId: string,
   configuration: ChatConfiguration,
 ) {
-  if (isCakeChatSessionId(sessionId)) {
-    const state = yield* Effect.serviceOption(ApplicationState);
-    const chats = yield* Effect.serviceOption(CakeChatConfiguration);
-    if (
-      !(Option.isSome(chats) && chats.value.onSessions) &&
-      !isCoordinatorSelection(
-        configuration,
-        Option.isSome(state) ? { presets: state.value.snapshot().modelPresets } : undefined,
-      )
-    )
-      return yield* new SessionChatError({
-        operation: "configure",
-        message: "Permanent chats require local Pi Durable",
-      });
-    return yield* acquire(sessionId);
-  }
+  if (isCakeChatSessionId(sessionId)) return yield* acquire(sessionId);
   return yield* acquire(sessionId).pipe(
     Effect.catch(() =>
       findLocation({ sessionId }).pipe(

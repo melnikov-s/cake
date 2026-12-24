@@ -6,7 +6,6 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { DiscussionSessionError } from "../../contracts/discussion-sessions/discussion-session-data";
 import { DiscussionSessionEnvironment } from "../../services/discussion-sessions/DiscussionSessionEnvironment";
-import { CakeChatDurable } from "../../services/pi-durable/CakeChatDurable";
 import type { SessionInspectionQuery } from "../../contracts/conversations/session-query-data";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -77,37 +76,25 @@ export const inspectMessages = Effect.fn("DiscussionSessionReferences.inspectMes
   query: SessionInspectionQuery,
 ) {
   const { location, reference } = yield* lookup(sessionId);
-  const storage = isMemorySideChatId(sessionId)
-    ? yield* chatStorage(reference.parentSessionId)
-    : undefined;
-  if (storage) {
-    const chat = {
-      ...location,
-      address: sessionId,
-      scope: { chatId: reference.parentSessionId, sideChatId: sessionId },
-    };
-    return yield* inspectChatMessages(chat, query).pipe(
-      Effect.provide(storage),
-      Effect.mapError(
-        (cause) =>
-          new DiscussionSessionError({
-            operation: "messages",
-            message: cause instanceof Error ? cause.message : String(cause),
-          }),
-      ),
-    );
-  }
-  const durable = yield* Effect.serviceOption(CakeChatDurable);
-  if (Option.isNone(durable))
+  if (!isMemorySideChatId(sessionId))
     return yield* new DiscussionSessionError({
       operation: "messages",
-      message: "Side Chat history is unavailable in this runtime",
+      message:
+        "This side chat is from an older version of Cake. Its messages can no longer be read.",
     });
-  return yield* durable.value
-    .inspectSideChatMessages(location.sessionDirectory, sessionId, query)
-    .pipe(
-      Effect.mapError(
-        (cause) => new DiscussionSessionError({ operation: "messages", message: cause.message }),
-      ),
-    );
+  const chat = {
+    ...location,
+    address: sessionId,
+    scope: { chatId: reference.parentSessionId, sideChatId: sessionId },
+  };
+  return yield* chatStorage.pipe(
+    Effect.flatMap((storage) => inspectChatMessages(chat, query).pipe(Effect.provide(storage))),
+    Effect.mapError(
+      (cause) =>
+        new DiscussionSessionError({
+          operation: "messages",
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    ),
+  );
 });

@@ -58,10 +58,7 @@ import {
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
-import {
-  coordinatorModelCatalog,
-  isCoordinatorSelection,
-} from "../../contracts/model-presets/cake-model-selection";
+import {} from "../../contracts/model-presets/cake-model-selection";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import * as application from "./application";
 import * as automationControl from "../automations/automationControl";
@@ -867,14 +864,7 @@ export const invoke: (
           }
           const model = invocation.arguments.model;
           const catalog = cakeModelCatalog((yield* ApplicationState).snapshot());
-          const coordinator = isCakeChatSessionId(sessionId);
-          const chats = yield* Effect.serviceOption(CakeChatConfiguration);
-          const piOnly = coordinator && !(Option.isSome(chats) && chats.value.onSessions);
-          const selection = yield* Effect.try(() =>
-            resolveCakeModelSelection(model, piOnly ? coordinatorModelCatalog(catalog) : catalog),
-          );
-          if (piOnly && !isCoordinatorSelection(selection, catalog))
-            return fail("Permanent chats require a local Pi model. Nothing was stopped.");
+          const selection = yield* Effect.try(() => resolveCakeModelSelection(model, catalog));
           const configuration = yield* resolveIntegrationModel(selection);
           const current = yield* sessions.acquireSession(sessionId).pipe(Effect.result);
           const handle =

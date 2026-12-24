@@ -24,7 +24,6 @@ import {
   makeRuntimeRecoveryStorageTestLayer,
   options as runtimeOptions,
 } from "../app/helpers/piRuntimeFixture";
-import { seedWorkerContext } from "../../src/services/pi/subagent-context";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -747,7 +746,7 @@ describe("CakeSessionRuntime characterization", () => {
     },
   );
 
-  it.each(["Project Session", "project investigator", "context-forked investigator"])(
+  it.each(["Project Session", "project investigator"])(
     "delivers Cake's standing product ownership to a fresh %s, not an unrelated project",
     async (kind) => {
       const instructions = await readFile(new URL("../../AGENTS.md", import.meta.url), "utf8");
@@ -769,34 +768,8 @@ describe("CakeSessionRuntime characterization", () => {
           join(directory, "AGENTS.md"),
           cakeProject ? instructions : "UNRELATED_PROJECT_POLICY",
         );
-        let sessionFile: string | undefined;
-        if (kind === "context-forked investigator") {
-          // Use the actual context-fork seed adapter: stale parent authority must
-          // not substitute for the checkout's fresh project instructions.
-          await Effect.runPromise(
-            seedWorkerContext(
-              join(directory, "sessions"),
-              directory,
-              "00000000-0000-4000-8000-000000000001",
-              {
-                entryId: "settled-entry",
-                messages: [
-                  { role: "system", content: "STALE_PARENT_POLICY", timestamp: 1 },
-                  { role: "user", content: "Settled design discussion", timestamp: 1 },
-                ],
-              },
-            ),
-          );
-          const [seeded] = await SessionManager.list(
-            directory,
-            cakeWorkspaceSessionDirectory(directory, join(directory, "sessions")),
-          );
-          if (!seeded) throw new Error("Context seed was not persisted");
-          sessionFile = seeded.path;
-        }
         const runtime = await createFixtureRuntime(directory, [], {
           projectInvestigation: kind !== "Project Session",
-          sessionFile,
         });
         await runtime.prompt("Inspect only; do not change files", "prompt", []);
         expect(bodies).toHaveLength(1);
@@ -819,29 +792,12 @@ describe("CakeSessionRuntime characterization", () => {
               }),
             ]),
           );
-        if (kind === "context-forked investigator") {
-          // The stale parent prompt survives only as historical data, never as instructions.
-          expect(JSON.stringify(body)).toContain("STALE_PARENT_POLICY");
-          expect(
-            (body?.messages as Array<{ role: string; content: unknown }>).filter(
-              (message) =>
-                message.role === "system" &&
-                JSON.stringify(message.content).includes("STALE_PARENT_POLICY"),
-            ),
-          ).toEqual([]);
-        }
         await runtime.dispose();
       }
     },
   );
 
-  it.each([
-    "user",
-    "delegated",
-    "automation",
-    "isolated subagent",
-    "context-forked investigator",
-  ] as const)(
+  it.each(["user", "delegated", "automation", "isolated subagent"] as const)(
     "delivers universal guidance exactly once with only the intended scope in %s",
     async (kind) => {
       const directory = await createTemporaryDirectory();
@@ -852,34 +808,6 @@ describe("CakeSessionRuntime characterization", () => {
         (body) => bodies.push(body),
       );
       await writeFile(join(directory, "AGENTS.md"), "PROJECT_POLICY_SENTINEL");
-      let sessionFile: string | undefined;
-      if (kind === "context-forked investigator") {
-        await Effect.runPromise(
-          seedWorkerContext(
-            join(directory, "sessions"),
-            directory,
-            "00000000-0000-4000-8000-000000000009",
-            {
-              entryId: "settled-entry",
-              messages: [
-                {
-                  role: "system",
-                  content: "STALE_PARENT_GLOBAL USER_SCOPE DURABLE_SCOPE",
-                  timestamp: 1,
-                },
-                { role: "user", content: "Settled context", timestamp: 1 },
-              ],
-            },
-          ),
-        );
-        sessionFile = (
-          await SessionManager.list(
-            directory,
-            cakeWorkspaceSessionDirectory(directory, join(directory, "sessions")),
-          )
-        )[0]?.path;
-        expect(sessionFile).toBeDefined();
-      }
       const state = {
         ...defaultApplicationState(),
         globalCustomInstructions: "UNIVERSAL_SCOPE",
@@ -889,8 +817,6 @@ describe("CakeSessionRuntime characterization", () => {
       };
       const scope = kind === "user" ? "user" : kind === "automation" ? "global" : "delegated";
       const runtime = await createFixtureRuntime(directory, [], {
-        sessionFile,
-        projectInvestigation: kind === "context-forked investigator",
         isolatedSystemPrompt: kind === "isolated subagent" ? "Isolated worker role" : undefined,
         personalInstructions: async () => personalInstructions(state, scope),
       });
@@ -904,7 +830,6 @@ describe("CakeSessionRuntime characterization", () => {
       expect(request.includes("USER_SCOPE")).toBe(scope === "user");
       expect(request.includes("DELEGATED_SCOPE")).toBe(scope === "delegated");
       expect(request).not.toContain("DURABLE_SCOPE");
-      expect(request).not.toContain("STALE_PARENT_GLOBAL");
       expect(request.includes("PROJECT_POLICY_SENTINEL")).toBe(kind !== "isolated subagent");
       state.globalCustomInstructions = "UPDATED_UNIVERSAL";
       await runtime.prompt("Continue with updated guidance", "prompt", []);

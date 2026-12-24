@@ -263,8 +263,6 @@ const resolveModel = (
 
 export interface PreparedTask {
   readonly todoScope?: string;
-  /** Persist inherited context before publishing a new handle; never rerun on restore. */
-  readonly initializeContext?: (sessionId: string) => Effect.Effect<void, SubagentError>;
   /** The worker's session, if it was chosen before the start. It can be a fork that exists. */
   readonly sessionId?: string;
   /** What a worker without inherited history has to know before the task. */

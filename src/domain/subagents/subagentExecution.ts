@@ -403,8 +403,6 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
     const forked =
       Option.isSome(bindings) &&
       (yield* bindings.value.get(recipientSessionId).pipe(asError("start")))?.fork !== undefined;
-    if (prepared.initializeContext && !restored)
-      yield* prepared.initializeContext(recipientSessionId);
     const attachmentAccess = cakeTools
       ? prepared.parent.attachments?.(prepared.parent.parentSessionId, recipientSessionId)
       : undefined;
@@ -461,12 +459,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         cwd: location.workingDirectory,
         agentDir: location.agentDirectory,
         sessionDir: restored?.privateSessionDirectory ?? location.sessionDirectory,
-        newSession:
-          !prepared.initializeContext &&
-          !forked &&
-          !lazy &&
-          persisted === undefined &&
-          !transcriptExpected,
+        newSession: !forked && !lazy && persisted === undefined && !transcriptExpected,
         sessionId: recipientSessionId,
         auxiliary: true,
         personalInstructions: async () => personalInstructions(application.snapshot(), "delegated"),
@@ -536,7 +529,8 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         delivery: "prompt",
         attachments: [],
         markdown: false,
-        ...(prepared.initializeContext
+        // A context fork shows its task, without what Cake says around it.
+        ...(prepared.sessionId
           ? {
               internal: {
                 _tag: "UserWithReminders" as const,

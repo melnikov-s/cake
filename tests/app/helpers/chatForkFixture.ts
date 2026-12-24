@@ -1,9 +1,13 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import type { CakeIntegration } from "../../../src/integration-sdk";
 import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
+import { makeChatMemoryStorageLive } from "../../../src/services/storage/ChatMemoryStorage";
 import {
   SessionBindingStorage,
   type SessionBinding,
@@ -53,3 +57,11 @@ export const forkServices = (capabilities: CakeIntegration["capabilities"] = {})
   );
   return { forks, bindings, layer };
 };
+
+/** Everything a fork needs, for a chat that has no messages yet. */
+export const emptyChatMemory = Layer.unwrap(
+  Effect.acquireRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), "cake-chat-memory-"))),
+    (path) => Effect.promise(() => rm(path, { force: true, recursive: true })),
+  ).pipe(Effect.map((path) => Layer.merge(forkServices().layer, makeChatMemoryStorageLive(path)))),
+);

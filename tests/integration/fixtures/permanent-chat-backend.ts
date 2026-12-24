@@ -990,7 +990,7 @@ const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
       Effect.scoped,
       Effect.provide(
         makeBackendLive(
-          { paths, homeDirectory: home, permanentChatsOnSessions: true },
+          { paths, homeDirectory: home },
           () => Layer.empty,
         ),
       ),

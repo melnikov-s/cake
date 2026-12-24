@@ -5,10 +5,9 @@ import type {
   ExplicitCakeModelSelection,
 } from "../../../src/contracts/model-presets/cake-model-selection";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
+import { emptyChatMemory } from "../helpers/chatForkFixture";
 import { fork as forkAgentContext } from "../../../src/domain/subagents/agentContextFork";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
-import { CakeChatDurable } from "../../../src/services/pi-durable/CakeChatDurable";
-import type { PiContextFork } from "../../../src/services/pi/context-fork";
 import {
   prepareTasks,
   type SubagentParentRuntime,
@@ -1572,34 +1571,6 @@ describe("agent-owned context forks", () => {
               nextOffset: null,
               truncated: false,
             }));
-            const inherited: PiContextFork = {
-              entryId: "settled-42",
-              messages: [
-                {
-                  role: "user",
-                  content: "Keep the agreed constraints and cake://session/source?message=original",
-                  timestamp: 1,
-                },
-                {
-                  role: "assistant",
-                  content: [{ type: "text", text: "Settled findings" }],
-                  api: "openai-responses",
-                  provider: "test",
-                  model: "model",
-                  stopReason: "stop",
-                  timestamp: 2,
-                  usage: {
-                    input: 0,
-                    output: 0,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    totalTokens: 0,
-                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                  },
-                },
-              ],
-            };
-            const seeds: unknown[] = [];
             const root = projectPath ?? "/project";
             const worktree = {
               projectPath: root,
@@ -1613,7 +1584,6 @@ describe("agent-owned context forks", () => {
               resolvedFrom: undefined,
             };
             yield* Effect.gen(function* () {
-              const environment = yield* SubagentEnvironment;
               yield* Effect.gen(function* () {
                 const context = yield* Effect.context<SubagentControlRequirements>();
                 const forwardingCaller = makeSubagentParent(
@@ -1667,9 +1637,6 @@ describe("agent-owned context forks", () => {
                 assert.equal("thread" in started, false);
                 assert.equal("turnId" in started, false);
                 const child = yield* Queue.take(fixture.childStarted);
-                assert.deepEqual(seeds, [
-                  { directory: "/managed/research", recipient: child, context: inherited },
-                ]);
                 const coordinator = yield* SubagentCoordinator;
                 const before = yield* coordinator.storage.get(started.handleId);
                 assert.equal(before?.parentSessionId, sessionId);
@@ -1688,7 +1655,7 @@ describe("agent-owned context forks", () => {
                 assert.doesNotMatch(guidance, /USER_SCOPE|DURABLE_SCOPE/);
                 assert.equal(options?.projectInvestigation, true);
                 assert.equal(options?.allowMutations, false);
-                assert.equal(options?.newSession, false);
+                assert.equal(options?.newSession, true);
                 assert.equal(options?.cwd, "/managed/research");
                 const worker = workerRegistry(options);
                 const source = yield* Effect.promise(() =>
@@ -1818,21 +1785,7 @@ describe("agent-owned context forks", () => {
                     assert.ok(read.text.includes("cake://session/source?message=original"));
                   }
                 }).pipe(Effect.provide(Layer.fresh(restarted.layer)));
-              }).pipe(
-                Effect.provideService(SubagentEnvironment, {
-                  ...environment,
-                  prepareContextFork: (source) => {
-                    assert.equal(source, sessionId);
-                    return Effect.succeed({
-                      entryId: inherited.entryId,
-                      seed: (directory, recipient) =>
-                        Effect.sync(() => {
-                          seeds.push({ directory, recipient, context: inherited });
-                        }),
-                    });
-                  },
-                }),
-              );
+              });
             }).pipe(
               Effect.provide(
                 Layer.mergeAll(
@@ -1847,6 +1800,7 @@ describe("agent-owned context forks", () => {
                     awaitSetup: () => Effect.void,
                   }),
                   fakeTaskInputStorage({ isRecipient: () => Effect.succeed(false) }),
+                  emptyChatMemory,
                 ),
               ),
             );
@@ -1886,7 +1840,6 @@ describe("agent-owned context forks", () => {
             Layer.mergeAll(
               fixture.layer,
               fakeProjectAccess({ isAllowed: () => Effect.succeed(allowed) }),
-              Layer.mock(CakeChatDurable, {}),
               fakePiModels(),
               fakeManagedWorktrees(),
               fakeTaskInputStorage(),
@@ -1936,20 +1889,13 @@ describe("Cake Chat project investigators", () => {
           },
         };
         yield* Effect.gen(function* () {
-          const environment = yield* SubagentEnvironment;
           const services =
             yield* Effect.context<Effect.Services<ReturnType<typeof forkAgentContext>>>();
           const parent = yield* Effect.acquireRelease(
             Effect.promise(() =>
               voiceWorkerParent(sessionId, async (input) => {
                 const started = await Effect.runPromiseWith(services)(
-                  forkAgentContext(input, caller, "/project", "tool-launch").pipe(
-                    Effect.provideService(SubagentEnvironment, {
-                      ...environment,
-                      prepareContextFork: () =>
-                        Effect.succeed({ entryId: "settled", seed: () => Effect.void }),
-                    }),
-                  ),
+                  forkAgentContext(input, caller, "/project", "tool-launch"),
                 );
                 return started.handleId;
               }),
@@ -2033,6 +1979,7 @@ describe("Cake Chat project investigators", () => {
                 allow: () => Effect.void,
               }),
               fakePiModels(),
+              emptyChatMemory,
               fakeTaskInputStorage({ isRecipient: () => Effect.succeed(false) }),
               fakeManagedWorktrees({
                 createCheckout: () =>

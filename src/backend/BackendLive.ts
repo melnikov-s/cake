@@ -128,11 +128,6 @@ export interface BackendLiveOptions {
   readonly remoteCapture?: boolean;
   /** Tests replace the shipped built-in integrations. */
   readonly builtinIntegrations?: readonly BuiltinIntegration[];
-  /**
-   * Runs permanent chats on ordinary sessions instead of Pi Durable. Off until the cutover, which
-   * deletes this. Not a user setting.
-   */
-  readonly permanentChatsOnSessions?: boolean;
 }
 
 const makeBackendFoundationLive = (options: BackendLiveOptions) => {
@@ -501,8 +496,8 @@ export const makeBackendLive = <HostServices, HostError>(
     Layer.effectDiscard(modelCatalogChanges.runCatalogWorker().pipe(Effect.forkScoped)),
     Layer.effectDiscard(
       Effect.gen(function* () {
-        const { location, onSessions } = yield* CakeChatConfiguration;
-        if (onSessions) yield* importDurableChats(location).pipe(Effect.forkScoped);
+        const { location } = yield* CakeChatConfiguration;
+        yield* importDurableChats(location).pipe(Effect.forkScoped);
       }),
     ),
     Layer.effectDiscard(discussionTitles.initialize()),

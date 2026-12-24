@@ -13,26 +13,12 @@ export class SubagentEnvironmentError extends Schema.TaggedError<SubagentEnviron
 ) {}
 
 export interface SubagentEnvironmentService {
-  /** Optional in limited hosts; context forks must fail, never fall back to Side Chats. */
-  readonly prepareContextFork?: (
-    parentSessionId: string,
-    entryId?: string,
-  ) => Effect.Effect<
-    {
-      readonly entryId: string;
-      readonly seed: (
-        workingDirectory: string,
-        sessionId: string,
-      ) => Effect.Effect<void, SubagentEnvironmentError>;
-    },
-    SubagentEnvironmentError
-  >;
   readonly location: (
     workingDirectory?: string,
   ) => Effect.Effect<SubagentLocation, SubagentEnvironmentError>;
 }
 
-/** Private worker locations and optional native context transfer. */
+/** Private worker locations. */
 export class SubagentEnvironment extends Context.Service<
   SubagentEnvironment,
   SubagentEnvironmentService

@@ -338,7 +338,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   });
   const vscode = yield* Effect.serviceOption(VsCodeServer);
   const durable = yield* Effect.serviceOption(CakeChatDurable);
-  const subagentEnvironment = yield* SubagentEnvironment;
   const families = yield* SessionFamilyStorage;
   const automationEvents = yield* Effect.serviceOption(AutomationEvents);
   const archive = yield* SessionArchiveStorage;
@@ -1137,26 +1136,19 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                         error:
                           "Task forks originate from permanent Project Chat or global Cake Chat, not a Side Session",
                       }
-                    : Option.isNone(durable) || !subagentEnvironment.prepareContextFork
-                      ? {
-                          ok: false,
-                          error: "Agent-owned context forks are unavailable in this runtime",
-                        }
-                      : toJsonValue(
-                          yield* forkAgentContext(
-                            yield* Schema.decodeUnknownEffect(AgentContextFork)(
-                              forwarded.arguments,
-                            ),
-                            makeSubagentParent(
-                              getRuntimeOptions(),
-                              target.sessionId,
-                              configuration.location.workingDirectory,
-                              (effect, signal) => run(effect, { signal }),
-                            ),
-                            project?.path,
-                            invocation.anchorPartId,
-                          ).pipe(Effect.provideService(CakeChatDurable, durable.value)),
-                        )
+                    : toJsonValue(
+                        yield* forkAgentContext(
+                          yield* Schema.decodeUnknownEffect(AgentContextFork)(forwarded.arguments),
+                          makeSubagentParent(
+                            getRuntimeOptions(),
+                            target.sessionId,
+                            configuration.location.workingDirectory,
+                            (effect, signal) => run(effect, { signal }),
+                          ),
+                          project?.path,
+                          invocation.anchorPartId,
+                        ),
+                      )
                   : invocation.name === "sessions.create"
                     ? yield* Effect.scoped(
                         Effect.gen(function* () {
