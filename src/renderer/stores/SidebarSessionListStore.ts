@@ -18,7 +18,12 @@ import {
   mostUrgentSessionActivity,
   sessionActivityWithInheritedWorking,
 } from "../lib/session-activity";
-import { activeFamilySessionKinds, sessionKind, type SessionKind } from "../lib/session-kind";
+import {
+  classifyActiveFamilies,
+  sessionKind,
+  type ActiveSessionFamilies,
+  type SessionKind,
+} from "../lib/session-kind";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -54,8 +59,8 @@ export class SidebarSessionListStore extends Store<{
   private readonly expandedArchives: Record<string, boolean> = observable({});
   /** Per-project disclosure, shared across Sessions entry points. */
   private readonly expandedSessionKindGroups: Record<string, boolean> = observable({});
-  private readonly activeSessionKinds = observable(
-    new Map<string, ReadonlySignal<ReadonlyMap<string, SessionKind>>>(),
+  private readonly activeSessionFamilies = observable(
+    new Map<string, ReadonlySignal<ActiveSessionFamilies>>(),
   );
   private readonly sessionLimits: Record<string, number> = observable({});
   @snapshot private readonly collapsedFamilies: Record<string, boolean> = observable({});
@@ -171,30 +176,34 @@ export class SidebarSessionListStore extends Store<{
   }
 
   /** Keep families together. Only wholly delegated families can be hidden in Delegated. */
-  private projectSessionKinds(projectPath: string) {
-    let kinds = untracked(() => this.activeSessionKinds.get(projectPath));
-    if (!kinds) {
-      kinds = computed(() =>
-        activeFamilySessionKinds(this.props.catalog.projectSessions(projectPath, false)),
+  private projectSessionFamilies(projectPath: string) {
+    let families = untracked(() => this.activeSessionFamilies.get(projectPath));
+    if (!families) {
+      families = computed(() =>
+        classifyActiveFamilies(this.props.catalog.projectSessions(projectPath, false)),
       );
-      this.activeSessionKinds.set(projectPath, kinds);
+      this.activeSessionFamilies.set(projectPath, families);
     }
-    return kinds.value;
+    return families.value;
   }
 
   sessionKindForDisplay(sessionId: string): SessionKind {
     const session = this.props.catalog.find(sessionId);
     return (
-      (session && this.projectSessionKinds(session.projectPath).get(sessionId)) ??
+      (session && this.projectSessionFamilies(session.projectPath).kinds.get(sessionId)) ??
       sessionKind(session)
     );
   }
 
-  /** Active sessions per kind, including family children; independent of disclosure or paging. */
+  /**
+   * Active counts per kind, independent of disclosure or paging. My Sessions counts each
+   * family once; Delegated counts every session, because each one is separate work.
+   */
   activeSessionKindCounts(projectPath: string) {
-    const counts = { user: 0, delegated: 0 } satisfies Record<SessionKind, number>;
-    for (const kind of this.projectSessionKinds(projectPath).values()) counts[kind] += 1;
-    return counts;
+    const { kinds, userFamilyCount } = this.projectSessionFamilies(projectPath);
+    let delegated = 0;
+    for (const kind of kinds.values()) if (kind === "delegated") delegated += 1;
+    return { user: userFamilyCount, delegated } satisfies Record<SessionKind, number>;
   }
 
   isSessionKindGroupExpanded(projectPath: string, kind: SessionKind) {

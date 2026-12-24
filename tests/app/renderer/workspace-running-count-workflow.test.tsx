@@ -111,8 +111,8 @@ describe("Workspace Sessions running count", () => {
     using fixture = renderWorkspace({ otherRunning: true });
     expectCount(0);
     expect(
-      screen.getByRole("button", { name: "My Sessions · 5 total across all projects" }).textContent,
-    ).toBe("My Sessions 5");
+      screen.getByRole("button", { name: "My Sessions · 3 total across all projects" }).textContent,
+    ).toBe("My Sessions 3");
     const tree = fixture.root.conversationNavigatorStore.tree(navigatorProjectPath);
     expect(fixture.root.conversationNavigatorStore.effectiveWorking(tree.roots[0]!)).toBe(true);
     expect(sessionsTab().getAttribute("aria-pressed")).toBe("false");
@@ -202,9 +202,9 @@ describe("Workspace Sessions running count", () => {
     using fixture = renderWorkspace({ large: true });
     expectCount(100, "99+");
     expect(sessionsTab().getAttribute("title")).toContain("105 total in this project");
-    const totalLabel = "My Sessions · 105 total across all projects";
+    const totalLabel = "My Sessions · 103 total across all projects";
     const mine = () => screen.getByRole("button", { name: totalLabel });
-    expect(mine().textContent).toBe("My Sessions 105");
+    expect(mine().textContent).toBe("My Sessions 103");
 
     geometry.resize(300);
     expect(mine().textContent).toBe("99+");

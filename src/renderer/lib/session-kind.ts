@@ -7,14 +7,21 @@ export const sessionKind = (
   session: { purpose?: "user" | "delegated" } | undefined,
 ): SessionKind => (session?.purpose === "delegated" ? "delegated" : "user");
 
+export interface ActiveSessionFamilies {
+  /** Each session's lane. A whole family shares one. */
+  readonly kinds: ReadonlyMap<string, SessionKind>;
+  /** Families in the My Sessions lane. Child sessions do not add to it. */
+  readonly userFamilyCount: number;
+}
+
 /** Classify a single project's active families the same way in the list and in cold tab counts. */
-export function activeFamilySessionKinds(
+export function classifyActiveFamilies(
   sessions: readonly {
     sessionId: string;
     familyParentSessionId?: string;
     purpose?: "user" | "delegated";
   }[],
-): ReadonlyMap<string, SessionKind> {
+): ActiveSessionFamilies {
   const parents = new Map(
     sessions.map((session) => [session.sessionId, session.familyParentSessionId]),
   );
@@ -32,10 +39,13 @@ export function activeFamilySessionKinds(
     return root;
   });
   const userRoots = new Set(roots.filter((_, index) => sessionKind(sessions[index]) === "user"));
-  return new Map(
-    sessions.map(({ sessionId }, index) => [
-      sessionId,
-      userRoots.has(roots[index]!) ? "user" : "delegated",
-    ]),
-  );
+  return {
+    kinds: new Map(
+      sessions.map(({ sessionId }, index) => [
+        sessionId,
+        userRoots.has(roots[index]!) ? "user" : "delegated",
+      ]),
+    ),
+    userFamilyCount: userRoots.size,
+  };
 }

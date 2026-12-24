@@ -16,7 +16,7 @@ import type { SessionMetadataStore } from "./SessionMetadataStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import type { SidebarSessionListStore } from "./SidebarSessionListStore";
 import {
-  activeFamilySessionKinds,
+  classifyActiveFamilies,
   sessionKind,
   sessionKinds,
   type SessionKind,
@@ -343,7 +343,7 @@ export class ConversationNavigatorStore extends Store<{
     );
   }
 
-  /** The full My Sessions collection, before catalog demand, search, or pagination. */
+  /** Every My Sessions family, before catalog demand, search, or pagination. */
   @computed
   get mySessionsTotal() {
     const catalog = this.props.catalog;
@@ -358,7 +358,7 @@ export class ConversationNavigatorStore extends Store<{
     });
     let total = 0;
     for (const group of Map.groupBy(sessions, (session) => session.projectPath).values())
-      for (const kind of activeFamilySessionKinds(group).values()) if (kind === "user") total++;
+      total += classifyActiveFamilies(group).userFamilyCount;
     return total;
   }
 

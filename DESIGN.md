@@ -82,7 +82,8 @@ Project Sessions shows the focused project with fixed My Sessions and Delegated
 section labels, each hidden while its own count is zero but never by a search. Without
 a focused project, All Sessions retains the grouped list of registered projects.
 My Sessions lists unresolved families containing a User Session across registered
-projects, with each row's project icon beside its title. Everywhere a session is listed, and
+projects, with each row's project icon beside its title. My Sessions counts, on the tab
+and the section label, count each family once and leave out its child sessions. Everywhere a session is listed, and
 in the bar above the composer, a small icon marks one that runs on an integration;
 Pi sessions stay unmarked. In a session row it leads the metadata line, smaller than and
 never beside the project icon. The left rail names it only in the tooltip. Parents start collapsed;

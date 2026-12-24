@@ -188,7 +188,7 @@ describe("Conversation navigator session groups", () => {
         expect(view.active().queryByRole("button", { name: "My Sessions" })).toBeNull();
       }
       expect(ids("Delegated")).toEqual(["global-assignment", "lead", "helper"]);
-      expect(view.count("My Sessions")).toBe("3");
+      expect(view.count("My Sessions")).toBe("1");
       expect(view.count("Delegated")).toBe("3");
       // Grouping is presentation only: children retain their delegated purpose/relationship cues.
       expect(view.fixture.root.sessionCatalogStore.find("child")?.purpose).toBe("delegated");
@@ -239,7 +239,7 @@ describe("Conversation navigator session groups", () => {
     expect(view.sessionIds()).toEqual(["lead", "helper"]);
     expect(view.fixture.root.conversationNavigatorStore.summaryCounts(projectPath).unread).toBe(1);
     expect(view.fixture.root.conversationNavigatorStore.projectUnread(projectPath)).toBe(true);
-    expect(view.count("My Sessions")).toBe("2");
+    expect(view.count("My Sessions")).toBe("1");
     expect(view.active().queryByRole("heading", { name: "Delegated" })).toBeNull();
   });
 
@@ -314,7 +314,7 @@ describe("Conversation navigator session groups", () => {
       delegated: 5,
     });
     view.publish(myFamily[0]!);
-    expect(view.count("My Sessions")).toBe("3");
+    expect(view.count("My Sessions")).toBe("1");
     expect(view.count("Delegated")).toBe("2 delegated · 0 running");
   });
   it("counts only actually running delegated sessions, not their idle parents or a user's title", async () => {

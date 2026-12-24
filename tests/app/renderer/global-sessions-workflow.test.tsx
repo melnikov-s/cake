@@ -231,8 +231,8 @@ describe("Workspace session scopes", () => {
     // A delegated parent still belongs to the My sessions lane with its user child.
     act(() => root.sidebarStore.sessionListStore.setArchiveExpanded(alpha, true));
     expect(ids()).toContain("alpha-resolved");
-    const mine = screen.getByRole("button", { name: "My Sessions · 3 total across all projects" });
-    expect(mine.textContent).toBe("My Sessions 3");
+    const mine = screen.getByRole("button", { name: "My Sessions · 2 total across all projects" });
+    expect(mine.textContent).toBe("My Sessions 2");
     await user.click(mine);
     expect(ids()).toEqual(["alpha-session", "beta-session"]);
     expect(screen.queryByRole("region", { name: "Empty project" })).toBeNull();
@@ -573,9 +573,9 @@ describe("Workspace session scopes", () => {
     const { root, models, user } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
     const expectTotal = () => {
-      const name = "My Sessions · 24 total across all projects";
+      const name = "My Sessions · 23 total across all projects";
       const tab = screen.getByRole("button", { name });
-      expect(tab.textContent).toBe("My Sessions 24");
+      expect(tab.textContent).toBe("My Sessions 23");
       expect(tab.title).toBe(name);
       return tab;
     };
@@ -833,7 +833,7 @@ describe("Workspace session scopes", () => {
     expectChildGuard();
 
     await user.click(
-      screen.getByRole("button", { name: "My Sessions · 3 total across all projects" }),
+      screen.getByRole("button", { name: "My Sessions · 2 total across all projects" }),
     );
     await user.click(screen.getByRole("button", { name: "Expand Shared title" }));
     expectChildGuard();
@@ -852,7 +852,7 @@ describe("Workspace session scopes", () => {
     expect(ids()).toEqual(["alpha-session", "child"]);
     expect(fixture.row("child").dataset.depth).toBe("1");
     expect(
-      screen.getByRole("button", { name: "My Sessions · 2 total across all projects" }),
+      screen.getByRole("button", { name: "My Sessions · 1 total across all projects" }),
     ).toBeTruthy();
 
     act(() => root.navigationStore.selectCakeChat(betaChat));

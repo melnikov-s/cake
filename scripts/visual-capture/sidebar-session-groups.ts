@@ -276,7 +276,7 @@ function createScenario(
             await page
               .getByRole("separator", { name: "Resize Workspace", exact: true })
               .press("Home");
-          const total = families ? 14 : 3;
+          const total = families ? 12 : 3;
           const tab = workspaceTab(
             new RegExp(`^My Sessions · ${total} total across all projects$`),
           );
