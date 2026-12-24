@@ -195,11 +195,46 @@ export interface IntegrationResources {
     readonly path: string;
   }[];
 }
+export interface FramedIntegrationInput {
+  /** Combined Cake reminders, extra notes and non-image attachment text (empty when none). */
+  readonly context: string;
+  /** The exact text the user typed (without Cake reminders). */
+  readonly userText: string;
+  /** Context wrapped in `<cake_context>…</cake_context>`, or empty string when there is none. */
+  readonly contextBlock: string;
+  /** Ready-to-send prompt text (`contextBlock` followed by `userText`). */
+  readonly text: string;
+  /** Inline image attachments decoded from `input.attachments`. */
+  readonly images: readonly { readonly data: string; readonly mimeType: string }[];
+}
+export interface UnwrappedIntegrationInput {
+  readonly context: readonly string[];
+  readonly userText: string;
+}
+export interface IntegrationHostInput {
+  /**
+   * Separates Cake's injected reminders and non-image attachments into a `<cake_context>` block
+   * ahead of the user's words, so reloaded transcripts can strip Cake context and display what
+   * the user actually typed.
+   */
+  frame(
+    input: IntegrationInput,
+    options?: { readonly notes?: readonly string[] },
+  ): FramedIntegrationInput;
+  /** Wraps a standalone system note (such as a restart continuation) in `<cake_context>`. */
+  wrapContext(text: string): string;
+  /** Strips `<cake_context>` blocks from stored prompt text, returning extracted notes and user text. */
+  unwrap(rawText: string): UnwrappedIntegrationInput;
+  /** Whether another Cake session sent this input (nobody there can see or resume a paused queue). */
+  isCrossSession(input: Pick<IntegrationInput, "text">): boolean;
+}
 export interface IntegrationHost {
   /** Read before each turn to pick up the current instructions and skill index. */
   resources(): Promise<IntegrationResources>;
   readonly tools?: readonly IntegrationTool[];
   readonly workspace?: IntegrationWorkspace;
+  /** Helpers for framing Cake context/attachments and reading stored `<cake_context>` blocks. */
+  readonly input?: IntegrationHostInput;
 }
 export interface IntegrationWorkspace {
   readonly workingDirectory: string;

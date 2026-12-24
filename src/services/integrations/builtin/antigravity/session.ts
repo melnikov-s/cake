@@ -4,7 +4,6 @@ import type {
   IntegrationCommand,
   IntegrationInput,
   IntegrationPart,
-  IntegrationQueue,
   IntegrationSession,
   IntegrationSnapshot,
   IntegrationUsage,
@@ -27,11 +26,11 @@ import {
 } from "./antigravity";
 import type { Conversation } from "./conversation";
 import { deleted, isPendingRef, type SavedConversation } from "./history";
-import { antigravityPrompt, continuationPrompt, fromAnotherSession } from "./input";
+import { antigravityPrompt, continuationPrompt } from "./input";
 import { antigravityInstructions, fingerprint } from "./instructions";
-import { hasNativeSession, readTranscript } from "./native";
+import { hasNativeSession } from "./native";
 import { checkPromptFailure, readLastStepIndex, sessionBelongsToOtherWorkspace } from "./outcome";
-import { AntigravityUnavailable, supportsPromptSteer } from "./program";
+import { supportsPromptSteer } from "./program";
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import {
@@ -66,27 +65,19 @@ interface Live {
 
 interface Active {
   readonly turnIds: readonly string[];
-  readonly input?: IntegrationInput;
   readonly instructions?: string;
 }
 
 class Stopped extends Error {}
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const notDelivered = (count: number) =>
-  count === 1
-    ? "A message from another session wasn’t delivered, and won’t be sent later."
-    : `${count} messages from other sessions weren’t delivered, and won’t be sent later.`;
-const neverRead = (reason: string) =>
-  `Antigravity never read this message, and Cake won’t send it again. ${reason}`;
-const unsentNotice = "antigravity-unsent";
 
 type Outcome = "complete" | "failed" | "aborted";
 
 /**
- * One Cake session on the user's Antigravity CLI over ACP. Cake holds the queue and sends one
- * message at a time, starting `agy acp` lazily when the first message arrives so viewing a
- * session costs nothing.
+ * One Cake session on the user's Antigravity CLI over ACP. Cake's integration host owns the
+ * message queue; this class focuses on ACP lifecycle, single-turn execution, mid-turn steering,
+ * live model/effort changes and active-turn restart recovery.
  */
 export class AntigravitySession implements IntegrationSession {
   readonly #cli: AntigravityCli;
@@ -105,11 +96,7 @@ export class AntigravitySession implements IntegrationSession {
   #live: Live | undefined;
   #starting: Promise<Live> | undefined;
   readonly #active = new Map<string, Active>();
-  readonly #pending: IntegrationInput[] = [];
-  readonly #canceled = new Set<string>();
-  #paused = false;
-  #released: string | undefined;
-  #sending = false;
+  #damaged = false;
   #stops = 0;
   #stopping = false;
   #calls = new AbortController();
@@ -197,7 +184,7 @@ export class AntigravitySession implements IntegrationSession {
       ...pageOf(this.#conversation.parts),
       streaming: running,
       activeTurnIds: [...this.#active.values()].flatMap(({ turnIds }) => turnIds),
-      queuePaused: this.#paused,
+      ...(this.#damaged ? { queuePaused: true } : null),
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
       model: {
@@ -247,28 +234,20 @@ export class AntigravitySession implements IntegrationSession {
     const stops = this.#stops;
     if ((await this.receipt(turnId)) !== undefined) return;
     refuseCommand(displayText.trim());
-    const running = delivery === "steer" ? this.#steerable() : undefined;
-    if (running) return void this.#send(running, input, "", true);
-    if (this.#active.size || this.#sending || (this.#paused && delivery !== "prompt")) {
-      this.#pending.push({ ...input, delivery: "follow-up" });
-      this.#publish();
+    if (delivery === "steer" && this.#active.size > 0) {
+      const running = this.#steerable();
+      if (!running)
+        throw new Error(
+          "Antigravity can’t steer this turn right now. The message is still queued.",
+        );
+      this.#send(running, input, "", true);
       return;
     }
-    this.#sending = true;
-    try {
-      const instructions = await this.#instructions();
-      const live = await this.#start(instructions);
-      if (this.#stops !== stops) throw new Stopped("Stopped before Antigravity started");
-      if (this.#paused && delivery !== "prompt") {
-        this.#pending.unshift({ ...input, delivery: "follow-up" });
-        return this.#publish();
-      }
-      this.#send(live, input, instructions, false);
-      if (input.metadata?.resumeQueue === true) this.#paused = false;
-    } finally {
-      this.#sending = false;
-      void this.#advance();
-    }
+    const instructions = await this.#instructions();
+    const live = await this.#start(instructions);
+    if (this.#stops !== stops) throw new Stopped("Stopped before Antigravity started");
+    this.#damaged = false;
+    this.#send(live, input, instructions, false);
   }
 
   #steerable(): Live | undefined {
@@ -282,15 +261,10 @@ export class AntigravitySession implements IntegrationSession {
     const updated = !steer && instructions !== "" && current !== this.#notes.instructions;
     const notes = updated ? [changedInstructions(instructions)] : [];
     const blocks = antigravityPrompt(input, notes);
-    const queued = this.#pending.findIndex((other) => other.turnId === turnId);
-    if (queued >= 0) this.#pending.splice(queued, 1);
-    if (this.#released === turnId) this.#released = undefined;
     this.#active.set(turnId, {
       turnIds: [turnId],
-      input,
       ...(updated ? { instructions: current } : null),
     });
-    this.#conversation.clearNotice(unsentNotice);
     const rawText = blocks
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join("\n\n");
@@ -537,53 +511,17 @@ export class AntigravitySession implements IntegrationSession {
     await this.#end(live);
     if (!this.#active.size) {
       this.#publish();
-      return void this.#advance();
+      return;
     }
     if (this.#stopping) return this.#settle([...this.#active.keys()], "aborted");
-    const sent = [...this.#active.keys()];
-    const saved = await readTranscript(this.#cli.env, this.#nativeRef).catch(() => null);
-    if (this.#closed) return;
     const stopped = reason ? `${reason}. ` : "";
-    const unsaved = saved ? sent.filter((turnId) => !saved.hasInput(turnId)) : [];
-    const { returned, undelivered } = this.#putBack(unsaved);
-    const details = [
-      ...(returned
-        ? [
-            `${returned === 1 ? "A message" : `${returned} messages`} that Antigravity hadn’t saved went back to the queue. Resume the queue to continue.`,
-          ]
-        : []),
-      ...(undelivered.length ? [notDelivered(undelivered.length)] : []),
-    ];
-    this.#fail(
-      "Antigravity stopped unexpectedly",
-      `${stopped}${details.join(" ") || "Send a message to continue."}`,
-      sent.filter((id) => this.#active.has(id) && !undelivered.includes(id)),
-    );
-    if (undelivered.length)
-      this.#settle(undelivered, "failed", neverRead("Antigravity stopped unexpectedly."));
-  }
-
-  #putBack(turnIds: readonly string[]) {
-    const undelivered: string[] = [];
-    const inputs = turnIds.flatMap((turnId) => {
-      const input = this.#active.get(turnId)?.input;
-      if (!input) return [];
-      if (fromAnotherSession(input)) {
-        undelivered.push(turnId);
-        return [];
-      }
-      this.#active.delete(turnId);
-      this.#conversation.withdraw(turnId);
-      return [{ ...input, delivery: "follow-up" as const }];
-    });
-    this.#pending.unshift(...inputs);
-    return { returned: inputs.length, undelivered };
+    this.#fail("Antigravity stopped unexpectedly", `${stopped}Send a message to continue.`, [
+      ...this.#active.keys(),
+    ]);
   }
 
   #fail(title: string, reason: string, finished: readonly string[] = [...this.#active.keys()]) {
     this.#conversation.notice({ id: randomUUID(), tone: "error", title, detail: reason });
-    this.#released = undefined;
-    if (this.#pending.some((input) => !fromAnotherSession(input))) this.#paused = true;
     this.#settle(finished, "failed", reason);
   }
 
@@ -605,15 +543,12 @@ export class AntigravitySession implements IntegrationSession {
       });
     if (this.#active.size) return;
     for (const resolve of this.#idle.splice(0)) resolve();
-    void this.#advance();
   }
 
-  // Stopping and queue
+  // Stopping
 
   async stop() {
     this.#stops += 1;
-    this.#released = undefined;
-    if (this.#pending.length) this.#paused = true;
     await this.#interrupt();
   }
 
@@ -637,114 +572,9 @@ export class AntigravitySession implements IntegrationSession {
     this.#stopping = false;
   }
 
-  #nextUp() {
-    const [first] = this.#pending;
-    return this.#paused && first?.turnId !== this.#released ? undefined : first;
-  }
-
-  async #advance() {
-    if (this.#active.size || this.#sending || this.#closed) return;
-    const first = this.#nextUp();
-    if (!first) return;
-    this.#sending = true;
-    let next: IntegrationInput | undefined;
-    try {
-      const instructions = await this.#instructions();
-      const live = await this.#start(instructions);
-      if (!this.#active.size) next = this.#nextUp();
-      if (next) return this.#send(live, next, instructions, false);
-    } catch (error) {
-      if (!this.#closed) this.#notSent(error, next);
-      return;
-    } finally {
-      this.#sending = false;
-    }
-    if (next) await this.#advance();
-  }
-
-  #notSent(error: unknown, next: IntegrationInput | undefined) {
-    const reason = messageOf(error);
-    const stopped = error instanceof Stopped;
-    const undelivered = stopped ? [] : (next ? [next] : this.#pending).filter(fromAnotherSession);
-    for (const { turnId } of undelivered) this.#take(turnId);
-    this.#released = undefined;
-    this.#paused = this.#pending.length > 0;
-    if (!stopped)
-      this.#conversation.notice({
-        id: unsentNotice,
-        tone: "error",
-        title:
-          error instanceof AntigravityUnavailable
-            ? "Antigravity couldn’t start"
-            : "The next message wasn’t sent",
-        detail: [
-          reason,
-          ...(undelivered.length ? [notDelivered(undelivered.length)] : []),
-          ...(this.#pending.length ? ["Your messages are still in the queue."] : []),
-        ].join(" "),
-      });
-    this.#publish();
-    for (const { turnId } of undelivered)
-      this.#request.emit({
-        type: "settled",
-        turnId,
-        outcome: "failed",
-        message: neverRead(reason),
-      });
-  }
-
-  #take(turnId: string): IntegrationInput {
-    const index = this.#pending.findIndex((input) => input.turnId === turnId);
-    const [input] = index < 0 ? [] : this.#pending.splice(index, 1);
-    if (!input) throw new Error("That message is no longer queued");
-    return input;
-  }
-
-  readonly queue: IntegrationQueue = {
-    list: async () => [...this.#pending],
-    remove: async (turnId) => {
-      this.#take(turnId);
-      this.#canceled.add(turnId);
-      this.#publish();
-      this.#request.emit({ type: "settled", turnId, outcome: "aborted" });
-    },
-    edit: async (turnId, text) => {
-      const index = this.#pending.findIndex((input) => input.turnId === turnId);
-      const input = this.#pending[index];
-      if (!input) throw new Error("That message is no longer queued");
-      refuseCommand(text.trim());
-      this.#pending[index] = { ...input, text, displayText: text };
-    },
-    move: async (turnId, beforeTurnId) => {
-      const input = this.#take(turnId);
-      const index = this.#pending.findIndex((other) => other.turnId === beforeTurnId);
-      this.#pending.splice(index < 0 ? this.#pending.length : index, 0, input);
-    },
-    pause: async (paused) => {
-      this.#paused = paused;
-      this.#publish();
-      void this.#advance();
-    },
-    steer: async (turnId) => {
-      const input = this.#pending.find((other) => other.turnId === turnId);
-      if (!input) throw new Error("That message is no longer queued");
-      const running = this.#steerable();
-      if (!running) throw new Error("Antigravity isn’t working now. The message is still queued.");
-      this.#send(running, input, "", true);
-    },
-    sendNow: async (turnId) => {
-      this.#pending.unshift(this.#take(turnId));
-      this.#released = turnId;
-      await this.#interrupt();
-      await this.#advance();
-    },
-  };
-
   // Restarts
 
   async receipt(turnId: string): Promise<InputReceipt | undefined> {
-    if (this.#canceled.has(turnId)) return "canceled";
-    if (this.#pending.some((input) => input.turnId === turnId)) return "pending";
     const consumed =
       this.#active.has(turnId) ||
       this.#conversation.hasInput(turnId) ||
@@ -754,14 +584,9 @@ export class AntigravitySession implements IntegrationSession {
 
   async recover(inputs: readonly IntegrationInput[], paused: boolean) {
     const { whole } = this.#saved;
+    if (!whole) this.#damaged = true;
     const unfinished: string[] = [];
-    for (const input of inputs) {
-      const { turnId } = input;
-      const waits = whole || paused || !fromAnotherSession(input);
-      if (!this.#saved.hasInput(turnId) && waits) {
-        this.#pending.push({ ...input, delivery: "follow-up" });
-        continue;
-      }
+    for (const { turnId } of inputs) {
       const result = this.#conversation.answerTo(turnId);
       if (result !== undefined)
         this.#request.emit({ type: "settled", turnId, outcome: "complete", result });
@@ -776,10 +601,8 @@ export class AntigravitySession implements IntegrationSession {
             "Cake restarted and can’t read all of this conversation, so it can’t tell whether Antigravity finished.",
         });
     }
-    this.#paused = (paused || !whole) && this.#pending.length > 0;
     if (unfinished.length) await this.#goOn(unfinished);
     this.#publish();
-    await this.#advance();
   }
 
   async #goOn(turnIds: readonly string[]) {
@@ -793,8 +616,8 @@ export class AntigravitySession implements IntegrationSession {
       else this.#settle([key], "aborted");
     } catch (error) {
       if (this.#closed) return;
-      this.#notSent(error, undefined);
-      this.#settle([key], "failed", messageOf(error));
+      this.#damaged = true;
+      this.#fail("Antigravity couldn’t start", messageOf(error), [key]);
     }
   }
 

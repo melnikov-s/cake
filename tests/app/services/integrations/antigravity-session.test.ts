@@ -234,3 +234,66 @@ it.live(
       );
     }),
 );
+
+it.live(
+  "uses Cake’s host-managed queue for queueing, editing, reordering, pausing, and send-now on Antigravity",
+  () =>
+    Effect.gen(function* () {
+      const { cake } = yield* setup();
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const { handle } = session;
+          const initial = yield* handle.snapshot();
+          expect(initial.integrationCapabilities).toMatchObject({
+            queue: true,
+            steer: true,
+            queueEdit: true,
+            queueMove: true,
+            queuePause: true,
+            queueSteer: true,
+            queueSendNow: true,
+          });
+
+          const settled: { turnId: string; outcome: string }[] = [];
+          yield* handle.lifecycle.pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                if (event._tag === "TurnSettled")
+                  settled.push({ turnId: event.turnId, outcome: event.outcome });
+              }),
+            ),
+            Effect.forkScoped,
+          );
+
+          const t1 = yield* handle.prompt("WAIT_FOREVER");
+          yield* until(handle.snapshot(), ({ streaming }) => streaming);
+
+          const t2 = yield* handle.followUp("Second");
+          const t3 = yield* handle.followUp("Third");
+          yield* handle.updateQueuedMessage(t2, "Second edited");
+          yield* handle.reorderPendingMessage({ itemId: t3, position: 1 });
+          expect((yield* handle.listQueuedMessages()).followUp).toEqual(["Third", "Second edited"]);
+
+          // Send now interrupts WAIT_FOREVER, sends t3 immediately, then drains t2 in order.
+          yield* handle.sendQueuedMessageNow(t3);
+          yield* until(
+            Effect.sync(() => settled),
+            (list) =>
+              list.some((s) => s.turnId === t1 && s.outcome === "aborted") &&
+              list.some((s) => s.turnId === t3 && s.outcome === "complete") &&
+              list.some((s) => s.turnId === t2 && s.outcome === "complete"),
+          );
+
+          const snap = yield* handle.snapshot();
+          const assistantTexts = snap.parts.flatMap((part) =>
+            part.kind === "text" && part.role === "assistant" ? [part.text] : [],
+          );
+          expect(assistantTexts).toEqual([
+            "Echo (gemini-4-neon/high): Third",
+            "Echo (gemini-4-neon/high): Second edited",
+          ]);
+        }),
+      );
+    }),
+);

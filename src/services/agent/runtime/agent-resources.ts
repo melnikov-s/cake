@@ -6,7 +6,12 @@ import type {
   CoordinatorCakeOperations,
   ProjectCakeOperations,
 } from "../../../contracts/agent/cake-operation-api";
-import type { IntegrationHost, IntegrationResources } from "../../../integration-sdk";
+import type {
+  IntegrationHost,
+  IntegrationHostInput,
+  IntegrationResources,
+} from "../../../integration-sdk";
+import { integrationHostInput } from "../../integrations/input-context";
 import { projectInvestigationSystemPrompt } from "../subagent-system-prompt";
 import { cakeAgentDocumentationDirectory } from "./cake-agent-documentation";
 import { materializeBuiltinSkills } from "./builtin-skills";
@@ -114,6 +119,7 @@ export class PreparedAgentHost implements IntegrationHost {
   readonly #access: AgentHostAccess;
   readonly #tools: () => NonNullable<IntegrationHost["tools"]>;
   readonly workspace?: NonNullable<IntegrationHost["workspace"]>;
+  readonly input: IntegrationHostInput = integrationHostInput;
 
   constructor(
     access: AgentHostAccess,

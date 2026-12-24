@@ -30,6 +30,7 @@ import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contra
 import { readSessionWebUrl } from "../../contracts/integrations/session-web-url";
 import type {
   CakeIntegration,
+  IntegrationEvent,
   IntegrationObservation,
   IntegrationHost,
   IntegrationInput,
@@ -61,6 +62,7 @@ import {
   type OpenSessionCards,
 } from "./cards";
 import { snapshotTitle } from "./attach";
+import { withHostQueue } from "./host-queue";
 import { trackRunningTurns } from "./running-turns";
 import { trackSharedRun } from "./shared-run";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
@@ -360,19 +362,31 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     await Effect.runPromise(storage.replaceNativeRef(sessionId, { from: nativeRef, to: next }));
     nativeRef = next;
   };
+  let dispatch: (event: IntegrationObservation) => void = receive;
+  const rawEmit = (event: IntegrationEvent) => dispatch(event);
   const session = yield* Effect.acquireRelease(
-    run("open", () =>
-      integration.open({
+    run("open", async () => {
+      const opened = await integration.open({
         ...binding,
         workingDirectory: runtime.cwd,
         host,
         ...(runtime.initialConfiguration
           ? { model: selection(runtime.initialConfiguration) }
           : null),
-        emit: receive,
+        emit: rawEmit,
         ...(retain ? { replaceNativeRef } : null),
-      }),
-    ),
+      });
+      if (retain && capabilities?.queue && !opened.queue) {
+        const hosted = withHostQueue(opened, receive, {
+          steer: Boolean(capabilities.steer),
+          recover: Boolean(capabilities.recover),
+          name: integration.name,
+        });
+        dispatch = hosted.onRawEvent;
+        return hosted.session;
+      }
+      return opened;
+    }),
     (value) =>
       Effect.gen(function* () {
         closed = true;
@@ -859,7 +873,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     // Independent subscriptions must also settle headless turns, without a renderer consumer.
     if (observe)
       yield* feed("updates").pipe(
-        Stream.runForEach((event) => Effect.sync(() => receive(event))),
+        Stream.runForEach((event) => Effect.sync(() => dispatch(event))),
         Effect.catch((error) =>
           Queue.offer(events, { type: "disconnected", message: error.message }),
         ),

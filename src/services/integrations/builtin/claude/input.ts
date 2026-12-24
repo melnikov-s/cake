@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
 import { Schema, Struct } from "effect";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Attachment, UiPart } from "../../../../contracts/conversations/session-contract";
-import { attachmentSchema } from "../../../../contracts/conversations/session-contract";
+import type { UiPart } from "../../../../contracts/conversations/session-contract";
 import type { IntegrationInput } from "../../../../integration-sdk";
 import { partsFromMessage } from "../../../pi/runtime/message-projection";
+import { parseUserMessageEnvelope } from "../../../pi/runtime/user-message-transport";
 import {
-  imageContent,
-  parseUserMessageEnvelope,
-  promptText,
-} from "../../../pi/runtime/user-message-transport";
+  CAKE_CONTEXT_CLOSE,
+  CAKE_CONTEXT_OPEN,
+  frameIntegrationInput,
+  isCakeContextBlock,
+  isCrossSessionInput,
+  wrapCakeContext,
+} from "../../input-context";
 import type { Block } from "./native";
 
 const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
@@ -24,37 +27,22 @@ export function nativeId(turnId: string): `${string}-${string}-${string}-${strin
   return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20, 32)}`;
 }
 
-/**
- * Context that Cake adds to a message travels in a block of its own, before the user's words.
- * Claude Code runs a slash command only when the last text block starts with it, and a separate
- * block lets a restarted Cake show the message exactly as it was typed.
- */
-const open = "<cake_context>\n";
-const close = "\n</cake_context>";
-const contextBlock = (text: string) => ({ type: "text" as const, text: `${open}${text}${close}` });
-const isContext = (text: string) => text.startsWith(open) && text.endsWith(close);
+const contextBlock = (text: string) => ({ type: "text" as const, text: wrapCakeContext(text) });
 
 const imageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
 const isImageType = Schema.is(Schema.Literals(imageTypes));
-const decodeAttachments = Schema.decodeUnknownSync(Schema.mutable(Schema.Array(attachmentSchema)));
 
 /** Whether another session sent this. Nobody there can see the queue or resume it. */
-export const fromAnotherSession = ({ text }: IntegrationInput) =>
-  parseUserMessageEnvelope(text).crossSession !== undefined;
+export const fromAnotherSession = isCrossSessionInput;
 
 /** The message for Claude Code. `notes` are instructions from Cake for this turn only. */
 export function claudeMessage(
-  { turnId, text, displayText = text, attachments = [] }: IntegrationInput,
+  input: IntegrationInput,
   notes: readonly string[],
   steer: boolean,
 ): SDKUserMessage {
-  const files: Attachment[] = decodeAttachments(attachments);
-  const at = text.indexOf(displayText);
-  // Cake adds its reminders before or after the exact words the user typed.
-  const added =
-    at < 0 ? [text] : [text.slice(0, at), text.slice(at + displayText.length)].map((s) => s.trim());
-  const context = [...notes, ...added, promptText("", files)].filter(Boolean).join("\n\n");
-  const images = imageContent(files).flatMap(({ data, mimeType }) => {
+  const framed = frameIntegrationInput(input, { notes });
+  const images = framed.images.flatMap(({ data, mimeType }) => {
     if (!isImageType(mimeType))
       throw new Error(`Claude can’t read ${mimeType} images. Use PNG, JPEG, GIF or WebP.`);
     return [
@@ -63,15 +51,15 @@ export function claudeMessage(
   });
   return {
     type: "user",
-    uuid: nativeId(turnId),
+    uuid: nativeId(input.turnId),
     parent_tool_use_id: null,
     ...(steer ? { priority: "next" as const } : null),
     message: {
       role: "user",
       content: [
-        ...(context ? [contextBlock(context)] : []),
+        ...(framed.contextBlock ? [{ type: "text" as const, text: framed.contextBlock }] : []),
         ...images,
-        ...(displayText ? [{ type: "text" as const, text: displayText }] : []),
+        ...(framed.userText ? [{ type: "text" as const, text: framed.userText }] : []),
       ],
     },
   };
@@ -87,7 +75,7 @@ export const continuation = (text: string): SDKUserMessage => ({
 export const isContinuation = (content: string | readonly Block[]) =>
   !Schema.is(Schema.String)(content) &&
   content.length > 0 &&
-  content.every(({ type, text }) => type === "text" && isContext(text ?? ""));
+  content.every(({ type, text }) => type === "text" && isCakeContextBlock(text ?? ""));
 
 /** `/review src` is stored as tags around its name and arguments. */
 function typedCommand(text: string) {
@@ -107,8 +95,10 @@ export function userParts(
     ? [{ type: "text", text: content }]
     : content;
   const texts = blocks.flatMap((block) => (block.type === "text" ? [block.text ?? ""] : []));
-  const context = texts.filter(isContext).map((text) => text.slice(open.length, -close.length));
-  const typed = typedCommand(texts.filter((text) => !isContext(text)).join("\n"));
+  const context = texts
+    .filter(isCakeContextBlock)
+    .map((text) => text.slice(CAKE_CONTEXT_OPEN.length, -CAKE_CONTEXT_CLOSE.length));
+  const typed = typedCommand(texts.filter((text) => !isCakeContextBlock(text)).join("\n"));
   const { crossSession, scheduled } = parseUserMessageEnvelope(typed);
   // An envelope from another session is Cake's own, and becomes the sender shown on the row.
   const enveloped = crossSession !== undefined || scheduled !== undefined;

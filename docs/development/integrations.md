@@ -168,16 +168,16 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 
 **Where it lives:** `src/services/integrations/builtin/antigravity/`.
 
-| File                                      | What it does                                                                                   |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `program.ts`                              | Finds `agy`, checks its version, builds the clean environment and formats the account label    |
-| `acp.ts`                                  | NDJSON JSON-RPC 2.0 ACP client over `agy acp` stdio                                            |
-| `antigravity.ts`                          | Starts `agy acp`, probes models/effort/commands, and builds the catalog                        |
-| `session.ts`                              | Runs one session: turns, queue, steering, stop, live model/effort changes and restart recovery |
-| `conversation.ts`, `edit-diff.ts`         | Turns ACP updates and saved transcripts into Cake rows with pre-edit unified diffs             |
-| `native.ts`, `history.ts`, `outcome.ts`   | Read `transcript_full.jsonl` / `transcript.jsonl` offline and inspect SQLite turn outcomes     |
-| `input.ts`, `instructions.ts`, `tools.ts` | Encodes messages/attachments, builds instructions, serves Cake HTTP MCP and interview cards    |
-| `store.ts`, `snapshot.ts`                 | Saves usage, turn receipts and instructions fingerprint in the private directory               |
+| File                                      | What it does                                                                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `program.ts`                              | Finds `agy`, checks its version, builds the clean environment and formats the account label                                                             |
+| `acp.ts`                                  | NDJSON JSON-RPC 2.0 ACP client over `agy acp` stdio                                                                                                     |
+| `antigravity.ts`                          | Starts `agy acp`, probes models/effort/commands, and builds the catalog                                                                                 |
+| `session.ts`                              | Runs one session: ACP lifecycle, single-turn execution, steering, stop, live model/effort changes and active-turn recovery (Cake's host owns the queue) |
+| `conversation.ts`, `edit-diff.ts`         | Turns ACP updates and saved transcripts into Cake rows with pre-edit unified diffs                                                                      |
+| `native.ts`, `history.ts`, `outcome.ts`   | Read `transcript_full.jsonl` / `transcript.jsonl` offline and inspect SQLite turn outcomes                                                              |
+| `input.ts`, `instructions.ts`, `tools.ts` | Encodes messages/attachments, builds instructions, serves Cake HTTP MCP and interview cards                                                             |
+| `store.ts`, `snapshot.ts`                 | Saves usage, turn receipts and instructions fingerprint in the private directory                                                                        |
 
 **Testing it.** Never run the real `agy` in a test. `installFakeAgy` in `tests/helpers/fakeAgy.ts` installs `tests/fixtures/fake-agy.ts`, which speaks `agy acp` JSON-RPC 2.0 over stdio and writes real-looking `transcript_full.jsonl` files and SQLite trajectory databases. It names itself with `CAKE_ANTIGRAVITY_EXECUTABLE`, and `tests/setup.ts` and the Electron setup point that variable at `/nowhere/agy`, so a test that forgets the fake can never reach the real program or logged-in account.
 
@@ -289,7 +289,11 @@ Where this lives: the contract is in `src/integration-sdk.ts`, the name rules in
 
 ## Queues, recovery and installation
 
-For queued turns, declare `capabilities.queue` and return a session with `queue.list` and `queue.remove`. Keep the original `turnId` in every row. Return unconsumed inputs only, separate from transcript messages. Cake projects these rows and discovers optional controls from the live methods. Implement `queue.edit` to replace text, `queue.steer` to promote an existing row, and `queue.move` to move it before another ID in the same delivery lane (omit the destination to append). Direct steering uses `capabilities.steer` and `submit({ delivery: "steer", ... })`. Return `queuePaused` on snapshots when pause is supported. Emit snapshots for autonomous changes and one settlement for each accepted input, including aborted withdrawals. See the [public-only example](../../tests/fixtures/queued-integration.ts); no command extensions or presentation payloads are required.
+**Host-managed queues (default).** Declare `capabilities.queue: true` and omit `session.queue` so Cake's integration host (`src/services/integrations/host-queue.ts`) owns the queue for you. Your session only needs to run one turn at a time (plus `submit({ delivery: "steer", ... })` if you also declare `capabilities.steer`). Cake automatically supplies serialization, `queue.edit`, `queue.move`, `queue.remove`, `queue.pause`, `queue.sendNow`, `queue.steer`, direct-prompt overtaking of paused queues, immediate failure of cross-session messages without pausing the user's queue, queued `/toolprune` when `pruneTools` is present, and queued-turn restart recovery when `capabilities.recover` is declared.
+
+**Agent-owned queues.** Return a session with `queue.list` and `queue.remove` only when your backend agent owns its own server-side queue. Keep the original `turnId` in every row. Return unconsumed inputs only, separate from transcript messages. Cake projects these rows and discovers optional controls from the live methods. Implement `queue.edit` to replace text, `queue.steer` to promote an existing row, and `queue.move` to move it before another ID in the same delivery lane (omit the destination to append). Direct steering uses `capabilities.steer` and `submit({ delivery: "steer", ... })`. Return `queuePaused` on snapshots when pause is supported. Emit snapshots for autonomous changes and one settlement for each accepted input, including aborted withdrawals. See the [public-only example](../../tests/fixtures/queued-integration.ts); no command extensions or presentation payloads are required.
+
+**Input framing (`request.host.input`).** Cake passes `host.input` (`frame`, `wrapContext`, `unwrap`, `isCrossSession`) on `OpenSessionRequest.host` so both built-in and custom integrations can separate Cake reminders and non-image attachments into `<cake_context>` blocks before the user's words and strip them when reading transcripts back.
 
 Project Sessions reconnect after a backend restart without `history`. If the integration declares `capabilities.recover` and implements `recover`, Cake saves each input in its restart journal (`state/recovery-intents`) before `submit` and removes it on settlement, withdrawal or rejection. On restart it reopens the session and calls `recover(inputs, paused)` with only the unsettled inputs; `paused` is true after a Stop. Otherwise Cake keeps only accepted turn IDs (`pendingTurns` on the binding) and reopens the session so receipts and the snapshot can settle them. It never resubmits. Either way, inputs already answered or canceled are not replayed. See the skill's [recovery guide](../../src/services/agent/skills/create-integration/recovery.md).
 
