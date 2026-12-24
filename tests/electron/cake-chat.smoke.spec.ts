@@ -156,7 +156,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
       toolbarBounds!.y + toolbarBounds!.height,
     );
     await inspectButton.click();
-    await expect(page.getByText("No assembled context yet.", { exact: true })).toBeVisible();
+    await expect(page.getByText("No messages yet.", { exact: true })).toBeVisible();
     expect(requests).toHaveLength(0);
     await expect(page.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
