@@ -7,7 +7,7 @@ const SubagentLocation = Schema.Struct({
 });
 interface SubagentLocation extends Schema.Schema.Type<typeof SubagentLocation> {}
 
-export class SubagentEnvironmentError extends Schema.TaggedError<SubagentEnvironmentError>()(
+class SubagentEnvironmentError extends Schema.TaggedError<SubagentEnvironmentError>()(
   "SubagentEnvironmentError",
   { operation: Schema.String, message: Schema.String },
 ) {}

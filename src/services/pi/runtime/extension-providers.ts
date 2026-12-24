@@ -140,7 +140,7 @@ export async function registerAgentDirectoryExtensionProviders(
  * As {@link registerAgentDirectoryExtensionProviders}, also returning the MCP servers those
  * extensions registered (for example the Tool Gateway), for Cake Chat's own MCP client.
  */
-export async function loadAgentDirectoryExtensions(
+async function loadAgentDirectoryExtensions(
   agentDirectory: string,
   modelRuntime: ModelRuntime,
 ): Promise<{ errors: string[]; mcpServers: RegisteredMcpServer[] }> {

@@ -46,7 +46,6 @@ import {
   messageAnchorId,
   transcriptAnchorId,
   transcriptItemParts,
-  type TranscriptContentPart,
   sameTranscriptItem,
   transcriptItemKeys,
 } from "../../utils/chat-transcript-items";

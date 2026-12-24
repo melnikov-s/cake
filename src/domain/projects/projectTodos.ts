@@ -20,7 +20,6 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import { ProjectError } from "../../contracts/projects/project-error";
-import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import {
   CAKE_CHAT_TODO_SCOPE,
   emptyProjectTodos,

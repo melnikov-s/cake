@@ -128,11 +128,7 @@ import type {
   ProjectCakeOperations,
   CoordinatorCakeOperations,
 } from "../../../contracts/agent/cake-operation-api";
-import type { CakeOperationHost } from "../../../contracts/agent/cake-operation-context";
-import type {
-  CakeOperationDefinition,
-  CakeOperationInvocation,
-} from "../../../contracts/agent/cake-operation";
+import type { CakeOperationInvocation } from "../../../contracts/agent/cake-operation";
 import { createCodexFastRouting } from "../codex-fast-routing";
 import { createPromptCacheLineage } from "./prompt-cache-lineage";
 import { emptyToolErrorExtension } from "./tool-error-text";

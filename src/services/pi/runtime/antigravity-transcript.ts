@@ -2,8 +2,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Option, Schema } from "effect";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 const startedType = "cake.antigravity.start/v1";
-export const antigravityResponseType = "cake.antigravity.reply/v1";
-const responseType = antigravityResponseType;
+const responseType = "cake.antigravity.reply/v1";
 const toolSegment = Schema.Struct({
   type: Schema.Literal("tool"),
   title: Schema.String.check(Schema.isMaxLength(256)),
@@ -21,8 +20,7 @@ const detailsSchema = Schema.Struct({
   ending: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   segments: Schema.Array(segment).check(Schema.isMaxLength(300)),
 });
-export type AntigravityTurnDetails = typeof detailsSchema.Type;
-type Details = AntigravityTurnDetails;
+type Details = typeof detailsSchema.Type;
 const acceptedSchema = Schema.Struct({ id: detailsSchema.fields.id });
 const readDetails = (details: unknown) =>
   Option.getOrUndefined(Schema.decodeUnknownOption(detailsSchema)(details));

@@ -15,7 +15,7 @@ import { splitContextReminders } from "../pi/runtime/session-context-reminders";
  * run on. Read-only and best effort: tool calls, reasoning, images and side chats that were never
  * merged stay behind, and an entry that can't be read is counted and skipped.
  */
-export interface DurableChatMessage {
+interface DurableChatMessage {
   readonly entryId: string;
   /** The user message that a reply answers, or the message itself. */
   readonly turnEntryId?: string;
@@ -39,7 +39,7 @@ const ChatModel = Schema.Struct({
 });
 export interface DurableChatModel extends Schema.Schema.Type<typeof ChatModel> {}
 
-export class DurableChatHistoryError extends Schema.TaggedError<DurableChatHistoryError>()(
+class DurableChatHistoryError extends Schema.TaggedError<DurableChatHistoryError>()(
   "DurableChatHistoryError",
   { path: Schema.String, message: Schema.String },
 ) {}
