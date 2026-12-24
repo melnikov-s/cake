@@ -62,12 +62,9 @@
     "@anthropic-ai/claude-agent-sdk": "0.3.347",
     "@dicebear/core": "10.7.0",
     "@dicebear/styles": "10.6.0",
-    "@earendil-works/chord": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-codemode": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
-    "@earendil-works/pi-durable": "1.10.0",
-    "@earendil-works/pi-durable-ai": "npm:@earendil-works/pi-ai@1.10.0",
     "@earendil-works/pi-mcp": "1.10.0",
     "@earendil-works/pi-tui": "1.10.0",
     "@effect/platform-node": "4.1.2",
@@ -154,12 +151,10 @@
       "protobufjs"
     ],
     "minimumReleaseAgeExclude": [
-      "@earendil-works/chord@1.4.0",
       "@earendil-works/pi-agent-core@1.4.0",
       "@earendil-works/pi-ai@1.4.0",
       "@earendil-works/pi-codemode@1.4.0",
       "@earendil-works/pi-coding-agent@1.4.0",
-      "@earendil-works/pi-durable@1.4.0",
       "@earendil-works/pi-mcp@1.4.0",
       "@earendil-works/pi-telemetry@1.4.0",
       "@earendil-works/pi-tui@1.4.0"

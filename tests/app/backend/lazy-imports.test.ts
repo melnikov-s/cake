@@ -16,8 +16,6 @@ it("real module loading and listener acquisition follow demand, including cold f
       stdin: {
         contents: `
         export { LocalMcpServer } from './src/services/local-mcp/LocalMcpServer';
-        export { makeCakeChatDurableLive, CakeChatDurable } from './src/services/pi-durable/CakeChatDurable';
-        export { createCoordinatorRuntime } from './src/layers/CakeOperations';
       `,
         resolveDir: root,
       },
@@ -41,26 +39,19 @@ it("real module loading and listener acquisition follow demand, including cold f
       const loaded = [];
       registerHooks({ load(url, context, next) { loaded.push(url); return next(url, context); } });
       const graphStart = performance.now();
-      const { LocalMcpServer, makeCakeChatDurableLive, CakeChatDurable, createCoordinatorRuntime } = await import('./probe.mjs');
+      const { LocalMcpServer } = await import('./probe.mjs');
       const graphMs = performance.now() - graphStart;
-      assert.equal(typeof createCoordinatorRuntime, 'function');
-      const durableLoaded = () => loaded.some(url => /pi-durable[@/]/.test(url));
       const listenerLoaded = () => loaded.some(url => url.includes('LocalMcpListener-'));
-      assert.equal(durableLoaded(), false, 'durable SDK was pulled back into the eager graph');
       assert.equal(listenerLoaded(), false, 'MCP listener was imported eagerly');
-      const { Effect, Layer } = await import('effect');
-      let factoryCalls = 0;
-      const durable = makeCakeChatDurableLive(async () => { factoryCalls++; throw new Error('unexpected runtime demand'); }, () => { throw new Error('unexpected side chat'); });
+      const { Effect } = await import('effect');
       const endpoint = { tools: [], call: async () => ({ content: [] }) };
       const samples = {};
       let url;
       await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
         const server = yield* LocalMcpServer;
-        const chats = yield* CakeChatDurable;
         yield* server.configure(undefined);
         assert.equal((yield* server.get()).status, 'disabled');
         assert.equal(listenerLoaded(), false);
-        assert.equal(durableLoaded(), false);
         const before = performance.now();
         const first = yield* server.configure({ port: 0, token: 'isolated-fixture', endpoint });
         samples.firstListenerMs = performance.now() - before;
@@ -74,21 +65,12 @@ it("real module loading and listener acquisition follow demand, including cold f
         assert.equal(second.status, 'serving');
         url = second.url;
         samples.warmListenerMs = performance.now() - again;
-        const catalogStart = performance.now();
-        const entries = yield* Effect.all([chats.catalogEntry(${JSON.stringify(join(directory, "absent-chat"))}), chats.catalogEntry(${JSON.stringify(join(directory, "absent-chat"))})], { concurrency: 'unbounded' });
-        samples.firstCatalogMs = performance.now() - catalogStart;
-        assert.deepEqual(entries, [undefined, undefined]);
-        assert.equal(durableLoaded(), true);
-        assert.equal(factoryCalls, 0);
-        const catalogAgain = performance.now();
-        yield* chats.catalogEntry(${JSON.stringify(join(directory, "absent-chat"))});
-        samples.warmCatalogMs = performance.now() - catalogAgain;
-      }).pipe(Effect.provide(Layer.merge(LocalMcpServer.layer, durable)))));
+      }).pipe(Effect.provide(LocalMcpServer.layer))));
       await assert.rejects(fetch(url));
       const moduleCounts = new Map();
       for (const url of loaded) moduleCounts.set(url, (moduleCounts.get(url) ?? 0) + 1);
-      assert.ok([...moduleCounts].filter(([url]) => /pi-durable[@/]|LocalMcpListener-/.test(url)).every(([, count]) => count === 1), 'concurrent cold demand loaded a module more than once');
-      console.log(JSON.stringify({ graphMs, ...samples, factoryCalls }));
+      assert.ok([...moduleCounts].filter(([url]) => /LocalMcpListener-/.test(url)).every(([, count]) => count === 1), 'concurrent cold demand loaded a module more than once');
+      console.log(JSON.stringify({ graphMs, ...samples }));
     `,
     );
     const result = spawnSync(process.execPath, [runner], {
