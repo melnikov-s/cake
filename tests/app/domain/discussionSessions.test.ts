@@ -1,3 +1,19 @@
+import * as discussionSessionReferences from "../../../src/domain/discussion-sessions/discussionSessionReferences";
+import type { SessionInspectionQuery } from "../../../src/contracts/conversations/session-query-data";
+import { fork as forkAgentContext } from "../../../src/domain/subagents/agentContextFork";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rememberReply, rememberUserMessage } from "../../../src/domain/cake-chats/chatMemory";
+import {
+  isMemorySideChatId,
+  memorySideChatId,
+} from "../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../src/services/storage/ChatMemoryStorage";
+import { configuration as chatModel, forkServices, instructions } from "../helpers/chatForkFixture";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";
 import { SubagentEnvironment } from "../../../src/services/subagents/SubagentEnvironment";
@@ -125,6 +141,8 @@ const makeLayer = (
     readonly inspectSession?: CakeSessionRuntime["inspectSession"];
     readonly investigator?: boolean;
     readonly persistedSidecar?: boolean;
+    /** The persisted side chat's address, if not a Durable one. */
+    readonly sidecarSessionId?: string;
     readonly queuedUser?: boolean;
     readonly cakeChat?: boolean;
     /** Cake Chat forks natively into this Durable conversation instead of refusing. */
@@ -195,7 +213,9 @@ const makeLayer = (
     parentSessionId: options.cakeChat ? CAKE_CHAT_SESSION_ID : "parent-1",
     ...(options.persistedSidecar
       ? {
-          sidecarSessionId: options.cakeChat ? cakeChatSideChatSessionId(7) : "persisted-sidecar",
+          sidecarSessionId:
+            options.sidecarSessionId ??
+            (options.cakeChat ? cakeChatSideChatSessionId(7) : "persisted-sidecar"),
           ...(options.cakeChat
             ? {}
             : { sidecarSessionFile: "/cake/reviews/thread-1/persisted-sidecar.jsonl" }),
@@ -1088,6 +1108,290 @@ describe("native Side Chat control routing", () => {
   });
 });
 
+/** Global Cake Chat on ordinary sessions: "running" has answered once. */
+const onSessions = Effect.gen(function* () {
+  const memory = yield* ChatMemoryStorage;
+  const chat = { chatId: CAKE_CHAT_SESSION_ID };
+  yield* memory.startSource(
+    { ...chat, sessionId: "running", integration: "pi", startedAt: 1, reason: "first" },
+    { instructions, configuration: chatModel },
+  );
+  const said = {
+    sourceSessionId: "running",
+    subject: { _tag: "NewTopic" as const, id: "topic-main", title: "Deployment" },
+  };
+  yield* rememberUserMessage(chat, { turnId: "t1", createdAt: 1, text: "Main question", ...said });
+  yield* rememberReply(chat, {
+    turnId: "t1",
+    createdAt: 2,
+    text: "Main answer",
+    messageId: "reply-t1",
+    ...said,
+  });
+});
+const withMemory = (
+  fixture: ReturnType<typeof makeLayer>,
+  capabilities?: Parameters<typeof forkServices>[0],
+) =>
+  Effect.gen(function* () {
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "cake-side-chats-"))),
+      (path) => Effect.promise(() => rm(path, { force: true, recursive: true })),
+    );
+    const services = forkServices(capabilities);
+    const layer = yield* Layer.build(
+      Layer.mergeAll(fixture.layer, services.layer, makeChatMemoryStorageLive(directory)),
+    );
+    return { ...services, layer };
+  });
+
+describe("side chats of a chat on ordinary sessions", () => {
+  const sideChatId = memorySideChatId(CAKE_CHAT_SESSION_ID);
+  const scope = { chatId: CAKE_CHAT_SESSION_ID, sideChatId };
+  const target = {
+    workingDirectory: "/home",
+    parentSessionId: CAKE_CHAT_SESSION_ID,
+    threadId: "thread-1",
+  };
+  const sideChat = () =>
+    makeLayer({ cakeChat: true, persistedSidecar: true, sidecarSessionId: sideChatId });
+  const discussed = Effect.gen(function* () {
+    yield* onSessions;
+    yield* (yield* ChatMemoryStorage).startSource({
+      ...scope,
+      sessionId: "side-session",
+      integration: "pi",
+      startedAt: 3,
+      reason: "fork",
+    });
+    yield* rememberUserMessage(scope, {
+      turnId: "s1",
+      createdAt: 4,
+      text: "Side question",
+      sourceSessionId: "side-session",
+      subject: { _tag: "Topic", id: "topic-main" },
+    });
+    yield* assembleCakeChat;
+  });
+
+  it.effect("starts from a fork of the chat's session, kept beside it", () =>
+    Effect.gen(function* () {
+      const fixture = makeLayer({ cakeChat: true });
+      const { forks, layer } = yield* withMemory(fixture);
+      yield* Effect.gen(function* () {
+        yield* onSessions;
+        yield* assembleCakeChat;
+        const { thread } = yield* discussionSessions.startCakeChatSideChat(
+          { anchor: { ...cakeChatAnchor, entryId: "reply-t1" }, text: "Hi" },
+          "/home",
+        );
+        const id = thread.sidecarSessionId ?? "";
+        expect(isMemorySideChatId(id)).toBe(true);
+        expect(forks).toMatchObject([{ nativeRef: "running", messageId: "reply-t1" }]);
+        const memory = yield* ChatMemoryStorage;
+        expect(
+          yield* memory.sources({ chatId: CAKE_CHAT_SESSION_ID, sideChatId: id }),
+        ).toMatchObject([{ sessionId: "running-fork-1", reason: "fork" }]);
+        expect(fixture.options.find((runtime) => runtime.sessionId === id)).toMatchObject({
+          cwd: "/home",
+          sessionDir: "/cake/cake-chat",
+        });
+        expect(fixture.prompts.map(([text]) => text)).toEqual(["Hi"]);
+        // Not a Durable fork.
+        expect(fixture.forkedEntries).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lets other chats read its messages", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* withMemory(sideChat());
+      yield* Effect.gen(function* () {
+        yield* onSessions;
+        const memory = yield* ChatMemoryStorage;
+        yield* memory.startSource({
+          ...scope,
+          sessionId: "side-session",
+          integration: "pi",
+          startedAt: 3,
+          reason: "fork",
+        });
+        for (const [index, text] of ["First", "Second"].entries())
+          yield* rememberUserMessage(scope, {
+            turnId: `s${index}`,
+            messageId: `m${index}`,
+            createdAt: 4 + index,
+            text,
+            sourceSessionId: "side-session",
+            subject: { _tag: "Topic", id: "topic-main" },
+          });
+        const inspect = (query: SessionInspectionQuery) =>
+          discussionSessionReferences.inspectMessages(sideChatId, query);
+        expect(yield* inspect({ kind: "messages-list" })).toMatchObject({
+          sessionId: sideChatId,
+          total: 2,
+        });
+        expect(yield* inspect({ kind: "messages-list", entryId: "m0", limit: 1 })).toMatchObject({
+          messages: [{ entryId: "m0" }],
+        });
+        expect(yield* inspect({ kind: "messages-read", entryId: "m1" })).toMatchObject({
+          message: { sessionId: sideChatId, entryId: "m1" },
+          text: "Second",
+        });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("files its dialogue in the chat on merge, and closes", () =>
+    Effect.gen(function* () {
+      const fixture = sideChat();
+      const { layer } = yield* withMemory(fixture);
+      yield* Effect.gen(function* () {
+        yield* discussed;
+        const memory = yield* ChatMemoryStorage;
+        expect(yield* discussionSessions.merge(target)).toEqual({ importedMessages: 1 });
+        expect(fixture.record().status).toBe("resolved");
+        const page = yield* memory.subjectMessages({ subjectId: "topic-main", limit: 10 });
+        expect(page.messages.map(({ text }) => text)).toEqual([
+          "Main question",
+          "Main answer",
+          "Side question",
+        ]);
+        expect(yield* memory.pendingNotes(CAKE_CHAT_SESSION_ID)).toHaveLength(1);
+        // The agents are not asked anything, and Durable gets nothing.
+        expect(fixture.prompts).toEqual([]);
+        expect(fixture.importedHistories).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves its dialogue out on close, but reports a to-do it created", () =>
+    Effect.gen(function* () {
+      const fixture = sideChat();
+      const { layer } = yield* withMemory(fixture);
+      yield* Effect.gen(function* () {
+        yield* discussed;
+        const memory = yield* ChatMemoryStorage;
+        const todoId = "7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11";
+        yield* memory.addSideChatTodo(scope, todoId);
+        yield* discussionSessions.setResolved(target, true);
+        const page = yield* memory.subjectMessages({ subjectId: "topic-main", limit: 10 });
+        expect(page.messages).toHaveLength(2);
+        expect(yield* memory.pendingNotes(CAKE_CHAT_SESSION_ID)).toMatchObject([
+          { text: expect.stringContaining(todoId) },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+  );
+});
+
+const researchCheckout = Layer.mergeAll(
+  fakeProjectAccess({
+    isAllowed: () => Effect.succeed(true),
+    allow: () => Effect.void,
+  }),
+  fakeManagedWorktrees({
+    createCheckout: () =>
+      Effect.succeed({
+        projectPath: "/project",
+        worktreePath: "/managed/research",
+        branch: "agent/research",
+        baseBranch: "main",
+        createdAt: "2026-01-01",
+        state: "active",
+        parentWorktreePath: undefined,
+        baseCommit: "base",
+        resolvedFrom: undefined,
+      }),
+    awaitSetup: () => Effect.void,
+  }),
+);
+
+describe("subagent forks of a chat on ordinary sessions", () => {
+  it.effect.each([
+    { start: "its session", capabilities: {}, forked: true },
+    { start: "chat memory", capabilities: { fork: false }, forked: false },
+  ])("starts a read-only worker from $start", ({ capabilities, forked }) =>
+    Effect.gen(function* () {
+      const fixture = makeLayer({ cakeChat: true, investigator: true });
+      const { forks, layer } = yield* withMemory(fixture, capabilities);
+      yield* Effect.gen(function* () {
+        yield* onSessions;
+        const options = yield* acquireChatOptions({
+          configuration: {
+            location: { workingDirectory: "/home", sessionDirectory: "/cake/chat" },
+            agentDirectory: "/cake",
+          },
+          target: { sessionId: CAKE_CHAT_SESSION_ID, tools: listAppControlTools() },
+          newSession: false,
+        });
+        const receipt = yield* forkAgentContext(
+          {
+            workspacePath: "/project",
+            worktreeName: "investigate",
+            name: "Investigation",
+            initialPrompt: "Find the cause",
+          },
+          {
+            parentSessionId: CAKE_CHAT_SESSION_ID,
+            workingDirectory: "/home",
+            options,
+            runEffect: () => Promise.reject(new Error("Unexpected callback")),
+          },
+        );
+        const coordinator = yield* SubagentCoordinator;
+        while (
+          (yield* coordinator.storage.get(receipt.handleId))?.completionDisposition !== "notified"
+        )
+          yield* Effect.yieldNow;
+        const sessionId = (yield* coordinator.storage.get(receipt.handleId))?.privateSessionId;
+        const worker = fixture.options.find((runtime) => runtime.sessionId === sessionId);
+        const prompt = fixture.prompts.map(([text]) => text).join("\n");
+        expect(prompt).toContain("Find the cause");
+        expect(worker).toMatchObject({
+          cwd: "/managed/research",
+          projectInvestigation: true,
+          allowMutations: false,
+          newSession: !forked,
+        });
+        if (forked) {
+          expect(forks).toMatchObject([
+            { nativeRef: "running", destinationWorkingDirectory: "/managed/research" },
+          ]);
+          expect(sessionId).toBe("running-fork-1");
+          expect(receipt).toMatchObject({ entryId: "reply-t1" });
+          // What shaped the parent's requests, and where its session is.
+          expect(worker).toMatchObject({ forkSourceDirectory: options.runtime.sessionDir });
+          expect(worker?.sessionReferences).toBe(options.runtime.sessionReferences);
+          // The system prompt is the parent's, so the first message says what is different.
+          expect(prompt).toContain("You are now a subagent");
+          expect(prompt).toContain("/managed/research");
+          expect(prompt).not.toContain("Main question");
+        } else {
+          expect(forks).toEqual([]);
+          expect(prompt).toContain("Deployment");
+          expect(prompt).not.toContain("You are now a subagent");
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            researchCheckout,
+            Layer.mock(SubagentEnvironment, {
+              location: (workingDirectory) =>
+                Effect.succeed({
+                  workingDirectory: workingDirectory ?? "/home",
+                  agentDirectory: "/cake",
+                  sessionDirectory: "/private",
+                }),
+            }),
+          ),
+        ),
+        Effect.provide(layer),
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("agent-owned context-fork tool boundary", () => {
   it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
     "routes the actual %s tool to a retained subagent and quiet completion without any Discussion presentation",
@@ -1203,25 +1507,7 @@ describe("agent-owned context-fork tool boundary", () => {
                       }),
                   }),
               }),
-              fakeProjectAccess({
-                isAllowed: () => Effect.succeed(true),
-                allow: () => Effect.void,
-              }),
-              fakeManagedWorktrees({
-                createCheckout: () =>
-                  Effect.succeed({
-                    projectPath: "/project",
-                    worktreePath: "/managed/research",
-                    branch: "agent/research",
-                    baseBranch: "main",
-                    createdAt: "2026-01-01",
-                    state: "active",
-                    parentWorktreePath: undefined,
-                    baseCommit: "base",
-                    resolvedFrom: undefined,
-                  }),
-                awaitSetup: () => Effect.void,
-              }),
+              researchCheckout,
             ),
           ),
         );

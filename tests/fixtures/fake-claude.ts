@@ -358,10 +358,33 @@ function result(id: string, content: Json, extra: Fields = {}, failed = false) {
     ...extra,
   });
 }
+/** The host's hooks, as the initialize request names them. */
+let preToolUse: { matcher?: string; hookCallbackIds: string[] }[] = [];
+/** Why a hook refuses this call, if one does. */
+async function refusal(name: string, input: Fields, id: string) {
+  for (const { matcher, hookCallbackIds } of preToolUse) {
+    if (matcher && !new RegExp(`^(?:${matcher})$`).test(name)) continue;
+    for (const callback_id of hookCallbackIds) {
+      const { hookSpecificOutput: decision } = await ask({
+        subtype: "hook_callback",
+        callback_id,
+        tool_use_id: id,
+        input: { hook_event_name: "PreToolUse", tool_name: name, tool_input: input },
+      });
+      if (decision?.permissionDecision === "deny") return String(decision.permissionDecisionReason);
+    }
+  }
+  return undefined;
+}
 /** A tool that Claude Code runs itself. */
 async function tool(name: string, input: Fields, output: Json, report?: Fields) {
   const id = `toolu_${randomUUID().slice(0, 12)}`;
   assistant(messageId(), { type: "tool_use", id, name, input }, {}, "tool_use");
+  const refused = await refusal(name, input, id);
+  if (refused) {
+    result(id, refused, {}, true);
+    return id;
+  }
   await pause();
   result(id, output, report ? { tool_use_result: report } : {});
   return id;
@@ -861,6 +884,7 @@ function control(request_id: string, request: Fields): Fields | undefined {
   log({ event: "control", request });
   switch (request.subtype) {
     case "initialize":
+      preToolUse = request.hooks?.PreToolUse ?? [];
       return {
         commands,
         agents: [],

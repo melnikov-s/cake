@@ -188,7 +188,15 @@ export const withFiledWork = (
               Schema.is(Schema.String)(given.workspacePath)
                 ? await control.todoForSession(given.workspacePath, signal)
                 : undefined;
-            const request = todoId ? { ...given, todoId } : given;
+            const replies =
+              command.startsWith("sessions.") &&
+              given.purpose !== "user" &&
+              control.voiceTurn?.() === true;
+            const request = {
+              ...(replies ? { resultDelivery: "reply" } : null),
+              ...given,
+              ...(todoId ? { todoId } : null),
+            };
             const result = await definition.execute(request, context);
             await control.fileWork(
               {

@@ -17,7 +17,7 @@ import { findLocation } from "../project-sessions/projectSessionMetadata";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import {
   isCakeChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
@@ -40,7 +40,7 @@ const durableHandle = Effect.fn("MessageReferences.durableHandle")(function* (se
 });
 
 const isDurableTarget = (sessionId: string) =>
-  isCakeChatSessionId(sessionId) || cakeChatSideChatConversationId(sessionId) !== undefined;
+  isCakeChatSessionId(sessionId) || isCakeChatSideChatId(sessionId);
 
 const projectMessageTarget = Effect.fn("MessageReferences.projectTarget")(function* (
   sessionId: string,
@@ -60,18 +60,17 @@ export const list = Effect.fn("MessageReferences.list")(
     const sessionId = isDurableTarget(decoded.sessionId)
       ? decoded.sessionId
       : yield* sessionReferences.resolve(decoded.sessionId);
-    const value =
-      cakeChatSideChatConversationId(sessionId) !== undefined
-        ? yield* discussionSessionReferences.inspectMessages(sessionId, {
+    const value = isCakeChatSideChatId(sessionId)
+      ? yield* discussionSessionReferences.inspectMessages(sessionId, {
+          ...decoded,
+          kind: "messages-list",
+        })
+      : isCakeChatSessionId(sessionId)
+        ? yield* (yield* durableHandle(sessionId)).inspectSession({
             ...decoded,
             kind: "messages-list",
           })
-        : isCakeChatSessionId(sessionId)
-          ? yield* (yield* durableHandle(sessionId)).inspectSession({
-              ...decoded,
-              kind: "messages-list",
-            })
-          : yield* listOriginals(yield* projectMessageTarget(sessionId), { ...decoded, sessionId });
+        : yield* listOriginals(yield* projectMessageTarget(sessionId), { ...decoded, sessionId });
     return yield* Schema.decodeUnknownEffect(MessageListResult)(value);
   },
   Effect.scoped,
@@ -91,18 +90,17 @@ export const read = Effect.fn("MessageReferences.read")(
       entryId: target.messageId,
       ...(decoded.presentation ? { presentation: decoded.presentation } : null),
     };
-    const value =
-      cakeChatSideChatConversationId(target.sessionId) !== undefined
-        ? yield* discussionSessionReferences.inspectMessages(target.sessionId, {
+    const value = isCakeChatSideChatId(target.sessionId)
+      ? yield* discussionSessionReferences.inspectMessages(target.sessionId, {
+          ...query,
+          kind: "messages-read",
+        })
+      : isCakeChatSessionId(target.sessionId)
+        ? yield* (yield* durableHandle(target.sessionId)).inspectSession({
             ...query,
             kind: "messages-read",
           })
-        : isCakeChatSessionId(target.sessionId)
-          ? yield* (yield* durableHandle(target.sessionId)).inspectSession({
-              ...query,
-              kind: "messages-read",
-            })
-          : yield* readOriginal(yield* projectMessageTarget(target.sessionId), query);
+        : yield* readOriginal(yield* projectMessageTarget(target.sessionId), query);
     return yield* Schema.decodeUnknownEffect(MessageReadResult)(value);
   },
   Effect.scoped,

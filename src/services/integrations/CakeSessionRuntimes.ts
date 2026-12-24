@@ -132,6 +132,8 @@ export interface CakeSessionRuntimeAcquireOptions {
       | "AutomationSession"
       | "DiscussionSession"
       | "CakeChatSession"
+      /** An ordinary session that a permanent chat runs on. */
+      | "ChatSourceSession"
       | "SubagentSession";
   };
   readonly runtime: Omit<

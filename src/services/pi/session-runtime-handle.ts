@@ -335,6 +335,18 @@ export function createSessionRuntimeHandle(input: {
     const coordination = parseCrossSessionMessage(text);
     const turnId =
       recovered?.turnId ?? admissionId ?? coordination?.metadata.messageId ?? crypto.randomUUID();
+    if (shared.profile === "ChatSourceSession") {
+      // A stop makes a permanent chat take unread steering back. It gives the same message again
+      // when its turn comes.
+      const record = yield* recoveryStorage
+        .get(shared.runtime.sessionId)
+        .pipe(sessionError(delivery));
+      if (record?.canceledInputIds?.includes(turnId) && !(yield* nativeReceipt(turnId))) {
+        const canceledInputIds = record.canceledInputIds.filter((id) => id !== turnId);
+        yield* recoveryStorage.update({ ...record, canceledInputIds }).pipe(sessionError(delivery));
+        shared.settledInputIds.delete(turnId);
+      }
+    }
     if ((yield* Ref.get(shared.activeTurns)).has(turnId) || shared.settledInputIds.has(turnId))
       return turnId;
     if (!recovered && (coordination || admissionId)) {

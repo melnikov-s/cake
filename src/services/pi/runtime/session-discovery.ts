@@ -1,7 +1,7 @@
 import { SessionManager, getPackageDir } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import {
   type FileSuggestion,
@@ -78,31 +78,24 @@ export function forkWorkspaceSession(
   title: string,
   sourceSessionId?: string,
 ) {
-  const source =
-    sourceSessionId === undefined
-      ? SessionManager.open(sourceFile, dirname(sourceFile), sourceCwd)
-      : openExisting(sourceFile, sourceCwd, sourceSessionId);
+  if (sourceSessionId !== undefined) openExisting(sourceFile, sourceCwd, sourceSessionId);
+  // Opened for the destination, so that the copy's header names the source itself. The prompt
+  // cache key follows that link; a temporary branch file in between would break it.
+  const directory = cakeWorkspaceSessionDirectory(destinationCwd, sessionRoot);
+  const manager = SessionManager.open(sourceFile, directory, destinationCwd);
   const displayProvenance = captureForkDisplayProvenance(
-    projectConversationForkDisplay(source, entryId),
+    projectConversationForkDisplay(manager, entryId),
   );
-  const branchFile = source.createBranchedSession(entryId);
-  if (!branchFile) throw new Error("The current session is not persisted");
-  try {
-    const manager = SessionManager.forkFrom(
-      branchFile,
-      destinationCwd,
-      cakeWorkspaceSessionDirectory(destinationCwd, sessionRoot),
-    );
-    appendForkDisplayProvenance(manager, displayProvenance);
-    manager.appendSessionInfo(title);
-    return {
-      sessionId: manager.getSessionId(),
-      sessionFile: manager.getSessionFile() ?? undefined,
-      artifactPointers: projectArtifactPointers(manager),
-    };
-  } finally {
-    unlinkSync(branchFile);
-  }
+  mkdirSync(directory, { recursive: true });
+  if (!manager.createBranchedSession(entryId))
+    throw new Error("The current session is not persisted");
+  appendForkDisplayProvenance(manager, displayProvenance);
+  manager.appendSessionInfo(title);
+  return {
+    sessionId: manager.getSessionId(),
+    sessionFile: manager.getSessionFile() ?? undefined,
+    artifactPointers: projectArtifactPointers(manager),
+  };
 }
 
 export async function suggestProjectFiles(options: {

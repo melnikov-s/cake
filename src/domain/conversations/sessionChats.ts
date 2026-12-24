@@ -43,6 +43,7 @@ import type { PiQueuedMessages } from "../../contracts/conversations/pending-mes
 import { encodeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { isCoordinatorSelection } from "../../contracts/model-presets/cake-model-selection";
+import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfiguration";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -176,7 +177,9 @@ const acquireConfigured = Effect.fn("SessionChats.acquireConfigured")(function* 
 ) {
   if (isCakeChatSessionId(sessionId)) {
     const state = yield* Effect.serviceOption(ApplicationState);
+    const chats = yield* Effect.serviceOption(CakeChatConfiguration);
     if (
+      !(Option.isSome(chats) && chats.value.onSessions) &&
       !isCoordinatorSelection(
         configuration,
         Option.isSome(state) ? { presets: state.value.snapshot().modelPresets } : undefined,

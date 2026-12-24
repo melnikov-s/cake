@@ -5,6 +5,7 @@ import {
   PROJECT_CHAT_PREFIX,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { cakeChatSessionDirectory } from "../../services/pi-durable/cake-chat-directories";
+import type { ChatSource } from "../../contracts/cake-chats/chat-memory";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import type {
@@ -52,6 +53,15 @@ export const resolve = Effect.fn("CakeChats.resolveLocation")(function* (
   return projectLocation(global, project.path);
 });
 
+/** Where a permanent chat's sessions keep their files: with the chat, apart from the project's
+ * own sessions. Undefined if the chat's project was removed. */
+export const chatSourceLocation = Effect.fn("CakeChats.chatSourceLocation")(function* (
+  global: CakeChatLocation,
+  { chatId }: Pick<ChatSource, "chatId">,
+) {
+  return yield* resolve(global, chatId).pipe(Effect.orElseSucceed(() => undefined));
+});
+
 export interface CakeChatLocationOptions {
   readonly homeDirectory: string;
   readonly sessionDirectory: string;
@@ -67,7 +77,9 @@ export const make = (options: CakeChatLocationOptions): CakeChatLocation => ({
 export const configuration = (options: {
   readonly homeDirectory: string;
   readonly paths: Pick<CakePaths, "cakeChat" | "piAgent">;
+  readonly permanentChatsOnSessions?: boolean;
 }): CakeChatRuntimeConfiguration => ({
+  onSessions: options.permanentChatsOnSessions === true,
   agentDirectory: options.paths.piAgent,
   location: make({
     homeDirectory: options.homeDirectory,

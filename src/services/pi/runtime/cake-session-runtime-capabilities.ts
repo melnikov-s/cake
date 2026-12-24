@@ -36,6 +36,7 @@ import { prepareAgentResources, PreparedAgentHost } from "../../agent/runtime/ag
 import { cakeBuiltinSkillsOverride } from "./cake-builtin-skills";
 import { prepareSkillWidgetTemplates } from "./skill-widget-templates";
 import type { ResolveWidgetTemplate } from "../../../contracts/widgets/widget-template";
+import { readOnlyForkExtension } from "./fork-continuation";
 import { createCakeSystemPromptExtension } from "./cake-system-prompt-extension";
 import { formatUnknown } from "./tool-projection";
 import { toolFailureMessage } from "./tool-error-text";
@@ -46,6 +47,7 @@ export function createCakeToolDefinition(
   definitions: readonly CakeOperationDefinition[],
   onRegistry?: (registry: CakeOperationRegistry) => void,
   projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+  chatAddress?: string,
 ): ToolDefinition {
   const registry = new CakeOperationRegistry(definitions, projectResult);
   onRegistry?.(registry);
@@ -69,7 +71,7 @@ export function createCakeToolDefinition(
           signal: signal ?? new AbortController().signal,
           toolCallId,
           onUpdate: update,
-          runtime: projectCakeOperationRuntime(runtime, toolCallId),
+          runtime: projectCakeOperationRuntime(runtime, toolCallId, chatAddress),
         })
         .catch((error: unknown) => {
           const message = toolFailureMessage(error);
@@ -90,6 +92,7 @@ function createCakeGatewayExtension(
   definitions: (pi: CakeOperationHost) => CakeOperationDefinition[],
   onRegistry?: (registry: CakeOperationRegistry) => void,
   projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+  chatAddress?: string,
 ): InlineExtension {
   return (pi) => {
     const host: CakeOperationHost = {
@@ -97,7 +100,18 @@ function createCakeGatewayExtension(
       on: (event, handler) =>
         pi.on(event, (input) => handler({ systemPrompt: input.systemPrompt })),
     };
-    pi.registerTool(createCakeToolDefinition(definitions(host), onRegistry, projectResult));
+    pi.registerTool(
+      createCakeToolDefinition(definitions(host), onRegistry, projectResult, chatAddress),
+    );
+  };
+}
+
+/** Loaded last, so that nothing else can add text that changes from one turn to the next. */
+function fixedSystemPromptExtension(instructions: string): InlineExtension {
+  return (pi) => {
+    pi.on("before_agent_start", (event) => {
+      event.systemPromptOptions.forceSystemPrompt = instructions;
+    });
   };
 }
 
@@ -204,24 +218,44 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   let resolveWidgetTemplate: ResolveWidgetTemplate = () => {
     throw new Error("Widget templates are not ready");
   };
+  const currentApi = () => {
+    if (!operationApi.current) throw new Error("The Cake session is not ready");
+    return operationApi.current;
+  };
+  const { chatSource } = options;
+  const savedInstructions = options.fork?.instructions ?? chatSource?.instructions;
+  const chatOperations = chatSource
+    ? options.coordinator
+        ?.operations({
+          sessionId: chatSource.address,
+          resolveModel: (selection, launch) =>
+            currentApi().resolveModelSelection(selection, launch),
+          info: async () => ({ sessionId: chatSource.address, kind: "cake-chat" }),
+          usage: async () => currentApi().usage(),
+          contextStatus: async () => currentApi().contextStatus(),
+          compact: () => Promise.reject(new Error("Cake compacts this chat by itself")),
+          setModel: chatSource.setModel,
+        })
+        .filter(({ command }) => command !== "context.compact")
+    : undefined;
   const gateway = createCakeGatewayExtension(
     (pi) =>
+      chatOperations ??
       options.operations?.({
         host: pi,
         resolveWidgetTemplate: (skill) => resolveWidgetTemplate(skill),
         publishSnapshot: input.publishSnapshot,
-        api: () => {
-          if (!operationApi.current) throw new Error("The Cake session is not ready");
-          return operationApi.current;
-        },
+        api: currentApi,
         sessionId: () => runtimeIdentity.sessionId,
         getAvailableOfType: async (type, filter, options) =>
           (await input.modelRuntime.getAvailableOfType(type, filter, options)).map(
             ({ provider, id }) => ({ provider, id }),
           ),
-      }) ?? [],
+      }) ??
+      [],
     captureOperationRegistry,
     options.sessionReferences?.project,
+    chatSource?.address,
   );
   const skillsOverride =
     !options.reportOnly && (!options.auxiliary || options.projectInvestigation)
@@ -262,40 +296,46 @@ export async function createCakeSessionRuntimeCapabilities(input: {
             noPromptTemplates: options.auxiliary && !options.projectInvestigation,
             noThemes: options.auxiliary && !options.projectInvestigation,
             noContextFiles: options.isolatedSystemPrompt !== undefined,
-            extensionFactories: options.projectInvestigation
-              ? [
-                  ...requestExtensions,
-                  createCakeSystemPromptExtension(undefined, options.personalInstructions),
-                  gateway,
-                ]
-              : [
-                  ...requestExtensions,
-                  createCakeSystemPromptExtension(
-                    options.sessionRelationshipPrompt,
-                    options.personalInstructions,
-                  ),
-                  ...(options.sessionReferences
-                    ? [createSessionReferenceExtension(options.sessionReferences)]
-                    : []),
-                  gateway,
-                  createCakeArtifactExtension({ persistArtifact, compileArtifactBrowser }),
-                  ...(options.messageBoardControl
-                    ? [
-                        createMessageBoardExtension(
-                          options.messageBoardControl,
-                          options.sessionReferences,
-                        ),
-                      ]
-                    : []),
-                  ...(options.reviewContextPath
-                    ? [
-                        reviewContextExtension(
-                          options.reviewContextPath,
-                          () => runtimeIdentity.sessionId,
-                        ),
-                      ]
-                    : []),
-                ],
+            extensionFactories: [
+              ...(options.projectInvestigation && !options.fork
+                ? [
+                    ...requestExtensions,
+                    createCakeSystemPromptExtension(undefined, options.personalInstructions),
+                    gateway,
+                  ]
+                : [
+                    ...requestExtensions,
+                    createCakeSystemPromptExtension(
+                      options.sessionRelationshipPrompt,
+                      options.personalInstructions,
+                    ),
+                    ...(options.sessionReferences
+                      ? [createSessionReferenceExtension(options.sessionReferences)]
+                      : []),
+                    gateway,
+                    createCakeArtifactExtension({ persistArtifact, compileArtifactBrowser }),
+                    ...(options.messageBoardControl
+                      ? [
+                          createMessageBoardExtension(
+                            options.messageBoardControl,
+                            options.sessionReferences,
+                          ),
+                        ]
+                      : []),
+                    ...(options.reviewContextPath
+                      ? [
+                          reviewContextExtension(
+                            options.reviewContextPath,
+                            () => runtimeIdentity.sessionId,
+                          ),
+                        ]
+                      : []),
+                  ]),
+              ...(savedInstructions === undefined
+                ? []
+                : [fixedSystemPromptExtension(savedInstructions)]),
+              ...(options.fork?.readOnly ? [readOnlyForkExtension] : []),
+            ],
           }),
   });
   resolveWidgetTemplate = await prepareSkillWidgetTemplates(

@@ -33,6 +33,7 @@ export const PiSessionCapabilityProfile = Schema.TaggedUnion({
   AutomationSession: {},
   ProjectSession: {},
   CakeChatSession: {},
+  ChatSourceSession: {},
   DiscussionSession: {},
   SubagentSession: {},
 });
@@ -138,7 +139,8 @@ const validateProfile = Effect.fn("CakeSessionRuntimes.validateProfile")(functio
       !runtime.auxiliary &&
       !runtime.globalControl &&
       !runtime.sessionControl) ||
-    (profile === "CakeChatSession" &&
+    ((profile === "CakeChatSession" ||
+      (profile === "ChatSourceSession" && runtime.chatSource !== undefined)) &&
       runtime.globalControl !== undefined &&
       !runtime.auxiliary &&
       !runtime.sessionControl) ||

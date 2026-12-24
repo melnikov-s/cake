@@ -126,6 +126,7 @@ export const start = Effect.fn("CakeChats.start")(function* (
   const target: CakeChatTarget = { sessionId: input.sessionId, tools: input.tools };
   if (
     input.newSession.configuration &&
+    !configuration.onSessions &&
     !isCoordinatorSelection(input.newSession.configuration, {
       presets: (yield* ApplicationState).snapshot().modelPresets,
     })

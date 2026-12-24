@@ -2,7 +2,7 @@ import { DateTime, Effect, Schedule, Stream } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as projectSessionMetadata from "../project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../project-sessions/projectSessionOperations";
@@ -58,7 +58,7 @@ const validateTarget = Effect.fn("ScheduledMessages.validateTarget")(function* (
   targetSessionId: string,
 ) {
   if (targetSessionId === CAKE_CHAT_SESSION_ID) return;
-  if (cakeChatSideChatConversationId(targetSessionId) !== undefined) {
+  if (isCakeChatSideChatId(targetSessionId)) {
     yield* discussionSessionReferences.lookup(targetSessionId).pipe(asError("schedule"));
     return;
   }
@@ -230,7 +230,7 @@ const acquireDeliveryTarget = Effect.fn("ScheduledMessages.acquireDeliveryTarget
   sessionId: string,
 ) {
   // Revalidate permanent addresses too: a removed project must not be silently resurrected.
-  if (cakeChatSideChatConversationId(sessionId) !== undefined)
+  if (isCakeChatSideChatId(sessionId))
     return yield* discussionSessions.acquireBySessionId(sessionId);
   yield* validateTarget(sessionId);
   return isCakeChatSessionId(sessionId)

@@ -1,4 +1,8 @@
-import type { CanUseTool, McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  McpSdkServerConfigWithInstance,
+  Options as ClaudeOptions,
+} from "@anthropic-ai/claude-agent-sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   CallToolRequestSchema,
@@ -71,6 +75,26 @@ export function cakeServer(host: ToolHost): McpSdkServerConfigWithInstance {
   // A question can wait for days; Claude Code's own limit is about a day.
   return { type: "sdk", name: "cake", instance, timeout: sevenDays };
 }
+
+/** For a read-only fork. Claude Code asks a hook even with full access, and unlike a disallowed
+ * tool, a refused one stays in the tool list that the cached prompt begins with. */
+export const refuseEdits: NonNullable<ClaudeOptions["hooks"]> = {
+  PreToolUse: [
+    {
+      matcher: "Edit|MultiEdit|Write|NotebookEdit",
+      hooks: [
+        async () => ({
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason:
+              "This session is read-only. Report the change you would make instead.",
+          },
+        }),
+      ],
+    },
+  ],
+};
 
 const Questions = Schema.Struct({
   questions: Schema.Array(

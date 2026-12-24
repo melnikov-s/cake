@@ -6,6 +6,16 @@ import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
 const epochMillis = Schema.Int.check(
   Schema.isBetween({ minimum: -8640000000000000, maximum: 8640000000000000 }),
 );
+/** What a forked session has of its parent. */
+export const ForkContinuation = Schema.Struct({
+  readOnly: Schema.Boolean,
+  /** The parent's prompt. Sending other text loses the prompt cache. */
+  instructions: Schema.String,
+  /** The last transcript row of the parent. */
+  through: Schema.optionalKey(Schema.String),
+});
+export interface ForkContinuation extends Schema.Schema.Type<typeof ForkContinuation> {}
+
 /** Routing, selection and list metadata only. The integration owns every transcript and cursor. */
 export const SessionBinding = Schema.Struct({
   sessionId: Schema.NonEmptyString,
@@ -20,6 +30,8 @@ export const SessionBinding = Schema.Struct({
   fallbackTitle: Schema.optionalKey(Schema.String),
   modifiedAt: Schema.optionalKey(epochMillis),
   messageCount: Schema.optionalKey(Schema.Int),
+  /** Forked to go on with its parent's context. */
+  fork: Schema.optionalKey(ForkContinuation),
   /** The session's own web page, as its integration last reported it. */
   webUrl: Schema.optionalKey(Schema.String),
   /** Acceptance receipts only. Input text and queue ordering stay native. */

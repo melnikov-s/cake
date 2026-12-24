@@ -15,9 +15,10 @@ import {
   type MessageMetadata,
 } from "../../contracts/conversations/message-reference";
 import { readMessageSender } from "../../contracts/conversations/message-sender";
+import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { toJsonValue } from "../../utils/to-json-value";
-import { SessionBindingStorage } from "../storage/SessionBindingStorage";
+import { SessionBindingStorage, type ForkContinuation } from "../storage/SessionBindingStorage";
 import { SessionCardStorage } from "../storage/SessionCardStorage";
 import { cardPointers, cardsThrough, loadSessionCards } from "./cards";
 import { historyBinding, historyForTarget, type HistoryTarget } from "./history";
@@ -30,8 +31,16 @@ const withHistory = Effect.fn("IntegrationHistory.withHistory")(function* <A>(
   use: (history: IntegrationHistory, binding: SessionBinding) => Promise<A>,
 ) {
   const storage = yield* Effect.serviceOption(SessionBindingStorage);
-  const registry = yield* Effect.serviceOption(IntegrationRegistry);
   const binding = yield* historyBinding(Option.getOrUndefined(storage), target);
+  return yield* withBinding(target, binding, use);
+});
+
+const withBinding = Effect.fn("IntegrationHistory.withBinding")(function* <A>(
+  target: HistoryTarget,
+  binding: SessionBinding,
+  use: (history: IntegrationHistory, binding: SessionBinding) => Promise<A>,
+) {
+  const registry = yield* Effect.serviceOption(IntegrationRegistry);
   const history = Option.isSome(registry)
     ? (yield* registry.value.reader(binding.integrationId)).history
     : undefined;
@@ -195,10 +204,23 @@ export const readOriginal = Effect.fn("IntegrationHistory.readOriginal")(functio
 
 export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(function* (
   target: HistoryTarget,
-  request: { messageId: string; title: string; destinationWorkingDirectory: string },
+  request: {
+    messageId: string;
+    title: string;
+    destinationWorkingDirectory: string;
+    /** Where Cake keeps the copy, if not beside the original. */
+    destinationSessionDirectory?: string;
+    /** The copy goes on with the original's prompt and tools. */
+    fork?: Omit<ForkContinuation, "through">;
+    configuration?: ChatConfiguration;
+  },
 ) {
   const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
   const { cards } = yield* loadSessionCards(Option.getOrUndefined(cardStorage), target.sessionId);
+  const { messageId, title, destinationWorkingDirectory } = request;
+  const sessionDirectory = request.destinationSessionDirectory ?? target.sessionDirectory;
+  // Only the built-in Pi integration keeps its transcripts in Cake's session directory.
+  const copy = { messageId, title, destinationWorkingDirectory, sessionDirectory };
   const { fork, integration, inherited } = yield* withHistory(target, async (history, binding) => {
     if (!history.fork)
       throw new Error(`Integration ${binding.integrationId} does not support cold workspace forks`);
@@ -206,12 +228,12 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
       inherited: cards.size
         ? await cardsThrough(
             cards,
-            request.messageId,
+            messageId,
             await history.inspect(binding, target.workingDirectory),
             history.page?.bind(history, binding, target.workingDirectory),
           )
         : [],
-      fork: await history.fork(binding, target.workingDirectory, request),
+      fork: await history.fork(binding, target.workingDirectory, copy),
       integration: binding.integrationId,
     };
   });
@@ -221,21 +243,31 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
   );
   const sessionId = integration === "pi" ? nativeRef : crypto.randomUUID();
   const storage = yield* Effect.serviceOption(SessionBindingStorage);
+  // The copy's own IDs: an integration may give copied rows new ones.
+  const through = request.fork
+    ? yield* withBinding(
+        { sessionId, workingDirectory: destinationWorkingDirectory, sessionDirectory },
+        { sessionId, integrationId: integration, nativeRef },
+        async (history, binding) =>
+          (await history.inspect(binding, destinationWorkingDirectory))?.parts?.at(-1)?.id,
+      )
+    : undefined;
   if (Option.isSome(storage)) {
     // Pi keeps the model in its own transcript.
     const configuration =
       integration === "pi"
         ? undefined
-        : (yield* storage.value.get(target.sessionId))?.configuration;
+        : (request.configuration ?? (yield* storage.value.get(target.sessionId))?.configuration);
     yield* storage.value.bind({
       sessionId,
       integration,
       ...(configuration ? { configuration } : null),
       nativeRef,
-      workingDirectory: request.destinationWorkingDirectory,
-      sessionDirectory: target.sessionDirectory,
+      workingDirectory: destinationWorkingDirectory,
+      sessionDirectory,
+      ...(request.fork ? { fork: { ...request.fork, ...(through ? { through } : null) } } : null),
       createdAt: yield* Clock.currentTimeMillis,
-      name: request.title,
+      name: title,
     });
   }
   if (inherited.length && Option.isSome(cardStorage))

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { cakeChatSideChatConversationId } from "../../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSideChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
 import * as discussionReferences from "../discussion-sessions/discussionSessionReferences";
@@ -38,7 +38,7 @@ export const complete = Effect.fn("ProjectTodos.completeFromUser")(
     // lifecycle, so resolve the root once through its whole-family safety checks.
     for (const session of sessions) {
       if (session.resolved) continue;
-      if (cakeChatSideChatConversationId(session.sessionId) !== undefined) {
+      if (isCakeChatSideChatId(session.sessionId)) {
         const { reference } = yield* discussionReferences.lookup(session.sessionId);
         targets.push({ kind: "discussion" as const, reference });
         continue;

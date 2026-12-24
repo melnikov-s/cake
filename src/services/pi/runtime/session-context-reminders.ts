@@ -15,12 +15,15 @@ import {
 import { splitReferenceNotifications } from "../../../contracts/conversations/reference-notification";
 import { splitUpdateBatchReminder } from "../../../contracts/conversations/update-batch";
 import { reviewChatReminder } from "../../../contracts/reviews/review-chat-context";
+import { stripChatContext } from "../../../contracts/cake-chats/chat-context";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 
 /** Only remove Cake-owned blocks at their injection boundaries, never user-authored tags. */
 export function splitContextReminders(text: string, origin?: InternalInput) {
   const withoutResponse = stripResponseModeReminder(text);
-  const withoutPresentation = stripPresentationModeReminder(withoutResponse);
+  const withoutMode = stripPresentationModeReminder(withoutResponse);
+  // Hidden metadata of a permanent chat, not a transcript context pill.
+  const withoutPresentation = stripChatContext(withoutMode);
   const review =
     origin?._tag === "UserWithReminders" && origin.reviewContext
       ? reviewChatReminder(origin.reviewContext)
@@ -37,7 +40,7 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
   const batch = splitUpdateBatchReminder(todos.text);
   const body = batch.text;
   const reminders: { title: string; text: string }[] = [];
-  if (withoutPresentation !== withoutResponse) {
+  if (withoutMode !== withoutResponse) {
     const block = withoutResponse.match(/^<system-reminder>[\s\S]*?<\/system-reminder>/)?.[0];
     if (block) reminders.push({ title: "Cake · presentation mode", text: block });
   }

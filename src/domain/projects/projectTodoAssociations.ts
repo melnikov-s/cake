@@ -18,7 +18,7 @@ import { ProjectError } from "../../contracts/projects/project-error";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import {
   isCakeChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { findLocation, lookup } from "../project-sessions/projectSessionMetadata";
@@ -90,10 +90,9 @@ const validate = Effect.fn("ProjectTodos.validateAssociations")(function* (
       ? isCakeChatSessionId(sessionId)
       : sessionId === projectChatSessionId(scope);
     if (!ownChat) {
-      const session =
-        cakeChatSideChatConversationId(sessionId) !== undefined
-          ? (yield* discussionSessionReferences.lookup(sessionId).pipe(asError)).reference
-          : yield* lookup({ sessionId }).pipe(asError);
+      const session = isCakeChatSideChatId(sessionId)
+        ? (yield* discussionSessionReferences.lookup(sessionId).pipe(asError)).reference
+        : yield* lookup({ sessionId }).pipe(asError);
       if (!global && session.projectPath !== scope)
         return yield* new ProjectError({
           operation: "projectTodoAssociations",
@@ -145,7 +144,7 @@ export const globalProjectPaths = Effect.fn("ProjectTodos.globalProjectPaths")(f
           }
         } else if (isCakeChatSessionId(sessionId)) {
           path = chats.get(sessionId);
-        } else if (cakeChatSideChatConversationId(sessionId) !== undefined) {
+        } else if (isCakeChatSideChatId(sessionId)) {
           path = yield* discussionSessionReferences.lookup(sessionId).pipe(
             Effect.map(({ reference }) => reference.projectPath),
             Effect.catchTag("DiscussionSessionError", () => Effect.succeed(undefined)),

@@ -375,6 +375,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           : null),
         emit: rawEmit,
         ...(retain ? { replaceNativeRef } : null),
+        ...(runtime.fork ? { fork: { readOnly: runtime.fork.readOnly } } : null),
       });
       if (retain && capabilities?.queue && !opened.queue) {
         const hosted = withHostQueue(opened, receive, {
@@ -412,8 +413,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       queueSteer: !!queue.steer,
       queueSendNow: !!queue.sendNow,
     };
-  // Only this owner's own Project Session journal is ever read or rewritten here.
-  const journalStore = recovery && options.profile._tag === "ProjectSession" ? recovery : undefined;
+  // Only this owner's own Project Session or permanent chat journal is ever read or rewritten here.
+  const profile = options.profile._tag;
+  const journaledProfile = profile === "CakeChatSession" ? profile : "ProjectSession";
+  const journalStore = profile === journaledProfile ? recovery : undefined;
   // Full input text is saved only for an explicitly opened owner that can replay it.
   const journal =
     retain && integration.capabilities?.recover && session.recover ? journalStore : undefined;
@@ -430,7 +433,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ? journalGate.withPermit(
           Effect.gen(function* () {
             const previous = yield* store.get(sessionId);
-            if (previous && previous.integration !== integrationId) return;
+            if (previous && (previous.integration ?? "pi") !== integrationId) return;
             const next = yield* change(previous, yield* Clock.currentTimeMillis);
             if (next) yield* store.update(next);
           }),
@@ -477,7 +480,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             sessionId,
             workingDirectory: runtime.cwd,
             sessionDirectory: runtime.sessionDir,
-            profile: "ProjectSession",
+            profile: journaledProfile,
             integration: integrationId,
             transcriptPersisted: true,
             inputs: [
@@ -676,7 +679,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       case "usage-updated":
       case "extension-ui": {
         const value = yield* Effect.try({
-          try: () => projectActivity(sessionId, event, false),
+          try: () => projectActivity(sessionId, event, integrationId === "pi"),
           catch: (error) => runtimeError("event", error),
         });
         if (value.type === "streaming" && value.streaming) liveActivity = true;

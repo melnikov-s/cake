@@ -14,7 +14,7 @@ import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
 export interface CakeMcpIntegrationOptions {
   readonly runtime: Pick<
     CakeSessionRuntimeOptions,
-    "agentDir" | "auxiliary" | "coordinator" | "tools" | "projectInvestigation"
+    "agentDir" | "auxiliary" | "chatSource" | "coordinator" | "tools" | "projectInvestigation"
   >;
   /** Test boundary only; production uses Pi's standard configuration loader. */
   readonly loadConfig?: McpExtensionOptions["loadConfig"];
@@ -46,7 +46,7 @@ export function createCakeMcpExtensions(options: CakeMcpIntegrationOptions) {
   const { runtime } = options;
   if (
     (runtime.auxiliary && !runtime.projectInvestigation) ||
-    runtime.coordinator ||
+    (runtime.coordinator && !runtime.chatSource) ||
     runtime.tools !== undefined
   )
     return [];

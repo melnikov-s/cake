@@ -363,4 +363,93 @@ describe("ChatMemoryStorage", () => {
       }),
     ),
   );
+
+  it.effect("keeps a note with the to-dos it reports, until a message carries it", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const scope = { chatId, sideChatId: "side-1" };
+        const other = { chatId, sideChatId: "side-2" };
+        yield* memory.addSideChatTodo(scope, "todo-a");
+        yield* memory.addSideChatTodo(scope, "todo-a");
+        yield* memory.addSideChatTodo(scope, "todo-b");
+        yield* memory.addSideChatTodo(other, "todo-c");
+        expect(yield* memory.sideChatTodos(scope)).toEqual(["todo-a", "todo-b"]);
+        const note = { key: "n1", chatId, createdAt: 5, title: "Merged", text: "Read it" };
+        yield* memory.addNote({ ...note, todoIds: ["todo-a"] });
+        yield* memory.addNote({ ...note, title: "Repeated" });
+        expect(yield* memory.sideChatTodos(scope)).toEqual(["todo-b"]);
+        expect(yield* memory.sideChatTodos(other)).toEqual(["todo-c"]);
+        expect(yield* memory.pendingNotes(chatId)).toEqual([note]);
+        expect(yield* memory.pendingNotes(otherChat)).toEqual([]);
+        yield* memory.notesCarried(chatId, ["n1"], "t1");
+        yield* memory.notesCarried(chatId, ["n1"], "t2");
+        expect(yield* memory.pendingNotes(chatId)).toEqual([]);
+        expect(yield* memory.notes(chatId)).toEqual([{ ...note, turnId: "t1" }]);
+      }),
+    ),
+  );
+
+  it.effect("keeps what a session was started with, and the model chosen for the chat", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const configuration = {
+          provider: "openai",
+          modelId: "gpt-5.6",
+          thinkingLevel: "low",
+          fastMode: false,
+        } as const;
+        const source = {
+          sessionId: "s2",
+          chatId,
+          integration: "pi",
+          startedAt: 2,
+          reason: "cache-expired",
+        } as const;
+        const setup = { instructions: "Exactly this text.\n", configuration };
+        yield* memory.startSource(source, setup);
+        // Starting it again must not replace the prompt that its cache depends on.
+        yield* memory.startSource(source, { ...setup, instructions: "Other text" });
+        expect(yield* memory.sourceSetup("s2")).toEqual(setup);
+        expect(yield* memory.sourceSetup("s1")).toBeUndefined();
+
+        const side = { chatId, sideChatId: "side-1" };
+        expect(yield* memory.chosenConfiguration({ chatId })).toBeUndefined();
+        yield* memory.chooseConfiguration({ chatId }, configuration);
+        yield* memory.chooseConfiguration({ chatId }, { ...configuration, modelId: "gpt-5.7" });
+        expect(yield* memory.chosenConfiguration({ chatId })).toMatchObject({ modelId: "gpt-5.7" });
+        expect(yield* memory.chosenConfiguration(side)).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("moves a message to the session that received it, and forgets a withdrawn one", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.startSource({
+          sessionId: "s2",
+          chatId,
+          integration: "pi",
+          startedAt: 2,
+          reason: "model-changed",
+        });
+        yield* memory.save([user("t1", 10, newTopic("one")), user("t2", 20, topic("one"))]);
+        yield* memory.save([
+          user("t1", 30, topic("one"), { sourceSessionId: "s2", messageId: "entry-1" }),
+        ]);
+        yield* memory.forget(chatId, ["t2"]);
+        expect(yield* memory.sourceMessages("s1")).toEqual([]);
+        expect(yield* memory.sourceMessages("s2")).toMatchObject([
+          { key: "t1", messageId: "entry-1", createdAt: 10 },
+        ]);
+        expect(yield* memory.activity({ chatId })).toEqual({
+          messageCount: 1,
+          firstMessageAt: 10,
+          lastMessageAt: 10,
+        });
+        expect(yield* memory.activity({ chatId: otherChat })).toBeUndefined();
+        const found = yield* memory.search({ scope: { chatId }, query: "message", limit: 5 });
+        expect(found.length).toBe(1);
+      }),
+    ),
+  );
 });

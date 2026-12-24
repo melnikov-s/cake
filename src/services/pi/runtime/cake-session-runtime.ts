@@ -1,8 +1,10 @@
+import type { ChatSourceRuntime } from "../../integrations/chat-source";
 import {
   isRetiredModel,
   retiredModelMessage,
 } from "../../../contracts/model-presets/retired-model";
 import type { ProjectChatSectionIndex } from "../../../contracts/cake-chats/project-chat-sections";
+import type { ForkContinuation } from "../../storage/SessionBindingStorage";
 import type { IntegrationHost } from "../../../integration-sdk";
 import type { ProjectTopicSources } from "../../pi-durable/project-topic-index";
 import type { SharedTodoRecall } from "../../pi-durable/durable-shared-todo-recall";
@@ -37,9 +39,10 @@ import type { ProjectTodo } from "../../../contracts/projects/project-todos";
 import type { IdleCompactionResult } from "../../../contracts/project-sessions/session-compaction";
 
 import { resolve } from "node:path";
+import { recordedTools } from "./fork-continuation";
 import { observeMessageBoardRequests } from "./message-board-extension";
 
-import { keepAutoCompactionEnabled } from "./settings-translation";
+import { keepAutoCompactionDisabled, keepAutoCompactionEnabled } from "./settings-translation";
 
 import type { PiTurnResult } from "../../../contracts/pi/turn-result-data";
 import type {
@@ -194,6 +197,7 @@ export interface CakeSessionRuntimeOptions {
     operations: CoordinatorCakeOperations;
     modelPresets?(): CakeModelPresetCatalog;
   };
+  chatSource?: ChatSourceRuntime;
   /** Live hooks used by Pi-backed continuation and metadata operations. */
   currentSessionControl?: CurrentSessionControl;
   sessionReferences?: SessionReferenceControl;
@@ -219,7 +223,8 @@ export interface CakeSessionRuntimeOptions {
   /** How this Project lands Managed Worktree work; `pull-request` never merges through Cake. */
   worktreeLanding?: "merge" | "pull-request";
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
-  cakeChatSystemPrompt?(scope?: "side-chat"): string;
+  /** `fixed` leaves out what changes during a session: the to-do list and the current pick. */
+  cakeChatSystemPrompt?(scope?: "side-chat", options?: { readonly fixed: true }): string;
   /** Live open list for background turn attribution and selected reply admission. */
   cakeChatTodos?(): readonly ProjectTodo[];
   createTopicTodo?(title: string, turnId?: string): Promise<string>;
@@ -250,6 +255,10 @@ export interface CakeSessionRuntimeOptions {
   customTools?: ToolDefinition[];
   messageParent?: (text: string) => Promise<void>;
   integrationHost?: IntegrationHost;
+  /** Forked from another session. Keeps its prompt and tools, and refuses edits when read-only. */
+  fork?: ForkContinuation;
+  /** Where the session it was forked from is kept, if not beside it. */
+  forkSourceDirectory?: string;
   /** In-memory Pi history; never creates or resumes a persisted session. */
   ephemeral?: boolean;
   /** Fresh project resources/MCP with investigation-only instructions and no edit/write tools. */
@@ -439,7 +448,9 @@ export interface CakeSessionRuntime {
 export async function createCakeSessionRuntime(
   options: CakeSessionRuntimeOptions,
 ): Promise<CakeSessionRuntime> {
-  if (options.coordinator) throw new Error("Cake Chat is owned by the Durable coordinator service");
+  const { chatSource } = options;
+  if (options.coordinator && !chatSource)
+    throw new Error("Cake Chat is owned by the Durable coordinator service");
   const agentDir = options.agentDir;
   // Check the backend root before acquiring any Pi resources.
   const mcpExtensions = options.reportOnly ? [] : createCakeMcpExtensions({ runtime: options });
@@ -447,6 +458,7 @@ export async function createCakeSessionRuntime(
     ? SettingsManager.inMemory()
     : SettingsManager.create(options.cwd, agentDir, { projectTrusted: true });
   if (options.alwaysAutoCompact) keepAutoCompactionEnabled(settingsManager);
+  if (chatSource) keepAutoCompactionDisabled(settingsManager);
   const modelRuntime = await createPiModelRuntime(agentDir);
   const configurationState = createCakeSessionRuntimeConfigurationState(
     options.fastMode,
@@ -558,15 +570,30 @@ export async function createCakeSessionRuntime(
           ],
         }
       : null),
-    ...(options.projectInvestigation ? { excludeTools: ["edit", "write"] } : null),
+    ...((options.projectInvestigation && !options.fork) || (chatSource && !chatSource.editsFiles)
+      ? { excludeTools: ["edit", "write"] }
+      : null),
   };
+  const tools = options.fork ? recordedTools(sessionManager) : options.tools;
   const { session, extensionsResult } = await createAgentSession(
     options.reportOnly
       ? { ...agentSessionOptions, noTools: "all" }
-      : options.tools
-        ? { ...agentSessionOptions, tools: options.tools }
+      : tools
+        ? { ...agentSessionOptions, tools }
         : agentSessionOptions,
   );
+  if (chatSource) {
+    const { agent } = session;
+    const finishTurn = agent.finishTurn;
+    agent.finishTurn = async (turn, signal) => {
+      const decision = (await finishTurn?.(turn, signal)) ?? undefined;
+      // A waiting message would start the next step anyway, so it goes first.
+      if (decision || !turn.toolResults.length || agent.hasQueuedMessages())
+        return decision ?? undefined;
+      const used = session.getContextUsage()?.tokens;
+      return used != null && chatSource.continueElsewhere(used) ? { action: "end" } : undefined;
+    };
+  }
   if (options.messageBoardControl)
     observeMessageBoardRequests(session, options.messageBoardControl);
   const cakeSessionId = session.sessionManager.getSessionId();
@@ -586,12 +613,14 @@ export async function createCakeSessionRuntime(
     if (launch.fastMode !== (options.fastMode?.get() ?? false))
       await configurationState.setFastMode(launch.fastMode);
   }
-  capabilities.setSessionId(cakeSessionId);
+  capabilities.setSessionId(chatSource?.address ?? cakeSessionId);
   // Ancestors of a Working Directory fork live under sibling workspace session
   // directories, so lineage resolution is bounded by the shared session root.
   await promptCacheLineage.attach({
     sessionManager: session.sessionManager,
-    sessionRoots: [resolve(options.sessionDir)],
+    sessionRoots: [options.sessionDir, options.forkSourceDirectory].flatMap((root) =>
+      root ? [resolve(root)] : [],
+    ),
   });
   let disposed = false;
   let disposePromise: Promise<void> | undefined;
@@ -894,7 +923,11 @@ export async function createCakeSessionRuntime(
       {
         signal,
         toolCallId: `cake-tool:${crypto.randomUUID()}`,
-        runtime: projectCakeOperationRuntime(session, `cake-operation-${command}`),
+        runtime: projectCakeOperationRuntime(
+          session,
+          `cake-operation-${command}`,
+          chatSource?.address,
+        ),
       },
     );
   };

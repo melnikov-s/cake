@@ -9,6 +9,11 @@ export interface CakeChatLocation {
 export interface CakeChatRuntimeConfiguration {
   readonly location: CakeChatLocation;
   readonly agentDirectory: string;
+  /**
+   * Permanent chats run on ordinary sessions of any integration instead of Pi Durable. Off until
+   * the cutover, which deletes this. Not a user setting.
+   */
+  readonly onSessions?: boolean;
 }
 
 export class CakeChatConfiguration extends Context.Service<

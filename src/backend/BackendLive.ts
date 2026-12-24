@@ -43,6 +43,7 @@ import { makeMcpSettingsLayer } from "../services/pi/McpSettings";
 import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { makeCakeChatDurableLive } from "../services/pi-durable/CakeChatDurable";
+import { PermanentChatsLive } from "../layers/PermanentChats";
 import { IntegrationRegistryLive, IntegrationSessionsLive } from "../layers/IntegrationSessions";
 import type { BuiltinIntegration } from "../services/integrations/builtin/builtinIntegrations";
 import { IntegrationPluginsLive } from "../services/integrations/plugins/IntegrationPlugins";
@@ -125,6 +126,11 @@ export interface BackendLiveOptions {
   readonly remoteCapture?: boolean;
   /** Tests replace the shipped built-in integrations. */
   readonly builtinIntegrations?: readonly BuiltinIntegration[];
+  /**
+   * Runs permanent chats on ordinary sessions instead of Pi Durable. Off until the cutover, which
+   * deletes this. Not a user setting.
+   */
+  readonly permanentChatsOnSessions?: boolean;
 }
 
 const makeBackendFoundationLive = (options: BackendLiveOptions) => {
@@ -225,8 +231,13 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     DurableLive,
     RegistryLive,
     PluginsLive,
-    IntegrationSessionsLive.pipe(
-      Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),
+    PermanentChatsLive.pipe(
+      Layer.provide(
+        IntegrationSessionsLive.pipe(
+          Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),
+        ),
+      ),
+      Layer.provide(Layer.merge(PlatformLive, StorageLive)),
     ),
     makeWidgetPackagesLive({ directory: join(paths.home, "widget-packages") }).pipe(
       Layer.provide(BootstrapLive),

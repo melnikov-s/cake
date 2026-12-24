@@ -35,3 +35,20 @@ export const cakeChatSideChatConversationId = (sessionId: string | undefined) =>
   const id = Number(sessionId.slice(parent.length + SIDE_CHAT_SEPARATOR.length));
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 };
+
+/** Address of a side chat whose dialogue is in chat memory. It stays the same while the ordinary
+ * sessions it runs on change. */
+export const memorySideChatId = (chatId: string, id: string = crypto.randomUUID()) =>
+  `${chatId}${SIDE_CHAT_SEPARATOR}${id}`;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const isMemorySideChatId = (sessionId: string | undefined) => {
+  const parent = cakeChatSideChatParentId(sessionId);
+  return (
+    parent !== undefined &&
+    sessionId !== undefined &&
+    uuid.test(sessionId.slice(parent.length + SIDE_CHAT_SEPARATOR.length))
+  );
+};
+/** A side chat of a permanent chat, whatever it runs on. */
+export const isCakeChatSideChatId = (sessionId: string | undefined) =>
+  cakeChatSideChatConversationId(sessionId) !== undefined || isMemorySideChatId(sessionId);

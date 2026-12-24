@@ -128,15 +128,26 @@ export function makePiHistory(
         ),
       );
     },
-    async fork(binding, workingDirectory, request) {
-      const file = await findSessionFile(workingDirectory, binding.nativeRef, sessionDirectory);
+    async fork(
+      binding,
+      workingDirectory,
+      request: Parameters<NonNullable<IntegrationHistory["fork"]>>[2] & {
+        readonly sessionDirectory?: string;
+      },
+    ) {
+      const file = await findSessionFile(
+        workingDirectory,
+        binding.nativeRef,
+        sessionDirectory,
+        context?.target?.direct,
+      );
       if (!file) throw new Error("Cake could not find the Project Session to fork");
       const fork = forkWorkspaceSession(
         file,
         workingDirectory,
         request.messageId,
         request.destinationWorkingDirectory,
-        sessionDirectory,
+        request.sessionDirectory ?? sessionDirectory,
         request.title,
         binding.nativeRef,
       );

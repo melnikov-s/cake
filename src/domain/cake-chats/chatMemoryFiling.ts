@@ -158,6 +158,10 @@ export const fileWork = Effect.fn("ChatMemory.fileWork")(
     const { scope } = context;
     const todoId = yield* workTodoId(work);
     const target = todoId && (yield* todoTarget(scope.chatId, todoId));
+    const { sideChatId, chatId } = scope;
+    // Sessions and subagents can also start for a to-do that existed before.
+    if (target && sideChatId && work.input.todoId === undefined)
+      yield* (yield* ChatMemoryStorage).addSideChatTodo({ chatId, sideChatId }, todoId);
     const turnId = target && (yield* currentMessage(context))?.turnId;
     if (target && turnId) yield* (yield* ChatMemoryStorage).file(scope, [turnId], target);
   },

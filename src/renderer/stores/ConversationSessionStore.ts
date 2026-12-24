@@ -9,7 +9,7 @@ import {
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
 import type { ReviewChatContext } from "../../contracts/reviews/review-chat-context";
 import {
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import type { StoreEvent } from "../events/StoreEvent";
@@ -289,9 +289,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   @child
   get chatStore(): ChatStore {
     const capabilities = this.props.chat;
-    const durable =
-      isCakeChatSessionId(this.sessionId) ||
-      cakeChatSideChatConversationId(this.sessionId) !== undefined;
+    const durable = isCakeChatSessionId(this.sessionId) || isCakeChatSideChatId(this.sessionId);
     return createStore(ChatStore, {
       id: () => this.sessionId,
       retainTranscript: () => this.model.retainTranscript(),

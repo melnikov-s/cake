@@ -8,14 +8,18 @@ import {
   CHAT_TOPIC_TITLE_MAX,
   ChatMemoryError,
   ChatMessage,
+  ChatNote,
   ChatSource,
+  ChatSourceSetup,
   ChatSubject,
   isChatTopicId,
   type ChatMemoryMatch,
   type ChatMessagePage,
   type ChatMessageSave,
+  type ChatNoteSave,
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
+import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { textSearchQuery } from "../../utils/text-search-query";
 
 /** Dialogue that belongs to a side chat until it is merged, or to the chat itself. */
@@ -28,6 +32,12 @@ interface Period {
   readonly from: number;
   /** Exclusive. */
   readonly to: number;
+}
+
+interface ChatActivity {
+  readonly messageCount: number;
+  readonly firstMessageAt: number;
+  readonly lastMessageAt: number;
 }
 
 type Result<A> = Effect.Effect<A, ChatMemoryError>;
@@ -44,15 +54,28 @@ export class ChatMemoryStorage extends Context.Service<
   ChatMemoryStorage,
   {
     /** Records the session a chat or side chat runs on now. Repeating it changes nothing. */
-    readonly startSource: (source: ChatSource) => Result<void>;
+    readonly startSource: (source: ChatSource, setup?: ChatSourceSetup) => Result<void>;
+    /** What the session was started with, to open it again with the same prompt. */
+    readonly sourceSetup: (sessionId: string) => Result<ChatSourceSetup | undefined>;
+    /** The model chosen for a chat, which its next message uses. */
+    readonly chooseConfiguration: (
+      scope: ChatScope,
+      configuration: SessionChatConfiguration,
+    ) => Result<void>;
+    readonly chosenConfiguration: (
+      scope: ChatScope,
+    ) => Result<SessionChatConfiguration | undefined>;
     /** Oldest first. The last one is current. */
     readonly sources: (scope: ChatScope) => Result<readonly ChatSource[]>;
     readonly source: (sessionId: string) => Result<ChatSource | undefined>;
     /**
      * Saves messages in one step. Saving a key again only adds what was still unknown, so a
-     * retry neither duplicates a message nor undoes a later move to another subject.
+     * retry neither duplicates a message nor undoes a later move to another subject. The session
+     * that gave a message its ID is the one it belongs to, also if another one accepted it.
      */
     readonly save: (messages: readonly ChatMessageSave[]) => Result<void>;
+    /** Removes messages that no session received, because they were refused or withdrawn. */
+    readonly forget: (chatId: string, keys: readonly string[]) => Result<void>;
     /** Adds a chat's earlier dialogue in one step. Does nothing if this source was added before. */
     readonly importSource: (
       source: ChatSource,
@@ -103,11 +126,32 @@ export class ChatMemoryStorage extends Context.Service<
     ) => Result<readonly ChatMessage[]>;
     /** Saved dialogue of a session, to show when the session itself is gone. */
     readonly sourceMessages: (sessionId: string) => Result<readonly ChatMessage[]>;
-    /** Adds a side chat's dialogue to its chat. Returns the subjects it touched. */
+    /** Undefined before the first message. */
+    readonly activity: (scope: ChatScope) => Result<ChatActivity | undefined>;
+    /** The dialogue a side chat has not merged yet, oldest first. */
+    readonly sideChatMessages: (scope: Required<ChatScope>) => Result<readonly ChatMessage[]>;
+    /** Adds a side chat's dialogue to its chat, with the note that says so. Returns the subjects
+     * it touched. */
     readonly mergeSideChat: (
       scope: Required<ChatScope>,
       mergedAt: number,
+      note?: ChatNoteSave,
     ) => Result<readonly ChatSubject[]>;
+    /** Remembers that a to-do was created in a side chat, until a note reports it. */
+    readonly addSideChatTodo: (scope: Required<ChatScope>, todoId: string) => Result<void>;
+    /** To-dos that no note has reported yet, oldest first. */
+    readonly sideChatTodos: (scope: Required<ChatScope>) => Result<readonly string[]>;
+    readonly addNote: (note: ChatNoteSave) => Result<void>;
+    /** Every note of a chat, oldest first. */
+    readonly notes: (chatId: string) => Result<readonly ChatNote[]>;
+    /** Those its agent has not read yet. */
+    readonly pendingNotes: (chatId: string) => Result<readonly ChatNote[]>;
+    /** Records the user message that carried them. */
+    readonly notesCarried: (
+      chatId: string,
+      keys: readonly string[],
+      turnId: string,
+    ) => Result<void>;
   }
 >()("cake/services/storage/ChatMemoryStorage") {}
 
@@ -116,9 +160,12 @@ const version = 1;
 const schema = `
   CREATE TABLE sources (
     session_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, side_chat_id TEXT,
-    integration TEXT NOT NULL, started_at INTEGER NOT NULL, reason TEXT NOT NULL
+    integration TEXT NOT NULL, started_at INTEGER NOT NULL, reason TEXT NOT NULL, setup TEXT
   ) STRICT;
   CREATE INDEX sources_by_chat ON sources(chat_id, side_chat_id);
+  CREATE TABLE chosen_configurations (
+    address TEXT PRIMARY KEY, configuration TEXT NOT NULL
+  ) STRICT;
   CREATE TABLE subjects (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('todo', 'topic')),
     chat_id TEXT NOT NULL, title TEXT, CHECK ((kind = 'topic') = (title IS NOT NULL))
@@ -141,10 +188,22 @@ const schema = `
   CREATE TRIGGER messages_added AFTER INSERT ON messages BEGIN
     INSERT INTO message_text(rowid, text) VALUES (new.id, new.text);
   END;
+  CREATE TRIGGER messages_removed AFTER DELETE ON messages BEGIN
+    INSERT INTO message_text(message_text, rowid, text) VALUES ('delete', old.id, old.text);
+  END;
   CREATE TRIGGER messages_changed AFTER UPDATE OF text ON messages BEGIN
     INSERT INTO message_text(message_text, rowid, text) VALUES ('delete', old.id, old.text);
     INSERT INTO message_text(rowid, text) VALUES (new.id, new.text);
-  END;`;
+  END;
+  CREATE TABLE notes (
+    id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, key TEXT NOT NULL, created_at INTEGER NOT NULL,
+    title TEXT NOT NULL, detail TEXT, text TEXT NOT NULL, turn_id TEXT, UNIQUE (chat_id, key)
+  ) STRICT;
+  CREATE TABLE side_chat_todos (
+    id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, side_chat_id TEXT NOT NULL,
+    todo_id TEXT NOT NULL UNIQUE, reported INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE INDEX messages_by_side_chat ON messages(side_chat_id) WHERE side_chat_id IS NOT NULL;`;
 
 function openDatabase(path: string) {
   const db = new DatabaseSync(path);
@@ -166,7 +225,19 @@ const present = (row: Record<string, SQLOutputValue>) =>
   Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
 const decodeSubject = Schema.decodeUnknownSync(ChatSubject);
 const decodeSource = Schema.decodeUnknownSync(ChatSource);
+const decodeActivity = Schema.decodeUnknownSync(
+  Schema.Struct({
+    messageCount: Schema.Int,
+    firstMessageAt: Schema.Int,
+    lastMessageAt: Schema.Int,
+  }),
+);
+const decodeSetup = Schema.decodeUnknownSync(Schema.fromJsonString(ChatSourceSetup));
+const decodeConfiguration = Schema.decodeUnknownSync(
+  Schema.fromJsonString(SessionChatConfiguration),
+);
 const decodeMessage = Schema.decodeUnknownSync(ChatMessage);
+const decodeNote = Schema.decodeUnknownSync(ChatNote);
 const decodeId = Schema.decodeUnknownSync(
   Schema.UndefinedOr(Schema.Struct({ id: ChatSubject.fields.id })),
 );
@@ -179,6 +250,8 @@ const messageColumns = `m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId
 const subjectColumns = `s.id, s.kind, s.chat_id AS chatId, s.title,
   min(m.created_at) AS firstMessageAt, max(m.created_at) AS lastMessageAt,
   count(*) AS messageCount`;
+const noteColumns = `key, chat_id AS chatId, created_at AS createdAt, title, detail, text,
+  turn_id AS turnId`;
 const joined = "messages m JOIN subjects s ON s.id = m.subject_id";
 /** Takes the side chat that reads, or null. */
 const visible = "(m.side_chat_id IS NULL OR m.side_chat_id = ?)";
@@ -284,25 +357,47 @@ function makeOperations(db: DatabaseSync) {
       .get(...inScope(message), turnId ?? null);
     return decodeId(sibling)?.id ?? resolveTarget(chatId, subject.otherwise);
   };
+  /** Must run in a transaction: the note and what it reports go together. */
+  const insertNote = ({ key, chatId, createdAt, title, detail, text, todoIds }: ChatNoteSave) => {
+    db.prepare(
+      `INSERT INTO notes(key, chat_id, created_at, title, detail, text) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(chat_id, key) DO NOTHING`,
+    ).run(key, chatId, createdAt, title, detail ?? null, text);
+    db.prepare(
+      "UPDATE side_chat_todos SET reported = 1 WHERE todo_id IN (SELECT value FROM json_each(?))",
+    ).run(JSON.stringify(todoIds ?? []));
+  };
 
-  const addSource = (source: ChatSource) =>
+  const addSource = (source: ChatSource, setup?: ChatSourceSetup) =>
     db
-      .prepare("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_id) DO NOTHING")
+      .prepare(
+        "INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id) DO NOTHING",
+      )
       .run(
         source.sessionId,
         ...inScope(source),
         source.integration,
         source.startedAt,
         source.reason,
+        setup === undefined ? null : JSON.stringify(setup),
       );
   const saveMessages = (messages: readonly ChatMessageSave[]) => {
     for (const message of messages) {
       const added = db
         .prepare(
-          `UPDATE messages SET message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?)
+          `UPDATE messages SET
+             source_session_id = iif(message_id IS NULL AND ? IS NOT NULL, ?, source_session_id),
+             message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?)
            WHERE chat_id = ? AND key = ?`,
         )
-        .run(message.messageId ?? null, message.turnId ?? null, message.chatId, message.key);
+        .run(
+          message.messageId ?? null,
+          message.sourceSessionId,
+          message.messageId ?? null,
+          message.turnId ?? null,
+          message.chatId,
+          message.key,
+        );
       if (added.changes) continue;
       db.prepare(
         `INSERT INTO messages(key, chat_id, side_chat_id, role, text, created_at, turn_id,
@@ -322,9 +417,35 @@ function makeOperations(db: DatabaseSync) {
   };
 
   return {
-    startSource(source: ChatSource) {
-      addSource(source);
+    startSource(source: ChatSource, setup?: ChatSourceSetup) {
+      addSource(source, setup);
     },
+    sourceSetup(sessionId: string) {
+      const saved = db.prepare("SELECT setup FROM sources WHERE session_id = ?").get(sessionId);
+      return saved?.setup ? decodeSetup(saved.setup) : undefined;
+    },
+    chooseConfiguration(
+      { chatId, sideChatId }: ChatScope,
+      configuration: SessionChatConfiguration,
+    ) {
+      db.prepare(
+        `INSERT INTO chosen_configurations VALUES (?, ?)
+         ON CONFLICT(address) DO UPDATE SET configuration = excluded.configuration`,
+      ).run(sideChatId ?? chatId, JSON.stringify(configuration));
+    },
+    chosenConfiguration({ chatId, sideChatId }: ChatScope) {
+      const saved = db
+        .prepare("SELECT configuration FROM chosen_configurations WHERE address = ?")
+        .get(sideChatId ?? chatId);
+      return saved ? decodeConfiguration(saved.configuration) : undefined;
+    },
+    forget: (chatId: string, keys: readonly string[]) =>
+      transaction(() => {
+        db.prepare(
+          "DELETE FROM messages WHERE chat_id = ? AND key IN (SELECT value FROM json_each(?))",
+        ).run(chatId, JSON.stringify(keys));
+        dropEmptyTopics();
+      }),
     sources: (scope: ChatScope) =>
       all(
         `SELECT ${sourceColumns} FROM sources WHERE chat_id = ? AND side_chat_id IS ? ORDER BY started_at, rowid`,
@@ -463,8 +584,29 @@ function makeOperations(db: DatabaseSync) {
          ORDER BY m.created_at, m.id`,
         sessionId,
       ).map((row) => decodeMessage(row)),
-    mergeSideChat: ({ chatId, sideChatId }: Required<ChatScope>, mergedAt: number) =>
+    activity(scope: ChatScope): ChatActivity | undefined {
+      const row = db
+        .prepare(
+          `SELECT count(*) AS messageCount, min(created_at) AS firstMessageAt,
+             max(created_at) AS lastMessageAt
+           FROM messages WHERE chat_id = ? AND side_chat_id IS ?`,
+        )
+        .get(...inScope(scope));
+      return row?.messageCount ? decodeActivity(row) : undefined;
+    },
+    sideChatMessages: (scope: Required<ChatScope>) =>
+      all(
+        `SELECT ${messageColumns} FROM messages m WHERE m.chat_id = ? AND m.side_chat_id = ?
+         ORDER BY m.created_at, m.id`,
+        ...inScope(scope),
+      ).map((row) => decodeMessage(row)),
+    mergeSideChat: (
+      { chatId, sideChatId }: Required<ChatScope>,
+      mergedAt: number,
+      note?: ChatNoteSave,
+    ) =>
       transaction(() => {
+        if (note) insertNote(note);
         const ids = all(
           "SELECT DISTINCT subject_id AS id FROM messages WHERE chat_id = ? AND side_chat_id = ?",
           chatId,
@@ -475,6 +617,32 @@ function makeOperations(db: DatabaseSync) {
         ).run(mergedAt, chatId, sideChatId);
         return subjects(ids);
       }),
+    addSideChatTodo(scope: Required<ChatScope>, todoId: string) {
+      db.prepare(
+        "INSERT INTO side_chat_todos(chat_id, side_chat_id, todo_id) VALUES (?, ?, ?) ON CONFLICT(todo_id) DO NOTHING",
+      ).run(...inScope(scope), todoId);
+    },
+    sideChatTodos: (scope: Required<ChatScope>) =>
+      all(
+        "SELECT todo_id AS id FROM side_chat_todos WHERE chat_id = ? AND side_chat_id = ? AND NOT reported ORDER BY id",
+        ...inScope(scope),
+      ).map((row) => String(row.id)),
+    addNote: (note: ChatNoteSave) => transaction(() => insertNote(note)),
+    notes: (chatId: string) =>
+      all(`SELECT ${noteColumns} FROM notes WHERE chat_id = ? ORDER BY created_at, id`, chatId).map(
+        (row) => decodeNote(row),
+      ),
+    pendingNotes: (chatId: string) =>
+      all(
+        `SELECT ${noteColumns} FROM notes WHERE chat_id = ? AND turn_id IS NULL ORDER BY created_at, id`,
+        chatId,
+      ).map((row) => decodeNote(row)),
+    notesCarried(chatId: string, keys: readonly string[], turnId: string) {
+      db.prepare(
+        `UPDATE notes SET turn_id = ? WHERE chat_id = ? AND turn_id IS NULL
+           AND key IN (SELECT value FROM json_each(?))`,
+      ).run(turnId, chatId, JSON.stringify(keys));
+    },
   };
 }
 
@@ -526,6 +694,10 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         startSource: effect("startSource"),
         sources: effect("sources"),
         source: effect("source"),
+        sourceSetup: effect("sourceSetup"),
+        chooseConfiguration: effect("chooseConfiguration"),
+        chosenConfiguration: effect("chosenConfiguration"),
+        forget: effect("forget"),
         save: effect("save"),
         importSource: effect("importSource"),
         file: effect("file"),
@@ -540,7 +712,15 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         message: effect("message"),
         userMessages: effect("userMessages"),
         sourceMessages: effect("sourceMessages"),
+        activity: effect("activity"),
+        sideChatMessages: effect("sideChatMessages"),
         mergeSideChat: effect("mergeSideChat"),
+        addSideChatTodo: effect("addSideChatTodo"),
+        sideChatTodos: effect("sideChatTodos"),
+        addNote: effect("addNote"),
+        notes: effect("notes"),
+        pendingNotes: effect("pendingNotes"),
+        notesCarried: effect("notesCarried"),
       });
     }),
   );

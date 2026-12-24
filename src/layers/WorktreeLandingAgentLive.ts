@@ -1,5 +1,5 @@
 import { Clock, Context, Effect, Layer, Scope } from "effect";
-import { cakeChatSideChatConversationId } from "../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSideChatId } from "../contracts/cake-chats/cake-chat-identity";
 import * as projectSessionMetadata from "../domain/project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../domain/project-sessions/projectSessionOperations";
 import type { PiModels } from "../services/pi/PiModels";
@@ -86,7 +86,7 @@ export const WorktreeLandingAgentLive = Layer.effect(
         }).pipe(Effect.provide(dependencies), Effect.scoped, asError("toolPrune")),
       ),
       promptAndWait: Effect.fn("WorktreeLandingAgent.promptAndWait")(function* (input) {
-        if (cakeChatSideChatConversationId(input.sessionId) !== undefined)
+        if (isCakeChatSideChatId(input.sessionId))
           return yield* new WorktreeLandingAgentError({
             operation: "prompt",
             message:

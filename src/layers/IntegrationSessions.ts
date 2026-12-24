@@ -22,6 +22,7 @@ import { SessionBindingStorage } from "../services/storage/SessionBindingStorage
 import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStorage";
 import { SessionCardStorage } from "../services/storage/SessionCardStorage";
 import { openSessionCards } from "../services/integrations/cards";
+import { markInheritedHistory } from "../services/integrations/forked-history";
 import { makeIntegrationHost } from "./IntegrationHost";
 
 export const IntegrationRegistryLive = Layer.effect(
@@ -270,10 +271,16 @@ export const IntegrationSessionsLive = Layer.effect(
         )
           return yield* runtimeError("acquire", "Cannot change an existing session binding");
         const id = row?.integration ?? explicit ?? "pi";
-        const key = new SessionKey(sessionId, id, options);
+        const key = new SessionKey(
+          sessionId,
+          id,
+          row?.fork ? { ...options, runtime: { ...runtime, fork: row.fork } } : options,
+        );
         const opened = yield* id === "pi" ? open(key) : acquireLease(key);
         yield* opened.adopt();
-        return opened.handle;
+        return row?.fork?.through
+          ? markInheritedHistory(opened.handle, row.fork.through)
+          : opened.handle;
       },
       Effect.mapError((error) => runtimeError("acquire", error)),
     );

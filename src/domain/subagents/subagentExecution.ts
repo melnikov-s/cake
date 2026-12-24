@@ -1,5 +1,6 @@
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import {
   Cause,
   Deferred,
@@ -396,7 +397,12 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
           Effect.asVoid,
         ),
       );
-    const recipientSessionId = restored?.privateSessionId ?? crypto.randomUUID();
+    const recipientSessionId =
+      restored?.privateSessionId ?? prepared.sessionId ?? crypto.randomUUID();
+    const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+    const forked =
+      Option.isSome(bindings) &&
+      (yield* bindings.value.get(recipientSessionId).pipe(asError("start")))?.fork !== undefined;
     if (prepared.initializeContext && !restored)
       yield* prepared.initializeContext(recipientSessionId);
     const attachmentAccess = cakeTools
@@ -456,7 +462,11 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         agentDir: location.agentDirectory,
         sessionDir: restored?.privateSessionDirectory ?? location.sessionDirectory,
         newSession:
-          !prepared.initializeContext && !lazy && persisted === undefined && !transcriptExpected,
+          !prepared.initializeContext &&
+          !forked &&
+          !lazy &&
+          persisted === undefined &&
+          !transcriptExpected,
         sessionId: recipientSessionId,
         auxiliary: true,
         personalInstructions: async () => personalInstructions(application.snapshot(), "delegated"),
@@ -470,6 +480,13 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             }
           : { tools: [...tools] }),
         messageParent: parentMessage,
+        // A fork sends the same request as its parent, so it needs what shaped that request.
+        ...(forked
+          ? {
+              forkSourceDirectory: prepared.parent.options.runtime.sessionDir,
+              sessionReferences: prepared.parent.options.runtime.sessionReferences,
+            }
+          : null),
         slashCommands: [],
         isolatedSystemPrompt: prepared.input.projectPath
           ? undefined
@@ -493,8 +510,9 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       allowedCakeOperations.push("messages.read");
     }
     runtimeOptions.runtime.allowedCakeOperations = allowedCakeOperations;
-    const assignment =
-      prepared.parent.options.profile._tag === "CakeChatSession" && prepared.input.instructions
+    const assignment = forked
+      ? `${prepared.input.instructions}\n\nTask:\n${prepared.input.task}`
+      : prepared.parent.options.profile._tag === "CakeChatSession" && prepared.input.instructions
         ? `Assignment guidance (subject to your ${prepared.input.allowMutations ? "scoped mutation-mode" : "investigation-only"} system instructions):\n${prepared.input.instructions}\n\nTask:\n${prepared.input.task}`
         : prepared.input.task;
     const initialInputs: readonly RuntimeRecoveryInput[] = restored?.pendingInputs ?? [
@@ -502,7 +520,10 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         turnId: crypto.randomUUID(),
         text: yield* delegatedMessage(
           withMessageReferences(
-            withInputReferences(assignment, inputReferences),
+            withInputReferences(
+              prepared.background ? `${prepared.background}\n\n${assignment}` : assignment,
+              inputReferences,
+            ),
             messageReferences,
           ),
           prepared.parent.parentSessionId,

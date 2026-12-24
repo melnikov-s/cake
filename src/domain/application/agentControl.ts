@@ -23,7 +23,7 @@ import {
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { projectChatSessionId, projectLocation } from "../cake-chats/cakeChatLocations";
 import { launchWorkflowRoster } from "./launchWorkflowRoster";
@@ -571,10 +571,7 @@ export const invoke: (
             invocation.arguments.sessionId,
             caller?.sessionId,
           );
-          if (
-            isCakeChatSessionId(sessionId) ||
-            cakeChatSideChatConversationId(sessionId) !== undefined
-          )
+          if (isCakeChatSessionId(sessionId) || isCakeChatSideChatId(sessionId))
             return fail(
               "Only Project Sessions have a User/Delegated purpose; permanent chats and Side Chats do not.",
             );
@@ -871,20 +868,19 @@ export const invoke: (
           const model = invocation.arguments.model;
           const catalog = cakeModelCatalog((yield* ApplicationState).snapshot());
           const coordinator = isCakeChatSessionId(sessionId);
+          const chats = yield* Effect.serviceOption(CakeChatConfiguration);
+          const piOnly = coordinator && !(Option.isSome(chats) && chats.value.onSessions);
           const selection = yield* Effect.try(() =>
-            resolveCakeModelSelection(
-              model,
-              coordinator ? coordinatorModelCatalog(catalog) : catalog,
-            ),
+            resolveCakeModelSelection(model, piOnly ? coordinatorModelCatalog(catalog) : catalog),
           );
-          if (coordinator && !isCoordinatorSelection(selection, catalog))
+          if (piOnly && !isCoordinatorSelection(selection, catalog))
             return fail("Permanent chats require a local Pi model. Nothing was stopped.");
           const configuration = yield* resolveIntegrationModel(selection);
           const current = yield* sessions.acquireSession(sessionId).pipe(Effect.result);
           const handle =
             current._tag === "Success"
               ? current.success
-              : cakeChatSideChatConversationId(sessionId) !== undefined
+              : isCakeChatSideChatId(sessionId)
                 ? yield* discussionSessions.acquireBySessionId(sessionId)
                 : isCakeChatSessionId(sessionId)
                   ? yield* chatTargets.acquireAvailable(sessionId)
@@ -920,7 +916,7 @@ export const invoke: (
             invocation.arguments.sessionId,
             caller?.sessionId,
           );
-          const discussion = cakeChatSideChatConversationId(sessionId) !== undefined;
+          const discussion = isCakeChatSideChatId(sessionId);
           const location =
             !discussion && !isCakeChatSessionId(sessionId)
               ? yield* metadata.findLocation({ sessionId })
@@ -965,7 +961,7 @@ export const invoke: (
             invocation.arguments.sessionId,
             caller?.sessionId,
           );
-          if (cakeChatSideChatConversationId(sessionId) !== undefined) {
+          if (isCakeChatSideChatId(sessionId)) {
             const { reference } = yield* discussionSessionReferences.lookup(sessionId);
             if (invocation.name === "sessions.info")
               return toJsonValue({

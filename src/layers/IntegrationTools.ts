@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { Schema, type Effect } from "effect";
 import type { IntegrationResources, IntegrationTool, Options } from "../integration-sdk";
+import type { ForkContinuation } from "../services/storage/SessionBindingStorage";
 import {
   cakeToolDescription,
   cakeToolEnvelopeSchema,
@@ -36,6 +37,7 @@ export interface IntegrationToolOptions extends CakeOperationOptions {
   sessionId?: string;
   sessionReferences?: SessionReferenceControl;
   messageParent?(text: string): Promise<void>;
+  fork?: ForkContinuation;
   compileArtifactBrowser?(
     language: WidgetTemplate["language"],
     source: string,
@@ -49,7 +51,7 @@ export interface IntegrationToolOptions extends CakeOperationOptions {
 
 // The public contract doesn't grant mutation of native transcript entries or session settings.
 // Do not advertise commands whose handlers require these hooks.
-const nativeOnly = new Set([
+export const nativeOnly = new Set([
   "session.fork",
   "session.rename",
   "session.resolve",
@@ -177,7 +179,8 @@ export function createIntegrationTools(input: {
     }
   };
 
-  if (send) {
+  // A fork offers its parent's tools and no other.
+  if (send && !options.fork) {
     const deliver = async (value: Options, signal?: AbortSignal) => {
       lifetime.throwIfAborted();
       signal?.throwIfAborted();
@@ -262,7 +265,7 @@ export function createIntegrationTools(input: {
       !nativeOnly.has(command) &&
       !(options.globalControl && !options.chatMemory && command === "todos.create"),
   );
-  if (!definitions.length) return { tools, interruptCalls, closeQuestions };
+  if (!definitions.length && !options.fork) return { tools, interruptCalls, closeQuestions };
   const registry = new CakeOperationRegistry(definitions, options.sessionReferences?.project);
   const invoke = async (
     value: Options,

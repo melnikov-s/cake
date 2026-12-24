@@ -52,7 +52,14 @@ export interface IntegrationCapabilities {
   readonly queueMove?: boolean;
   readonly queueSendNow?: boolean;
   readonly queueSteer?: boolean;
+  /**
+   * A copy of a session can go on by itself, with everything the original had up to a message.
+   * `IntegrationSession.fork()` copies a session that is open. `IntegrationHistory.fork()` copies
+   * the saved conversation, also while the original runs and into another working directory.
+   */
   readonly fork?: boolean;
+  /** Obeys `OpenSessionRequest.fork.readOnly`. Otherwise Cake never forks for read-only work. */
+  readonly readOnlyFork?: boolean;
   readonly attachments?: boolean;
   readonly configure?: boolean;
   readonly receipts?: boolean;
@@ -255,6 +262,18 @@ export interface OpenSessionRequest extends SessionBinding {
    * with the old one: Cake will open that again. Absent when the session isn't bound.
    */
   readonly replaceNativeRef?: (nativeRef: string) => Promise<void>;
+  /**
+   * Present on every open of a session that was forked to go on with its parent's context. A
+   * provider reuses the parent's prompt cache only if everything before the new message is the
+   * same. So keep the system prompt and the tool list that the conversation began with, even if
+   * `host.resources()` or the working directory differ by now.
+   */
+  readonly fork?: SessionFork;
+}
+export interface SessionFork {
+  /** Refuse to change files when a tool runs. Keep offering the tool: its absence would change
+   * the prompt. */
+  readonly readOnly: boolean;
 }
 /** `busy` and `unchanged` changed nothing. */
 export type ToolPruneOutcome = "compacted" | "unchanged" | "busy";
@@ -788,6 +807,7 @@ export interface IntegrationHistory {
   ): Promise<IntegrationSnapshot>;
   listMessages?(binding: SessionBinding, workingDirectory: string, query: Options): Promise<Json>;
   readMessage?(binding: SessionBinding, workingDirectory: string, query: Options): Promise<Json>;
+  /** Copies the saved conversation up to and including a message. It may be running meanwhile. */
   fork?(
     binding: SessionBinding,
     workingDirectory: string,

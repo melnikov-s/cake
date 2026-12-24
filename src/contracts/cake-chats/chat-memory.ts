@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { SessionChatConfiguration } from "../conversations/conversation-data";
 
 /**
  * Memory of the permanent chats: the dialogue, the subjects it is filed under and the ordinary
@@ -71,6 +72,16 @@ export const ChatSource = Schema.Struct({
 });
 export interface ChatSource extends Schema.Schema.Type<typeof ChatSource> {}
 
+/** What a source session was started with. */
+export const ChatSourceSetup = Schema.Struct({
+  /** Everything Cake adds to the system prompt. Sending other text loses the prompt cache. */
+  instructions: Schema.String,
+  configuration: Schema.optionalKey(SessionChatConfiguration),
+  /** Set when it was started to finish a reply. Its first message repeats that turn's request. */
+  continues: Schema.optionalKey(identity),
+});
+export interface ChatSourceSetup extends Schema.Schema.Type<typeof ChatSourceSetup> {}
+
 export const ChatMessage = Schema.Struct({
   /**
    * Names the message in its chat, however often it is saved. A user message uses its turn ID,
@@ -103,6 +114,28 @@ export interface ChatMessagePage {
   readonly messages: readonly ChatMessage[];
   /** Pass as `before` to read older messages. */
   readonly before?: string;
+}
+
+/** Something that happened beside a permanent chat, such as the merge of a side chat. Its agent
+ * reads it with the next message, and its transcript shows it at `createdAt`. */
+export const ChatNote = Schema.Struct({
+  /** Names the note in its chat, so that adding it again changes nothing. */
+  key: identity,
+  chatId: identity,
+  createdAt: epochMillis,
+  /** What the user sees. */
+  title: Schema.NonEmptyString,
+  detail: Schema.optionalKey(Schema.String),
+  /** What the agent reads. */
+  text: Schema.NonEmptyString,
+  /** The user message that carried it to the agent. Absent while it waits for one. */
+  turnId: Schema.optionalKey(identity),
+});
+export interface ChatNote extends Schema.Schema.Type<typeof ChatNote> {}
+
+export interface ChatNoteSave extends Omit<ChatNote, "turnId"> {
+  /** To-dos created in a side chat that this note reports. They are not reported again. */
+  readonly todoIds?: readonly string[];
 }
 
 export const ChatMemoryMatch = Schema.Struct({

@@ -112,11 +112,14 @@ runtimes reload after their turn).
 `ChatMemoryStorage`. This is the one place where Cake keeps transcript text: a permanent chat is
 a chain of ordinary, replaceable sessions, and their files can be deleted by their integration.
 
-| Table      | Holds                                                                                   |
-| ---------- | --------------------------------------------------------------------------------------- |
-| `messages` | User and assistant text only. Never tool calls, reasoning or automatic inputs           |
-| `subjects` | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
-| `sources`  | The ordinary sessions each chat or side chat ran on, their integration, and why started |
+| Table                   | Holds                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `messages`              | User and assistant text only. Never tool calls, reasoning or automatic inputs           |
+| `subjects`              | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
+| `sources`               | The ordinary sessions each chat or side chat ran on, their integration, and why started |
+| `notes`                 | What happened outside the main chat, for its agent and its transcript                   |
+| `chosen_configurations` | The model each chat or side chat was last set to                                        |
+| `side_chat_todos`       | To-dos created in a side chat, until a note reports them                                |
 
 - Every message has exactly one subject. A subject's dates come from its messages, and a topic
   without messages no longer exists. Topics have no open or closed state.
@@ -126,7 +129,36 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 - A turn moves as a whole. A reply goes wherever its user message is by then.
 - Side chat messages carry `side_chat_id` until they are merged. Until then only the side chat
   reads them. Closing a side chat leaves them that way.
+- Merging a side chat and writing its note happen in one step. The note lists subjects and new
+  to-dos, never the dialogue. Closing writes a note only if the side chat created to-dos. A note
+  goes to the agent with the next user message, and `turn_id` then names that message.
 - A to-do's dialogue is shared: its project's chat also sees what Cake Chat filed under it.
+
+### Running a permanent chat on ordinary sessions
+
+`PermanentChatsLive` wraps the ordinary `CakeSessionRuntimes`. It answers for permanent chat IDs and
+`<chat>:side-chat:<uuid>` addresses, and passes every other session through. Until the cutover it is
+off unless `makeBackendLive` gets `permanentChatsOnSessions`; Pi Durable then runs the chats.
+
+`permanentChat.ts` runs one chat on a chain of Pi or Claude sessions, its sources. The last one is
+current. A source is opened like any session, with the profile `ChatSourceSession`. Its tools know
+the chat's ID, never the source's.
+
+- The chat keeps the queue. A source gets one turn at a time, plus steering. So a waiting message
+  goes to whichever session is current when its turn comes, and is saved with that one. The chat's
+  own recovery record holds unfinished inputs; startup skips the records of sources.
+- `sources.setup` keeps the exact text Cake added to the system prompt, including the baseline.
+  Every open sends that text again. Nothing is composed twice, so nothing before the newest message
+  changes. To-do changes and notes travel with a message, inside `<cake-chat-context>`, which the
+  transcript hides.
+- Compaction is a new session with a fresh baseline and the user's message as it is, without a model
+  call. `sessionEnd` decides it when a message is about to run: another model or integration, an
+  expired prompt cache, or the Active context limit. Another reasoning level keeps the session.
+- If Pi reaches the limit between the steps of a reply, the source stops there. A new session gets
+  the same request with the latest tool calls and results, and finishes the same turn. On Claude the
+  limit is checked between replies, and Claude Code compacts by itself within one.
+- The transcript is read from the sources, newest first, page by page. If a source's file is gone,
+  its saved dialogue is shown.
 
 `chatMemory.ts` in the domain layer joins subjects with the to-do lists and chooses the subject a
 new message continues. `chat-memory-prompt.ts` writes the baseline of a new session and the note

@@ -5,7 +5,7 @@ import {
 } from "../../contracts/worktrees/worktree-landing-data";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { familyMember } from "../../contracts/session-families/session-family-document";
-import { cakeChatSideChatConversationId } from "../../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSideChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
@@ -250,7 +250,7 @@ export const merge = Effect.fn("WorktreeMerges.merge")((input: WorktreeMergeInpu
 export const mergeAndResolve = Effect.fn("WorktreeMerges.mergeAndResolve")(function* (
   input: WorktreeMergeInput,
 ) {
-  if (cakeChatSideChatConversationId(input.sessionId) !== undefined)
+  if (isCakeChatSideChatId(input.sessionId))
     return yield* new WorktreeLandingError({
       operation: "mergeAndResolve",
       message: "Merge & resolve requires an owning Project Session, not a Side Chat.",
@@ -300,7 +300,7 @@ const targetError = (message: string) =>
 export const resolveSessionWorktree = Effect.fn("WorktreeMerges.resolveSessionWorktree")(function* (
   sessionId: string,
 ) {
-  if (cakeChatSideChatConversationId(sessionId) !== undefined) {
+  if (isCakeChatSideChatId(sessionId)) {
     const { reference } = yield* discussionSessionReferences
       .lookup(sessionId)
       .pipe(Effect.mapError((cause) => targetError(cause.message)));

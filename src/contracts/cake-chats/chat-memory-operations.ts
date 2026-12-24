@@ -205,6 +205,8 @@ export interface ChatMemoryControl {
   source(input: MemorySource, signal: AbortSignal): Promise<MemorySourceResult>;
   /** The to-do a new session belongs to, if the agent named none. */
   todoForSession(workspacePath: string, signal: AbortSignal): Promise<string | undefined>;
+  /** The user spoke the current message, so work it starts reports back unless asked otherwise. */
+  voiceTurn?(): boolean;
   /** Files the current message under the to-do of the work it led to. Never fails the work. */
   fileWork(work: StartedWork, signal: AbortSignal): Promise<void>;
 }

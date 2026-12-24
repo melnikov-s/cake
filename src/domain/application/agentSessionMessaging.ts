@@ -9,7 +9,7 @@ import { acquireBySessionId } from "../discussion-sessions/discussionSessions";
 import {
   isCakeChatSessionId,
   isProjectChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
@@ -60,7 +60,7 @@ const passiveSessionTarget = Effect.fn("AgentControl.passiveSessionTarget")(func
     const configuration = Option.getOrUndefined(yield* Effect.serviceOption(CakeChatConfiguration));
     return { workingDirectory: configuration?.location.workingDirectory, title: "Cake Chat" };
   }
-  if (cakeChatSideChatConversationId(sessionId) !== undefined) {
+  if (isCakeChatSideChatId(sessionId)) {
     const live = yield* (yield* CakeSessionRuntimes)
       .acquireSession(sessionId)
       .pipe(
@@ -248,7 +248,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
   const sessions = yield* CakeSessionRuntimes;
   const passiveTarget =
     args.delivery === "fyi" ? yield* passiveSessionTarget(targetSessionId) : undefined;
-  const nativeSideChat = cakeChatSideChatConversationId(targetSessionId) !== undefined;
+  const nativeSideChat = isCakeChatSideChatId(targetSessionId);
   const sideChat = passiveTarget
     ? undefined
     : nativeSideChat

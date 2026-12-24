@@ -78,6 +78,11 @@ export function keepAutoCompactionEnabled(settingsManager: SettingsManager) {
   settingsManager.getCompactionEnabled = () => true;
 }
 
+/** For a chat's sessions: the chat compacts by starting a new one, never with a model call. */
+export function keepAutoCompactionDisabled(settingsManager: SettingsManager) {
+  settingsManager.getCompactionEnabled = () => false;
+}
+
 /** Settings Pi reads but offers no public setter for; Cake writes them to the settings file. */
 export type PiDocumentSettingUpdate = Extract<
   PiSettingUpdate,

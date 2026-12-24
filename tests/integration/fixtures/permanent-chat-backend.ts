@@ -1,0 +1,811 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Effect, Layer, Schedule } from "effect";
+import { makeBackendLive } from "../../../src/backend/BackendLive";
+import { resolveCakePaths } from "../../../src/config/CakePaths";
+import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
+import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
+import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
+import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
+import * as messageReferences from "../../../src/domain/conversations/messageReferences";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
+import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
+import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
+import { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
+import {
+  fixtureCakeCall,
+  fixtureTextReply,
+  startFixtureModelServer,
+} from "../../electron/fixtures/fixture-model";
+import { installFakeClaude } from "../../helpers/fakeClaude";
+
+// One Project Chat on the production backend, from its first message through every way in which
+// it changes its session. Pi is real and talks to a local model server. Claude is the fake one.
+const home = process.env.CAKE_HOME;
+const helper = process.env.CAKE_FAKE_CLAUDE_PROGRAM;
+assert.ok(home && helper && home === process.env.HOME);
+const paths = resolveCakePaths({ env: { CAKE_HOME: home }, piAgentDirectory: join(home, "pi") });
+const project = join(home, "project");
+const chatId = projectChatSessionId(project);
+const scope = { chatId };
+const fake = installFakeClaude(home, {}, helper);
+Object.assign(process.env, fake.env);
+
+const model = (modelId: string, id: string, extra: object = {}) => ({
+  id: `00000000-0000-4000-8000-0000000000${id}`,
+  name: modelId,
+  provider: "openai",
+  modelId,
+  thinkingLevel: "low" as const,
+  fastMode: false,
+  ...extra,
+});
+const first = model("gpt-5.6-first", "a1");
+const second = model("gpt-5.6-second", "a2");
+const claude = model("default", "a3", { integration: "cake.claude", provider: "claude" });
+const choose = ({ id, name, ...configuration }: typeof first) => ({
+  ...configuration,
+  preset: { id, name, ...configuration },
+});
+
+interface Request {
+  readonly messages: readonly { readonly role: string; readonly content: unknown }[];
+  readonly tools: unknown;
+  readonly model: string;
+}
+/** What the model answers, oldest first. `hold` keeps the reply open. */
+const script: { reply: string; tokens?: number; hold?: true }[] = [];
+const withUsage = (reply: string, tokens: number) =>
+  reply.replace(
+    "data: [DONE]",
+    `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [], usage: { prompt_tokens: tokens, completion_tokens: 5, total_tokens: tokens + 5 } })}\n\ndata: [DONE]`,
+  );
+const server = await startFixtureModelServer({
+  assistant: () => {
+    const next = script.shift() ?? { reply: fixtureTextReply("Done.") };
+    return next.hold ? undefined : withUsage(next.reply, next.tokens ?? 5_000);
+  },
+});
+const request = (index = -1): Request => {
+  const body = server.assistantRequests.at(index);
+  assert.ok(body, "The model got no request");
+  return JSON.parse(body);
+};
+const say = (text: string, tokens?: number) => {
+  script.push({ reply: fixtureTextReply(text), ...(tokens ? { tokens } : null) });
+};
+const textOf = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((part) => part.text ?? "").join("")
+      : "";
+const systemOf = ({ messages }: Request) => textOf(messages[0]?.content);
+const lastUser = ({ messages }: Request) =>
+  textOf(messages.findLast(({ role }) => role === "user")?.content);
+/** Everything the first request sent is at the start of the second, byte for byte. */
+const assertPrefix = (earlier: Request, later: Request) => {
+  assert.equal(JSON.stringify(later.tools), JSON.stringify(earlier.tools));
+  assert.equal(
+    JSON.stringify(later.messages.slice(0, earlier.messages.length)),
+    JSON.stringify(earlier.messages),
+  );
+  assert.ok(later.messages.length > earlier.messages.length);
+};
+const words = (parts: readonly UiPart[]) =>
+  parts.flatMap((part) => (part.kind === "text" ? [`${part.role}: ${part.text}`] : []));
+
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+
+const until = <A, E, R>(what: string, read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
+  read.pipe(
+    Effect.repeat({ schedule: Schedule.spaced("20 millis"), until: done }),
+    Effect.timeout("6 seconds"),
+    Effect.tapError(() =>
+      Effect.sync(() => console.error(`Timed out: ${what}`, server.events.slice(-5))),
+    ),
+  );
+const target = {
+  workingDirectory: project,
+  sessionId: chatId,
+  sessionDirectory: paths.cakeChat,
+};
+const idle = Effect.gen(function* () {
+  const sessions = yield* CakeSessionRuntimes;
+  yield* until("idle", sessions.currentTurnIds(target), (ids) => ids.length === 0);
+});
+const send = Effect.fn("Test.send")(function* (chat: CakeSessionHandle, text: string) {
+  const turnId = yield* chat.prompt(text);
+  yield* idle;
+  return turnId;
+});
+const sources = Effect.flatMap(ChatMemoryStorage, (memory) => memory.sources(scope));
+const saved = Effect.gen(function* () {
+  const memory = yield* ChatMemoryStorage;
+  const all = yield* Effect.forEach(yield* sources, ({ sessionId }) =>
+    memory.sourceMessages(sessionId),
+  );
+  return all.flat();
+});
+const step = (name: string) => console.log(`ok ${name}`);
+
+const wholeTranscript = Effect.fn("Test.wholeTranscript")(function* (chat: CakeSessionHandle) {
+  const snapshot = yield* chat.snapshot();
+  const parts = [...snapshot.parts];
+  let cursor = snapshot.historyCursor;
+  while (cursor !== undefined) {
+    assert.ok(chat.history);
+    const page = yield* chat.history(cursor);
+    parts.unshift(...page.parts);
+    cursor = page.cursor;
+  }
+  return parts;
+});
+
+const firstRun = Effect.gen(function* () {
+  const application = yield* ApplicationState;
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+
+  // The first session: baseline, subject note, one saved message and reply.
+  say("Hello to you.");
+  const helloTurn = yield* send(chat, "Hello there");
+  const hello = request();
+  assert.match(systemOf(hello), /permanent Project Chat/);
+  assert.match(systemOf(hello), /memory\.set-subject/);
+  assert.match(systemOf(hello), /Fix the login page/);
+  assert.match(lastUser(hello), /<cake-subject[\s\S]*Hello there$/);
+  assert.deepEqual(words((yield* chat.snapshot()).parts), [
+    "user: Hello there",
+    "assistant: Hello to you.",
+  ]);
+  const [question, answer, ...others] = yield* saved;
+  assert.deepEqual(others, []);
+  assert.deepEqual(
+    [question?.role, question?.text, question?.turnId],
+    ["user", "Hello there", helloTurn],
+  );
+  assert.deepEqual(
+    [answer?.role, answer?.text, answer?.turnId],
+    ["assistant", "Hello to you.", helloTurn],
+  );
+  assert.ok(question?.messageId && answer?.messageId);
+  assert.deepEqual(
+    (yield* sources).map(({ reason, integration }) => [reason, integration]),
+    [["first", "pi"]],
+  );
+  const linked = yield* messageReferences.read({
+    ref: `cake://session/${chatId}?message=${answer.messageId}`,
+  });
+  assert.match(JSON.stringify(linked), /Hello to you\./);
+  step("first message");
+
+  // The to-do list changes, and nothing before the newest message does.
+  yield* application.transact((state) =>
+    Effect.succeed({
+      ...state,
+      projects: state.projects.map((item) => ({
+        ...item,
+        todos: {
+          ...emptyProjectTodos(),
+          ...item.todos,
+          items: [
+            ...(item.todos?.items ?? []),
+            todo("00000000-0000-4000-8000-0000000000b2", "Write the changelog"),
+          ],
+        },
+      })),
+    }),
+  );
+  yield* send(chat, "And a second one");
+  const next = request();
+  assertPrefix(hello, next);
+  assert.doesNotMatch(systemOf(next), /Write the changelog/);
+  step("same prefix");
+
+  // Only the reasoning level changes.
+  yield* chat.setThinkingLevel("high");
+  yield* send(chat, "Think harder");
+  assertPrefix(next, request());
+  assert.equal((yield* sources).length, 1);
+  assert.equal((yield* chat.snapshot()).thinkingLevel, "high");
+  step("reasoning keeps the session");
+
+  // The agent files the message that it is answering, under the ID it was saved with.
+  script.push({
+    reply: fixtureCakeCall("file", {
+      command: "memory.set-subject",
+      input: { newTopic: "Naming the release" },
+    }),
+  });
+  const filedTurn = yield* send(chat, "How do we name the release?");
+  const filed = (yield* saved).find(({ turnId, role }) => turnId === filedTurn && role === "user");
+  const memory = yield* ChatMemoryStorage;
+  assert.ok(filed);
+  const [topic] = yield* memory.subjects([filed.subjectId]);
+  assert.equal(topic?.title, "Naming the release", JSON.stringify(request().messages.at(-1)));
+  step("memory tools");
+
+  // The prompt cache expires while nobody writes.
+  ahead += 31 * 60_000;
+  assert.equal((yield* sources).length, 1);
+  yield* send(chat, "Back after lunch");
+  const fresh = request();
+  assert.equal((yield* sources).at(-1)?.reason, "cache-expired");
+  assert.equal(fresh.messages.filter(({ role }) => role === "user").length, 1);
+  assert.match(lastUser(fresh), /Back after lunch$/);
+  assert.match(systemOf(fresh), /Naming the release/);
+  assert.match(systemOf(fresh), /Write the changelog/);
+  assert.doesNotMatch(JSON.stringify(fresh.messages.slice(1)), /Hello there/);
+  step("cache expired");
+
+  // The limit is found between replies.
+  say("That was long.", 310_000);
+  yield* send(chat, "A long one");
+  assert.equal((yield* sources).length, 2);
+  yield* send(chat, "After the limit");
+  assert.equal((yield* sources).at(-1)?.reason, "context-limit");
+  assert.match(lastUser(request()), /After the limit$/);
+  step("limit between replies");
+
+  // The limit is reached in the middle of a reply. Another session finishes it.
+  const before = server.assistantRequests.length;
+  script.push({ reply: fixtureCakeCall("look", { command: "todos.list" }), tokens: 320_000 });
+  say("Finished anyway.");
+  const longTurn = yield* send(chat, "Do the big task");
+  assert.equal(server.assistantRequests.length, before + 2);
+  const continued = request();
+  assert.equal(continued.messages.length, 2);
+  assert.match(lastUser(continued), /todos\.list[\s\S]*Write the changelog[\s\S]*Do the big task$/);
+  assert.equal((yield* sources).length, 4);
+  const replies = (yield* saved).filter(({ turnId }) => turnId === longTurn);
+  assert.deepEqual(
+    replies.map(({ role, text }) => [role, text]),
+    [
+      ["user", "Do the big task"],
+      ["assistant", "Finished anyway."],
+    ],
+  );
+  assert.equal(yield* sessions.turnSettlement(target, longTurn), "complete");
+  assert.equal(
+    words((yield* chat.snapshot()).parts).filter((text) => text === "user: Do the big task").length,
+    1,
+  );
+  step("limit during a reply");
+
+  // Another model, another integration, and back.
+  yield* chat.applyConfiguration(choose(second));
+  assert.equal((yield* sources).length, 4);
+  assert.equal((yield* chat.snapshot()).model?.id, second.modelId);
+  yield* send(chat, "Second model");
+  assert.equal(request().model, second.modelId);
+  assert.equal((yield* sources).at(-1)?.reason, "model-changed");
+  const asked = server.assistantRequests.length;
+  yield* chat.applyConfiguration(choose(claude));
+  yield* send(chat, "Now on Claude");
+  assert.equal(server.assistantRequests.length, asked);
+  assert.equal((yield* sources).at(-1)?.integration, "cake.claude");
+  const onClaude = yield* chat.snapshot();
+  assert.equal(onClaude.integration, "cake.claude");
+  assert.ok(
+    words(onClaude.parts).includes("user: Now on Claude"),
+    JSON.stringify(words(onClaude.parts)),
+  );
+  assert.ok(
+    (yield* saved).some(
+      ({ role, text }) => role === "assistant" && /Echo:[\s\S]*Now on Claude/.test(text),
+    ),
+  );
+  yield* send(chat, "Still on Claude");
+  const claudeStart = JSON.stringify(fake.log().filter((entry) => entry.event === "start"));
+  assert.match(
+    claudeStart + JSON.stringify(fake.log()),
+    /permanent Project Chat[\s\S]*Naming the release/,
+  );
+  assert.equal((yield* sources).length, 6);
+  yield* chat.applyConfiguration(choose(first));
+  yield* send(chat, "Back on Pi");
+  assert.match(lastUser(request()), /Back on Pi$/);
+  assert.match(systemOf(request()), /Naming the release/);
+  assert.equal((yield* sources).length, 7);
+  step("switch to Claude and back");
+
+  // Queue and stop.
+  script.push({ reply: "", hold: true });
+  const held = yield* chat.prompt("Start something slow");
+  yield* until(
+    "held",
+    Effect.sync(() => server.assistantRequests.length),
+    () => lastUser(request()).endsWith("Start something slow"),
+  );
+  assert.deepEqual(yield* sessions.currentTurnIds(target), [held]);
+  assert.deepEqual(yield* sessions.executingTurnIds(target), [held]);
+  yield* chat.followUp("Queued for later");
+  assert.deepEqual(
+    (yield* chat.pendingMessages()).items.map(({ text }) => text),
+    ["Queued for later"],
+  );
+  assert.ok(!(yield* saved).some(({ text }) => text === "Queued for later"));
+  yield* chat.abort({ by: "user" });
+  yield* until("stopped", sessions.turnSettlement(target, held), (state) => state === "aborted");
+  assert.deepEqual(yield* sessions.executingTurnIds(target), []);
+  const stopped = yield* chat.pendingMessages();
+  assert.equal((yield* chat.snapshot()).queuePaused, true);
+  assert.deepEqual(
+    stopped.items.map(({ text }) => text),
+    ["Queued for later"],
+  );
+  step("stop pauses the queue");
+
+  for (const command of ["/compact", "/toolprune", "/clear"])
+    assert.match(
+      String(yield* Effect.flip(chat.prompt(command))),
+      /not available in a permanent chat/,
+    );
+  yield* Effect.flip(chat.compact());
+  assert.match(
+    String(yield* chat.callCakeOperation("context.compact", {})),
+    /Unknown Cake command/,
+  );
+  step("no manual compaction");
+
+  // A chat is one session for everyone else.
+  const live = yield* sessions.liveSessions();
+  assert.deepEqual(
+    live
+      .filter(({ workingDirectory }) => workingDirectory === project)
+      .map(({ sessionId }) => sessionId),
+    [chatId],
+  );
+
+  const rows = words(yield* wholeTranscript(chat));
+  for (const text of [
+    "Hello there",
+    "Back after lunch",
+    "After the limit",
+    "Do the big task",
+    "Second model",
+    "Now on Claude",
+    "Back on Pi",
+  ])
+    assert.equal(
+      rows.filter((row) => row === `user: ${text}`).length,
+      1,
+      `${text}: ${JSON.stringify(rows)}`,
+    );
+  assert.ok(rows.indexOf("user: Hello there") < rows.indexOf("user: Now on Claude"));
+  step("one transcript");
+  return (yield* sources)[0]?.sessionId;
+});
+
+const secondRun = Effect.fn("Test.secondRun")(function* (deleted: string) {
+  const chat = yield* acquireAvailable(chatId);
+  const before = server.assistantRequests.length;
+  const last = request();
+  const waiting = yield* chat.pendingMessages();
+  assert.deepEqual(
+    waiting.items.map(({ text }) => text),
+    ["Queued for later"],
+  );
+  assert.equal((yield* chat.snapshot()).queuePaused, true);
+  assert.equal(server.assistantRequests.length, before);
+  const count = (yield* sources).length;
+  yield* chat.setQueuePaused(false);
+  yield* until(
+    "queue runs",
+    Effect.sync(() => server.assistantRequests.length),
+    (now) => now > before,
+  );
+  yield* idle;
+  assertPrefix({ ...last, messages: last.messages.slice(0, -1) }, request());
+  assert.equal((yield* sources).length, count);
+  assert.equal((yield* saved).filter(({ text }) => text === "Queued for later").length, 1);
+  step("restart keeps the session and the queue");
+
+  const parts = yield* wholeTranscript(chat);
+  const rows = words(parts);
+  assert.equal(rows.filter((row) => row === "user: Hello there").length, 1);
+  assert.ok(rows.includes("assistant: Hello to you."));
+  // Saved dialogue stands in for the deleted session. The others show their tool calls.
+  assert.ok(parts.some((part) => part.kind === "tool" && part.input.includes("todos.list")));
+  assert.ok(
+    !parts.some((part) => part.kind === "tool" && part.input.includes("memory.set-subject")),
+  );
+  const answer = (yield* (yield* ChatMemoryStorage).sourceMessages(deleted)).find(
+    ({ text }) => text === "Hello to you.",
+  );
+  const linked = yield* messageReferences.read({
+    ref: `cake://session/${chatId}?message=${answer?.messageId}`,
+  });
+  assert.match(JSON.stringify(linked), /Hello to you\./);
+  step("transcript without a deleted session");
+});
+
+const discuss = Effect.fn("Test.discuss")(function* (entryId: string, text: string) {
+  const { thread } = yield* discussionSessions.startCakeChatSideChat(
+    {
+      parentSessionId: chatId,
+      anchor: {
+        path: `session:${chatId}/message/${entryId}`,
+        view: "message",
+        start: { diffLine: 0 },
+        end: { diffLine: 0 },
+        selectedText: "",
+        contextBefore: "",
+        contextAfter: "",
+        diff: "",
+        messageId: entryId,
+        entryId,
+      },
+      text,
+    },
+    project,
+  );
+  const sideChatId = thread.sidecarSessionId;
+  assert.ok(sideChatId);
+  const memory = yield* ChatMemoryStorage;
+  const own = Effect.gen(function* () {
+    const all = yield* Effect.forEach(
+      yield* memory.sources({ chatId, sideChatId }),
+      ({ sessionId }) => memory.sourceMessages(sessionId),
+    );
+    return all.flat();
+  });
+  yield* until("side chat answers", own, (messages) => messages.length === 2);
+  return {
+    sideChatId,
+    own,
+    target: { workingDirectory: project, parentSessionId: chatId, threadId: thread.id },
+  };
+});
+
+const forkedWork = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const memory = yield* ChatMemoryStorage;
+  yield* send(chat, "Ready for side chats");
+  const main = request();
+  const anchor = (yield* saved).findLast(({ role }) => role === "assistant")?.messageId;
+  assert.ok(anchor);
+  const mainSources = yield* sources;
+
+  const described = yield* chat.inspectSession({
+    kind: "messages-list",
+    entryId: anchor,
+    limit: 1,
+  });
+  assert.match(JSON.stringify(described), new RegExp(anchor));
+  step("describes one linked message");
+
+  // A side chat continues the main chat's session, so the provider's cache still applies.
+  say("Side answer.");
+  const side = yield* discuss(anchor, "Side question");
+  assertPrefix(main, request());
+  assert.match(lastUser(request()), /Side question$/);
+  assert.deepEqual(
+    (yield* side.own).map(({ role, text }) => [role, text]),
+    [
+      ["user", "Side question"],
+      ["assistant", "Side answer."],
+    ],
+  );
+  assert.equal((yield* memory.sources({ chatId, sideChatId: side.sideChatId }))[0]?.reason, "fork");
+  assert.deepEqual(yield* sources, mainSources);
+  assert.ok(!words(yield* wholeTranscript(chat)).includes("user: Side question"));
+  const sideAnswer = (yield* side.own).at(-1)?.messageId;
+  const linked = yield* messageReferences.read({
+    ref: `cake://session/${side.sideChatId}?message=${sideAnswer}`,
+  });
+  assert.match(JSON.stringify(linked), /Side answer\./);
+  step("side chat forks the session");
+
+  // Merging tells the main agent what was merged, and shows it in the transcript.
+  yield* discussionSessions.merge(side.target);
+  assert.ok((yield* chat.snapshot()).parts.some(({ id }) => id.startsWith("chat-note:")));
+  yield* send(chat, "After the merge");
+  assertPrefix(main, request());
+  assert.match(lastUser(request()), /<cake-chat-note>[\s\S]*After the merge$/);
+  assert.doesNotMatch(JSON.stringify(request().messages), /Side answer\./);
+  step("merged side chat");
+
+  // Closing one that made no to-do leaves nothing behind.
+  const closed = yield* discuss(anchor, "Never mind this");
+  yield* discussionSessions.setResolved(closed.target, true);
+  yield* send(chat, "After closing");
+  assert.doesNotMatch(lastUser(request()), /<cake-chat-note>/);
+  step("closed side chat");
+
+  // A subagent fork starts from the same prefix.
+  const before = server.assistantRequests.length;
+  script.push({
+    reply: fixtureCakeCall("fork", {
+      command: "sessions.fork",
+      input: {
+        workspacePath: project,
+        worktreeName: "investigate",
+        name: "Investigation",
+        initialPrompt: "Find the cause of the slow start",
+      },
+    }),
+  });
+  yield* chat.prompt("Delegate this");
+  const worker = yield* until(
+    "worker starts",
+    Effect.sync(() =>
+      server.assistantRequests
+        .slice(before)
+        .map((body): Request => JSON.parse(body))
+        .find((item) => lastUser(item).includes("Find the cause of the slow start")),
+    ),
+    (found) => found !== undefined,
+  );
+  assert.ok(worker, JSON.stringify(request().messages.slice(-2)));
+  assertPrefix(main, worker);
+  yield* idle;
+  step("subagent forks the session");
+});
+
+const holding = Effect.fn("Test.holding")(function* (chat: CakeSessionHandle, text: string) {
+  script.push({ reply: "", hold: true });
+  const turnId = yield* chat.prompt(text);
+  yield* until(
+    text,
+    Effect.sync(() => server.assistantRequests.length),
+    (count) => count > 0 && lastUser(request()).endsWith(text),
+  );
+  return turnId;
+});
+
+/** Worker reports, steering, side chats, forks, and a backend that ends during a reply. */
+const interrupted = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  const memory = yield* ChatMemoryStorage;
+  yield* send(chat, "Start the worker");
+
+  // A report is not the user's message, but the user reads the answer to it.
+  say("The worker is done.");
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "Worker report: all checks pass",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "SubagentCompletion", details: {} },
+  });
+  yield* idle;
+  assert.match(lastUser(request()), /^Worker report: all checks pass/);
+  assert.deepEqual(
+    (yield* saved).map(({ role, text }) => `${role}: ${text}`),
+    ["user: Start the worker", "assistant: Done.", "assistant: The worker is done."],
+  );
+  step("worker report");
+
+  // Steering joins the reply. A steer that nobody read goes back to the queue on a stop.
+  yield* holding(chat, "Do it slowly");
+  yield* chat.steer("Actually do it quickly");
+  say("Quickly then.");
+  server.release();
+  yield* idle;
+  assert.match(lastUser(request()), /<cake-subject[\s\S]*Actually do it quickly$/);
+  const steered = yield* saved;
+  assert.equal(steered.filter(({ text }) => text === "Actually do it quickly").length, 1);
+  assert.ok(steered.find(({ text }) => text === "Actually do it quickly")?.messageId);
+  assert.equal(steered.filter(({ text }) => text === "Quickly then.").length, 1);
+  yield* holding(chat, "Slowly again");
+  yield* chat.steer("Too late to read");
+  yield* chat.abort({ by: "user" });
+  yield* until("stopped", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+  const waiting = yield* chat.pendingMessages();
+  assert.deepEqual(
+    waiting.items.map(({ text }) => text),
+    ["Too late to read"],
+  );
+  assert.ok(!(yield* saved).some(({ text }) => text === "Too late to read"));
+  say("Read now.");
+  yield* chat.sendQueuedMessageNow(waiting.items[0]?.partId);
+  yield* idle;
+  assert.equal((yield* saved).filter(({ text }) => text === "Too late to read").length, 1);
+  step("steering");
+
+  // A waiting message survives a model that cannot start, and runs once the user chose another.
+  yield* holding(chat, "Before the switch");
+  yield* chat.followUp("After the switch");
+  yield* chat.applyConfiguration(choose(model("gone", "a4", { integration: "not-installed" })));
+  server.release();
+  yield* until("paused", chat.snapshot(), ({ queuePaused }) => queuePaused === true);
+  assert.match(
+    JSON.stringify((yield* chat.snapshot()).parts.slice(-2)),
+    /The next message could not start/,
+  );
+  assert.deepEqual(
+    (yield* chat.pendingMessages()).items.map(({ text }) => text),
+    ["After the switch"],
+  );
+  assert.equal((yield* sources).length, 1);
+  yield* chat.applyConfiguration(choose(first));
+  yield* chat.setQueuePaused(false);
+  yield* idle;
+  assert.equal((yield* saved).filter(({ text }) => text === "After the switch").length, 1);
+  assert.equal((yield* sources).length, 1);
+  step("a model that cannot start");
+
+  // A side chat goes on with the main chat's context, and reuses its prompt cache.
+  const main = request();
+  const options = yield* sessions.currentOptions!(chatId, target);
+  const place = {
+    workingDirectory: options.runtime.cwd,
+    sessionDirectory: options.runtime.sessionDir,
+  };
+  const { sideChatId, fork } = yield* startSideChat({
+    chatId,
+    place,
+    configuration: choose(first),
+    title: "Aside",
+  });
+  assert.equal(fork._tag, "Forked", JSON.stringify(fork));
+  const openSide = (address: string) =>
+    sessions.acquire({ ...options, runtime: { ...options.runtime, sessionId: address } });
+  const sideTarget = { ...target, sessionId: sideChatId };
+  const sideIdle = until("side idle", sessions.currentTurnIds(sideTarget), (ids) => !ids.length);
+  const side = yield* openSide(sideChatId);
+  say("An aside.");
+  yield* side.prompt("What about colours?");
+  yield* sideIdle;
+  assertPrefix(main, request());
+  assert.ok(!(yield* saved).some(({ text }) => text === "What about colours?"));
+  yield* mergeSideChat({ chatId, sideChatId }, "Colours");
+  yield* chat.reload();
+  const noticed = (yield* chat.snapshot()).parts.at(-1);
+  assert.equal(noticed?.kind === "notice" && noticed.title, "Merged side chat: Colours");
+  yield* send(chat, "What did we discuss?");
+  assert.match(lastUser(request()), /<cake-chat-note>[\s\S]*Colours[\s\S]*What did we discuss\?$/);
+  yield* send(chat, "And now?");
+  assert.doesNotMatch(lastUser(request()), /<cake-chat-note>/);
+  assert.deepEqual(
+    (yield* chat.snapshot()).parts.slice(-5).map((part) => part.kind),
+    ["notice", "text", "text", "text", "text"],
+  );
+  assert.deepEqual(yield* memory.pendingNotes(chatId), []);
+  step("side chat");
+
+  yield* holding(chat, "Finish this after the restart");
+});
+
+const resumed = Effect.gen(function* () {
+  const sessions = yield* CakeSessionRuntimes;
+  const text = "Finish this after the restart";
+  // Startup recovery opens the chat by itself, as it does for a Project Session.
+  yield* until("recovered", saved, (messages) => {
+    const turn = messages.find((message) => message.text === text)?.turnId;
+    return messages.some((message) => message.role === "assistant" && message.turnId === turn);
+  });
+  assert.deepEqual(yield* sessions.executingTurnIds(target), []);
+  assert.equal((yield* saved).filter((message) => message.text === text).length, 1);
+  assert.equal((yield* sources).length, 1);
+  const chat = yield* acquireAvailable(chatId);
+  assert.equal(
+    words(yield* wholeTranscript(chat)).filter((row) => row === `user: ${text}`).length,
+    1,
+  );
+  step("restart during a reply");
+});
+
+const todo = (id: string, title: string) => ({
+  id,
+  title,
+  description: "",
+  status: "",
+  state: "open" as const,
+  revision: 0,
+  associations: [],
+});
+type Needs = Effect.Services<
+  | typeof firstRun
+  | ReturnType<typeof secondRun>
+  | typeof interrupted
+  | typeof resumed
+  | typeof forkedWork
+>;
+const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      yield* (yield* BackendRecovery).awaitReady();
+      yield* (yield* IntegrationPlugins).setEnabled({ id: "cake.claude", enabled: true }, () =>
+        Effect.succeed(true),
+      );
+      return yield* run;
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        makeBackendLive(
+          { paths, homeDirectory: home, permanentChatsOnSessions: true },
+          () => Layer.empty,
+        ),
+      ),
+    ),
+  );
+
+try {
+  await Promise.all([mkdir(project), mkdir(paths.state), mkdir(join(home, "pi"))]);
+  const git = (...input: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...input], {
+      cwd: project,
+    });
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "Start");
+  await writeFile(
+    join(home, "pi", "models.json"),
+    JSON.stringify({
+      providers: {
+        openai: {
+          baseUrl: server.baseUrl,
+          apiKey: "fixture",
+          api: "openai-completions",
+          models: [first, second].map(({ modelId }) => ({
+            id: modelId,
+            name: modelId,
+            reasoning: true,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 1_000_000,
+            maxTokens: 1_024,
+          })),
+        },
+      },
+    }),
+  );
+  const timestamp = new Date(0).toISOString();
+  await writeFile(
+    join(paths.state, "application.json"),
+    JSON.stringify({
+      version: 7,
+      data: {
+        ...defaultApplicationState(),
+        projects: [
+          {
+            path: project,
+            name: "Project",
+            addedAt: timestamp,
+            lastOpenedAt: timestamp,
+            todos: {
+              ...emptyProjectTodos(),
+              items: [todo("00000000-0000-4000-8000-0000000000b1", "Fix the login page")],
+            },
+          },
+        ],
+        modelPresets: [first, second, claude],
+        defaultModelPresetId: first.id,
+      },
+    }),
+  );
+  if (process.env.CAKE_TEST_PART === "interruptions") {
+    await backend(interrupted);
+    server.release();
+    await backend(resumed);
+  } else if (process.env.CAKE_TEST_PART === "forks") {
+    await backend(forkedWork);
+  } else {
+    const oldest = await backend(firstRun);
+    assert.ok(oldest);
+    const files = await readdir(paths.piAgent, { recursive: true });
+    const file = files.find((name) => name.includes(oldest) && name.endsWith(".jsonl"));
+    assert.ok(file, `The first session has no file: ${files.join("\n")}`);
+    await rm(join(paths.piAgent, file));
+    await backend(secondRun(oldest));
+  }
+  console.log("permanent-chat-backend-ok");
+} finally {
+  await server.close();
+}
+process.exit(0);

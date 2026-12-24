@@ -5,10 +5,12 @@ import type { CakeOperationRuntime } from "../../../contracts/agent/cake-operati
 export function projectCakeOperationRuntime(
   runtime: Pick<ExtensionContext, "sessionManager" | "model">,
   toolCallId: string,
+  /** Set when a chat runs on this session, so that its tools act for the chat. */
+  chatAddress?: string,
 ): CakeOperationRuntime {
   const manager = runtime.sessionManager;
   return {
-    sessionId: manager.getSessionId(),
+    sessionId: chatAddress ?? manager.getSessionId(),
     sessionFile: manager.getSessionFile(),
     entryId: manager.getLeafId() ?? undefined,
     assistantEntryId: manager

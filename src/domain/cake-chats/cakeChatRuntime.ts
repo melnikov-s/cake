@@ -42,6 +42,7 @@ import {
   CAKE_CHAT_TODO_SCOPE,
   emptyProjectTodos,
   projectTodoBaseline,
+  projectTodoGuidance,
   projectTodoRecommendationItem,
 } from "../../contracts/projects/project-todos";
 import { projectTodoReceipt } from "../../contracts/projects/project-todo-context";
@@ -722,7 +723,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       },
       personalInstructions: async () => personalInstructions(application.snapshot(), "global"),
       cakeChatSystemPrompt: project
-        ? (scope) => {
+        ? (scope, prompt) => {
             const current = application
               .snapshot()
               .projects.find((item) => item.path === project.path);
@@ -744,19 +745,25 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   "## Composer recommendation",
                   'cake {command:"todos.recommend", input:{id, reason}} — pick one open, non-snoozed to-do with a brief reason why it should be next.',
                   'On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use the open preview below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.',
-                  picked ? `Current pick: ${picked.id}.` : "Current pick: none.",
+                  ...(prompt?.fixed
+                    ? []
+                    : [picked ? `Current pick: ${picked.id}.` : "Current pick: none."]),
                 ].join("\n"),
-              projectTodoBaseline(current?.todos ?? emptyProjectTodos()),
+              prompt?.fixed
+                ? projectTodoGuidance("Project Chat").join("\n")
+                : projectTodoBaseline(current?.todos ?? emptyProjectTodos()),
               current?.settings?.projectChatInstructions,
             ]
               .filter(Boolean)
               .join("\n\n");
           }
-        : () =>
-            projectTodoBaseline(
-              application.snapshot().cakeChatTodos ?? emptyProjectTodos(),
-              "Cake Chat",
-            ),
+        : (_scope, prompt) =>
+            prompt?.fixed
+              ? projectTodoGuidance("Cake Chat").join("\n")
+              : projectTodoBaseline(
+                  application.snapshot().cakeChatTodos ?? emptyProjectTodos(),
+                  "Cake Chat",
+                ),
       sessionReferences: {
         resolve: (reference, signal) =>
           reference === "parent" && sideChatSessionId

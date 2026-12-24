@@ -75,6 +75,7 @@ const withAgent = <A, E>(
     invoke: (command: string, input: JsonObject) => Effect.Effect<JsonValue, Error>,
     created: JsonObject[],
   ) => Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>,
+  spoken = false,
 ) =>
   withPermanentChats(
     Effect.gen(function* () {
@@ -106,13 +107,16 @@ const withAgent = <A, E>(
             return { sessionId: "worker" };
           },
         },
-        chatMemory: makeChatMemoryControl({
-          scope: chat,
-          executingTurnIds: () => Effect.succeed(["t1"]),
-          sourceLocation: () => Effect.succeed(undefined),
-          timeZone: () => "America/New_York",
-          run,
-        }),
+        chatMemory: {
+          ...makeChatMemoryControl({
+            scope: chat,
+            executingTurnIds: () => Effect.succeed(["t1"]),
+            sourceLocation: () => Effect.succeed(undefined),
+            timeZone: () => "America/New_York",
+            run,
+          }),
+          voiceTurn: () => spoken,
+        },
       });
       return yield* use(
         (command, input) =>
@@ -180,6 +184,23 @@ describe.each(Object.entries(agents))("memory operations for %s", (_name, agent)
         expect(created).toEqual([expect.objectContaining({ todoId: id })]);
         expect(yield* said(id)).toEqual(["question t1", "answer t1"]);
       }),
+    ),
+  );
+
+  it.effect.each([true, false])("work started by a spoken message (%s) reports back", (spoken) =>
+    withAgent(
+      agent,
+      (invoke, created) =>
+        Effect.gen(function* () {
+          const work = { workspacePath: project, name: "Toolbar", initialPrompt: "Fix it" };
+          yield* invoke("sessions.create", work);
+          yield* invoke("sessions.create", { ...work, resultDelivery: "notification" });
+          expect(created.map(({ resultDelivery }) => resultDelivery)).toEqual([
+            spoken ? "reply" : undefined,
+            "notification",
+          ]);
+        }),
+      spoken,
     ),
   );
 });

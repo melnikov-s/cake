@@ -9,7 +9,7 @@ import {
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import {
   isCakeChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
@@ -33,7 +33,7 @@ export const describeMessageReferences = Effect.fn("MessageReferences.describeFo
         } as const;
         const page = yield* Schema.decodeUnknownEffect(MessageListResult)(
           yield* Effect.gen(function* () {
-            if (cakeChatSideChatConversationId(target.sessionId) !== undefined)
+            if (isCakeChatSideChatId(target.sessionId))
               return yield* discussionSessionReferences.inspectMessages(target.sessionId, query);
             const sessions = yield* CakeSessionRuntimes;
             if (isCakeChatSessionId(target.sessionId))

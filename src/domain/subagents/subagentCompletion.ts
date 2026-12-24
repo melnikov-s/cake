@@ -35,8 +35,12 @@ import { checkpoint, requireHandleById, workerTurnSettled } from "./subagentHand
 
 export const jsonValue = <A>(value: A): Schema.Schema.Type<typeof Schema.Json> =>
   Schema.decodeUnknownSync(Schema.Json)(JSON.parse(JSON.stringify(value)));
+/** What the worker itself did. A fork's transcript begins with a copy of its parent's. */
 export const projectParts = (parts: ConversationSnapshot["parts"]) =>
-  parts.slice(-10_000).map(jsonValue);
+  parts
+    .filter((part) => !part.originalHistory)
+    .slice(-10_000)
+    .map(jsonValue);
 export const projectedPartId = (part: Schema.Schema.Type<typeof Schema.Json>) => {
   const decoded = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }))(part);
   return Option.isSome(decoded) ? decoded.value.id : undefined;

@@ -27,6 +27,7 @@ export const RuntimeRecoveryRecord = Schema.Struct({
   profile: Schema.Literals([
     "ProjectSession",
     "CakeChatSession",
+    "ChatSourceSession",
     "SubagentSession",
     "AutomationSession",
   ]),

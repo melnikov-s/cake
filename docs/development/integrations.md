@@ -187,7 +187,7 @@ In Cake, ask for `cake:create-integration` or run `/skill:cake:create-integratio
 
 An integration runs inside the Cake backend, **not in a sandbox**. Review the code before approving it. It has the same file, network and credential access as the backend.
 
-Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices use Pi only. Both use the same topic recall without a summary model. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
+Global Cake Chat and each permanent Project Chat always run on local Pi Durable. Their reserved addresses never consult selectable-session bindings, and their own model choices use Pi only. Both use the same topic recall without a summary model. A stored Durable conversation resumes its own model and history. Its native side chats remain forks. Chats that run on ordinary sessions, which is off until the cutover, use [the integration's fork](#fork-a-session). This restriction does not apply to delegated tasks: ordinary sessions can select any installed integration and default to regular Pi when no integration is specified.
 
 To make an integration the default for new sessions, save a Model Preset with that integration in **Settings → Models** and choose **Set default** (or update `models.defaultPreset` with `settings.update`). New Project Sessions, saved drafts and `sessions.create` without a model then start on that preset's integration and model. The choice survives a restart. **Use as default** in the model picker, or `models.temporaryDefaults`, does the same for a limited time, over the permanent default.
 
@@ -286,6 +286,28 @@ For example, Bob starts a run in a session you have open:
 **Names are other people's text.** Cake keeps one short visible line, never treats it as markup, and adds the ID when two people share a name or someone calls themselves "You". `messages.list` and `messages.read` give agents the same `sender`.
 
 Where this lives: the contract is in `src/integration-sdk.ts`, the name rules in `src/contracts/conversations/message-sender.ts`, the check in `src/services/integrations/shared-run.ts` (called from `endRun` in `session.ts`), and the question in `src/renderer/stores/SharedRunPromptStore.ts` and `src/renderer/components/shared-run-dialog.tsx`. `tests/fixtures/shared-integration.ts` plays the colleagues in tests.
+
+## Fork a session
+
+A fork is a copy of a session that goes on by itself, with everything the original had up to one message. Cake uses it for session forks, and for the side chats and subagent forks of a permanent chat that runs on ordinary sessions.
+
+| Contract                    | What the integration does                                                               |
+| --------------------------- | --------------------------------------------------------------------------------------- |
+| `capabilities.fork`         | Says that at least one of the two methods below works                                   |
+| `IntegrationSession.fork()` | Copies a session that is open                                                           |
+| `IntegrationHistory.fork()` | Copies the saved conversation, also while the original runs, and into another directory |
+| `OpenSessionRequest.fork`   | Comes with every open of a copy that must keep its parent's prompt                      |
+| `capabilities.readOnlyFork` | Says that `OpenSessionRequest.fork.readOnly` is obeyed. Pi and Claude both do           |
+
+**Keep the prompt cache.** A provider reuses the parent's cached prompt only for the same integration, model, system prompt and tools. So a copy opened with `fork` gets its parent's exact instructions from `host.resources()` and its parent's Cake tools, whatever Cake would write now. The integration must also keep its own prompt and tool list. What is new for the copy, such as its task or its working directory, belongs in its first message.
+
+**Refuse edits when they run.** A read-only fork still offers the editing tools, because removing them would change the prompt. Pi blocks `edit` and `write` in a `tool_call` handler. Claude refuses `Edit`, `MultiEdit`, `Write` and `NotebookEdit` in a `PreToolUse` hook. Neither checks what a shell command does; the first message tells the agent not to change files that way.
+
+**When a fork is not possible,** a permanent chat starts the new session from [chat memory](../architecture/cake-storage.md#permanent-chat-memory) instead: another integration or model, no `fork` or `readOnlyFork`, no saved reply yet, or a copy that failed. `forkChat` in `src/domain/cake-chats/chatForks.ts` decides that and logs the reason.
+
+Cake saves the parent's instructions and the last inherited row in the copy's session binding (`fork` in `SessionBindingStorage`). That way a restarted Cake opens it the same, and inherited rows are marked `originalHistory` rather than shown as the copy's own work.
+
+**Claude's own part of the prompt** stays the same because Claude Code records it in the transcript (`systemPrompt.snapshot`). Its documentation says that recording is still being rolled out and does nothing on Bedrock, Vertex and Foundry. There a fork works, but may pay for its context again.
 
 ## Queues, recovery and installation
 

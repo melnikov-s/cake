@@ -32,20 +32,27 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     if (pending.has(record.sessionId)) continue;
     // Private workers and automations are restored by their owning workflow.
     if (record.profile === "SubagentSession" || record.profile === "AutomationSession") continue;
+    // The chat that runs on it recovers these inputs from its own record.
+    if (record.profile === "ChatSourceSession") continue;
     if (!["active", "blocked", "stopped"].includes(record.state) || record.inputs.length === 0)
       continue;
     // Durable owns stopped coordinator queues and does not need a new admission.
-    if (record.profile === "CakeChatSession" && record.state === "stopped") continue;
+    if (
+      record.profile === "CakeChatSession" &&
+      record.state === "stopped" &&
+      record.integration === undefined
+    )
+      continue;
     // Without durable evidence, a previously rejected admission needs a user
     // decision. Only fresh active intents can recover before the first write.
     if (record.state === "blocked" && !record.transcriptPersisted) continue;
     const recovered = yield* Effect.result(
       Effect.scoped(
         Effect.gen(function* () {
-          // Permanent chat recovery belongs to Durable, not the selectable-session binding table.
+          // A permanent chat is not in the selectable-session binding table.
           if (record.profile === "CakeChatSession") {
             const handle = yield* cakeChatTargets.acquireAvailable(record.sessionId);
-            yield* handle.recover(record.inputs);
+            yield* handle.recover(record.inputs, record.state === "stopped");
             return;
           }
           const binding = Option.isSome(bindings)

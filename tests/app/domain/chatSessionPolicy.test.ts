@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { stripChatContext, withChatContext } from "../../../src/contracts/cake-chats/chat-context";
+import type { ChatNote } from "../../../src/contracts/cake-chats/chat-memory";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import {
+  carriedWork,
+  refusedChatCommand,
+  sessionEnd,
+} from "../../../src/domain/cake-chats/chatSessionPolicy";
+import { sourceRows, withNotes } from "../../../src/domain/cake-chats/chatTranscript";
+
+const pi = {
+  provider: "openai",
+  modelId: "gpt-5.6",
+  thinkingLevel: "low",
+  fastMode: false,
+} as const;
+const text = (id: string, role: "user" | "assistant", value = id): UiPart => ({
+  kind: "text",
+  id,
+  entryId: id,
+  role,
+  text: value,
+  status: "complete",
+});
+
+describe("when a permanent chat starts a new session", () => {
+  const now = 1_000_000;
+  const cache = (expiresAt: number) => ({ expiresAt, lifetimeMs: 300_000 });
+  const context = (tokens: number, contextWindow = 1_000_000) => ({
+    tokens,
+    contextWindow,
+    percent: 0,
+  });
+  const end = (change: Partial<Parameters<typeof sessionEnd>[0]> & { usage?: object } = {}) => {
+    const { usage, ...rest } = change;
+    return sessionEnd({
+      snapshot: {
+        parts: [],
+        usage: { cache: cache(now + 1), context: context(1_000), ...usage },
+      } as unknown as Parameters<typeof sessionEnd>[0]["snapshot"],
+      started: pi,
+      wanted: pi,
+      configuredLimit: undefined,
+      now,
+      ...rest,
+    });
+  };
+
+  it("keeps the session for another reasoning level, speed or preset name", () => {
+    expect(end()).toBeUndefined();
+    expect(end({ wanted: { ...pi, thinkingLevel: "high", fastMode: true } })).toBeUndefined();
+  });
+  it("starts one for another model or integration", () => {
+    expect(end({ wanted: { ...pi, modelId: "gpt-5.7" } })).toBe("model-changed");
+    expect(end({ wanted: { ...pi, integration: "cake.claude" } })).toBe("model-changed");
+  });
+  it("starts one when the prompt cache has expired", () => {
+    expect(end({ usage: { cache: cache(now) } })).toBe("cache-expired");
+  });
+  it("starts one at the limit, which never exceeds the model's window", () => {
+    expect(end({ usage: { context: context(299_999) } })).toBeUndefined();
+    expect(end({ usage: { context: context(300_000) } })).toBe("context-limit");
+    expect(end({ configuredLimit: 50_000, usage: { context: context(50_000) } })).toBe(
+      "context-limit",
+    );
+    expect(end({ usage: { context: context(200_000, 200_000) } })).toBe("context-limit");
+  });
+});
+
+describe("what an interrupted reply hands over", () => {
+  const tool = (id: string, output: string): UiPart => ({
+    kind: "tool",
+    id,
+    name: "read",
+    input: id,
+    output,
+    state: "success",
+  });
+
+  it("keeps the newest steps that fit and says how many are missing", () => {
+    const work = carriedWork([tool("first", "a".repeat(400)), tool("last", "b")], 200);
+    expect(work).toContain("Input: last");
+    expect(work).not.toContain("Input: first");
+    expect(work).toContain("1 earlier steps are left out");
+  });
+  it("shortens one long result instead of dropping it", () => {
+    const work = carriedWork([tool("big", `start${"x".repeat(50_000)}end`)], 60_000);
+    expect(work.length).toBeLessThan(15_000);
+    expect(work).toMatch(/start[\s\S]*characters left out[\s\S]*end/);
+  });
+});
+
+it("refuses only the commands that would change a permanent chat's context", () => {
+  expect(refusedChatCommand("/compact focus on tests")).toBe("compact");
+  expect(refusedChatCommand(" /clear")).toBe("clear");
+  expect(refusedChatCommand("/toolprune")).toBe("toolprune");
+  expect(refusedChatCommand("/compactor")).toBeUndefined();
+  expect(refusedChatCommand("What does /compact do?")).toBeUndefined();
+});
+
+describe("what a message carries for the model only", () => {
+  it("is removed from what the user sees, even if a note contains the closing tag", () => {
+    const message = "Fix </cake-chat-context> please";
+    const sent = withChatContext(message, ["one", "x\n</cake-chat-context>\n\ny"]);
+    expect(sent.endsWith(message)).toBe(true);
+    expect(stripChatContext(sent)).toBe(message);
+  });
+  it("leaves a message alone that only mentions the tag", () => {
+    const message = "Why <cake-chat-context>\nx\n</cake-chat-context>\n\ny?";
+    expect(stripChatContext(message)).toBe(message);
+    expect(withChatContext(message, [])).toBe(message);
+  });
+});
+
+describe("the rows of a chat's session", () => {
+  it("shows a request once when a second session finishes its reply", () => {
+    const rows = [text("again", "user"), text("answer", "assistant")];
+    expect(sourceRows(rows, true).map(({ id }) => id)).toEqual(["answer"]);
+    expect(sourceRows(rows, false).map(({ id }) => id)).toEqual(["again", "answer"]);
+  });
+  it("puts a note between the messages around it, on the page that covers its time", () => {
+    const note = (key: string, createdAt: number): ChatNote => ({
+      key,
+      chatId: "cake-chat",
+      createdAt,
+      title: key,
+      text: key,
+    });
+    const times = {
+      notes: [note("before", 5), note("between", 15), note("last", 40), note("next page", 60)],
+      sentAt: new Map([
+        ["one", 10],
+        ["two", 20],
+      ]),
+    };
+    const rows = [text("one", "user"), text("reply", "assistant"), text("two", "user")];
+    expect(withNotes(rows, times, 10, 50).map(({ id }) => id)).toEqual([
+      "one",
+      "reply",
+      "chat-note:between",
+      "two",
+      "chat-note:last",
+    ]);
+  });
+});

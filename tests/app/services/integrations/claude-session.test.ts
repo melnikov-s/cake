@@ -27,6 +27,7 @@ import {
   temporaryRoot,
   type ToolPart,
 } from "../../helpers/integrationSession";
+import { options } from "../../helpers/piRuntimeFixture";
 
 // Every way Cake can run a Pi model for a widget. The test fails if any is reached.
 vi.mock("../../../../src/services/pi/runtime/sidecar-runtime", () => {
@@ -1927,6 +1928,73 @@ it.live.each([{ source: "open" }, { source: "closed" }])(
         cwd: expect.stringMatching(/worktree$/),
       });
     }),
+);
+
+it.live("goes on with a read-only fork from the parent's session, prompt and tools", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const worktree = join(root, "worktree");
+    yield* Effect.promise(() => mkdir(worktree));
+    const { nativeRef } = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Hello");
+        const answer = (yield* session.handle.snapshot()).parts.at(-1);
+        const { sessionId: forkId } = yield* forkOriginal(
+          { sessionId, ...directories(root) },
+          {
+            messageId: (answer?.kind === "text" && answer.entryId) || "",
+            title: "Fork",
+            destinationWorkingDirectory: worktree,
+            fork: { readOnly: true, instructions: "The parent's saved prompt" },
+          },
+        );
+        const { runtime, ...rest } = options({
+          cwd: worktree,
+          sessionId: forkId,
+          sessionDir: join(root, "sessions"),
+          agentDir: join(root, "agent"),
+          newSession: false,
+          // The parent has no such tool, so its fork cannot have it either.
+          messageParent: async () => undefined,
+        });
+        const fork = yield* (yield* CakeSessionRuntimes).acquire({ ...rest, runtime });
+        const settled = yield* fork.lifecycle.pipe(
+          Stream.filter((event) => event._tag === "TurnSettled"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* fork.prompt("Fix the greeting");
+        yield* Fiber.join(settled);
+        const { parts } = yield* fork.snapshot();
+        // The parent's rows are there, marked as such.
+        const inherited = parts.filter((part) => part.originalHistory);
+        expect(text(inherited)).toEqual(["user: Hello", expect.stringMatching(/^assistant: /)]);
+        expect(text(parts.slice(inherited.length))[0]).toBe("user: Fix the greeting");
+        const edit = parts.find((part) => part.kind === "tool" && part.name === "edit");
+        expect(edit).toMatchObject({ state: "error" });
+        expect(JSON.stringify(edit)).toContain("This session is read-only");
+        const binding = yield* (yield* SessionBindingStorage).get(forkId);
+        if (!binding) throw new Error("Expected a binding");
+        return binding;
+      }),
+    );
+    // It resumes the copy of the parent's session, and offers the tools the parent has.
+    const starts = fake.log().filter(({ event }) => event === "start");
+    const resumed = starts.find(({ args }) => args.includes(`--resume=${nativeRef}`));
+    expect(resumed?.cwd).toMatch(/worktree$/);
+    const context = fake
+      .log()
+      .find(({ event, session }) => event === "context" && session === nativeRef);
+    expect(JSON.stringify(context?.messages)).toContain("Hello");
+    const initialize = controls(fake, "initialize");
+    expect(JSON.stringify(initialize.at(-1))).toContain("The parent's saved prompt");
+    const parent = starts.find(({ args }) => args.includes(`--session-id=${sessionId}`));
+    const toolsOf = (args: string[] = []) =>
+      args.filter((arg) => /^--(dis)?allowed-?tools/i.test(arg));
+    expect(toolsOf(parent?.args)).toHaveLength(1);
+    expect(toolsOf(resumed?.args)).toEqual(toolsOf(parent?.args));
+  }),
 );
 
 it.live("recovers after Cake restarts: answered, interrupted and unsent messages", () =>

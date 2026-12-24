@@ -1,0 +1,576 @@
+import { Effect, Equal, Hash, Layer, RcMap, Scope, Stream } from "effect";
+import {
+  CAKE_CHAT_SESSION_ID,
+  cakeChatSideChatParentId,
+  isCakeChatSessionId,
+  isMemorySideChatId,
+} from "../contracts/cake-chats/cake-chat-identity";
+import {
+  chatMemoryBaseline,
+  chatMemoryInstructions,
+} from "../contracts/cake-chats/chat-memory-prompt";
+import type { ChatConfiguration } from "../contracts/conversations/session-contract";
+import { composePresetPrompt } from "../contracts/model-presets/preset-context";
+import { chatSourceLocation } from "../domain/cake-chats/cakeChatLocations";
+import { baselineSubjects } from "../domain/cake-chats/chatMemory";
+import { makeChatMemoryControl } from "../domain/cake-chats/chatMemoryControl";
+import {
+  refusedChatCommand,
+  refusedChatCommandMessage,
+} from "../domain/cake-chats/chatSessionPolicy";
+import { inspectChatMessages, page, type PermanentChat } from "../domain/cake-chats/chatTranscript";
+import * as permanentChat from "../domain/cake-chats/permanentChat";
+import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
+import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
+import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
+import { prepareAgentResources, skillIndex } from "../services/agent/runtime/agent-resources";
+import { makeChangeSignal } from "../services/change-feeds/ChangeSignal";
+import { runtimeError } from "../services/integrations/commands";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+  type CakeSessionRuntimeAcquireOptions,
+  type SessionRuntimeError,
+  type SessionRuntimeQuery,
+} from "../services/integrations/CakeSessionRuntimes";
+import { openIntegrationSession } from "../services/integrations/session";
+import { CakeChatConfiguration } from "../services/pi-durable/CakeChatConfiguration";
+import { coreChatOperations } from "../services/pi-durable/core-chat-operations";
+import { coordinatorSystemPrompt } from "../services/pi-durable/coordinator-system-prompt";
+import { PROJECT_VOICE_INSTRUCTIONS } from "../services/pi-durable/durable-task-attribution";
+import { ApplicationState } from "../services/storage/ApplicationState";
+import { ChatMemoryStorage, type ChatScope } from "../services/storage/ChatMemoryStorage";
+import { loadPresetContext } from "../services/storage/load-preset-context";
+import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStorage";
+import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
+import { toJsonValue } from "../utils/to-json-value";
+import { coordinatorCakeOperations } from "./AgentOperations";
+import { nativeOnly } from "./IntegrationTools";
+
+/** The chat an address names, or undefined for an ordinary session and a Durable side chat. */
+function chatScope(address: string): ChatScope | undefined {
+  if (isCakeChatSessionId(address)) return { chatId: address };
+  const chatId = cakeChatSideChatParentId(address);
+  return chatId !== undefined && isMemorySideChatId(address)
+    ? { chatId, sideChatId: address }
+    : undefined;
+}
+
+/** The chat keeps the queue, so it works the same on every integration. */
+const capabilities: IntegrationCapabilities = {
+  steer: true,
+  queue: true,
+  attachments: true,
+  configure: true,
+  receipts: true,
+  recover: true,
+};
+
+class ChatKey implements Equal.Equal {
+  constructor(
+    readonly address: string,
+    readonly options: CakeSessionRuntimeAcquireOptions,
+  ) {}
+  [Equal.symbol](that: Equal.Equal): boolean {
+    return that instanceof ChatKey && that.address === this.address;
+  }
+  [Hash.symbol]() {
+    return Hash.string(this.address);
+  }
+}
+
+const skillLines = (skills: Effect.Success<ReturnType<typeof loadSkills>>) =>
+  skills.length
+    ? [
+        "<cake_skills>",
+        "Before a task that one of these describes, read its file and follow it.",
+        ...skills.map(({ name, description, path }) => `- ${name}: ${description} (${path})`),
+        "</cake_skills>",
+      ].join("\n")
+    : "";
+const loadSkills = (runtime: CakeSessionRuntimeAcquireOptions["runtime"]) =>
+  Effect.tryPromise(async () => {
+    const { skillDirectory } = await prepareAgentResources({
+      ...runtime,
+      isolatedSystemPrompt: "",
+    });
+    return skillDirectory ? skillIndex(skillDirectory, true) : [];
+  });
+
+/**
+ * Everything Cake tells a chat's session, composed once when the session starts. Pi and Claude
+ * get the same text, and it never changes while the session lives.
+ */
+const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(function* (
+  { scope, address }: PermanentChat,
+  { runtime }: CakeSessionRuntimeAcquireOptions,
+  operations: CakeOperationRegistry,
+  configuration: ChatConfiguration,
+) {
+  const sideChat = scope.sideChatId === undefined ? undefined : "side-chat";
+  const [documentation, skills, preset, personal] = yield* Effect.all([
+    Effect.tryPromise(() => cakeAgentDocumentationDirectory(runtime.agentDir)),
+    loadSkills(runtime),
+    Effect.tryPromise(() =>
+      loadPresetContext(configuration.preset, runtime.modelPresets?.().presets),
+    ),
+    Effect.tryPromise(async () => runtime.personalInstructions?.()),
+  ]);
+  const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const instructions = [
+    coordinatorSystemPrompt(
+      runtime.cakeChatPreferences?.().instructions ?? "",
+      documentation,
+      coreChatOperations(operations),
+      address === CAKE_CHAT_SESSION_ID,
+    ),
+    runtime.additionalSystemPrompt,
+    personal,
+    runtime.cakeChatSystemPrompt?.(sideChat, { fixed: true }),
+    skillLines(skills),
+    scope.chatId === CAKE_CHAT_SESSION_ID || sideChat ? "" : PROJECT_VOICE_INSTRUCTIONS,
+    chatMemoryInstructions(scope.chatId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat"),
+    chatMemoryBaseline({ clock: { now, timeZone }, ...(yield* baselineSubjects(scope)) }),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return composePresetPrompt(instructions, preset);
+});
+
+const refuse = (command: string) =>
+  Effect.fail(runtimeError(command, new Error(refusedChatCommandMessage(command))));
+const unavailable = () => Promise.reject(new Error("Unavailable outside a turn"));
+const host: IntegrationHost = { resources: async () => ({ instructions: "" }) };
+
+/**
+ * Runs permanent chats and their side chats on ordinary sessions, under the chat's own ID.
+ * Everything else goes to the ordinary sessions unchanged. While this is off, Pi Durable runs
+ * permanent chats. The cutover deletes the switch.
+ */
+export const PermanentChatsLive = Layer.effect(
+  CakeSessionRuntimes,
+  Effect.gen(function* () {
+    const sessions = yield* CakeSessionRuntimes;
+    const { location, onSessions } = yield* CakeChatConfiguration;
+    if (!onSessions) return sessions;
+    const memory = yield* ChatMemoryStorage;
+    const recovery = yield* RuntimeRecoveryStorage;
+    const bindings = yield* SessionBindingStorage;
+    const application = yield* ApplicationState;
+    const lifetime = yield* Scope.Scope;
+    const work = yield* makeChangeSignal();
+    // The chat has no session file and no native session, so there is nothing to bind.
+    const storage: SessionBindingStorage["Service"] = {
+      ...bindings,
+      get: () => Effect.succeed(undefined),
+      updateMetadata: () => Effect.void,
+    };
+    const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(CakeSessionRuntimes, sessions),
+        Effect.provideService(ChatMemoryStorage, memory),
+        Effect.provideService(ApplicationState, application),
+      );
+    const chatError = (operation: string) => (cause: unknown) => runtimeError(operation, cause);
+
+    const open = Effect.fn("PermanentChats.open")(function* (
+      { address, options: requested }: ChatKey,
+      retain: () => Effect.Effect<unknown, unknown, Scope.Scope>,
+    ) {
+      const scope = chatScope(address);
+      if (!scope) return yield* runtimeError("acquire", new Error("Not a permanent chat"));
+      const context = yield* Effect.context<never>();
+      let running: Effect.Success<ReturnType<typeof permanentChat.open>> | undefined;
+      const runtime: CakeSessionRuntimeAcquireOptions["runtime"] = {
+        ...requested.runtime,
+        chatMemory: {
+          voiceTurn: () => running?.voice() === true,
+          ...makeChatMemoryControl({
+            scope,
+            executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
+            sourceLocation: (source) =>
+              chatSourceLocation(location, source).pipe(
+                Effect.provideService(ApplicationState, application),
+              ),
+            run: (effect, { signal }) =>
+              Effect.runPromiseWith(context)(provided(effect), { signal }),
+          }),
+        },
+      };
+      const options: CakeSessionRuntimeAcquireOptions = { ...requested, runtime };
+      const chat: PermanentChat = {
+        address,
+        scope,
+        workingDirectory: runtime.cwd,
+        sessionDirectory: runtime.sessionDir,
+      };
+      const definitions = coordinatorCakeOperations(runtime)({
+        sessionId: address,
+        resolveModel: (selected, launch) => {
+          if (!runtime.resolveModelSelection) throw new Error("Model selection is unavailable");
+          return runtime.resolveModelSelection(selected, undefined, launch);
+        },
+        info: async () => ({ sessionId: address, kind: "cake-chat" }),
+        usage: unavailable,
+        contextStatus: unavailable,
+        compact: unavailable,
+        setModel: unavailable,
+      });
+      const registry = (integration: string | undefined) =>
+        new CakeOperationRegistry(
+          definitions.filter(
+            ({ command }) =>
+              command !== "context.compact" &&
+              ((integration ?? "pi") === "pi" || !nativeOnly.has(command)),
+          ),
+          runtime.sessionReferences?.project,
+        );
+      if (options.onRelease)
+        yield* Effect.addFinalizer(() => options.onRelease?.pipe(Effect.ignore) ?? Effect.void);
+      if (options.onInitialize) yield* options.onInitialize;
+      const chatLifetime = yield* Scope.Scope;
+      const opened = yield* openIntegrationSession({
+        options: {
+          ...options,
+          onTurnSettled: (event) => {
+            const result = running?.takeResult(event.turnId) ?? event.result;
+            return (
+              options.onTurnSettled?.({ ...event, ...(result ? { result } : null) }) ?? Effect.void
+            );
+          },
+        },
+        integration: {
+          id: "pi",
+          name: "Permanent chat",
+          capabilities,
+          open: async ({ emit }) => {
+            running = await Effect.runPromiseWith(context)(
+              permanentChat
+                .open({
+                  chat,
+                  options,
+                  emit,
+                  compose: (configuration) =>
+                    provided(
+                      composeInstructions(
+                        chat,
+                        options,
+                        registry(configuration.integration),
+                        configuration,
+                      ),
+                    ),
+                })
+                .pipe(provided, Effect.provideService(Scope.Scope, chatLifetime)),
+            );
+            return running.session;
+          },
+        },
+        binding: { sessionId: address, integrationId: "pi", nativeRef: address },
+        host,
+        storage,
+        recovery,
+        cleanupScope: lifetime,
+        onWorkChanged: work.notify,
+        retain,
+      });
+      const active = running;
+      if (!active) return yield* runtimeError("acquire", new Error("The chat did not open"));
+      const current = <A>(
+        operation: string,
+        use: (handle: CakeSessionHandle) => Effect.Effect<A, SessionRuntimeError>,
+      ) =>
+        Effect.suspend(() => {
+          const handle = active.current();
+          return handle
+            ? use(handle)
+            : Effect.fail(runtimeError(operation, new Error("This chat has no messages yet")));
+        });
+      const invoke = (command: string, input: Parameters<CakeSessionHandle["callCakeTool"]>[1]) =>
+        Effect.tryPromise({
+          try: (signal) =>
+            registry(undefined).invoke(
+              { command, input },
+              { signal, toolCallId: crypto.randomUUID(), runtime: { sessionId: address } },
+            ),
+          catch: chatError("callCakeOperation"),
+        });
+      const handle: CakeSessionHandle = {
+        ...opened.handle,
+        applyConfiguration: (configuration) =>
+          provided(active.configure(configuration)).pipe(Effect.mapError(chatError("configure"))),
+        setModel: (provider, modelId) =>
+          provided(active.adjust({ provider, modelId, integration: undefined })).pipe(
+            Effect.mapError(chatError("setModel")),
+          ),
+        setThinkingLevel: (thinkingLevel) =>
+          provided(active.adjust({ thinkingLevel })).pipe(
+            Effect.mapError(chatError("setThinkingLevel")),
+          ),
+        setFastMode: (fastMode) =>
+          provided(active.adjust({ fastMode })).pipe(Effect.mapError(chatError("setFastMode"))),
+        // A running reply keeps its model. The next message gets the new one.
+        switchModel: (configuration) =>
+          provided(active.configure(configuration)).pipe(
+            Effect.mapError(chatError("switchModel")),
+            Effect.as({
+              operationId: crypto.randomUUID(),
+              status: "changed" as const,
+              stage: "complete" as const,
+            }),
+          ),
+        inspectSession: (query) => {
+          if (query.kind === "pending") return opened.handle.inspectSession(query);
+          if (query.kind === "messages-list" || query.kind === "messages-read")
+            return provided(inspectChatMessages(chat, query)).pipe(
+              Effect.map(toJsonValue),
+              Effect.mapError(chatError(query.kind)),
+            );
+          return current("inspectSession", (session) => session.inspectSession(query));
+        },
+        callCakeOperation: (command, input) =>
+          invoke(command, input).pipe(Effect.map(({ json }) => toJsonValue(json))),
+        callCakeTool: invoke,
+        compact: () => refuse("compact"),
+        compactMemory: () => refuse("compact"),
+        compactIfIdle: () => refuse("compact"),
+        toolPrune: () => refuse("toolprune"),
+        toolPruneIfIdle: () => refuse("toolprune"),
+        queueCommand: (command) => refuse(refusedChatCommand(command) ?? command.slice(1)),
+        executeCommand: (command, arguments_) =>
+          refusedChatCommand(`/${command.replace(/^\//, "")}`)
+            ? refuse(command.replace(/^\//, ""))
+            : current("executeCommand", (session) => session.executeCommand(command, arguments_)),
+        setPiSetting: (update) =>
+          current("setPiSetting", (session) => session.setPiSetting(update)),
+        setUserMessageMarkdown: (...args) =>
+          current("setUserMessageMarkdown", (session) => session.setUserMessageMarkdown(...args)),
+        reviewParentContext: () =>
+          current("reviewParentContext", (session) => session.reviewParentContext()),
+        dispatchExtensionCompanionAction: (...args) =>
+          current("dispatchExtensionCompanionAction", (session) =>
+            session.dispatchExtensionCompanionAction(...args),
+          ),
+        // The session keeps its prompt and tools, which its prompt cache depends on.
+        reload: () => provided(active.refresh),
+      };
+      return { chat, options, opened, handle, active };
+    });
+    type OpenChat = Effect.Success<ReturnType<typeof open>>;
+
+    const live = new Map<string, OpenChat>();
+    const chats = yield* RcMap.make({
+      lookup: Effect.fn("PermanentChats.lookup")(function* (key: ChatKey) {
+        const opened = yield* open(key, () => lease(key));
+        live.set(key.address, opened);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            live.delete(key.address);
+            work.notify();
+          }),
+        );
+        work.notify();
+        return opened;
+      }),
+    });
+    const lease = (key: ChatKey): Effect.Effect<OpenChat, SessionRuntimeError, Scope.Scope> =>
+      RcMap.get(chats, key).pipe(
+        Effect.tapError(() => RcMap.invalidate(chats, key)),
+        Effect.mapError(chatError("acquire")),
+      );
+    /** The application keeps a main chat open, so that reports reach it when no window shows it. */
+    const kept = new Set<string>();
+    const acquire = Effect.fn("PermanentChats.acquire")(function* (
+      address: string,
+      options: CakeSessionRuntimeAcquireOptions,
+    ) {
+      const key = new ChatKey(address, options);
+      const chat = yield* lease(key);
+      yield* chat.opened.adopt().pipe(Effect.mapError(chatError("acquire")));
+      if (isCakeChatSessionId(address) && !kept.has(address)) {
+        kept.add(address);
+        yield* lease(key).pipe(Effect.provideService(Scope.Scope, lifetime));
+      }
+      return chat.handle;
+    });
+    const acquireOpen = (operation: string, address: string) =>
+      Effect.suspend(() => {
+        const chat = live.get(address);
+        return chat
+          ? acquire(address, chat.options)
+          : Effect.fail(
+              runtimeError(operation, new Error(`Session ${address} has not been assembled`)),
+            );
+      });
+
+    const entry = Effect.fn("PermanentChats.catalogEntry")(
+      function* (address: string) {
+        const scope = chatScope(address);
+        const activity = scope ? yield* memory.activity(scope) : undefined;
+        if (!activity) return undefined;
+        return {
+          id: address,
+          title: address,
+          created: new Date(activity.firstMessageAt).toISOString(),
+          modified: new Date(activity.lastMessageAt).toISOString(),
+          messageCount: activity.messageCount,
+          resolved: false,
+        };
+      },
+      Effect.mapError(chatError("catalogEntry")),
+    );
+    const chatOf = (query: SessionRuntimeQuery) =>
+      query.cakeChatSessionId !== undefined && chatScope(query.cakeChatSessionId)
+        ? query.cakeChatSessionId
+        : undefined;
+    /** Reads the open chat when the Effect runs, so that a repeated one sees each change. */
+    const onChat = <A, E, R>(
+      address: string,
+      chat: (open: OpenChat | undefined) => Effect.Effect<A, E, R>,
+      ordinary: () => Effect.Effect<A, E, R>,
+    ) => Effect.suspend(() => (chatScope(address) ? chat(live.get(address)) : ordinary()));
+
+    return CakeSessionRuntimes.of({
+      ...sessions,
+      acquire: (options) => {
+        const address = options.runtime.sessionId;
+        return address !== undefined && chatScope(address)
+          ? acquire(address, options)
+          : sessions.acquire(options);
+      },
+      currentOptions: (sessionId, target) =>
+        onChat(
+          sessionId,
+          (chat) =>
+            chat
+              ? Effect.succeed(chat.options)
+              : Effect.fail(
+                  runtimeError("currentOptions", new Error("This chat has not been assembled")),
+                ),
+          () =>
+            sessions.currentOptions?.(sessionId, target) ??
+            Effect.fail(runtimeError("currentOptions", new Error("Unavailable"))),
+        ),
+      acquireCurrent: (target) =>
+        onChat(
+          target.sessionId,
+          () => acquireOpen("acquireCurrent", target.sessionId),
+          () => sessions.acquireCurrent(target),
+        ),
+      acquireSession: (sessionId) =>
+        onChat(
+          sessionId,
+          () => acquireOpen("acquireSession", sessionId),
+          () => sessions.acquireSession(sessionId),
+        ),
+      hasCurrent: (target) =>
+        onChat(
+          target.sessionId,
+          (chat) => Effect.succeed(chat !== undefined),
+          () => sessions.hasCurrent(target),
+        ),
+      currentStatus: (target) =>
+        onChat(
+          target.sessionId,
+          (chat) => Effect.succeed(chat?.opened.status()),
+          () => sessions.currentStatus(target),
+        ),
+      currentTurnIds: (target) =>
+        onChat(
+          target.sessionId,
+          (chat) => Effect.succeed<readonly string[]>(chat?.opened.active() ?? []),
+          () => sessions.currentTurnIds(target),
+        ),
+      executingTurnIds: (target) =>
+        onChat(
+          target.sessionId,
+          (chat) => Effect.succeed(chat?.active.executing() ?? []),
+          () => sessions.executingTurnIds(target),
+        ),
+      turnSettlement: (target, turnId) =>
+        onChat(
+          target.sessionId,
+          (chat) => Effect.succeed(chat?.opened.settlement(turnId) ?? ("unknown" as const)),
+          () => sessions.turnSettlement(target, turnId),
+        ),
+      currentModifiedAt: (target) =>
+        onChat(
+          target.sessionId,
+          () =>
+            entry(target.sessionId).pipe(
+              Effect.map((item) => item?.modified),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          () => sessions.currentModifiedAt(target),
+        ),
+      catalogEntry: (query, sessionId, files) =>
+        onChat(
+          sessionId,
+          () => entry(sessionId),
+          () => sessions.catalogEntry(query, sessionId, files),
+        ),
+      catalog: (query) => {
+        const address = chatOf(query);
+        return address === undefined
+          ? sessions.catalog(query)
+          : Stream.unwrap(
+              entry(address).pipe(
+                Effect.map((item) => (item ? Stream.succeed(item) : Stream.empty)),
+              ),
+            );
+      },
+      sessionIds: (query) => {
+        const address = chatOf(query);
+        return address === undefined
+          ? sessions.sessionIds(query)
+          : Stream.unwrap(
+              entry(address).pipe(
+                Effect.map((item) => (item ? Stream.succeed(item.id) : Stream.empty)),
+              ),
+            );
+      },
+      hasTranscript: (target) =>
+        onChat(
+          target.sessionId,
+          () => entry(target.sessionId).pipe(Effect.map((item) => item !== undefined)),
+          () => sessions.hasTranscript(target),
+        ),
+      inspect: (target, options) => {
+        const { sessionId: address, workingDirectory, sessionDirectory } = target;
+        const scope = chatScope(address);
+        if (!scope) return sessions.inspect(target, options);
+        return provided(page({ address, scope, workingDirectory, sessionDirectory })).pipe(
+          Effect.map(({ parts, cursor }) => ({
+            sessionId: address,
+            workspacePath: workingDirectory,
+            sessionFile: "",
+            parts: options?.includeParts === false ? [] : parts,
+            ...(cursor === undefined ? null : { historyCursor: cursor }),
+          })),
+          Effect.mapError(chatError("inspect")),
+        );
+      },
+      liveSessions: () =>
+        sessions.liveSessions().pipe(
+          Effect.map((items) => {
+            const open = [...live.values()];
+            return [
+              // A chat's own session is not something the user opened.
+              ...items.filter(
+                ({ sessionId }) => !open.some(({ active }) => active.sourceIds.has(sessionId)),
+              ),
+              ...open.map(({ chat, options, opened }) => ({
+                sessionId: chat.address,
+                workingDirectory: chat.workingDirectory,
+                ...(options.ownerSessionId === undefined
+                  ? null
+                  : { ownerSessionId: options.ownerSessionId }),
+                working: opened.working(),
+              })),
+            ];
+          }),
+        ),
+      liveSessionChanges: () => Stream.merge(sessions.liveSessionChanges(), work.changes()),
+    });
+  }),
+);

@@ -1,7 +1,7 @@
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
 import {
   isCakeChatSessionId,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import type { AppControlResult } from "./app-control-data";
@@ -39,7 +39,7 @@ export const sessionInspectionControls = [
         ...automations.map((session) => session.identity.sessionId),
       ]);
       if (!resolved.ok) return { ok: false, command, error: resolved.error };
-      if (cakeChatSideChatConversationId(resolved.sessionId) !== undefined) {
+      if (isCakeChatSideChatId(resolved.sessionId)) {
         if (!host.sessions.navigationEnabled())
           return {
             ok: false,

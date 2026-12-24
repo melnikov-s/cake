@@ -1,5 +1,5 @@
 import { Effect, Stream } from "effect";
-import { cakeChatSideChatConversationId } from "../../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSideChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import {
@@ -54,9 +54,7 @@ const joinReferences = Effect.fn("ProjectTodos.joinResolution")(
     );
     const sideChats = new Map(
       yield* Effect.forEach(
-        [...new Set(items.flatMap(workReferences))].filter(
-          (id) => cakeChatSideChatConversationId(id) !== undefined,
-        ),
+        [...new Set(items.flatMap(workReferences))].filter((id) => isCakeChatSideChatId(id)),
         (sessionId) =>
           discussionSessionReferences.lookup(sessionId).pipe(
             Effect.map(({ reference }) => [sessionId, reference] as const),

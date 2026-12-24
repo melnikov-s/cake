@@ -1,0 +1,997 @@
+import {
+  Clock,
+  Effect,
+  Exit,
+  FiberSet,
+  Option,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+  Struct,
+} from "effect";
+import type { InternalInput } from "../../contracts/conversations/internal-input";
+import type {
+  ChatConfiguration,
+  ConversationSnapshot,
+  UiPart,
+} from "../../contracts/conversations/session-contract";
+import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
+import { TurnStop } from "../../contracts/conversations/turn-stop";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import type { ChatSource, ChatSourceSetup } from "../../contracts/cake-chats/chat-memory";
+import { withChatContext } from "../../contracts/cake-chats/chat-context";
+import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
+import {
+  cakeDefaultModelConfiguration,
+  missingCakeDefaultModel,
+} from "../../contracts/model-presets/cake-model-selection";
+import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
+import type {
+  InputReceipt,
+  IntegrationEvent,
+  IntegrationInput,
+  IntegrationSession,
+  IntegrationSnapshot,
+} from "../../integration-sdk";
+import {
+  CakeSessionRuntimes,
+  type CakeSessionHandle,
+  type CakeSessionRuntimeAcquireOptions,
+  type SessionRuntimeUpdate,
+} from "../../services/integrations/CakeSessionRuntimes";
+import { piSnapshot } from "../../services/pi/integration-projection";
+import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
+import type { ApplicationState } from "../../services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
+import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
+import { describeSubjects, rememberReply, rememberUserMessage, todoTarget } from "./chatMemory";
+import {
+  activeContextLimit,
+  carriedWork,
+  compactionNotice,
+  refusedChatCommand,
+  refusedChatCommandMessage,
+  sameModel,
+  sessionEnd,
+} from "./chatSessionPolicy";
+import {
+  firstTime,
+  historyCursor,
+  page,
+  sourceRows,
+  withNotes,
+  noTimeline,
+  timeline,
+  type PermanentChat,
+  type Timeline,
+} from "./chatTranscript";
+import { chatNotesText } from "./chatForks";
+
+/** Characters of tool output that a new session gets when it has to finish a reply. */
+const carriedMaximum = 60_000;
+
+/** The ordinary session the chat runs on now. */
+interface Current {
+  readonly source: ChatSource;
+  readonly setup: ChatSourceSetup | undefined;
+  readonly handle: CakeSessionHandle;
+  readonly scope: Scope.Closeable;
+  /** The end of the transcript before this session. */
+  readonly earlier: { readonly parts: readonly UiPart[]; readonly cursor?: string };
+}
+interface RunningTurn {
+  readonly input: IntegrationInput;
+  /** Joined a reply that was already running. */
+  readonly steers: boolean;
+  /** Joined it in an older session. It settles with this turn, which a new session finishes. */
+  readonly with?: string;
+}
+/** A reply that ended at the context limit, until a new session has taken it over. */
+interface Continuation {
+  readonly turnIds: readonly string[];
+  /** Turns the old session has not settled yet. */
+  readonly open: Set<string>;
+}
+type Services = CakeSessionRuntimes | ChatMemoryStorage | ApplicationState;
+type Settled = Parameters<NonNullable<CakeSessionRuntimeAcquireOptions["onTurnSettled"]>>[0];
+
+export interface PermanentChatOptions {
+  readonly chat: PermanentChat;
+  readonly options: CakeSessionRuntimeAcquireOptions;
+  /** The complete text Cake adds to the system prompt of a session that starts now. */
+  readonly compose: (configuration: ChatConfiguration) => Effect.Effect<string, unknown>;
+  readonly emit: (event: IntegrationEvent) => void;
+}
+
+const error = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
+const visibleText = (input: IntegrationInput) => input.displayText ?? input.text;
+const decodeInput = Schema.decodeUnknownEffect(RuntimeRecoveryInput);
+/** The chat's host turned it into plain data, with everything but these fields as metadata. */
+const originalInput = ({ metadata, attachments, ...input }: IntegrationInput) =>
+  decodeInput({
+    ...metadata,
+    ...Struct.pick(input, ["turnId", "text", "delivery"]),
+    attachments: attachments ?? [],
+  });
+const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
+/** The reminders sent with a message repeat its old text. */
+const withText = (input: IntegrationInput, text: string): IntegrationInput => ({
+  ...Struct.omit(input, ["displayText", "metadata"]),
+  text,
+  ...(input.metadata ? { metadata: Struct.omit(input.metadata, ["internal"]) } : null),
+});
+const emptySnapshot = (chat: PermanentChat): ConversationSnapshot => ({
+  workspacePath: chat.workingDirectory,
+  sessionId: chat.address,
+  sessionFile: "",
+  parts: [],
+  models: [],
+  thinkingLevel: "off",
+  availableThinkingLevels: [],
+  streaming: false,
+  diagnostics: [],
+  commands: [],
+  compatibility: { resources: [], diagnostics: [] },
+  extensionUi: { statuses: [] },
+  tree: [],
+});
+
+/** The user's message with what Cake adds for the model. The transcript shows only the message. */
+function withContext(input: RuntimeRecoveryInput, notes: readonly string[]): RuntimeRecoveryInput {
+  // The session itself expands these, and only if nothing comes before them.
+  if (!notes.length || /^[!/]/.test(input.text)) return input;
+  const { internal } = input;
+  if (internal !== undefined && internal._tag !== "UserWithReminders") return input;
+  const origin: InternalInput = {
+    ...(internal ?? { _tag: "UserWithReminders", notices: [] }),
+    text: withChatContext(internal?.text ?? input.text, notes),
+    userText: internal?.userText ?? input.text,
+  };
+  return { ...input, text: withChatContext(input.text, notes), internal: origin };
+}
+
+/**
+ * Runs a permanent chat on a chain of ordinary sessions. The chat's own host treats the result
+ * like any other session: it journals inputs, holds a lease for each turn and settles them. Here
+ * the chat keeps one queue, so that a waiting message always goes to the session that is current
+ * when its turn comes, and is saved with it.
+ */
+export const open = Effect.fn("PermanentChat.open")(function* ({
+  chat,
+  options,
+  compose,
+  emit,
+}: PermanentChatOptions) {
+  const { scope: memoryScope, address } = chat;
+  const { chatId } = memoryScope;
+  const { runtime } = options;
+  const sessions = yield* CakeSessionRuntimes;
+  const memory = yield* ChatMemoryStorage;
+  const lifetime = yield* Scope.Scope;
+  const context = yield* Effect.context<Services>();
+  const promise = <A>(effect: Effect.Effect<A, unknown, Services>) =>
+    Effect.runPromiseWith(context)(effect.pipe(Effect.mapError(error)));
+  const spawn = yield* FiberSet.makeRuntime<Services>();
+  /** One change of session or start of a turn at a time. */
+  const gate = yield* Semaphore.make(1);
+
+  let current: Current | undefined;
+  let queue: IntegrationInput[] = [];
+  let paused = false;
+  let closed = false;
+  /** Why the next message could not start. The queue stays paused until the user acts. */
+  let problem: string | undefined;
+  const running = new Map<string, RunningTurn>();
+  const withdrawn = new Set<string>();
+  /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
+  const takenBack = new Set<string>();
+  let continuing: Continuation | undefined;
+  let contextWindow: number | undefined;
+  const results = new Map<string, PiTurnResult>();
+  /** Sessions opened for this chat, including one that is still closing. */
+  const sourceIds = new Set<string>();
+  let wanted = yield* memory.chosenConfiguration(memoryScope);
+  /** A side chat's agent and transcript have none. They tell the main chat about side chats. */
+  const main = memoryScope.sideChatId === undefined;
+  let times: Timeline = noTimeline;
+
+  const configuredLimit = () => runtime.cakeChatPreferences?.().contextLimitTokens;
+  const now = Clock.currentTimeMillis;
+  const clock = Effect.map(now, (at) => ({
+    now: at,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }));
+
+  /** What the next message will run on. */
+  const configurationNow = () =>
+    wanted ??
+    runtime.initialConfiguration ??
+    cakeDefaultModelConfiguration(runtime.modelPresets?.());
+
+  const present = (inner: ConversationSnapshot | undefined): IntegrationSnapshot => {
+    const base = inner ?? emptySnapshot(chat);
+    contextWindow = base.usage?.context?.contextWindow ?? contextWindow;
+    const rows = sourceRows(
+      base.parts,
+      current?.setup?.continues !== undefined && base.historyCursor === undefined,
+    );
+    const known = new Set(rows.map(({ id }) => id));
+    const whole = base.historyCursor === undefined;
+    const from = whole
+      ? current && current.earlier.parts.length + (current.earlier.cursor?.length ?? 0) > 0
+        ? current.source.startedAt
+        : 0
+      : (firstTime(rows, times) ?? Infinity);
+    // A session with older pages of its own shows those first.
+    const earlier =
+      base.historyCursor === undefined
+        ? (current?.earlier ?? idle)
+        : {
+            parts: [],
+            cursor: historyCursor({
+              source: current?.source.sessionId ?? "",
+              native: base.historyCursor,
+              ...(Number.isFinite(from) ? { until: from } : null),
+            }),
+          };
+    const notice =
+      current && base.historyCursor === undefined ? compactionNotice(current.source) : undefined;
+    const failed: UiPart[] = problem
+      ? [
+          {
+            kind: "notice",
+            id: "chat-problem",
+            tone: "error",
+            title: "The next message could not start",
+            detail: `${problem} The queue is paused.`,
+          },
+        ]
+      : [];
+    const snapshot = piSnapshot({
+      ...Struct.omit(shown(base), ["historyCursor"]),
+      ...(earlier.cursor === undefined ? null : { historyCursor: earlier.cursor }),
+      commands: base.commands.filter(({ name }) => !refusedChatCommand(`/${name}`)),
+      streaming: base.streaming || running.size > 0,
+      parts: [
+        ...earlier.parts.filter(({ id }) => !known.has(id)),
+        ...(notice ? [notice] : []),
+        ...(current ? withNotes(rows, times, from) : rows),
+        ...failed,
+      ],
+    });
+    return { ...snapshot, queuePaused: paused, activeTurnIds: [...running.keys()] };
+  };
+  /** The model chosen for the next message, even while the current session has another. */
+  const shown = (inner: ConversationSnapshot): ConversationSnapshot => {
+    const next = configurationNow();
+    if (!next || (current && !changesModel(next))) return inner;
+    const { provider, modelId, integration, thinkingLevel, fastMode, preset, options } = next;
+    const name = inner.models.find((item) => item.provider === provider && item.id === modelId);
+    return {
+      ...Struct.omit(inner, ["integration", "preset", "options", "effectiveOptions"]),
+      model: { provider, id: modelId, name: name?.name ?? modelId },
+      thinkingLevel,
+      fastMode,
+      ...(preset ? { preset } : null),
+      ...(integration && integration !== "pi" ? { integration } : null),
+      ...(options ? { options } : null),
+    };
+  };
+  const changesModel = (next: ChatConfiguration) => {
+    const started = current?.setup?.configuration;
+    return started !== undefined && !sameModel(started, next);
+  };
+  let idle: Current["earlier"] = yield* page(chat);
+  const snapshot = Effect.fn("PermanentChat.snapshot")(function* () {
+    if (current) times = yield* timeline(chat, current.source.sessionId);
+    else idle = yield* page(chat);
+    return present(current ? yield* current.handle.snapshot() : undefined);
+  });
+  const publish = snapshot().pipe(
+    Effect.map((value) => emit({ type: "snapshot", snapshot: value })),
+    Effect.catch((cause) => Effect.logError("Could not show a permanent chat", cause)),
+  );
+
+  /** Forwards what the session shows. The chat reports turns, queue and streaming by itself. */
+  const forward = (owner: Current, update: SessionRuntimeUpdate) => {
+    if (closed || current !== owner) return;
+    if (update._tag === "Snapshot") {
+      emit({ type: "snapshot", snapshot: present(update.snapshot) });
+      return;
+    }
+    const { event } = update;
+    switch (event.type) {
+      case "snapshot-updated":
+        emit({ type: "snapshot", snapshot: present(event.snapshot) });
+        return;
+      case "streaming":
+        // The reply may go on in a new session.
+        if (event.streaming || running.size === 0) emit(event);
+        return;
+      case "part-updated":
+        if (event.part.kind === "text" && event.part.queuedInput) return;
+        emit({ ...event, part: event.part });
+        return;
+      case "usage-updated":
+        contextWindow = event.usage.context?.contextWindow ?? contextWindow;
+        emit(event);
+        return;
+      case "part-removed":
+        emit(event);
+        return;
+      case "extension-ui": {
+        const change = event.event;
+        // A companion's state is in the snapshot.
+        if (change.kind === "companion-state") spawn(publish);
+        else emit({ type: "extension-ui", event: change });
+        return;
+      }
+      case "turn-accepted":
+      case "turn-settled":
+        return;
+    }
+  };
+
+  const continueElsewhere = (used: number) => {
+    if (used < activeContextLimit(configuredLimit(), contextWindow)) return false;
+    const turnIds = [...running.keys()];
+    continuing = { turnIds, open: new Set(turnIds) };
+    return true;
+  };
+
+  const sourceOptions = (
+    sessionId: string,
+    newSession: boolean,
+    setup: ChatSourceSetup | undefined,
+  ): CakeSessionRuntimeAcquireOptions => ({
+    profile: { _tag: "ChatSourceSession" },
+    ownerSessionId: address,
+    ...(options.checkExecution ? { checkExecution: options.checkExecution } : null),
+    onTurnSettled: (event) => settled(event).pipe(Effect.provide(context)),
+    runtime: {
+      ...runtime,
+      sessionId,
+      newSession,
+      cwd: chat.workingDirectory,
+      sessionDir: chat.sessionDirectory,
+      initialConfiguration: newSession ? setup?.configuration : undefined,
+      chatSource: {
+        address,
+        ...(setup ? { instructions: setup.instructions } : null),
+        editsFiles: chatId === CAKE_CHAT_SESSION_ID,
+        continueElsewhere,
+        setModel: (model) => promise(configure(model)),
+      },
+    },
+  });
+
+  const attach = Effect.fn("PermanentChat.attach")(function* (next: Current) {
+    current = next;
+    sourceIds.add(next.source.sessionId);
+    yield* next.handle.updates.pipe(
+      Stream.runForEach((update) => Effect.sync(() => forward(next, update))),
+      Effect.catch((cause) => Effect.logError("A chat's session stopped reporting", cause)),
+      Effect.forkIn(next.scope),
+    );
+  });
+  const release = (old: Current | undefined) =>
+    old ? Scope.close(old.scope, Exit.void).pipe(Effect.forkIn(lifetime)) : Effect.void;
+
+  const acquire = Effect.fn("PermanentChat.acquire")(function* (
+    sessionId: string,
+    newSession: boolean,
+    setup: ChatSourceSetup | undefined,
+  ) {
+    const scope = yield* Scope.make();
+    const handle = yield* sessions.acquire(sourceOptions(sessionId, newSession, setup)).pipe(
+      Effect.provideService(Scope.Scope, scope),
+      Effect.onError(() => Scope.close(scope, Exit.void)),
+    );
+    return { scope, handle };
+  });
+
+  /** Compaction, and also the first session: a fresh baseline and nothing of the old context. */
+  const start = Effect.fn("PermanentChat.start")(function* (
+    reason: ChatSource["reason"],
+    continues?: string,
+  ) {
+    const configuration = configurationNow();
+    if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
+    const setup: ChatSourceSetup = {
+      instructions: yield* compose(configuration),
+      configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
+      ...(continues === undefined ? null : { continues }),
+    };
+    const sessionId = crypto.randomUUID();
+    const opened = yield* acquire(sessionId, true, setup);
+    const source: ChatSource = {
+      ...memoryScope,
+      sessionId,
+      integration: configuration.integration ?? "pi",
+      startedAt: yield* now,
+      reason,
+    };
+    // Read before the new source is saved, so that it is the end of what came before it.
+    const earlier = yield* page(
+      chat,
+      undefined,
+      current && { sessionId: current.source.sessionId, handle: current.handle },
+    );
+    yield* memory.startSource(source, setup);
+    const old = current;
+    yield* attach({ source, setup, earlier, ...opened });
+    idle = { parts: [] };
+    yield* release(old);
+    yield* Effect.logInfo("A permanent chat started a new session", { address, ...source });
+  });
+
+  const resume = Effect.fn("PermanentChat.resume")(function* () {
+    const sources = yield* memory.sources(memoryScope);
+    const source = sources.at(-1);
+    if (!source || source.integration === "pi-durable") return;
+    const setup = yield* memory.sourceSetup(source.sessionId);
+    const opened = yield* acquire(source.sessionId, false, setup);
+    wanted ??= setup?.configuration;
+    const older = sources.at(-2);
+    yield* attach({
+      source,
+      setup,
+      earlier: older
+        ? yield* page(chat, historyCursor({ source: older.sessionId }))
+        : { parts: [] },
+      ...opened,
+    });
+  });
+
+  /** Makes sure the session that gets the next message is the right one for it. */
+  const prepare = Effect.fn("PermanentChat.prepare")(function* () {
+    if (!current) return yield* start("first");
+    const before = yield* current.handle.snapshot();
+    const started = current.setup?.configuration;
+    const reason = sessionEnd({
+      snapshot: before,
+      started,
+      wanted,
+      configuredLimit: configuredLimit(),
+      now: yield* now,
+    });
+    if (reason) yield* start(reason);
+  });
+
+  const notes = Effect.fn("PermanentChat.notes")(function* () {
+    const subject = yield* memory.currentSubject(memoryScope);
+    const [view] = subject ? yield* describeSubjects([subject]) : [];
+    const pending = main ? yield* memory.pendingNotes(chatId) : [];
+    return {
+      texts: [
+        chatSubjectNote(view, yield* clock),
+        ...(pending.length ? [chatNotesText(pending)] : []),
+      ],
+      keys: pending.map(({ key }) => key),
+    };
+  });
+  const noNotes = { texts: [], keys: [] };
+
+  const remember = Effect.fn("PermanentChat.remember")(function* (
+    input: RuntimeRecoveryInput,
+    shownText: string,
+    sourceSessionId: string,
+  ) {
+    const selected =
+      input.internal?._tag === "UserWithReminders" ? input.internal.selectedTodoId : undefined;
+    const subject = selected ? yield* todoTarget(chatId, selected) : undefined;
+    yield* rememberUserMessage(memoryScope, {
+      turnId: input.turnId,
+      sourceSessionId,
+      text: shownText,
+      createdAt: yield* now,
+      ...(subject ? { subject } : null),
+    });
+  });
+  const isDialogue = (input: RuntimeRecoveryInput) => isTopicHumanInput(input.text, input.internal);
+
+  /** What the session knows of an input. One that was taken back can be given again. */
+  const hasReceived = (turnId: string) =>
+    (current?.handle.inputReceipt?.(turnId) ?? Effect.succeed(undefined)).pipe(
+      Effect.map((receipt) => receipt !== undefined && receipt !== "canceled"),
+    );
+
+  /** Gives one input to the current session. The message is saved before the agent can file it. */
+  const give = Effect.fn("PermanentChat.give")(function* (item: IntegrationInput, steers: boolean) {
+    if (!current) return yield* Effect.fail(new Error("The chat has no session"));
+    const { handle, source } = current;
+    const input = yield* originalInput(item);
+    const human = isDialogue(input);
+    // After a restart the session may already have it. Then it only has to go on.
+    const received = !steers && (yield* hasReceived(item.turnId));
+    const plain: RuntimeRecoveryInput = { ...input, delivery: steers ? "steer" : "prompt" };
+    const added = human && !received ? yield* notes() : noNotes;
+    const given = withContext(plain, added.texts);
+    running.set(item.turnId, { input: item, steers });
+    yield* Effect.gen(function* () {
+      if (human) yield* remember(input, visibleText(item), source.sessionId);
+      if (!received) yield* handle.submit({ ...given, human });
+      else yield* handle.recover([given]);
+      if (given !== plain && added.keys.length)
+        yield* memory.notesCarried(chatId, added.keys, item.turnId);
+      yield* Effect.tryPromise({
+        try: async (signal) => runtime.onCakeChatInputConsumed?.(input.text, signal),
+        catch: error,
+      });
+    }).pipe(
+      Effect.onError(() =>
+        Effect.gen(function* () {
+          running.delete(item.turnId);
+          if (human && !received) yield* memory.forget(chatId, [item.turnId]).pipe(Effect.ignore);
+        }),
+      ),
+    );
+    problem = undefined;
+    yield* publish;
+  });
+  const begin = Effect.fn("PermanentChat.begin")(function* (item: IntegrationInput) {
+    if (!(yield* hasReceived(item.turnId))) yield* prepare();
+    yield* give(item, false);
+  });
+
+  /** An accepted turn settles just before its session stops streaming. */
+  const untilIdle = Effect.suspend(() =>
+    current
+      ? current.handle.lifecycle.pipe(
+          Stream.takeUntil(
+            (event) =>
+              (event._tag === "Runtime" || event._tag === "StreamingChanged") && !event.streaming,
+          ),
+          Stream.runDrain,
+          Effect.timeoutOption("10 seconds"),
+          Effect.ignore,
+        )
+      : Effect.void,
+  );
+  const next: Effect.Effect<void, never, Services> = gate.withPermit(
+    Effect.gen(function* () {
+      yield* untilIdle;
+      if (closed || paused || running.size > 0) return;
+      const item = queue.shift();
+      if (!item) return;
+      yield* begin(item).pipe(
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // Nothing is lost: it waits at the front until the user fixes the cause and resumes.
+            queue.unshift(item);
+            paused = true;
+            problem = error(cause).message;
+            yield* Effect.logError("A permanent chat could not start its next message", cause);
+            yield* publish;
+          }),
+        ),
+      );
+    }),
+  );
+
+  /** Finishes a reply in a new session, under the same turn. */
+  const finishElsewhere = Effect.gen(function* () {
+    const reply = continuing;
+    const turnId = reply?.turnIds.find((id) => running.get(id)?.steers === false);
+    const turn = turnId === undefined ? undefined : running.get(turnId);
+    if (!reply || !current || !turn || turnId === undefined) return;
+    yield* untilIdle;
+    const { parts } = yield* current.handle.snapshot();
+    const request = parts.findLastIndex(
+      (part) =>
+        part.kind === "text" && part.role === "user" && part.text === visibleText(turn.input),
+    );
+    const limit = activeContextLimit(configuredLimit(), contextWindow);
+    const work = carriedWork(parts.slice(request + 1), Math.min(carriedMaximum, limit));
+    yield* start("context-limit", turnId);
+    // Stopped meanwhile.
+    if (continuing !== reply || !current) return;
+    const input = yield* originalInput(turn.input);
+    const added = isDialogue(input) ? yield* notes() : noNotes;
+    for (const id of reply.turnIds) {
+      const joined = running.get(id);
+      if (joined?.steers) running.set(id, { ...joined, with: turnId });
+    }
+    continuing = undefined;
+    const { internal, ...request_ } = input;
+    yield* current.handle.submit({
+      ...withContext(
+        internal?._tag === "UserWithReminders" ? { ...request_, internal } : request_,
+        [...added.texts, work],
+      ),
+      delivery: "prompt",
+      human: true,
+    });
+    if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, turnId);
+    yield* publish;
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.gen(function* () {
+        yield* Effect.logError("A permanent chat could not go on after its context limit", cause);
+        continuing = undefined;
+        for (const turnId of running.keys()) finish(turnId, "failed", error(cause).message);
+        yield* publish;
+      }),
+    ),
+    gate.withPermit,
+  );
+
+  const finish = (
+    turnId: string,
+    outcome: "complete" | "failed" | "aborted",
+    message?: string,
+    result?: string,
+  ) => {
+    if (!running.delete(turnId)) return;
+    emit({
+      type: "settled",
+      turnId,
+      outcome,
+      ...(message === undefined ? null : { message }),
+      ...(result === undefined ? null : { result }),
+    });
+  };
+  /** The native ID of a message and of the reply, which links to them use. */
+  const saveOutcome = Effect.fn("PermanentChat.saveOutcome")(function* (
+    owner: Current,
+    turnId: string,
+    { input: item, steers }: RunningTurn,
+    complete: PiTurnResult | undefined,
+    outcome: string,
+  ) {
+    const input = yield* originalInput(item);
+    const { parts } = yield* owner.handle.snapshot();
+    const { sessionId } = owner.source;
+    const reply = parts.findLast(
+      (part) =>
+        part.kind === "text" &&
+        part.role === "assistant" &&
+        part.status === "complete" &&
+        (complete?.entryId
+          ? part.entryId === complete.entryId
+          : part.responseToTurnIds?.includes(turnId) === true),
+    );
+    const at = reply ? parts.indexOf(reply) : parts.length;
+    const request = parts
+      .slice(0, at)
+      .findLast(
+        (part) =>
+          part.kind === "text" &&
+          part.role === "user" &&
+          !part.deliveryState &&
+          part.entryId !== undefined &&
+          part.text === visibleText(item),
+      );
+    if (isDialogue(input)) {
+      if (request?.kind === "text" && request.entryId)
+        yield* rememberUserMessage(memoryScope, {
+          turnId,
+          sourceSessionId: sessionId,
+          messageId: request.entryId,
+          text: visibleText(item),
+          createdAt: yield* now,
+        });
+      // Withdrawn before the agent read it.
+      else if (
+        outcome === "aborted" &&
+        (yield* owner.handle.inputReceipt?.(turnId) ?? Effect.succeed("consumed" as const)) !==
+          "consumed"
+      )
+        yield* memory.forget(chatId, [turnId]);
+    }
+    // The agent had answered before it read this message. That reply ends no turn of its own.
+    const earlier = parts.slice(0, request ? parts.indexOf(request) : 0);
+    const answered = earlier.findLast(({ kind }) => kind === "text" || kind === "tool");
+    if (
+      steers &&
+      answered?.kind === "text" &&
+      answered.role === "assistant" &&
+      answered.status === "complete" &&
+      answered.entryId &&
+      answered.text
+    ) {
+      const asked = earlier.findLast((part) => part.kind === "text" && part.role === "user");
+      const question =
+        asked?.kind === "text" && asked.entryId
+          ? yield* memory.message(chatId, asked.entryId)
+          : undefined;
+      yield* rememberReply(memoryScope, {
+        turnId: question?.turnId ?? turnId,
+        sourceSessionId: sessionId,
+        messageId: answered.entryId,
+        text: answered.text,
+        createdAt: answered.requestedAt ?? (yield* now),
+      });
+    }
+    if (outcome !== "complete" || reply?.kind !== "text") return complete;
+    const entryId = complete?.entryId ?? reply.entryId;
+    const text = complete?.text || reply.text;
+    if (entryId && text)
+      yield* rememberReply(memoryScope, {
+        turnId,
+        sourceSessionId: sessionId,
+        messageId: entryId,
+        text,
+        createdAt: yield* now,
+      });
+    return {
+      stopReason: "stop",
+      ...complete,
+      text,
+      ...(entryId ? { entryId } : null),
+    } satisfies PiTurnResult;
+  });
+
+  const settled = Effect.fn("PermanentChat.settled")(function* (event: Settled) {
+    const { turnId, outcome, message } = event;
+    if (takenBack.delete(turnId)) return;
+    const owner = current;
+    const turn = running.get(turnId);
+    if (!owner || !turn || owner.source.sessionId !== event.sessionId) return;
+    const moves = outcome === "complete" && continuing?.open.has(turnId) === true;
+    const saved = yield* saveOutcome(
+      owner,
+      turnId,
+      turn,
+      event.result,
+      moves ? "moves" : outcome,
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.logError("Could not save a permanent chat's message", cause).pipe(
+          Effect.as(event.result),
+        ),
+      ),
+    );
+    if (moves && continuing) {
+      continuing.open.delete(turnId);
+      if (continuing.open.size === 0) spawn(finishElsewhere);
+      return;
+    }
+    continuing = undefined;
+    // Text of an aborted reply counts only if the session handed it over on purpose.
+    const result = outcome === "aborted" && !event.handedOver ? undefined : saved;
+    const joined = [...running].flatMap(([id, item]) => (item.with === turnId ? [id] : []));
+    for (const id of [turnId, ...joined]) {
+      if (result) results.set(id, result);
+      finish(id, outcome, message, result?.text || undefined);
+    }
+    yield* publish;
+    if (running.size === 0) spawn(next);
+  });
+
+  const configure = Effect.fn("PermanentChat.configure")(function* (value: ChatConfiguration) {
+    const configuration = yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(value);
+    yield* memory.chooseConfiguration(memoryScope, configuration);
+    wanted = configuration;
+    // Another model waits for the next message. The rest applies to the session as it is.
+    if (current && !changesModel(configuration))
+      yield* current.handle.applyConfiguration(configuration);
+    yield* publish;
+  });
+
+  /** Steering messages the session has not read yet, with the rows it shows for them. */
+  const waitingSteers = Effect.fn("PermanentChat.waitingSteers")(function* () {
+    const sent = [...running].filter(([, turn]) => turn.steers);
+    if (!current || !sent.length) return [];
+    const items = [...(yield* current.handle.pendingMessages()).items];
+    return sent.flatMap(([turnId, { input }]) => {
+      // Pi does not say which turn a row belongs to. Rows with the same text are in the same order.
+      const at = items.findIndex((item) =>
+        item.turnId === undefined ? item.text === visibleText(input) : item.turnId === turnId,
+      );
+      const [item] = at < 0 ? [] : items.splice(at, 1);
+      return item
+        ? [{ row: item.partId ?? item.itemId, input: { ...input, delivery: "steer" as const } }]
+        : [];
+    });
+  });
+  const pendingRow = (turnId: string) =>
+    waitingSteers().pipe(
+      Effect.map((steers) => steers.find(({ input }) => input.turnId === turnId)?.row),
+    );
+  const takeBackSteers = Effect.fn("PermanentChat.takeBackSteers")(function* () {
+    for (const { row, input: item } of (yield* waitingSteers()).toReversed()) {
+      if (!current) return;
+      takenBack.add(item.turnId);
+      running.delete(item.turnId);
+      queue.unshift({ ...item, delivery: "follow-up" });
+      yield* current.handle.removeQueuedMessage(row);
+      yield* memory.forget(chatId, [item.turnId]);
+    }
+  });
+
+  const submit = Effect.fn("PermanentChat.submit")(function* (input: IntegrationInput) {
+    const command = refusedChatCommand(visibleText(input));
+    if (command) return yield* Effect.fail(new Error(refusedChatCommandMessage(command)));
+    if (input.delivery === "steer" && running.size > 0 && current && !continuing)
+      return yield* give(input, true);
+    const resumed = paused && wantsResume(input);
+    if (resumed) paused = false;
+    if (running.size > 0 || (input.delivery === "follow-up" && (paused || queue.length > 0))) {
+      const item = { ...input, delivery: "follow-up" as const };
+      queue = resumed ? [item, ...queue] : [...queue, item];
+      return yield* publish;
+    }
+    yield* untilIdle;
+    yield* begin(input).pipe(
+      Effect.onError(() =>
+        Effect.sync(() => {
+          if (resumed) paused = true;
+        }),
+      ),
+    );
+  }, gate.withPermit);
+
+  const stop = Effect.fn("PermanentChat.stop")(function* (reason: TurnStop | undefined) {
+    if (queue.length) paused = true;
+    yield* takeBackSteers();
+    if (queue.length) paused = true;
+    const waiting = continuing;
+    continuing = undefined;
+    if (current) yield* current.handle.abort(reason);
+    // The reply had already ended in the old session, which therefore has nothing to stop.
+    for (const turnId of waiting?.turnIds ?? []) finish(turnId, "aborted");
+    yield* publish;
+  });
+
+  const position = (turnId: string) => {
+    const index = queue.findIndex((item) => item.turnId === turnId);
+    if (index < 0) throw new Error("That message is no longer queued");
+    return index;
+  };
+  const take = (turnId: string) => {
+    const [item] = queue.splice(position(turnId), 1);
+    if (!item) throw new Error("That message is no longer queued");
+    return item;
+  };
+  const receipt = Effect.fn("PermanentChat.receipt")(function* (
+    turnId: string,
+  ): Effect.fn.Return<InputReceipt | undefined, unknown> {
+    if (withdrawn.has(turnId)) return "canceled";
+    if (queue.some((item) => item.turnId === turnId)) return "pending";
+    return yield* current?.handle.inputReceipt?.(turnId) ?? Effect.succeed(undefined);
+  });
+
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      closed = true;
+      if (current) yield* Scope.close(current.scope, Exit.void);
+    }),
+  );
+  yield* resume().pipe(
+    Effect.catch((cause) =>
+      // Its file is gone or its integration is not installed. The next message starts a new one.
+      Effect.logWarning("A permanent chat's last session cannot be opened", cause),
+    ),
+  );
+
+  const session: IntegrationSession = {
+    snapshot: () => promise(snapshot()),
+    submit: (input) => promise(submit(input)),
+    stop: (reason) =>
+      promise(stop(Option.getOrUndefined(Schema.decodeUnknownOption(TurnStop)(reason)))),
+    close: async () => {
+      closed = true;
+    },
+    receipt: (turnId) => promise(receipt(turnId)),
+    recover: async (inputs, pause) => {
+      queue.push(...inputs.map((input) => ({ ...input, delivery: "follow-up" as const })));
+      paused = pause;
+      if (!pause) spawn(next);
+    },
+    history: (cursor) =>
+      promise(
+        page(
+          chat,
+          cursor,
+          current && { sessionId: current.source.sessionId, handle: current.handle },
+        ).pipe(
+          Effect.map(({ parts, cursor: older }): IntegrationSnapshot => ({
+            ...piSnapshot({ ...emptySnapshot(chat), parts }),
+            ...(older === undefined ? null : { cursor: older }),
+          })),
+        ),
+      ),
+    queue: {
+      list: async () => [...(await promise(waitingSteers())).map(({ input }) => input), ...queue],
+      remove: (turnId) =>
+        promise(
+          Effect.gen(function* () {
+            const row = running.get(turnId)?.steers ? yield* pendingRow(turnId) : undefined;
+            if (row !== undefined && current) {
+              withdrawn.add(turnId);
+              yield* current.handle.removeQueuedMessage(row);
+              return;
+            }
+            take(turnId);
+            withdrawn.add(turnId);
+            emit({ type: "settled", turnId, outcome: "aborted" });
+          }),
+        ),
+      pause: async (value) => {
+        paused = value;
+        if (!value) {
+          problem = undefined;
+          spawn(next);
+        }
+      },
+      edit: (turnId, text) =>
+        promise(
+          Effect.gen(function* () {
+            const row = running.get(turnId)?.steers ? yield* pendingRow(turnId) : undefined;
+            if (row === undefined) position(turnId);
+            if (row !== undefined && current) {
+              yield* current.handle.updateQueuedMessage(row, text);
+              const turn = running.get(turnId);
+              if (turn) running.set(turnId, { ...turn, input: withText(turn.input, text) });
+              return;
+            }
+            queue = queue.map((item) => (item.turnId === turnId ? withText(item, text) : item));
+          }),
+        ),
+      move: async (turnId, before) => {
+        const item = take(turnId);
+        queue.splice(before === undefined ? queue.length : position(before), 0, item);
+      },
+      steer: (turnId) =>
+        promise(
+          gate.withPermit(
+            Effect.gen(function* () {
+              const item = take(turnId);
+              const run =
+                running.size > 0 && !continuing
+                  ? give({ ...item, delivery: "steer" }, true)
+                  : begin(item);
+              yield* run.pipe(Effect.onError(() => Effect.sync(() => queue.unshift(item))));
+            }),
+          ),
+        ),
+      sendNow: (turnId) =>
+        promise(
+          Effect.gen(function* () {
+            queue.unshift(take(turnId));
+            yield* stop(undefined);
+            paused = false;
+            problem = undefined;
+            spawn(next);
+          }),
+        ),
+    },
+  };
+  return {
+    session,
+    configure,
+    /** Changes one setting and keeps the others. */
+    adjust: (change: Partial<ChatConfiguration>) =>
+      Effect.suspend(() => {
+        const configuration = configurationNow();
+        return configuration
+          ? configure({ ...configuration, ...change })
+          : Effect.fail(new Error(missingCakeDefaultModel));
+      }),
+    sourceIds,
+    /** Shows what changed in chat memory, such as the note of a merged side chat. */
+    refresh: publish,
+    current: () => current?.handle,
+    executing: (): readonly string[] => [...running.keys()],
+    /** The user spoke the message that is running. */
+    voice: () =>
+      [...running.values()].some(({ input }) => {
+        const { responseMode, internal } = input.metadata ?? {};
+        return (
+          (Schema.is(Schema.Struct({ mode: Schema.String }))(responseMode)
+            ? responseMode.mode
+            : responseMode) === "voice" &&
+          (internal === undefined ||
+            Schema.is(Schema.Struct({ _tag: Schema.Literal("UserWithReminders") }))(internal))
+        );
+      }),
+    /** The reply with its native ID, which the chat's host does not know. */
+    takeResult: (turnId: string) => {
+      const result = results.get(turnId);
+      results.delete(turnId);
+      return result;
+    },
+  };
+});

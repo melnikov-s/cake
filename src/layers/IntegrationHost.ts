@@ -16,6 +16,7 @@ import {
 import { loadPresetContext } from "../services/storage/load-preset-context";
 import { Git } from "../services/git/Git";
 import { isRemoteWorkspace } from "../services/integrations/remoteWorkspace";
+import type { ChatSourceRuntime } from "../services/integrations/chat-source";
 import type { OpenSessionCards } from "../services/integrations/cards";
 import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperations";
 import { createIntegrationTools, type IntegrationToolOptions } from "./IntegrationTools";
@@ -25,6 +26,7 @@ interface HostOptions extends IntegrationToolOptions, AgentResourceOptions {
   personalInstructions?(): Promise<string>;
   sessionRelationshipPrompt?(): Promise<string>;
   cakeChatSystemPrompt?(): string;
+  chatSource?: ChatSourceRuntime;
 }
 
 const localWorkspace = Effect.fn("IntegrationHost.localWorkspace")(function* (
@@ -112,7 +114,9 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       lifetime.throwIfAborted();
       if (runtime.reportOnly || !cakeTools) return [];
       granted ??= createIntegrationTools({
-        options: runtime,
+        options: runtime.chatSource
+          ? { ...runtime, sessionId: runtime.chatSource.address }
+          : runtime,
         lifetime,
         selectionNow: () => current,
         session: () => session,
@@ -123,6 +127,8 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       return granted.tools;
     },
     async () => {
+      const saved = runtime.fork?.instructions ?? runtime.chatSource?.instructions;
+      if (saved !== undefined) return { instructions: saved, skills: [] };
       const resources = await access.fragments();
       if (runtime.reportOnly)
         return {

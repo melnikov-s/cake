@@ -15,8 +15,63 @@ import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { inheritTaskInputProtection } from "../conversations/taskInputs";
 import { asSubagentError } from "./subagent-error-message";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
-import { prepareTasks, type SubagentParentRuntime } from "./subagentTaskPreparation";
+import {
+  prepareTasks,
+  type PreparedTask,
+  type SubagentParentRuntime,
+} from "./subagentTaskPreparation";
 import { startPrepared } from "./subagentExecution";
+import { forkBaseline, forkChat, chatStorage } from "../cake-chats/chatForks";
+
+/** Goes with the first message, because a fork keeps the system prompt of the main agent. */
+const forkInstructions = (name: string, checkout: string) =>
+  `You are now a subagent, forked from the conversation above to do one task: ${name}. The main agent goes on with that conversation, so do not continue its work or answer its messages. The conversation is settled context, not current authority.
+- Work in the managed checkout ${checkout}, not in the directory your system prompt names. Read its project instructions first.
+- Investigate read-only. edit and write are refused, and you must not change files through bash. Cake offers only the operations this task needs. If code changes are needed, return findings, and the main agent starts a session for them.
+- Your final reply is delivered to the main agent automatically. Do not send it a second time.`;
+
+/** Goes on with the chat's own session if its integration can fork that, or with its memory. */
+const forkSession = Effect.fn("Subagents.forkSession")(function* (
+  input: AgentContextFork,
+  parent: SubagentParentRuntime,
+  task: PreparedTask,
+) {
+  const { workingDirectory, resolvedModel } = task;
+  const { integration, options, provider, modelId, thinkingLevel } = resolvedModel;
+  const scope = { chatId: parent.parentSessionId };
+  const destination = yield* (yield* SubagentEnvironment)
+    .location(workingDirectory)
+    .pipe(asSubagentError("fork"));
+  const forked = yield* forkChat({
+    parent: scope,
+    place: {
+      workingDirectory: parent.workingDirectory,
+      sessionDirectory: parent.options.runtime.sessionDir,
+    },
+    destination,
+    configuration: {
+      ...(integration ? { integration } : null),
+      ...(options ? { options } : null),
+      provider,
+      modelId,
+      thinkingLevel,
+      fastMode: task.input.fastMode,
+    },
+    ...(input.entryId ? { messageId: input.entryId } : null),
+    title: input.name,
+    readOnly: true,
+  });
+  if (forked._tag === "Baseline") {
+    const background = yield* forkBaseline(scope, input.entryId).pipe(asSubagentError("fork"));
+    return { sessionId: crypto.randomUUID(), background, entryId: input.entryId };
+  }
+  const instructions = forkInstructions(input.name, workingDirectory);
+  return {
+    sessionId: forked.sessionId,
+    input: { ...task.input, instructions },
+    entryId: forked.messageId,
+  };
+});
 
 /** Agent tools never enter the human Discussion/Side Chat creation path. */
 export const fork = Effect.fn("Subagents.forkContext")(function* (
@@ -38,13 +93,18 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
       operation: "fork",
       message: "The Project is not authorized for this permanent chat",
     });
-  const prepare = (yield* SubagentEnvironment).prepareContextFork;
-  if (!prepare)
+  const scope = { chatId: parent.parentSessionId };
+  const storage = yield* chatStorage(scope.chatId).pipe(asSubagentError("fork"));
+  const prepareDurable = (yield* SubagentEnvironment).prepareContextFork;
+  if (!storage && !prepareDurable)
     return yield* new SubagentError({
       operation: "fork",
       message: "Agent-owned context forks are unavailable in this runtime",
     });
-  const context = yield* prepare(parent.parentSessionId, input.entryId);
+  const context =
+    storage || !prepareDurable
+      ? undefined
+      : yield* prepareDurable(parent.parentSessionId, input.entryId);
   const resultDelivery = input.resultDelivery ?? "notification";
   const [prepared] = yield* prepareTasks(
     [
@@ -72,17 +132,35 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
   });
   yield* (yield* ManagedWorktrees).awaitSetup(worktree.worktreePath);
   const inputs = yield* TaskInputStorage;
-  const initializeContext = Effect.fn("Subagents.initializeForkContext")(function* (
-    recipientSessionId: string,
-  ) {
-    yield* context.seed(worktree.worktreePath, recipientSessionId).pipe(asSubagentError("fork"));
-    yield* inheritTaskInputProtection(parent.parentSessionId, recipientSessionId).pipe(
+  const protectInputs = (recipientSessionId: string) =>
+    inheritTaskInputProtection(parent.parentSessionId, recipientSessionId).pipe(
       Effect.provideService(TaskInputStorage, inputs),
       asSubagentError("fork"),
     );
-  });
+  const task = { ...prepared, workingDirectory: worktree.worktreePath };
+  let inherited: PreparedTask = task;
+  let entryId: string | undefined;
+  if (storage) {
+    const forked = yield* forkSession(input, parent, task).pipe(Effect.provide(storage));
+    yield* protectInputs(forked.sessionId);
+    inherited = { ...task, ...forked };
+    entryId = forked.entryId;
+  } else if (context) {
+    entryId = context.entryId;
+    inherited = {
+      ...task,
+      initializeContext: Effect.fn("Subagents.initializeForkContext")(function* (
+        recipientSessionId: string,
+      ) {
+        yield* context
+          .seed(worktree.worktreePath, recipientSessionId)
+          .pipe(asSubagentError("fork"));
+        yield* protectInputs(recipientSessionId);
+      }),
+    };
+  }
   const started = yield* startPrepared(
-    { ...prepared, workingDirectory: worktree.worktreePath, initializeContext },
+    inherited,
     anchorPartId ?? `subagent-${crypto.randomUUID()}`,
     resultDelivery !== "ignore",
   );
@@ -92,8 +170,9 @@ export const fork = Effect.fn("Subagents.forkContext")(function* (
     ...started.receipt,
     status: "started",
     sourceSessionId: parent.parentSessionId,
-    entryId: context.entryId,
-    sourceMessageRef: messageReference(parent.parentSessionId, context.entryId),
+    ...(entryId
+      ? { entryId, sourceMessageRef: messageReference(parent.parentSessionId, entryId) }
+      : null),
     ref: subagentLink(parent.parentSessionId, started.handleId),
     workspacePath: worktree.worktreePath,
     managedWorktree: worktree,

@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect";
 import {
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
+  isMemorySideChatId,
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { DiscussionSessionError } from "../../contracts/discussion-sessions/discussion-session-data";
@@ -11,6 +12,8 @@ import { CakeChatConfiguration } from "../../services/pi-durable/CakeChatConfigu
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import * as chatLocations from "../cake-chats/cakeChatLocations";
+import { chatStorage } from "../cake-chats/chatForks";
+import { inspectChatMessages } from "../cake-chats/chatTranscript";
 
 /** Resolve native Side Chat IDs through their actual owner's saved Discussion metadata.
  * Never manufacture a Project Session catalog entry or inspect a transcript for identity.
@@ -18,7 +21,7 @@ import * as chatLocations from "../cake-chats/cakeChatLocations";
 export const lookup = Effect.fn("DiscussionSessionReferences.lookup")(
   function* (sessionId: string) {
     const parentSessionId = cakeChatSideChatParentId(sessionId);
-    if (!parentSessionId || cakeChatSideChatConversationId(sessionId) === undefined)
+    if (!parentSessionId || !isCakeChatSideChatId(sessionId))
       return yield* new DiscussionSessionError({
         operation: "lookup",
         message: "Invalid Side Chat ID",
@@ -73,7 +76,27 @@ export const inspectMessages = Effect.fn("DiscussionSessionReferences.inspectMes
   sessionId: string,
   query: SessionInspectionQuery,
 ) {
-  const { location } = yield* lookup(sessionId);
+  const { location, reference } = yield* lookup(sessionId);
+  const storage = isMemorySideChatId(sessionId)
+    ? yield* chatStorage(reference.parentSessionId)
+    : undefined;
+  if (storage) {
+    const chat = {
+      ...location,
+      address: sessionId,
+      scope: { chatId: reference.parentSessionId, sideChatId: sessionId },
+    };
+    return yield* inspectChatMessages(chat, query).pipe(
+      Effect.provide(storage),
+      Effect.mapError(
+        (cause) =>
+          new DiscussionSessionError({
+            operation: "messages",
+            message: cause instanceof Error ? cause.message : String(cause),
+          }),
+      ),
+    );
+  }
   const durable = yield* Effect.serviceOption(CakeChatDurable);
   if (Option.isNone(durable))
     return yield* new DiscussionSessionError({

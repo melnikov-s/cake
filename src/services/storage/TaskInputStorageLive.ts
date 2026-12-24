@@ -9,7 +9,7 @@ import {
 import { Clock, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { attachmentSchema, type Attachment } from "../../contracts/conversations/session-contract";
 import {
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import {
@@ -25,9 +25,7 @@ import { TaskInputStorage } from "./TaskInputStorage";
 const SessionKey = Schema.Union([
   Schema.String.check(Schema.isUUID()),
   Schema.String.check(
-    Schema.makeFilter(
-      (value) => isCakeChatSessionId(value) || cakeChatSideChatConversationId(value) !== undefined,
-    ),
+    Schema.makeFilter((value) => isCakeChatSessionId(value) || isCakeChatSideChatId(value)),
   ),
 ]);
 const StoredInput = Schema.Struct({

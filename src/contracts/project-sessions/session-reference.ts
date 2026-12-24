@@ -3,7 +3,7 @@ import { jsonObjectSchema, type JsonValue } from "../serialization/json-contract
 import {
   CAKE_CHAT_REFERENCE,
   CAKE_CHAT_SESSION_ID,
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
 } from "../cake-chats/cake-chat-identity";
 
 export const sessionParentGuidance =
@@ -56,7 +56,7 @@ export function resolveSessionReference(
   if (
     knownSessionIds.includes(reference) ||
     uuid.test(reference) ||
-    cakeChatSideChatConversationId(reference) !== undefined ||
+    isCakeChatSideChatId(reference) ||
     /^project-chat:[0-9a-f]{64}$/.test(reference)
   )
     return { ok: true, sessionId: reference };

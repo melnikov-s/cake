@@ -1,6 +1,6 @@
 import { Effect, Option, Stream } from "effect";
 import {
-  cakeChatSideChatConversationId,
+  isCakeChatSideChatId,
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -169,7 +169,7 @@ const parentTarget = Effect.fn("SessionReferences.parentTarget")(function* (
     member?.parentSessionId ??
     state.sessionParents?.find((item) => item.sessionId === callerSessionId)?.parentSessionId ??
     state.spawnedSessions.find((item) => item.sessionId === callerSessionId)?.requester.sessionId ??
-    (cakeChatSideChatConversationId(callerSessionId) !== undefined
+    (isCakeChatSideChatId(callerSessionId)
       ? (yield* discussionReferences.lookup(callerSessionId)).record.parentSessionId
       : undefined);
   if (!target || target === callerSessionId)
@@ -204,7 +204,7 @@ export const messageTarget = Effect.fn("SessionReferences.messageTarget")(functi
     (item) => item.sessionId === target && item.kind === "side-chat",
   );
   let resolved = false;
-  if (cakeChatSideChatConversationId(target) !== undefined)
+  if (isCakeChatSideChatId(target))
     resolved = (yield* discussionReferences.lookup(target)).reference.resolved;
   else if (sideChat) {
     const environment = yield* Effect.serviceOption(DiscussionSessionEnvironment);
