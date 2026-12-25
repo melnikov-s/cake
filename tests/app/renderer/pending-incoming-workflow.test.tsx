@@ -87,9 +87,11 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
         const markers = pending.map((part) =>
           document.querySelector(`[data-part-id="${part.id}"]`)!,
         );
+        // Pending updates are dimmed, except one that needs review (365b46ad9).
+        const dimmed = "not-has-[[data-needs-review=true]]:opacity-50";
         for (const marker of markers) {
           expect(marker.getAttribute("data-pending-incoming")).toBe("true");
-          expect(marker.classList.contains("opacity-50")).toBe(true);
+          expect(marker.classList.contains(dimmed)).toBe(true);
         }
         expect(prompt).not.toHaveBeenCalled();
         expect(inspect).not.toHaveBeenCalled();
@@ -101,7 +103,7 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
           const marker = document.querySelector(`[data-part-id="${admitted[i]!.id}"]`);
           expect(marker).toBe(markers[i]);
           expect(marker?.getAttribute("data-pending-incoming")).toBeNull();
-          expect(marker?.classList.contains("opacity-50")).toBe(false);
+          expect(marker?.classList.contains(dimmed)).toBe(false);
         }
         fixture.publish({
           parts: [

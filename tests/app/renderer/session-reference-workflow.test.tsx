@@ -76,7 +76,7 @@ describe("composer session references", () => {
     expect(chip.textContent).toBe("Check tests");
     expect(chip.getAttribute("aria-haspopup")).toBe("dialog");
     expect(chip.querySelectorAll("svg")).toHaveLength(2);
-    expect(chip.className).toContain("rounded-full");
+    expect(chip.className).toContain("rounded-[7px]");
     expect(input().value).toBe(`Review [Session](${sessionLink("second")}) `);
     // Insert another reference and edit the first, preserving the second token verbatim.
     input().setSelectionRange(input().value.length, input().value.length);

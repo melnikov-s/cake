@@ -194,7 +194,7 @@ describe("Work-log presentation workflow", () => {
     if (!compacted) throw new Error("Missing compacted work log");
     expect(compacted.open).toBe(false);
     expect(compacted.dataset.origin).toBe("compacted");
-    expect(compacted.className).toContain("opacity-75");
+    expect(compacted.className).toContain("opacity-80");
     const compactedSummary = within(compacted).getByText("Compacted work log");
     await fixture.user.click(compactedSummary);
     const historicalTool = within(compacted).getByRole("button", { name: /^read historical/ });

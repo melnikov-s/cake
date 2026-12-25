@@ -315,7 +315,7 @@ describe("Markdown rendering integration", () => {
     const link = screen.getByRole("link", { name: title });
     expect(link.dataset.slot).toBe("session-reference");
     expect(link.className).toContain("inline-flex");
-    expect(link.className).toContain("bg-accent/10");
+    expect(link.className).toContain("bg-accent/12");
     expect(link.className).toContain("no-underline");
     expect(link.querySelector("span")?.className).toContain("truncate");
     expect(link.closest("p")?.textContent).toBe(`${title}can this be resolved now?`);
