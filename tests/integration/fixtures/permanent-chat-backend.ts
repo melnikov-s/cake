@@ -1298,13 +1298,15 @@ const freshSubagents = Effect.gen(function* () {
   }
 });
 
+// Longer than any run of digits in a random ID or a timestamp, so finding it means an offset was saved.
+const commentOffset = 4_711_471_147_114_711;
 const commentOn = (selectedText: string, comment?: string) => ({
   id: crypto.randomUUID(),
   messageId: "answer",
   entryId: "answer-entry",
   selectedText,
-  startOffset: 4711,
-  endOffset: 4711 + selectedText.length,
+  startOffset: commentOffset,
+  endOffset: commentOffset + selectedText.length,
   contextBefore: "words before",
   contextAfter: "words after",
   ...(comment ? { comment } : null),
@@ -1471,7 +1473,13 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
   // Memory holds no JSON, offsets or surrounding text, and the interface shows none of the notes.
   // The fake Claude repeats its whole prompt, so only the user's messages count.
   const everything = JSON.stringify((yield* saved).filter(({ role }) => role === "user"));
-  for (const unwanted of ["cake-annotations", "4711", "words before", "words after", "secret"])
+  for (const unwanted of [
+    "cake-annotations",
+    String(commentOffset),
+    "words before",
+    "words after",
+    "secret",
+  ])
     assert.ok(!everything.includes(unwanted), unwanted);
   const rows = yield* wholeTranscript(chat);
   assert.doesNotMatch(
