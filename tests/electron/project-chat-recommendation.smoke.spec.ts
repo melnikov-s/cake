@@ -232,7 +232,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect(transcript.getByText(discussion, { exact: true })).toBeInViewport();
     await expect.poll(endGap).toBeLessThanOrEqual(2);
     await expect(composer).toHaveValue("Keep this draft");
-    await expect(page.getByRole("button", { name: /^Needs attention ·/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Needs|Open) attention/ })).toHaveCount(0);
     expect(requests).toHaveLength(4); // one discussion and its blocked tool continuation
     expect(requests[2]).toContain(todo.description);
     expect(requests[2]).not.toContain("Keep this draft");

@@ -245,7 +245,6 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     await context.getByRole("button", { name: "Close context", exact: true }).click();
 
     // Opening a to-do's attention shows what the user did, not the prompt that Claude gets.
-    await page.getByRole("button", { name: /^Needs attention · 1 to-dos$/ }).click();
     await page
       .getByRole("button", { name: `Open attention: ${attentionTitle}`, exact: true })
       .click();
