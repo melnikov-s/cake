@@ -26,7 +26,11 @@ import type {
   ChatSourceSetup,
   ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
-import { withChatContext } from "../../contracts/cake-chats/chat-context";
+import {
+  changedGuidance,
+  withChatContext,
+  type ChatGuidance,
+} from "../../contracts/cake-chats/chat-context";
 import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
 import {
   cakeDefaultModelConfiguration,
@@ -83,6 +87,8 @@ interface Current {
   readonly setup: ChatSourceSetup | undefined;
   readonly handle: CakeSessionHandle;
   readonly scope: Scope.Closeable;
+  /** The guidance it has, from its system prompt or a later message. */
+  told: ChatGuidance;
   /** The end of the transcript before this session. */
   readonly earlier: Earlier;
 }
@@ -113,6 +119,8 @@ export interface PermanentChatOptions {
   readonly options: CakeSessionRuntimeAcquireOptions;
   /** The complete text Cake adds to the system prompt of a session that starts now. */
   readonly compose: (configuration: ChatConfiguration) => Effect.Effect<string, unknown>;
+  /** The parts of that text that can change while the session lives. */
+  readonly guidance: Effect.Effect<ChatGuidance, unknown>;
   /** The user's prompts and skills, which the chat offers before it has a session. */
   readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], unknown>;
   readonly emit: (event: IntegrationEvent) => void;
@@ -183,6 +191,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   chat,
   options,
   compose,
+  guidance,
   promptCommands,
   emit,
 }: PermanentChatOptions) {
@@ -506,8 +515,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   ) {
     const configuration = configurationNow();
     if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
+    const told = yield* guidance;
     const setup: ChatSourceSetup = {
       instructions: yield* compose(configuration),
+      guidance: told,
       configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
       ...(continues === undefined ? null : { continues }),
     };
@@ -531,6 +542,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* attach({
       source,
       setup,
+      told,
       earlier: { ...earlier, ...(old ? { sessionId: old.source.sessionId } : null) },
       ...opened,
     });
@@ -547,9 +559,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const opened = yield* acquire(source.sessionId, false, setup);
     wanted ??= setup?.configuration;
     const older = sources.at(-2);
+    // A fork has its parent's prompt, and only learns what changes from now on.
+    const told = setup?.guidance ?? (yield* guidance);
+    if (setup && !setup.guidance) yield* memory.saveGuidance(source.sessionId, told);
     yield* attach({
       source,
       setup,
+      told,
       earlier: older
         ? {
             ...(yield* page(chat, historyCursor({ source: older.sessionId }))),
@@ -579,15 +595,19 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const subject = yield* memory.currentSubject(memoryScope);
     const [view] = subject ? yield* describeSubjects([subject]) : [];
     const pending = main ? yield* memory.pendingNotes(chatId) : [];
+    const latest = yield* guidance;
+    const changed = current && changedGuidance(current.told, latest);
     return {
+      told: changed ? latest : current?.told,
       texts: [
+        ...(changed ? [changed] : []),
         chatSubjectNote(view, yield* clock),
         ...(pending.length ? [chatNotesText(pending)] : []),
       ],
       keys: pending.map(({ key }) => key),
     };
   });
-  const noNotes = { texts: [], keys: [] };
+  const noNotes = { told: undefined, texts: [], keys: [] };
 
   /** The to-do the user wrote from, or opened in the chat. */
   const pickedTodo = ({ internal }: RuntimeRecoveryInput) => {
@@ -625,7 +645,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Gives one input to the current session. The message is saved before the agent can file it. */
   const give = Effect.fn("PermanentChat.give")(function* (item: IntegrationInput, steers: boolean) {
     if (!current) return yield* Effect.fail(new Error("The chat has no session"));
-    const { handle, source } = current;
+    const session = current;
+    const { handle, source } = session;
     const input = yield* originalInput(item);
     const human = isDialogue(input);
     // After a restart the session may already have it. Then it only has to go on.
@@ -642,8 +663,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       const given = withContext(plain, added.texts);
       if (!received) yield* handle.submit({ ...given, human });
       else yield* handle.recover([given]);
-      if (given !== plain && added.keys.length)
-        yield* memory.notesCarried(chatId, added.keys, item.turnId);
+      if (given !== plain) {
+        if (added.told && added.told !== session.told) {
+          session.told = added.told;
+          yield* memory.saveGuidance(source.sessionId, added.told);
+        }
+        if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, item.turnId);
+      }
       yield* Effect.tryPromise({
         try: async (signal) => runtime.onCakeChatInputConsumed?.(input.text, signal),
         catch: error,

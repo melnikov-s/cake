@@ -98,6 +98,22 @@ const loadSkills = (runtime: CakeSessionRuntimeAcquireOptions["runtime"]) =>
     return skillDirectory ? skillIndex(skillDirectory, true) : [];
   });
 
+/** What can change while a chat's session lives. A change reaches it with the next message. */
+const guidanceNow = Effect.fn("PermanentChats.guidanceNow")(function* (
+  { scope }: PermanentChat,
+  { runtime }: CakeSessionRuntimeAcquireOptions,
+) {
+  const personal = yield* Effect.tryPromise(async () => runtime.personalInstructions?.());
+  return {
+    "Shared chat instructions": runtime.cakeChatPreferences?.().instructions ?? "",
+    "Personal instructions": personal ?? "",
+    "Chat scope and project instructions":
+      runtime.cakeChatSystemPrompt?.(scope.sideChatId === undefined ? undefined : "side-chat", {
+        fixed: true,
+      }) ?? "",
+  };
+});
+
 /**
  * Everything Cake tells a chat's session, composed once when the session starts. Pi and Claude
  * get the same text, and it never changes while the session lives.
@@ -264,6 +280,7 @@ export const PermanentChatsLive = Layer.effect(
                   promptCommands: promptCommands(chat.workingDirectory).pipe(
                     Effect.provideService(PiAgentResources, resources),
                   ),
+                  guidance: guidanceNow(chat, options),
                   compose: (configuration) =>
                     provided(
                       composeInstructions(

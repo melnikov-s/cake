@@ -83,6 +83,8 @@ export interface ChatSource extends Schema.Schema.Type<typeof ChatSource> {}
 export const ChatSourceSetup = Schema.Struct({
   /** Everything Cake adds to the system prompt. Sending other text loses the prompt cache. */
   instructions: Schema.String,
+  /** The parts of it that can change while the session lives, by name. */
+  guidance: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   configuration: Schema.optionalKey(SessionChatConfiguration),
   /** Set when it was started to finish a reply. Its first message repeats that turn's request. */
   continues: Schema.optionalKey(identity),

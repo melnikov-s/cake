@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
 import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
+import type { ChatGuidance } from "../../contracts/cake-chats/chat-context";
 import {
   CHAT_TOPIC_TITLE_MAX,
   ChatMemoryError,
@@ -63,6 +64,8 @@ export class ChatMemoryStorage extends Context.Service<
     readonly startSource: (source: ChatSource, setup?: ChatSourceSetup) => Result<void>;
     /** What the session was started with, to open it again with the same prompt. */
     readonly sourceSetup: (sessionId: string) => Result<ChatSourceSetup | undefined>;
+    /** What a running session has been told since it started, so that a restart remembers it. */
+    readonly saveGuidance: (sessionId: string, guidance: ChatGuidance) => Result<void>;
     /** The model chosen for a chat, which its next message uses. */
     readonly chooseConfiguration: (
       scope: ChatScope,
@@ -453,6 +456,11 @@ function makeOperations(db: DatabaseSync) {
       const saved = db.prepare("SELECT setup FROM sources WHERE session_id = ?").get(sessionId);
       return saved?.setup ? decodeSetup(saved.setup) : undefined;
     },
+    saveGuidance(sessionId: string, guidance: ChatGuidance) {
+      db.prepare(
+        "UPDATE sources SET setup = json_set(setup, '$.guidance', json(?)) WHERE session_id = ?",
+      ).run(JSON.stringify(guidance), sessionId);
+    },
     chooseConfiguration(
       { chatId, sideChatId }: ChatScope,
       configuration: SessionChatConfiguration,
@@ -760,6 +768,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         sources: effect("sources"),
         source: effect("source"),
         sourceSetup: effect("sourceSetup"),
+        saveGuidance: effect("saveGuidance"),
         chooseConfiguration: effect("chooseConfiguration"),
         chosenConfiguration: effect("chosenConfiguration"),
         changes: (chatId) =>

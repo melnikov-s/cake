@@ -17,3 +17,23 @@ export function stripChatContext(text: string) {
   const end = text.indexOf(close);
   return end < 0 ? text : text.slice(end + close.length);
 }
+
+/** Guidance by name: what the user wrote for the chat, and what follows from its settings. */
+export type ChatGuidance = Readonly<Record<string, string>>;
+
+/**
+ * What changed since the session was told. Its system prompt stays as it is, because other text
+ * would lose the prompt cache.
+ */
+export function changedGuidance(told: ChatGuidance, now: ChatGuidance) {
+  const changed = Object.entries(now).filter(([name, text]) => text !== (told[name] ?? ""));
+  if (!changed.length) return undefined;
+  return [
+    "<cake-instructions>",
+    "These instructions changed after this session started. Each replaces the whole earlier version of the same part.",
+    ...changed.map(
+      ([name, text]) => `# ${name}\n\n${text || "Removed. The earlier version no longer applies."}`,
+    ),
+    "</cake-instructions>",
+  ].join("\n\n");
+}

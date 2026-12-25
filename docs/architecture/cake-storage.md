@@ -126,6 +126,9 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 - A message's `key` makes saving repeatable. A user message is saved when the session accepts it,
   under its turn ID; the ID it gets in the session is added later. A repeated save never undoes a
   move to another subject.
+- A session keeps the system prompt it started with, so that it stays cached. `sources.setup` also
+  has the instructions and settings text the session was told. When that text changes, the next
+  message carries the new version of the changed part.
 - A turn moves as a whole. A reply goes wherever its user message is by then.
 - Side chat messages carry `side_chat_id` until they are merged. Until then only the side chat
   reads them. Closing a side chat leaves them that way.

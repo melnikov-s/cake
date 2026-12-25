@@ -2838,7 +2838,7 @@ const cakePromptsSettingsScenario: VisualCaptureScenario = {
     await prompts.click();
     for (const name of [
       "Global instructions",
-      "Durable-chat instructions",
+      "Permanent-chat instructions",
       "User-session instructions",
       "Delegated-session instructions",
     ]) {

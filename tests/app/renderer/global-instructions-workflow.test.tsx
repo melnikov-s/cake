@@ -76,7 +76,7 @@ describe("Global instructions workflow", () => {
     const user = userEvent.setup();
     try {
       expect(instructionsField().value).toBe("Latest writing guidance");
-      expect(screen.getByRole("textbox", { name: "Durable-chat instructions" })).toHaveProperty(
+      expect(screen.getByRole("textbox", { name: "Permanent-chat instructions" })).toHaveProperty(
         "value",
         "Existing durable guidance",
       );

@@ -16,6 +16,7 @@ import {
 import { durableSourceId } from "../../../src/domain/cake-chats/importDurableChats";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
 import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
+import { updateCakeChatInstructions } from "../../../src/domain/application/application";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
@@ -1027,6 +1028,51 @@ const oldChat = projectLocation(
   project,
 );
 const oldDatabase = join(oldChat.sessionDirectory, "coordinator.sqlite");
+/** The prompt stays cached, and the next message carries what the user changed, once. */
+const changedInstructions = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* send(chat, "Hello there");
+  const before = request();
+  assert.doesNotMatch(lastUser(before), /<cake-instructions>/);
+
+  yield* updateCakeChatInstructions({
+    expectedInstructions: "",
+    instructions: "Always answer in French.",
+  });
+  yield* send(chat, "And now?");
+  const told = request();
+  assertPrefix(before, told);
+  assert.match(
+    lastUser(told),
+    /<cake-instructions>[\s\S]*# Shared chat instructions\n\nAlways answer in French\.[\s\S]*And now\?$/,
+  );
+  assert.doesNotMatch(lastUser(told), /# Chat scope/);
+  assert.ok(words((yield* chat.snapshot()).parts).includes("user: And now?"));
+
+  yield* send(chat, "Go on");
+  assertPrefix(told, request());
+  assert.doesNotMatch(lastUser(request()), /<cake-instructions>/);
+
+  yield* updateCakeChatInstructions({
+    expectedInstructions: "Always answer in French.",
+    instructions: "Be brief.",
+  });
+  yield* send(chat, "In English again");
+  assert.match(lastUser(request()), /# Shared chat instructions\n\nBe brief\./);
+  assert.equal((yield* sources).length, 1);
+  step("changed instructions reach a running session");
+});
+/** A restart remembers what the session was told, not only what it started with. */
+const instructionsAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* send(chat, "After the restart");
+  assert.doesNotMatch(lastUser(request()), /<cake-instructions>/);
+  yield* updateCakeChatInstructions({ expectedInstructions: "Be brief.", instructions: "" });
+  yield* send(chat, "As before");
+  assert.match(lastUser(request()), /# Shared chat instructions\n\nRemoved\./);
+  assert.equal((yield* sources).length, 1);
+});
+
 /** Enough for the import to take several steps, so that opening the chat has to wait for it. */
 const oldTurns = 1_500;
 const importedChat = (start: "first" | "second") =>
@@ -1182,7 +1228,10 @@ try {
       },
     }),
   );
-  if (process.env.CAKE_TEST_PART === "interruptions") {
+  if (process.env.CAKE_TEST_PART === "instructions") {
+    await backend(changedInstructions);
+    await backend(instructionsAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "interruptions") {
     await backend(interrupted);
     server.release();
     await backend(resumed);

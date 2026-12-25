@@ -853,7 +853,7 @@ export const SettingsPage = observer(function SettingsPage({
                 <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
                   <SettingsPromptField
                     id="setting-cake-chat-instructions"
-                    label="Durable-chat instructions"
+                    label="Permanent-chat instructions"
                     description="Added alongside global guidance in Global Cake Chat and permanent Project Chats, including their side chats. Not normal sessions. Existing Cake Chat instructions are preserved here."
                     value={settings.cakeChat.preferences.instructions}
                     defaultValue=""

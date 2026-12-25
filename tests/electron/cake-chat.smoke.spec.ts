@@ -366,7 +366,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
       .selectOption("64000");
     await page.getByRole("button", { name: /^Instructions & prompts\b/ }).click();
     const instructions = page.getByRole("textbox", {
-      name: "Durable-chat instructions",
+      name: "Permanent-chat instructions",
       exact: true,
     });
     await instructions.click();
@@ -387,7 +387,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     ).toHaveValue("64000");
     await page.getByRole("button", { name: /^Instructions & prompts\b/ }).click();
     await expect(
-      page.getByRole("textbox", { name: "Durable-chat instructions", exact: true }),
+      page.getByRole("textbox", { name: "Permanent-chat instructions", exact: true }),
     ).toHaveValue("Always create a worktree for coding sessions.");
     await page.getByRole("button", { name: /^Cake Chat\b/ }).click();
     await expect(

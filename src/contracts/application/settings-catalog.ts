@@ -346,7 +346,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     [
       [
         "durableChats",
-        "Durable-chat instructions",
+        "Permanent-chat instructions",
         "Shared by Global Cake Chat and permanent Project Chats, including their side chats. Reuses existing Cake Chat instructions; not normal sessions.",
       ],
       [

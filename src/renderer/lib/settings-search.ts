@@ -336,7 +336,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords: "personal system prompt agent universal everywhere",
           },
           {
-            label: "Durable-chat instructions",
+            label: "Permanent-chat instructions",
             targetId: "setting-cake-chat-instructions",
             keywords: "shared permanent global Cake Chat project guidance",
           },
