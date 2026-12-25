@@ -264,7 +264,7 @@ export function InsetDisclosures({
                         >
                           <span
                             className={cn(
-                              "rounded bg-attention-ink/8 px-1.5 py-0.5 text-[11px] font-medium text-attention-ink",
+                              "rounded bg-attention-ink/8 px-1.5 py-0.5 text-xs font-medium text-attention-ink",
                               section.count > 1
                                 ? "tabular-nums"
                                 : "@max-[380px]/inset-strip:hidden",
