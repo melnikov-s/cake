@@ -6979,6 +6979,7 @@ describe("Project Sessions domain", () => {
           assert.equal(result.ok, true);
           assert.equal(result.status, "started");
           assert.equal(result.sessionId, createdSessionId);
+          assert.equal(result.deepLink, `cake://session/${createdSessionId}`);
           assert.equal(starts, 1);
           // The same unavailable storage can also warn while marking the finished turn unread.
           const bookkeepingLogs = logs.filter((log) =>

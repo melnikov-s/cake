@@ -62,6 +62,7 @@ import {
 } from "../conversations/messageReferenceForwarding";
 import { grantMessageAttachments } from "../conversations/messageReferenceAccess";
 import * as messageReferences from "../conversations/messageReferences";
+import * as sessionTranscripts from "../conversations/sessionTranscripts";
 import { messageNavigationTarget } from "../../contracts/conversations/message-reference";
 import { forwardTaskInputControl } from "../cake-chats/taskInputControls";
 import { makeAttachmentReferenceControl } from "../conversations/attachmentReferences";
@@ -388,6 +389,12 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           )
         : undefined,
       attachmentReferenceControl: makeAttachmentReferenceControl(sessionId, run),
+      sessionReadControl: {
+        read: (input, signal) =>
+          run(Effect.scoped(sessionTranscripts.read(input, sideChatSessionId ?? sessionId)), {
+            signal,
+          }),
+      },
       messageReferenceControl: {
         list: (input, signal) =>
           run(Effect.scoped(messageReferences.list(input).pipe(Effect.map(toJsonValue))), {

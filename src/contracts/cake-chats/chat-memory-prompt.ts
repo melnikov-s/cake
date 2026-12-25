@@ -117,7 +117,7 @@ Cake keeps the dialogue of every permanent chat, including what you can no longe
 - memory.read {subjectId, before?}: a subject's latest messages, then older ones
 - memory.search {query, subjectId?, project?, on? | from?, to?}: messages by their words
 - memory.discussed {on | from, to, project?}: subjects discussed on a day or in a period, such as on: "yesterday"
-- memory.source {ref}: the session behind a message, with tool calls and reasoning
+- sessions.read {ref, include: ["messages", "tools", "reasoning"]}: the session behind a message
 ${PROJECT_RULE[chat]}
 - A vague message right after your context was compacted, such as "continue" or "what about the other one?", probably means the first item of Recently discussed. Read it, then answer.
 - The user refers to something you cannot see: look it up before you answer or ask.

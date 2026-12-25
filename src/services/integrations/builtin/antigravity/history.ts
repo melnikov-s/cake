@@ -3,7 +3,7 @@ import type { IntegrationHistory, SessionBinding } from "../../../../integration
 import { toJsonValue } from "../../../../utils/to-json-value";
 import { listMessages, MessageQuery, readMessage } from "../../history-sources";
 import { Conversation, type Notice } from "./conversation";
-import { hasNativeSession, readTranscript } from "./native";
+import { findTranscript, hasNativeSession, readTranscript } from "./native";
 import { contextOf, olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 
@@ -115,6 +115,7 @@ export function antigravityHistory(
     async page(binding, _workingDirectory, cursor) {
       return olderPage((await required(binding)).conversation, cursor);
     },
+    transcriptFile: ({ nativeRef }) => findTranscript(env, nativeRef),
     async listMessages(binding, _workingDirectory, query) {
       const { messages } = (await required(binding)).conversation;
       return toJsonValue(

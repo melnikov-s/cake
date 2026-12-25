@@ -8,6 +8,7 @@ import { sessionResolveDefinition } from "../project-sessions/session-resolve-co
 import { sessionPurposeSetDefinition } from "../project-sessions/session-purpose-control";
 import { resultDeliveryGuidance } from "../conversations/result-delivery";
 import { compactDiscoveryGuidance } from "../agent/discovery-result-text";
+import { sessionInfoGuidance, sessionInfoResult } from "../project-sessions/session-info";
 import { sessionListGuidance, sessionListResult } from "../project-sessions/agent-session-list";
 import { Schema } from "effect";
 import { CakeControlTool } from "../cake-chats/cake-chat-data";
@@ -142,11 +143,8 @@ const definitions = [
     discovery: {
       topic: "sessions",
       summary: "Inspect target metadata",
-      guidance: [
-        "Metadata only: no transcript, first input, attachment content, or report summary. Use explicit scoped history/messages/attachments operations for content.",
-      ],
-      result:
-        "Compact identity/deepLink, workspace, effective resolved lifecycle and separate execution outcome/activity. No transcript/runtime inspection.",
+      guidance: [...sessionInfoGuidance],
+      result: sessionInfoResult,
     },
   },
   {

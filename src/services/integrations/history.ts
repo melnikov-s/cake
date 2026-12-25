@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { Effect, Option, Schema, Stream } from "effect";
 import { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
@@ -102,52 +104,109 @@ export const observeRunnable = Effect.fn("Integrations.history.observeRunnable")
   return registry.value.availability(row.integration);
 });
 
+/** One saved page, or the newest without a cursor. It never opens a session. */
+const readPage = Effect.fn("Integrations.history.readPage")(function* (
+  target: HistoryTarget,
+  binding: SessionBinding,
+  cursor?: string,
+) {
+  const registry = yield* Effect.serviceOption(IntegrationRegistry);
+  if (Option.isNone(registry))
+    return yield* new SessionError({
+      operation: "history",
+      message: "Session history is unavailable",
+    });
+  const { history, capabilities } = yield* registry.value.reader(binding.integrationId);
+  if (!history)
+    return yield* new SessionError({
+      operation: "history",
+      message: `Integration ${binding.integrationId} cannot read saved conversations`,
+    });
+  const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
+  const { cards } = yield* loadSessionCards(Option.getOrUndefined(cardStorage), binding.sessionId);
+  const { workingDirectory } = target;
+  return yield* Effect.tryPromise({
+    try: async (signal) => {
+      const source = historyForTarget(history, target, signal);
+      if (cursor !== undefined && !source.page)
+        throw new Error("The integration does not support read-only history pages");
+      const snapshot =
+        cursor === undefined
+          ? await source.inspect(binding, workingDirectory)
+          : await source.page?.(binding, workingDirectory, cursor);
+      if (!snapshot) throw new Error(`Session ${binding.sessionId} was not found`);
+      const projection = projectSnapshot(
+        binding,
+        snapshot,
+        capabilities,
+        workingDirectory,
+        [],
+        cards,
+      );
+      const older = projection.historyCursor;
+      return {
+        parts: [...projection.parts],
+        ...(older !== undefined && source.page ? { cursor: older } : null),
+        /** The integration has older rows, but no way to read them. */
+        incomplete: older !== undefined && !source.page,
+        omits: snapshot.parts ? (history.omits ?? []) : (["tools", "reasoning"] as const),
+      };
+    },
+    catch: historyError("history"),
+  });
+});
+
 /** A resolved preview has no runtime. Continue through the same read-only owner;
  * never acquire a runtime just to fetch old rows or retry a failed live page here. */
 export const readColdPage = Effect.fn("Integrations.history.readColdPage")(function* (
   row: StoredBinding,
   cursor: string,
 ) {
-  const registry = yield* Effect.serviceOption(IntegrationRegistry);
-  if (row.deleted || Option.isNone(registry))
+  if (row.deleted)
     return yield* new SessionError({
       operation: "history",
       message: "Session history is unavailable",
     });
-  const integration = yield* registry.value.reader(row.integration);
-  const cardStorage = yield* Effect.serviceOption(SessionCardStorage);
-  const { cards } = yield* loadSessionCards(Option.getOrUndefined(cardStorage), row.sessionId);
-  const binding = {
-    sessionId: row.sessionId,
-    integrationId: row.integration,
-    nativeRef: row.nativeRef,
-  };
-  const history = integration.history;
-  if (!history)
-    return yield* new SessionError({
-      operation: "history",
-      message: "This read-only conversation does not paginate history",
-    });
-  const projection = yield* Effect.tryPromise({
-    try: async (signal) => {
-      const source = historyForTarget(history, row, signal);
-      if (!source.page) throw new Error("The integration does not support read-only history pages");
-      const snapshot = await source.page(binding, row.workingDirectory, cursor);
-      return projectSnapshot(
-        binding,
-        snapshot,
-        integration.capabilities,
-        row.workingDirectory,
-        [],
-        cards,
-      );
-    },
-    catch: historyError("history"),
-  });
+  const { sessionId, integration: integrationId, nativeRef } = row;
+  const page = yield* readPage(row, { sessionId, integrationId, nativeRef }, cursor);
   return {
-    parts: [...projection.parts],
-    ...(projection.historyCursor !== undefined ? { cursor: projection.historyCursor } : null),
+    parts: page.parts,
+    ...(page.cursor !== undefined ? { cursor: page.cursor } : null),
   };
+});
+
+/** Any session's saved rows, newest page first, and what its integration cannot tell. */
+export const readSavedPage = Effect.fn("Integrations.history.readSavedPage")(function* (
+  target: HistoryTarget,
+  cursor?: string,
+) {
+  const storage = yield* Effect.serviceOption(SessionBindingStorage);
+  const binding = yield* historyBinding(Option.getOrUndefined(storage), target);
+  return { integration: binding.integrationId, ...(yield* readPage(target, binding, cursor)) };
+});
+
+/** Which integration runs a session, its ID there, and the file it writes now. */
+export const sessionOrigin = Effect.fn("Integrations.history.sessionOrigin")(function* (
+  target: HistoryTarget,
+) {
+  const storage = yield* Effect.serviceOption(SessionBindingStorage);
+  const registry = yield* Effect.serviceOption(IntegrationRegistry);
+  const binding = yield* historyBinding(Option.getOrUndefined(storage), target);
+  const origin = { integration: binding.integrationId, nativeId: binding.nativeRef };
+  if (Option.isNone(registry)) return origin;
+  // Its integration may be gone, or unable to look. The rest is still worth knowing.
+  return yield* registry.value.reader(binding.integrationId).pipe(
+    Effect.flatMap(({ history }) =>
+      Effect.tryPromise(async (signal) => {
+        const source = history && historyForTarget(history, target, signal);
+        const file = await source?.transcriptFile?.(binding, target.workingDirectory);
+        return file && isAbsolute(file) && (await stat(file)).isFile()
+          ? { ...origin, transcriptFile: file }
+          : origin;
+      }),
+    ),
+    Effect.catch(() => Effect.succeed(origin)),
+  );
 });
 
 /** Metadata enumeration never connects to an installed integration. Only the built-in

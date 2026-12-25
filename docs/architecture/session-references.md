@@ -89,6 +89,9 @@ second transcript is persisted.
   defaults to 4,000 characters, permits at most 20,000, and returns `nextOffset`
   for continuation. It never returns inline image bytes. Missing/non-message
   entries fail; no text search, current-context, or summary fallback is used.
+- `sessions.read` reads a session's items in order from its integration's saved history, with tool
+  calls and reasoning on request. It never opens a runtime. Only permanent chats can read the
+  sessions behind permanent chats.
 - `messages.present({ ref })` checks the existing message-read access boundary and returns
   only exact source metadata. Its successful Pi tool-result original projects a collapsed
   **Full agent response** disclosure, including after reload in permanent Project/global

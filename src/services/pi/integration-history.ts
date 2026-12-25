@@ -112,6 +112,8 @@ export function makePiHistory(
         };
       }
     },
+    transcriptFile: ({ nativeRef }, workingDirectory) =>
+      findSessionFile(workingDirectory, nativeRef, sessionDirectory, context?.target?.direct),
     async listMessages(binding, workingDirectory, query) {
       const target = targetFor(binding, workingDirectory);
       const input = Schema.decodeUnknownSync(listQuery)({ ...query, sessionId: target.sessionId });

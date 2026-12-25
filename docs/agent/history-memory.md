@@ -12,13 +12,13 @@ A to-do's dialogue is shared: the project's chat also sees what global Cake Chat
 - `memory.search {query, subjectId?, project?, on? | from?, to?}` finds messages by any of the words, best match first. No match is not proof of absence; try other words.
 - `memory.discussed {on | from, to, project?}` lists the subjects of a day or period. Days are the user's, in their time zone.
 - `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. `attached` has the user's comments on selected text and the names of what they attached; `attachments.read` opens an attachment that has a reference. Page with `before` until it is absent before you claim that something was never said.
-- `memory.source {ref}` reads the session behind a message, with tool calls and reasoning. Continue with `before` or `after`; pass `itemId` and `nextOffset` for the rest of a long item.
+- `sessions.read {ref, include: ["messages", "tools", "reasoning"]}` reads the session behind a message, starting at its turn. See [Reading a session](session-history.md#reading-a-session).
 
 Project Chat looks in its own project unless you pass `project`. Global Cake Chat must always name a project, or `cake-chat` for its own history. Reading another project's history does not change where you may send messages or start work.
 
 ## Older history
 
-Dialogue from before Cake moved permanent chats to ordinary sessions was imported once. Messages without a label are under one topic per day. Its tool calls, reasoning and images were not imported, and `memory.source` then returns the saved dialogue with `from: saved-dialogue`.
+Dialogue from before Cake moved permanent chats to ordinary sessions was imported once. Messages without a label are under one topic per day. Its tool calls, reasoning and images were not imported, and `sessions.read` then returns the saved dialogue with `from: saved-dialogue`.
 
 ## Evidence limits
 

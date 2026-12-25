@@ -105,6 +105,10 @@ import {
   type RuntimeRecoveryRecord,
 } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import * as agentControl from "../../../src/domain/application/agentControl";
+import {
+  IntegrationRegistry,
+  makeIntegrationRegistry,
+} from "../../../src/services/integrations/IntegrationRegistry";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import { modelPresetPromptsTestLayer } from "../helpers/modelPresetPrompts";
@@ -2392,6 +2396,7 @@ it.effect("sessionInfoReusesAuthoritativeRoute", () =>
       ok: true,
       session: {
         sessionId: target,
+        title: "Same title",
         workspacePath: "/project",
         deepLink: `cake://session/${target}`,
         lifecycle: "active",
@@ -2402,10 +2407,38 @@ it.effect("sessionInfoReusesAuthoritativeRoute", () =>
     // One collision-checked route search, then one authoritative namespace check.
     expect(f.listReads.locate - before.locate).toBe(6);
     expect(f.listReads.records - before.records).toBe(1);
-    expect(f.listReads.entries.slice(before.entries)).toEqual([]);
+    // The title comes from this one session, not from a listing.
+    expect(f.listReads.entries.slice(before.entries)).toEqual([target]);
     expect(f.listReads.ids.length - before.ids).toBe(0);
     expect(f.inspections).toEqual([]);
     expect(f.runtimeCreates.length).toBe(before.creates);
+  }),
+);
+
+it.effect("session info names the integration, its own ID and only a file that exists", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "cake-session-info-"))),
+      (path) => Effect.promise(() => rm(path, { force: true, recursive: true })),
+    );
+    const transcriptFile = join(directory, "transcript.jsonl");
+    const registry = makeIntegrationRegistry({
+      id: "pi",
+      name: "Pi",
+      open: () => Promise.reject(new Error("Session info must not open a session")),
+      history: { inspect: async () => undefined, transcriptFile: async () => transcriptFile },
+    });
+    const info = agentControl
+      .invoke("sessions.info", { sessionId: target }, caller)
+      .pipe(Effect.provide(Context.add(f.context, IntegrationRegistry, registry)));
+    const withoutFile = yield* info;
+    expect(withoutFile).toMatchObject({ session: { integration: "pi", nativeId: target } });
+    expect(withoutFile).not.toHaveProperty("session.transcriptFile");
+    yield* Effect.promise(() => writeFile(transcriptFile, "{}\n"));
+    expect(yield* info).toMatchObject({
+      session: { integration: "pi", nativeId: target, transcriptFile },
+    });
   }),
 );
 
@@ -5366,6 +5399,27 @@ it.effect("Cake Chat keeps report policy and protected-task redaction without a 
         lifecycle: "active",
       },
     });
+    // A name that this chat gave tells it nothing new, unless someone else renamed the session.
+    const families = Context.get(f.context, SessionFamilyStorage);
+    for (const [sessionId, given, shown] of [
+      [third, "Same title", "Same title"],
+      [source, "Name before a rename", "Task session"],
+    ] as const) {
+      f.protectedSessions.add(sessionId);
+      yield* families.registerParent({ sessionId, parentSessionId: CAKE_CHAT_SESSION_ID });
+      yield* families.registerSpawn({
+        sessionId,
+        title: given,
+        projectPath: "/project",
+        workingDirectory: "/project",
+        requester: { sessionId: CAKE_CHAT_SESSION_ID, kind: "cake-chat", title: "Cake Chat" },
+        reportDelivered: true,
+        handoffSettled: true,
+      });
+      expect(yield* call("sessions.info", { sessionId })).toMatchObject({
+        session: { sessionId, title: shown },
+      });
+    }
     expect(f.inspections).toEqual([]);
     expect(yield* call("sessions.history", { sessionId: target })).toMatchObject({
       ok: false,

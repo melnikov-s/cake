@@ -110,7 +110,6 @@ const withAgent = <A, E>(
           ...makeChatMemoryControl({
             scope: chat,
             executingTurnIds: () => Effect.succeed(["t1"]),
-            sourceLocation: () => Effect.succeed(undefined),
             timeZone: () => "America/New_York",
             run,
           }),
@@ -153,9 +152,6 @@ describe.each(Object.entries(agents))("memory operations for %s", (_name, agent)
         });
         expect(yield* invoke("memory.read", { subjectId: "topic-old" })).toMatchObject({
           messages: [{ text: "toolbar history" }],
-        });
-        expect(yield* invoke("memory.source", { sessionId: "session" })).toMatchObject({
-          from: "saved-dialogue",
         });
         expect(
           yield* invoke("memory.rename-topic", { topicId: "topic-old", title: "History" }),

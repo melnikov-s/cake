@@ -57,6 +57,7 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import { sessionOrigin } from "../../services/integrations/history";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import {} from "../../contracts/model-presets/cake-model-selection";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
@@ -86,6 +87,7 @@ import * as projects from "../projects/projects";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
 import * as sessionChats from "../conversations/sessionChats";
+import * as sessionTranscripts from "../conversations/sessionTranscripts";
 import { toJsonValue } from "../../utils/to-json-value";
 import { agentListLabel, agentListPage } from "../../contracts/agent/agent-list-data";
 import type { AgentSessionStatus } from "../../contracts/project-sessions/agent-session-list";
@@ -951,6 +953,15 @@ export const invoke: (
             invocation.arguments.sessionId,
             caller?.sessionId,
           );
+          // Only a permanent chat learns which sessions permanent chats run on.
+          const chatSession =
+            invocation.name === "sessions.info" && caller?.kind === "cake-chat"
+              ? yield* sessionTranscripts.describeChatSession(sessionId, caller.sessionId)
+              : undefined;
+          const currentSession = chatSession && {
+            currentSessionId: chatSession.sessionId,
+            ...chatSession.origin,
+          };
           if (isCakeChatSideChatId(sessionId)) {
             const { reference } = yield* discussionSessionReferences.lookup(sessionId);
             if (invocation.name === "sessions.info")
@@ -963,6 +974,7 @@ export const invoke: (
                   deepLink: sessionLink(sessionId),
                   workspacePath: reference.executionDirectory,
                   lifecycle: reference.resolved ? "resolved" : "active",
+                  ...currentSession,
                 },
               });
             const handle = yield* discussionSessions.acquireBySessionId(sessionId);
@@ -1021,6 +1033,7 @@ export const invoke: (
                   workspacePath: location.workingDirectory,
                   resolved: false,
                   lifecycle: "active",
+                  ...currentSession,
                 },
                 status: status?.streaming ? "running" : "idle",
               });
@@ -1050,7 +1063,18 @@ export const invoke: (
             return toJsonValue({ ok: true, command, target, result });
           }
           if (invocation.name === "sessions.info") {
-            // Identity/lifecycle metadata only: no catalog/title derivation, transcript or inspection.
+            if (chatSession)
+              return toJsonValue({
+                ok: true,
+                command,
+                session: {
+                  sessionId,
+                  kind: "chat-session",
+                  chatId: chatSession.chatId,
+                  ...chatSession.origin,
+                },
+              });
+            // One catalog entry for the title. No transcript, runtime or other session is opened.
             const storage = yield* Effect.serviceOption(SavedDraftStorage);
             const draft = Option.isSome(storage)
               ? (yield* storage.value.list()).find(
@@ -1071,13 +1095,19 @@ export const invoke: (
             const runtime = location
               ? yield* (yield* CakeSessionRuntimes).currentStatus({ ...location, sessionId })
               : undefined;
-            const report = familyState.spawnedSessions.find(
+            const spawn = familyState.spawnedSessions.find(
               (spawn) => spawn.sessionId === sessionId,
-            )?.lastReport;
+            );
+            const entry = location
+              ? yield* (yield* CakeSessionRuntimes)
+                  .catalogEntry(location, sessionId)
+                  .pipe(Effect.catch(() => Effect.succeed(undefined)))
+              : undefined;
+            const title = draft?.title ?? entry?.title ?? spawn?.title;
             const status = runtime?.streaming ? "running" : "idle";
             const outcome = currentSessionOutcome(
               runtime?.latestTurnOutcome,
-              report?.status,
+              spawn?.lastReport?.status,
               Boolean(runtime?.streaming || runtime?.recoveryIssue),
             );
             return toJsonValue({
@@ -1085,8 +1115,10 @@ export const invoke: (
               command,
               session: {
                 sessionId,
+                ...(title ? { title } : null),
                 purpose: sessionPurpose(familyState, sessionId),
                 deepLink: sessionLink(sessionId),
+                ...(location ? yield* sessionOrigin({ ...location, sessionId }) : null),
                 workspacePath: location?.workingDirectory ?? draft?.workingDirectory,
                 resolved,
                 lifecycle: resolved ? "resolved" : draft ? "draft" : "active",

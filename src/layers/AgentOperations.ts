@@ -1,3 +1,4 @@
+import { createSessionReadOperations } from "../domain/conversations/session-read-operations";
 import { createMessageOperations } from "../domain/conversations/cake-message-operations";
 import { createAutomationOperations } from "../domain/automations/cake-automation-operations";
 import { createAttachmentReferenceOperations } from "../domain/conversations/cake-attachment-operations";
@@ -85,6 +86,9 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       ...(options.projectTodos ? createProjectTodoOperations(options.projectTodos) : []),
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
+        : []),
+      ...(options.sessionReadControl
+        ? createSessionReadOperations(options.sessionReadControl)
         : []),
       ...(options.attachmentReferenceControl
         ? createAttachmentReferenceOperations(options.attachmentReferenceControl)
@@ -179,6 +183,7 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
             "attachments.read",
             "messages.list",
             "messages.read",
+            "sessions.read",
           ].includes(definition.command)),
     );
     // An explicitly granted parent control gateway retains its separate authority.
@@ -214,7 +219,7 @@ const evidence = new Set([
   "memory.read",
   "memory.search",
   "memory.discussed",
-  "memory.source",
+  "sessions.read",
 ]);
 const refusable = (
   operation: CakeOperationDefinition,
@@ -245,6 +250,9 @@ export function coordinatorCakeOperations(
       ),
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
+        : []),
+      ...(options.sessionReadControl
+        ? createSessionReadOperations(options.sessionReadControl)
         : []),
       ...(options.attachmentReferenceControl
         ? createAttachmentReferenceOperations(options.attachmentReferenceControl)

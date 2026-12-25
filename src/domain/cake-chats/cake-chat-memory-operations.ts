@@ -9,8 +9,6 @@ import {
   MemorySearch,
   MemorySearchResult,
   MemorySetSubject,
-  MemorySource,
-  MemorySourceResult,
   MemorySubject,
   PromoteTopic,
   PromoteTopicResult,
@@ -26,7 +24,6 @@ const days =
 
 const topicId = "topic-1a2b3c4d5e6f";
 const todoId = "00000000-0000-4000-8000-000000000001";
-const ref = "cake://session/chat-id?message=message-id";
 
 /** Filing, finding and reading what was said in the permanent chats. */
 export const createChatMemoryOperations = (
@@ -123,7 +120,7 @@ export const createChatMemoryOperations = (
     guidance: [
       "Starts with the latest messages. For older ones, pass the returned before. Within a page, the oldest message comes first.",
       "attached has the user's comments on text they selected, and the names of what they attached.",
-      "Works for the subjects of any project. A page can hold fewer messages than limit (40 by default) if they are long. totalChars marks a message that was cut; memory.source has all of it.",
+      "Works for the subjects of any project. A page can hold fewer messages than limit (40 by default) if they are long. totalChars marks a message that was cut; sessions.read {ref} has all of it, and the tool calls behind it.",
       evidence,
     ],
     inputSchema: MemoryRead,
@@ -135,25 +132,6 @@ export const createChatMemoryOperations = (
     execute: (input, { signal }) =>
       control.read(Schema.decodeUnknownSync(MemoryRead)(input), signal),
   },
-  {
-    command: "memory.source",
-    topic: "memory",
-    summary: "Read the session behind a message, with tool calls and reasoning",
-    guidance: [
-      "Pass the ref of a message: the page starts at the user message of its turn. Or pass a sessionId for the latest activity of that session. Continue with before or after.",
-      "Long items are cut and have totalChars. Pass itemId for up to 20,000 characters of one item, then nextOffset as offset.",
-      "from: saved-dialogue means that the session or message is gone or unreadable, and note says why. Then only user and assistant messages are left.",
-      "A recorded tool call does not prove that its effect still holds. " + evidence,
-    ],
-    inputSchema: MemorySource,
-    outputSchema: MemorySourceResult,
-    canonicalSessionIds: true,
-    truncateResultText: false,
-    examples: [{ input: { ref } }],
-    result: "The session's messages, reasoning and tool calls in order.",
-    execute: (input, { signal }) =>
-      control.source(Schema.decodeUnknownSync(MemorySource)(input), signal),
-  },
 ];
 
 export const chatMemoryCommands = [
@@ -162,7 +140,6 @@ export const chatMemoryCommands = [
   "memory.search",
   "memory.discussed",
   "memory.read",
-  "memory.source",
 ] as const;
 
 const startsWork = new Set(["todos.create", "sessions.create", "sessions.fork", "subagents.start"]);

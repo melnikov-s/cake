@@ -192,8 +192,9 @@ from the chat's scope and its executing turn IDs.
 - `memory.search`, `memory.discussed` and `memory.read` default to the Project Chat's own project.
   Global Cake Chat must name one. Days are local to the user's time zone, so a day can last 23 or
   25 hours.
-- `memory.source` reads the session behind a message through its integration, with tool calls and
-  reasoning. If that session is gone or was imported, it returns the saved dialogue and says so.
+- `sessions.read` with a message ref reads the session behind it through its integration, with tool
+  calls and reasoning on request. If that session is gone or was imported, it returns the saved
+  dialogue and says so. `sessionTranscripts.ts` serves it for every session, not only for chats.
 
 The interface reads the same memory and saves nothing of its own.
 

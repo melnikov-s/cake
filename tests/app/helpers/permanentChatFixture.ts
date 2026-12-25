@@ -3,7 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  memorySideChatId,
+} from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { ChatSubjectTarget } from "../../../src/contracts/cake-chats/chat-memory";
 import { upsertProject } from "../../../src/domain/application/application";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
@@ -21,7 +24,10 @@ export const otherProject = "/work/bakery";
 export const chat: ChatScope = { chatId: projectChatSessionId(project) };
 export const otherChat: ChatScope = { chatId: projectChatSessionId(otherProject) };
 export const cakeChat: ChatScope = { chatId: CAKE_CHAT_SESSION_ID };
-export const sideChat: ChatScope = { ...chat, sideChatId: `${chat.chatId}:side-chat:1` };
+export const sideChat: ChatScope = {
+  ...chat,
+  sideChatId: memorySideChatId(chat.chatId, "33333333-3333-4333-8333-333333333333"),
+};
 
 /** Two projects and global Cake Chat, each with a session that has run, and one side chat. */
 export const withPermanentChats = <A, E, R>(

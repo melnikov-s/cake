@@ -7,6 +7,9 @@ import { messageRefsSchema } from "../../contracts/conversations/message-referen
 import { appendMessageReferences } from "../../contracts/conversations/message-reference-forwarding";
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { SessionMessageDeliveryOptions } from "../../contracts/conversations/session-message-delivery";
+import { cakeChatSideChatParentId } from "../../contracts/cake-chats/cake-chat-identity";
+import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { jsonObjectSchema, type JsonValue } from "../../contracts/serialization/json-contract";
 import type { AttachmentUploadError } from "../../contracts/filesystem/attachment-uploads-errors";
@@ -63,6 +66,33 @@ const SafeSessionMetadata = Schema.Struct({
   familyId: Schema.optionalKey(Schema.String),
   familyParentSessionId: Schema.optionalKey(Schema.String),
   familyRootSessionId: Schema.optionalKey(Schema.String),
+  // Where the transcript is. Reading it stays a deliberate act, as with sessions.read.
+  integration: Schema.optionalKey(Schema.String),
+  nativeId: Schema.optionalKey(Schema.String),
+  transcriptFile: Schema.optionalKey(Schema.String),
+});
+
+/**
+ * Whether this chat, or a side chat of it, named the session when it created it. That name comes
+ * from the chat's own context, so showing it reveals nothing about the session's inputs. A name
+ * from anyone else can, such as one generated from them.
+ */
+export const namedByChat = Effect.fn("CakeChats.namedByChat")(function* (
+  chatId: string,
+  sessionId: string,
+  title: string,
+) {
+  const { spawnedSessions, sessionParents } = yield* (yield* SessionFamilyStorage).state();
+  const given = spawnedSessions.find(
+    (spawn) => spawn.sessionId === sessionId && spawn.requester.sessionId === chatId,
+  )?.title;
+  // A chat that adopted a session was given its title, and is not its recorded parent.
+  const parent = sessionParents?.find((item) => item.sessionId === sessionId)?.parentSessionId;
+  return (
+    given?.slice(0, SESSION_TITLE_MAX_LENGTH) === title.slice(0, SESSION_TITLE_MAX_LENGTH) &&
+    parent !== undefined &&
+    (parent === chatId || cakeChatSideChatParentId(parent) === chatId)
+  );
 });
 
 /** The global model sees IDs. Only this trusted boundary can mint recipient grants. */
@@ -107,9 +137,12 @@ export const forwardTaskInputControl = Effect.fn("CakeChats.forwardTaskInputCont
 export const safeCoordinatorProjection = Effect.fn("CakeChats.safeCoordinatorProjection")(
   function* (
     value: JsonValue,
+    /** Keeps the title of a protected session. Without it, every one is replaced. */
+    keepsTitle: (sessionId: string, title: string) => Effect.Effect<boolean> = () =>
+      Effect.succeed(false),
   ): Effect.fn.Return<JsonValue, AttachmentUploadError, TaskInputStorage> {
     if (Array.isArray(value))
-      return yield* Effect.forEach(value, (item) => safeCoordinatorProjection(item));
+      return yield* Effect.forEach(value, (item) => safeCoordinatorProjection(item, keepsTitle));
     if (!Schema.is(jsonObjectSchema)(value)) return value;
     // Explicit window orientation is visible UI metadata, not task transcript content.
     // Preserve only its closed metadata contract while applying existing protection to
@@ -120,7 +153,7 @@ export const safeCoordinatorProjection = Effect.fn("CakeChats.safeCoordinatorPro
       Schema.is(jsonObjectSchema)(value.state)
     ) {
       const { workspaceView, ...state } = Schema.decodeUnknownSync(jsonObjectSchema)(value.state);
-      const safe = yield* safeCoordinatorProjection(state);
+      const safe = yield* safeCoordinatorProjection(state, keepsTitle);
       const view = Schema.decodeUnknownOption(AppWorkspaceView)(workspaceView);
       return {
         ok: true,
@@ -148,14 +181,17 @@ export const safeCoordinatorProjection = Effect.fn("CakeChats.safeCoordinatorPro
           return field !== undefined && Schema.is(schema)(field) ? [[key, field]] : [];
         }),
       );
-      return { ...metadata, title: "Task session" };
+      const { title } = value;
+      const kept =
+        Schema.is(Schema.String)(title) && (yield* keepsTitle(pointer.value.sessionId, title));
+      return { ...metadata, title: kept ? title : "Task session" };
     }
     let fields = Object.entries(value);
     const target = Schema.decodeUnknownOption(SessionPointer)(value.target);
     if (Option.isSome(target) && (yield* inputs.isRecipient(target.value.sessionId)))
       fields = fields.filter(([key]) => key !== "targetTitle");
     const entries = yield* Effect.forEach(fields, ([key, item]) =>
-      safeCoordinatorProjection(item).pipe(Effect.map((safe) => [key, safe] as const)),
+      safeCoordinatorProjection(item, keepsTitle).pipe(Effect.map((safe) => [key, safe] as const)),
     );
     return Object.fromEntries(entries);
   },

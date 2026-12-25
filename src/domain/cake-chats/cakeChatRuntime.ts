@@ -25,6 +25,7 @@ import * as backendAgentControl from "../application/agentControl";
 import { validateMessageReferenceControl } from "../conversations/messageReferenceForwarding";
 import { grantMessageAttachments } from "../conversations/messageReferenceAccess";
 import * as messageReferences from "../conversations/messageReferences";
+import * as sessionTranscripts from "../conversations/sessionTranscripts";
 import { messageNavigationTarget } from "../../contracts/conversations/message-reference";
 import { makeAttachmentReferenceControl } from "../conversations/attachmentReferences";
 import * as projectSessionCreation from "../project-sessions/projectSessionCreation";
@@ -56,7 +57,11 @@ import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { chatMemoryCommands } from "./cake-chat-memory-operations";
 import * as sharedTodos from "./sharedTodoConversation";
-import { forwardTaskInputControl, safeCoordinatorProjection } from "./taskInputControls";
+import {
+  forwardTaskInputControl,
+  namedByChat,
+  safeCoordinatorProjection,
+} from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
@@ -191,6 +196,7 @@ const CAKE_CHAT_OPERATIONS = [
   "context.status",
   "sessions.list",
   "sessions.info",
+  "sessions.read",
   "sessions.compact",
   "sessions.compact-batch",
   "sessions.tool-prune",
@@ -918,6 +924,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         ),
       agentControl: agentControl(getRuntimeOptions, configuration.location.workingDirectory),
       attachmentReferenceControl: makeAttachmentReferenceControl(target.sessionId, run),
+      sessionReadControl: {
+        read: (input, signal) =>
+          run(Effect.scoped(sessionTranscripts.read(input, senderSessionId)), { signal }),
+      },
       messageReferenceControl: {
         list: (input, signal) =>
           run(Effect.scoped(messageReferences.list(input).pipe(Effect.map(toJsonValue))), {
@@ -1110,6 +1120,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           sourceEntryId: forwarded.sourceEntryId,
                           toolCallId: forwarded.toolCallId,
                           sessionId: [
+                            "sessions.info",
                             "sessions.send",
                             "sessions.reply",
                             "sessions.thread",
@@ -1129,7 +1140,12 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                         forwarded,
                         signal,
                       )));
-              return yield* safeCoordinatorProjection(result);
+              return yield* safeCoordinatorProjection(result, (id, title) =>
+                namedByChat(target.sessionId, id, title).pipe(
+                  Effect.provideService(SessionFamilyStorage, families),
+                  Effect.orElseSucceed(() => false),
+                ),
+              );
             }).pipe(Effect.orDie),
             { signal },
           ),

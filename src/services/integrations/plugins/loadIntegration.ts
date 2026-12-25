@@ -5,6 +5,7 @@ import {
   IntegrationCapabilities,
   IntegrationPluginError,
 } from "../../../contracts/integrations/plugins";
+import { SessionActivityKind } from "../../../contracts/conversations/session-read";
 import type { CakeIntegration } from "../../../integration-sdk";
 import type { BuiltinIntegration } from "../builtin/builtinIntegrations";
 import { withRemoteWorkspaceDefault } from "../remoteWorkspace";
@@ -39,6 +40,8 @@ const contract = Schema.Struct({
       fork: optionalMethod,
       discover: optionalMethod,
       receipt: optionalMethod,
+      transcriptFile: optionalMethod,
+      omits: Schema.optionalKey(Schema.Array(SessionActivityKind)),
     }),
   ),
 });

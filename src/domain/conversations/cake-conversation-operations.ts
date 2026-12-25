@@ -4,6 +4,10 @@ import {
   SessionCompactionOutput,
 } from "../../contracts/project-sessions/session-compaction";
 import {
+  sessionInfoGuidance,
+  sessionInfoResult,
+} from "../../contracts/project-sessions/session-info";
+import {
   sessionListGuidance,
   sessionListResult,
   AgentSessionListInput,
@@ -206,15 +210,12 @@ export function createConversationOperations(
       requires: "invokeAppControl",
       topic: "sessions",
       summary: "Inspect target metadata",
-      guidance: [
-        "Metadata only: no transcript, first input, attachment content, or report summary. Use explicit scoped history/messages/attachments operations for content.",
-      ],
+      guidance: [...sessionInfoGuidance],
       inputSchema: Schema.Struct({
         sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
       }),
       examples: [{ input: { sessionId: "target-session-id" } }],
-      result:
-        "Compact identity/deepLink, workspace, effective resolved lifecycle and separate execution outcome/activity. No transcript/runtime inspection.",
+      result: sessionInfoResult,
       execute: invokeAppControl("sessions.info"),
     },
     {

@@ -7,6 +7,7 @@ import type { CakeArtifactOperationOptions } from "../artifacts/artifact-agent-c
 import type { MessageBoardControl } from "../artifacts/message-board-control";
 import type { BrowserControl } from "../browser/browser-agent-control";
 import type { MessageOperationControl } from "../conversations/message-reference";
+import type { SessionReadControl } from "../conversations/session-read";
 import type { AttachmentReferenceControl } from "../conversations/attachment-reference-control";
 import type { ChatConfiguration } from "../conversations/session-contract";
 import type { CrossSessionContextSnapshot } from "../conversations/cross-session-message";
@@ -219,4 +220,6 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   ) => Promise<JsonValue>;
   attachmentReferenceControl?: AttachmentReferenceControl;
   messageReferenceControl?: MessageOperationControl;
+  /** Never granted to private workers, which read only the messages forwarded to them. */
+  sessionReadControl?: SessionReadControl;
 }

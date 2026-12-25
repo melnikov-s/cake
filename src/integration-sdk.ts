@@ -862,6 +862,17 @@ export interface IntegrationHistory {
     binding: SessionBinding,
     workingDirectory: string,
   ): Promise<IntegrationSnapshot | undefined>;
+  /**
+   * What `inspect` and `page` never return, because your agent does not save it. Cake tells agents
+   * that read a session, so that they don't take it for something that never happened. Without
+   * `parts`, Cake assumes both.
+   */
+  readonly omits?: ReadonlyArray<"tools" | "reasoning">;
+  /**
+   * The absolute path of the local file your agent writes this conversation to now, if there is
+   * one. Agents search it themselves. Leave it out for conversations kept elsewhere.
+   */
+  transcriptFile?(binding: SessionBinding, workingDirectory: string): Promise<string | undefined>;
   /** Metadata only. Identity lookups need neither titles nor conversation bodies. */
   discover?(
     workingDirectory: string,

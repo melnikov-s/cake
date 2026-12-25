@@ -402,6 +402,7 @@ type AppControlSuccess =
       command: "sessions.create";
       workspacePath: string;
       sessionId: string;
+      deepLink: string;
       title: string;
       status: "started";
       managedWorktree?: WorktreeRecord;

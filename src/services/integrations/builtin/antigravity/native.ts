@@ -105,7 +105,7 @@ function stepToolStatus(
 }
 
 /** Where Antigravity keeps a session's transcript JSONL, if it exists on disk. */
-async function findTranscript(
+export async function findTranscript(
   env: NodeJS.ProcessEnv,
   sessionId: string,
 ): Promise<string | undefined> {

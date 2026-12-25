@@ -26,7 +26,7 @@ import * as discussionSessions from "../../../src/domain/discussion-sessions/dis
 import { updateCakeChatInstructions } from "../../../src/domain/application/application";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
-import { source as chatSource } from "../../../src/domain/cake-chats/chatMemorySources";
+import { read as readSession } from "../../../src/domain/conversations/sessionTranscripts";
 import { savedRow } from "../../../src/domain/cake-chats/chatTranscript";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
@@ -1156,10 +1156,7 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     (yield* found("disable")).filter(({ ref }) => ref === only.ref),
     [{ ref: only.ref, excerpt: only.attached }],
   );
-  const { items } = yield* chatSource(
-    { ...context, sourceLocation: () => Effect.succeed(target) },
-    { ref: only.ref! },
-  );
+  const { items } = yield* readSession({ ref: only.ref! }, chatId);
   assert.ok(
     items.some(({ text }) => text === only.attached),
     JSON.stringify(items),

@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { MessageReference } from "../conversations/message-reference";
 import { ProjectTodo, ProjectTodoCreate } from "../projects/project-todos";
 import { CHAT_TOPIC_TITLE_MAX, ChatSubjectId, ChatTopicId } from "./chat-memory";
 
@@ -83,17 +82,6 @@ export const MemoryRead = Schema.Struct({
 });
 export interface MemoryRead extends Schema.Schema.Type<typeof MemoryRead> {}
 
-export const MemorySource = Schema.Struct({
-  ref: Schema.optionalKey(MessageReference),
-  sessionId: Schema.optionalKey(id),
-  before: Schema.optionalKey(id),
-  after: Schema.optionalKey(id),
-  itemId: Schema.optionalKey(id),
-  offset: Schema.optionalKey(count),
-  limit: limit(100),
-}).check(exactlyOne("ref", "sessionId"));
-export interface MemorySource extends Schema.Schema.Type<typeof MemorySource> {}
-
 /** Dates are text in the user's time zone, because an agent reads them. */
 export const MemorySubject = Schema.Struct({
   id: ChatSubjectId,
@@ -111,7 +99,7 @@ const messageFields = {
   at: Schema.String,
   /** Names a turn for memory.set-subject. On a reply only if the user message is not listed. */
   turnId: Schema.optionalKey(Schema.String),
-  /** For memory.source and for links. Without one, the session is named instead. */
+  /** For sessions.read and for links. Without one, the session is named instead. */
   ref: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
   /** The permanent chat it was said in, if that is not this one. */
@@ -161,31 +149,6 @@ export const MemoryReadResult = Schema.Struct({
 });
 export interface MemoryReadResult extends Schema.Schema.Type<typeof MemoryReadResult> {}
 
-export const MemorySourceItem = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literals(["user", "assistant", "reasoning", "tool", "note"]),
-  tool: Schema.optionalKey(Schema.String),
-  state: Schema.optionalKey(Schema.String),
-  text: Schema.String,
-  totalChars: Schema.optionalKey(count),
-});
-export interface MemorySourceItem extends Schema.Schema.Type<typeof MemorySourceItem> {}
-
-export const MemorySourceResult = Schema.Struct({
-  sessionId: Schema.String,
-  integration: Schema.String,
-  started: Schema.String,
-  /** `saved-dialogue`: only what Cake saved, without tool calls and reasoning. */
-  from: Schema.Literals(["session", "saved-dialogue"]),
-  note: Schema.optionalKey(Schema.String),
-  items: Schema.Array(MemorySourceItem),
-  before: Schema.optionalKey(Schema.String),
-  after: Schema.optionalKey(Schema.String),
-  /** Only when reading one item. */
-  nextOffset: Schema.optionalKey(count),
-});
-export interface MemorySourceResult extends Schema.Schema.Type<typeof MemorySourceResult> {}
-
 export const PromoteTopicResult = Schema.Struct({ todoId, messages: count });
 export interface PromoteTopicResult extends Schema.Schema.Type<typeof PromoteTopicResult> {}
 
@@ -204,7 +167,6 @@ export interface ChatMemoryControl {
   search(input: MemorySearch, signal: AbortSignal): Promise<MemorySearchResult>;
   discussed(input: MemoryDiscussed, signal: AbortSignal): Promise<MemoryDiscussedResult>;
   read(input: MemoryRead, signal: AbortSignal): Promise<MemoryReadResult>;
-  source(input: MemorySource, signal: AbortSignal): Promise<MemorySourceResult>;
   /** The to-do a new session belongs to, if the agent named none. */
   todoForSession(workspacePath: string, signal: AbortSignal): Promise<string | undefined>;
   /** The user spoke the current message, so work it starts reports back unless asked otherwise. */

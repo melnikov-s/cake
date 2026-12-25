@@ -23,6 +23,7 @@ import {
   encodeCrossSessionMessage,
   type CrossSessionMessageMetadata,
 } from "../../contracts/conversations/cross-session-message";
+import { sessionLink } from "../../contracts/conversations/message-reference";
 import { inheritTaskInputProtection } from "../conversations/taskInputs";
 import {
   SESSION_TITLE_MAX_LENGTH,
@@ -243,6 +244,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       command: "sessions.create" as const,
       workspacePath: workingDirectory,
       sessionId,
+      deepLink: sessionLink(sessionId),
       title: input.name,
       status: "started" as const,
       ...(record ? { managedWorktree: record } : null),

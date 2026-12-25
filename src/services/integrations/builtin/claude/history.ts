@@ -4,7 +4,7 @@ import { toJsonValue } from "../../../../utils/to-json-value";
 import { listMessages, MessageQuery, readMessage } from "../../history-sources";
 import { Conversation, type Notice } from "./conversation";
 import { nativeId } from "./input";
-import { readTranscript, type NativeEntry, type Transcript } from "./native";
+import { findTranscript, readTranscript, type NativeEntry, type Transcript } from "./native";
 import { contextOf, olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 
@@ -144,6 +144,8 @@ export function claudeHistory(
     async page(binding, _workingDirectory, cursor) {
       return olderPage((await required(binding)).conversation, cursor);
     },
+    // After a tool prune this is the file of the continuation, without the tool activity before it.
+    transcriptFile: ({ nativeRef }) => findTranscript(env, nativeRef),
     async listMessages(binding, _workingDirectory, query) {
       const { messages } = (await required(binding)).conversation;
       return toJsonValue(

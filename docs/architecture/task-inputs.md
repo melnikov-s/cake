@@ -38,8 +38,10 @@ reuse that grant. This is Cake's single-user backend security boundary, not a
 multi-tenant or hostile-shell sandbox.
 
 Default global tool projections redact protected recipient titles/content and block
-content-bearing inspection/queue operations. Explicit `messages.read`, `attachments.read`
-and `app.user-selection` are deliberate reads, not default projections. Reports from a
+content-bearing inspection/queue operations. `sessions.info` keeps the title of a session that
+the asking chat created and named, while that is still its name. It also returns where the
+transcript is: integration, native ID and file. Explicit `messages.read`, `sessions.read`,
+`attachments.read` and `app.user-selection` are deliberate reads, not default projections. Reports from a
 protected recipient entering Cake Chat through shared cross-session delivery,
 backend completion outboxes, or explicit coordinator replies are replaced with an
 application-generated notice. Exact message links survive as bounded reference metadata,

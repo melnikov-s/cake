@@ -1,4 +1,5 @@
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
+import { sessionLink } from "../../contracts/conversations/message-reference";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { AppControlResult } from "./app-control-data";
@@ -30,6 +31,7 @@ export const sessionLifecycleControls = [
         command,
         workspacePath: created.workspacePath,
         sessionId: created.sessionId,
+        deepLink: sessionLink(created.sessionId),
         title: input.name,
         status: "started",
       };
