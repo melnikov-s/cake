@@ -58,8 +58,8 @@ export const SessionChatPromptInput = Schema.Struct({
   crossSession: Schema.optionalKey(CrossSessionMessageMetadata),
   /** An application-generated continuation, not a message composed by the user. */
   applicationGenerated: Schema.optionalKey(Schema.Boolean),
-  /** Sender-chosen identity for a person's message: it becomes the Pi turn id, so the
-   * composer's optimistic queue row matches its stored item by id, never by text. */
+  /** Sender-chosen identity for a person's message: it becomes the turn id, so the
+   * composer's optimistic row matches its queue item and transcript row by id. */
   clientId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   /** An explicit composer submission may resume a paused queue at its head. */
   resumeQueue: Schema.optionalKey(Schema.Boolean),

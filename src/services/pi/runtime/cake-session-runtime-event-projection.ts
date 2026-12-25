@@ -116,6 +116,7 @@ export function createCakeSessionRuntimeEventProjection(input: {
   readonly compactionQueuedMessages: () => readonly string[];
   readonly queuedParts?: () => UiPart[];
   readonly internalInput?: (content: string) => InternalInput | undefined;
+  readonly turnId?: (content: string) => string | undefined;
   readonly abortPresentation?: () => AbortPresentation;
   readonly isDisposed: () => boolean;
 }): RuntimeEventProjection {
@@ -145,6 +146,7 @@ export function createCakeSessionRuntimeEventProjection(input: {
   const projectLiveMessage = createLiveMessageProjector({
     deferProviderErrors: true,
     internalInput: input.internalInput,
+    turnId: input.turnId,
     abortPresentation: input.abortPresentation,
     initialSystemMessages: session.messages,
     currentSystemPrompt: isFork ? undefined : () => session.systemPrompt,

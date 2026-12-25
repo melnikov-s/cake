@@ -6,6 +6,7 @@ import {
   CakeSessionIdentity,
   ConversationEvent,
   ConversationSnapshot,
+  SessionChatPromptInput,
   TurnId,
 } from "../conversations/conversation-data";
 
@@ -149,6 +150,7 @@ export const DiscussionSessionStartInput = Schema.Struct({
   ),
   model: Schema.optionalKey(Schema.Struct({ provider: Schema.String, id: Schema.String })),
   thinkingLevel: Schema.optionalKey(ThinkingLevel),
+  clientId: SessionChatPromptInput.fields.clientId,
 });
 export interface DiscussionSessionStartInput extends Schema.Schema.Type<
   typeof DiscussionSessionStartInput
@@ -169,6 +171,7 @@ export const CakeChatSideChatStartInput = Schema.Struct({
   annotations: DiscussionSessionStartInput.fields.annotations,
   model: DiscussionSessionStartInput.fields.model,
   thinkingLevel: DiscussionSessionStartInput.fields.thinkingLevel,
+  clientId: DiscussionSessionStartInput.fields.clientId,
 });
 export interface CakeChatSideChatStartInput extends Schema.Schema.Type<
   typeof CakeChatSideChatStartInput

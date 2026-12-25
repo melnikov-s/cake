@@ -105,6 +105,8 @@ export interface CakeSessionRuntimeTurnController {
     abortedTurnIds: string[];
   }>;
   readonly internalInput: (content: string) => InternalInput | undefined;
+  /** The input that a user message starting now came from, which `consumeUserMessage` then takes. */
+  readonly nextUserTurnId: (content: string) => string | undefined;
   readonly consumeUserMessage: (content: string) => string | undefined;
   readonly cancelScheduledInput: (turnId: string) => Promise<void>;
   readonly resume: (turnId: string, content: string) => Promise<void>;
@@ -1493,6 +1495,14 @@ export function createCakeSessionRuntimeTurnController(input: {
       canceledScheduledInputs.add(turnId);
       const item = (await pendingMessages()).items.find((item) => item.turnId === turnId);
       if (item) await this.removeQueuedMessage(item.partId ?? item.itemId);
+    },
+    nextUserTurnId(content) {
+      const matches = (item: { readonly content: string }) => item.content === content;
+      const owner =
+        claimedInputs.find(matches) ??
+        trackedQueue.steering.find(matches) ??
+        trackedQueue["follow-up"].find(matches);
+      return turnCompletions.waitingId(content, owner?.turnId);
     },
     consumeUserMessage(content) {
       const claimed = claimedInputs.findIndex((item) => item.content === content);

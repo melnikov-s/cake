@@ -225,6 +225,7 @@ export const ProjectSessionStartInput = Schema.Struct({
   attachments: SessionChatPromptInput.fields.attachments,
   renderUserMessageAsMarkdown: SessionChatPromptInput.fields.renderUserMessageAsMarkdown,
   presentationMode: SessionChatPromptInput.fields.presentationMode,
+  clientId: SessionChatPromptInput.fields.clientId,
 });
 export interface ProjectSessionStartInput extends Schema.Schema.Type<
   typeof ProjectSessionStartInput

@@ -56,14 +56,21 @@ export class RuntimeTurnCompletion {
     return this.pending.get(id)?.internal;
   }
 
-  consume(content: string, turnId?: string) {
+  /** The input that this content belongs to, which `consume` would take. */
+  waitingId(content: string, turnId?: string) {
     const waiting = [...this.pending].filter(([, item]) => !item.consumed);
     const entry = turnId
       ? waiting.find(([id]) => id === turnId)
       : (waiting.find(([, item]) => item.content === content) ??
         waiting.find(([, item]) => item.mayTransform));
-    if (entry) entry[1].consumed = true;
     return entry?.[0];
+  }
+
+  consume(content: string, turnId?: string) {
+    const id = this.waitingId(content, turnId);
+    const item = id === undefined ? undefined : this.pending.get(id);
+    if (item) item.consumed = true;
+    return id;
   }
 
   executingIds() {

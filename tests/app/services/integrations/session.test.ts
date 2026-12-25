@@ -601,6 +601,28 @@ it("shows who sent a message from another session, only from Cake's own envelope
   ).toMatchObject({ part: { text: "Do this", crossSession: metadata } });
 });
 
+it("keeps the turn ID of a user message, from parts and from plain messages", () => {
+  const turnId = crypto.randomUUID();
+  const part = {
+    kind: "text",
+    id: "native-1",
+    role: "user",
+    status: "complete",
+    text: "",
+    turnId,
+  } as const;
+  expect(projectSnapshot(binding, { streaming: false, messages: [], parts: [part] }).parts).toEqual(
+    [part],
+  );
+  expect(projectActivity(binding.sessionId, { type: "part-updated", part }, false)).toMatchObject({
+    part: { turnId },
+  });
+  const messages = [{ id: "native-1", role: "user", text: "yes", turnId }] as const;
+  expect(projectSnapshot(binding, { streaming: false, messages }).parts).toMatchObject([
+    { role: "user", text: "yes", turnId },
+  ]);
+});
+
 it("names what Cake queued by itself instead of showing its instructions", () => {
   const waiting = (internal?: Schema.JsonObject) => ({
     turnId: crypto.randomUUID(),

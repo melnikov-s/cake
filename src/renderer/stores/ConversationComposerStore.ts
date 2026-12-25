@@ -28,6 +28,7 @@ export interface ConversationComposerStoreProps extends Pick<
   projectPath?(): string | undefined;
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
+  isTurnSettled(turnId: string): boolean;
   canSubmit(): boolean;
   isStreaming(): boolean;
   hasQueuedOrActiveInput(): boolean;
@@ -83,6 +84,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     return createStore(ConversationDeliveryStore, {
       sessionId: this.props.sessionId,
       canonicalParts: this.props.canonicalParts,
+      isTurnSettled: this.props.isTurnSettled,
       captureReviewContext: this.props.captureReviewContext,
       isStreaming: this.props.isStreaming,
       hasQueuedOrActiveInput: this.props.hasQueuedOrActiveInput,

@@ -33,6 +33,7 @@ type ComposerCapabilities = Omit<
   ConversationComposerStoreProps,
   | "sessionId"
   | "canonicalParts"
+  | "isTurnSettled"
   | "canSubmit"
   | "isStreaming"
   | "hasQueuedOrActiveInput"
@@ -196,6 +197,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       },
       supportsToolPrune: () => this.configurationStore.supportsToolPrune,
       canonicalParts: () => this.model.uiParts,
+      isTurnSettled: (turnId) => this.model.settledTurns.some((turn) => turn.turnId === turnId),
       canSubmit: () => this.canSubmit,
       isStreaming: () => this.streaming,
       hasQueuedOrActiveInput: () =>

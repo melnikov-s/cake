@@ -106,7 +106,12 @@ export class CakeChatSideChatsStore
   }
 
   /** Starts a side chat on Cake Chat's current model; it then moves on its own. */
-  async createThread(anchor: DiscussionAnchor, body: string, annotations: Annotation[] = []) {
+  async createThread(
+    anchor: DiscussionAnchor,
+    body: string,
+    annotations: Annotation[] = [],
+    clientId?: string,
+  ) {
     if (!body.trim() && annotations.length === 0) return undefined;
     this.clearError();
     const parent = this.props.parent();
@@ -115,6 +120,7 @@ export class CakeChatSideChatsStore
       anchor,
       text: body.trim(),
       annotations: [...annotations],
+      ...(clientId === undefined ? null : { clientId }),
     };
     if (parent.model)
       Object.assign(input, {

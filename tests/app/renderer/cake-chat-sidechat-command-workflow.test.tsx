@@ -367,6 +367,7 @@ describe.each([
       text: "Explain that reply",
       anchor: fixture.thread.anchor,
       annotations: [],
+      clientId: expect.any(String),
       model: { provider: "anthropic", id: "claude" },
       thinkingLevel: "high",
     });

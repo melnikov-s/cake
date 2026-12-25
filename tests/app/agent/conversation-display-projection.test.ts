@@ -16,6 +16,7 @@ import {
   projectSessionEntries,
   projectTree,
 } from "../../../src/services/pi/runtime/session-projection";
+import { recoveryInputEntryType } from "../../../src/services/pi/runtime/restart-recovery";
 import { reviewChatReminder } from "../../../src/contracts/reviews/review-chat-context";
 import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
 import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
@@ -735,4 +736,24 @@ describe("Conversation display projection after tool pruning", () => {
     const tooDeep = SessionManager.inMemory("/project", undefined, deepEntries);
     expect(projectConversationDisplay(tooDeep).map((part) => part.kind)).toEqual(["text"]);
   });
+});
+
+it.each([
+  ["a text message", [{ type: "text" as const, text: "yes" }]],
+  ["an image without text", [{ type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" }]],
+])("names the input behind %s, live and after it is saved", (_name, content) => {
+  const message = { role: "user" as const, content, timestamp: 1 };
+  const [live] = createLiveMessageProjector({ turnId: () => "turn-2" })({
+    type: "message_start",
+    message,
+  });
+  const session = SessionManager.inMemory("/project");
+  // The same words, sent earlier and by an input that Cake did not track.
+  session.appendMessage({ ...message, timestamp: 0 });
+  session.appendCustomEntry(recoveryInputEntryType, { turnId: "turn-2", timestamp: 1 });
+  session.appendMessage(message);
+  const saved = projectSessionEntries(session.getEntries()).filter((part) => part.kind === "text");
+  expect(saved.map((part) => part.turnId)).toEqual([undefined, "turn-2"]);
+  expect(live).toMatchObject({ kind: "text", role: "user", turnId: "turn-2" });
+  expect(live).toMatchObject({ renderKey: saved[1]!.renderKey, text: saved[1]!.text });
 });

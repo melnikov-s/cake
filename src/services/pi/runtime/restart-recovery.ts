@@ -30,6 +30,23 @@ export function consumedInputAt(entries: readonly SessionEntry[], turnId: string
   }
   return undefined;
 }
+
+/** Cake's ID for each user message, by its entry. The marker precedes the message it names. */
+export function consumedTurnIds(entries: readonly SessionEntry[]) {
+  const turnIds = new Map<string, string>();
+  let marker: typeof recoveryInputEntry.Type | undefined;
+  for (const entry of entries) {
+    if (entry.type === "custom" && entry.customType === recoveryInputEntryType)
+      marker = Option.getOrUndefined(Schema.decodeUnknownOption(recoveryInputEntry)(entry.data));
+    else if (entry.type === "message") {
+      if (marker && entry.message.role === "user" && entry.message.timestamp === marker.timestamp)
+        turnIds.set(entry.id, marker.turnId);
+      marker = undefined;
+    }
+  }
+  return turnIds;
+}
+
 const recoveryTurn = Schema.Struct({ turnId: Schema.String });
 
 export type RestartDecision =

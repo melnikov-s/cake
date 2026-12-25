@@ -345,6 +345,8 @@ export const uiPartSchema = Schema.Union([
     incompleteResponse: Schema.optionalKey(Schema.Boolean),
     /** Assistant message request time, shared by its live and settled projections. */
     requestedAt: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+    /** The input this user message came from. A queued one has it in `queuedInput` instead. */
+    turnId: Schema.optionalKey(stringRange(1, 256)),
     /** Exact SDK input receipts this assistant response answers; not inferred from chronology. */
     responseToTurnIds: Schema.optionalKey(Schema.Array(stringRange(1, 256))),
     text: boundedText,

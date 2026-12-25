@@ -605,6 +605,7 @@ export async function createCakeSessionRuntime(
     compactionQueuedMessages: () => compactionQueuedMessages(),
     queuedParts: () => queueProjection.parts(),
     internalInput: (content) => turnController.internalInput(content),
+    turnId: (content) => turnController.nextUserTurnId(content),
     abortPresentation,
     isDisposed: () => disposed,
   });

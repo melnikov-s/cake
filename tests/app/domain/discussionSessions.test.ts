@@ -1675,6 +1675,21 @@ describe("Discussion Sessions domain", () => {
     },
   );
 
+  it.effect("runs the first message under the ID its sender chose", () => {
+    const fixture = makeLayer();
+    const clientId = "0f4a7d2e-3b1c-4e5f-8a9b-1c2d3e4f5a6b";
+    return Effect.gen(function* () {
+      const accepted = yield* discussionSessions.start({
+        parentSessionId: "parent-1",
+        workingDirectory: "/project",
+        anchor,
+        text: "Explain this",
+        clientId,
+      });
+      assert.equal(accepted.turnId, clientId);
+    }).pipe(Effect.provide(fixture.layer));
+  });
+
   it.effect("inherits project capabilities with regenerated parent context", () => {
     const fixture = makeLayer();
     return Effect.gen(function* () {

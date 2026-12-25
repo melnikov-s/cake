@@ -4,7 +4,12 @@ import { ComposerDraftStore } from "./ComposerDraftStore";
 import { OptimisticUserMessagesStore } from "./OptimisticUserMessagesStore";
 
 interface SideChatDraftSubmissionStoreProps {
-  create(text: string, annotations: readonly Annotation[]): Promise<string | undefined>;
+  /** `clientId` becomes the turn ID of the first message. */
+  create(
+    text: string,
+    annotations: readonly Annotation[],
+    clientId: string,
+  ): Promise<string | undefined>;
   requestTarget(threadId: string): void;
   target(threadId: string): OptimisticUserMessagesStore | undefined;
 }
@@ -31,7 +36,10 @@ export class SideChatDraftSubmissionStore extends Store<SideChatDraftSubmissionS
 
   @child
   get optimisticMessages(): OptimisticUserMessagesStore {
-    return createStore(OptimisticUserMessagesStore, { canonicalParts: () => [] });
+    return createStore(OptimisticUserMessagesStore, {
+      canonicalParts: () => [],
+      isTurnSettled: () => false,
+    });
   }
 
   get parts() {
@@ -54,7 +62,7 @@ export class SideChatDraftSubmissionStore extends Store<SideChatDraftSubmissionS
     if (!text.startsWith("/")) this.optimisticMessages.add(id, text, attachments, "sending", false);
     onSubmitted?.();
     try {
-      const threadId = await this.props.create(text, annotations);
+      const threadId = await this.props.create(text, annotations, id);
       if (this.signal.aborted) return undefined;
       if (!threadId) {
         this.optimisticMessages.remove(id);

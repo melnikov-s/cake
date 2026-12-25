@@ -659,7 +659,7 @@ export const observe = Effect.fn("DiscussionSessions.observe")(function* (
 
 type FirstPrompt = Pick<
   DiscussionSessionStartInput,
-  "text" | "attachments" | "annotations" | "model" | "thinkingLevel"
+  "text" | "attachments" | "annotations" | "model" | "thinkingLevel" | "clientId"
 >;
 
 const requirePrompt = (input: FirstPrompt) =>
@@ -721,7 +721,18 @@ const deliverFirstPrompt = Effect.fn("DiscussionSessions.deliverFirstPrompt")(fu
     ]).pipe(asError("start")),
   );
   const turnId = TurnId.make(
-    yield* prepared.handle.prompt(input.text.trim(), attachments).pipe(asError("start")),
+    yield* (
+      input.clientId === undefined
+        ? prepared.handle.prompt(input.text.trim(), attachments)
+        : prepared.handle.submit({
+            turnId: input.clientId,
+            delivery: "prompt",
+            text: input.text.trim(),
+            attachments,
+            markdown: false,
+            human: true,
+          })
+    ).pipe(asError("start")),
   );
   yield* (yield* DiscussionTitleRequests).offer({
     workingDirectory: record.workingDirectory,

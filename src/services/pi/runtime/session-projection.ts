@@ -27,6 +27,7 @@ import { visibleUserMessageText } from "./user-message-transport";
 import { splitContextReminders } from "./session-context-reminders";
 import { inheritedContextEntryIds } from "./agent-context-fork";
 import { piTranscriptTopicTitles } from "./pi-transcript-topics";
+import { consumedTurnIds } from "./restart-recovery";
 
 export const reviewRunEntryType = "cake.review-run/v1";
 export const userMessagePresentationEntryType = "cake.user-message-presentation/v1";
@@ -191,6 +192,7 @@ export function projectSessionEntries(
 
   const projectSystem = createSystemContextProjector();
   const internalInputs = internalInputOrigins(entries);
+  const turnIds = consumedTurnIds(entries);
   const inheritedIds = inheritedContextEntryIds(branchEntries);
   const inherited = entries.filter((entry) => inheritedIds.has(entry.id));
   if (inherited.length)
@@ -248,6 +250,7 @@ export function projectSessionEntries(
         undefined,
         abortPresentations.get(entry.message.timestamp),
         internal,
+        turnIds.get(entry.id),
       )) {
         const title = topics.get(entry.id);
         const visible = options.projectMessagePart?.(entry.id, part) ?? part;

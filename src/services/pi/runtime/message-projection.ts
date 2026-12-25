@@ -77,6 +77,8 @@ export function partsFromMessage(
   streamingContentIndex?: number,
   abortPresentation: AbortPresentation = interruptedAbort,
   internal?: InternalInput,
+  /** Cake's ID for the input this user message came from. */
+  turnId?: string,
 ): UiPart[] {
   if (typeof message !== "object" || message === null) return [];
   const role = Reflect.get(message, "role");
@@ -166,6 +168,7 @@ export function partsFromMessage(
           kind: "text",
           role: "user",
           entryId,
+          ...(turnId === undefined ? null : { turnId }),
           renderKey,
           text: skill.userMessage,
           status: "complete",
@@ -179,6 +182,7 @@ export function partsFromMessage(
         kind: "text",
         role: "user",
         entryId,
+        ...(turnId === undefined ? null : { turnId }),
         renderKey,
         text,
         status: "complete",
@@ -280,7 +284,7 @@ export function partsFromMessage(
     if (!pairedImages)
       for (const block of imageBlocks) parts.push(imagePart(block, `Image ${block.index + 1}`));
     if (
-      entryId &&
+      (entryId || turnId) &&
       parts.length > 0 &&
       !parts.some((part) => (part.kind === "text" && part.role === "user") || part.kind === "skill")
     )
@@ -289,6 +293,7 @@ export function partsFromMessage(
         kind: "text",
         role: "user",
         entryId,
+        ...(turnId === undefined ? null : { turnId }),
         renderKey,
         text: "",
         status: "complete",
@@ -585,6 +590,7 @@ export function createLiveMessageProjector(
     initialSystemMessages?: readonly unknown[];
     renderUserMessageAsMarkdown?(message: unknown): boolean;
     internalInput?(content: string): InternalInput | undefined;
+    turnId?(content: string): string | undefined;
   } = {},
 ) {
   const projectSystem = createSystemContextProjector(options.initialSystemMessages);
@@ -622,6 +628,7 @@ export function createLiveMessageProjector(
         undefined,
         interruptedAbort,
         internal,
+        options.turnId?.(content),
       );
     }
     if (

@@ -191,9 +191,9 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
   get draftSubmission(): SideChatDraftSubmissionStore {
     return createStore(SideChatDraftSubmissionStore, {
       key: `${this.context?.sessionId}:${this.draftFocusRequestRevision}`,
-      create: (text, annotations) =>
+      create: (text, annotations, clientId) =>
         this.draftAnchor
-          ? this.createThread(this.draftAnchor, text, annotations)
+          ? this.createThread(this.draftAnchor, text, annotations, clientId)
           : Promise.resolve(undefined),
       requestTarget: (threadId) => {
         this.discussionSession(threadId);
@@ -264,10 +264,11 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
     anchor: DiscussionAnchor,
     body: string,
     annotations: readonly Annotation[] = [],
+    clientId?: string,
   ) {
     const context = this.context;
     if (!context) return undefined;
-    return this.createThreadForSession(context, anchor, body, annotations);
+    return this.createThreadForSession(context, anchor, body, annotations, false, clientId);
   }
 
   async createSideChat(context: { sessionId: string; workingDirectory: string }, prompt: string) {
@@ -331,6 +332,7 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
     body: string,
     annotations: readonly Annotation[] = [],
     propagateError = false,
+    clientId?: string,
   ) {
     if (!body.trim() && annotations.length === 0) return undefined;
     this.clearError();
@@ -341,6 +343,7 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
       anchor,
       text: body.trim(),
       annotations: [...annotations],
+      ...(clientId === undefined ? null : { clientId }),
     };
     if (parent?.model)
       Object.assign(input, {

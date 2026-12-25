@@ -1,17 +1,16 @@
 import { widgetItemPart } from "../../utils/widget-item-parts";
-import { Store, computed, observable } from "r-state-tree";
-import type {
-  Annotation,
-  Attachment,
-  UiPart,
-} from "../../contracts/conversations/session-contract";
+import { Store, batch, computed, observable } from "r-state-tree";
+import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
 
 interface PendingUserMessage {
   /** Also the sender's client id, which admission adopts as the stored input's turn id. */
   id: string;
   turnId?: string;
   canonicalPartCount: number;
-  expectedOccurrence: number;
+  /** The transcript's rows when it was sent, which it stays below. */
+  above: ReadonlySet<string>;
+  /** Rows without a turn ID that belong to other messages. */
+  otherRows: ReadonlySet<string>;
   preparation?: "waiting" | "processing";
   resumeQueue?: boolean;
   replacingEntryId?: string;
@@ -33,19 +32,35 @@ export interface OptimisticQueuedUserMessage {
 
 export interface OptimisticUserMessagesStoreProps {
   canonicalParts(): UiPart[];
+  /** The agent is done with this input, whether or not the transcript shows it. */
+  isTurnSettled(turnId: string): boolean;
 }
 
-/** Owns optimistic user-message projection until the canonical transcript contains it. */
+/** Shows each sent message until its turn ID is in the transcript or queue, or its turn settles. */
 export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesStoreProps> {
   readonly pending: PendingUserMessage[] = observable([]);
 
   constructor(props: OptimisticUserMessagesStore["props"]) {
     super(props);
     this.effect(() => {
-      const reconciled = this.pending.filter((message) => this.isReconciled(message));
+      const reconciled = this.reconciled;
+      if (reconciled.size === 0) return;
       // The saved row's opaque vault ID cannot be verified by optimistic text,
       // filename, or order. Render its pixels only after the authorized read.
-      for (const message of reconciled) this.remove(message.id);
+      const taken = [...reconciled.values()].filter((row) => row !== undefined);
+      batch(() =>
+        this.pending.splice(
+          0,
+          this.pending.length,
+          ...this.pending
+            .filter((message) => !reconciled.has(message.id))
+            .map((message) =>
+              taken.length
+                ? { ...message, otherRows: new Set([...message.otherRows, ...taken]) }
+                : message,
+            ),
+        ),
+      );
     });
   }
 
@@ -55,11 +70,12 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     if (this.pending.length === 0) return canonical;
     const parts = [...canonical];
     let offset = 0;
+    let position = 0;
     for (const message of this.pending) {
       // Queue cards own the whole pending submission, not just its text. Emitting
       // its attachments here would put them in the transcript before Pi consumes it.
       if (
-        this.isReconciled(message) ||
+        this.reconciled.has(message.id) ||
         message.parts.some(
           (part) =>
             part.kind === "text" &&
@@ -79,11 +95,8 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
         offset += message.parts.length - (replacementRange.end - replacementRange.start);
         continue;
       }
-      parts.splice(
-        Math.min(message.canonicalPartCount + offset, parts.length),
-        0,
-        ...message.parts,
-      );
+      position = Math.max(position, this.position(message, canonical));
+      parts.splice(Math.min(position + offset, parts.length), 0, ...message.parts);
       offset += message.parts.length;
     }
     return parts;
@@ -93,7 +106,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
   @computed
   get queuedMessages(): OptimisticQueuedUserMessage[] {
     return this.pending.flatMap((message) => {
-      if (this.isReconciled(message)) return [];
+      if (this.reconciled.has(message.id)) return [];
       const textPart = message.parts.find(
         (part): part is Extract<UiPart, { kind: "text" }> => part.kind === "text",
       );
@@ -210,27 +223,11 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
       ...attachmentParts,
     ];
     const canonical = this.props.canonicalParts();
-    const replacedPartIndex = replacingEntryId
-      ? canonical.findIndex(
-          (part) =>
-            ((part.kind === "text" && part.role === "user") || part.kind === "skill") &&
-            part.entryId === replacingEntryId,
-        )
-      : -1;
-    const earlierPendingCount = this.pending.filter(
-      (message) => message.text === text && this.sameNonTextIdentity(message.parts, parts),
-    ).length;
     this.pending.push({
       id,
       canonicalPartCount: canonical.length,
-      expectedOccurrence:
-        this.occurrenceCount(
-          text,
-          parts,
-          replacedPartIndex < 0 ? canonical : canonical.slice(0, replacedPartIndex),
-        ) +
-        earlierPendingCount +
-        1,
+      above: new Set(canonical.flatMap((part) => (movesDown(part) ? [] : rowIds(part)))),
+      otherRows: new Set(this.anonymousRows.map((row) => row.key)),
       replacingEntryId,
       ...options,
       text,
@@ -248,17 +245,12 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     const parts = message.parts.map((part) =>
       part.kind === "text" ? { ...part, text, deliveryState } : part,
     );
-    const ahead = this.pending
-      .slice(0, index)
-      .filter(
-        (entry) => entry.text === text && this.sameNonTextIdentity(entry.parts, parts),
-      ).length;
     this.pending.splice(index, 1, {
       ...message,
       preparation: undefined,
       text,
       parts,
-      expectedOccurrence: this.occurrenceCount(text, parts) + ahead + 1,
+      otherRows: new Set(this.anonymousRows.map((row) => row.key)),
     });
   }
 
@@ -274,7 +266,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
       : undefined;
   }
 
-  /** Preserve occurrence correlation when a new side chat acquires its own Store. */
+  /** A new side chat takes over its first message once it has its own Store. */
   transferTo(target: OptimisticUserMessagesStore) {
     target.pending.push(...this.pending.splice(0));
   }
@@ -314,115 +306,77 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     if (message && message.turnId !== turnId) this.pending.splice(index, 1, { ...message, turnId });
   }
 
-  private isReconciled(message: PendingUserMessage) {
-    if (message.preparation) return false;
+  /** The messages that no longer need their own row, with the anonymous row each one matched. */
+  @computed
+  private get reconciled(): ReadonlyMap<string, string | undefined> {
+    const reconciled = new Map<string, string | undefined>();
+    if (this.pending.length === 0) return reconciled;
     const canonical = this.props.canonicalParts();
-    // A queue row carries its stored input's turn id: the sender's id, or the id admission
-    // returned. Text matching only remains for consumed transcript messages.
-    if (
-      canonical.some(
-        (part) =>
-          part.kind === "text" &&
-          part.queuedInput?.turnId !== undefined &&
-          (part.queuedInput.turnId === message.id || part.queuedInput.turnId === message.turnId),
-      )
-    )
-      return true;
-    if (
-      message.replacingEntryId &&
-      canonical.some(
-        (part) =>
-          ((part.kind === "text" && part.role === "user") || part.kind === "skill") &&
-          part.entryId === message.replacingEntryId,
-      )
-    )
-      return false;
-    return (
-      this.occurrenceCount(message.text, message.parts, canonical) >= message.expectedOccurrence
+    const shown = new Set(
+      canonical.flatMap((part) =>
+        part.kind === "text" && part.role === "user"
+          ? [part.turnId, part.queuedInput?.turnId].filter((id) => id !== undefined)
+          : [],
+      ),
     );
-  }
-
-  private occurrenceCount(
-    text: string,
-    parts: UiPart[],
-    canonical: readonly UiPart[] = this.props.canonicalParts(),
-  ) {
-    if (text)
-      return canonical.filter(
-        (part) =>
-          part.kind === "text" &&
-          part.role === "user" &&
-          // Someone else can send the same words.
-          part.sender?.isCurrentUser !== false &&
-          part.status === "complete" &&
-          part.text === text,
-      ).length;
-    const annotation = parts.find(
-      (part): part is Extract<UiPart, { kind: "annotation" }> => part.kind === "annotation",
-    );
-    if (annotation) {
-      const ids = annotation.annotations.map((item: Annotation) => item.id).join("\u0000");
-      return canonical.filter(
-        (part) =>
-          (part.kind === "annotation" &&
-            part.annotations.map((item) => item.id).join("\u0000") === ids) ||
-          (part.kind === "text" &&
-            part.queuedInput?.text === "" &&
-            part.queuedInput.attachments.some(
-              (item) =>
-                item.kind === "annotation" &&
-                item.annotations.map((annotation) => annotation.id).join("\u0000") === ids,
-            )),
-      ).length;
-    }
-    const attachment = parts.find(
-      (part): part is Extract<UiPart, { kind: "attachment" }> => part.kind === "attachment",
-    );
-    // Text-less sends match by image bytes or, for pasted text and files, by the
-    // durable input reference Cake stores under the same name.
-    return attachment
-      ? canonical.filter(
+    const taken = new Set<string>();
+    for (const message of this.pending) {
+      if (message.preparation) continue;
+      const ids = message.turnId ? [message.id, message.turnId] : [message.id];
+      if (ids.some((id) => shown.has(id) || this.props.isTurnSettled(id))) {
+        reconciled.set(message.id, undefined);
+        continue;
+      }
+      if (
+        message.replacingEntryId &&
+        canonical.some(
           (part) =>
-            (attachment.data !== undefined &&
-              part.kind === "attachment" &&
-              part.attachmentKind === attachment.attachmentKind &&
-              part.data === attachment.data) ||
-            isInputReference(part, attachment.name),
-        ).length
-      : 0;
+            ((part.kind === "text" && part.role === "user") || part.kind === "skill") &&
+            part.entryId === message.replacingEntryId,
+        )
+      )
+        continue;
+      const row = this.anonymousRows.find(
+        ({ key, text }) => text === message.text && !message.otherRows.has(key) && !taken.has(key),
+      );
+      if (!row) continue;
+      taken.add(row.key);
+      reconciled.set(message.id, row.key);
+    }
+    return reconciled;
   }
 
-  private sameNonTextIdentity(left: UiPart[], right: UiPart[]) {
-    if (left.some((part) => part.kind === "text" && part.text)) return true;
-    const leftAnnotation = left.find(
-      (part): part is Extract<UiPart, { kind: "annotation" }> => part.kind === "annotation",
+  /** User rows that say nothing about their input: edits, and integrations that omit `turnId`. */
+  @computed
+  private get anonymousRows() {
+    return this.props.canonicalParts().flatMap((part) =>
+      part.kind === "text" &&
+      part.role === "user" &&
+      part.status === "complete" &&
+      part.turnId === undefined &&
+      part.queuedInput?.turnId === undefined &&
+      // Someone else can send the same words.
+      part.sender?.isCurrentUser !== false
+        ? [{ key: part.renderKey ?? part.entryId ?? part.id, text: part.text }]
+        : [],
     );
-    const rightAnnotation = right.find(
-      (part): part is Extract<UiPart, { kind: "annotation" }> => part.kind === "annotation",
+  }
+
+  /** Below what was there when it was sent, even after a new session replaced the loaded rows. */
+  private position(message: PendingUserMessage, canonical: readonly UiPart[]) {
+    const last = canonical.findLastIndex((part) =>
+      rowIds(part).some((id) => message.above.has(id)),
     );
-    if (leftAnnotation || rightAnnotation)
-      return (
-        leftAnnotation?.annotations.map((item) => item.id).join("\u0000") ===
-        rightAnnotation?.annotations.map((item) => item.id).join("\u0000")
-      );
-    const leftAttachment = left.find(
-      (part): part is Extract<UiPart, { kind: "attachment" }> => part.kind === "attachment",
-    );
-    const rightAttachment = right.find(
-      (part): part is Extract<UiPart, { kind: "attachment" }> => part.kind === "attachment",
-    );
-    return (
-      leftAttachment?.attachmentKind === rightAttachment?.attachmentKind &&
-      leftAttachment?.data === rightAttachment?.data &&
-      (leftAttachment?.data !== undefined || leftAttachment?.name === rightAttachment?.name)
-    );
+    return last < 0 ? message.canonicalPartCount : last + 1;
   }
 }
 
-/** Cake Chat admits images as opaque input references, so an image-only
- * message reappears canonically as a named reference, not its pixels. */
-const isInputReference = (part: UiPart, name: string) =>
-  (part.kind === "attachment" && part.inputReference?.name === name) ||
-  (part.kind === "text" &&
-    part.queuedInput?.text === "" &&
-    part.queuedInput.attachments.some((item) => "name" in item && item.name === name));
+/** A live row and its saved one can share only some of these. */
+const rowIds = (part: UiPart) =>
+  part.kind === "text" || part.kind === "skill"
+    ? [part.id, part.entryId, part.renderKey].filter((id) => id !== undefined)
+    : [part.id];
+
+/** Queued messages and notices stay at the end, below what the agent does next. */
+const movesDown = (part: UiPart) =>
+  part.kind === "notice" || (part.kind === "text" && part.queuedInput !== undefined);

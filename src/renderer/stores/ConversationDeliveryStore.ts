@@ -30,7 +30,7 @@ export interface ConversationDeliveryInput {
   responseMode?: ConversationResponseMode;
   /** Aborted when the person cancels a send that is taking too long. */
   signal?: AbortSignal;
-  /** The optimistic row's id; the stored queue item carries it as its turn id. */
+  /** The optimistic row's id, which becomes the turn id of the stored input and its row. */
   clientId?: string;
   resumeQueue?: boolean;
 }
@@ -41,6 +41,7 @@ export const DELIVERY_STALL_MS = 10_000;
 export interface ConversationDeliveryStoreProps {
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
+  isTurnSettled(turnId: string): boolean;
   captureReviewContext?(): ReviewChatContext | undefined;
   isStreaming(): boolean;
   hasQueuedOrActiveInput(): boolean;
@@ -78,6 +79,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   get optimisticUserMessages(): OptimisticUserMessagesStore {
     return createStore(OptimisticUserMessagesStore, {
       canonicalParts: this.props.canonicalParts,
+      isTurnSettled: this.props.isTurnSettled,
     });
   }
 
@@ -218,7 +220,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         if (restoreOnError) this.props.restoreDraft(text, attachments);
         return false;
       }
-      // Admission names the stored input; its queue row reconciles by that id, not text.
+      // Admission names the input. A slash or shell command does not take the sender's id.
       if (delivered && delivered !== true)
         this.optimisticUserMessages.confirm(operationId, delivered.turnId);
       this.finish(operationId);

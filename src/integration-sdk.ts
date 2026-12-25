@@ -459,7 +459,8 @@ export type IntegrationPart = { readonly id: string; readonly originalHistory?: 
       readonly role: "user" | "assistant";
       /** Who wrote a user message. Without it, the message is shown as the user's own. */
       readonly sender?: IntegrationSender;
-      /** Original user input identity, separate from the native message and display IDs. */
+      /** Original user input identity, separate from the native message and display IDs. On a
+       * user message, Cake uses it to replace its own row for the message it just sent. */
       readonly turnId?: string;
       readonly text: string;
       readonly status: "streaming" | "complete" | "error";

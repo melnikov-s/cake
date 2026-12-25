@@ -22,6 +22,7 @@ export interface MessageSideChatHost {
     anchor: ReviewAnchor,
     body: string,
     annotations: Annotation[],
+    clientId?: string,
   ): Promise<string | undefined>;
 }
 
@@ -88,7 +89,8 @@ export class MessageCommentsStore extends Store<MessageCommentsStoreProps> {
   get draftSubmission(): SideChatDraftSubmissionStore {
     return createStore(SideChatDraftSubmissionStore, {
       key: `${this.props.context()?.sessionId}:${this.draftFocusRequestRevision}`,
-      create: (text, annotations) => this.createThread(this.draftSelection, text, annotations),
+      create: (text, annotations, clientId) =>
+        this.createThread(this.draftSelection, text, annotations, clientId),
       requestTarget: (threadId) => {
         this.props.host().discussionSession(threadId);
       },
@@ -176,6 +178,7 @@ export class MessageCommentsStore extends Store<MessageCommentsStoreProps> {
     selection: MessageSelectionAnchor | undefined,
     body: string,
     annotations: readonly Annotation[] = this.annotationDraft.annotations,
+    clientId?: string,
   ) {
     const context = this.props.context();
     if (!context || (!body.trim() && annotations.length === 0)) return undefined;
@@ -193,6 +196,7 @@ export class MessageCommentsStore extends Store<MessageCommentsStoreProps> {
         },
         body,
         annotations.slice(),
+        clientId,
       );
     }
     const anchor: ReviewAnchor = {
@@ -211,6 +215,6 @@ export class MessageCommentsStore extends Store<MessageCommentsStoreProps> {
     };
     if (!selection.artifactId) Object.assign(anchor, { messageId: selection.messageId });
     if (selection.entryId !== undefined) Object.assign(anchor, { entryId: selection.entryId });
-    return this.props.host().createThread(anchor, body, annotations.slice());
+    return this.props.host().createThread(anchor, body, annotations.slice(), clientId);
   }
 }

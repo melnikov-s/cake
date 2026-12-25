@@ -422,13 +422,26 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
     const turnId = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const acceptedTurn = yield* restore(
-          handle.prompt(
-            input.text,
-            projectAttachments(attachments),
-            input.renderUserMessageAsMarkdown,
-            input.presentationMode,
-            input.automaticTitle,
-          ),
+          input.clientId === undefined
+            ? handle.prompt(
+                input.text,
+                projectAttachments(attachments),
+                input.renderUserMessageAsMarkdown,
+                input.presentationMode,
+                input.automaticTitle,
+              )
+            : handle.submit({
+                turnId: input.clientId,
+                delivery: "prompt",
+                text: input.text,
+                attachments: projectAttachments(attachments),
+                markdown: input.renderUserMessageAsMarkdown,
+                human: true,
+                ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),
+                ...(input.automaticTitle === undefined
+                  ? null
+                  : { automaticTitle: input.automaticTitle }),
+              }),
         ).pipe(asError("start"));
         accepted = true;
         onAccepted?.();

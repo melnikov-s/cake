@@ -177,7 +177,7 @@ export function projectSnapshot(
         ...senderField(role, sender),
         text: cross?.text ?? text,
         ...(cross ? { crossSession: cross.metadata } : null),
-        ...(role === "assistant" && turnId ? { responseToTurnIds: [turnId] } : null),
+        ...(turnId ? (role === "user" ? { turnId } : { responseToTurnIds: [turnId] }) : null),
         status:
           role === "assistant" && snapshot.streaming && index === messages.length - 1
             ? "streaming"

@@ -6871,6 +6871,7 @@ describe("Project Sessions domain", () => {
           : { failSave: true }),
       });
 
+    const clientId = "0f4a7d2e-3b1c-4e5f-8a9b-1c2d3e4f5a6b";
     it.effect(`returns the accepted ordinary turn despite to-do ${failure}`, () =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
@@ -6884,7 +6885,9 @@ describe("Project Sessions domain", () => {
             text: "Do the work",
             attachments: [],
             renderUserMessageAsMarkdown: false,
+            ...(failure === "full list" ? { clientId } : null),
           });
+          if (failure === "full list") assert.equal(turnId, clientId);
           yield* Deferred.await(started);
           const record = yield* (yield* RuntimeRecoveryStorage).get("accepted-session");
           assert.equal(record?.sessionId, "accepted-session");
