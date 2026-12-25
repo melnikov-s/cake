@@ -310,7 +310,7 @@ for (const [delivery, theme] of [
         await expect(page.getByRole("combobox", { name: inputName })).toBeVisible();
         await stubClipboard();
         await expect(page.getByRole("status", { name: "Session results" })).toHaveCount(1);
-        await expect(page.getByRole("button", { name: "Cake, session updates" })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Cake · session updates" })).toHaveCount(0);
         await expect(
           page.getByText(/\d+ sessions? you launched (?:is|are) still running\./),
         ).toHaveCount(0);

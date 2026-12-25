@@ -116,21 +116,21 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
           try: (signal) => tool.execute(input, { signal, toolCallId: crypto.randomUUID() }),
           catch: (error) => new Error(String(error)),
         }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CanvasDetail)));
-      const group = "Guest checkout, review";
+      const group = "Guest checkout · review";
       const before = yield* publish({
         group,
-        title: "Before, account gate",
+        title: "Before · account gate",
         content: { kind: "screenshot", attachmentId: refs[0]!.id },
       });
       yield* publish({
         group,
-        title: "After, guest checkout",
+        title: "After · guest checkout",
         previous: before.link,
         content: { kind: "screenshot", attachmentId: refs[1]!.id },
       });
       yield* publish({
         group,
-        title: "Before, reference",
+        title: "Before · reference",
         content: { kind: "screenshot", attachmentId: refs[0]!.id },
       });
       yield* publish({
@@ -223,7 +223,7 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
     await page.getByRole("button", { name: label, exact: true }).click();
     const board = page.getByLabel("Canvas board", { exact: true });
     const world = board.getByTestId("canvas-world");
-    await expect(world.getByRole("img", { name: "After, guest checkout" })).toBeVisible();
+    await expect(world.getByRole("img", { name: "After · guest checkout" })).toBeVisible();
     await expect(world.getByRole("img", { name: "Checkout prototype" })).toBeVisible();
     await page.screenshot({ path: info.outputPath("canvas-overview.png") });
     await test.step("the same WebGL ground follows live Cake appearance and system changes", async () => {
@@ -376,10 +376,10 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
     await page.getByRole("button", { name: "Search Canvas" }).click();
     await page.getByRole("textbox", { name: "Search cards" }).fill("account gate");
     await page.getByRole("textbox", { name: "Search cards" }).press("Enter");
-    const stage = page.getByRole("dialog", { name: "Review Before, account gate" });
-    await expect(stage.getByRole("img", { name: "Before, account gate" })).toBeVisible();
+    const stage = page.getByRole("dialog", { name: "Review Before · account gate" });
+    await expect(stage.getByRole("img", { name: "Before · account gate" })).toBeVisible();
     await stage.getByRole("button", { name: "Compare", exact: true }).click();
-    await expect(stage.getByRole("img", { name: "After, guest checkout" })).toBeVisible();
+    await expect(stage.getByRole("img", { name: "After · guest checkout" })).toBeVisible();
     await page.screenshot({ path: info.outputPath("canvas-compare.png") });
     await saveClipboardSnapshot(app, "canvas-smoke-clipboard");
     try {
@@ -411,8 +411,8 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
     await showTodos(page);
     await page.getByRole("button", { name: "Show 1 link for Review checkout" }).click();
     await page.getByRole("link", { name: "Open original Canvas revision" }).click();
-    const reopened = page.getByRole("dialog", { name: "Review Before, account gate" });
-    await expect(reopened.getByRole("img", { name: "Before, account gate" })).toBeVisible();
+    const reopened = page.getByRole("dialog", { name: "Review Before · account gate" });
+    await expect(reopened.getByRole("img", { name: "Before · account gate" })).toBeVisible();
     await reopened.getByRole("button", { name: "Feedback pin 1" }).click();
     await expect(reopened.getByText("Keep this path visible.")).toBeVisible();
   } finally {

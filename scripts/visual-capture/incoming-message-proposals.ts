@@ -53,9 +53,9 @@ function agentMessage(
   return `<div class="agent-message ${kind.toLowerCase()}">
     <details id="${id}" ${open ? "open" : ""}>
       <summary>${chevron}${icon()}<span class="kind">${kind}</span><span class="sender" title="${escape(sender)}">${sender}</span><span class="short">${summary}</span></summary>
-      <div class="message-body"><p class="full-origin">From ${sender}, ${kind.toLowerCase()}</p><p>${body}</p>
+      <div class="message-body"><p class="full-origin">From ${sender} · ${kind.toLowerCase()}</p><p>${body}</p>
         <div class="controls"><a href="cake://session/${kind === "Question" ? "sidebar-spacing" : "queue-recovery"}">Open session</a><a href="cake://session/${kind === "Question" ? "sidebar-spacing" : "queue-recovery"}?message=${id}">Original message</a><a class="linked-todo" href="cake://todo/${kind === "Question" ? "spacing" : "recovery"}">To-do · ${kind === "Question" ? "Review sidebar spacing" : "Fix queue recovery"}</a></div>
-        ${kind === "Report" ? `<details class="attachment" ${open ? "open" : ""}><summary>${chevron}Artifact preview, Recovery handoff</summary><figure><ol class="handoff" aria-label="Recovery handoff"><li>Interrupted</li><li>Resume queue</li><li>Review conflict</li></ol><figcaption>Illustrative attachment, not a live artifact</figcaption></figure></details>` : ""}
+        ${kind === "Report" ? `<details class="attachment" ${open ? "open" : ""}><summary>${chevron}Artifact preview · Recovery handoff</summary><figure><ol class="handoff" aria-label="Recovery handoff"><li>Interrupted</li><li>Resume queue</li><li>Review conflict</li></ol><figcaption>Illustrative attachment · not a live artifact</figcaption></figure></details>` : ""}
       </div>
     </details>
     ${exposed ? `<p class="essential">${exposed}</p>` : ""}
@@ -77,11 +77,11 @@ function lifecycle(
 }
 
 function reminders(open = false) {
-  return `<details class="reminders" ${open ? "open" : ""}><summary>${chevron}Context <span>3 updates, to-do, pending report, workflow</span></summary><div class="system-body"><p><strong>To-do:</strong> <a class="linked-todo" href="cake://todo/recovery">Fix queue recovery</a> → review. Not marked done by the report.</p><p><strong>Pending report:</strong> Sidebar spacing question awaits an answer.</p><p><strong>Workflow:</strong> Do not resolve Queue recovery. Completion is not merge or resolution approval.</p></div></details>`;
+  return `<details class="reminders" ${open ? "open" : ""}><summary>${chevron}Context <span>3 updates · to-do, pending report, workflow</span></summary><div class="system-body"><p><strong>To-do:</strong> <a class="linked-todo" href="cake://todo/recovery">Fix queue recovery</a> → review. Not marked done by the report.</p><p><strong>Pending report:</strong> Sidebar spacing question awaits an answer.</p><p><strong>Workflow:</strong> Do not resolve Queue recovery. Completion is not merge or resolution approval.</p></div></details>`;
 }
 
 function workLog(open = false) {
-  return `<details class="work-log" ${open ? "open" : ""}><summary>${chevron}Work log <span>4 tool calls, 1 file changed</span></summary><div class="system-body"><ol><li><code>read</code>, Sidebar icon sizing</li><li><code>edit</code>, Restore 16px icon token</li><li><code>bash</code>, Focused icon checks passed</li><li><code>bash</code>, Commit <code>e73a29d</code></li></ol></div></details>`;
+  return `<details class="work-log" ${open ? "open" : ""}><summary>${chevron}Work log <span>4 tool calls · 1 file changed</span></summary><div class="system-body"><ol><li><code>read</code> · Sidebar icon sizing</li><li><code>edit</code> · Restore 16px icon token</li><li><code>bash</code> · Focused icon checks passed</li><li><code>bash</code> · Commit <code>e73a29d</code></li></ol></div></details>`;
 }
 
 function taskSection(id: string, title: string, content: string, done = false, attention = "") {
@@ -119,11 +119,11 @@ function screen(id: string, name: string, note: string, open = false) {
       <div class="user follow-up"><span>You</span><p>Try merging queue recovery now. Leave its session unresolved.</p></div>
       <div class="message-group failure-group">
         ${lifecycle(`${id}-failed`, "Merge failed", "Queue recovery", "The authorized merge stopped on a conflict. The work remains unmerged and unresolved.", false, true)}
-        <p class="failure-reason">Conflict in <code>recovery.ts</code>, Nothing merged; session unresolved.</p>
+        <p class="failure-reason">Conflict in <code>recovery.ts</code> · Nothing merged; session unresolved.</p>
         ${agentMessage(`${id}-blocker`, sender, "Blocker", "Conflict needs a decision.", "The queued retry change overlaps the recovery handoff. I have not selected one behavior or retried the merge.", "Retry behavior differs on both branches; review before retrying.")}
       </div>`,
         false,
-        "Merge failed, 1 blocker",
+        "Merge failed · 1 blocker",
       )}
       ${taskSection(`${id}-spacing-task`, "Review sidebar spacing", agentMessage(`${id}-question`, "Sidebar spacing", "Question", "Keep compact row spacing?", "The icon fix is separate from row spacing. Should I preserve the current compact rows or restore the earlier spacing too?", "Preserve current rows, or restore the earlier spacing?", open) + reminders(open), false, "1 question")}
     </main><div class="composer">Message Cake <span>↵</span></div>
@@ -152,7 +152,7 @@ summary{cursor:pointer;list-style:none;border-radius:6px}summary::-webkit-detail
 .labels .agent-message>details>summary{display:grid;grid-template-columns:16px 16px 62px minmax(0,1fr) minmax(0,1.3fr)}.labels .sender{max-width:none}.labels .essential{margin-left:134px}
 .sender-led .agent-message>details>summary{display:flex}.sender-led .sender{order:0}.sender-led .kind{order:1;padding-left:8px;border-left:1px solid var(--border)}.sender-led .short{order:2}
 @media(max-width:620px){.gallery{padding:8px}.proposal-label{padding:12px}.chat-heading{padding:10px 12px}.chat-heading .scope{display:none}.conversation{padding:16px 20px;gap:16px}.task-section>summary{flex-wrap:wrap;gap:4px 8px}.task-title{max-width:calc(100% - 72px)}.task-attention{margin-left:24px}.task-section>summary>.chevron{margin-left:auto!important}.agent-message>details>summary,.labels .agent-message>details>summary,.sender-led .agent-message>details>summary{display:grid;grid-template-columns:16px 16px auto minmax(0,1fr);gap:0 8px}.agent-message .chevron{grid-column:1;grid-row:1/3}.agent-message .origin-icon{grid-column:2;grid-row:1/3}.agent-message .kind{grid-column:3;grid-row:1;order:0}.agent-message .sender{grid-column:4;grid-row:1;max-width:none;order:0}.agent-message .short{grid-column:3/5;grid-row:2;order:0}.sender-led .kind{padding:0;border:0}.essential,.labels .essential,.stacked .essential{margin-left:64px}.message-body{margin-left:32px;padding-left:12px}.lifecycle>summary{column-gap:6px}.event-note{margin-left:0}.coupled-event{margin-left:24px}.user{margin-left:20px}.user p{padding:10px 12px}.composer{margin:0 12px 16px}.reminders{margin-left:24px}.reminders>summary{align-items:flex-start}.failure-reason{margin-left:32px}}
-</style><div class="gallery">${options.map(([id, name, note], index) => screen(id, `${index + 1}, ${name}`, note)).join("")}${screen("expanded", "Recommended, inspection state", "Report + attached preview; finished event + System details; work log and context expanded.", true)}${screen("stress", "Recommended, long sender", "Same short summaries; full session title remains available inside the disclosure.")}</div>`;
+</style><div class="gallery">${options.map(([id, name, note], index) => screen(id, `${index + 1} · ${name}`, note)).join("")}${screen("expanded", "Recommended · inspection state", "Report + attached preview; finished event + System details; work log and context expanded.", true)}${screen("stress", "Recommended · long sender", "Same short summaries; full session title remains available inside the disclosure.")}</div>`;
 }
 
 type Seed = NonNullable<VisualCaptureScenario["seed"]>;
@@ -329,7 +329,7 @@ export function createIncomingMessageProposalsScenario(dependencies: {
       const taskHeader = task.locator(":scope>summary");
       await taskHeader.focus();
       await taskHeader.press("Enter");
-      await expect(task.locator(".task-attention")).toContainText("Merge failed, 1 blocker");
+      await expect(task.locator(".task-attention")).toContainText("Merge failed · 1 blocker");
       await expect(task.locator(".task-attention")).toBeVisible();
       await expect(task.locator(".failure-reason")).not.toBeVisible();
       if (state !== "task-collapsed") {

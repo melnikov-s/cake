@@ -367,7 +367,7 @@ test("shows compacted historical work in place, muted and expandable", async () 
       .click();
     await expect(page.locator('[data-slot="context-pill"] pre')).toContainText('"name": "read"');
     // Only current reminders and genuine changes are inspectable in the continuation.
-    const currentReminder = page.getByRole("button", { name: "Cake, response mode", exact: true });
+    const currentReminder = page.getByRole("button", { name: "Cake · response mode", exact: true });
     await expect(currentReminder).toBeVisible();
     await currentReminder.click();
     await expect(

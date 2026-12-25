@@ -69,17 +69,17 @@ describe("snapshot-projected parent transcript", () => {
     });
 
     expect(projection).toContain("Session: parent-1\nIntegration: acme-cloud");
-    expect(projection).toContain("## context, ctx\n\nTask\n\nFix the login flow");
-    expect(projection).toContain("## user, entry-u1\n\nWhy does login fail?");
+    expect(projection).toContain("## context · ctx\n\nTask\n\nFix the login flow");
+    expect(projection).toContain("## user · entry-u1\n\nWhy does login fail?");
     expect(projection).toContain(
-      '## tool, t1\n\nbash (success)\n\nInput:\n{"command":"npm test"}\n\nOutput:\n1 failing test',
+      '## tool · t1\n\nbash (success)\n\nInput:\n{"command":"npm test"}\n\nOutput:\n1 failing test',
     );
-    expect(projection).toContain("## command, c1\n\n$ git status (success)\n\nclean");
-    expect(projection).toContain("## attachment, a1\n\nnotes.md (text/markdown)");
-    expect(projection).toContain("## notice (error), n1\n\nProvider error\n\nRate limit");
-    expect(projection).toContain("## compaction, k1\n\nEarlier work summarized");
-    expect(projection).toContain("## assistant, a2\n\nThe token expired.");
-    expect(projection.indexOf("entry-u1")).toBeLessThan(projection.indexOf("## assistant, a2"));
+    expect(projection).toContain("## command · c1\n\n$ git status (success)\n\nclean");
+    expect(projection).toContain("## attachment · a1\n\nnotes.md (text/markdown)");
+    expect(projection).toContain("## notice (error) · n1\n\nProvider error\n\nRate limit");
+    expect(projection).toContain("## compaction · k1\n\nEarlier work summarized");
+    expect(projection).toContain("## assistant · a2\n\nThe token expired.");
+    expect(projection.indexOf("entry-u1")).toBeLessThan(projection.indexOf("## assistant · a2"));
     for (const omitted of [
       "private reasoning",
       "hidden",
@@ -111,14 +111,14 @@ describe("snapshot-projected parent transcript", () => {
     });
 
     expect(projection.length).toBeLessThanOrEqual(524_288);
-    expect(projection).toContain("## assistant, latest");
+    expect(projection).toContain("## assistant · latest");
     expect(projection).toContain(
       `${"y".repeat(65_536)}\n… [${200_000 - 65_536} characters omitted]`,
     );
     // Older sections fall out first; the newest dialogue survives.
-    expect(projection).toContain("## assistant, m11");
-    expect(projection).not.toContain("## tool, big-tool");
-    expect(projection).not.toContain("## user, m0");
+    expect(projection).toContain("## assistant · m11");
+    expect(projection).not.toContain("## tool · big-tool");
+    expect(projection).not.toContain("## user · m0");
 
     const tool = renderProjectedParentTranscript({
       sessionId: "parent-1",
@@ -170,8 +170,8 @@ describe("snapshot-projected parent transcript", () => {
         text("a1", "assistant", "Second turn reply"),
       ]);
       const content = yield* fileSystem.readFileString(target);
-      expect(content).toContain("## user, u1\n\nFirst turn");
-      expect(content).toContain("## assistant, a1\n\nSecond turn reply");
+      expect(content).toContain("## user · u1\n\nFirst turn");
+      expect(content).toContain("## assistant · a1\n\nSecond turn reply");
       expect(((yield* fileSystem.stat(target)).mode ?? 0) & 0o777).toBe(0o400);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
   );

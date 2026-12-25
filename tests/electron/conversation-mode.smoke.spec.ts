@@ -461,10 +461,10 @@ test("speech input sliders support keyboard input, scope labels, persistence and
     await sensitivity.press("ArrowLeft");
     await expect(sensitivity).toHaveValue("0.85");
     await expect(sensitivity).toHaveAttribute("aria-valuetext", "85%");
-    await expect(sensitivity).toHaveAccessibleDescription(/Dictation \+ voice mode/);
+    await expect(sensitivity).toHaveAccessibleDescription(/Dictation and voice mode/);
     await expect(
       f.page.getByRole("slider", { name: "Maximum utterance length" }),
-    ).toHaveAccessibleDescription(/Dictation \+ voice mode/);
+    ).toHaveAccessibleDescription(/Dictation and voice mode/);
     await expect(
       f.page.getByRole("slider", { name: "Pause before automatic send" }),
     ).toHaveAccessibleDescription(/Voice mode only/);
@@ -1234,7 +1234,6 @@ test("local speech provider uses native selection, persists, and speaks without 
     await provider.selectOption("elevenlabs");
     await expect(slider).toHaveValue("1");
     await expect(slider).toHaveAttribute("max", "1.2");
-    await expect(f.page.getByText("ElevenLabs speed (up to 1.2×).", { exact: true })).toBeVisible();
     await slider.focus();
     await slider.press("End");
     await expect(slider).toHaveValue("1.2");
@@ -1303,7 +1302,9 @@ test("uninstalled local output offers one download button and never falls back t
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await f.page.getByLabel("Speech provider").selectOption("pocket-tts");
-    await expect(f.page.getByRole("button", { name: "Download Pocket TTS, 370 MB" })).toBeEnabled();
+    await expect(
+      f.page.getByRole("button", { name: "Download Pocket TTS (370 MB)" }),
+    ).toBeEnabled();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
     await expect(
@@ -1724,7 +1725,7 @@ test("speech settings accept a masked key and voice selection through native inp
     await expect(key).toHaveValue("");
     await expect(key).toHaveAttribute("placeholder", "••••••••••••••••");
     await expect(f.page.getByRole("button", { name: "Save key", exact: true })).toBeDisabled();
-    await expect(f.page.getByText(/Key configured/)).toBeVisible();
+    await expect(f.page.getByText(/Saved and encrypted/)).toBeVisible();
     await expect(f.page.getByLabel("Voice", { exact: true })).toHaveValue("fixture-voice");
     await f.page.reload();
     // Reload starts in global Cake Chat (40566199); reopen Settings explicitly.

@@ -160,7 +160,7 @@ for (const theme of ["light", "dark"] as const)
       await expect(symbol).not.toHaveAttribute("open", "");
       await dialog.getByRole("button", { name: "Next file" }).click();
       await expect(fileHeading).toHaveCount(0);
-      await dialog.getByRole("button", { name: "← Previous file" }).click();
+      await dialog.getByRole("button", { name: "Previous file" }).click();
       await expect(fileHeading).toBeVisible();
       await nav.getByRole("button", { name: "Overview", exact: true }).click();
       await symbolLink.click();
@@ -291,7 +291,7 @@ for (const theme of ["light", "dark"] as const)
       expect(server.assistantRequests[draftIndex]).toContain("Inspect the changes in");
       expect(JSON.parse(server.assistantRequests[draftIndex]!).tools ?? []).toEqual([]);
       await output.fill("Check the removal and run contract tests.");
-      await dialog.getByRole("button", { name: "← Back to review" }).click();
+      await dialog.getByRole("button", { name: "Back to review" }).click();
       await expect(dialog.getByText(/diff --git/)).toBeVisible();
       await dialog.getByRole("button", { name: "Complete review", exact: true }).first().click();
       await expect(output).toHaveValue("Check the removal and run contract tests.");
@@ -333,7 +333,7 @@ for (const theme of ["light", "dark"] as const)
         await expect(output).toHaveValue("Verify the contract.");
       } else {
         await expect(dialog.getByRole("button", { name: "Send to Parent session" })).toHaveCount(0);
-        await dialog.getByRole("button", { name: "← Back to review" }).click();
+        await dialog.getByRole("button", { name: "Back to review" }).click();
         await window.evaluate((native) => native.setContentSize(760, 640));
         await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
 

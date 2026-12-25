@@ -33,7 +33,7 @@ describe("Antigravity CLI on this computer", () => {
           id: "antigravity",
           name: "Antigravity",
           authenticated: true,
-          authLabel: "Google AI Pro, ada@example.com",
+          authLabel: "Google AI Pro · ada@example.com",
         },
       ],
       models: [
@@ -219,7 +219,9 @@ describe("Antigravity CLI on this computer", () => {
   });
 
   it("formats account labels", () => {
-    expect(accountLabel("Google AI Pro", "ada@example.com")).toBe("Google AI Pro, ada@example.com");
+    expect(accountLabel("Google AI Pro", "ada@example.com")).toBe(
+      "Google AI Pro · ada@example.com",
+    );
     expect(accountLabel("Google AI Pro")).toBe("Google AI Pro");
     expect(accountLabel(undefined, "ada@example.com")).toBe("ada@example.com");
     expect(accountLabel()).toBeUndefined();

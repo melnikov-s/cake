@@ -266,7 +266,7 @@ describe("WorktreeMerges.merge", () => {
         id: `merge:${report.operationId}`,
         kind: "merge",
         title: "Worktree merged",
-        detail: "Landed on main, abc1234",
+        detail: "Landed on main · abc1234",
         sessionId: "owner",
         projectPath: "/project",
       });

@@ -143,14 +143,14 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
     await expect(log).toContainText("Reasoning");
     const summary = log.locator(":scope > summary");
     const action = summary.locator("small > span");
-    await expect(action).toHaveText(", Thinking…");
+    await expect(action).toHaveText("Thinking…");
     const reasoningAction = await action.elementHandle();
     for (let index = 0; index < 3; index += 1) {
       sendReasoning(`Collapsed reasoning update ${index}.\n\n`);
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
       await page.waitForTimeout(100);
       expect(await reasoningAction?.evaluate((element) => element.isConnected)).toBe(true);
-      await expect(action).toHaveText(", Thinking…");
+      await expect(action).toHaveText("Thinking…");
     }
     await summary.click();
     const content = log.locator('[data-slot="work-log-content"]');
@@ -472,7 +472,7 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
         },
       ],
     });
-    await expect(action).toHaveText(", read fixture.ts");
+    await expect(action).toHaveText("read fixture.ts");
     expect(await commandAction.evaluate((element) => element.isConnected)).toBe(false);
     expect(await action.evaluate((element) => element.getAnimations().length)).toBe(0);
     await summary.click();

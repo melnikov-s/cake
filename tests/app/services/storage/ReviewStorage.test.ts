@@ -362,7 +362,7 @@ describe("ReviewStorage Discussion metadata", () => {
           storage.reviewContextPath("/project", "parent"),
         );
         expect(context).toContain("important");
-        expect(context).toContain(`${created.id}, resolved`);
+        expect(context).toContain(`${created.id} · resolved`);
 
         yield* storage.deleteSession("/project", "parent");
         expect(yield* storage.listDiscussionRecords("/project", "parent")).toEqual([]);

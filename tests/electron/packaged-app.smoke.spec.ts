@@ -278,7 +278,7 @@ test("standalone app launches after relocation and manual replacement preserves 
     await expect(claude).toHaveAttribute("aria-checked", "false");
     expect(fake.log()).toEqual([]);
     await claude.click();
-    await expect(shipped.getByText("Account: Max plan, ada@example.com")).toBeVisible({
+    await expect(shipped.getByText("Account: Max plan · ada@example.com")).toBeVisible({
       timeout: 30_000,
     });
   } finally {

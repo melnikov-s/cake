@@ -2617,7 +2617,7 @@ export default function Widget() {
   const [open, setOpen] = useState(false);
   return <main className="theme-sample" data-initial-theme={useState(() => document.documentElement.dataset.theme)[0]}>
     <style>{${JSON.stringify(styles)}}</style>
-    <h2>Live Cake theme, React</h2>
+    <h2>Live Cake theme · React</h2>
     <p>Session updates follow the current appearance.</p>
     <input aria-label="Draft" defaultValue="Keep my draft" />
     <button aria-expanded={open} onClick={() => setOpen(!open)}>Report details</button>
@@ -2626,7 +2626,7 @@ export default function Widget() {
   </main>;
 }`
           : `<!doctype html><html><head><style>${styles}</style></head><body>
-<main class="theme-sample"><h2>Live Cake theme, HTML</h2>
+<main class="theme-sample"><h2>Live Cake theme · HTML</h2>
 <p>Session updates follow the current appearance.</p>
 <input aria-label="Draft" value="Keep my draft">
 <button aria-expanded="false">Report details</button>
@@ -3994,7 +3994,7 @@ const projectChatTaskRails: VisualCaptureScenario = {
     const hash = createHash("sha256").update(paths.project).digest("hex");
     const chatId = `project-chat:${hash}`;
     const source =
-      '<main style="font-family:var(--font-sans);color:var(--foreground);background:var(--background);padding:24px"><h3>Cold launch comparison</h3><p>Project loading, Configuration reads, First response</p><div style="height:150px;border:1px solid var(--border);background:var(--muted);padding:20px">Trace visualization</div></main>';
+      '<main style="font-family:var(--font-sans);color:var(--foreground);background:var(--background);padding:24px"><h3>Cold launch comparison</h3><p>Project loading · Configuration reads · First response</p><div style="height:150px;border:1px solid var(--border);background:var(--muted);padding:20px">Trace visualization</div></main>';
     await seedArtifact(
       paths,
       {
@@ -6154,7 +6154,7 @@ const sessionMessagesScenario: VisualCaptureScenario = {
     ).toBeVisible();
     await expect(page.getByRole("button", { name: /^View message fullscreen:/ })).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Cake, response mode", exact: true }),
+      page.getByRole("button", { name: "Cake · response mode", exact: true }),
     ).toBeVisible();
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
@@ -7373,7 +7373,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
     await expect(batch.locator('footer, [data-slot="result-todo-done"]')).toHaveCount(0);
     await expect(batch).not.toContainText(/Open session|Open source|To-do ·|View to-do/);
     await expect(batch.getByText("Merged and resolved", { exact: true })).toHaveCount(2);
-    await expect(batch.getByText("Merged, resolution failed", { exact: true })).toBeVisible();
+    await expect(batch.getByText("Merged · resolution failed", { exact: true })).toBeVisible();
     await expect(batch.getByText("Merge blocked", { exact: true })).toBeVisible();
     await expect(
       batch.getByText("Changes landed, but resolution failed. Review the session before retrying."),

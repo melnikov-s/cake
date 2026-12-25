@@ -113,7 +113,7 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
 
     fake.set({});
     await again.click();
-    await expect(page.getByText("Account: Max plan, ada@example.com")).toBeVisible();
+    await expect(page.getByText("Account: Max plan · ada@example.com")).toBeVisible();
     await capture(page, "claude-on");
     await back(page);
 

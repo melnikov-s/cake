@@ -12,7 +12,7 @@ const row = (number: number, group: string, extra: Record<string, unknown> = {})
   number,
   title: `PR ${number}`,
   group,
-  status: "Approved by aaron.casanova, Binks clear, CI passed",
+  status: "Approved by aaron.casanova · Binks clear · CI passed",
   updatedAt: pulledAt,
   ...extra,
 });
@@ -285,13 +285,13 @@ describe("Delta PRs view Fix and project scope", () => {
     expect(numbersIn("blocked")).toEqual([11, 12, 14, 20]);
     expect(numbersIn("waiting_on_my_review")).toEqual([31]);
     expect(document.querySelector(".scope")?.textContent).toBe(
-      "self-healing, 10 of 13 PRsShow all projects",
+      "self-healing · 10 of 13 PRsShow all projects",
     );
 
     (document.querySelector(".scope button") as HTMLButtonElement).click();
     expect(numbersIn("blocked")).toEqual([11, 12, 13, 14, 15, 20]);
     expect(document.querySelector(".scope")?.textContent).toBe(
-      "All projects, 13 PRsOnly self-healing",
+      "All projects · 13 PRsOnly self-healing",
     );
 
     widget.setContext({ project: ADMIN_WEB });

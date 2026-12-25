@@ -509,7 +509,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
       await expect(row).toBeVisible();
       const index = Number(await row.getAttribute("data-transcript-item-index"));
       const previous = transcript().locator(`[data-transcript-item-index="${index - 1}"]`);
-      const pill = previous.getByRole("button", { name: "Cake, presentation mode", exact: true });
+      const pill = previous.getByRole("button", { name: "Cake · presentation mode", exact: true });
       await expect(pill).toHaveCount(reminder ? 1 : 0);
       if (reminder) {
         await pill.click();

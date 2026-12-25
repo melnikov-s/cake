@@ -805,11 +805,11 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     process.exit(1);
   },
   async "Lose the sign-in"() {
-    assistant(messageId(), text("Not logged in, Please run /login"), {
+    assistant(messageId(), text("Not logged in · Please run /login"), {
       error: "authentication_failed",
       saved: { isApiErrorMessage: true },
     });
-    throw new Error("Not logged in, Please run /login");
+    throw new Error("Not logged in · Please run /login");
   },
   async "Only read the cache"() {
     usage = cacheUsage(0);

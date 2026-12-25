@@ -100,8 +100,8 @@ test("configures Cake's built-in MCP server through Settings and connects withou
     } finally {
       await client.close();
     }
-    await section.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(section.getByRole("button", { name: "Apply", exact: true })).toBeEnabled();
+    await section.getByRole("button", { name: "Apply port", exact: true }).click();
+    await expect(section.getByRole("button", { name: "Apply port", exact: true })).toBeEnabled();
     expect(
       JSON.parse(await readFile(join(paths.cakeHome, "state", "mcp-server.json"), "utf8"))
         .configuration,

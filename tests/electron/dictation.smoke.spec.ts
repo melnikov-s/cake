@@ -548,7 +548,7 @@ test("Cake dictation shows readiness, types into chat and annotations, and keeps
     await expect(spelling).toHaveValue("Binks");
     await page.getByRole("button", { name: "Save word", exact: true }).click();
     await expect(page.getByRole("button", { name: "Edit Binks", exact: true })).toBeVisible();
-    await page.getByLabel("Search custom vocabulary").fill("banks");
+    await page.getByLabel("Search custom vocabulary", { exact: true }).fill("banks");
     await expect(page.getByRole("button", { name: "Edit Binks", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Edit Binks", exact: true }).click();
     await spelling.fill("Binx");
@@ -556,7 +556,7 @@ test("Cake dictation shows readiness, types into chat and annotations, and keeps
     await expect(page.getByRole("button", { name: "Remove Binx", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove Binx", exact: true }).click();
     await expect(page.getByText("No matching words or aliases.")).toBeVisible();
-    await page.getByLabel("Search custom vocabulary").fill("");
+    await page.getByLabel("Search custom vocabulary", { exact: true }).fill("");
     await page.getByRole("button", { name: "Add word", exact: true }).click();
     await spelling.fill("Binks");
     await page
@@ -644,7 +644,7 @@ test("Cake dictation shows readiness, types into chat and annotations, and keeps
     await configure({ ready: true, text: "Dictation is ready" });
     await expect(sample).toHaveValue("Typed while loading. Dictation is ready");
     const meter = page.locator(
-      '[data-slot="dictation-field"]:has(textarea[aria-label="Try dictation"]) [data-slot="voice-meter"]',
+      '[data-slot="dictation-field"]:has(textarea#dictation-sample) [data-slot="voice-meter"]',
     );
     await expect(meter).toBeVisible();
     await expect(meter.locator('[data-slot="voice-meter-bar"]')).toHaveCount(7);
@@ -683,9 +683,13 @@ test("Cake dictation shows readiness, types into chat and annotations, and keeps
     await expect(postProcess).toHaveValue("raw");
     await expect(page.locator('[data-slot="provisional-text"]')).toHaveCount(0);
     // A path/search input cannot claim speech; it does not revoke the last prose target.
-    await page.getByLabel("Use an existing Core ML Parakeet model folder").focus();
+    await page
+      .getByRole("textbox", { name: "Use an existing Core ML Parakeet model folder" })
+      .focus();
     await expect(page.locator('[data-slot="dictation-indicator"]')).toHaveText("Listening");
-    await expect(page.getByLabel("Use an existing Core ML Parakeet model folder")).toHaveValue("");
+    await expect(
+      page.getByRole("textbox", { name: "Use an existing Core ML Parakeet model folder" }),
+    ).toHaveValue("");
     await configure({ ready: true, speech: false, text: "" });
     await page.evaluate(() => {
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -1192,7 +1196,9 @@ test("Cake dictation shows readiness, types into chat and annotations, and keeps
     await sample.pressSequentially(" typed while muted");
     await expect(sample).toHaveValue("Kept text Speech after unmuting typed while muted");
     await expect(page.getByRole("switch", { name: "Dictation mode" })).toBeChecked();
-    await page.getByLabel("Use an existing Core ML Parakeet model folder").focus();
+    await page
+      .getByRole("textbox", { name: "Use an existing Core ML Parakeet model folder" })
+      .focus();
     await sample.focus();
     await expect(unmute).toBeVisible();
     await unmute.focus();

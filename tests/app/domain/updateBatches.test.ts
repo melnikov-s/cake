@@ -472,7 +472,7 @@ describe("timed batch delivery", () => {
       assert.equal(shown.text, "");
       assert.deepEqual(
         shown.reminders.map((item) => item.title),
-        ["Cake, session updates", "Cake, batched updates"],
+        ["Cake · session updates", "Cake · batched updates"],
       );
       assert.deepEqual((yield* f.state()).coordinatorDigest, []);
       assert.ok((yield* f.state()).passiveNotices?.every((item) => !item.delivered));

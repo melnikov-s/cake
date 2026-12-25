@@ -44,10 +44,7 @@ export async function plainSettings(page: Page, phase: "before" | "removed") {
   await form.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: /^Providers\b/ }).click();
   await expect(
-    page.getByText(
-      "Configure the same Pi runtime used by the CLI. Pi preferences follow you across projects.",
-      { exact: true },
-    ),
+    page.getByText("Pi in the terminal uses these settings too.", { exact: true }),
   ).toBeVisible();
   const providers = page.getByRole("region", { name: "Providers", exact: true });
   const fixture = providers

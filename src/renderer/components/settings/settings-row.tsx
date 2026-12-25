@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { HelpTip } from "../ui/help-tip";
 
 /** Wires a row's label, description, help and error to its control. */
-export interface SettingsFieldProps {
+interface SettingsFieldProps {
   id: string;
   "aria-describedby"?: string;
   "aria-invalid"?: true;

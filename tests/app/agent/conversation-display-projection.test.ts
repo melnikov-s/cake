@@ -371,7 +371,7 @@ describe("Conversation display projection after tool pruning", () => {
         kind === "UserWithReminders" ? [expect.objectContaining({ text: "My question" })] : [],
       );
       expect(replay.filter((part) => part.kind === "context")).not.toContainEqual(
-        expect.objectContaining({ title: "Cake, batched updates" }),
+        expect.objectContaining({ title: "Cake · batched updates" }),
       );
       // Same words without typed application provenance remain visible user-authored context.
       expect(
@@ -385,7 +385,7 @@ describe("Conversation display projection after tool pruning", () => {
           },
         ]),
       ).toContainEqual(
-        expect.objectContaining({ kind: "context", title: "Cake, batched updates" }),
+        expect.objectContaining({ kind: "context", title: "Cake · batched updates" }),
       );
     },
   );
@@ -504,7 +504,7 @@ describe("Conversation display projection after tool pruning", () => {
         expect.arrayContaining([
           expect.objectContaining({
             kind: "context",
-            title: "Cake, response mode",
+            title: "Cake · response mode",
             text: responseModeReminders[mode],
           }),
         ]),

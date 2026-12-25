@@ -164,7 +164,7 @@ describe("session references", () => {
       }),
       ids,
     );
-    expect(projected).toBe("[Agent cake-chat, request, reply]\nPlease review.");
+    expect(projected).toBe("[Agent cake-chat · request · reply]\nPlease review.");
   });
 
   it("projects rosters, family identities, board audiences and receipts, not unrelated IDs or text", () => {
@@ -213,7 +213,7 @@ describe("session references", () => {
       sender: { sessionId: a, title: "Authentication review", kind: "project-session" },
     });
     const projected = projectCrossSessionMessageForAgent(content, ids);
-    expect(projected).toContain(`Agent ${sessionReference(a, ids)}, notice, ignore`);
+    expect(projected).toContain(`Agent ${sessionReference(a, ids)} · notice · ignore`);
     expect(projected).toContain(`Session ${sessionReference(a, ids)} stopped without replying.`);
     expect(projected).not.toContain(a);
     expect(projected).not.toContain("threadId");

@@ -65,7 +65,7 @@ test("Activity reopens durable records and filters, with links into the project 
           id: "fixture-merge",
           kind: "merge",
           title: "Worktree merged",
-          detail: "Landed on main, 38c7164",
+          detail: "Landed on main · 38c7164",
           at: "2030-01-01T09:02:00.000Z",
           projectPath: paths.project,
         });
