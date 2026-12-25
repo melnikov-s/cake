@@ -7,7 +7,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { researchMarkdown } from "../fixtures/subagent-report";
-import { verifyInlineActivity } from "./fixtures/activity-disclosure";
+import { expectActivityStripAboveComposer, verifyInlineActivity } from "./fixtures/activity-disclosure";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -224,25 +224,7 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
       await app.evaluate(({ BrowserWindow }, width) => {
         BrowserWindow.getAllWindows()[0]!.setContentSize(width, 800);
       }, width);
-      await expect
-        .poll(() =>
-          activity.evaluate((element) => {
-            const strip = element.closest("h2")!.parentElement!.getBoundingClientRect();
-            const dock = element.closest('[data-slot="composer-dock"]')!;
-            const input = dock.querySelector("form")!.getBoundingClientRect();
-            const chat = element.closest('[data-slot="chat"]')!;
-            return (
-              Math.abs(strip.bottom - input.top) < 5 &&
-              Math.abs(strip.top - element.closest("section")!.getBoundingClientRect().top) < 2 &&
-              // The cap insets the strip by its 1px border plus 6px padding (c7c99e7f).
-              Math.abs(strip.left - input.left - 7) < 2 &&
-              Math.abs(input.right - strip.right - 7) < 2 &&
-              parseFloat((chat as HTMLElement).style.getPropertyValue("--composer-dock-height")) >=
-                chat.getBoundingClientRect().bottom - strip.top - 2
-            );
-          }),
-        )
-        .toBe(true);
+      await expectActivityStripAboveComposer(activity);
     }
     const activityMenu = await verifyInlineActivity(activity, composer, "global");
     await expect(

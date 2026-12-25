@@ -229,13 +229,11 @@ test("permanent Cake Chat retains its input, history and settings across restart
         };
       }),
     );
-    expect(geometry).toEqual(Array.from({ length: 2 }, () => geometry[0]));
-    expect(geometry[0]).toMatchObject({
-      width: 192,
-      height: 80,
-      removeTop: 5,
-      removeRight: 5,
-    });
+    // Pasted text gets a labelled tile, an image a compact thumbnail (f75d5e33a).
+    expect(geometry).toMatchObject([
+      { width: 176, height: 56, removeTop: 5, removeRight: 5 },
+      { width: 72, height: 48, removeTop: -5, removeRight: -5 },
+    ]);
     // Pasted text keeps its label; image tiles render the actual pixels instead.
     await expect(pastedChip.locator('[data-slot="attachment-label"]')).toContainText("Pasted text");
     // The thumbnail still opens the original preview without changing model access.
@@ -259,12 +257,10 @@ test("permanent Cake Chat retains its input, history and settings across restart
     expect(JSON.stringify(requests)).not.toContain(privateImage);
     expect(JSON.stringify(requests)).not.toContain("image_url");
     expect(JSON.stringify(requests)).toContain("cake-task-input");
-    // Cake Chat's activity and permanent-chat menu live on its Sessions row since the
-    // sidebar group was removed (582d0fc7).
-    await showSessions(page);
-    const coordinator = page.locator(
-      `[data-slot="conversation-navigator-row"][data-session-id="${CAKE_CHAT_SESSION_ID}"]`,
-    );
+    // Cake Chat's activity and permanent-chat menu live on its pinned rail button (b7e054ea4).
+    const coordinator = page
+      .getByRole("navigation", { name: "Projects and global utilities" })
+      .getByRole("button", { name: "Open Cake Chat", exact: true });
     await expect(coordinator.getByRole("img", { name: "Running" })).toBeVisible();
     // No headers or response output have arrived: Stop must interrupt the request,
     // settle Churning, and leave the composer usable without releasing the server.
@@ -323,12 +319,10 @@ test("permanent Cake Chat retains its input, history and settings across restart
     await page.getByRole("button", { name: "0 artifacts", exact: true }).click();
     await page.getByRole("button", { name: "Browse all artifacts", exact: true }).click();
     await expect(page.getByLabel("Search artifact library")).toBeVisible();
-    // The artifact library covers the Workspace accessory and its Sessions rows (582d0fc7),
-    // so the reply lands while Cake Chat is covered and is read on return.
+    // The reply lands while Cake Chat is covered and is read on return.
     releaseFirstReply?.();
     await page.getByRole("button", { name: "Close all artifacts", exact: true }).click();
     await expect(page.getByText(/^Coordinator reply\./).first()).toBeVisible();
-    await showSessions(page);
     await expect(coordinator.getByRole("img")).toHaveCount(0);
     await expect(page.locator("[data-context-state]")).toHaveCount(0);
     const database = join(cakeHome, "state", "chat-memory.sqlite");

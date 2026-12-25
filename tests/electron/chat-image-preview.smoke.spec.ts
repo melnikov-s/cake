@@ -98,7 +98,7 @@ test("opens attached images fullscreen from the uniform composer tile and from t
     await expect(preview).toBeVisible();
     const tile = preview.locator("..");
     const bounds = (await tile.boundingBox())!;
-    expect(bounds).toMatchObject({ width: 192, height: 80 });
+    expect(bounds).toMatchObject({ width: 72, height: 48 });
     const thumbnail = preview.getByRole("img", { name: "wide.png", exact: true });
     await expect(thumbnail).toBeVisible();
     await expect(thumbnail).toHaveAttribute("src", `data:image/png;base64,${imageData}`);
