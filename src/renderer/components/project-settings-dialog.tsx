@@ -138,8 +138,8 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     id="project-custom-instructions-help"
                     className="text-xs leading-relaxed text-muted-foreground"
                   >
-                    For coding Project Sessions only, not permanent Project Chat. Personal to this
-                    Cake installation.
+                    Used in this project’s sessions but not in its Project Chat. Saved only in this
+                    copy of Cake.
                   </span>
                 </label>
               </SettingsGroup>

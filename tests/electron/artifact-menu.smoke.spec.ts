@@ -180,7 +180,7 @@ for (const theme of ["light", "dark"] as const) {
           .getByRole("combobox", { name: "Filter artifacts by kind" })
           .selectOption("markdown");
         await page
-          .getByRole("navigation", { name: "Artifact lineages" })
+          .getByRole("navigation", { name: "Artifacts" })
           .getByRole("button", { name: /Coordinator report/ })
           .click();
         await expect(

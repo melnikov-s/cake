@@ -16,6 +16,7 @@ export const artifactKindLabels = {
   architecture: "Architecture",
 } satisfies Record<ArtifactLineageKind, string>;
 
+const knownKindLabels = new Map<string, string>(Object.entries(artifactKindLabels));
+
 /** Projected kinds are plain strings, so one from a newer Cake keeps its own name. */
-export const artifactKindLabel = (kind: string): string =>
-  Object.hasOwn(artifactKindLabels, kind) ? artifactKindLabels[kind as ArtifactLineageKind] : kind;
+export const artifactKindLabel = (kind: string): string => knownKindLabels.get(kind) ?? kind;

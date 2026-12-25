@@ -1,5 +1,5 @@
 import { MetaList } from "./ui/meta-list";
-import { Fragment, useId, useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import {
   projectTodoAssociationKey,

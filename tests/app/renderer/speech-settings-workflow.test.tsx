@@ -45,7 +45,7 @@ describe("Speech settings credentials", () => {
         await user.click(screen.getByRole("button", { name: "Remove key" }));
         expect(setApiKey).toHaveBeenLastCalledWith(null, expect.any(Object));
         expect(key.placeholder).toBe("");
-        expect(screen.getByText(/No key configured/)).toBeDefined();
+        expect(screen.getByText(/Will be encrypted/)).toBeDefined();
       } finally {
         view.unmount();
       }

@@ -204,7 +204,7 @@ test("opens the shared artifact popup and library and isolates HTML", async () =
     await page.getByRole("button", { name: "0 artifacts" }).click();
     await popup.getByRole("button", { name: "Browse all artifacts" }).click();
     await page
-      .getByRole("navigation", { name: "Artifact lineages" })
+      .getByRole("navigation", { name: "Artifacts" })
       .getByRole("button", { name: /Sandboxed HTML/ })
       .click();
     await page.getByRole("button", { name: "Link to this session", exact: true }).click();
@@ -220,7 +220,7 @@ test("opens the shared artifact popup and library and isolates HTML", async () =
     await linkedControl.click();
     await popup.getByRole("button", { name: "Browse all artifacts" }).click();
     await page
-      .getByRole("navigation", { name: "Artifact lineages" })
+      .getByRole("navigation", { name: "Artifacts" })
       .getByRole("button", { name: /Sandboxed HTML/ })
       .click();
     await page.evaluate(() =>

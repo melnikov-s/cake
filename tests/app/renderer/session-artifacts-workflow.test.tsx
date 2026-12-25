@@ -297,7 +297,7 @@ async function browseReport(fixture: ReturnType<typeof renderSessionArtifacts>) 
   await fixture.user.click(await screen.findByRole("button", { name: "1 artifacts" }));
   const menu = await screen.findByRole("dialog", { name: "Artifacts" });
   await fixture.user.click(within(menu).getByRole("button", { name: "Browse all artifacts" }));
-  const list = await screen.findByRole("navigation", { name: "Artifact lineages" });
+  const list = await screen.findByRole("navigation", { name: "Artifacts" });
   await fixture.user.click(within(list).getByRole("button", { name: /report/i }));
 }
 

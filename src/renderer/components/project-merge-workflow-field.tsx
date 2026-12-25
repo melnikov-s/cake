@@ -34,9 +34,7 @@ export function ProjectMergeWorkflowField({
           },
         ]}
       />
-      <p className="px-0.5 text-xs text-muted-foreground">
-        This controls access to direct merging, not automatic merging.
-      </p>
+      <p className="px-0.5 text-xs text-muted-foreground">Auto-merge is set separately.</p>
     </section>
   );
 }

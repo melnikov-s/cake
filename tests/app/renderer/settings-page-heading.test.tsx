@@ -20,36 +20,38 @@ const pages: Array<{ page: SettingsPageId; title: string; introduction?: string 
     introduction:
       "Your default preset sets the model and reasoning for new Cake chats and sessions.",
   },
-  { page: "providers", title: "Providers" },
-  { page: "agent", title: "Agent" },
-  { page: "runtime", title: "Execution & resources" },
+  {
+    page: "providers",
+    title: "Providers",
+    introduction: "Pi in the terminal uses these settings too.",
+  },
+  { page: "agent", title: "Agent", introduction: "Pi in the terminal uses these settings too." },
+  {
+    page: "runtime",
+    title: "Execution & resources",
+    introduction: "Pi in the terminal uses these settings too.",
+  },
   {
     page: "network",
     title: "Network & privacy",
-    introduction: "Host connection, remote access, provider transport, and privacy.",
   },
   { page: "mcp", title: "MCP servers" },
   { page: "appearance", title: "Appearance" },
   {
     page: "voice",
     title: "Voice & Dictation",
-    introduction:
-      "Shared speech recognition, text processing, and voice output for dictation and conversation mode.",
   },
   {
     page: "labels",
     title: "Session labels",
-    introduction: "Create the labels available across all projects.",
   },
   {
     page: "prompts",
     title: "Instructions & prompts",
-    introduction: "Set personal agent instructions and customize Cake's workflow messages.",
   },
   {
     page: "hotkeys",
     title: "Hotkeys",
-    introduction: "Customize Cake's application shortcuts. Changes take effect immediately.",
   },
 ];
 
@@ -249,14 +251,7 @@ describe("Settings section navigation", () => {
           navigation.getByRole("button", { name: new RegExp(`^${title}(?:\\s|$)`) }),
         );
         expect(screen.getAllByRole("heading", { level: 2 })[0]?.textContent).toBe(title);
-        if (page !== "mcp")
-          expect(
-            screen.getByText(
-              introduction ??
-                "Configure the same Pi runtime used by the CLI. Pi preferences follow you across projects.",
-              { exact: true },
-            ),
-          ).toBeDefined();
+        if (introduction) expect(screen.getByText(introduction, { exact: true })).toBeDefined();
         if (page === "mcp") await screen.findByText("No MCP servers configured.");
       }
     } finally {

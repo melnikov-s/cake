@@ -10,11 +10,15 @@ export type SettingsSearchItem = {
 type SettingsNavItem = {
   page: SettingsPageId;
   label: string;
-  description?: string;
+  /** Extra search terms for every setting on the page. */
+  keywords?: string;
+  /** Only for a fact the page itself does not show. */
   introduction?: string;
   integrationIntroduction?: string;
   settings: readonly Omit<SettingsSearchItem, "page">[];
 };
+
+const sharedWithTerminal = "Pi in the terminal uses these settings too.";
 
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   label: string;
@@ -26,7 +30,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "models",
         label: "Models",
-        description: "Model presets and utility",
+        keywords: "Model presets and utility",
         introduction:
           "Your default preset sets the model and reasoning for new Cake chats and sessions.",
         integrationIntroduction:
@@ -40,7 +44,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "integrations",
         label: "Integrations",
-        description: "Turn on, install and remove",
+        keywords: "Turn on, install and remove",
         introduction:
           "Choose an integration when you start a session. Existing sessions keep their original integration.",
         settings: [
@@ -55,8 +59,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "images",
         label: "Images",
-        description: "Generation preferences",
-        introduction: "Choose a preferred image-generation model for eligible Project Sessions.",
+        keywords: "Generation preferences",
         settings: [
           {
             label: "Preferred image model",
@@ -68,8 +71,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "classifiers",
         label: "Classifiers",
-        description: "Typed model preferences",
-        introduction: "Choose a preferred classifier model for eligible Project Sessions.",
+        keywords: "Typed model preferences",
         settings: [
           {
             label: "Preferred classifier model",
@@ -81,7 +83,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "providers",
         label: "Providers",
-        description: "Accounts and API keys",
+        introduction: sharedWithTerminal,
+        keywords: "Accounts and API keys",
         integrationIntroduction: "Manage provider accounts and API keys for each integration.",
         settings: [
           {
@@ -94,7 +97,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "agent",
         label: "Agent",
-        description: "Behavior and content",
+        introduction: sharedWithTerminal,
+        keywords: "Behavior and content",
         settings: [
           {
             label: "Allow agent session navigation",
@@ -158,6 +162,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "runtime",
         label: "Execution & resources",
+        introduction: sharedWithTerminal,
         settings: [
           { label: "Codemode", targetId: "setting-codemode", keywords: "image classifier scripts" },
           { label: "Tool search", targetId: "setting-tool-search" },
@@ -179,7 +184,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "network",
         label: "Network & privacy",
-        introduction: "Host connection, remote access, provider transport, and privacy.",
         settings: [
           {
             label: "Remote access",
@@ -203,9 +207,9 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "widget-packages",
         label: "Widget packages",
-        description: "Shared browser dependencies",
+        keywords: "Shared browser dependencies",
         introduction:
-          "Manage trusted npm dependencies used by interactive widgets on the connected backend.",
+          "Interactive widgets can load these npm packages. Install only packages you trust.",
         settings: [
           {
             label: "Widget packages",
@@ -217,7 +221,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "cake-chat",
         label: "Cake Chat",
-        description: "Persistent assistant and memory",
+        keywords: "Persistent assistant and memory",
         settings: [
           {
             label: "Drop-down Cake Chat",
@@ -234,9 +238,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "voice",
         label: "Voice & Dictation",
-        description: "Speech input, cleanup, and output",
-        introduction:
-          "Shared speech recognition, text processing, and voice output for dictation and conversation mode.",
+        keywords: "Speech input, cleanup, and output",
         settings: [
           {
             label: "Dictation mode and microphone",
@@ -308,8 +310,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "screen-capture",
         label: "Screen Capture",
-        description: "Screenshot attachments",
-        introduction: "Capture and annotate your screen directly into a chat draft.",
+        keywords: "Screenshot attachments",
         settings: [
           {
             label: "Capture shortcut and image size",
@@ -322,8 +323,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "prompts",
         label: "Instructions & prompts",
-        description: "Personal agent guidance and automatic workflow messages",
-        introduction: "Set personal agent instructions and customize Cake's workflow messages.",
+        keywords: "Personal agent guidance and automatic workflow messages",
         settings: [
           {
             label: "Post-process prompts on send",
@@ -360,8 +360,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "labels",
         label: "Session labels",
-        description: "Global workflow labels",
-        introduction: "Create the labels available across all projects.",
+        keywords: "Global workflow labels",
         settings: [
           {
             label: "Global session labels",
@@ -400,8 +399,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "hotkeys",
         label: "Hotkeys",
-        description: "Keyboard shortcuts",
-        introduction: "Customize Cake's application shortcuts. Changes take effect immediately.",
+        keywords: "Keyboard shortcuts",
         settings: [
           {
             label: "Keyboard shortcuts",
@@ -433,7 +431,7 @@ export function searchSettings(query: string, additionalItems: readonly Settings
       ...additionalItems.filter((setting) => setting.page === page.page),
     ].filter((setting) => {
       const searchable = searchTerms(
-        `${page.label} ${page.description ?? ""} ${setting.label} ${setting.keywords ?? ""}`,
+        `${page.label} ${page.keywords ?? ""} ${setting.label} ${setting.keywords ?? ""}`,
       );
       return terms.every((term) => searchable.some((word) => word.includes(term)));
     });

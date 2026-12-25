@@ -37,7 +37,7 @@ it("persists the active context limit and dedicated instructions through the rea
       ),
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Settings section" }), "prompts");
-    expect(screen.getByText(/Existing Cake Chat instructions are preserved here/)).toBeDefined();
+    expect(screen.getByText(/in Cake Chat, Project Chats and their side chats/)).toBeDefined();
     const instructions = screen.getByRole("textbox", { name: "Permanent-chat instructions" });
     await user.type(instructions, "Always create worktrees.");
     await user.tab();

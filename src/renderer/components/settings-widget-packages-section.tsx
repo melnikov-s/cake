@@ -29,7 +29,7 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
       <SettingsGroup>
         <SettingsRow
           label="Package name or version"
-          description="Install npm packages for interactive widgets. React and ReactDOM are built in."
+          description="React and ReactDOM are built in."
           control="wide"
         >
           {(field) => (

@@ -60,7 +60,7 @@ test("Artifact Library links an existing artifact to durable Project Chat and Ca
       // Move focus out of the dynamic rail before selecting a covered library row.
       await page.mouse.move(800, 400);
       const report = page
-        .getByRole("navigation", { name: "Artifact lineages", exact: true })
+        .getByRole("navigation", { name: "Artifacts", exact: true })
         .getByRole("button", { name: /Library link report/ });
       await report.focus();
       await report.press("Enter");

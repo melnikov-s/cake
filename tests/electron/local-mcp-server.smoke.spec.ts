@@ -56,7 +56,7 @@ test("configures Cake's built-in MCP server through Settings and connects withou
     await expect(
       section.getByText("Port must be an integer from 1 to 65535.", { exact: true }),
     ).toBeVisible();
-    await expect(section.getByText("Off", { exact: true })).toBeVisible();
+    await expect(section.getByText("Running", { exact: true })).toHaveCount(0);
     await port.fill(String(testPort));
     await section.getByRole("switch", { name: "Enable MCP server", exact: true }).click();
     await expect(section.getByText("Running", { exact: true })).toBeVisible();
@@ -107,7 +107,7 @@ test("configures Cake's built-in MCP server through Settings and connects withou
         .configuration,
     ).toEqual({ enabled: true, port: testPort });
     await section.getByRole("switch", { name: "Enable MCP server", exact: true }).click();
-    await expect(section.getByText("Off", { exact: true })).toBeVisible();
+    await expect(section.getByText("Running", { exact: true })).toHaveCount(0);
     await expect(async () => {
       await expect(fetch(config.url, { headers: config.headers })).rejects.toThrow();
     }).toPass();

@@ -18,6 +18,11 @@ const controlWidths = {
   stacked: "w-full",
 } as const;
 
+type FieldRender = (field: SettingsFieldProps) => ReactNode;
+const isFieldRender = (children: ReactNode | FieldRender): children is FieldRender =>
+  typeof children === "function";
+const isPlainText = (label: ReactNode): label is string => typeof label === "string";
+
 /**
  * One setting inside a SettingsGroup. Pass a function when the row has one main
  * control, and spread its argument on that control. The row observes so store
@@ -44,7 +49,7 @@ export const SettingsRow = observer(function SettingsRow({
   /** Trailing action beside the label of a stacked control. */
   action?: ReactNode;
   control?: keyof typeof controlWidths;
-  children?: ReactNode | ((field: SettingsFieldProps) => ReactNode);
+  children?: ReactNode | FieldRender;
 }) {
   const generatedId = useId();
   const fieldId = controlId ?? generatedId;
@@ -58,7 +63,7 @@ export const SettingsRow = observer(function SettingsRow({
   const labelClassName = "text-xs font-medium text-foreground";
   const field = children && (
     <div className={cn("flex min-w-0 items-center justify-end gap-1.5", controlWidths[control])}>
-      {typeof children === "function"
+      {isFieldRender(children)
         ? children({
             id: fieldId,
             ...(describedBy && { "aria-describedby": describedBy }),
@@ -79,7 +84,7 @@ export const SettingsRow = observer(function SettingsRow({
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-1">
-            {typeof children === "function" ? (
+            {isFieldRender(children) ? (
               <label htmlFor={fieldId} className={labelClassName}>
                 {label}
               </label>
@@ -89,7 +94,7 @@ export const SettingsRow = observer(function SettingsRow({
             {help && (
               <HelpTip
                 id={helpId}
-                subject={typeof label === "string" ? label : "this setting"}
+                subject={isPlainText(label) ? label : "this setting"}
                 text={help}
               />
             )}

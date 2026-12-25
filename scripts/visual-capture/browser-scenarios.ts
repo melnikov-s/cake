@@ -314,7 +314,7 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
       await page.getByRole("button", { name: "1 artifacts" }).click();
       await page.getByRole("button", { name: "Browse all artifacts", exact: true }).click();
       await page
-        .getByRole("navigation", { name: "Artifact lineages", exact: true })
+        .getByRole("navigation", { name: "Artifacts", exact: true })
         .getByRole("button", { name: /Mobile layout sample/ })
         .click();
       const history = page.getByRole("heading", { name: "Revision history", exact: true });

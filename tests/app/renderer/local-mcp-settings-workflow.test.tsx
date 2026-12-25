@@ -78,7 +78,7 @@ async function setup(failure = false) {
 
 it("enables the server, copies client config, changes port, rotates and disables", async () => {
   using f = await setup();
-  expect(f.section.getByText("Off")).toBeDefined();
+  expect(f.section.queryByText("Running")).toBeNull();
   await f.user.click(f.section.getByRole("switch", { name: "Enable MCP server" }));
   await f.section.findByText("Running");
   expect(f.changes[0]).toEqual({ enabled: true, port: 4318 });
@@ -105,7 +105,7 @@ it("enables the server, copies client config, changes port, rotates and disables
   );
   await f.user.clear(f.section.getByRole("textbox", { name: "MCP server port" }));
   await f.user.click(f.section.getByRole("switch", { name: "Enable MCP server" }));
-  await f.section.findByText("Off");
+  await waitFor(() => expect(f.section.queryByText(/^(Running|Failed)$/)).toBeNull());
   expect(f.changes.at(-1)).toEqual({ enabled: false, port: 4319 });
   copy.mockRestore();
 });
@@ -131,6 +131,6 @@ it("shows bind failures and still lets the user turn the server off", async () =
   await f.section.findByText("Port is already in use.");
   expect(f.section.getByText("Failed")).toBeDefined();
   await f.user.click(f.section.getByRole("switch", { name: "Enable MCP server" }));
-  await f.section.findByText("Off");
+  await waitFor(() => expect(f.section.queryByText(/^(Running|Failed)$/)).toBeNull());
   expect(f.changes.at(-1)?.enabled).toBe(false);
 });

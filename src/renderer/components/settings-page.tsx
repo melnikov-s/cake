@@ -86,6 +86,8 @@ export const SettingsPage = observer(function SettingsPage({
     (page) => page.page === activePage,
   );
   if (!pageMetadata) throw new Error(`Settings page is not registered: ${activePage}`);
+  const introduction =
+    (hasCustom ? pageMetadata.integrationIntroduction : undefined) ?? pageMetadata.introduction;
   const error = settings.errorForPage(activePage);
   const globalError = settings.globalError;
   const failedPages = new Set(settings.sectionErrors.map((failure) => failure.section));
@@ -156,10 +158,7 @@ export const SettingsPage = observer(function SettingsPage({
         aria-label="Settings sections"
         className="min-h-0 overflow-y-auto border-r border-border/65 bg-sidebar px-3.5 py-5 max-[620px]:hidden phone:hidden"
       >
-        <h1 className="px-2.5 text-lg font-bold tracking-tight text-foreground">Settings</h1>
-        <p className="mb-4 mt-0.5 px-2.5 text-xs leading-snug text-muted-foreground/80">
-          Cake and Pi preferences
-        </p>
+        <h1 className="mb-3 px-2.5 text-lg font-bold tracking-tight text-foreground">Settings</h1>
         <SearchInput
           className="mb-5 px-0.5"
           label="Search settings"
@@ -167,24 +166,21 @@ export const SettingsPage = observer(function SettingsPage({
           value={searchQuery}
           onValueChange={setSearchQuery}
         />
-        <nav className="grid gap-6" aria-label="Settings pages">
+        <nav className="grid gap-4" aria-label="Settings pages">
           {searching
             ? searchResults.map((group) => (
-                <div
-                  key={group.page}
-                  className="border-t border-border/60 pt-4 first:border-t-0 first:pt-0"
-                >
+                <div key={group.page}>
                   <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">
                     {group.label}
                   </p>
-                  <div className="grid gap-1.5">
+                  <div className="grid gap-0.5">
                     {group.items.map((item) => {
                       const active =
                         activePage === item.page && scrollRequest?.targetId === item.targetId;
                       return (
                         <NavItem
                           key={item.targetId}
-                          className="items-start px-2.5 py-2"
+                          className="px-2.5"
                           label={
                             <span
                               className={cn(
@@ -209,20 +205,17 @@ export const SettingsPage = observer(function SettingsPage({
                 </div>
               ))
             : navigationGroups.map((group) => (
-                <div
-                  key={group.label}
-                  className="border-t border-border/60 pt-4 first:border-t-0 first:pt-0"
-                >
+                <div key={group.label}>
                   <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">
                     {group.label}
                   </p>
-                  <div className="grid gap-1.5">
+                  <div className="grid gap-0.5">
                     {group.items.map((item) => {
                       const active = activePage === item.page;
                       return (
                         <NavItem
                           key={item.page}
-                          className="items-start px-2.5 py-2"
+                          className="px-2.5"
                           label={
                             <span
                               className={cn(
@@ -235,7 +228,6 @@ export const SettingsPage = observer(function SettingsPage({
                               {item.label}
                             </span>
                           }
-                          description={item.description}
                           badge={
                             failedPages.has(item.page) && <Badge variant="destructive">Error</Badge>
                           }
@@ -264,13 +256,7 @@ export const SettingsPage = observer(function SettingsPage({
               <h2 className="text-xl font-semibold text-foreground">{pageMetadata.label}</h2>
               {activePage === "models" && <RefreshModelsButton catalog={providers.catalog} />}
             </div>
-            {activePage !== "mcp" && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {(hasCustom ? pageMetadata.integrationIntroduction : undefined) ??
-                  pageMetadata.introduction ??
-                  "Configure the same Pi runtime used by the CLI. Pi preferences follow you across projects."}
-              </p>
-            )}
+            {introduction && <p className="mt-1 text-xs text-muted-foreground">{introduction}</p>}
           </div>
           {globalError && (
             <Callout
@@ -773,7 +759,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <SettingsPromptField
                     id="setting-global-custom-instructions"
                     label="Global instructions"
-                    description="Applies to every Cake chat and session, including private subagents and automations. Saved when you leave the field."
+                    description="Used in every chat and session, including subagents and automations."
                     value={settings.globalInstructions.instructions}
                     defaultValue=""
                     onApply={(value) => void settings.globalInstructions.update(value)}
@@ -786,7 +772,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <SettingsPromptField
                     id="setting-cake-chat-instructions"
                     label="Permanent-chat instructions"
-                    description="Added alongside global guidance in Global Cake Chat and permanent Project Chats, including their side chats. Not normal sessions. Existing Cake Chat instructions are preserved here."
+                    description="Added to the global instructions in Cake Chat, Project Chats and their side chats."
                     value={settings.cakeChat.preferences.instructions}
                     defaultValue=""
                     onApply={(value) => void settings.cakeChat.setInstructions(value)}
@@ -794,7 +780,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <SettingsPromptField
                     id="setting-user-session-instructions"
                     label="User-session instructions"
-                    description="Added alongside global guidance in human-created normal sessions (MySession) and Project Session side chats. Not delegated work."
+                    description="Added to the global instructions in sessions you start and their side chats."
                     value={settings.userInstructions.instructions}
                     defaultValue=""
                     onApply={(value) => void settings.userInstructions.update(value)}
@@ -802,7 +788,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <SettingsPromptField
                     id="setting-delegated-session-instructions"
                     label="Delegated-session instructions"
-                    description="Added alongside global guidance in agent-delegated normal sessions and private subagents, including context forks. Not automations."
+                    description="Added to the global instructions in sessions and subagents that an agent starts. Automations do not use them."
                     value={settings.delegatedInstructions.instructions}
                     defaultValue=""
                     onApply={(value) => void settings.delegatedInstructions.update(value)}

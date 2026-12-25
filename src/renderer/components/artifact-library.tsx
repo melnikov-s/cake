@@ -90,7 +90,7 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
               No artifacts match this view.
             </div>
           ) : (
-            <nav className="grid gap-0.5" aria-label="Artifact lineages">
+            <nav className="grid gap-0.5" aria-label="Artifacts">
               {store.lineages.map((lineage) => (
                 <NavItem
                   key={lineage.id}

@@ -153,7 +153,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
       .getByRole("button", { name: "Browse all artifacts" })
       .click();
     // Changing the selected descriptor ends the old board lifetime, not the window event stream.
-    const lineages = page.getByRole("navigation", { name: "Artifact lineages" });
+    const lineages = page.getByRole("navigation", { name: "Artifacts" });
     await lineages.getByRole("button", { name: /Switchboard/ }).click();
     const otherBoard = page.locator(`[data-artifact-id="${SWITCH_BOARD_FIXTURE_ID}"]`);
     const otherFinding = otherBoard.getByRole("button", {
@@ -197,7 +197,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     await leaveRail(page);
     await expect(page.getByLabel("Filter artifacts by kind")).toBeVisible();
     await page
-      .getByRole("navigation", { name: "Artifact lineages" })
+      .getByRole("navigation", { name: "Artifacts" })
       .getByRole("button", { name: /Editor isolation/ })
       .click();
     await expect(finding).toBeVisible();
