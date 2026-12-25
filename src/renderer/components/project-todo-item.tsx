@@ -288,7 +288,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
       )}
       {/* Float the hover/focus action pill over the top-right corner so titles use full width
           without wrapping at rest or reflowing on hover; touch devices keep a dedicated column. */}
-      <div className="pointer-events-none absolute top-1 right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:static [@media(pointer:coarse)]:col-start-3 [@media(pointer:coarse)]:row-start-1 [@media(pointer:coarse)]:-mt-[5px]">
+      <div className="pointer-events-none absolute top-[3px] right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:static [@media(pointer:coarse)]:col-start-3 [@media(pointer:coarse)]:row-start-1 [@media(pointer:coarse)]:-mt-[5px]">
         <div
           data-slot="todo-actions"
           className={cn(
