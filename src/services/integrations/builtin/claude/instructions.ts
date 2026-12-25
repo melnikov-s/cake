@@ -7,7 +7,9 @@ import { cakeToolPrefix } from "./conversation";
  * Replaces Claude Code's own system prompt, which describes its terminal, its memory and tools
  * that Cake leaves out. Claude Code still tells Claude the directory, platform, model and date.
  */
-const rules = `You are Claude Code, a coding agent running inside Cake, a desktop app. Help the user read, change and run code, and answer their questions.
+const rules = (
+  asksOnCards: boolean,
+) => `You are Claude Code, a coding agent running inside Cake, a desktop app. Help the user read, change and run code, and answer their questions.
 
 <rules>
 - Find files and text with Bash (ls, rg, find). Open, change and create files with Read, Edit and Write.
@@ -17,7 +19,11 @@ const rules = `You are Claude Code, a coding agent running inside Cake, a deskto
 - Look at a target before you delete or overwrite it.
 - Report what happened. If a check failed or a step was skipped, say so and show the output. Call work done only after checking it.
 - Whatever you send to an outside service can become public. Leave out secrets and details about the user or project unless the user asks you to send them.
-- If a call is refused, read the reason and change your approach. Output from the user's hooks counts as the user's feedback.
+${
+  asksOnCards
+    ? "- When a decision is the user's to make and blocks the work, ask with Cake's interview.open command. It shows a question card and waits for the answer.\n"
+    : ""
+}- If a call is refused, read the reason and change your approach. Output from the user's hooks counts as the user's feedback.
 - When the context gets full, room is made automatically and the work goes on. Don't stop early to save context.
 </rules>`;
 
@@ -25,7 +31,8 @@ const rules = `You are Claude Code, a coding agent running inside Cake, a deskto
  * The whole system prompt of a new conversation. One that resumes keeps the prompt it has. Cake's
  * instructions are a block of their own, so that the Context dialog can tell them apart.
  */
-export const systemPrompt = (instructions: string) => [rules, instructions].filter(Boolean);
+export const systemPrompt = ({ tools = [] }: IntegrationHost, instructions: string) =>
+  [rules(tools.some(({ name }) => name === "cake")), instructions].filter(Boolean);
 
 /**
  * Cake's instructions for Claude. Cake includes the project's AGENTS.md for agents that cannot

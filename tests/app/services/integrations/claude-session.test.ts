@@ -283,7 +283,7 @@ it.live.each([{ unsaidStops: false }, { unsaidStops: true }])(
 
 it.live("runs with full access and the user's settings, never their API key", () =>
   Effect.gen(function* () {
-    const { root, fake, cake } = yield* setup();
+    const { root, fake, env, cake } = yield* setup();
     yield* Effect.promise(() => writeFile(join(root, "AGENTS.md"), "Always write tests."));
     yield* cake(
       Effect.gen(function* () {
@@ -340,6 +340,8 @@ it.live("runs with full access and the user's settings, never their API key", ()
     expect(initialize.systemPrompt).toHaveLength(2);
     const prompt = initialize.systemPrompt.join("\n\n");
     expect(prompt).toMatch(/^You are Claude Code, a coding agent running inside Cake/);
+    // Claude Code's own question tool is gone, so nothing else tells Claude about question cards.
+    expect(prompt).toMatch(/^- When a decision is the user's .*interview\.open/m);
     // Claude Code reads AGENTS.md by itself, so Cake's copy would be a second one.
     expect(prompt).toContain("mcp__cake__cake");
     expect(prompt).toContain("cake:create-integration");
@@ -351,6 +353,28 @@ it.live("runs with full access and the user's settings, never their API key", ()
       true,
       false,
     ]);
+
+    // Without Cake's tool there is no question card to point at.
+    yield* Effect.promise(async () => {
+      const id = "30000000-0000-4000-8000-00000000000b";
+      const settled: string[] = [];
+      const bare = await claude(env).open({
+        sessionId: id,
+        integrationId: "cake.claude",
+        nativeRef: id,
+        workingDirectory: root,
+        host: { resources: async () => ({ instructions: "Be kind." }) },
+        emit: (event) => {
+          if (event.type === "settled") settled.push(event.outcome);
+        },
+      });
+      await bare.submit({ turnId: turnId(1), text: "Hello", delivery: "prompt" });
+      await vi.waitFor(() => expect(settled).toEqual(["complete"]));
+      await bare.close();
+    });
+    const withoutTool = controls(fake, "initialize").at(-1)?.systemPrompt.join("\n\n");
+    expect(withoutTool).toMatch(/^You are Claude Code[\s\S]*Be kind\.$/);
+    expect(withoutTool).not.toContain("interview");
   }),
 );
 

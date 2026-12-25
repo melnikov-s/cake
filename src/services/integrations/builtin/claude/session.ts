@@ -540,7 +540,7 @@ export class ClaudeSession implements IntegrationSession {
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
       systemPrompt: {
         type: "custom",
-        prompt: systemPrompt(instructions),
+        prompt: systemPrompt(host, instructions),
         snapshot: true,
       },
       ...(tools.tools().length ? { mcpServers: { cake: cakeServer(tools) } } : null),
