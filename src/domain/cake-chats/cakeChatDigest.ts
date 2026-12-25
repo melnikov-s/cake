@@ -4,9 +4,11 @@ import {
   addSessionDigestReminder,
   formatSessionDigestReminder,
 } from "../../contracts/cake-chats/session-digest-reminder";
+import type { SessionReport } from "../../contracts/cake-chats/session-report";
 import { sessionReference } from "../../contracts/project-sessions/session-reference";
 import type { CakeSessionHandle } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import { reportMessageId } from "../conversations/reportMessageId";
 
 /**
  * The quiet session inbox rides along as one Cake-owned reminder without changing delivery.
@@ -58,5 +60,24 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
   return {
     text: addSessionDigestReminder(text, reminder),
     digestIds: items.map((item) => item.id),
+    /** For the memory of a permanent chat. An item without a report is a lifecycle fact. */
+    sessionReports: items.flatMap((item): SessionReport[] => {
+      // Items saved before Cake kept the report have only its first line.
+      const report = item.report ?? {
+        text: item.summary,
+        missing: "summary" as const,
+      };
+      return item.autoMergeOutcome || !(item.report || item.resultMessageRef)
+        ? []
+        : [
+            {
+              ...report,
+              id: reportMessageId(item.id),
+              sessionId: item.sessionId,
+              title: item.title,
+              ...(item.resultMessageRef ? { ref: item.resultMessageRef } : null),
+            },
+          ];
+    }),
   };
 });

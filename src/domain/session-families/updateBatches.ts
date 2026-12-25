@@ -186,6 +186,9 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
           notices: [],
           reportNotices: presentation.notices,
           updates: presentation.updates,
+          ...(digest.sessionReports.length && handle.profile === "CakeChatSession"
+            ? { sessionReports: digest.sessionReports }
+            : null),
         },
       });
       yield* storage.closeUpdateBatch(recipientSessionId, turnId);

@@ -68,6 +68,9 @@ export const MemorySearch = Schema.Struct({
   subjectId: Schema.optionalKey(ChatSubjectId),
   project,
   ...MemoryPeriod.fields,
+  agentsOnly: Schema.optionalKey(
+    Schema.Boolean.annotate({ description: "Only messages between agents, up to limit" }),
+  ),
   limit: limit(50),
 });
 export interface MemorySearch extends Schema.Schema.Type<typeof MemorySearch> {}
@@ -76,10 +79,14 @@ export const MemoryDiscussed = Schema.Struct({ project, ...MemoryPeriod.fields }
 export interface MemoryDiscussed extends Schema.Schema.Type<typeof MemoryDiscussed> {}
 
 export const MemoryRead = Schema.Struct({
-  subjectId: ChatSubjectId,
+  subjectId: Schema.optionalKey(ChatSubjectId),
   before: Schema.optionalKey(id),
   limit: limit(100),
-});
+  agentMessageId: Schema.optionalKey(
+    count.annotate({ description: "One message between agents, in full" }),
+  ),
+  offset: Schema.optionalKey(count.annotate({ description: "Only with agentMessageId" })),
+}).check(exactlyOne("subjectId", "agentMessageId"));
 export interface MemoryRead extends Schema.Schema.Type<typeof MemoryRead> {}
 
 /** Dates are text in the user's time zone, because an agent reads them. */
@@ -115,11 +122,47 @@ export const MemoryMessage = Schema.Struct({
 });
 export interface MemoryMessage extends Schema.Schema.Type<typeof MemoryMessage> {}
 
+const agent = Schema.optionalKey(Schema.Struct({ title: Schema.String, link: Schema.String }));
+const agentMessageFields = {
+  /** Between this agent and another. Never the user. */
+  role: Schema.Literal("agent"),
+  /** The other agent: `from` if it wrote this, `to` if this chat's agent did. */
+  from: agent,
+  to: agent,
+  at: Schema.String,
+  /** The turn that received it. */
+  turnId: Schema.optionalKey(Schema.String),
+  ref: Schema.String,
+  chat: messageFields.chat,
+  agentMessageId: count,
+  missing: Schema.optionalKey(Schema.Literals(["withheld", "summary"])),
+};
+export const MemoryAgentMessage = Schema.Struct({
+  ...agentMessageFields,
+  text: Schema.String,
+  totalChars: Schema.optionalKey(count),
+  /** The reply to it, if this page does not list it. */
+  answer: Schema.optionalKey(
+    Schema.Struct({
+      ref: Schema.optionalKey(Schema.String),
+      text: Schema.String,
+      totalChars: Schema.optionalKey(count),
+    }),
+  ),
+});
+export interface MemoryAgentMessage extends Schema.Schema.Type<typeof MemoryAgentMessage> {}
+
 export const MemorySearchResult = Schema.Struct({
   searched: Schema.String,
   timeZone: Schema.String,
   matches: Schema.Array(
     Schema.Struct({ ...messageFields, subjectId: ChatSubjectId, excerpt: Schema.String }),
+  ),
+  /** Kept apart, so that long reports never take the place of what was said to or by the user. */
+  agentMatches: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ ...agentMessageFields, subjectId: ChatSubjectId, excerpt: Schema.String }),
+    ),
   ),
   subjects: Schema.Array(MemorySubject),
 });
@@ -144,8 +187,10 @@ export const MemoryReadResult = Schema.Struct({
   subject: MemorySubject,
   timeZone: Schema.String,
   /** Oldest first within the page. */
-  messages: Schema.Array(MemoryMessage),
+  messages: Schema.Array(Schema.Union([MemoryMessage, MemoryAgentMessage])),
   before: Schema.optionalKey(Schema.String),
+  /** Only when reading one message between agents. */
+  nextOffset: Schema.optionalKey(count),
 });
 export interface MemoryReadResult extends Schema.Schema.Type<typeof MemoryReadResult> {}
 
@@ -157,6 +202,13 @@ export interface StartedWork {
   readonly command: string;
   readonly input: Schema.JsonObject;
   readonly result: Schema.Json;
+}
+
+/** A message that a Cake operation just gave to another agent. */
+export interface SentWork extends StartedWork {
+  readonly toolCallId: string;
+  /** The Pi message that made the call. */
+  readonly assistantEntryId?: string;
 }
 
 /** One permanent chat's access to memory. It knows the chat and the message being answered. */
@@ -173,4 +225,6 @@ export interface ChatMemoryControl {
   voiceTurn?(): boolean;
   /** Files the current message under the to-do of the work it led to. Never fails the work. */
   fileWork(work: StartedWork, signal: AbortSignal): Promise<void>;
+  /** Saves what the agent said to another agent. Never fails the work, nor stops with it. */
+  recordSent(work: SentWork): Promise<void>;
 }

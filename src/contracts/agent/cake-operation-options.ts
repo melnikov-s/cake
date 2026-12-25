@@ -205,6 +205,8 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   projectCanvas?: ProjectCanvasControl;
   /** Permanent chats on ordinary sessions only. */
   chatMemory?: ChatMemoryControl;
+  /** Permanent chats read prompt files before the call, because memory keeps what they said. */
+  snapshotPromptFiles?: CurrentSessionControl["snapshotPromptFiles"];
   /** Why the agent of a permanent chat may only read at the moment, or undefined. */
   chatSource?: { readonly refusal: () => Promise<string | undefined> };
   cakeChatWorktrees?: CakeChatWorktreeControl;

@@ -1,11 +1,14 @@
 import { supportsDelivery } from "./automaticDelivery";
-import { createHash } from "node:crypto";
 import { describeTurnStop, type TurnStop } from "../../contracts/conversations/turn-stop";
 import { appendMessageReferences } from "../../contracts/conversations/message-reference-forwarding";
 import { isReferenceNotification } from "../../contracts/conversations/reference-notification";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import * as completionInbox from "../conversations/completionInbox";
-import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  isCakeChatSessionId,
+  isPermanentChatId,
+} from "../../contracts/cake-chats/cake-chat-identity";
+import { reportMessageId } from "../conversations/reportMessageId";
 import { inheritTaskInputProtection, prepareCoordinatorNotice } from "../conversations/taskInputs";
 import type {
   CakeChatLaunchStatus,
@@ -23,6 +26,7 @@ import {
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import {
   familyMember,
   type FamilyTurn,
@@ -48,16 +52,6 @@ const reportForTurn = (turn: FamilyTurn) =>
 
 const failure = (message: string) =>
   new SessionFamilyStorageError({ operation: "familyLifecycle", message });
-
-/** The report is a new admission, not the worker's input. Reusing that input ID
- * lets the recipient settle the worker's still-pending obligation a second time. */
-const reportMessageId = (turnId: string) => {
-  const bytes = createHash("sha256").update(`cake:automatic-report:${turnId}`).digest();
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = bytes.subarray(0, 16).toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-};
 
 const isCorrelationId = Schema.is(CrossSessionMessageMetadata.fields.threadId);
 /** Saved recovery obligations can predate UUID message correlation (e.g. Durable
@@ -414,6 +408,17 @@ const boundedReferences = (text: string) => {
   return `${flat.slice(0, shown)} [references truncated: showing ${shown} of ${flat.length} characters; the full list is the linked report]`;
 };
 
+/** What a permanent chat remembers of a report that reaches it only as a digest line. */
+const digestReport = Effect.fnUntraced(function* (
+  turn: FamilyTurn,
+  report: SessionCompletionReport | undefined,
+) {
+  if (!report || !isPermanentChatId(turn.senderSessionId)) return undefined;
+  return (yield* (yield* TaskInputStorage).isRecipient(turn.sessionId))
+    ? { text: "", missing: "withheld" as const }
+    : { text: report.text };
+});
+
 const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(function* (
   turn: FamilyTurn,
   spawn?: SpawnedSession,
@@ -423,7 +428,9 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
 ) {
   const report = reportForTurn(turn);
   const status = launchStatus(turn, report);
+  const remembered = yield* digestReport(turn, report);
   yield* completionInbox.queue({
+    ...(remembered ? { report: remembered } : null),
     id: turn.turnId,
     coordinatorSessionId: turn.senderSessionId,
     sessionId: turn.sessionId,
@@ -464,7 +471,9 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
   turn = current;
   yield* queueTurnCompletion(turn, spawn, undefined, false, true);
   const report = reportForTurn(turn);
+  const remembered = yield* digestReport(turn, report);
   yield* storage.digestNotice(turn.turnId, {
+    ...(remembered ? { report: remembered } : null),
     id: turn.turnId,
     coordinatorSessionId: turn.senderSessionId,
     sessionId: turn.sessionId,

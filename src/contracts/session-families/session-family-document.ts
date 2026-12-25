@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
+import { SessionReport } from "../cake-chats/session-report";
 import { SessionPurpose } from "../project-sessions/session-purpose";
 import { MessageReference } from "../conversations/message-reference";
 import { StoredPassiveNotice } from "../conversations/passive-notice";
@@ -170,6 +171,8 @@ export const CoordinatorDigestItem = Schema.Struct({
   status: CakeChatLaunchStatus,
   autoMergeOutcome: Schema.optionalKey(AutoMergeOutcome),
   summary: Schema.String.check(Schema.isMaxLength(2000)),
+  /** The whole report, until the chat that remembers it has it. */
+  report: Schema.optionalKey(Schema.Struct(Struct.pick(SessionReport.fields, ["text", "missing"]))),
   reportedAt: Schema.String,
 });
 export interface CoordinatorDigestItem extends Schema.Schema.Type<typeof CoordinatorDigestItem> {}

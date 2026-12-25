@@ -3,6 +3,7 @@ import type { ChatSubjectView } from "../../contracts/cake-chats/chat-memory";
 import type { ChatMemoryControl } from "../../contracts/cake-chats/chat-memory-operations";
 import type { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
+import { rememberSent } from "./chatAgentMessages";
 import * as filing from "./chatMemoryFiling";
 import * as recall from "./chatMemoryRecall";
 
@@ -38,5 +39,7 @@ export function makeChatMemoryControl({
     todoForSession: (workspacePath, signal) =>
       run(filing.todoForSession(context(), workspacePath), { signal }),
     fileWork: (work, signal) => run(filing.fileWork(context(), work), { signal }),
+    recordSent: (work) =>
+      run(rememberSent(context(), work), { signal: new AbortController().signal }),
   };
 }

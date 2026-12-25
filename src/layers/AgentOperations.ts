@@ -35,6 +35,7 @@ import { createAgentControlOperations } from "../domain/subagents/cake-subagent-
 import {
   createChatMemoryOperations,
   withFiledWork,
+  withRememberedMessages,
 } from "../domain/cake-chats/cake-chat-memory-operations";
 import { createCoordinatorOperations } from "../domain/cake-chats/cake-coordinator-operations";
 import { withChatContextLimit } from "../domain/cake-chats/cake-chat-context-limit-setting";
@@ -334,7 +335,9 @@ export function coordinatorCakeOperations(
         options.allowedCakeOperations.includes(operation.command),
     );
     const offered = [
-      ...(chatMemory ? withFiledWork(definitions, chatMemory) : definitions),
+      ...(chatMemory
+        ? withRememberedMessages(withFiledWork(definitions, chatMemory), chatMemory, options)
+        : definitions),
       ...(options.allowBlockingUserInput ? interviewOperations(options, bridge) : []),
     ];
     return chatSource && !access?.fullControl

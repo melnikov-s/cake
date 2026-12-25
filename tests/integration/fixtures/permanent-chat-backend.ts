@@ -43,6 +43,8 @@ import { IntegrationPlugins } from "../../../src/services/integrations/plugins/I
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
+import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
+import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   fixtureCakeCall,
   fixtureTextReply,
@@ -93,9 +95,10 @@ const withUsage = (reply: string, tokens: number) =>
     "data: [DONE]",
     `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [], usage: { prompt_tokens: tokens, completion_tokens: 5, total_tokens: tokens + 5 } })}\n\ndata: [DONE]`,
   );
+let unscripted = "Done.";
 const server = await startFixtureModelServer({
   assistant: () => {
-    const next = script.shift() ?? { reply: fixtureTextReply("Done.") };
+    const next = script.shift() ?? { reply: fixtureTextReply(unscripted) };
     return next.hold ? undefined : withUsage(next.reply, next.tokens ?? 5_000);
   },
 });
@@ -1079,6 +1082,140 @@ const spoken = Effect.gen(function* () {
   step("recommended to-do");
 });
 
+/** The chat assigns, corrects and hears from a worker, first on Pi and then on Claude. */
+const betweenAgents = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const memory = yield* ChatMemoryStorage;
+  const families = yield* SessionFamilyStorage;
+  const login = "00000000-0000-4000-8000-0000000000b1";
+  const recorded = memory
+    .subjectRecords({ subjectId: login, limit: 50 })
+    .pipe(
+      Effect.map(({ records }) =>
+        records.map(({ _tag, message }) =>
+          _tag === "Agent"
+            ? `${message.direction} ${message.agentTitle}: ${message.text}`
+            : `${message.role}: ${message.text}`,
+        ),
+      ),
+    );
+  const agentMessages = memory
+    .subjectRecords({ subjectId: login, limit: 50 })
+    .pipe(
+      Effect.map(({ records }) =>
+        records.flatMap(({ _tag, message }) => (_tag === "Agent" ? [message] : [])),
+      ),
+    );
+  const asUser = Effect.fn("Test.asUser")(function* (text: string) {
+    yield* sessionChats.deliver(
+      { sessionId: chatId, text, attachments: [], renderUserMessageAsMarkdown: false },
+      "prompt",
+      "human",
+    );
+    yield* idle;
+  });
+  const digested = until("the worker's report waits in the digest", families.state(), (state) =>
+    Boolean(state.coordinatorDigest?.some(({ report }) => report)),
+  );
+  const assign = {
+    command: "sessions.create",
+    input: {
+      workspacePath: project,
+      name: "Login worker",
+      initialPrompt: "Fix the login form. Keep the design.",
+      todoId: login,
+      resultDelivery: "notification",
+    },
+  };
+
+  // The worker answers too, and Cake does not take a bare "Done." for a result.
+  unscripted = "The form keeps its text again, and its tests pass.";
+  script.push({ reply: fixtureCakeCall("assign", assign) });
+  yield* asUser("Please fix the login page");
+  yield* digested;
+  yield* asUser("Any news?");
+  const conversation = [
+    "user: Please fix the login page",
+    "sent Login worker: Fix the login form. Keep the design.",
+    `assistant: ${unscripted}`,
+    "user: Any news?",
+    `received Login worker: ${unscripted}`,
+    `assistant: ${unscripted}`,
+  ];
+  assert.deepEqual(yield* recorded, conversation);
+  const [sent, received] = yield* agentMessages;
+  assert.ok(sent && received);
+  assert.match(sent.ref, /\?message=/);
+  assert.match(received.ref, /\?message=/);
+  assert.ok(received.ref.startsWith(sent.agent));
+  for (const ref of [sent.ref, received.ref]) yield* messageReferences.read({ ref });
+  const behind = yield* readSession({ ref: sent.ref, include: ["messages", "tools"] }, chatId);
+  assert.deepEqual(
+    behind.items.slice(0, 2).map(({ kind }) => kind),
+    ["user", "tool"],
+  );
+  assert.match(behind.items[1]?.text ?? "", /Keep the design/);
+  // The session reads the digest, and its transcript has no second copy of the report.
+  assert.match(lastUser(request()), /Login worker/);
+  step("assignment and report on Pi");
+
+  const worker = sent.agent.slice("cake://session/".length);
+  const report = {
+    sessionId: chatId,
+    text: "Which button, the first or the second?",
+    attachments: [],
+    renderUserMessageAsMarkdown: false,
+    crossSession: {
+      version: 1 as const,
+      messageId: crypto.randomUUID(),
+      threadId: crypto.randomUUID(),
+      sequence: 1,
+      expectsResponse: true,
+      sender: { sessionId: worker, title: "Login worker", kind: "project-session" as const },
+    },
+  };
+  yield* sessionChats.deliver(report, "prompt");
+  yield* idle;
+  assert.deepEqual((yield* recorded).slice(conversation.length), [
+    "received Login worker: Which button, the first or the second?",
+    `assistant: ${unscripted}`,
+  ]);
+  step("question on Pi");
+
+  yield* chat.applyConfiguration(choose(claude));
+  const correction = { sessionId: worker, text: "The second one.", resultDelivery: "ignore" };
+  yield* asUser(`Call ${JSON.stringify({ command: "sessions.send", input: correction })}`);
+  assert.equal((yield* sources).at(-1)?.integration, "cake.claude");
+  const onClaude = {
+    ...report,
+    text: "I changed the second one.",
+    crossSession: { ...report.crossSession, messageId: crypto.randomUUID() },
+  };
+  yield* sessionChats.deliver(onClaude, "prompt");
+  yield* idle;
+  assert.deepEqual(
+    (yield* agentMessages).slice(3).map(({ direction, text }) => `${direction}: ${text}`),
+    ["sent: The second one.", "received: I changed the second one."],
+  );
+  assert.equal((yield* memory.currentSubject(scope))?.id, login);
+  assert.ok(
+    !JSON.stringify(yield* chat.snapshot()).includes("sessionReports"),
+    "The transcript has a second copy of the reports",
+  );
+  step("correction and report on Claude");
+
+  // Cake may not give the chat what a worker with the user's files says, in a digest either.
+  yield* (yield* TaskInputStorage).protectRecipient(worker);
+  const next = { sessionId: worker, text: "Now the logo.", resultDelivery: "notification" };
+  yield* asUser(`Call ${JSON.stringify({ command: "sessions.send", input: next })}`);
+  yield* digested;
+  yield* asUser("Is the logo done?");
+  const withheld = (yield* agentMessages).at(-1);
+  assert.deepEqual([withheld?.missing, withheld?.text], ["withheld", ""]);
+  assert.match(withheld?.ref ?? "", /\?message=/);
+  step("withheld report");
+});
+
 const commentOn = (selectedText: string, comment?: string) => ({
   id: crypto.randomUUID(),
   messageId: "answer",
@@ -1125,6 +1262,7 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     assert.ok(message, "The message was not saved");
     const { messages } = yield* recall.read(context, { subjectId: message.subjectId });
     const read = messages.find((item) => item.turnId === turnId);
+    assert.ok(read?.role !== "agent", "A message between agents took its place");
     assert.ok(read?.ref && message.messageId, `Saved without a ref: ${JSON.stringify(message)}`);
     assert.ok(read.ref.endsWith(message.messageId));
     // The ref is that of a row in the transcript, which shows only what was typed.
@@ -1832,6 +1970,7 @@ type Needs = Effect.Services<
   | typeof interrupted
   | typeof resumed
   | typeof spoken
+  | typeof betweenAgents
   | typeof claudeLimit
   | typeof forkedWork
   | ReturnType<typeof importedChat>
@@ -1931,6 +2070,8 @@ try {
     await backend(instructionsAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "spoken") {
     await backend(spoken);
+  } else if (process.env.CAKE_TEST_PART === "agents") {
+    await backend(betweenAgents);
   } else if (process.env.CAKE_TEST_PART === "claude-limit") {
     await backend(claudeLimit);
     await backend(claudeLimitRestarted);

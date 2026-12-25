@@ -159,7 +159,7 @@ export interface DialogueMessage {
 export const messageText = ({ text, attached }: Pick<ChatMessage, "text" | "attached">) =>
   [text, attached].filter(Boolean).join("\n\n");
 
-const currentTarget = Effect.fn("ChatMemory.currentTarget")(function* (scope: ChatScope) {
+export const currentTarget = Effect.fn("ChatMemory.currentTarget")(function* (scope: ChatScope) {
   const current = yield* (yield* ChatMemoryStorage).currentSubject(scope);
   if (!current) return { _tag: "NewTopic", title: UNTITLED_TOPIC_TITLE } as const;
   return isChatTopicId(current.id)

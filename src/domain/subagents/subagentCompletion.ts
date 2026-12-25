@@ -18,6 +18,7 @@ import * as projectTodoUpdates from "../projects/projectTodoUpdates";
 import {
   boundedReportText,
   SUBAGENT_REPORT_UNREFERENCED_LIMIT,
+  pendingSubagentReport,
   subagentFinalAnswerPart,
   subagentReportRef,
 } from "../../contracts/subagents/subagent-report";
@@ -195,7 +196,6 @@ export const completionReport = (
   result: Pick<SubagentResult, "status" | "parts" | "error">,
 ): PendingReport => {
   const original = subagentFinalAnswerPart(result);
-  const answer = original?.text;
   return {
     id: record.completionId,
     recipientSessionId: record.parentSessionId,
@@ -207,10 +207,7 @@ export const completionReport = (
       status: result.status,
       ...(original ? { messageId: original.entryId ?? original.id } : null),
     },
-    text:
-      result.status === "complete"
-        ? answer || "Subagent completed without a final report."
-        : `Subagent ${result.status}: ${result.error || answer || "No final report was produced."}`,
+    text: pendingSubagentReport(result),
   };
 };
 

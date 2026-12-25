@@ -10,7 +10,10 @@ import {
   Stream,
   Struct,
 } from "effect";
-import type { InternalInput } from "../../contracts/conversations/internal-input";
+import {
+  withoutSessionReports,
+  type InternalInput,
+} from "../../contracts/conversations/internal-input";
 import {
   builtinSlashCommands,
   type ChatConfiguration,
@@ -56,6 +59,7 @@ import type { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ChatSourceRuntime } from "../../services/integrations/chat-source";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
+import { rememberReceived } from "./chatAgentMessages";
 import { describeSubjects, rememberReply, rememberUserMessage, todoTarget } from "./chatMemory";
 import { reportedTodo } from "./chatMemoryFiling";
 import {
@@ -810,7 +814,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const human = isDialogue(input);
     // After a restart the session may already have it. Then it only has to go on.
     const received = !steers && (yield* hasReceived(item.turnId));
-    const plain: RuntimeRecoveryInput = { ...input, delivery: steers ? "steer" : "prompt" };
+    const plain: RuntimeRecoveryInput = {
+      ...input,
+      delivery: steers ? "steer" : "prompt",
+      ...(input.internal ? { internal: withoutSessionReports(input.internal) } : null),
+    };
     const picked = human ? yield* pickedTodo(input) : undefined;
     const read = human && !received ? notes() : Effect.succeed(noNotes);
     const earlier = picked ? undefined : yield* read;
@@ -843,6 +851,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       const given = withContext(plain, added.texts);
       if (!received) yield* handle.submit({ ...given, human });
       else yield* handle.recover([given]);
+      yield* rememberReceived(memoryScope, source.sessionId, input);
       if (given !== plain) {
         if (added.told && added.told !== session.told) {
           session.told = added.told;

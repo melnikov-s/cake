@@ -11,6 +11,7 @@ it.concurrent.each([
   ["instructions", "tells a running session what the user changed, without a new prompt"],
   ["interruptions", "handles reports, steering, side chats, and a restart during a reply"],
   ["spoken", "saves what the agent says while it works, and files its answers to reports"],
+  ["agents", "remembers what its agent and its workers said to each other, on Pi and Claude"],
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
   ["attachments on Pi", "remembers comments and attachments, also without text"],
   ["attachments on Claude", "remembers comments and attachments, also without text"],

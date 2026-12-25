@@ -43,6 +43,13 @@ const currentMessage = Effect.fn("ChatMemory.currentMessage")(function* (context
   return (yield* memory.userMessages(context.scope, yield* executing(context))).at(-1);
 });
 
+/** Without a user message, it is the answer to a worker's report or another automatic input. */
+export const answeredTurn = Effect.fn("ChatMemory.answeredTurn")(function* (
+  context: FilingContext,
+) {
+  return (yield* currentMessage(context))?.turnId ?? (yield* executing(context)).at(-1);
+});
+
 const viewOf = Effect.fnUntraced(function* (subject: ChatSubject | undefined, id: string) {
   const [view] = subject ? yield* describeSubjects([subject]) : [];
   if (!view) return yield* fail(`Unknown subject ${id}`);
@@ -81,8 +88,7 @@ export const setSubject = Effect.fn("ChatMemory.setSubject")(function* (
     const filed = yield* memory.file(scope, turnIds, target);
     return yield* viewOf(filed, filed.id);
   }
-  // Without a user message, it is the answer to a worker's report or another automatic input.
-  const turnId = (yield* currentMessage(context))?.turnId ?? (yield* executing(context)).at(-1);
+  const turnId = yield* answeredTurn(context);
   if (turnId === undefined)
     return yield* fail("Nothing is being answered now. Pass turnIds to move an earlier message.");
   const at = yield* Clock.currentTimeMillis;

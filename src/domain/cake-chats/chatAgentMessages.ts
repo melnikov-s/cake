@@ -1,0 +1,299 @@
+import { Clock, Effect, Option, Schema } from "effect";
+import type { AgentMessageSave } from "../../contracts/cake-chats/chat-memory";
+import type { SentWork } from "../../contracts/cake-chats/chat-memory-operations";
+import {
+  describeCrossSessionMessage,
+  parseCrossSessionMessage,
+  type CrossSessionMessageMetadata,
+} from "../../contracts/conversations/cross-session-message";
+import type { InternalInput } from "../../contracts/conversations/internal-input";
+import {
+  messageReference,
+  parseSessionLink,
+  sessionLink,
+} from "../../contracts/conversations/message-reference";
+import {
+  appendMessageReferences,
+  messageReferencesInText,
+} from "../../contracts/conversations/message-reference-forwarding";
+import { protectedResponseNotice } from "../../contracts/conversations/reference-notification";
+import { SubagentResult } from "../../contracts/subagents/subagent-data";
+import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
+import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
+import type { JsonValue } from "../../contracts/serialization/json-contract";
+import { isEmptySubagentReport, subagentReport } from "../../contracts/subagents/subagent-report";
+import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
+import * as projectTodos from "../projects/projectTodos";
+import { currentTarget, todoTarget } from "./chatMemory";
+import { answeredTurn, type FilingContext } from "./chatMemoryFiling";
+
+type Communication = Pick<
+  AgentMessageSave,
+  "key" | "agent" | "agentTitle" | "text" | "missing" | "ref"
+>;
+
+/** Undefined for a lifecycle notice, which Cake wrote and not an agent. */
+function fromSession(
+  text: string,
+  metadata: CrossSessionMessageMetadata,
+): Communication | undefined {
+  if (metadata.generatedNotice) return undefined;
+  const { messageId, sender, sourceMessageRef } = metadata;
+  const { body } = describeCrossSessionMessage(text, metadata);
+  const withheld = body.startsWith(protectedResponseNotice);
+  const source = sourceMessageRef ?? (withheld ? messageReferencesInText(body)[0] : undefined);
+  const ownLink = source ? appendMessageReferences("", [source]) : "";
+  const said = ownLink && body.endsWith(ownLink) ? body.slice(0, -ownLink.length) : body;
+  const agent = sessionLink(sender.sessionId);
+  return {
+    key: messageId,
+    agent,
+    agentTitle: sender.title,
+    text: withheld ? "" : said,
+    ...(withheld ? { missing: "withheld" } : null),
+    ref: source ?? agent,
+  };
+}
+
+const decodeCompletion = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ...SubagentResult.fields,
+    completionId: Schema.optionalKey(Schema.String),
+  }),
+);
+function fromSubagent(address: string, turnId: string, details: JsonValue) {
+  const result = Option.getOrUndefined(decodeCompletion(details));
+  const report = result && subagentReport(result);
+  if (!result || !report?.text) return undefined;
+  const agent = subagentLink(address, result.handleId);
+  return {
+    key: result.completionId ?? turnId,
+    agent,
+    agentTitle: subagentTaskTitle(result.task),
+    text: report.text,
+    ref: report.ref ?? agent,
+  } satisfies Communication;
+}
+
+/** Everything that other agents said to a chat in one input, however Cake delivered it. */
+export function receivedMessages(
+  address: string,
+  input: { readonly turnId: string; readonly text: string; readonly internal?: InternalInput },
+): readonly Communication[] {
+  const { internal } = input;
+  const envelope = internal ? undefined : parseCrossSessionMessage(input.text);
+  const batch =
+    internal?._tag === "UserWithReminders" ||
+    internal?._tag === "UpdateBatch" ||
+    internal?._tag === "AttentionItem"
+      ? internal
+      : undefined;
+  const updates = internal?._tag === "AgentUpdate" ? [internal.update] : (batch?.updates ?? []);
+  const notices = [
+    ...(batch && "notices" in batch ? batch.notices : []),
+    ...(batch?.reportNotices ?? []),
+  ];
+  const reports = batch && "sessionReports" in batch ? (batch.sessionReports ?? []) : [];
+  const own = sessionLink(address);
+  const found: readonly (Communication | undefined)[] = [
+    envelope && fromSession(envelope.text, envelope.metadata),
+    internal?._tag === "SubagentCompletion"
+      ? fromSubagent(address, input.turnId, internal.details)
+      : undefined,
+    ...updates.map(({ id, text, source }): Communication | undefined => {
+      const worker = parseSubagentLink(source.href);
+      const session = parseSessionLink(source.href);
+      const agent = worker
+        ? subagentLink(worker.parentSessionId, worker.handleId)
+        : session && sessionLink(session.sessionId);
+      // An artifact or widget can also prompt the chat, and speaks for no agent.
+      return agent && !isEmptySubagentReport(text)
+        ? { key: id, agent, agentTitle: source.title, text, ref: source.href }
+        : undefined;
+    }),
+    ...notices.map(({ text, crossSession }) => fromSession(text, crossSession)),
+    ...reports.map(({ id, sessionId, title, ref, text, missing }): Communication => {
+      const agent = sessionLink(sessionId);
+      return {
+        key: id,
+        agent,
+        agentTitle: title,
+        text,
+        ...(missing ? { missing } : null),
+        ref: ref ?? agent,
+      };
+    }),
+  ];
+  return found.flatMap((message) => (message && message.agent !== own ? [message] : []));
+}
+
+const Receipt = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  sessionId: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  handleId: Schema.optionalKey(Schema.String),
+  target: Schema.optionalKey(Schema.Struct({ sessionId: Schema.String })),
+  targetTitle: Schema.optionalKey(Schema.String),
+  messageId: Schema.optionalKey(Schema.String),
+  outcomes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        sessionId: Schema.String,
+        ok: Schema.Boolean,
+        messageId: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+});
+const decodeReceipt = Schema.decodeUnknownOption(Receipt);
+const isText = Schema.is(Schema.NonEmptyString);
+
+/** What an operation sent to other agents. Empty if Cake did not accept it. */
+export const sentMessages = (address: string, work: SentWork): readonly Communication[] =>
+  delivered(address, work).filter(({ agent }) => agent !== sessionLink(address));
+
+function delivered(address: string, work: SentWork): readonly Communication[] {
+  const { command, input, toolCallId, assistantEntryId } = work;
+  const receipt = Option.getOrUndefined(decodeReceipt(work.result));
+  const text = input[sentTextField(command) ?? ""];
+  if (!receipt || receipt.ok === false || !isText(text)) return [];
+  const message = (key: string, agent: string, title?: string): Communication => ({
+    key: `sent:${key}`,
+    agent,
+    agentTitle: title ?? "",
+    text,
+    // Only Pi names the message that made the call. Otherwise the recipient has the original.
+    ref: assistantEntryId ? messageReference(address, assistantEntryId) : agent,
+  });
+  if (receipt.outcomes)
+    return receipt.outcomes.flatMap(({ ok, sessionId, messageId }) =>
+      ok && messageId ? [message(messageId, sessionLink(sessionId))] : [],
+    );
+  const handleId = receipt.handleId ?? input.handleId;
+  if (isText(handleId))
+    return [
+      message(
+        command === "subagents.start" || command === "sessions.fork" ? handleId : toolCallId,
+        subagentLink(address, handleId),
+        command === "subagents.start"
+          ? subagentTaskTitle(text)
+          : isText(input.name)
+            ? input.name
+            : undefined,
+      ),
+    ];
+  const sessionId = receipt.target?.sessionId ?? receipt.sessionId;
+  return sessionId
+    ? [
+        message(
+          receipt.messageId ?? sessionId,
+          sessionLink(sessionId),
+          receipt.targetTitle ?? receipt.title,
+        ),
+      ]
+    : [];
+}
+
+/** The operations that speak to another agent, with the input that holds the words. */
+const sentText = new Map([
+  ["sessions.create", "initialPrompt"],
+  ["sessions.fork", "initialPrompt"],
+  ["sessions.send", "text"],
+  ["sessions.reply", "text"],
+  ["sessions.send-batch", "text"],
+  ["subagents.start", "task"],
+  ["subagents.prompt", "text"],
+  ["subagents.follow-up", "text"],
+]);
+export const sentTextField = (command: string) => sentText.get(command);
+
+/** An automatic report names its session only by ID. */
+const isGenericTitle = (title: string) => !title || /^Session \S+$/.test(title);
+
+const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
+  scope: ChatScope,
+  direction: AgentMessageSave["direction"],
+  carried: Pick<AgentMessageSave, "turnId" | "sourceSessionId">,
+  messages: readonly Communication[],
+) {
+  if (!messages.length) return;
+  const memory = yield* ChatMemoryStorage;
+  const createdAt = yield* Clock.currentTimeMillis;
+  const otherwise = yield* currentTarget(scope);
+  yield* memory.saveAgentMessages(
+    yield* Effect.forEach(
+      messages,
+      Effect.fnUntraced(function* (message) {
+        const worker = parseSubagentLink(message.agent);
+        const sessionId = parseSessionLink(message.agent)?.sessionId;
+        const todo = worker
+          ? yield* projectTodos.ofSubagent(worker.parentSessionId, worker.handleId)
+          : sessionId
+            ? yield* projectTodos.ofSession(sessionId)
+            : undefined;
+        const target = todo && (yield* todoTarget(scope.chatId, todo.id));
+        const linked = todo?.associations.find((link) =>
+          link.kind === "session"
+            ? link.sessionId === sessionId
+            : link.kind === "subagent" && link.handleId === worker?.handleId,
+        )?.title;
+        const agentTitle = isGenericTitle(message.agentTitle)
+          ? ((yield* memory.agentTitle(scope.chatId, message.agent)) ??
+            linked ??
+            (message.agentTitle || (worker ? "Subagent" : `Session ${sessionId}`)))
+          : message.agentTitle;
+        return {
+          ...scope,
+          ...carried,
+          ...message,
+          agentTitle,
+          direction,
+          createdAt,
+          ...(target ? { todo: target } : null),
+          otherwise,
+        } satisfies AgentMessageSave;
+      }),
+    ),
+  );
+});
+
+/** Memory is not what the chat waits for, so a message that cannot be saved stops nothing. */
+const logged = <E extends { readonly message: string }, R>(effect: Effect.Effect<void, E, R>) =>
+  effect.pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Messages between agents were not saved to memory", {
+        error: error.message,
+      }),
+    ),
+  );
+
+export const rememberReceived = Effect.fn("ChatMemory.rememberReceived")(function* (
+  scope: ChatScope,
+  sourceSessionId: string,
+  input: Parameters<typeof receivedMessages>[1],
+) {
+  yield* save(
+    scope,
+    "received",
+    { turnId: input.turnId, sourceSessionId },
+    receivedMessages(scope.sideChatId ?? scope.chatId, input),
+  );
+}, logged);
+
+export const rememberSent = Effect.fn("ChatMemory.rememberSent")(function* (
+  context: FilingContext,
+  work: SentWork,
+) {
+  const { scope } = context;
+  const messages = sentMessages(scope.sideChatId ?? scope.chatId, work);
+  if (!messages.length) return;
+  const source = (yield* (yield* ChatMemoryStorage).sources(scope)).at(-1);
+  if (!source) return;
+  const turnId = yield* answeredTurn(context);
+  yield* save(
+    scope,
+    "sent",
+    { ...(turnId ? { turnId } : null), sourceSessionId: source.sessionId },
+    messages,
+  );
+}, logged);

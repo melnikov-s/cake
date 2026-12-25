@@ -6,6 +6,7 @@ import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqli
 import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
 import type { ChatGuidance } from "../../contracts/cake-chats/chat-context";
 import {
+  AgentMessage,
   CHAT_TOPIC_TITLE_MAX,
   ChatMemoryError,
   ChatMessage,
@@ -14,10 +15,13 @@ import {
   ChatSourceSetup,
   ChatSubject,
   isChatTopicId,
+  type AgentMessageMatch,
+  type AgentMessageSave,
   type ChatMemoryMatch,
   type ChatMessagePage,
   type ChatMessageSave,
   type ChatNoteSave,
+  type ChatRecordPage,
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
@@ -50,9 +54,10 @@ interface ChatActivity {
 type Result<A> = Effect.Effect<A, ChatMemoryError>;
 
 /**
- * The only copy of permanent chat dialogue that Cake owns. User and assistant text, and what the
- * user attached to it: tool calls and reasoning stay in the source sessions. Policy (what to save,
- * when to start a new session, who may read) belongs to the domain.
+ * The only copy of permanent chat dialogue that Cake owns. User and assistant text, what the user
+ * attached to it, and what the agent and other agents said to each other: tool calls and reasoning
+ * stay in the source sessions. Policy (what to save, when to start a new session, who may read)
+ * belongs to the domain.
  *
  * Reads about a chat cover its own messages, and messages that any permanent chat filed under
  * one of its to-dos. Only a side chat itself can see its dialogue until it is merged.
@@ -94,6 +99,8 @@ export class ChatMemoryStorage extends Context.Service<
       messages: readonly ChatMessageSave[],
       configuration?: SessionChatConfiguration,
     ) => Result<void>;
+    /** Saves what agents said to each other. Saving a key again only replaces a missing text. */
+    readonly saveAgentMessages: (messages: readonly AgentMessageSave[]) => Result<void>;
     /** Files a turn before or while it has messages, so that later ones follow. `opened` means that
      * the user chose this subject, which makes it the chat's current one. */
     readonly placeTurn: (
@@ -139,6 +146,36 @@ export class ChatMemoryStorage extends Context.Service<
       readonly before?: string;
       readonly limit: number;
     }) => Result<ChatMessagePage>;
+    /** The same with what agents said to each other. */
+    readonly subjectRecords: (input: {
+      readonly subjectId: string;
+      readonly sideChatId?: string;
+      readonly before?: string;
+      readonly limit: number;
+    }) => Result<ChatRecordPage>;
+    /** Best match first. */
+    readonly searchAgentMessages: (input: {
+      readonly scope: ChatScope;
+      readonly query: string;
+      readonly subjectId?: string;
+      readonly period?: Period;
+      readonly limit: number;
+    }) => Result<readonly AgentMessageMatch[]>;
+    readonly agentMessage: (id: number, sideChatId?: string) => Result<AgentMessage | undefined>;
+    /** What the chat's agent sent with the message of this link. */
+    readonly sentMessage: (ref: string, sideChatId?: string) => Result<AgentMessage | undefined>;
+    /** The last title under which the chat knew this agent. */
+    readonly agentTitle: (chatId: string, agent: string) => Result<string | undefined>;
+    /** Those of these subjects that hold messages between agents, but no dialogue. */
+    readonly undiscussedSubjects: (
+      ids: readonly string[],
+      sideChatId?: string,
+    ) => Result<readonly ChatSubject[]>;
+    /** The final reply of each of these turns that has one. */
+    readonly replies: (
+      chatId: string,
+      turnIds: readonly string[],
+    ) => Result<readonly ChatMessage[]>;
     readonly message: (chatId: string, messageId: string) => Result<ChatMessage | undefined>;
     /** The user messages of these turns, oldest first. An automatic input is not one. */
     readonly userMessages: (
@@ -185,7 +222,33 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 1;
+const version = 2;
+/** Version 2 added these. Nothing that version 1 saved changes. */
+const agentMessageSchema = `
+  CREATE TABLE agent_messages (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL, chat_id TEXT NOT NULL, side_chat_id TEXT,
+    direction TEXT NOT NULL CHECK (direction IN ('sent', 'received')),
+    agent TEXT NOT NULL, agent_title TEXT NOT NULL, text TEXT NOT NULL,
+    missing TEXT CHECK (missing IN ('withheld', 'summary')),
+    created_at INTEGER NOT NULL, turn_id TEXT,
+    source_session_id TEXT NOT NULL REFERENCES sources(session_id), ref TEXT NOT NULL,
+    subject_id TEXT NOT NULL REFERENCES subjects(id),
+    follows_turn INTEGER NOT NULL CHECK (follows_turn IN (0, 1)), UNIQUE (chat_id, key)
+  ) STRICT;
+  CREATE INDEX agent_messages_by_subject ON agent_messages(subject_id, created_at);
+  CREATE INDEX agent_messages_by_turn ON agent_messages(chat_id, turn_id);
+  CREATE INDEX agent_messages_by_agent ON agent_messages(chat_id, agent);
+  CREATE VIRTUAL TABLE agent_message_text USING fts5(
+    text, content='agent_messages', content_rowid='id', tokenize='unicode61'
+  );
+  CREATE TRIGGER agent_messages_added AFTER INSERT ON agent_messages BEGIN
+    INSERT INTO agent_message_text(rowid, text) VALUES (new.id, new.text);
+  END;
+  CREATE TRIGGER agent_messages_changed AFTER UPDATE OF text ON agent_messages BEGIN
+    INSERT INTO agent_message_text(agent_message_text, rowid, text)
+      VALUES ('delete', old.id, old.text);
+    INSERT INTO agent_message_text(rowid, text) VALUES (new.id, new.text);
+  END;`;
 const schema = `
   CREATE TABLE sources (
     session_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, side_chat_id TEXT,
@@ -248,7 +311,11 @@ function openDatabase(path: string) {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     const saved = Number(db.prepare("PRAGMA user_version").get()?.user_version);
     if (saved > version) throw new Error("It was saved by a newer version of Cake");
-    if (saved === 0) db.exec(`BEGIN; ${schema} PRAGMA user_version = ${version}; COMMIT;`);
+    if (saved < version)
+      db.exec(
+        `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${agentMessageSchema}
+         PRAGMA user_version = ${version}; COMMIT;`,
+      );
     return db;
   } catch (error) {
     db.close();
@@ -294,6 +361,7 @@ function decodeMessage(row: Record<string, SQLOutputValue | boolean>): ChatMessa
         attached: message.text.slice(at + divider.length),
       };
 }
+const decodeAgentMessage = Schema.decodeUnknownSync(AgentMessage);
 const decodeNote = Schema.decodeUnknownSync(ChatNote);
 const decodePlacement = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -313,6 +381,9 @@ const sourceColumns = `session_id AS sessionId, chat_id AS chatId, side_chat_id 
 const messageColumns = `m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, m.text,
   m.created_at AS createdAt, m.turn_id AS turnId, m.source_session_id AS sourceSessionId,
   m.message_id AS messageId, m.interim, m.subject_id AS subjectId`;
+const agentMessageColumns = `m.id, m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId,
+  m.direction, m.agent, m.agent_title AS agentTitle, m.text, m.missing, m.created_at AS createdAt,
+  m.turn_id AS turnId, m.source_session_id AS sourceSessionId, m.ref, m.subject_id AS subjectId`;
 const subjectColumns = `s.id, s.kind, s.chat_id AS chatId, s.title,
   min(m.created_at) AS firstMessageAt, max(m.created_at) AS lastMessageAt,
   count(*) AS messageCount`;
@@ -326,6 +397,13 @@ const memoryOf = ({ chatId, sideChatId }: ChatScope) =>
   [sideChatId ?? null, chatId, chatId] satisfies SQLInputValue[];
 const newestFirst = "max(coalesce(m.merged_at, m.created_at)) DESC, max(m.id) DESC";
 
+const recordCursorPattern = /^(\d+)-([01])-(\d+)$/;
+function readRecordCursor(cursor: string) {
+  const [, at, agent, id] = recordCursorPattern.exec(cursor) ?? [];
+  if (at === undefined || agent === undefined || id === undefined)
+    throw new Error("Unknown page cursor");
+  return [Number(at), Number(agent), Number(id)] as const;
+}
 const cursorPattern = /^(\d+)-(\d+)$/;
 function readCursor(cursor: string) {
   const [, at, id] = cursorPattern.exec(cursor) ?? [];
@@ -400,6 +478,7 @@ function makeOperations(db: DatabaseSync) {
       .prepare(
         `DELETE FROM subjects WHERE kind = 'topic'
            AND NOT EXISTS (SELECT 1 FROM messages WHERE subject_id = subjects.id)
+           AND NOT EXISTS (SELECT 1 FROM agent_messages WHERE subject_id = subjects.id)
            AND NOT EXISTS (SELECT 1 FROM turn_subjects WHERE subject_id = subjects.id)`,
       )
       .run();
@@ -420,22 +499,40 @@ function makeOperations(db: DatabaseSync) {
   };
   const currentId = (scope: ChatScope) =>
     newestTurnSubject(scope) ?? newestTurnSubject({ chatId: scope.chatId });
-  const messageSubject = (message: ChatMessageSave) => {
-    const { subject, chatId, turnId } = message;
-    if (subject._tag !== "SameTurn") return resolveTarget(chatId, subject);
+  /** Where the rest of the turn is, if it has a subject yet. */
+  const turnSubject = (scope: ChatScope, turnId: string | undefined) => {
+    const { chatId } = scope;
     const sibling = db
       .prepare(
         `SELECT subject_id AS id FROM messages WHERE chat_id = ? AND side_chat_id IS ? AND turn_id = ?
          ORDER BY id DESC LIMIT 1`,
       )
-      .get(...inScope(message), turnId ?? null);
+      .get(...inScope(scope), turnId ?? null);
     const placed = db
       .prepare("SELECT subject_id AS id FROM turn_subjects WHERE chat_id = ? AND turn_id = ?")
       .get(chatId, turnId ?? null);
-    return (
-      decodeId(sibling)?.id ?? decodeId(placed)?.id ?? resolveTarget(chatId, subject.otherwise)
-    );
+    const follower = db
+      .prepare(
+        `SELECT subject_id AS id FROM agent_messages WHERE chat_id = ? AND side_chat_id IS ?
+           AND turn_id = ? AND follows_turn = 1 ORDER BY id DESC LIMIT 1`,
+      )
+      .get(...inScope(scope), turnId ?? null);
+    return decodeId(sibling)?.id ?? decodeId(placed)?.id ?? decodeId(follower)?.id;
   };
+  const messageSubject = (message: ChatMessageSave) => {
+    const { subject, chatId, turnId } = message;
+    return subject._tag === "SameTurn"
+      ? (turnSubject(message, turnId) ?? resolveTarget(chatId, subject.otherwise))
+      : resolveTarget(chatId, subject);
+  };
+  /** Messages between agents that have no to-do of their own go where their turn goes. */
+  const moveFollowers = (scope: ChatScope, turnIds: readonly string[], subjectId: string) =>
+    db
+      .prepare(
+        `UPDATE agent_messages SET subject_id = ? WHERE chat_id = ? AND side_chat_id IS ?
+           AND follows_turn = 1 AND turn_id IN (SELECT value FROM json_each(?))`,
+      )
+      .run(subjectId, ...inScope(scope), JSON.stringify(turnIds));
   /** Must run in a transaction: the note and what it reports go together. */
   const insertNote = ({ key, chatId, createdAt, title, detail, text, todoIds }: ChatNoteSave) => {
     db.prepare(
@@ -556,6 +653,45 @@ function makeOperations(db: DatabaseSync) {
         decodeSource(row),
       )[0],
     save: (messages: readonly ChatMessageSave[]) => transaction(() => saveMessages(messages)),
+    saveAgentMessages: (messages: readonly AgentMessageSave[]) =>
+      transaction(() => {
+        for (const message of messages) {
+          const known = db
+            .prepare("SELECT 1 FROM agent_messages WHERE chat_id = ? AND key = ?")
+            .get(message.chatId, message.key);
+          if (known) {
+            if (message.missing) continue;
+            db.prepare(
+              `UPDATE agent_messages SET text = ?, ref = ?, missing = NULL
+               WHERE chat_id = ? AND key = ? AND missing IS NOT NULL`,
+            ).run(message.text, message.ref, message.chatId, message.key);
+            continue;
+          }
+          const { chatId, turnId, todo, otherwise } = message;
+          const subjectId = todo
+            ? resolveTarget(chatId, todo)
+            : (turnSubject(message, turnId) ?? resolveTarget(chatId, otherwise));
+          db.prepare(
+            `INSERT INTO agent_messages(key, chat_id, side_chat_id, direction, agent, agent_title,
+               text, missing, created_at, turn_id, source_session_id, ref, subject_id, follows_turn)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            message.key,
+            ...inScope(message),
+            message.direction,
+            message.agent,
+            message.agentTitle,
+            message.text,
+            message.missing ?? null,
+            message.createdAt,
+            turnId ?? null,
+            message.sourceSessionId,
+            message.ref,
+            subjectId,
+            todo ? 0 : 1,
+          );
+        }
+      }),
     importSource: (
       source: ChatSource,
       messages: readonly ChatMessageSave[],
@@ -583,6 +719,7 @@ function makeOperations(db: DatabaseSync) {
         db.prepare(
           "UPDATE messages SET subject_id = ? WHERE chat_id = ? AND side_chat_id IS ? AND turn_id = ?",
         ).run(id, ...inScope(scope), turnId);
+        moveFollowers(scope, [turnId], id);
         dropEmptyTopics();
         const [subject] = subjects([id], scope.sideChatId);
         if (subject) return subject;
@@ -606,6 +743,7 @@ function makeOperations(db: DatabaseSync) {
           `UPDATE turn_subjects SET subject_id = ? WHERE chat_id = ?
              AND turn_id IN (SELECT value FROM json_each(?))`,
         ).run(id, scope.chatId, JSON.stringify(turnIds));
+        moveFollowers(scope, turnIds, id);
         dropEmptyTopics();
         return requireSubject(id, scope.sideChatId);
       }),
@@ -614,7 +752,7 @@ function makeOperations(db: DatabaseSync) {
         if (!isChatTopicId(topicId)) throw new Error("Only a topic can be moved");
         const topic = requireSubject(topicId);
         const id = resolveTarget(topic.chatId, target);
-        for (const table of ["messages", "turn_subjects"])
+        for (const table of ["messages", "agent_messages", "turn_subjects"])
           db.prepare(`UPDATE ${table} SET subject_id = ? WHERE subject_id = ?`).run(id, topicId);
         dropEmptyTopics();
         return requireSubject(id);
@@ -708,6 +846,117 @@ function makeOperations(db: DatabaseSync) {
           : null),
       };
     },
+    searchAgentMessages({
+      scope,
+      query,
+      subjectId,
+      period,
+      limit,
+    }: Parameters<
+      ChatMemoryStorage["Service"]["searchAgentMessages"]
+    >[0]): readonly AgentMessageMatch[] {
+      const expression = textSearchQuery(query);
+      if (!expression) return [];
+      return all(
+        `SELECT ${agentMessageColumns},
+           snippet(agent_message_text, 0, '', '', '…', 48) AS excerpt
+         FROM agent_message_text JOIN agent_messages m ON m.id = agent_message_text.rowid
+           JOIN subjects s ON s.id = m.subject_id
+         WHERE agent_message_text MATCH ? AND ${inMemory} AND (? IS NULL OR s.id = ?)
+           AND m.created_at >= ? AND m.created_at < ?
+         ORDER BY bm25(agent_message_text), m.created_at DESC LIMIT ?`,
+        expression,
+        ...memoryOf(scope),
+        subjectId ?? null,
+        subjectId ?? null,
+        period?.from ?? 0,
+        period?.to ?? Number.MAX_SAFE_INTEGER,
+        limit,
+      ).map(({ excerpt, ...row }) => ({
+        message: decodeAgentMessage(row),
+        excerpt: String(excerpt),
+      }));
+    },
+    subjectRecords({
+      subjectId,
+      sideChatId,
+      before,
+      limit,
+    }: Parameters<ChatMemoryStorage["Service"]["subjectRecords"]>[0]): ChatRecordPage {
+      const cursor =
+        before === undefined ? [Number.MAX_SAFE_INTEGER, 0, 0] : readRecordCursor(before);
+      const place = (agent: 0 | 1) =>
+        `SELECT m.created_at AS at, ${agent} AS agent, m.id FROM ${agent ? "agent_messages" : "messages"} m
+         WHERE ${visible} AND m.subject_id = ?`;
+      const rows = all(
+        `SELECT * FROM (${place(0)} UNION ALL ${place(1)}) WHERE (at, agent, id) < (?, ?, ?)
+         ORDER BY at DESC, agent DESC, id DESC LIMIT ?`,
+        sideChatId ?? null,
+        subjectId,
+        sideChatId ?? null,
+        subjectId,
+        ...cursor,
+        limit + 1,
+      );
+      const page = rows.slice(0, limit);
+      const oldest = page.at(-1);
+      const records = page.toReversed().map(({ agent, id }) => {
+        const [row = {}] = agent
+          ? all(`SELECT ${agentMessageColumns} FROM agent_messages m WHERE m.id = ?`, Number(id))
+          : all(`SELECT ${messageColumns} FROM messages m WHERE m.id = ?`, Number(id));
+        return agent
+          ? ({ _tag: "Agent", message: decodeAgentMessage(row) } as const)
+          : ({ _tag: "Dialogue", message: decodeMessage(row) } as const);
+      });
+      return {
+        records,
+        ...(rows.length > limit && oldest
+          ? { before: [oldest.at, oldest.agent, oldest.id].join("-") }
+          : null),
+      };
+    },
+    agentMessage: (id: number, sideChatId?: string) =>
+      all(
+        `SELECT ${agentMessageColumns} FROM agent_messages m WHERE m.id = ? AND ${visible}`,
+        id,
+        sideChatId ?? null,
+      ).map((row) => decodeAgentMessage(row))[0],
+    sentMessage: (ref: string, sideChatId?: string) =>
+      all(
+        `SELECT ${agentMessageColumns} FROM agent_messages m
+         WHERE m.ref = ? AND m.direction = 'sent' AND ${visible} LIMIT 1`,
+        ref,
+        sideChatId ?? null,
+      ).map((row) => decodeAgentMessage(row))[0],
+    agentTitle(chatId: string, agent: string) {
+      const row = db
+        .prepare(
+          `SELECT agent_title AS title FROM agent_messages WHERE chat_id = ? AND agent = ?
+           ORDER BY id DESC LIMIT 1`,
+        )
+        .get(chatId, agent);
+      return row ? String(row.title) : undefined;
+    },
+    undiscussedSubjects: (ids: readonly string[], sideChatId?: string) =>
+      all(
+        `SELECT ${subjectColumns} FROM agent_messages m JOIN subjects s ON s.id = m.subject_id
+         WHERE ${visible} AND s.id IN (SELECT value FROM json_each(?))
+           AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.subject_id = s.id
+             AND (d.side_chat_id IS NULL OR d.side_chat_id = ?))
+         GROUP BY s.id`,
+        sideChatId ?? null,
+        JSON.stringify(ids),
+        sideChatId ?? null,
+      ).map((row) => decodeSubject(row)),
+    replies: (chatId: string, turnIds: readonly string[]) =>
+      all(
+        `SELECT ${messageColumns} FROM messages m WHERE m.id IN (
+           SELECT max(id) FROM messages WHERE chat_id = ? AND role = 'assistant'
+             AND interim IS NULL AND turn_id IN (SELECT value FROM json_each(?))
+           GROUP BY turn_id)`,
+        chatId,
+        JSON.stringify(turnIds),
+      ).map((row) => decodeMessage(row)),
     message: (chatId: string, messageId: string) =>
       all(
         `SELECT ${messageColumns} FROM messages m WHERE m.chat_id = ? AND m.message_id = ?
@@ -779,6 +1028,9 @@ function makeOperations(db: DatabaseSync) {
         db.prepare(
           "UPDATE messages SET side_chat_id = NULL, merged_at = ? WHERE chat_id = ? AND side_chat_id = ?",
         ).run(mergedAt, chatId, sideChatId);
+        db.prepare(
+          "UPDATE agent_messages SET side_chat_id = NULL WHERE chat_id = ? AND side_chat_id = ?",
+        ).run(chatId, sideChatId);
         return subjects(ids);
       }),
     addSideChatTodo(scope: Required<ChatScope>, todoId: string) {
@@ -911,6 +1163,14 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         subjectsDiscussed: effect("subjectsDiscussed"),
         search: effect("search"),
         subjectMessages: effect("subjectMessages"),
+        saveAgentMessages: effect("saveAgentMessages"),
+        subjectRecords: effect("subjectRecords"),
+        searchAgentMessages: effect("searchAgentMessages"),
+        agentMessage: effect("agentMessage"),
+        sentMessage: effect("sentMessage"),
+        agentTitle: effect("agentTitle"),
+        undiscussedSubjects: effect("undiscussedSubjects"),
+        replies: effect("replies"),
         message: effect("message"),
         userMessages: effect("userMessages"),
         turns: effect("turns"),

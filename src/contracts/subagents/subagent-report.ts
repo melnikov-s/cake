@@ -19,9 +19,32 @@ export function subagentFinalAnswerPart(result: Pick<SubagentResult, "parts">) {
     .at(-1);
 }
 
-function subagentFinalAnswer(result: SubagentResult): string | undefined {
-  return subagentFinalAnswerPart(result)?.text;
+const NO_REPORT = "No final report was produced.";
+const NO_ANSWER = "Subagent completed without a final report.";
+export const isEmptySubagentReport = (text: string) =>
+  text === NO_ANSWER || text.endsWith(` ${NO_REPORT}`);
+
+/** What a worker hands back, without a limit. The text is absent if it produced none. A failed
+ * worker's last text is mid-task narration, not a report, so its error comes first. */
+export function subagentReport(
+  result: Pick<SubagentResult, "parts" | "status" | "error" | "reportRef">,
+) {
+  const answer = subagentFinalAnswerPart(result)?.text.trim();
+  const error = result.error?.trim();
+  const text = (result.status === "error" ? error || answer : answer || error) || undefined;
+  // The ref names the final answer, so it describes the report only when the answer is the report.
+  return { text, ref: text !== undefined && text === answer ? result.reportRef : undefined };
 }
+
+/** A worker's report as it waits in its parent's inbox. */
+export const pendingSubagentReport = (
+  result: Pick<SubagentResult, "parts" | "status" | "error">,
+) => {
+  const answer = subagentFinalAnswerPart(result)?.text;
+  return result.status === "complete"
+    ? answer || NO_ANSWER
+    : `Subagent ${result.status}: ${result.error || answer || NO_REPORT}`;
+};
 
 /** Report text inlined into the parent's model context; the full answer stays readable by ref. */
 const SUBAGENT_REPORT_INLINE_LIMIT = 4_000;
@@ -58,15 +81,8 @@ export function subagentCompletionMessage(value: JsonValue): string {
   if (Option.isNone(decoded)) return "A background subagent finished, but its report was invalid.";
 
   const result = decoded.value;
-  const finalAnswer = subagentFinalAnswer(result)?.trim();
   const heading = `Background subagent ${result.status}: ${result.task.slice(0, 500)}`;
-  // A failed worker's last text is mid-task narration, not a report; lead with why it failed.
-  const report =
-    (result.status === "error"
-      ? result.error?.trim() || finalAnswer
-      : finalAnswer || result.error?.trim()) || "No final report was produced.";
-  // The ref names the final answer, so it describes the report only when the answer is the report.
-  const ref = report === finalAnswer ? result.reportRef : undefined;
+  const { text: report = NO_REPORT, ref } = subagentReport(result);
   const body = boundedReportText(
     report,
     ref ? SUBAGENT_REPORT_INLINE_LIMIT : SUBAGENT_REPORT_UNREFERENCED_LIMIT,

@@ -70,10 +70,10 @@ export function createSessionSendBatchOperation(
           const result = await send({ ...shared, sessionId }, signal, runtime.assistantEntryId);
           const receipt = Schema.decodeUnknownOption(SessionSendBatchReceipt)(result);
           if (Option.isSome(receipt)) {
-            const { messageId, threadId, turnId, delivery, status } = receipt.value;
+            const { target, messageId, threadId, turnId, delivery, status } = receipt.value;
             firstReceipt ??= receipt.value;
             outcomes.push({
-              sessionId,
+              sessionId: target?.sessionId ?? sessionId,
               ok: true,
               messageId,
               ...(threadId ? { threadId } : null),

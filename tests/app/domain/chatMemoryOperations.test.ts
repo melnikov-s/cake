@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import type { CakeOperationOptions } from "../../../src/contracts/agent/cake-operation-options";
 import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import type { ProjectTodoControl } from "../../../src/contracts/projects/project-todos";
@@ -47,7 +48,11 @@ const agents: Record<string, (options: CakeOperationOptions) => Invoke> = {
       (
         await registry.invoke(
           { command, input },
-          { runtime: { sessionId: chat.chatId }, toolCallId: "call", signal },
+          {
+            runtime: { sessionId: chat.chatId, assistantEntryId: "entry-1" },
+            toolCallId: "call",
+            signal,
+          },
         )
       ).json;
   },
@@ -65,6 +70,18 @@ const agents: Record<string, (options: CakeOperationOptions) => Invoke> = {
     return async (command, input) =>
       Schema.decodeUnknownSync(Schema.Json)(await cake.execute({ command, input }, signal));
   },
+};
+
+const sessionReceipt = (command: string, text: JsonValue | undefined): JsonValue => {
+  if (command !== "sessions.send") return { sessionId: "worker" };
+  if (text === "Refused") return { ok: false, command, error: "No such session" };
+  return {
+    ok: true,
+    command,
+    target: { sessionId: "worker" },
+    targetTitle: "Toolbar worker",
+    messageId: "sent-1",
+  };
 };
 
 /** The current message is turn t1, filed under topic-start with a saved reply. */
@@ -99,13 +116,15 @@ const withAgent = <A, E>(
         projectTodos,
         globalControl: {
           tools: cakeChatControlTools(),
-          async invoke({ arguments: input }) {
-            created.push(
-              Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(input),
+          async invoke({ name, arguments: input }) {
+            const given = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(
+              input,
             );
-            return { sessionId: "worker" };
+            created.push(given);
+            return sessionReceipt(name, given.text);
           },
         },
+        snapshotPromptFiles: async (text, files) => `${text}\n[${files.join()}] Icons are 16 px.`,
         chatMemory: {
           ...makeChatMemoryControl({
             scope: chat,
@@ -136,7 +155,53 @@ const said = Effect.fnUntraced(function* (subjectId: string) {
   return page.messages.map(({ text }) => text);
 });
 
-describe.each(Object.entries(agents))("memory operations for %s", (_name, agent) => {
+const sentRecords = Effect.fnUntraced(function* (subjectId: string) {
+  const page = yield* (yield* ChatMemoryStorage).subjectRecords({ subjectId, limit: 10 });
+  return page.records.flatMap(({ _tag, message }) => (_tag === "Agent" ? [message] : []));
+});
+
+describe.each(Object.entries(agents))("memory operations for %s", (name, agent) => {
+  it.effect("remembers the assignment and the correction it sends, as the worker gets them", () =>
+    withAgent(agent, (invoke, created) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(20);
+        const { id } = yield* todos.create(project, { title: "Fix toolbar", description: "" });
+        yield* invoke("sessions.create", {
+          workspacePath: project,
+          name: "Toolbar worker",
+          initialPrompt: "Fix the spacing.",
+          promptFiles: ["notes.md"],
+          todoId: id,
+        });
+        // Here the control is a stand-in, so nothing links the session to the to-do.
+        yield* invoke("sessions.send", { sessionId: "worker", text: "Use 8 px instead." });
+        yield* invoke("sessions.send", { sessionId: "worker", text: "Refused" });
+        expect(created[0]).toMatchObject({
+          initialPrompt: "Fix the spacing.\n[notes.md] Icons are 16 px.",
+        });
+        expect(created[0]).not.toHaveProperty("promptFiles");
+        // Only Pi tells which message made the call.
+        const ref =
+          name === "Pi"
+            ? `cake://session/${encodeURIComponent(chat.chatId)}?message=entry-1`
+            : "cake://session/worker";
+        const to = { direction: "sent", agent: "cake://session/worker", turnId: "t1", ref };
+        expect(yield* sentRecords(id)).toMatchObject([
+          { ...to, text: "Fix the spacing.\n[notes.md] Icons are 16 px." },
+          { ...to, agentTitle: "Toolbar worker", text: "Use 8 px instead." },
+        ]);
+        expect(yield* invoke("memory.read", { subjectId: id })).toMatchObject({
+          messages: [
+            { role: "user", text: "question t1" },
+            { role: "assistant" },
+            { role: "agent", to: { link: "cake://session/worker" } },
+            { role: "agent", to: { title: "Toolbar worker" }, text: "Use 8 px instead." },
+          ],
+        });
+      }),
+    ),
+  );
+
   it.effect("files, finds and reads", () =>
     withAgent(agent, (invoke) =>
       Effect.gen(function* () {

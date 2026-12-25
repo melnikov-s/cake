@@ -5,10 +5,13 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import {
   ChatMemoryError,
+  type AgentMessage,
   type ChatMessage,
+  type ChatRecordPage,
   type ChatSubjectView,
 } from "../../contracts/cake-chats/chat-memory";
 import type {
+  MemoryAgentMessage,
   MemoryDiscussed,
   MemoryDiscussedResult,
   MemoryMessage,
@@ -39,6 +42,11 @@ const SUBJECTS = 100;
 /** Text on one page, so that reading a long subject cannot fill the context at once. */
 const PAGE_CHARS = 20_000;
 const MESSAGE_CHARS = 6_000;
+/** Enough to follow the conversation. Reading one by its ID has the rest. */
+const AGENT_CHARS = 1_500;
+const EXACT_CHARS = 20_000;
+const ANSWER_CHARS = 600;
+const AGENT_MATCHES = 5;
 const CAKE_CHAT_NAME = "Cake Chat";
 
 const fail = (operation: string, message: string) => new ChatMemoryError({ operation, message });
@@ -121,17 +129,42 @@ const messageRow = Effect.fnUntraced(function* (
   });
 });
 
+const agentRow = Effect.fnUntraced(function* (scope: ChatScope, clock: ChatClock) {
+  const names = new Map((yield* memories()).map(({ chatId, name }) => [chatId, name]));
+  return (message: AgentMessage) => {
+    const { id, direction, agent, agentTitle, createdAt, turnId, ref, chatId, missing } = message;
+    const other = { title: agentTitle, link: agent };
+    return {
+      role: "agent" as const,
+      ...(direction === "sent" ? { to: other } : { from: other }),
+      at: chatDate(createdAt, clock),
+      ...(turnId && direction === "received" ? { turnId } : null),
+      ref,
+      ...(chatId === scope.chatId ? null : { chat: names.get(chatId) ?? "a removed project" }),
+      agentMessageId: id,
+      ...(missing ? { missing } : null),
+    };
+  };
+});
+
+/** Also those that only messages between agents are filed under. */
+const recalledSubjects = Effect.fnUntraced(function* (ids: readonly string[], scope: ChatScope) {
+  const memory = yield* ChatMemoryStorage;
+  return [
+    ...(yield* memory.subjects(ids, scope.sideChatId)),
+    ...(yield* memory.undiscussedSubjects(ids, scope.sideChatId)),
+  ];
+});
+
 /** Views of these subjects with the dates of all their messages, by ID. */
 const subjectViews = Effect.fnUntraced(function* (ids: readonly string[], scope: ChatScope) {
-  const views = yield* describeSubjects(
-    yield* (yield* ChatMemoryStorage).subjects(ids, scope.sideChatId),
-  );
+  const views = yield* describeSubjects(yield* recalledSubjects(ids, scope));
   return new Map<string, ChatSubjectView>(views.map((view) => [view.id, view]));
 });
 
 /** A subject belongs to one project, so naming it says which. */
 const memoryOfSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId: string) {
-  const [subject] = yield* (yield* ChatMemoryStorage).subjects([subjectId], scope.sideChatId);
+  const [subject] = yield* recalledSubjects([subjectId], scope);
   if (!subject) return yield* fail("search", `No messages are filed under ${subjectId}`);
   const [view] = yield* describeSubjects([subject]);
   return {
@@ -142,7 +175,7 @@ const memoryOfSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId
 
 export const search = Effect.fn("ChatMemory.search")(function* (
   context: RecallContext,
-  { query, subjectId, project, limit = MATCHES, ...days }: MemorySearch,
+  { query, subjectId, project, agentsOnly = false, limit = MATCHES, ...days }: MemorySearch,
 ): Effect.fn.Return<MemorySearchResult, ChatMemoryError, ApplicationState | ChatMemoryStorage> {
   const memory = yield* ChatMemoryStorage;
   const clock = yield* clockOf(context);
@@ -158,22 +191,29 @@ export const search = Effect.fn("ChatMemory.search")(function* (
       .executingTurnIds()
       .pipe(Effect.catch(() => Effect.succeed<readonly string[]>([]))),
   );
-  const matches = (yield* memory.search({
+  const wanted = {
     scope,
     query,
     ...(subjectId ? { subjectId } : null),
     ...(period ? { period } : null),
-    limit: limit + 10,
-  }))
-    .filter(({ message }) => !message.turnId || !executing.has(message.turnId))
-    .slice(0, limit);
+  };
+  const answered = ({ message }: { readonly message: { readonly turnId?: string } }) =>
+    !message.turnId || !executing.has(message.turnId);
+  const matches = agentsOnly
+    ? []
+    : (yield* memory.search({ ...wanted, limit: limit + 10 })).filter(answered).slice(0, limit);
+  const agentLimit = agentsOnly ? limit : Math.min(limit, AGENT_MATCHES);
+  const agentMatches = (yield* memory.searchAgentMessages({ ...wanted, limit: agentLimit + 10 }))
+    .filter(answered)
+    .slice(0, agentLimit);
+  const fromAgent = yield* agentRow(context.scope, clock);
   const row = yield* messageRow(
     context.scope,
     clock,
     matches.map(({ message }) => message),
   );
   const views = yield* subjectViews(
-    [...new Set(matches.map(({ message }) => message.subjectId))],
+    [...new Set([...matches, ...agentMatches].map(({ message }) => message.subjectId))],
     scope,
   );
   return {
@@ -184,6 +224,15 @@ export const search = Effect.fn("ChatMemory.search")(function* (
       subjectId: message.subjectId,
       excerpt,
     })),
+    ...(agentMatches.length
+      ? {
+          agentMatches: agentMatches.map(({ message, excerpt }) => ({
+            ...fromAgent(message),
+            subjectId: message.subjectId,
+            excerpt,
+          })),
+        }
+      : null),
     subjects: [...views.values()].map((view) => presentSubject(view, clock)),
   };
 });
@@ -236,6 +285,33 @@ export function fitting(lengths: readonly number[]) {
 export const shorten = (text: string, maximum: number) =>
   text.length > maximum ? { text: text.slice(0, maximum), totalChars: text.length } : { text };
 
+/** The reply to a report can be on another page, or filed under what the user talked about. */
+const answersElsewhere = Effect.fnUntraced(function* (records: ChatRecordPage["records"]) {
+  const memory = yield* ChatMemoryStorage;
+  const listed = new Set(
+    records.flatMap(({ _tag, message }) =>
+      _tag === "Dialogue" && message.role === "assistant" && !message.interim
+        ? [message.turnId]
+        : [],
+    ),
+  );
+  const received = records.flatMap(({ _tag, message }) =>
+    _tag === "Agent" &&
+    message.direction === "received" &&
+    message.turnId &&
+    !listed.has(message.turnId)
+      ? [{ chatId: message.chatId, turnId: message.turnId }]
+      : [],
+  );
+  const replies = yield* Effect.forEach(new Set(received.map(({ chatId }) => chatId)), (chatId) =>
+    memory.replies(
+      chatId,
+      received.flatMap((item) => (item.chatId === chatId ? [item.turnId] : [])),
+    ),
+  );
+  return new Map(replies.flat().map((reply) => [reply.turnId, reply]));
+});
+
 /** Comments stay readable after a long text, so each has a limit of its own. */
 function shownMessage({ text, attached = "" }: ChatMessage) {
   const parts = [text, attached].map((part) => shorten(part, MESSAGE_CHARS));
@@ -248,10 +324,37 @@ function shownMessage({ text, attached = "" }: ChatMessage) {
   };
 }
 
+/** All of one message between agents, from Cake's own copy, which outlives both sessions. */
+const readAgentMessage = Effect.fnUntraced(function* (
+  { scope, timeZone }: RecallContext,
+  id: number,
+  offset = 0,
+) {
+  const clock = { now: yield* Clock.currentTimeMillis, timeZone };
+  const message = yield* (yield* ChatMemoryStorage).agentMessage(id, scope.sideChatId);
+  const view = message && (yield* subjectViews([message.subjectId], scope)).get(message.subjectId);
+  if (!message || !view) return yield* fail("read", `There is no message between agents ${id}`);
+  const { text } = message;
+  const end = offset + EXACT_CHARS;
+  return {
+    subject: presentSubject(view, clock),
+    timeZone,
+    messages: [
+      {
+        ...(yield* agentRow(scope, clock))(message),
+        text: text.slice(offset, end),
+        ...(offset || end < text.length ? { totalChars: text.length } : null),
+      },
+    ],
+    ...(end < text.length ? { nextOffset: end } : null),
+  };
+});
+
 export const read = Effect.fn("ChatMemory.read")(function* (
   context: RecallContext,
-  { subjectId, before, limit = MESSAGES }: MemoryRead,
+  { subjectId = "", before, limit = MESSAGES, agentMessageId, offset }: MemoryRead,
 ): Effect.fn.Return<MemoryReadResult, ChatMemoryError, ApplicationState | ChatMemoryStorage> {
+  if (agentMessageId !== undefined) return yield* readAgentMessage(context, agentMessageId, offset);
   const { scope } = context;
   const memory = yield* ChatMemoryStorage;
   const clock = yield* clockOf(context);
@@ -266,24 +369,46 @@ export const read = Effect.fn("ChatMemory.read")(function* (
     ...(scope.sideChatId ? { sideChatId: scope.sideChatId } : null),
     ...(before ? { before } : null),
   };
-  const full = yield* memory.subjectMessages({ ...input, limit });
+  const full = yield* memory.subjectRecords({ ...input, limit });
   const count = fitting(
-    full.messages.map((message) => {
-      const { text, attached = "" } = shownMessage(message);
+    full.records.map((record) => {
+      if (record._tag === "Agent") return Math.min(record.message.text.length, AGENT_CHARS);
+      const { text, attached = "" } = shownMessage(record.message);
       return text.length + attached.length;
     }),
   );
   // Read again, so that the cursor continues where this page ends.
   const page =
-    count < full.messages.length ? yield* memory.subjectMessages({ ...input, limit: count }) : full;
-  const row = yield* messageRow(scope, clock, page.messages);
+    count < full.records.length ? yield* memory.subjectRecords({ ...input, limit: count }) : full;
+  const dialogue = page.records.flatMap((record) =>
+    record._tag === "Dialogue" ? [record.message] : [],
+  );
+  const row = yield* messageRow(scope, clock, dialogue);
+  const fromAgent = yield* agentRow(scope, clock);
+  const answers = yield* answersElsewhere(page.records);
   return {
     subject: presentSubject(view, clock),
     timeZone: clock.timeZone,
-    messages: page.messages.map((message): MemoryMessage => ({
-      ...row(message),
-      ...shownMessage(message),
-    })),
+    messages: page.records.map((record): MemoryMessage | MemoryAgentMessage => {
+      if (record._tag === "Dialogue")
+        return { ...row(record.message), ...shownMessage(record.message) };
+      const { message } = record;
+      const answer = message.direction === "received" ? answers.get(message.turnId) : undefined;
+      return {
+        ...fromAgent(message),
+        ...shorten(message.text, AGENT_CHARS),
+        ...(answer
+          ? {
+              answer: {
+                ...(answer.messageId
+                  ? { ref: messageReference(answer.chatId, answer.messageId) }
+                  : null),
+                ...shorten(answer.text, ANSWER_CHARS),
+              },
+            }
+          : null),
+      };
+    }),
     ...(page.before ? { before: page.before } : null),
   };
 });

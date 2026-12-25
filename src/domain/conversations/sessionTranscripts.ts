@@ -1,7 +1,10 @@
 import { Effect, Option } from "effect";
 import type { ChatMessage, ChatSource } from "../../contracts/cake-chats/chat-memory";
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
-import { parseSessionLink } from "../../contracts/conversations/message-reference";
+import {
+  messageReference,
+  parseSessionLink,
+} from "../../contracts/conversations/message-reference";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type {
   SessionActivityKind,
@@ -256,12 +259,22 @@ const findChatSession = Effect.fn("SessionTranscripts.findChatSession")(function
     const memory = yield* ChatMemoryStorage;
     const saved =
       address && messageId ? yield* memory.message(address.chatId, messageId) : undefined;
-    if (address && messageId && (!saved || !isVisible(saved.sideChatId, reader)))
+    // A message to another agent is a tool call, so its page starts with the turn that made it.
+    const sent =
+      address && messageId && !saved
+        ? yield* memory.sentMessage(messageReference(id, messageId), reader.sideChatId)
+        : undefined;
+    const sourceSessionId = (saved ?? sent)?.sourceSessionId;
+    if (
+      address &&
+      messageId &&
+      (!sourceSessionId || (saved && !isVisible(saved.sideChatId, reader)))
+    )
       return yield* fail(
         "No saved message has this ref. Use one from memory.read or memory.search",
       );
-    const source = saved
-      ? yield* memory.source(saved.sourceSessionId)
+    const source = sourceSessionId
+      ? yield* memory.source(sourceSessionId)
       : address
         ? (yield* memory.sources(address)).at(-1)
         : yield* memory.source(id);
@@ -271,7 +284,10 @@ const findChatSession = Effect.fn("SessionTranscripts.findChatSession")(function
     );
     if (!isVisible(source.sideChatId, reader) && !dialogue.length)
       return yield* fail(`Unknown session ${id}`);
-    return { source, dialogue, ...(messageId ? { messageId } : null) } satisfies ChatSession;
+    const shown = sent
+      ? dialogue.find((item) => item.messageId && item.turnId === sent.turnId)?.messageId
+      : messageId;
+    return { source, dialogue, ...(shown ? { messageId: shown } : null) } satisfies ChatSession;
   }).pipe(Effect.provide(storage));
 });
 

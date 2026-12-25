@@ -399,6 +399,9 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
                   notices: passive,
                   reportNotices: reportPresentation.notices,
                   updates: reportPresentation.updates,
+                  ...(userMessage?.sessionReports.length && handle.profile === "CakeChatSession"
+                    ? { sessionReports: userMessage.sessionReports }
+                    : null),
                   userText: message.text,
                   ...(input.selectedTodoId === undefined
                     ? null

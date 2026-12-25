@@ -1,6 +1,7 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { AgentUpdate } from "./agent-update";
 import { ReviewChatContext } from "../reviews/review-chat-context";
+import { SessionReport } from "../cake-chats/session-report";
 import { PassiveNotice, passiveNoticeContext } from "./passive-notice";
 
 /** Application provenance, supplied by admission code, never inferred from message text. */
@@ -11,6 +12,8 @@ export const InternalInput = Schema.TaggedUnion({
     updates: Schema.optionalKey(Schema.Array(AgentUpdate)),
     /** Reference reports are carried in their own reminder, not the passive-notice suffix. */
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
+    /** What the session digest in the text sums up, for a permanent chat's memory only. */
+    sessionReports: Schema.optionalKey(Schema.Array(SessionReport)),
     /** Exact human input before application reminders were added. */
     userText: Schema.optionalKey(Schema.String),
     selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
@@ -21,6 +24,7 @@ export const InternalInput = Schema.TaggedUnion({
     notices: Schema.Array(PassiveNotice),
     updates: Schema.optionalKey(Schema.Array(AgentUpdate)),
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
+    sessionReports: Schema.optionalKey(Schema.Array(SessionReport)),
   },
   /** The user asked to discuss the composer pick; there are no held reports. */
   RecommendedTodo: {
@@ -51,6 +55,13 @@ export const InternalInput = Schema.TaggedUnion({
   },
 });
 export type InternalInput = Schema.Schema.Type<typeof InternalInput>;
+
+/** The session that answers has the digest, so its transcript needs no second copy. */
+export function withoutSessionReports(origin: InternalInput): InternalInput {
+  if (origin._tag === "UserWithReminders") return Struct.omit(origin, ["sessionReports"]);
+  if (origin._tag === "UpdateBatch") return Struct.omit(origin, ["sessionReports"]);
+  return origin;
+}
 
 export function withoutPassiveNotices(text: string, origin?: InternalInput): string {
   if (origin?._tag !== "UserWithReminders" && origin?._tag !== "UpdateBatch") return text;

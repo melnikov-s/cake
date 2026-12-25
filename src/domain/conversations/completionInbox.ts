@@ -8,7 +8,10 @@ import type {
 import type { CakeChatLaunchStatus } from "../../contracts/project-sessions/session-reporting";
 import type { BoardEntry } from "../../contracts/artifacts/message-board";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
-import { type SessionFamily } from "../../contracts/session-families/session-family-document";
+import type {
+  CoordinatorDigestItem,
+  SessionFamily,
+} from "../../contracts/session-families/session-family-document";
 
 /** One durable notice plus a separately retained decision record. Delivery never authorizes an action. */
 export const queue = Effect.fn("CompletionInbox.queue")(function* (
@@ -16,10 +19,12 @@ export const queue = Effect.fn("CompletionInbox.queue")(function* (
     readonly status: CakeChatLaunchStatus;
     readonly isolated?: boolean;
     readonly notify?: boolean;
+    /** Goes with the digest line only: the decision record never copies a report it can link. */
+    readonly report?: CoordinatorDigestItem["report"];
   },
 ) {
   const storage = yield* SessionFamilyStorage;
-  const { status, isolated, notify, ...item } = input;
+  const { status, isolated, notify, report, ...item } = input;
   const summary = isReferenceNotification(item.summary)
     ? "Result available in the linked message."
     : item.summary;
@@ -40,7 +45,7 @@ export const queue = Effect.fn("CompletionInbox.queue")(function* (
                 "next-step",
               ],
     },
-    notify === false ? undefined : { ...item, summary, status },
+    notify === false ? undefined : { ...item, summary, status, ...(report ? { report } : null) },
   );
 });
 

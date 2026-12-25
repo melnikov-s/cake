@@ -1,6 +1,6 @@
 # Permanent-chat memory retrieval
 
-For the dialogue of permanent chats, not arbitrary transcript or database access. Exact known report refs go directly to messages.read; unknown refs use messages.list.
+For the dialogue of permanent chats and their messages to and from other agents, not arbitrary transcript or database access. Exact known report refs go directly to messages.read; unknown refs use messages.list.
 
 ## Subjects
 
@@ -10,6 +10,7 @@ A to-do's dialogue is shared: the project's chat also sees what global Cake Chat
 ## Finding and reading
 
 - `memory.search {query, subjectId?, project?, on? | from?, to?}` finds messages by any of the words, best match first. No match is not proof of absence; try other words.
+- `role: agent` marks a message from or to another agent, never the user's words. `memory.search` lists them as `agentMatches`; `agentsOnly` lists only them. `memory.read {agentMessageId}` reads a long one in full, also after its session is gone. `missing: withheld` means that Cake may not show you the text: open `ref`.
 - `memory.discussed {on | from, to, project?}` lists the subjects of a day or period. Days are the user's, in their time zone.
 - `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. `attached` has the user's comments on selected text and the names of what they attached; `attachments.read` opens an attachment that has a reference. Page with `before` until it is absent before you claim that something was never said.
 - `sessions.read {ref, include: ["messages", "tools", "reasoning"]}` reads the session behind a message, starting at its turn. See [Reading a session](session-history.md#reading-a-session).

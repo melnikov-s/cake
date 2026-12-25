@@ -3,8 +3,8 @@
 Cake stores Cake-owned facts in versioned documents through focused Effect
 Services. The integration owns its session files and credentials. Storage format,
 location, and migration never change authority. Cake keeps its own copy of only one kind
-of transcript: the dialogue of [permanent chats](#permanent-chat-memory), without tool
-calls and reasoning, because a chat outlives the sessions it runs on.
+of transcript: the dialogue of [permanent chats](#permanent-chat-memory), with the messages
+between their agents and other agents, without tool calls and reasoning, because a chat outlives the sessions it runs on.
 
 ## Storage roots
 
@@ -115,6 +115,7 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 | Table                   | Holds                                                                                   |
 | ----------------------- | --------------------------------------------------------------------------------------- |
 | `messages`              | User and assistant text, and user comments. Never tool calls or automatic inputs        |
+| `agent_messages`        | What the chat's agent and other agents said to each other, with a link to the original  |
 | `subjects`              | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
 | `turn_subjects`         | Where a turn was filed before it had messages, and whether the user opened that to-do   |
 | `sources`               | The ordinary sessions each chat or side chat ran on, their integration, and why started |
@@ -142,6 +143,19 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 - The answer to a worker's report goes under the to-do of that session or subagent, else under the
   current subject. The agent can file it elsewhere with `memory.set-subject`. Only the user's
   messages, and to-dos the user opens, change the current subject.
+- `agent_messages` is a table of its own, so that nothing that reads `messages` (the current
+  subject, dates, headings, To-do Focus) can take an agent's words for the user's. `chatAgentMessages.ts`
+  saves what a turn brought, as a turn of its own or in a batch, and what an accepted operation
+  sent: assignments, corrections and replies. Lifecycle notices, receipts, reminders and scheduled
+  messages are not saved.
+- One communication has one `key`: its message ID, which a report has both alone and in a digest.
+  A record goes under the to-do of the other session or subagent (`follows_turn = 0`), else it
+  stays with its turn.
+- `missing: withheld` marks a text that Cake may not give the chat automatically, because the
+  session has files the user attached (`prepareCoordinatorMessage`). Sender, time and link are kept.
+  `missing: summary` is a digest line from before Cake kept the report with it.
+- A digest line carries the whole report (`CoordinatorDigestItem.report`) until the chat has it.
+  `withoutSessionReports` removes it before the session gets the message.
 - Side chat messages carry `side_chat_id` until they are merged. Until then only the side chat
   reads them. Closing a side chat leaves them that way.
 - Merging a side chat and writing its note happen in one step. The note lists subjects and new
@@ -192,6 +206,10 @@ from the chat's scope and its executing turn IDs.
 - `memory.search`, `memory.discussed` and `memory.read` default to the Project Chat's own project.
   Global Cake Chat must name one. Days are local to the user's time zone, so a day can last 23 or
   25 hours.
+- `memory.search` lists messages between agents apart from the dialogue, at most 5 unless
+  `agentsOnly` asks for them, so that long reports never push out the user's words. `memory.read`
+  shows both in order. It cuts a message between agents at 1,500 characters;
+  `memory.read {agentMessageId}` has the rest, also after the original is gone.
 - `sessions.read` with a message ref reads the session behind it through its integration, with tool
   calls and reasoning on request. If that session is gone or was imported, it returns the saved
   dialogue and says so. `sessionTranscripts.ts` serves it for every session, not only for chats.

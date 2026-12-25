@@ -63,6 +63,7 @@ import {
   safeCoordinatorProjection,
 } from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
+import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
@@ -713,6 +714,16 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           run(sessionReferences.project(value, command, sessionReferenceIds), { signal }),
         ids: () => sessionReferenceIds(),
       },
+      snapshotPromptFiles: (text, promptFiles, signal) =>
+        run(
+          snapshotPromptFiles({
+            text,
+            promptFiles,
+            senderSessionId: target.sessionId,
+            workingDirectory: configuration.location.workingDirectory,
+          }),
+          { signal },
+        ),
       agentDir: configuration.agentDirectory,
       sessionDir: configuration.location.sessionDirectory,
       newSession,

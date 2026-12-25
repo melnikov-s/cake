@@ -131,6 +131,55 @@ export const ChatMessagePage = Schema.Struct({
 });
 export interface ChatMessagePage extends Schema.Schema.Type<typeof ChatMessagePage> {}
 
+/**
+ * What the agent of a permanent chat and another agent said to each other. Kept apart from the
+ * dialogue, so that nothing can take it for the user's words or for something they discussed.
+ */
+export const AgentMessage = Schema.Struct({
+  id: Schema.Int,
+  /** Names the communication in its chat, however it arrives and however often. */
+  key: identity,
+  chatId: identity,
+  sideChatId: Schema.optionalKey(identity),
+  /** By the agent of the permanent chat, or from the other one. */
+  direction: Schema.Literals(["sent", "received"]),
+  /** A link to the other agent's session or subagent, and its title at the time. */
+  agent: identity,
+  agentTitle: Schema.NonEmptyString,
+  text: Schema.String,
+  /** `withheld`: Cake may not hand this chat the text. `summary`: `text` is only its beginning. */
+  missing: Schema.optionalKey(Schema.Literals(["withheld", "summary"])),
+  createdAt: epochMillis,
+  /** The turn of the permanent chat that sent or received it. */
+  turnId: Schema.optionalKey(identity),
+  sourceSessionId: identity,
+  /** A link to the original. */
+  ref: identity,
+  subjectId: ChatSubjectId,
+});
+export interface AgentMessage extends Schema.Schema.Type<typeof AgentMessage> {}
+
+export interface AgentMessageSave extends Omit<AgentMessage, "id" | "subjectId"> {
+  /** The to-do of the other agent. Without one, the message stays with its turn. */
+  readonly todo?: ChatSubjectTarget;
+  /** For a turn that has no subject yet. */
+  readonly otherwise: ChatSubjectTarget;
+}
+
+export interface AgentMessageMatch {
+  readonly message: AgentMessage;
+  readonly excerpt: string;
+}
+
+/** A page of a subject with what agents said to each other, oldest first. */
+export interface ChatRecordPage {
+  readonly records: readonly (
+    | { readonly _tag: "Dialogue"; readonly message: ChatMessage }
+    | { readonly _tag: "Agent"; readonly message: AgentMessage }
+  )[];
+  readonly before?: string;
+}
+
 /** Something that happened beside a permanent chat, such as the merge of a side chat. Its agent
  * reads it with the next message, and its transcript shows it at `createdAt`. */
 export const ChatNote = Schema.Struct({

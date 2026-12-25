@@ -147,7 +147,8 @@ guidance retain their distinct existing routing.
 - Cake owns the desktop application model, project/session navigation, renderer
   projections, window and workflow state, artifacts, reviews, and other
   GUI-specific persistence. Never create a second Cake-owned copy of
-  a transcript. The one exception is the dialogue of permanent chats in chat memory.
+  a transcript. The one exception is the dialogue of permanent chats in chat memory, with
+  their messages to and from other agents.
 - `src/services/pi` is the Pi Service boundary. Other Cake modules use
   Cake-owned values and domain operations rather than raw SDK objects.
 - The shared backend owns Pi runtimes, filesystem access, and persistence.

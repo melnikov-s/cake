@@ -50,7 +50,7 @@ State and lifetime ownership:
   subscriptions, and RPC cancellation. r-state-tree Store disposal owns local
   workflow cleanup and supplies abort signals to the client adapter.
 - Pi owns transcripts and runtime facts, in session files. Cake only projects them, except
-  for the dialogue of permanent chats, which it also saves.
+  for the dialogue of permanent chats and their messages with other agents, which it also saves.
 - Main persists Cake-owned facts through focused typed storage Services.
 - Closing a renderer connection interrupts its RPC requests and subscriptions;
   it does not automatically destroy independently retained domain work.

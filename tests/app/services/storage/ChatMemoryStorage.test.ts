@@ -4,7 +4,9 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import type {
+  AgentMessageSave,
   ChatMessageSave,
   ChatSubjectTarget,
 } from "../../../../src/contracts/cake-chats/chat-memory";
@@ -61,6 +63,21 @@ const reply = (
     messageId: `reply-${turnId}`,
     ...extra,
   });
+
+const agentMessage = (key: string, extra?: Partial<AgentMessageSave>): AgentMessageSave => ({
+  key,
+  chatId,
+  direction: "received",
+  agent: "cake://session/worker",
+  agentTitle: "Toolbar worker",
+  text: `report ${key}`,
+  createdAt: 15,
+  turnId: "t1",
+  sourceSessionId: "s1",
+  ref: `cake://session/worker?message=${key}`,
+  otherwise: topic("main"),
+  ...extra,
+});
 
 const withMemory = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
@@ -554,6 +571,146 @@ describe("ChatMemoryStorage", () => {
         expect(yield* memory.activity({ chatId: otherChat })).toBeUndefined();
         const found = yield* memory.search({ scope: { chatId }, query: "message", limit: 5 });
         expect(found.length).toBe(1);
+      }),
+    ),
+  );
+
+  it.effect("opens a database from before messages between agents without losing dialogue", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const opened = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
+        Effect.flatMap(ChatMemoryStorage, use).pipe(
+          Effect.provide(makeChatMemoryStorageLive(path)),
+        );
+      yield* opened((memory) =>
+        Effect.gen(function* () {
+          yield* memory.startSource({
+            sessionId: "s1",
+            chatId,
+            integration: "pi",
+            startedAt: 1,
+            reason: "first",
+          });
+          yield* memory.save([user("t1", 10, newTopic("main")), reply("t1", 20, sameTurn)]);
+        }),
+      );
+      // Version 1 was the same without these.
+      const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
+      db.exec(`DROP TABLE agent_message_text; DROP TABLE agent_messages; PRAGMA user_version = 1;`);
+      db.close();
+      yield* opened((memory) =>
+        Effect.gen(function* () {
+          expect(yield* memory.sourceMessages("s1")).toMatchObject([
+            { key: "t1", text: "message t1" },
+            { key: "s1:reply-t1", text: "reply t1" },
+          ]);
+          expect(
+            (yield* memory.search({ scope: { chatId }, query: "reply", limit: 5 })).length,
+          ).toBe(1);
+          yield* memory.saveAgentMessages([agentMessage("r1")]);
+          expect(
+            (yield* memory.subjectRecords({ subjectId: "topic-main", limit: 5 })).records.map(
+              ({ message }) => message.text,
+            ),
+          ).toEqual(["message t1", "report r1", "reply t1"]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("saves a message between agents once, and only fills in a text that was missing", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("main"))]);
+        yield* memory.saveAgentMessages([
+          agentMessage("r1", { missing: "summary", text: "first line" }),
+        ]);
+        yield* memory.saveAgentMessages([agentMessage("r1", { createdAt: 99, turnId: "t9" })]);
+        yield* memory.saveAgentMessages([agentMessage("r1", { text: "changed" })]);
+        const { records } = yield* memory.subjectRecords({ subjectId: "topic-main", limit: 5 });
+        expect(records.slice(1)).toMatchObject([
+          { message: { text: "report r1", createdAt: 15, turnId: "t1" } },
+        ]);
+        expect(records[1]?.message).not.toHaveProperty("missing");
+        const find = (query: string) =>
+          memory.searchAgentMessages({ scope: { chatId }, query, limit: 5 });
+        expect(yield* find("line")).toEqual([]);
+        expect((yield* find("report")).length).toBe(1);
+      }),
+    ),
+  );
+
+  it.effect("moves a message between agents with its turn, unless it has a to-do of its own", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("main"))]);
+        yield* memory.saveAgentMessages([
+          agentMessage("follows"),
+          agentMessage("own", { todo }),
+          // The answer to a report that starts a turn goes where the report is.
+          agentMessage("alone", { turnId: "t2", createdAt: 30 }),
+        ]);
+        const said = (subjectId: string) =>
+          Effect.map(memory.subjectRecords({ subjectId, limit: 9 }), ({ records }) =>
+            records.map(({ message }) => message.text),
+          );
+        yield* memory.save([user("t3", 40, newTopic("later")), reply("t2", 50, sameTurn)]);
+        expect(yield* said("topic-main")).toEqual([
+          "message t1",
+          "report follows",
+          "report alone",
+          "reply t2",
+        ]);
+        yield* memory.file({ chatId }, ["t1"], topic("later"));
+        expect(yield* said("topic-later")).toEqual(["message t1", "report follows", "message t3"]);
+        expect(yield* said(todoId)).toEqual(["report own"]);
+        yield* memory.moveTopic("topic-later", todo);
+        expect(yield* said(todoId)).toEqual([
+          "message t1",
+          "report follows",
+          "report own",
+          "message t3",
+        ]);
+        // They are nothing that the user discussed.
+        expect(yield* memory.activity({ chatId })).toMatchObject({ messageCount: 3 });
+        expect((yield* memory.subjects([todoId]))[0]?.messageCount).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect("pages dialogue and messages between agents together, and keeps side chats apart", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const side = { chatId, sideChatId: "side-1" };
+        yield* memory.save([user("t1", 10, newTopic("main")), reply("t1", 10, sameTurn)]);
+        yield* memory.saveAgentMessages([
+          agentMessage("a", { createdAt: 10 }),
+          agentMessage("b", { createdAt: 10 }),
+          agentMessage("c", { createdAt: 12 }),
+          agentMessage("aside", { ...side, sourceSessionId: "side", createdAt: 11 }),
+        ]);
+        const all = (sideChatId?: string) =>
+          Effect.gen(function* () {
+            const texts: string[] = [];
+            let before: string | undefined;
+            do {
+              const page = yield* memory.subjectRecords({
+                subjectId: "topic-main",
+                limit: 2,
+                ...(sideChatId ? { sideChatId } : null),
+                ...(before ? { before } : null),
+              });
+              texts.unshift(...page.records.map(({ message }) => message.text));
+              before = page.before;
+            } while (before);
+            return texts;
+          });
+        const main = ["message t1", "reply t1", "report a", "report b", "report c"];
+        expect(yield* all()).toEqual(main);
+        const merged = [...main.slice(0, 4), "report aside", "report c"];
+        expect(yield* all("side-1")).toEqual(merged);
+        yield* memory.mergeSideChat(side, 60);
+        expect(yield* all()).toEqual(merged);
       }),
     ),
   );

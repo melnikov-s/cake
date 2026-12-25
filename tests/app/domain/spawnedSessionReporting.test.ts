@@ -1191,6 +1191,16 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
               );
               assert.ok(batch.text.includes(messageReference(sessionId, "final")));
               assert.doesNotMatch(batch.text, /agent-review|pending decisions/);
+              assert.deepEqual(
+                batch.sessionReports.map(({ ref, sessionId: from, text }) => [ref, from, text]),
+                [
+                  [
+                    messageReference(sessionId, "final"),
+                    sessionId,
+                    "Fix committed. Holding automatic landing for agent review.",
+                  ],
+                ],
+              );
             }
             assert.match(
               yield* Effect.promise(worker.sessionRelationshipPrompt),
