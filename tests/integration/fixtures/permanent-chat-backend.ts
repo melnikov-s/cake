@@ -301,7 +301,8 @@ const firstRun = Effect.gen(function* () {
   assert.ok(sourceOf(context, "tools")?.children?.some(({ title }) => title === "cake"));
   assert.ok(sourceOf(context, "messages"));
   assert.equal(server.assistantRequests.length, 1);
-  assert.match((yield* ownRow) ?? "", / active - 5K \S+ \d+s \S+ - \| .*Project Chat$/);
+  // Pi estimates its size from the prompt, whose length changes with its wording.
+  assert.match((yield* ownRow) ?? "", / active - [\d.]+K \S+ \d+s \S+ - \| .*Project Chat$/);
   step("context on Pi");
   const [question, answer, ...others] = yield* saved;
   assert.deepEqual(others, []);

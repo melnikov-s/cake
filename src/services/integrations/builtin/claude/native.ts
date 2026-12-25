@@ -311,7 +311,7 @@ export async function findTranscript(env: NodeJS.ProcessEnv, sessionId: string) 
 }
 
 /** The latest request to the model, as its reply reports it. */
-export interface LatestRequest {
+interface LatestRequest {
   /** Everything Claude had in its context, with the reply. 0 in a pruned copy. */
   readonly tokens: number;
   readonly cacheUse: CacheUse;
