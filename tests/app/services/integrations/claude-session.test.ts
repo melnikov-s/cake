@@ -2145,6 +2145,23 @@ const greeting = [
   said("assistant", "The greeting now says **Hello**."),
 ];
 
+it.live("knows how full the context is as soon as a turn has ended", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup({ countsAfter: 200 });
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        for (const turn of [1, 2]) {
+          yield* session.handle.submit(input(turn, "Fix the greeting"));
+          yield* settledCount(session, turn);
+          const { usage } = yield* session.handle.snapshot();
+          expect(usage?.context?.tokens).toBe(1000 * turn);
+        }
+      }),
+    );
+  }),
+);
+
 it.live("prunes tool activity from Claude's context and keeps the original and every row", () =>
   Effect.gen(function* () {
     const { root, fake, cake } = yield* setup();

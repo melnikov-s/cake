@@ -41,7 +41,6 @@ const agents: Record<string, (options: CakeOperationOptions) => Invoke> = {
         info: unused,
         usage: unused,
         contextStatus: unused,
-        compact: unused,
       }),
     );
     return async (command, input) =>

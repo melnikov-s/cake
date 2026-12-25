@@ -67,7 +67,6 @@ describe("parseBuiltinCommand", () => {
       ["toolprune", "Cake"],
     ]);
     expect(cakeChatBuiltinSlashCommands.map((command) => command.name)).toEqual([
-      "compact",
       "model",
       "sidechat",
       "schedule",

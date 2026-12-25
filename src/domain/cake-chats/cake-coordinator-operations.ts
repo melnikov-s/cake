@@ -26,12 +26,6 @@ export function createCoordinatorOperations(
         summary: "Inspect context usage",
         execute: bridge.contextStatus,
       },
-      {
-        command: "context.compact",
-        topic: "context",
-        summary: "Compact caller",
-        execute: bridge.compact,
-      },
     ].map((operation) => ({
       ...operation,
       inputSchema: Schema.Struct({}),

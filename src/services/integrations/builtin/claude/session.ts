@@ -66,6 +66,7 @@ import { answerClaude, cakeServer, refusals } from "./tools";
 /** Cake manages worktrees, and has no plan approval. */
 const unavailableTools = ["EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode"];
 const stopTimeout = 5_000;
+const measureTimeout = 1_000;
 /** Background tasks in which a model works, unlike a shell command or a monitor. */
 const agentTasks = new Set(["local_agent", "remote_agent", "local_workflow"]);
 /** Streaming text is redrawn at most this often. */
@@ -158,6 +159,8 @@ export class ClaudeSession implements IntegrationSession {
   #selection: ModelSelection | undefined;
   /** `undefined` until Claude Code was asked with the current selection. */
   #inUse: InUse | undefined;
+  /** Claude Code's count of the context after the last reply. */
+  #measuring: Promise<void> = Promise.resolve();
   #commands: readonly IntegrationCommand[] = [];
   #status: string | undefined;
 
@@ -273,6 +276,8 @@ export class ClaudeSession implements IntegrationSession {
   // What Cake shows
 
   async snapshot(): Promise<IntegrationSnapshot> {
+    // Whoever asks after a turn may decide by its context whether the next one still fits.
+    await within(measureTimeout, this.#measuring);
     return this.#snapshot();
   }
 
@@ -803,7 +808,9 @@ export class ClaudeSession implements IntegrationSession {
       this.#showUsage();
     };
     report(this.#notes.usage?.context);
-    void contextIn(query).then((context) => context && report(context));
+    this.#measuring = contextIn(query).then((context) => {
+      if (context) report(context);
+    });
   }
 
   // Stopping

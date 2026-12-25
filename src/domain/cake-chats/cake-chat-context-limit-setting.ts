@@ -36,7 +36,9 @@ export function withChatContextLimit(
             const effective = Schema.decodeUnknownOption(JsonRecord)(decoded.value.value.effective);
             if (Option.isNone(effective)) return result;
             const configured = Schema.decodeUnknownOption(ConfiguredLimit)(effective.value);
-            const window = Schema.decodeUnknownOption(ModelWindow)(await contextStatus());
+            // Only Pi knows the window during a turn. The setting itself was read or saved.
+            const status = await (async () => contextStatus())().catch(() => undefined);
+            const window = Schema.decodeUnknownOption(ModelWindow)(status);
             if (Option.isNone(configured) || Option.isNone(window)) return result;
             const { configuredLimitTokens } = configured.value;
             const { limit: modelLimitTokens } = window.value;

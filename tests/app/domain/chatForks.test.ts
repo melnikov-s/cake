@@ -134,6 +134,30 @@ it.effect.each([
   ),
 );
 
+const preset = (promptFile: string) => ({
+  id: "7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11",
+  promptFile,
+});
+it.effect("keeps the parent's preset, but starts over for one with another prompt", () =>
+  withChat(() =>
+    Effect.gen(function* () {
+      const memory = yield* ChatMemoryStorage;
+      yield* memory.startSource(
+        { ...chat, sessionId: "with-preset", integration: "pi", startedAt: 30, reason: "first" },
+        { instructions, configuration: { ...configuration, preset: preset("careful.md") } },
+      );
+      const said = { sourceSessionId: "with-preset", subject: topicNamed("main") };
+      yield* ask(chat, "t3", 31, said);
+      yield* answer(chat, "t3", 32, said);
+      const outcome = (request: ChatConfiguration) =>
+        Effect.map(fork({ configuration: request }), ({ _tag }) => _tag);
+      expect(yield* outcome(configuration)).toBe("Forked");
+      expect(yield* outcome({ ...configuration, preset: preset("careful.md") })).toBe("Forked");
+      expect(yield* outcome({ ...configuration, preset: preset("brief.md") })).toBe("Baseline");
+    }),
+  ),
+);
+
 it.effect("never forks the dialogue imported from Pi Durable", () =>
   withChat(({ forks }) =>
     Effect.gen(function* () {

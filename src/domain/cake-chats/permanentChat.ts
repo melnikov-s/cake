@@ -60,6 +60,7 @@ import { reportedTodo } from "./chatMemoryFiling";
 import {
   carriedWork,
   compactionNotice,
+  expandedCommand,
   refusedChatCommand,
   refusedChatCommandMessage,
 } from "./chatSessionPolicy";
@@ -108,6 +109,10 @@ interface RunningTurn {
   readonly steers: boolean;
   /** Joined it in an older session. It settles with this turn, which a new session finishes. */
   readonly with?: string;
+  /** The session's rows from before this turn. */
+  readonly before?: ReadonlySet<string>;
+  /** What its command stands for. Only the session that received the command can expand it. */
+  readonly expansion?: string;
 }
 /** A reply that ended at the context limit, until a new session has taken it over. */
 interface Continuation {
@@ -166,6 +171,12 @@ const messageKey = (part: UiPart) =>
   (part.kind === "text" || part.kind === "skill") && part.renderKey
     ? { key: `${part.kind}:${part.renderKey}`, saved: part.entryId !== undefined }
     : undefined;
+const rowKey = (part: UiPart) => messageKey(part)?.key ?? part.id;
+const isAgentRow = (part: UiPart) =>
+  part.kind === "tool" ||
+  part.kind === "reasoning" ||
+  (part.kind === "text" && part.role === "assistant");
+const isCommand = ({ text }: Pick<IntegrationInput, "text">) => /^[!/]/.test(text);
 const decodeInput = Schema.decodeUnknownEffect(RuntimeRecoveryInput);
 /** The chat's host turned it into plain data, with everything but these fields as metadata. */
 const originalInput = ({ metadata, attachments, ...input }: IntegrationInput) =>
@@ -201,9 +212,13 @@ const emptySnapshot = (
 });
 
 /** The user's message with what Cake adds for the model. The transcript shows only the message. */
-function withContext(input: RuntimeRecoveryInput, notes: readonly string[]): RuntimeRecoveryInput {
+function withContext(
+  input: RuntimeRecoveryInput,
+  notes: readonly string[],
   // The session itself expands these, and only if nothing comes before them.
-  if (!notes.length || /^[!/]/.test(input.text)) return input;
+  expands = isCommand(input),
+): RuntimeRecoveryInput {
+  if (!notes.length || expands) return input;
   const { internal } = input;
   if (internal !== undefined && internal._tag !== "UserWithReminders") return input;
   const origin: InternalInput = {
@@ -786,12 +801,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const picked = human ? yield* pickedTodo(input) : undefined;
     const read = human && !received ? notes() : Effect.succeed(noNotes);
     const earlier = picked ? undefined : yield* read;
+    let before: ReadonlySet<string> | undefined;
     if (!steers) {
       const { parts } = yield* handle.snapshot();
       // After a restart the reply may have begun, so what follows its request can still be new.
       const end = received ? parts.findLastIndex(isUser) : parts.length;
-      for (const id of agentMessages(parts.slice(0, Math.max(0, end))).keys())
-        session.settledIds.add(id);
+      const old = parts.slice(0, Math.max(0, end));
+      before = new Set(old.map(rowKey));
+      for (const id of agentMessages(old).keys()) session.settledIds.add(id);
     }
     // A session that has it already may have filed it elsewhere.
     if (!human && !received)
@@ -800,7 +817,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           Effect.logWarning("An automatic message was not filed under its to-do", cause),
         ),
       );
-    running.set(item.turnId, { input: item, steers });
+    running.set(item.turnId, { input: item, steers, ...(before ? { before } : null) });
     yield* Effect.gen(function* () {
       if (human) yield* remember(input, visibleText(item), source.sessionId, picked);
       // The message moved the chat to the to-do that the user picked, so the note names that one.
@@ -878,12 +895,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (!reply || !current || !turn || turnId === undefined) return;
     yield* untilIdle;
     const { parts } = yield* current.handle.snapshot();
-    const request = parts.findLastIndex(
-      (part) =>
-        part.kind === "text" && part.role === "user" && part.text === visibleText(turn.input),
-    );
+    const own = parts.slice(parts.findLastIndex((part) => turn.before?.has(rowKey(part))) + 1);
+    const answer = Math.max(0, own.findIndex(isAgentRow));
     const limit = activeContextLimit(configuredLimit(), contextWindow);
-    const work = carriedWork(parts.slice(request + 1), Math.min(carriedMaximum, limit));
+    const work = carriedWork(own.slice(answer), Math.min(carriedMaximum, limit));
+    const expansion = isCommand(turn.input)
+      ? (turn.expansion ?? expandedCommand(own.slice(0, answer), visibleText(turn.input)))
+      : undefined;
+    if (expansion) running.set(turnId, { ...turn, expansion });
     yield* start("context-limit", turnId);
     // Stopped meanwhile.
     if (continuing !== reply || !current) return;
@@ -898,7 +917,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* current.handle.submit({
       ...withContext(
         internal?._tag === "UserWithReminders" ? { ...request_, internal } : request_,
-        [...added.texts, work],
+        [...added.texts, ...(expansion ? [expansion] : []), work],
+        false,
       ),
       delivery: "prompt",
       human: true,
@@ -1235,7 +1255,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             if (row !== undefined && current) {
               yield* current.handle.updateQueuedMessage(row, text);
               const turn = running.get(turnId);
-              if (turn) running.set(turnId, { ...turn, input: withText(turn.input, text) });
+              if (!turn) return;
+              const input = withText(turn.input, text);
+              running.set(turnId, { ...turn, input });
+              if (isDialogue(yield* originalInput(turn.input)))
+                yield* remember(
+                  yield* originalInput(input),
+                  text,
+                  current.source.sessionId,
+                  undefined,
+                );
               return;
             }
             queue = queue.map((item) => (item.turnId === turnId ? withText(item, text) : item));

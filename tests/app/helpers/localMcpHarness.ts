@@ -71,7 +71,6 @@ export const localMcpFixture = Effect.fn("LocalMcpTest.fixture")(function* (
                     info: async () => ({}),
                     usage: async () => ({}),
                     contextStatus: async () => ({}),
-                    compact: async () => ({}),
                     setModel: async () => {},
                   },
                   access,

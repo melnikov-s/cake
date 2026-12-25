@@ -189,7 +189,6 @@ const CAKE_CHAT_OPERATIONS = [
   "session.usage",
   "session.set-model",
   "context.status",
-  "context.compact",
   "sessions.list",
   "sessions.info",
   "sessions.compact",

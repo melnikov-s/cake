@@ -108,7 +108,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     for (const command of expected) {
@@ -265,7 +264,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual([
@@ -313,7 +311,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     await registry.invoke({ command: "subagents.start", input: { task: "Investigate" } }, context);
@@ -359,7 +356,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual([
@@ -425,7 +421,6 @@ describe("Backend-owned Cake operation composition", () => {
       info: async () => ({}),
       usage: async () => ({}),
       contextStatus: async () => ({}),
-      compact: async () => ({}),
     };
     const model = new CakeOperationRegistry(operations(host));
     const full = new CakeOperationRegistry(operations(host, { fullControl: true }));
@@ -476,7 +471,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     const input = {
@@ -569,7 +563,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual([
@@ -656,7 +649,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual(commands);
@@ -795,7 +787,6 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
-        compact: async () => ({}),
       });
     expect(operations(false).map(({ command }) => command)).toEqual(["session.info"]);
     const definitions = operations(true);

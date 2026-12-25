@@ -124,7 +124,6 @@ async function fixture(source = encodePrototype(prototypeFixture())) {
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
-            compact: async () => ({}),
           })
         : createCakeArtifactOperations(
             {

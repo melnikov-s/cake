@@ -37,6 +37,20 @@ export function carriedWork(parts: readonly UiPart[], maximum: number) {
   ].join("\n\n");
 }
 
+/** What a command became in the session that received it: a skill, or the text of a prompt. */
+export function expandedCommand(request: readonly UiPart[], command: string) {
+  const texts = request.flatMap((part) =>
+    part.kind === "skill"
+      ? [`Skill ${part.name}:\n${part.content}`]
+      : part.kind === "text" && part.role === "user" && part.text && part.text !== command
+        ? [part.text]
+        : [],
+  );
+  return texts.length
+    ? ["The message below is a command that stands for this:", ...texts].join("\n\n")
+    : undefined;
+}
+
 const refused = /^\/(compact|toolprune|clear)(\s|$)/;
 /** Cake alone decides when a permanent chat compacts, so its context has no manual controls. */
 export const refusedChatCommand = (text: string) => refused.exec(text.trim())?.[1];

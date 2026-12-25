@@ -448,7 +448,8 @@ function makeOperations(db: DatabaseSync) {
           `UPDATE messages SET
              source_session_id = iif(message_id IS NULL AND ? IS NOT NULL, ?, source_session_id),
              message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?),
-             interim = iif(?, interim, NULL)
+             interim = iif(?, interim, NULL),
+             text = iif(role = 'user', ?, text)
            WHERE chat_id = ? AND key = ?`,
         )
         .run(
@@ -457,6 +458,7 @@ function makeOperations(db: DatabaseSync) {
           message.messageId ?? null,
           message.turnId ?? null,
           message.interim ? 1 : 0,
+          message.text,
           message.chatId,
           message.key,
         );

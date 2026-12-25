@@ -134,6 +134,21 @@ describe("ChatMemoryStorage", () => {
     ),
   );
 
+  it.effect("keeps and finds the last text of a message that the user edited", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("one"), { text: "Fix the header" })]);
+        yield* memory.save([user("t1", 20, newTopic("one"), { text: "Fix the footer" })]);
+        expect(yield* memory.sourceMessages("s1")).toMatchObject([
+          { text: "Fix the footer", createdAt: 10 },
+        ]);
+        const search = (query: string) => memory.search({ scope: { chatId }, query, limit: 5 });
+        expect(yield* search("footer")).toHaveLength(1);
+        expect(yield* search("header")).toEqual([]);
+      }),
+    ),
+  );
+
   it.effect("moves a whole turn, and files a later reply where its message is by then", () =>
     withMemory((memory) =>
       Effect.gen(function* () {

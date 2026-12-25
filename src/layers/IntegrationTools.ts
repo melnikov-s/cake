@@ -252,7 +252,6 @@ export function createIntegrationTools(input: {
         info: api.info,
         usage: unavailable,
         contextStatus: unavailable,
-        compact: unavailable,
         setModel: unavailable,
       })
     : projectCakeOperations(owned)({

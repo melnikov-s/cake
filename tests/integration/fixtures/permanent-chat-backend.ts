@@ -979,6 +979,27 @@ const spoken = Effect.gen(function* () {
   assert.match(lastUser(request()), /Current subject: topic topic-\w+ "Holidays"/);
   step("answers to reports");
 
+  // The limit is reached while the agent runs a command. The next session cannot expand it.
+  const fills = (id: string) =>
+    script.push({ reply: fixtureCakeCall(id, { command: "todos.list" }), tokens: 320_000 });
+  fills("released");
+  say("Released.");
+  yield* send(chat, "/skill:release today");
+  assert.equal((yield* sources).at(-1)?.reason, "context-limit");
+  assert.match(
+    lastUser(request()),
+    /stands for this:[\s\S]*Release\.[\s\S]*today[\s\S]*Tool call[\s\S]*todos\.list[\s\S]*\/skill:release today$/,
+  );
+  // Of an automatic message, only its own work goes along.
+  yield* send(chat, "Unrelated words");
+  fills("reported");
+  const count = (yield* sources).length;
+  yield* report("All good.", worker);
+  assert.equal((yield* sources).length, count + 1);
+  assert.match(lastUser(request()), /todos\.list[\s\S]*Worker report: all checks pass$/);
+  assert.doesNotMatch(lastUser(request()), /Unrelated words|Released\.|The user added/);
+  step("limit during a command and a report");
+
   // Recommended next only opens a discussion, until the user answers.
   const shell = (id: string) =>
     fixtureCakeCall(id, { command: `touch ${id}` }).replace('"name":"cake"', '"name":"bash"');
@@ -1140,6 +1161,19 @@ const interrupted = Effect.gen(function* () {
   assert.equal(steered.filter(({ text }) => text === "Actually do it quickly").length, 1);
   assert.ok(steered.find(({ text }) => text === "Actually do it quickly")?.messageId);
   assert.equal(steered.filter(({ text }) => text === "Quickly then.").length, 1);
+  yield* holding(chat, "Look at the header");
+  yield* chat.steer("And its color");
+  const [steer] = (yield* chat.pendingMessages()).items;
+  assert.ok(steer?.partId);
+  yield* chat.updateQueuedMessage(steer.partId, "And its height");
+  const edited = Effect.map(saved, (all) =>
+    all.map(({ text }) => text).filter((text) => text.startsWith("And its")),
+  );
+  assert.deepEqual(yield* edited, ["And its height"]);
+  server.release();
+  yield* idle;
+  assert.match(lastUser(request()), /And its height$/);
+  assert.deepEqual(yield* edited, ["And its height"]);
   yield* holding(chat, "Slowly again");
   yield* chat.steer("Too late to read");
   yield* chat.abort({ by: "user" });

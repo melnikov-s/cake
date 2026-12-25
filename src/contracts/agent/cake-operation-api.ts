@@ -101,7 +101,6 @@ export type CoordinatorCakeOperations = (
     info(): Promise<JsonValue>;
     usage(): Promise<JsonValue>;
     contextStatus(): Promise<JsonValue>;
-    compact(): Promise<JsonValue>;
     setModel(model: ExplicitCakeModelSelection): Promise<void>;
   },
   access?: { readonly fullControl: true },

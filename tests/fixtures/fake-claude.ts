@@ -25,6 +25,8 @@ export interface FakeClaudeState {
   projectAccount?: AccountInfo;
   /** How long it takes to start, in milliseconds. */
   startsAfter?: number;
+  /** How long it takes to count its context, in milliseconds. */
+  countsAfter?: number;
   /** The only effort that is allowed, as an organization can decide. */
   effortLimit?: string;
   /** Refuse to say what is in use, like a version that does not know the request. */
@@ -947,7 +949,11 @@ input.on("line", (line) => {
     case "control_request": {
       const { request_id } = message;
       const response = control(request_id, message.request);
-      const wait = message.request.subtype === "initialize" ? (state.startsAfter ?? 0) : 0;
+      const delays: Record<string, number | undefined> = {
+        initialize: state.startsAfter,
+        get_context_usage: state.countsAfter,
+      };
+      const wait = delays[message.request.subtype] ?? 0;
       const refused = state.silentAboutUse && message.request.subtype === "get_settings";
       const answer = {
         type: "control_response",

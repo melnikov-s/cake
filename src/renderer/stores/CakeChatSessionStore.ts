@@ -440,7 +440,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   }
 
   /** Voice mode drives this composer exactly as it does a Project Session's. Spoken input is
-   * an ordinary submission, so it reaches Durable's queue with the same dedup as typed text. */
+   * an ordinary submission, so it reaches the chat's queue with the same dedup as typed text. */
   private get conversationMode() {
     const workflow = ConversationModeContext.consume(this);
     if (!workflow) return undefined;

@@ -3,7 +3,11 @@ import { stripChatContext, withChatContext } from "../../../src/contracts/cake-c
 import type { ChatNote } from "../../../src/contracts/cake-chats/chat-memory";
 import { sessionEnd } from "../../../src/utils/chat-session-end";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import { carriedWork, refusedChatCommand } from "../../../src/domain/cake-chats/chatSessionPolicy";
+import {
+  carriedWork,
+  expandedCommand,
+  refusedChatCommand,
+} from "../../../src/domain/cake-chats/chatSessionPolicy";
 import { noTimeline, sourceRows, withNotes } from "../../../src/domain/cake-chats/chatTranscript";
 
 const pi = {
@@ -87,6 +91,13 @@ describe("what an interrupted reply hands over", () => {
     expect(work.length).toBeLessThan(15_000);
     expect(work).toMatch(/start[\s\S]*characters left out[\s\S]*end/);
   });
+});
+
+it("says what a command stood for in the session that received it", () => {
+  const skill: UiPart = { kind: "skill", id: "s", name: "release", content: "Tag it." };
+  const expanded = expandedCommand([skill, text("args", "user", "today")], "/skill:release today");
+  expect(expanded).toMatch(/Skill release:\nTag it\.\n\ntoday$/);
+  expect(expandedCommand([text("same", "user", "/hello")], "/hello")).toBeUndefined();
 });
 
 it("refuses only the commands that would change a permanent chat's context", () => {

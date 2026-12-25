@@ -2866,7 +2866,6 @@ it.effect(
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
-            compact: async () => ({}),
           }),
         );
         expect(registry.topicHelp("automations")).toContain("automations.create");
@@ -2958,7 +2957,6 @@ it.effect("permanent Project Chat and global Cake Chat discover and execute tool
           info: async () => ({}),
           usage: async () => ({}),
           contextStatus: async () => ({}),
-          compact: async () => ({}),
         }),
       );
       expect(registry.topicHelp("sessions")).toContain("sessions.tool-prune");

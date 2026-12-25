@@ -544,7 +544,6 @@ describe("permanent Cake Chat", () => {
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
-            compact: async () => ({}),
           }),
         );
         expect(operations.help()).toContain("vscode —");
@@ -691,7 +690,6 @@ describe("permanent Cake Chat", () => {
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
-            compact: async () => ({}),
           })
           .map((definition) => definition.command);
         expect(commands?.filter((command) => command.startsWith("todos."))).toEqual([
@@ -986,7 +984,6 @@ describe("permanent Cake Chat", () => {
               info: async () => ({}),
               usage: async () => ({}),
               contextStatus: async () => ({}),
-              compact: async () => ({}),
             }),
           );
           const context = {

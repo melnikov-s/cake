@@ -241,24 +241,19 @@ export const PermanentChatsLive = Layer.effect(
         info: async () => ({ sessionId: address, kind: "cake-chat" }),
         usage: unavailable,
         contextStatus: unavailable,
-        compact: unavailable,
         setModel: unavailable,
       };
       const definitions = operations(bridge);
       const registry = (integration: string | undefined) =>
         new CakeOperationRegistry(
           definitions.filter(
-            ({ command }) =>
-              command !== "context.compact" &&
-              ((integration ?? "pi") === "pi" || !nativeOnly.has(command)),
+            ({ command }) => (integration ?? "pi") === "pi" || !nativeOnly.has(command),
           ),
           runtime.sessionReferences?.project,
         );
       // Cake's MCP server has every operation, not only those offered to the chat's agent.
       const fullControl = new CakeOperationRegistry(
-        operations(bridge, { fullControl: true }).filter(
-          ({ command }) => command !== "context.compact",
-        ),
+        operations(bridge, { fullControl: true }),
         runtime.sessionReferences?.project,
       );
       if (options.onRelease)

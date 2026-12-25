@@ -728,7 +728,7 @@ export const integrationBuiltinSlashCommands = (
 
 /** Commands supported by both global Cake Chat and Project Chat. */
 export const cakeChatBuiltinSlashCommands = builtinSlashCommands.filter((command) =>
-  ["compact", "model", "sidechat", "schedule"].includes(command.name),
+  ["model", "sidechat", "schedule"].includes(command.name),
 );
 
 /** Pi commands Cake can execute before a Pi Session Runtime exists. */

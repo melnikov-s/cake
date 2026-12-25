@@ -13,6 +13,7 @@ import { forkOriginal } from "../../services/integrations/history-sources";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
+import { sameModel } from "../../utils/chat-session-end";
 import { UNKNOWN_TODO_TITLE } from "../../utils/topic-title";
 import { lookup as lookupTodos } from "../projects/projectTodos";
 import { importDurableChat } from "./importDurableChats";
@@ -136,8 +137,9 @@ export const forkChat = Effect.fn("ChatForks.forkChat")(function* (request: Chat
     if (readOnly && !capabilities.readOnly)
       return baseline(`${integration} cannot keep a fork read-only.`);
     const { instructions, model } = yield* sessionSetup(source.sessionId);
-    if (model?.provider !== configuration.provider || model.modelId !== configuration.modelId)
-      return baseline(`The chat ran on another model than ${configuration.modelId}.`);
+    // A subagent names no preset, and keeps the prompt of its parent's.
+    if (!model || !sameModel(model, { preset: model.preset, ...configuration }))
+      return baseline(`The chat ran on another model or preset than ${configuration.modelId}.`);
     if (instructions === undefined) return baseline("The chat's system prompt was not saved.");
     const { sessionId } = yield* forkOriginal(
       { sessionId: source.sessionId, ...place },
