@@ -149,7 +149,7 @@ const decodeReceipt = Schema.decodeUnknownOption(Receipt);
 const isText = Schema.is(Schema.NonEmptyString);
 
 /** What an operation sent to other agents. Empty if Cake did not accept it. */
-export const sentMessages = (address: string, work: SentWork): readonly Communication[] =>
+const sentMessages = (address: string, work: SentWork): readonly Communication[] =>
   delivered(address, work).filter(({ agent }) => agent !== sessionLink(address));
 
 function delivered(address: string, work: SentWork): readonly Communication[] {
@@ -215,10 +215,10 @@ const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
   direction: AgentMessageSave["direction"],
   carried: Pick<AgentMessageSave, "turnId" | "sourceSessionId">,
   messages: readonly Communication[],
+  createdAt: number,
 ) {
   if (!messages.length) return;
   const memory = yield* ChatMemoryStorage;
-  const createdAt = yield* Clock.currentTimeMillis;
   const otherwise = yield* currentTarget(scope);
   yield* memory.saveAgentMessages(
     yield* Effect.forEach(
@@ -271,12 +271,14 @@ export const rememberReceived = Effect.fn("ChatMemory.rememberReceived")(functio
   scope: ChatScope,
   sourceSessionId: string,
   input: Parameters<typeof receivedMessages>[1],
+  arrivedAt: number,
 ) {
   yield* save(
     scope,
     "received",
     { turnId: input.turnId, sourceSessionId },
     receivedMessages(scope.sideChatId ?? scope.chatId, input),
+    arrivedAt,
   );
 }, logged);
 
@@ -295,5 +297,6 @@ export const rememberSent = Effect.fn("ChatMemory.rememberSent")(function* (
     "sent",
     { ...(turnId ? { turnId } : null), sourceSessionId: source.sessionId },
     messages,
+    yield* Clock.currentTimeMillis,
   );
 }, logged);

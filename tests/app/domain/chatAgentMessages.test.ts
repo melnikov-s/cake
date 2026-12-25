@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import {
   encodeCrossSessionMessage,
@@ -78,7 +78,7 @@ const session: ProjectTodoAssociation = {
   title: "Toolbar worker",
 };
 const receive = (input: Parameters<typeof receivedMessages>[1]) =>
-  rememberReceived(chat, "session", input);
+  Effect.flatMap(Clock.currentTimeMillis, (now) => rememberReceived(chat, "session", input, now));
 
 describe("what other agents say to a permanent chat", () => {
   it("is found however it was delivered, with the same key", () => {

@@ -849,9 +849,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       // The message moved the chat to the to-do that the user picked, so the note names that one.
       const added = earlier ?? (yield* read);
       const given = withContext(plain, added.texts);
+      // The reply can be there as soon as the session has the input, and comes after it.
+      const arrivedAt = yield* now;
       if (!received) yield* handle.submit({ ...given, human });
       else yield* handle.recover([given]);
-      yield* rememberReceived(memoryScope, source.sessionId, input);
+      yield* rememberReceived(memoryScope, source.sessionId, input, arrivedAt);
       if (given !== plain) {
         if (added.told && added.told !== session.told) {
           session.told = added.told;

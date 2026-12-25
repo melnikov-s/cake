@@ -230,7 +230,7 @@ function fixture(
         }).pipe(Effect.tap(() => options.onLandedWait ?? Effect.void)),
     }),
     Layer.mock(SessionCatalogChanges, { publish: () => Effect.void }),
-    Layer.mock(TaskInputStorage, {}),
+    Layer.mock(TaskInputStorage, { isRecipient: () => Effect.succeed(false) }),
     Layer.succeed(ProjectSessionConfiguration, {
       agentDirectory: "/cake",
       sessionDirectory: "/sessions",

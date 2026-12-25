@@ -25,8 +25,8 @@ export interface SessionSendBatchInput extends Schema.Schema.Type<typeof Session
 export const SessionSendBatchReceipt = Schema.Struct({
   ok: Schema.Literal(true),
   command: Schema.Literal("sessions.send"),
-  /** The recipient's whole ID. The sender can name it by a shorter reference. */
-  target: Schema.optionalKey(Schema.Struct({ sessionId })),
+  /** The recipient's whole ID. The sender can name it by a shorter reference. Cake Chat has none. */
+  target: Schema.optionalKey(Schema.Struct({ sessionId: Schema.optionalKey(sessionId) })),
   messageId: sessionId,
   threadId: Schema.optionalKey(sessionId),
   turnId: Schema.optionalKey(sessionId),
