@@ -117,7 +117,7 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 | `messages`              | User and assistant text, and user comments. Never tool calls or automatic inputs        |
 | `agent_messages`        | What the chat's agent and other agents said to each other, with a link to the original  |
 | `subjects`              | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
-| `turn_subjects`         | Where a turn was filed before it had messages, and whether the user opened that to-do   |
+| `turn_subjects`         | Where a turn was filed before it had messages, and what the user opened to start it     |
 | `sources`               | The ordinary sessions each chat or side chat ran on, their integration, and why started |
 | `notes`                 | What happened outside the main chat, for its agent and its transcript                   |
 | `chosen_configurations` | The model each chat or side chat was last set to                                        |

@@ -121,7 +121,7 @@ export interface Timeline {
   readonly opened: ReadonlyMap<string, OpenedTurn>;
 }
 /** The other fields are missing for a turn from before Cake saved what was opened. */
-export type OpenedTurn = OpenedTodo | { readonly _tag?: undefined; readonly todoId: string };
+type OpenedTurn = OpenedTodo | { readonly _tag?: undefined; readonly todoId: string };
 export const noTimeline: Timeline = {
   notes: [],
   sentAt: new Map(),
