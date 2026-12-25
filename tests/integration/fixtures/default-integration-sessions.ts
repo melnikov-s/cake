@@ -95,6 +95,10 @@ export function defaultIntegrationSessions(home: string, project: string) {
 
   const beforeRestart = Effect.gen(function* () {
     yield* (yield* BackendRecovery).awaitReady();
+    // Permanent chats start on the default model too. The model that this fixture plays is Pi's.
+    const { id: _id, name: _name, ...configuration } = pi;
+    for (const chat of [CAKE_CHAT_SESSION_ID, projectChatSessionId(project)])
+      yield* (yield* acquireAvailable(chat)).applyConfiguration(configuration);
     yield* launch(CAKE_CHAT_SESSION_ID, "global-default", "default");
     yield* launch(projectChatSessionId(project), "project-default", "default");
     yield* launch(projectChatSessionId(project), "project-preset", "preset");

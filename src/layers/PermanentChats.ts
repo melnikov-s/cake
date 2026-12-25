@@ -231,7 +231,8 @@ export const PermanentChatsLive = Layer.effect(
         workingDirectory: runtime.cwd,
         sessionDirectory: runtime.sessionDir,
       };
-      const definitions = coordinatorCakeOperations(runtime)({
+      const operations = coordinatorCakeOperations(runtime);
+      const bridge: Parameters<typeof operations>[0] = {
         sessionId: address,
         resolveModel: (selected, launch) => {
           if (!runtime.resolveModelSelection) throw new Error("Model selection is unavailable");
@@ -242,7 +243,8 @@ export const PermanentChatsLive = Layer.effect(
         contextStatus: unavailable,
         compact: unavailable,
         setModel: unavailable,
-      });
+      };
+      const definitions = operations(bridge);
       const registry = (integration: string | undefined) =>
         new CakeOperationRegistry(
           definitions.filter(
@@ -252,6 +254,13 @@ export const PermanentChatsLive = Layer.effect(
           ),
           runtime.sessionReferences?.project,
         );
+      // Cake's MCP server has every operation, not only those offered to the chat's agent.
+      const fullControl = new CakeOperationRegistry(
+        operations(bridge, { fullControl: true }).filter(
+          ({ command }) => command !== "context.compact",
+        ),
+        runtime.sessionReferences?.project,
+      );
       if (options.onRelease)
         yield* Effect.addFinalizer(() => options.onRelease?.pipe(Effect.ignore) ?? Effect.void);
       if (options.onInitialize) yield* options.onInitialize;
@@ -316,10 +325,14 @@ export const PermanentChatsLive = Layer.effect(
             ? use(handle)
             : Effect.fail(runtimeError(operation, new Error("This chat has no messages yet")));
         });
-      const invoke = (command: string, input: Parameters<CakeSessionHandle["callCakeTool"]>[1]) =>
+      const invoke = (
+        offered: CakeOperationRegistry,
+        command: string,
+        input: Parameters<CakeSessionHandle["callCakeTool"]>[1],
+      ) =>
         Effect.tryPromise({
           try: (signal) =>
-            registry(undefined).invoke(
+            offered.invoke(
               { command, input },
               { signal, toolCallId: crypto.randomUUID(), runtime: { sessionId: address } },
             ),
@@ -359,8 +372,10 @@ export const PermanentChatsLive = Layer.effect(
           return current("inspectSession", (session) => session.inspectSession(query));
         },
         callCakeOperation: (command, input) =>
-          invoke(command, input).pipe(Effect.map(({ json }) => toJsonValue(json))),
-        callCakeTool: invoke,
+          invoke(registry(undefined), command, input).pipe(
+            Effect.map(({ json }) => toJsonValue(json)),
+          ),
+        callCakeTool: (command, input) => invoke(fullControl, command, input),
         compact: () => refuse("compact"),
         compactIfIdle: () => refuse("compact"),
         toolPrune: () => refuse("toolprune"),
