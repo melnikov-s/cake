@@ -216,10 +216,10 @@ describe("Native MCP Settings with real config storage and controlled service bo
       screen.getByRole("combobox", { name: "MCP configuration scope" }),
       "project",
     );
-    await screen.findByText("Overridden by Project");
+    await screen.findByText("Overridden by the project");
     await screen.findByRole("button", { name: "Enable docs" });
     await fixture.user.click(screen.getByRole("button", { name: "Remove docs" }));
-    await waitFor(() => expect(screen.queryByText("Overridden by Project")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Overridden by the project")).toBeNull());
     expect(screen.getByRole("button", { name: "Override docs in Project" })).toBeDefined();
     expect(JSON.parse(fixture.contents.get("/project/.pi/mcp.json") ?? "{}")).toEqual({
       other: "keep",

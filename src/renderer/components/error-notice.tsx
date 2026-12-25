@@ -1,3 +1,4 @@
+import { Callout } from "@/components/ui/callout";
 import { useEffect, useState } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { CloseIcon } from "@/components/ui/icons";
@@ -23,10 +24,7 @@ export function ErrorNotice({
   if (dismissedSignature === signature) return null;
 
   return (
-    <div
-      className="relative grid gap-1 rounded-lg border-l-[3px] border-l-[color:var(--destructive)] bg-muted/65 px-4 py-3 text-sm leading-normal"
-      role="alert"
-    >
+    <Callout variant="error" className="relative px-4 text-sm leading-normal" role="alert">
       <strong className="pr-8">{title}</strong>
       <IconButton
         className="absolute right-2 top-2"
@@ -47,6 +45,6 @@ export function ErrorNotice({
         </details>
       )}
       <CopyErrorDetailsButton details={details} />
-    </div>
+    </Callout>
   );
 }

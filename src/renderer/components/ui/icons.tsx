@@ -583,15 +583,29 @@ export const TreeIcon = () => (
     <path d="M8 19h4a2 2 0 0 0 2-2v-3.5" />
   </Icon>
 );
-export const SparkleIcon = () => (
+/** An electric spark: rays from one point. */
+export const SparkIcon = () => (
   <Icon size={14}>
-    <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" />
+    <path d="M12 3v5M12 16v5M3 12h5M16 12h5M5.75 5.75 9 9M15 15l3.25 3.25M18.25 5.75 15 9M9 15l-3.25 3.25" />
+  </Icon>
+);
+/** Cake picks the mode: a circled A, as on camera dials. */
+export const AutoIcon = () => (
+  <Icon size={14}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="m8.75 16 3.25-8 3.25 8M10 13.25h4" />
+  </Icon>
+);
+/** A worker started by another agent. */
+export const SubagentIcon = () => (
+  <Icon size={14}>
+    <path d="M5 4v8.5a4 4 0 0 0 4 4h3" />
+    <circle cx="16" cy="16.5" r="4" />
   </Icon>
 );
 export const SkillIcon = () => (
   <Icon size={14}>
-    <path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4z" />
-    <path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
+    <path d="M12 6.5C9.75 5 7 4.5 3.5 5v13c3.5-.5 6.25 0 8.5 1.5 2.25-1.5 5-2 8.5-1.5V5c-3.5-.5-6.25 0-8.5 1.5ZM12 6.5v13" />
   </Icon>
 );
 export const FileIcon = () => (

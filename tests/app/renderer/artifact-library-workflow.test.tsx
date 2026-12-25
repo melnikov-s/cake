@@ -385,7 +385,7 @@ describe("Artifact library workflow", () => {
     );
     expect(screen.getByRole("button", { name: /Appendix/ })).toBeDefined();
 
-    const search = screen.getByRole("textbox", { name: "Search artifact library" });
+    const search = screen.getByRole("searchbox", { name: "Search artifact library" });
     await fixture.user.type(search, "quarterly{Enter}");
     expect(await screen.findByText("Catalog temporarily unavailable")).toBeDefined();
     await fixture.user.type(search, "{Enter}");
@@ -416,7 +416,7 @@ describe("Artifact library workflow", () => {
       .mockReturnValueOnce(newer.promise);
     await using fixture = renderLibrary({ catalog });
     await fixture.user.type(
-      screen.getByRole("textbox", { name: "Search artifact library" }),
+      screen.getByRole("searchbox", { name: "Search artifact library" }),
       "appendix{Enter}",
     );
     await act(async () => newer.resolve(page([summary(appendixId)])));
@@ -477,7 +477,7 @@ describe("Artifact library workflow", () => {
     await openReport(fixture.user);
     expect(await screen.findByText("report content r52")).toBeDefined();
     expect(screen.getByText("Shared with workgroup")).toBeDefined();
-    expect(screen.getByText("Revision 52 of 52, the latest")).toBeDefined();
+    expect(screen.getByText(/revision 52 of 52, the latest$/)).toBeDefined();
     expect(screen.getByText("Following latest")).toBeDefined();
     expect(screen.getByRole("button", { name: "Copy exact revision reference" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Copy readable path" })).toBeDefined();
@@ -507,13 +507,13 @@ describe("Artifact library workflow", () => {
     await fixture.user.selectOptions(revisions, "1");
     expect(await screen.findByText("report content r1")).toBeDefined();
     expect(screen.getByRole("heading", { level: 1, name: "Quarterly report" })).toBeDefined();
-    expect(screen.getByText("Revision 1 of 52, an earlier revision")).toBeDefined();
+    expect(screen.getByText(/revision 1 of 52, an earlier revision$/)).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Compare with latest" }));
     const comparison = await screen.findByRole("region", { name: "Revision comparison" });
     expect(within(comparison).getByText("report content r1")).toBeDefined();
     expect(within(comparison).getByText("report content r52")).toBeDefined();
     await confirmRestore(fixture.user);
-    expect(await screen.findByText("Revision 53 of 53, the latest")).toBeDefined();
+    expect(await screen.findByText(/revision 53 of 53, the latest$/)).toBeDefined();
     expect(await screen.findByText("report content r1")).toBeDefined();
     expect(screen.getByRole("heading", { level: 1, name: "Original draft title" })).toBeDefined();
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -597,7 +597,7 @@ describe("Artifact library workflow", () => {
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }),
     );
     expect(screen.getByText("report content r1")).toBeDefined();
-    expect(screen.getByText("Revision 1 of 2, an earlier revision")).toBeDefined();
+    expect(screen.getByText(/revision 1 of 2, an earlier revision$/)).toBeDefined();
     expect(screen.getByText("Latest revision changed")).toBeDefined();
   });
 });

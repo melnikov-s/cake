@@ -1,3 +1,4 @@
+import { artifactKindLabel } from "../lib/artifact-kind";
 import { useState, type ReactNode } from "react";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import {
@@ -17,7 +18,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
 import { ArtifactIcon, CopyIcon, RestoreIcon } from "@/components/ui/icons";
 import { LoadingState } from "@/components/ui/loading-state";
 import { Select } from "@/components/ui/select";
@@ -131,17 +131,17 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground">
                 {lineage.title ?? lineage.id}
               </h1>
-              <Badge variant="secondary">{isWorkboard ? "Workboard" : kind}</Badge>
             </div>
             {lineage.description && (
               <p className="mt-1 text-xs text-muted-foreground">{lineage.description}</p>
             )}
             <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
               {isWorkboard ? (
-                "Append-only coordination log"
+                "Workboard. Entries can be added but not changed."
               ) : (
                 <>
-                  Revision {selectedNumber} of {lineage.latestRevision}
+                  {kind && `${artifactKindLabel(kind)}, `}revision {selectedNumber} of{" "}
+                  {lineage.latestRevision}
                   {selectedNumber < lineage.latestRevision
                     ? ", an earlier revision"
                     : ", the latest"}

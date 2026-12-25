@@ -448,7 +448,7 @@ describe("App shell navigation workflow", () => {
         expect(fixture.root.artifactLibraryStore.activeSessionId).toBe(
           initial === "project-chat" ? projectChats[0]!.sessionId : "alpha",
         );
-        expect(screen.getByRole("textbox", { name: "Search artifact library" })).toBeDefined();
+        expect(screen.getByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
         expect(screen.getByRole("button", { name: "Artifacts" }).getAttribute("aria-current")).toBe(
           "page",
         );
@@ -1107,7 +1107,7 @@ describe("App shell navigation workflow", () => {
     await expectProjectChat("alpha");
     await openLibrary(fixture.user);
     expect(await screen.findByText("No artifacts match this view.")).toBeDefined();
-    expect(screen.getByRole("textbox", { name: "Search artifact library" })).toBeDefined();
+    expect(screen.getByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
     expect(catalog).toHaveBeenCalledWith(
       { search: "", offset: 0, limit: 50 },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),

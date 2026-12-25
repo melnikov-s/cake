@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { IntegrationOptions } from "./integration-options";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
@@ -26,7 +27,6 @@ import { IconSizeProvider } from "./ui/icon-size";
 import { NavItem } from "./ui/nav-item";
 import { PresetDefaultButton, PresetDefaultMenu } from "./preset-default-menu";
 import type { ModelPresetSettingsStore } from "../stores/ModelPresetSettingsStore";
-import { Badge } from "./ui/badge";
 import { Callout } from "./ui/callout";
 import { SegmentedControlGroup, SegmentedControlButton } from "./ui/segmented-control";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
@@ -872,16 +872,13 @@ export const ModelPicker = observer(function ModelPicker({
                         trailing={
                           defaultButton(entry) ??
                           (!presetDefaults && !runsOnPlugin(entry) && (
-                            <div className="flex shrink-0 items-center gap-1 text-xs">
-                              <Badge variant="outline" className="text-xs font-medium">
-                                {reasoningLabel(entry.thinkingLevel)}
-                              </Badge>
-                              {entry.fastMode && (
-                                <Badge variant="accent" className="text-xs font-semibold">
-                                  Fast
-                                </Badge>
-                              )}
-                            </div>
+                            <MetaList
+                              className="shrink-0 gap-x-2 text-xs text-muted-foreground"
+                              items={[
+                                reasoningLabel(entry.thinkingLevel),
+                                entry.fastMode && "Fast",
+                              ]}
+                            />
                           ))
                         }
                       />

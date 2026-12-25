@@ -14,12 +14,15 @@ export const buttonVariants = cva(
           "bg-destructive text-destructive-foreground shadow-2xs hover:bg-destructive/90 active:bg-destructive/85",
         outline:
           "border border-border bg-card text-foreground shadow-2xs hover:bg-muted/70 active:bg-muted",
+        /** An action inside running text or a metadata line; pair with size "inline". */
+        link: "justify-start text-left text-accent underline-offset-2 hover:underline active:scale-100",
         ghost: "text-muted-foreground hover:bg-muted/80 hover:text-foreground active:bg-muted",
       },
       size: {
         default: "h-8 px-3 text-xs",
         sm: "h-7 px-2.5 text-xs",
         lg: "h-9 px-4 text-sm",
+        inline: "h-auto rounded-xs p-0 whitespace-normal [overflow-wrap:anywhere]",
       },
     },
     defaultVariants: {

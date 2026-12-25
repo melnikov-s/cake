@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BotIcon, SparkleIcon, UserIcon } from "../../../src/renderer/components/ui/icons";
+import { BotIcon, SubagentIcon, UserIcon } from "../../../src/renderer/components/ui/icons";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
@@ -464,7 +464,7 @@ it.each(
     const referenceIcons = render(
       <>
         {purpose === "user" ? <UserIcon /> : <BotIcon />}
-        <SparkleIcon />
+        <SubagentIcon />
       </>,
     ).container.querySelectorAll("svg");
     expect(sessionIcon.querySelector("svg")?.innerHTML).toBe(referenceIcons[0]!.innerHTML);

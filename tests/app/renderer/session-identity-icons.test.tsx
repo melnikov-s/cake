@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it } from "vitest";
-import { BotIcon, SparkleIcon, UserIcon } from "../../../src/renderer/components/ui/icons";
+import { BotIcon, SubagentIcon, UserIcon } from "../../../src/renderer/components/ui/icons";
 import { SessionPurposeIndicator } from "../../../src/renderer/components/ui/session-purpose-indicator";
 import { sessionIdentityIcons } from "../../../src/renderer/lib/session-identity";
 
@@ -11,7 +11,7 @@ afterEach(cleanup);
 it.each([
   ["user", "User Session", UserIcon],
   ["delegated", "Delegated Session", BotIcon],
-  ["subagent", "Subagent", SparkleIcon],
+  ["subagent", "Subagent", SubagentIcon],
 ] as const)("reuses the established %s glyph and accessible identity", (purpose, label, Icon) => {
   const view = render(<SessionPurposeIndicator purpose={purpose} />);
   expect(sessionIdentityIcons[purpose]).toBe(Icon);

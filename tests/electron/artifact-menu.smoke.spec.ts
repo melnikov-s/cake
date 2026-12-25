@@ -169,7 +169,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.keyboard.press("Shift+Tab");
         await expect(artifacts).toBeFocused();
         await page.keyboard.press(mode === "Browser" ? "Space" : "Enter");
-        const search = page.getByRole("textbox", { name: "Search artifact library" });
+        const search = page.getByRole("searchbox", { name: "Search artifact library" });
         await expect(search).toBeVisible();
         await expect(menu).not.toBeAttached();
         await expect(page.getByRole("button", { name: "Browse all artifacts" })).not.toBeAttached();

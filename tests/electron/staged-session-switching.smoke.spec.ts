@@ -113,7 +113,7 @@ test("switches Project Session, Project Chat and Cake Chat workspaces and restor
     await page.getByRole("button", { name: /^\d+ artifacts$/ }).click();
     await page.getByRole("button", { name: "Browse all artifacts", exact: true }).click();
     await expect(
-      page.getByRole("textbox", { name: "Search artifact library", exact: true }),
+      page.getByRole("searchbox", { name: "Search artifact library", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Close all artifacts", exact: true }).click();
     await expect(projectChat).toHaveValue("Project Chat draft");

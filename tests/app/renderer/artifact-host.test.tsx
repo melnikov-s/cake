@@ -130,9 +130,9 @@ describe("ArtifactHost rendering integration", () => {
     expect(cells()).toEqual(["1", "2"]);
     await fixture.user.click(screen.getByRole("button", { name: "Score ↑" }));
     expect(cells()).toEqual(["2", "1"]);
-    await fixture.user.type(screen.getByRole("textbox", { name: "Filter table" }), "2");
+    await fixture.user.type(screen.getByRole("searchbox", { name: "Filter table" }), "2");
     expect(cells()).toEqual(["2"]);
-    await fixture.user.clear(screen.getByRole("textbox", { name: "Filter table" }));
+    await fixture.user.clear(screen.getByRole("searchbox", { name: "Filter table" }));
     expect(cells()).toEqual(["2", "1"]);
   });
 
@@ -155,7 +155,7 @@ describe("ArtifactHost rendering integration", () => {
     expect(selected()).toHaveProperty("checked", true);
     await fixture.user.click(screen.getByRole("button", { name: "Score" }));
     expect(selected()).toHaveProperty("checked", true);
-    const filter = screen.getByRole("textbox", { name: "Filter table" });
+    const filter = screen.getByRole("searchbox", { name: "Filter table" });
     await fixture.user.type(filter, "2");
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
     expect(selected()).toHaveProperty("checked", true);

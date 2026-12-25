@@ -1,5 +1,4 @@
 import { observer } from "r-state-tree/react";
-import { Badge } from "@/components/ui/badge";
 import { DisclosureTrigger } from "@/components/ui/disclosure-trigger";
 import { formatVisibleElapsed } from "@/components/ui/loading-state";
 import type { ChatStore } from "@/stores/ChatStore";
@@ -32,11 +31,7 @@ export const WorkLogActivityTrigger = observer(function WorkLogActivityTrigger({
       className="px-3 py-2 hover:bg-muted/50"
       open={open}
       onClick={onToggle}
-      badge={
-        <Badge variant="outline" size="xs" className="text-muted-foreground">
-          Activity
-        </Badge>
-      }
+
       title={title}
       trailing={
         <span className="text-xs text-muted-foreground">{open ? "Hide steps" : "View steps"}</span>

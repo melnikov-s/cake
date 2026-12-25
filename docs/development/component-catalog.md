@@ -135,7 +135,7 @@ bar the session has (cloud, worktree, session start or resolved), or to a cap of
 `IconButton` and `Avatar` for header navigation to the owning registered Project's existing
 Project Chat, shared by Project Sessions and Project Chat itself.
 
-[`SessionPurposeIndicator`](../../src/renderer/components/ui/session-purpose-indicator.tsx) identifies User Sessions, Delegated Sessions and private subagents with the shared muted, accessible person/bot/sparkle mapping. Share it across session rows and references, including mixed links in a single to-do; it is not a to-do status.
+[`SessionPurposeIndicator`](../../src/renderer/components/ui/session-purpose-indicator.tsx) identifies User Sessions, Delegated Sessions and private subagents with the shared muted, accessible person/bot/branch mapping. Share it across session rows and references, including mixed links in a single to-do; it is not a to-do status.
 
 [`IntegrationIcon`](../../src/renderer/components/ui/integration-icon.tsx) shows which integration a session runs on, from a Cake icon, an image or a plug as the stand-in. Get its name and icon with `useIntegrationIdentity`; Pi has no identity, so render nothing. Pass `decorative` when the name is already said nearby. See [Icons](integrations.md#icons).
 

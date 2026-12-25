@@ -9,7 +9,7 @@ import {
   LogIcon,
   MoreIcon,
   PlusIcon,
-  SparkleIcon,
+  AutoIcon,
   WorkLogCollapsedIcon,
   WorkLogFullyExpandedIcon,
   WorkLogSemiExpandedIcon,
@@ -171,7 +171,7 @@ export const SessionMoreMenu = observer(function SessionMoreMenu({
                 aria-label="Auto view mode"
                 onClick={() => chatStore.workLogPresentation.setViewMode("auto")}
               >
-                <SparkleIcon />
+                <AutoIcon />
                 <span className="ml-1">Auto</span>
               </SegmentedControlButton>
               <SegmentedControlButton

@@ -158,7 +158,7 @@ for (const theme of ["light", "dark"] as const)
       await reviewChat.getByRole("link", { name: "review-pane.ts" }).click();
       await expect(fileHeading).toBeVisible();
       await expect(symbol).not.toHaveAttribute("open", "");
-      await dialog.getByRole("button", { name: "Next file →" }).click();
+      await dialog.getByRole("button", { name: "Next file" }).click();
       await expect(fileHeading).toHaveCount(0);
       await dialog.getByRole("button", { name: "← Previous file" }).click();
       await expect(fileHeading).toBeVisible();
@@ -284,7 +284,7 @@ for (const theme of ["light", "dark"] as const)
         await expect(dialog.getByText(diffQuestion, { exact: true })).toBeVisible();
       }
       const draftIndex = server.assistantRequests.length;
-      await dialog.getByRole("button", { name: "Complete review →", exact: true }).first().click();
+      await dialog.getByRole("button", { name: "Complete review", exact: true }).first().click();
       await dialog.getByRole("button", { name: "Draft from Review Chat" }).click();
       const output = dialog.getByLabel("Review output prompt");
       await expect(output).toHaveValue("Check the removed declaration.");
@@ -293,7 +293,7 @@ for (const theme of ["light", "dark"] as const)
       await output.fill("Check the removal and run contract tests.");
       await dialog.getByRole("button", { name: "← Back to review" }).click();
       await expect(dialog.getByText(/diff --git/)).toBeVisible();
-      await dialog.getByRole("button", { name: "Complete review →", exact: true }).first().click();
+      await dialog.getByRole("button", { name: "Complete review", exact: true }).first().click();
       await expect(output).toHaveValue("Check the removal and run contract tests.");
       await saveClipboardSnapshot(app, "semantic-review");
       try {
@@ -341,7 +341,7 @@ for (const theme of ["light", "dark"] as const)
         const header = dialog.locator("header").first();
         const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
         const counts = header.getByText(/^4 files/);
-        const complete = header.getByRole("button", { name: "Complete review →" });
+        const complete = header.getByRole("button", { name: "Complete review" });
         expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
           true,
         );

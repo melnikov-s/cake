@@ -391,7 +391,7 @@ describe("Session artifact workflows", () => {
     await screen.findByText("Family report content r1");
     latest = 3;
     await act(() => fixture.emit({ type: "artifact-catalog-invalidated", lineageId: "shared" }));
-    await screen.findByText(/Revision 1 of 3/);
+    await screen.findByText(/revision 1 of 3/);
     expect(screen.getByRole("combobox", { name: "Selected artifact revision" })).toHaveProperty(
       "value",
       "1",
@@ -684,7 +684,7 @@ describe("Session artifact workflows", () => {
     await fixture.user.click(within(list).getByRole("button", { name: /Family report/ }));
     expect(await screen.findByText("Family report content r2")).toBeDefined();
     expect(screen.getByRole("complementary", { name: "Family report" })).toBeDefined();
-    expect(screen.queryByRole("textbox", { name: "Search artifact library" })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Search artifact library" })).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Close Family report" }));
     await fixture.user.click(screen.getByRole("button", { name: "1 artifacts" }));
     const reopenedPopup = await screen.findByRole("dialog", { name: "Artifacts" });
@@ -896,7 +896,7 @@ describe("Session artifact workflows", () => {
     await fixture.user.click(await screen.findByRole("button", { name: "0 artifacts" }));
     expect(await screen.findByText("No artifacts yet.")).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Browse all artifacts" }));
-    expect(await screen.findByRole("textbox", { name: "Search artifact library" })).toBeDefined();
+    expect(await screen.findByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
   });
 
   it("retries a failed session query on reopening the popup", async () => {

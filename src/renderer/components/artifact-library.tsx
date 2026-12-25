@@ -1,12 +1,14 @@
+import { artifactKindLabel, artifactKindLabels } from "../lib/artifact-kind";
+import { Callout } from "@/components/ui/callout";
+import { MetaList } from "@/components/ui/meta-list";
 import type { ReactNode } from "react";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import { observer } from "r-state-tree/react";
-import { AnnotationIcon, ArtifactIcon, SearchIcon } from "@/components/ui/icons";
-import { Input } from "@/components/ui/input";
+import { AnnotationIcon, ArtifactIcon } from "@/components/ui/icons";
+import { SearchInput } from "@/components/ui/search-input";
 import { LoadingState } from "@/components/ui/loading-state";
 import { NavItem } from "@/components/ui/nav-item";
 import { Select } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
 import { decodeArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import type { ArtifactLibraryStore } from "../stores/ArtifactLibraryStore";
 import type { ArtifactReferencePreviewStore } from "../stores/ArtifactReferencePreviewStore";
@@ -36,21 +38,15 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
     <div className="grid h-full min-h-0 grid-cols-[17.5rem_minmax(0,1fr)] max-[720px]:grid-cols-1">
       <aside className="flex min-h-0 flex-col border-r border-border/65 bg-sidebar max-[720px]:max-h-72 max-[720px]:border-b max-[720px]:border-r-0">
         <div className="grid shrink-0 gap-2 border-b border-border/55 p-2.5">
-          <div className="relative">
-            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-              <SearchIcon size={13} />
-            </span>
-            <Input
-              className="h-7 pl-8 text-xs"
-              aria-label="Search artifact library"
-              placeholder="Search artifacts"
-              value={store.search}
-              onChange={(event) => store.setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void store.load();
-              }}
-            />
-          </div>
+          <SearchInput
+            label="Search artifact library"
+            placeholder="Search artifacts"
+            value={store.search}
+            onValueChange={(value) => store.setSearch(value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void store.load();
+            }}
+          />
           <Select
             size="sm"
             aria-label="Artifact scope"
@@ -69,18 +65,16 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
               onChange={(event) => store.setKind(event.target.value)}
             >
               <option value="all">All kinds</option>
-              <option value="message-board">Workboard</option>
-              <option value="markdown">Markdown</option>
-              <option value="table">Table</option>
-              <option value="diagram">Diagram</option>
-              <option value="widget">Widget</option>
-              <option value="html">HTML</option>
-              <option value="file">File</option>
-              <option value="media">Media</option>
-              <option value="diff">Diff</option>
+              {Object.entries(artifactKindLabels)
+                .filter(([kind]) => kind !== "architecture")
+                .map(([kind, label]) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
             </Select>
             <span className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">
-              {store.total} {store.total === 1 ? "lineage" : "lineages"}
+              {store.total} {store.total === 1 ? "artifact" : "artifacts"}
             </span>
           </div>
         </div>
@@ -88,9 +82,9 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
           {store.loading && store.lineages.length === 0 ? (
             <LoadingState label="Loading artifact library" />
           ) : store.error ? (
-            <p className="rounded-lg border border-destructive/25 bg-destructive/8 p-3 text-xs text-destructive">
+            <Callout variant="error" role="alert">
               {store.error}
-            </p>
+            </Callout>
           ) : store.lineages.length === 0 ? (
             <div className="p-6 text-center text-xs text-muted-foreground">
               No artifacts match this view.
@@ -114,15 +108,14 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
                       : (lineage.description ??
                         `Updated ${displayDate(lineage.latest?.publishedAt ?? lineage.createdAt)}, r${lineage.latestRevision}`)
                   }
-                  badge={
-                    <span className="flex items-center gap-1">
-                      {lineage.global && <Badge variant="secondary">Global</Badge>}
-                      <Badge variant="secondary">
-                        {lineage.latest?.kind === "message-board"
-                          ? "Workboard"
-                          : lineage.latest?.kind}
-                      </Badge>
-                    </span>
+                  trailing={
+                    <MetaList
+                      className="justify-end gap-x-2 text-muted-foreground"
+                      items={[
+                        lineage.global && "Global",
+                        lineage.latest && artifactKindLabel(lineage.latest.kind),
+                      ]}
+                    />
                   }
                   active={store.detailStore.selectedLineageId === lineage.id}
                   aria-current={

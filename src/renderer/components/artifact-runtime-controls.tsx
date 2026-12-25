@@ -1,5 +1,5 @@
 import { observer } from "r-state-tree/react";
-import { Badge } from "@/components/ui/badge";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import type { ArtifactDetailStore } from "../stores/ArtifactDetailStore";
@@ -16,7 +16,11 @@ export const ArtifactRuntimeControls = observer(function ArtifactRuntimeControls
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xs font-semibold">Runtime</h2>
         {status?.executable && (
-          <Badge variant="secondary">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StatusDot
+              size="sm"
+              status={status.running ? "running" : status.lastError ? "failed" : "stopped"}
+            />
             {status.attachedRevision === null
               ? "Not attached"
               : status.backgroundPaused
@@ -26,7 +30,7 @@ export const ArtifactRuntimeControls = observer(function ArtifactRuntimeControls
                   : status.lastError
                     ? "Failed"
                     : "Stopped"}
-          </Badge>
+          </span>
         )}
       </div>
       {(store.runtimeError || status?.lastError) && (

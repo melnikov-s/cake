@@ -38,13 +38,7 @@ export function ShellCommand({
         disabled={!hasOutput}
         chevronPosition={timeline ? "inline" : "end"}
         showChevron={!timeline || hasOutput}
-        badge={
-          part.excludeFromContext ? (
-            <Badge variant="mono" size="xs">
-              no context
-            </Badge>
-          ) : undefined
-        }
+        badge={part.excludeFromContext ? <Badge size="xs">Not in context</Badge> : undefined}
         trailing={<TerminalIcon />}
         onClick={() => setExpanded((value) => !value)}
       />

@@ -1,3 +1,5 @@
+import { IconButton } from "./ui/icon-button";
+import { Select } from "./ui/select";
 import { MetaList } from "./ui/meta-list";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
@@ -32,8 +34,6 @@ const entryLabels = {
 } satisfies Record<ActivityKind, string>;
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const filterClass =
-  "h-8 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-xs text-foreground";
 
 export const ActivityHistoryDialog = observer(function ActivityHistoryDialog() {
   const root = useStore(RootStore);
@@ -86,22 +86,16 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
       >
         <header className="flex items-center justify-between gap-3">
           <DialogTitle id={titleId}>Activity history</DialogTitle>
-          <Button
-            ref={close}
-            variant="ghost"
-            size="sm"
-            aria-label="Close Activity history"
-            onClick={() => store.close()}
-          >
+          <IconButton ref={close} tooltip="Close Activity history" onClick={() => store.close()}>
             <CloseIcon />
-          </Button>
+          </IconButton>
         </header>
         <div className="flex flex-wrap items-end gap-2">
           <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
             <label htmlFor={`${titleId}-project`}>Project</label>
-            <select
+            <Select
+              size="sm"
               id={`${titleId}-project`}
-              className={filterClass}
               value={store.projectPath === null ? "global" : (store.projectPath ?? "")}
               onChange={(event) =>
                 store.setProject(
@@ -116,13 +110,13 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
                   {projects.nameForPath(path)}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
             <label htmlFor={`${titleId}-kind`}>Event type</label>
-            <select
+            <Select
+              size="sm"
               id={`${titleId}-kind`}
-              className={filterClass}
               value={store.kind ?? ""}
               onChange={(event) =>
                 store.setKind(activityKinds.find((kind) => kind === event.target.value))
@@ -134,7 +128,7 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
                   {kindLabels[kind]}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <Button
             variant="outline"
@@ -212,7 +206,6 @@ const ActivityRow = observer(function ActivityRow({
   const date = new Date(entry.at);
   const dateLabel = Number.isNaN(date.valueOf()) ? entry.at : dateFormat.format(date);
   const sessionTitle = sessionId ? root.sessionCatalogStore.find(sessionId)?.title : undefined;
-  const linkClass = "text-xs text-accent underline-offset-2 hover:underline focus-visible:outline";
   return (
     <li className="grid min-w-0 gap-1 py-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
@@ -239,31 +232,31 @@ const ActivityRow = observer(function ActivityRow({
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           {projectPath &&
             (projects.find(projectPath) ? (
-              <button
-                type="button"
-                className={linkClass}
+              <Button
+                variant="link"
+                size="inline"
                 onClick={() => void visit(() => root.navigationStore.openProjectChat(projectPath))}
               >
                 {projects.nameForPath(projectPath)}
-              </button>
+              </Button>
             ) : (
               <span className="text-xs text-muted-foreground">
                 {projects.nameForPath(projectPath)}
               </span>
             ))}
           {automationId && (
-            <button
-              type="button"
-              className={linkClass}
+            <Button
+              variant="link"
+              size="inline"
               onClick={() => void visit(() => root.navigationStore.editAutomation(automationId))}
             >
               Open rule
-            </button>
+            </Button>
           )}
           {artifactLineageId && (
-            <button
-              type="button"
-              className={linkClass}
+            <Button
+              variant="link"
+              size="inline"
               onClick={() =>
                 void visit(() =>
                   root.navigationStore.showArtifactLibrary(undefined, artifactLineageId),
@@ -271,32 +264,32 @@ const ActivityRow = observer(function ActivityRow({
               }
             >
               Open widget
-            </button>
+            </Button>
           )}
           {automationRun && (
-            <button
-              type="button"
-              className={linkClass}
+            <Button
+              variant="link"
+              size="inline"
               onClick={() =>
                 void visit(() => root.navigationStore.openAutomationRun(automationRun, entry.title))
               }
             >
               Open run
-            </button>
+            </Button>
           )}
           {sessionId && (
-            <button
-              type="button"
-              className={linkClass}
+            <Button
+              variant="link"
+              size="inline"
               onClick={() => void visit(() => root.navigationStore.openSessionLink(sessionId))}
             >
               {sessionTitle || "Open session"}
-            </button>
+            </Button>
           )}
           {sourceSessionId && (
-            <button
-              type="button"
-              className={linkClass}
+            <Button
+              variant="link"
+              size="inline"
               onClick={() =>
                 void visit(() =>
                   root.navigationStore.openSessionLink(sourceSessionId, sourceMessageId),
@@ -308,7 +301,7 @@ const ActivityRow = observer(function ActivityRow({
                 : entry.kind === "automation"
                   ? "Trigger session"
                   : "Source session"}
-            </button>
+            </Button>
           )}
         </div>
       )}

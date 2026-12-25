@@ -161,7 +161,7 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
       await expect(workspace).toHaveAttribute("data-session-id", /^project-chat:/);
     }
     await rail.getByRole("button", { name: "Artifacts", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "Search artifact library" })).toBeVisible();
+    await expect(page.getByRole("searchbox", { name: "Search artifact library" })).toBeVisible();
     await expect(workspace).not.toHaveAttribute("data-session-id");
     await expect(page.locator('[data-slot="session-pane"]')).toHaveCount(0);
     await expect(

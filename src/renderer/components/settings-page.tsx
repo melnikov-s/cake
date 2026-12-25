@@ -27,8 +27,7 @@ import { SettingsLinesField } from "./settings/settings-lines-field";
 import { SettingsPackagesField } from "./settings/settings-packages-field";
 import { SettingsExtensionsSection } from "./settings-extensions-section";
 import { SettingsTextField } from "./settings/settings-text-field";
-import { Input } from "./ui/input";
-import { SearchIcon } from "./ui/icons";
+import { SearchInput } from "./ui/search-input";
 import { SETTINGS_NAV_GROUPS, searchSettings } from "../lib/settings-search";
 import { defaultCakePrompts } from "../../contracts/application/cake-prompt-defaults";
 import { SettingsPromptField } from "./settings/settings-prompt-field";
@@ -161,23 +160,13 @@ export const SettingsPage = observer(function SettingsPage({
         <p className="mb-4 mt-0.5 px-2.5 text-xs leading-snug text-muted-foreground/80">
           Cake and Pi preferences
         </p>
-        <div className="relative mb-6 px-0.5">
-          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-            <SearchIcon size={13} />
-          </span>
-          <Input
-            type="search"
-            size="sm"
-            aria-label="Search settings"
-            placeholder="Search settings…"
-            className="pl-8"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setSearchQuery("");
-            }}
-          />
-        </div>
+        <SearchInput
+          className="mb-5 px-0.5"
+          label="Search settings"
+          placeholder="Search settings…"
+          value={searchQuery}
+          onValueChange={setSearchQuery}
+        />
         <nav className="grid gap-6" aria-label="Settings pages">
           {searching
             ? searchResults.map((group) => (

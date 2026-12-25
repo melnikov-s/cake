@@ -10,6 +10,7 @@ import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select } from "../ui/select";
+import { Textarea } from "../ui/textarea";
 import { Callout } from "../ui/callout";
 
 const actions = ["submitted", "edited", "dismissed"] as const;
@@ -61,7 +62,7 @@ export const AutomationWebhookFields = observer(function AutomationWebhookFields
         <legend className="mb-2 text-muted-foreground">Include in report input</legend>
         {fields.map(({ value, label }) => (
           <label key={value} className="flex items-center gap-2">
-            <input
+            <Input
               type="checkbox"
               checked={filter.fields.includes(value)}
               onChange={(event) =>
@@ -213,12 +214,12 @@ function WebhookSetup({ automationId }: { automationId: AutomationId }) {
               }}
             />
           </label>
-          <textarea
+          <Textarea
+            font="mono"
             aria-label="Test payload JSON"
             placeholder="Paste request body JSON"
             rows={5}
             maxLength={1024 * 1024}
-            className="rounded-md border border-border bg-background p-2 font-mono"
             value={body}
             onChange={(event) => {
               setBody(event.currentTarget.value);

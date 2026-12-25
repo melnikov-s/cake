@@ -1,3 +1,5 @@
+import { NavItem } from "./ui/nav-item";
+import { Callout } from "./ui/callout";
 import { MetaList } from "./ui/meta-list";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { observer, useStore } from "r-state-tree/react";
@@ -24,7 +26,6 @@ import {
   type ReviewChatContext,
 } from "../../contracts/reviews/review-chat-context";
 
-const link = "text-left text-primary hover:underline";
 function Tree({
   files,
   select,
@@ -41,16 +42,22 @@ function Tree({
     <>
       {Array.from(groups, ([name, rows]) =>
         rows[0]!.key === prefix + name ? (
-          <button
+          <NavItem
             key={name}
             title={rows[0]!.key}
-            aria-current={selected === rows[0]!.key}
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted aria-current:bg-accent"
+            label={<code>{name}</code>}
+            active={selected === rows[0]!.key}
+            trailing={
+              <span
+                className="text-muted-foreground"
+                title={fileStatus[rows[0]!.status]}
+                aria-label={fileStatus[rows[0]!.status]}
+              >
+                {rows[0]!.status}
+              </span>
+            }
             onClick={() => select(rows[0]!)}
-          >
-            <span className="flex-1 truncate font-mono">{name}</span>
-            <span className="text-muted-foreground">{rows[0]!.status}</span>
-          </button>
+          />
         ) : (
           <details open key={name}>
             <summary className="cursor-pointer py-1 text-muted-foreground">{name}</summary>
@@ -205,7 +212,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
                 disabled={checkingRevision}
                 onClick={() => setCompletion(!complete)}
               >
-                {complete ? "← Back to review" : "Complete review →"}
+                {complete ? "Back to review" : "Complete review"}
               </Button>
             </>
           )}
@@ -404,12 +411,7 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
           aria-label="Changed files"
           className="w-[18vw] max-w-[35%] shrink-0 overflow-auto border-r border-border bg-sidebar/70 p-3 text-xs"
         >
-          <button
-            className="mb-4 w-full rounded px-2 py-2 text-left font-semibold hover:bg-muted"
-            onClick={() => go(undefined)}
-          >
-            Overview
-          </button>
+          <NavItem className="mb-3" label="Overview" active={!file} onClick={() => go(undefined)} />
           <p className="mb-2 text-muted-foreground">Changed files</p>
           <Tree files={doc.files} select={go} selected={file?.key} />
         </nav>
@@ -423,8 +425,9 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
               </h1>
               <div className="flex items-center justify-between">
                 <label htmlFor="review-output">Review output prompt</label>
-                <button
-                  className={link}
+                <Button
+                  variant="link"
+                  size="inline"
                   disabled={!chat || busy}
                   onClick={() =>
                     void action(
@@ -440,7 +443,7 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
                   }
                 >
                   Draft from Review Chat
-                </button>
+                </Button>
               </div>
               <Textarea
                 dictation
@@ -567,17 +570,19 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
                   )}
                 </>
               )}
-              <footer className="flex justify-between border-t border-border pt-4 text-xs">
-                <button onClick={() => go(doc.files[index - 1])}>
-                  ← {index ? "Previous file" : "Overview"}
-                </button>
-                <button
+              <footer className="flex justify-between border-t border-border pt-4">
+                <Button variant="outline" size="sm" onClick={() => go(doc.files[index - 1])}>
+                  <ArrowLeftIcon /> {index ? "Previous file" : "Overview"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
                   onClick={() =>
                     index + 1 < doc.files.length ? go(doc.files[index + 1]) : setComplete(true)
                   }
                 >
-                  {index + 1 < doc.files.length ? "Next file →" : "Complete review →"}
-                </button>
+                  {index + 1 < doc.files.length ? "Next file" : "Complete review"}
+                </Button>
               </footer>
             </>
           ) : (
@@ -593,14 +598,22 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
                 <p>Also in this change: {doc.subjects.slice(1, 4).join("; ")}.</p>
               )}
               {!flow && contracts.length > 0 && (
-                <aside className="border-l-2 border-warning pl-3">
-                  <strong>Worth checking:</strong> signatures or declarations changed in{" "}
-                  {contracts.slice(0, 5).map((f) => (
-                    <button key={f.key} className={link + " mr-2"} onClick={() => go(f)}>
-                      {f.path.split("/").at(-1)}
-                    </button>
-                  ))}
-                </aside>
+                <Callout variant="warning">
+                  <p>
+                    <strong>Worth checking:</strong> signatures or declarations changed in{" "}
+                    {contracts.slice(0, 5).map((f) => (
+                      <Button
+                        key={f.key}
+                        variant="link"
+                        size="inline"
+                        className="mr-2"
+                        onClick={() => go(f)}
+                      >
+                        {f.path.split("/").at(-1)}
+                      </Button>
+                    ))}
+                  </p>
+                </Callout>
               )}
             </>
           )}

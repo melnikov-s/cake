@@ -89,7 +89,7 @@ describe("Artifact reference workflow", () => {
     await fixture.user.click(screen.getByRole("link", { name: "Custom report label" }));
     expect(await screen.findByText("report content r1")).toBeDefined();
     expect(screen.getByRole("complementary", { name: "Quarterly report" })).toBeDefined();
-    expect(screen.queryByRole("textbox", { name: "Search artifact library" })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Search artifact library" })).toBeNull();
     expect(readExact).toHaveBeenLastCalledWith(
       "report",
       1,

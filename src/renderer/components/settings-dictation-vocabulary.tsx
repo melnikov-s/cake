@@ -1,3 +1,4 @@
+import { SearchInput } from "./ui/search-input";
 import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import { parseVocabularyWord } from "../../contracts/dictation/vocabulary";
@@ -100,11 +101,11 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
           Vocabulary encoder installed. {state.vocabularyCount} saved entries.
         </p>
       )}
-      <Input
-        aria-label="Search custom vocabulary"
+      <SearchInput
+        label="Search custom vocabulary"
         placeholder="Search words and aliases…"
         value={vocabulary.query}
-        onChange={(event) => vocabulary.search(event.target.value)}
+        onValueChange={(query) => vocabulary.search(query)}
       />
       {!page && !vocabulary.error && (
         <p className="text-xs text-muted-foreground" role="status">

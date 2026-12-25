@@ -5,7 +5,6 @@ import type { WidgetPackageSettingsStore } from "../stores/WidgetPackageSettings
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Callout } from "./ui/callout";
-import { Badge } from "./ui/badge";
 
 export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPackagesSection({
   settings,
@@ -66,9 +65,7 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
             <strong className="min-w-0 break-all font-mono font-medium text-foreground">
               {pkg.name}
             </strong>
-            <Badge variant="outline" size="xs">
-              {pkg.version}
-            </Badge>
+            <code className="text-muted-foreground">{pkg.version}</code>
             <Button
               variant="outline"
               size="sm"

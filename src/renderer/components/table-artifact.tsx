@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { SearchIcon } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 
@@ -52,19 +52,13 @@ export function TableArtifact({
   return (
     <div className="grid gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 pr-10">
-        <div className="relative max-w-xs flex-1">
-          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-            <SearchIcon size={13} />
-          </span>
-          <Input
-            size="sm"
-            className="pl-8 text-xs"
-            aria-label="Filter table"
-            placeholder="Filter rows…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
+        <SearchInput
+          className="max-w-xs flex-1"
+          label="Filter table"
+          placeholder="Filter rows…"
+          value={query}
+          onValueChange={setQuery}
+        />
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground tabular-nums">
             {rows.length} {rows.length === 1 ? "row" : "rows"}

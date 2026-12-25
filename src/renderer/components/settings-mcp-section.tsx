@@ -1,3 +1,4 @@
+import { Badge } from "./ui/badge";
 import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
@@ -90,11 +91,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
                   {entry.scope}, {String(entry.config.exposure ?? "codemode")}
                   {entry.config.enabled === false ? ", disabled" : ""}
                 </span>
-                {entry.overridden && (
-                  <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-                    Overridden by Project
-                  </span>
-                )}
+                {entry.overridden && <Badge size="xs">Overridden by the project</Badge>}
               </div>
               <small className="truncate font-mono text-xs text-muted-foreground">
                 {entry.source}

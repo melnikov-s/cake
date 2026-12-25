@@ -4,7 +4,6 @@ import type { ContextInspectionNode } from "../../contracts/conversations/contex
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
 import { DisclosureTrigger } from "./ui/disclosure-trigger";
 import { Button } from "./ui/button";
-import { Badge } from "./ui/badge";
 import { Callout } from "./ui/callout";
 import { LoadingSpinner } from "./ui/loading-state";
 import {
@@ -33,14 +32,12 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
       <figure className="my-2.5" title={node.source}>
         <figcaption className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
           {node.title}
-          <Badge variant="outline" size="xs">
-            Original
-          </Badge>
+          <span className="font-normal">Original</span>
           {tokens !== undefined && (
             <span className="ml-auto font-normal tabular-nums">{formatTokenCount(tokens)}</span>
           )}
         </figcaption>
-        <blockquote className="rounded-r-md border-l-2 border-accent/65 bg-muted/25 py-2 pl-3 pr-2.5">
+        <blockquote className="rounded-r-md border-l-2 border-border bg-muted/25 py-2 pl-3 pr-2.5">
           <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-foreground">
             {node.text}
           </pre>

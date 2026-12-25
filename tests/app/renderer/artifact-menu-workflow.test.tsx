@@ -298,7 +298,7 @@ describe("Artifact accessory workflow", () => {
       );
       const surface = await screen.findByRole("dialog", { name: `Report ${id}` });
       expect(screen.queryByRole("dialog", { name: "Artifacts" })).toBeNull();
-      expect(screen.queryByRole("textbox", { name: "Search artifact library" })).toBeNull();
+      expect(screen.queryByRole("searchbox", { name: "Search artifact library" })).toBeNull();
       expect(fixture.readExact).toHaveBeenCalledWith(
         id,
         1,
@@ -446,7 +446,7 @@ describe("Artifact accessory workflow", () => {
     await chooseConversation(fixture, id);
     const menu = await openMenu(fixture);
     await fixture.user.click(within(menu).getByRole("button", { name: "Browse all artifacts" }));
-    expect(await screen.findByRole("textbox", { name: "Search artifact library" })).toBeDefined();
+    expect(await screen.findByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
     expect(screen.getByRole("button", { name: /Report unrelated/ })).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Close all artifacts" }));
     expect(await screen.findByRole("button", { name: "2 artifacts" })).toBeDefined();
@@ -496,7 +496,7 @@ describe("Artifact accessory workflow", () => {
         { name: "Artifacts" },
       ),
     );
-    const search = await screen.findByRole("textbox", { name: "Search artifact library" });
+    const search = await screen.findByRole("searchbox", { name: "Search artifact library" });
     expect(screen.queryByRole("dialog", { name: "Artifacts" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Browse all artifacts" })).toBeNull();
     await fixture.user.type(search, "unrelated{Enter}");
@@ -515,10 +515,9 @@ describe("Artifact accessory workflow", () => {
         { name: "Artifacts" },
       ),
     );
-    expect(await screen.findByRole("textbox", { name: "Search artifact library" })).toHaveProperty(
-      "value",
-      "unrelated",
-    );
+    expect(
+      await screen.findByRole("searchbox", { name: "Search artifact library" }),
+    ).toHaveProperty("value", "unrelated");
     expect(screen.getByRole("combobox", { name: "Filter artifacts by kind" })).toHaveProperty(
       "value",
       "markdown",

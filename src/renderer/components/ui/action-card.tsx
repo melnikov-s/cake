@@ -6,6 +6,8 @@ export interface ActionCardProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   title: ReactNode;
   description?: ReactNode;
   descriptionClassName?: string;
+  /** Show a long title in full instead of truncating it. */
+  wrap?: boolean;
   badge?: ReactNode;
   trailing?: ReactNode;
 }
@@ -17,6 +19,7 @@ export const ActionCard = forwardRef<HTMLButtonElement, ActionCardProps>(functio
     title,
     description,
     descriptionClassName,
+    wrap = false,
     badge,
     trailing,
     type = "button",
@@ -44,7 +47,14 @@ export const ActionCard = forwardRef<HTMLButtonElement, ActionCardProps>(functio
         {icon && <div className="shrink-0 text-muted-foreground">{icon}</div>}
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
           <div className="flex items-center gap-2">
-            <span className="truncate text-xs font-semibold text-foreground">{title}</span>
+            <span
+              className={cn(
+                "text-xs font-semibold text-foreground",
+                wrap ? "[overflow-wrap:anywhere]" : "truncate",
+              )}
+            >
+              {title}
+            </span>
             {badge}
           </div>
           {description && (

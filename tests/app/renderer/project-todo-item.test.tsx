@@ -13,7 +13,7 @@ import {
   LinkIcon,
   MarkdownIcon,
   TreeIcon,
-  SparkleIcon,
+  SubagentIcon,
 } from "../../../src/renderer/components/ui/icons";
 import { projectTodoAssociationDestination } from "../../../src/renderer/lib/project-todo-association";
 import {
@@ -80,7 +80,7 @@ const cases = [
   {
     title: "Subagent report",
     ref: "cake://subagent/task/10000000-0000-4000-8000-000000000001",
-    Icon: SparkleIcon,
+    Icon: SubagentIcon,
   },
   { title: "Project Session", ref: "cake://session/task", Icon: TreeIcon },
   { title: "Exact report", ref: "cake://session/task?message=report%2F1", Icon: ChatIcon },
@@ -131,7 +131,7 @@ it("classifies explicit subagent associations by public handle and parent with a
     }),
   ).toEqual({
     href: "cake://subagent/task/10000000-0000-4000-8000-000000000001",
-    Icon: SparkleIcon,
+    Icon: SubagentIcon,
   });
 });
 

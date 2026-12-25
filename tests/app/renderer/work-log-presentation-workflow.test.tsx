@@ -298,7 +298,7 @@ describe("Work-log presentation workflow", () => {
     using fixture = renderWorkLog([addedFile("running")], { streaming: true });
     await fixture.user.click(workLog().summary);
     const diff = screen.getByRole("region", { name: "File changes to src/added.ts" });
-    const steps = screen.getByRole("button", { name: "1 tool call Activity View steps" });
+    const steps = screen.getByRole("button", { name: "1 tool call View steps" });
     await fixture.user.click(steps);
     const tool = screen.getByRole("button", { name: /^write/ });
     await fixture.user.click(tool);
@@ -306,9 +306,7 @@ describe("Work-log presentation workflow", () => {
     expect(screen.getByRole("region", { name: "File changes to src/added.ts" })).toBe(diff);
     expect(diff.textContent).toContain("one");
     expect(diff.textContent).toContain("three");
-    expect(screen.getByRole("button", { name: "1 tool call in 1s Activity Hide steps" })).toBe(
-      steps,
-    );
+    expect(screen.getByRole("button", { name: "1 tool call in 1s Hide steps" })).toBe(steps);
     expect(tool.getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -324,7 +322,7 @@ describe("Work-log presentation workflow", () => {
     expect(added.textContent).toContain("three");
     expect(removed.textContent).toContain("oldOne");
     expect(removed.textContent).toContain("oldFour");
-    const steps = within(group).getByRole("button", { name: "3 tool calls Activity View steps" });
+    const steps = within(group).getByRole("button", { name: "3 tool calls View steps" });
     await fixture.user.click(steps);
     expect(within(group).getByRole("button", { name: /^read/ })).toBeDefined();
     expect(within(group).queryByLabelText("elapsed time")).toBeNull();
@@ -337,18 +335,16 @@ describe("Work-log presentation workflow", () => {
     using fixture = renderWorkLog([addedFile("running")], { streaming: true });
     const { summary, group } = workLog();
     await fixture.user.click(summary);
-    expect(
-      within(group).getByRole("button", { name: "1 tool call Activity View steps" }),
-    ).toBeDefined();
+    expect(within(group).getByRole("button", { name: "1 tool call View steps" })).toBeDefined();
     act(() => vi.advanceTimersByTime(1_000));
     expect(
-      within(group).getByRole("button", { name: "1 tool call in 1s Activity View steps" }),
+      within(group).getByRole("button", { name: "1 tool call in 1s View steps" }),
     ).toBeDefined();
 
     fixture.publish([addedFile(), removedFile("running")], true);
     act(() => vi.advanceTimersByTime(1_500));
     const steps = within(group).getByRole("button", {
-      name: "2 tool calls in 2s Activity View steps",
+      name: "2 tool calls in 2s View steps",
     });
     await fixture.user.click(steps);
     expect(
@@ -361,7 +357,7 @@ describe("Work-log presentation workflow", () => {
     expect(group.open).toBe(true);
     act(() => vi.advanceTimersByTime(5_000));
     expect(
-      within(group).getByRole("button", { name: "2 tool calls in 2s Activity Hide steps" }),
+      within(group).getByRole("button", { name: "2 tool calls in 2s Hide steps" }),
     ).toBeDefined();
     expect(
       within(group)

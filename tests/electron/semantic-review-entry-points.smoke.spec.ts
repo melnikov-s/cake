@@ -178,7 +178,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     const header = dialog.locator("header").first();
     const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
     const counts = header.getByText(/^3 files/);
-    const complete = header.getByRole("button", { name: "Complete review →" });
+    const complete = header.getByRole("button", { name: "Complete review" });
     await expect(complete).toBeVisible();
     await expect(back).toBeFocused();
     await expect(header.getByRole("button")).toHaveCount(2);
