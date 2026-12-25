@@ -1,5 +1,6 @@
 import { observer } from "r-state-tree/react";
 import type { SpeechSettingsStore } from "../stores/SpeechSettingsStore";
+import { SettingsRow } from "./settings/settings-row";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 
@@ -12,42 +13,37 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
   const size = model ? `${Math.round(model.totalBytes / 1_000_000)} MB` : "model data";
   const downloaded = ((model?.downloadedBytes ?? 0) / 1_000_000).toFixed(1);
   return (
-    <div className="grid gap-2 px-3.5 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <strong className="text-xs font-medium text-foreground">
-            Pocket TTS, English, Alba voice
-          </strong>
-          <small className="text-xs text-muted-foreground">
-            {size} local model; no Python or API key is needed. Speaking speed is adjusted locally
-            without changing pitch.
-          </small>
-        </div>
-        {speech.installing ? (
-          <div className="flex items-center gap-2">
-            <p role="status" className="text-xs tabular-nums text-muted-foreground">
+    <>
+      <SettingsRow
+        label="Pocket TTS, English, Alba voice"
+        description={
+          speech.installing ? (
+            <span role="status" className="tabular-nums">
               Downloading Pocket TTS… {downloaded} / {size}
-            </p>
-            {speech.canCancelDownload && (
-              <Button variant="outline" size="sm" onClick={() => speech.cancelDownload()}>
-                Cancel download
-              </Button>
-            )}
-          </div>
-        ) : model?.installed ? (
-          <div className="flex items-center gap-2">
-            <p role="status" className="text-xs text-muted-foreground">
-              Pocket TTS is installed and ready for voice mode.
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={speech.busy}
-              onClick={() => void speech.removeLocalModel()}
-            >
-              Remove local model
+            </span>
+          ) : model?.installed ? (
+            <span role="status">Installed. Needs no API key.</span>
+          ) : (
+            "Runs on this Mac. Needs no API key."
+          )
+        }
+        control="fit"
+      >
+        {speech.installing ? (
+          speech.canCancelDownload && (
+            <Button variant="outline" size="sm" onClick={() => speech.cancelDownload()}>
+              Cancel download
             </Button>
-          </div>
+          )
+        ) : model?.installed ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={speech.busy}
+            onClick={() => void speech.removeLocalModel()}
+          >
+            Remove local model
+          </Button>
         ) : (
           <Button
             size="sm"
@@ -57,16 +53,17 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
             Download Pocket TTS ({size})
           </Button>
         )}
-      </div>
-      {!model?.supported && (
-        <Callout>Local Pocket TTS requires Apple Silicon and macOS 14 or later.</Callout>
-      )}
+      </SettingsRow>
       {model?.supported && !model.engineAvailable && (
-        <Callout variant="error">
-          Cake's bundled local speech engine is missing. Rebuild, update or reinstall Cake.
+        <Callout variant="error" className="m-3">
+          Cake's bundled speech engine is missing. Reinstall or update Cake.
         </Callout>
       )}
-      {model?.message && <Callout variant="error">{model.message}</Callout>}
-    </div>
+      {model?.message && (
+        <Callout variant="error" className="m-3">
+          {model.message}
+        </Callout>
+      )}
+    </>
   );
 });

@@ -119,7 +119,7 @@ describe("local speech settings", () => {
     expect(f.installLocal).not.toHaveBeenCalled();
     await f.user.selectOptions(screen.getByLabelText("Speech provider"), "pocket-tts");
     const download = await screen.findByRole("button", { name: "Download Pocket TTS (370 MB)" });
-    expect(screen.getByText(/no Python or API key/)).toBeDefined();
+    expect(screen.getByText(/Needs no API key/)).toBeDefined();
     expect((screen.getByRole("slider", { name: "Speaking speed" }) as HTMLInputElement).value).toBe(
       "1",
     );
@@ -127,7 +127,7 @@ describe("local speech settings", () => {
     await screen.findByText("Downloading Pocket TTS… 50.0 / 370 MB");
     expect(f.installLocal).toHaveBeenCalledTimes(1);
     await act(async () => f.finishDownload());
-    await screen.findByText("Pocket TTS is installed and ready for voice mode.");
+    await screen.findByText(/^Installed\./);
     await f.user.selectOptions(screen.getByLabelText("Speech provider"), "elevenlabs");
     await screen.findByText("Saved cloud voice");
     expect((screen.getByLabelText("Voice") as HTMLSelectElement).value).toBe("cloud-voice");
@@ -172,7 +172,7 @@ describe("local speech settings", () => {
     expect(f.cancelled).toHaveBeenCalledTimes(1);
     await f.user.click(screen.getByRole("button", { name: /Download Pocket TTS/ }));
     await act(async () => f.finishDownload());
-    await screen.findByText("Pocket TTS is installed and ready for voice mode.");
+    await screen.findByText(/^Installed\./);
     expect(f.installLocal).toHaveBeenCalledTimes(2);
   });
 

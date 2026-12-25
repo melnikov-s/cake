@@ -7,6 +7,7 @@ import type { SpeechInputSettingsStore } from "../stores/SpeechInputSettingsStor
 import { speechInputControls, formatSpeechInputSetting } from "../../utils/speech-input-settings";
 import { DisclosureTrigger } from "./ui/disclosure-trigger";
 import { SettingSlider } from "./ui/setting-slider";
+import { SettingsToggle } from "./settings/settings-toggle";
 import { Switch } from "./ui/switch";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -36,37 +37,27 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
           maxLabel="Reject more noise"
           onValueChange={(value) => store.setNumber(sensitivity.key, value)}
         />
-        <div id="setting-dictation-voice-submit" className="grid gap-3 px-3.5 py-3">
-          <div className="flex items-center justify-between gap-6">
-            <label htmlFor="dictation-voice-send" className="text-xs font-medium text-foreground">
-              Submit message by voice
-            </label>
-            <Switch
-              id="dictation-voice-send"
-              checked={values.dictationVoiceSend}
-              onCheckedChange={(enabled) => store.setDictationVoiceSend(enabled)}
-            />
-          </div>
-          {values.dictationVoiceSend && (
-            <div className="grid gap-1.5">
-              <label
-                htmlFor="dictation-send-phrase"
-                className="text-xs font-medium text-foreground"
-              >
-                Submit phrase
-              </label>
+        <SettingsToggle
+          id="setting-dictation-voice-submit"
+          label="Submit message by voice"
+          checked={values.dictationVoiceSend}
+          onChange={(enabled) => store.setDictationVoiceSend(enabled)}
+        />
+        {values.dictationVoiceSend && (
+          <SettingsRow
+            controlId="dictation-send-phrase"
+            label="Submit phrase"
+            description="Pause for 1.5 seconds, then say only this phrase."
+          >
+            {(field) => (
               <Input
-                id="dictation-send-phrase"
+                {...field}
                 value={values.dictationSendPhrase}
                 onChange={(event) => store.setDictationSendPhrase(event.target.value)}
-                aria-describedby="dictation-send-phrase-description"
               />
-              <p id="dictation-send-phrase-description" className="text-xs text-muted-foreground">
-                Say the phrase as a separate utterance. A 1.5-second pause separates utterances.
-              </p>
-            </div>
-          )}
-        </div>
+            )}
+          </SettingsRow>
+        )}
         <SettingsDictationDiscardFilters store={store} />
         <DisclosureTrigger
           id="advanced-voice-title"
@@ -85,12 +76,12 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
           >
             {(["Detection", "Automatic send", "Interruptions"] as const).map((group) => (
               <div key={group} className="min-w-0">
-                <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3.5 pt-3 pb-1 text-xs font-semibold text-foreground">
+                <h4 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3.5 pt-3 pb-1 text-xs font-semibold text-foreground">
                   {group}
                   <span className="text-xs font-normal text-muted-foreground">
-                    {group === "Detection" ? "Dictation + voice mode" : "Voice mode only"}
+                    {group === "Detection" ? "Dictation and voice mode" : "Voice mode only"}
                   </span>
-                </h3>
+                </h4>
                 <div className="divide-y divide-border/60">
                   {speechInputControls
                     .filter((control) => control.group === group && control.key !== sensitivity.key)
@@ -123,8 +114,8 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
                       label="Allow short interruption commands"
                       description={
                         <>
-                          <span className="sr-only">Voice mode only. </span> Let “stop,” “wait,”
-                          “please stop” and “please wait” interrupt immediately.
+                          <span className="sr-only">Voice mode only. </span> “Stop,” “wait,” “please
+                          stop” and “please wait” interrupt immediately.
                         </>
                       }
                       control="fit"
@@ -143,12 +134,7 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
               </div>
             ))}
             <div className="px-3.5 py-3">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-auto min-h-8 whitespace-normal py-1.5 text-left"
-                onClick={() => store.reset()}
-              >
+              <Button variant="outline" size="sm" onClick={() => store.reset()}>
                 Reset speech input settings
               </Button>
             </div>

@@ -44,7 +44,7 @@ describe("Cake prompt settings workflow", () => {
       "voice",
     );
     expect(screen.getByRole("heading", { name: "Voice & Dictation" })).toBeDefined();
-    expect(screen.getByRole("region", { name: "Voice input" })).toBeDefined();
+    expect(screen.getByRole("region", { name: "Dictation" })).toBeDefined();
     expect(screen.getByRole("region", { name: "Speech output" })).toBeDefined();
     await fixture.user.selectOptions(
       screen.getByRole("combobox", { name: "Text processing" }),

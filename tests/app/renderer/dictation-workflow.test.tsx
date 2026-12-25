@@ -1710,7 +1710,7 @@ describe("Dictation writing-field workflow", () => {
       const slider = screen.getByRole("slider", { name: label });
       expect(
         document.getElementById(slider.getAttribute("aria-describedby")!)?.textContent,
-      ).toContain("Dictation + voice mode");
+      ).toContain("Dictation and voice mode");
     }
     for (const label of [
       "Pause before automatic send",
@@ -3909,7 +3909,7 @@ describe("Dictation writing-field workflow", () => {
       },
     });
     await screen.findByText("No saved voice samples.");
-    const click = (name: string, index = 0) =>
+    const click = (name: string | RegExp, index = 0) =>
       f.user.click(screen.getAllByRole("button", { name })[index]!);
     const selected = () => f.root.speechInputSettingsStore.values.dictationVoiceIds;
     await click("Add voice sample");
@@ -3940,7 +3940,7 @@ describe("Dictation writing-field workflow", () => {
     expect(samples.map((sample) => sample.length)).toEqual([128000, 512000]);
     expect(samples.map((sample) => sample.readFloatLE())).toEqual([0.25, 0.75]);
     expect(f.requests).toHaveLength(0);
-    await click("Rename", 1);
+    await click(/^Rename ./, 1);
     fireEvent.change(screen.getByRole("textbox", { name: "Sample name" }), {
       target: { value: "Soft" },
     });
@@ -3960,16 +3960,16 @@ describe("Dictation writing-field workflow", () => {
     expect(selected()).toEqual(["me"]);
     await f.user.click(toggle);
     expect(selected()).toEqual(["me", second]);
-    await click("Re-record", 1);
+    await click(/^Re-record ./, 1);
     await click("Record sample");
     await click("Cancel");
     expect(f.audio.tracks.at(-1)?.stop).toHaveBeenCalledOnce();
     expect(enrollVoice).toHaveBeenCalledTimes(2);
-    await click("Delete", 1);
+    await click(/^Delete ./, 1);
     await click("Delete");
     expect(deleteVoice.mock.calls[0]![0]).toEqual({ id: second, selection: ["me"] });
     expect(selected()).toEqual(["me"]);
-    await click("Delete");
+    await click(/^Delete ./);
     await click("Delete");
     expect(selected()).toEqual([]);
   });

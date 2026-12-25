@@ -69,7 +69,7 @@ for (const theme of ["dark", "light"] as const) {
       await sensitivity.press("ArrowRight");
       await expect(sensitivity).toHaveValue("0.65");
       await expect(sensitivity).toHaveAttribute("aria-valuetext", "65%");
-      await expect(sensitivity).toHaveAccessibleDescription(/Dictation \+ voice mode/);
+      await expect(sensitivity).toHaveAccessibleDescription(/Dictation and voice mode/);
       await expect(continuation).toHaveAttribute("max", "0.65");
 
       for (const width of [1280, 900, 800, 760]) {
@@ -78,7 +78,7 @@ for (const theme of ["dark", "light"] as const) {
         }, width);
         await page.waitForFunction((width) => innerWidth === width, width);
         const geometry = await section.evaluate((element) => {
-          const heading = element.querySelector("h2")!;
+          const heading = element.querySelector("h3")!;
           const trigger = element.querySelector<HTMLButtonElement>("#advanced-voice-title")!;
           const region = element.querySelector("#advanced-voice-settings")!;
           const headingText = document.createRange();

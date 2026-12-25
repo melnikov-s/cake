@@ -7,7 +7,9 @@ import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
-import { Switch } from "./ui/switch";
+import { SettingsToggle } from "./settings/settings-toggle";
+import { IconButton } from "./ui/icon-button";
+import { ReloadIcon } from "./ui/icons";
 import { Slider } from "./ui/slider";
 
 export const SettingsSpeechSection = observer(function SettingsSpeechSection({
@@ -19,21 +21,12 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
   return (
     <SettingsSection titleId="speech-output-title" title="Speech output">
       <SettingsGroup>
-        <SettingsRow
-          controlId="speech-enabled"
+        <SettingsToggle
           label="Enable speech"
-          description="Show the conversation-mode icon in chat."
-          control="fit"
-        >
-          {(field) => (
-            <Switch
-              {...field}
-              aria-label="Enable speech"
-              checked={speech.enabled}
-              onCheckedChange={(enabled) => speech.setEnabled(enabled)}
-            />
-          )}
-        </SettingsRow>
+          description="Shows the voice mode button in chat."
+          checked={speech.enabled}
+          onChange={(enabled) => speech.setEnabled(enabled)}
+        />
         <SettingsRow
           controlId="speech-provider"
           label="Speech provider"
@@ -105,12 +98,7 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
                 </>
               )}
             </SettingsRow>
-            <SettingsRow
-              controlId="speech-voice"
-              label="Voice"
-              description="ElevenLabs synthesis voice for assistant replies."
-              control="wide"
-            >
+            <SettingsRow controlId="speech-voice" label="Voice">
               {(field) => (
                 <>
                   <Select
@@ -129,34 +117,21 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
                       </option>
                     ))}
                   </Select>
-                  <Button
-                    variant="outline"
-                    size="sm"
+                  <IconButton
+                    tooltip={speech.refreshing ? "Refreshing voices…" : "Refresh voices"}
                     disabled={speech.refreshing || !speech.settings?.keyConfigured}
                     onClick={() => void speech.refreshVoices()}
                   >
-                    {speech.refreshing ? "Refreshing voices…" : "Refresh voices"}
-                  </Button>
+                    <ReloadIcon />
+                  </IconButton>
                 </>
               )}
             </SettingsRow>
           </>
         )}
-        <SettingsRow
-          controlId="speech-speed"
-          label="Speaking speed"
-          description={
-            speech.localSelected ? "Pocket TTS speed (up to 2×)." : "ElevenLabs speed (up to 1.2×)."
-          }
-        >
+        <SettingsRow controlId="speech-speed" label="Speaking speed">
           {(field) => (
-            <div className="grid w-48 shrink-0 gap-1">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>1×</span>
-                <span className="tabular-nums font-medium text-foreground">
-                  {speech.speed.toFixed(2)}×
-                </span>
-              </div>
+            <div className="flex w-full items-center gap-3">
               <Slider
                 {...field}
                 min={1}
@@ -170,12 +145,15 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
                 }}
                 onValueCommit={() => void speech.saveSpeed()}
               />
+              <span className="w-10 shrink-0 text-right text-xs font-medium tabular-nums">
+                {speech.speed.toFixed(2)}×
+              </span>
             </div>
           )}
         </SettingsRow>
         <SettingsRow
           label="Voice diagnostics"
-          description="Copy recent reply detection, synthesis timing, and playback state."
+          description="Recent reply detection, speech timing and playback state, for a bug report."
           control="fit"
         >
           <Button

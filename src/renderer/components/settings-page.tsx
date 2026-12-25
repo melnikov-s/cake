@@ -880,7 +880,7 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "voice" &&
             (browserMode ? (
               <Callout variant="info">
-                Native voice and dictation controls are available only in the Cake desktop app.
+                Voice and dictation are available only in the Cake desktop app.
               </Callout>
             ) : (
               <div className="grid gap-5">
@@ -889,8 +889,8 @@ export const SettingsPage = observer(function SettingsPage({
                   prompts={settings.cakePrompts}
                   cleanup={settings.speechCleanup}
                 />
-                <SettingsSpeechSection speech={settings.speech} />
                 <SettingsSpeechInputSection store={settings.speechInput} />
+                <SettingsSpeechSection speech={settings.speech} />
               </div>
             ))}
           {activePage === "appearance" && <SettingsAppearanceSection appearance={appearance} />}

@@ -4,6 +4,9 @@ import { observer } from "r-state-tree/react";
 import { parseVocabularyWord } from "../../contracts/dictation/vocabulary";
 import type { DictationStore } from "../stores/DictationStore";
 import { Button } from "./ui/button";
+import { HelpTip } from "./ui/help-tip";
+import { IconButton } from "./ui/icon-button";
+import { EditIcon, TrashIcon } from "./ui/icons";
 import { Input } from "./ui/input";
 import { Callout } from "./ui/callout";
 
@@ -14,6 +17,7 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
 }) {
   const vocabulary = store.vocabulary;
   const page = vocabulary.page;
+  const empty = page?.entries.length === 0 && !vocabulary.query;
   const state = store.state;
   const [draft, setDraft] = useState<{
     id?: string;
@@ -45,13 +49,21 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
     }
   };
   return (
-    <div id="setting-dictation-vocabulary" className="grid gap-3 px-3.5 py-2.5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="grid gap-0.5">
-          <h3 className="text-xs font-medium">Custom vocabulary</h3>
+    <div id="setting-dictation-vocabulary" className="scroll-mt-8 grid gap-2 px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-4">
+        <div className="grid min-w-0 gap-0.5">
+          <div className="flex items-center gap-1">
+            <h4 className="text-xs font-medium">Custom vocabulary</h4>
+            <HelpTip
+              id="custom-vocabulary-help"
+              subject="Custom vocabulary"
+              text="Recognized on this Mac, with or without text cleanup. An alias is a common mishearing. Cake prefers your spelling when the audio fits it, but the alias can still be recognized as a word. The first preparation can take several seconds. Changes apply when you next focus a text field and speak."
+            />
+          </div>
           <p className="text-xs text-muted-foreground">
-            Preferred words and phrases for local acoustic recognition, including raw mode. No
-            utility model or cloud transcription.
+            {empty
+              ? "No custom words yet. Add names or company terms you use."
+              : "Names and terms Cake should spell your way."}
           </p>
         </div>
         <Button
@@ -68,23 +80,15 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
           Add word
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Aliases are optional common misrecognitions, not automatic replacements. Audio must favor
-        the preferred spelling; ordinary words can still be recognized. Changes apply to the next
-        utterance (refocus the writing field).
-      </p>
-      {!state?.vocabularyInstalled ? (
-        <div className="grid gap-2">
-          <p className="text-xs text-muted-foreground">
-            Saved words need an additional 103 MB CTC encoder download to become active. It runs an
-            extra local inference pass per live revision, increasing latency and memory. First
-            preparation can take several seconds before Listening. Empty vocabulary uses no extra
-            model or inference.
+      {!state?.vocabularyInstalled && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <p className="min-w-0 flex-1 basis-64 text-xs text-muted-foreground">
+            Saved words need one more download to work. They make dictation slower to respond and
+            use more memory.
           </p>
           <Button
             size="sm"
             variant="outline"
-            className="justify-self-start"
             disabled={
               !state?.supported ||
               !state.engineAvailable ||
@@ -96,34 +100,25 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
             Download vocabulary encoder (103 MB)
           </Button>
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Vocabulary encoder installed. {state.vocabularyCount} saved entries.
-        </p>
       )}
-      <SearchInput
-        label="Search custom vocabulary"
-        placeholder="Search words and aliases…"
-        value={vocabulary.query}
-        onValueChange={(query) => vocabulary.search(query)}
-      />
+      {page && !empty && (
+        <SearchInput
+          label="Search custom vocabulary"
+          placeholder="Search words and aliases…"
+          value={vocabulary.query}
+          onValueChange={(query) => vocabulary.search(query)}
+        />
+      )}
       {!page && !vocabulary.error && (
         <p className="text-xs text-muted-foreground" role="status">
           Loading vocabulary…
         </p>
       )}
-      {page && page.entries.length === 0 && (
-        <p className="text-xs text-muted-foreground">
-          {vocabulary.query
-            ? "No matching words or aliases."
-            : "No custom words yet. Add names or company terms you use."}
-        </p>
+      {page?.entries.length === 0 && vocabulary.query && (
+        <p className="text-xs text-muted-foreground">No matching words or aliases.</p>
       )}
       {page?.entries.map((entry) => (
-        <div
-          key={entry.id}
-          className="flex items-center justify-between gap-3 border-b border-border/60 pb-2"
-        >
+        <div key={entry.id} className="flex items-center justify-between gap-3">
           <div className="min-w-0 text-xs">
             <strong className="break-words font-medium">{entry.text}</strong>
             {entry.aliases.length > 0 && (
@@ -133,10 +128,9 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
             )}
           </div>
           <div className="flex shrink-0 gap-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`Edit ${entry.text}`}
+            <IconButton
+              tooltip="Edit"
+              ariaLabel={`Edit ${entry.text}`}
               disabled={!!draft || vocabulary.busy}
               onClick={() => {
                 setDraft({
@@ -148,12 +142,11 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
                 setValidation(undefined);
               }}
             >
-              Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`Remove ${entry.text}`}
+              <EditIcon />
+            </IconButton>
+            <IconButton
+              tooltip="Remove"
+              ariaLabel={`Remove ${entry.text}`}
               disabled={!!draft || vocabulary.busy}
               onClick={() =>
                 void vocabulary.change({
@@ -163,8 +156,8 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
                 })
               }
             >
-              Remove
-            </Button>
+              <TrashIcon />
+            </IconButton>
           </div>
         </div>
       ))}
@@ -191,7 +184,7 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
         </div>
       )}
       {draft && (
-        <div className="grid gap-2 rounded-md border border-border p-3">
+        <div className="grid gap-3 rounded-md bg-muted/50 p-3">
           <label className="grid gap-1 text-xs">
             Preferred spelling
             <Input

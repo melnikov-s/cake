@@ -5,6 +5,9 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { Switch } from "./ui/switch";
+import { HelpTip } from "./ui/help-tip";
+import { IconButton } from "./ui/icon-button";
+import { AudioLinesIcon, EditIcon, TrashIcon } from "./ui/icons";
 
 type Props = { store: DictationVoicesStore };
 const VoiceEditor = observer(function VoiceEditor({ store }: Props) {
@@ -15,7 +18,7 @@ const VoiceEditor = observer(function VoiceEditor({ store }: Props) {
   const recording = store.editing === "record";
   const deleting = store.editing === "delete";
   return (
-    <div className="grid gap-2 rounded-md border bg-background/60 p-3">
+    <div className="grid gap-3 rounded-md bg-muted/50 p-3">
       {deleting ? (
         <p className="wrap-anywhere">Delete “{draft.name}” from this Mac?</p>
       ) : (
@@ -95,9 +98,19 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
   const missing = selected?.filter((id) => !store.selectableIds.includes(id));
   const ready = store.status === "ready";
   return (
-    <div id="setting-dictation-voices" className="grid min-w-0 gap-2 px-3.5 py-3 text-xs">
+    <div
+      id="setting-dictation-voices"
+      className="scroll-mt-8 grid min-w-0 gap-2 px-3.5 py-2.5 text-xs"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Allowed voices</h3>
+        <div className="flex items-center gap-1">
+          <h4 className="font-medium">Allowed voices</h4>
+          <HelpTip
+            id="allowed-voices-help"
+            subject="Allowed voices"
+            text="Any sample of an allowed voice can dictate and submit by voice. Conversation mode listens to everyone."
+          />
+        </div>
         <SegmentedControlGroup aria-label="Allowed voices" className="flex-wrap">
           {(["Everyone", "Only my voice", "Selected voices"] as const).map((mode) => (
             <SegmentedControlButton
@@ -132,12 +145,8 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
         <VoiceEditor store={store} />
       ) : (
         <>
-          <p className="text-muted-foreground">
-            Dictation and voice submission accept any sample of an allowed voice. Conversation mode
-            is unaffected.
-          </p>
           {store.busy && <p role="status">Saving allowed voices…</p>}
-          {!store.voices.length && <p>No saved voice samples.</p>}
+          {!store.voices.length && <p className="text-muted-foreground">No saved voice samples.</p>}
           {selected?.length === 0 && (
             <p role="status" className="text-muted-foreground">
               Dictation is paused until you select a voice.
@@ -208,30 +217,30 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
                         {mine ? "Not mine" : "Mark as mine"}
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
+                    <IconButton
+                      tooltip="Rename"
+                      ariaLabel={`Rename ${voice.name}`}
                       disabled={store.busy}
                       onClick={() => store.begin("rename", voice)}
                     >
-                      Rename
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
+                      <EditIcon />
+                    </IconButton>
+                    <IconButton
+                      tooltip="Re-record"
+                      ariaLabel={`Re-record ${voice.name}`}
                       disabled={store.busy}
                       onClick={() => store.begin("record", voice)}
                     >
-                      Re-record
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
+                      <AudioLinesIcon />
+                    </IconButton>
+                    <IconButton
+                      tooltip="Delete"
+                      ariaLabel={`Delete ${voice.name}`}
                       disabled={store.busy}
                       onClick={() => store.begin("delete", voice)}
                     >
-                      Delete
-                    </Button>
+                      <TrashIcon />
+                    </IconButton>
                   </div>
                 ))}
               </div>

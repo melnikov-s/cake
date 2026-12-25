@@ -30,15 +30,12 @@ export function SettingSlider({
 }) {
   return (
     <div className="@container min-w-0">
-      <div className="grid min-w-0 gap-2 px-3.5 py-3 @min-[36rem]:grid-cols-[minmax(0,1fr)_12rem] @min-[36rem]:items-center @min-[36rem]:gap-6">
+      <div className="grid min-w-0 gap-2 px-3.5 py-2.5 @min-[36rem]:grid-cols-[minmax(0,1fr)_16rem] @min-[36rem]:items-center @min-[36rem]:gap-6">
         <div className="flex min-w-0 flex-col gap-0.5">
           <label htmlFor={id} className="text-xs font-medium text-foreground">
             {label}
           </label>
-          <p
-            id={`${id}-description`}
-            className="max-w-prose text-xs leading-relaxed text-muted-foreground"
-          >
+          <p id={`${id}-description`} className="text-xs leading-normal text-muted-foreground">
             {scopeLabel && <span className="sr-only">{scopeLabel}. </span>}
             {description}
           </p>

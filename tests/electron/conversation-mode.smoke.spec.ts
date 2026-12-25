@@ -1212,7 +1212,7 @@ test("local speech provider uses native selection, persists, and speaks without 
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await f.page.getByRole("button", { name: "Remove key" }).click();
-    await expect(f.page.getByText(/No key configured/)).toBeVisible();
+    await expect(f.page.getByText(/Will be encrypted/)).toBeVisible();
     const provider = f.page.getByLabel("Speech provider");
     await provider.focus();
     await provider.selectOption("pocket-tts");
@@ -1247,9 +1247,7 @@ test("local speech provider uses native selection, persists, and speaks without 
       .toBe(1.2);
     await provider.selectOption("pocket-tts");
     await expect(slider).toHaveValue("2");
-    await expect(
-      f.page.getByText("Pocket TTS is installed and ready for voice mode."),
-    ).toBeVisible();
+    await expect(f.page.getByText("Installed. Needs no API key.")).toBeVisible();
     await expect
       .poll(async () =>
         JSON.parse(
@@ -1743,7 +1741,7 @@ test("speech settings accept a masked key and voice selection through native inp
     await expect(key).toHaveAttribute("placeholder", "••••••••••••••••");
     expect(await speechHttpRequests(f.application)).toEqual([]);
     await f.page.getByRole("button", { name: "Remove key" }).click();
-    await expect(f.page.getByText(/No key configured/)).toBeVisible();
+    await expect(f.page.getByText(/Will be encrypted/)).toBeVisible();
     await expect(key).not.toHaveAttribute("placeholder", "••••••••••••••••");
   } finally {
     await f.close();

@@ -22,19 +22,18 @@ const readString = Schema.decodeUnknownOption(Schema.String);
 export const speechInputControls = [
   {
     key: "speechStartThreshold",
-    scope: "Dictation + voice mode",
+    scope: "Dictation and voice mode",
     group: "Detection",
     label: "Speech detection sensitivity",
     min: 0.1,
     max: 0.95,
     step: 0.05,
     unit: "percent",
-    description:
-      "Higher thresholds reject more background noise, but can miss soft speech. Lower thresholds are more sensitive.",
+    description: "Raise it in noisy places. Lower it if quiet speech is missed.",
   },
   {
     key: "speechContinueThreshold",
-    scope: "Dictation + voice mode",
+    scope: "Dictation and voice mode",
     group: "Detection",
     label: "Speech continuation threshold",
     min: 0.05,
@@ -42,31 +41,29 @@ export const speechInputControls = [
     step: 0.05,
     unit: "percent",
     description:
-      "How confident the detector must remain after speech starts. Cannot exceed the starting threshold; a lower value keeps syllable gaps together.",
+      "A lower value keeps words together across short gaps. It cannot exceed the detection sensitivity.",
   },
   {
     key: "minimumSpeechMs",
-    scope: "Dictation + voice mode",
+    scope: "Dictation and voice mode",
     group: "Detection",
     label: "Minimum speech duration",
     min: 100,
     max: 1000,
     step: 50,
     unit: "ms",
-    description:
-      "Require sustained detected speech before starting recognition. Longer values ignore brief noises but may miss short replies. Audio arrives in 256 ms frames.",
+    description: "A longer value ignores brief noises but may miss short replies.",
   },
   {
     key: "prerollMs",
-    scope: "Dictation + voice mode",
+    scope: "Dictation and voice mode",
     group: "Detection",
     label: "Audio lookback",
     min: 0,
     max: 1000,
     step: 50,
     unit: "ms",
-    description:
-      "Retain audio before speech onset so the beginning of a word is not clipped. The minimum-speech window is always retained too.",
+    description: "Audio kept from before speech starts, so the first word is not cut off.",
   },
   {
     key: "sendPauseSeconds",
@@ -77,8 +74,7 @@ export const speechInputControls = [
     max: 10,
     step: 0.25,
     unit: "seconds",
-    description:
-      "Send after this much detected quiet, only when the utterance produced text. Longer pauses allow more time to think.",
+    description: "Quiet time after recognized speech before Cake sends it.",
   },
   {
     key: "countdownDelaySeconds",
@@ -90,11 +86,11 @@ export const speechInputControls = [
     step: 0.25,
     unit: "seconds",
     description:
-      "Hide the ring during short pauses. Must be shorter than the automatic-send pause; this does not change the send deadline.",
+      "How long a pause lasts before the countdown ring appears. It must be shorter than the pause before sending.",
   },
   {
     key: "maximumUtteranceSeconds",
-    scope: "Dictation + voice mode",
+    scope: "Dictation and voice mode",
     group: "Detection",
     label: "Maximum utterance length",
     min: 5,
@@ -102,7 +98,7 @@ export const speechInputControls = [
     step: 1,
     unit: "seconds",
     description:
-      "Segment continuous speech at this limit. Dictation keeps appending subsequent segments; voice mode finalizes the utterance for manual sending, never automatically submitting merely at the limit.",
+      "Dictation continues in a new segment after this. Voice mode stops and waits for you to send.",
   },
   {
     key: "interruptionWords",
@@ -113,8 +109,7 @@ export const speechInputControls = [
     max: 10,
     step: 1,
     unit: "words",
-    description:
-      "Recognize this many words before stopping an assistant reply. Higher values are less likely to treat acknowledgments as interruptions.",
+    description: "More words make it less likely that a short acknowledgment stops a reply.",
   },
   {
     key: "interruptionWindowMs",
@@ -125,8 +120,7 @@ export const speechInputControls = [
     max: 8000,
     step: 250,
     unit: "ms",
-    description:
-      "Allow this much time for recognition to confirm an interruption. Unconfirmed speech is discarded, not queued.",
+    description: "Time to recognize those words. Unconfirmed speech is discarded.",
   },
 ] as const;
 

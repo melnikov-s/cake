@@ -47,7 +47,7 @@ async function launch(seedSpeech?: string) {
     const provider = page.getByLabel("Speech provider");
     await provider.selectOption("pocket-tts");
     await expect(provider).toHaveValue("pocket-tts");
-    await expect(page.getByText("Pocket TTS is installed and ready for voice mode.")).toBeVisible();
+    await expect(page.getByText("Installed. Needs no API key.")).toBeVisible();
     await page.getByRole("button", { name: "Back to chat", exact: true }).click();
   }
   return {
