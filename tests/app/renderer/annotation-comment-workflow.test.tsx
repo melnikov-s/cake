@@ -71,6 +71,7 @@ describe("Annotation-only selection comment workflow", () => {
           annotations: [
             expect.objectContaining({ ...preparedAnnotations[0], id: expect.any(String) }),
           ],
+          clientId: expect.any(String),
         },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
@@ -102,7 +103,10 @@ describe("Annotation-only selection comment workflow", () => {
     await fixture.user.click(screen.getByRole("button", { name: "View 2 annotations" }));
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
-    expect(start.mock.calls[1]?.[0]).toEqual(start.mock.calls[0]?.[0]);
+    expect(start.mock.calls[1]?.[0]).toEqual({
+      ...start.mock.calls[0]![0],
+      clientId: expect.any(String),
+    });
     expect(start.mock.calls[1]?.[0].annotations).toEqual(
       preparedAnnotations.map((annotation) => expect.objectContaining(annotation)),
     );

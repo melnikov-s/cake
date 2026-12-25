@@ -69,12 +69,12 @@ export function messageSnapshots(
         // Reused Models need an explicit reset when JSON omits presentation metadata.
         renderAs: part.renderAs,
         requestedAt: part.requestedAt,
-        turnId: part.turnId,
         // Cold rows already get present voice and topic metadata via fields.
         // Only reused rows need explicit clears for omitted optional keys.
         ...(resetPresentation
           ? {
               sender: part.sender,
+              turnId: part.turnId,
               voiceLine: part.voiceLine,
               speechEnd: part.speechEnd,
               backgroundInputId: part.backgroundInputId,

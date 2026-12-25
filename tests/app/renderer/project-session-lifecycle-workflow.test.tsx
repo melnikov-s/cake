@@ -117,6 +117,7 @@ it.each([false, true])(
         anchor: lifecycleSelectionThread.anchor,
         text: "Why this?",
         annotations: [],
+        clientId: expect.any(String),
       },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
