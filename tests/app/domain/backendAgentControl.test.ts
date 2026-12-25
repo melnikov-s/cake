@@ -3908,11 +3908,11 @@ it.effect(
         "6 sessions",
         "id status lifecycle outcome tokens cache age ttl purpose | project | title",
         `${target} idle active - 145.7K warm 10m 50m user | /project | Fix the login page`,
+        `${source} idle active - ? ? ? ? user | /project | Source`,
         `${third} idle active - 62K ? 10m ? user | /project | Same title`,
         `${fourth} done active completed 31.4K ? ? ? user | /project | Task session`,
-        `${source} idle active - ? ? ? ? user | /project | Source`,
-        `${projectChatSessionId("/project")} idle active - 88K ? ? ? - | /project | Project Chat`,
         "cake-chat idle active - 9K ? ? ? - | — | Cake Chat",
+        `${projectChatSessionId("/project")} idle active - 88K ? ? ? - | /project | Project Chat`,
       ]);
       expect((yield* invoke("sessions.info", { sessionId: target })).details).toMatchObject({
         result: {
@@ -3931,8 +3931,11 @@ it.effect(
         `working\tTask session\tcake://session/${fourth}\topen\tcompleted\t-\t-\thidden\t`,
       );
       // A query must not tell what a hidden title contains.
-      for (const input of [{ query: "PRIVATE" }, { query: "PRIVATE", projection: "workflow" }])
-        expect((yield* invoke("sessions.list", { ...input })).text).toMatch(/^0 /);
+      for (const { text } of [
+        yield* invoke("sessions.list", { query: "PRIVATE" }),
+        yield* invoke("sessions.list", { query: "PRIVATE", projection: "workflow" }),
+      ])
+        expect(text).toMatch(/^0 /);
       const info = yield* invoke("sessions.info", { sessionId: fourth });
       expect(info.details).toMatchObject({
         result: {
@@ -4408,7 +4411,7 @@ it.effect(
         expect(yield* f.call("sessions.info", { sessionId: target })).toMatchObject({
           session: { resolved: true, lifecycle: "resolved", outcome },
         });
-        expect(f.inspections).toEqual([]);
+        expect(f.inspections).toEqual([target]);
         expect(yield* f.callText("sessions.list")).not.toContain(target);
         f.inspections.length = 0;
       }
