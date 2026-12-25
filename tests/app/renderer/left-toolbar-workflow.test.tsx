@@ -61,9 +61,14 @@ describe("left toolbar settings", () => {
       previousLayout: "dynamic",
     });
     expect(screen.getByRole("option", { name: "Dynamic" })).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Layout").getAttribute("aria-describedby")).toBe(
-      "left-toolbar-help",
-    );
+    const layoutDescription = screen
+      .getByLabelText("Layout")
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(" ");
+    expect(layoutDescription).toContain("needs Auto-hide off");
+    expect(layoutDescription).toContain("restores your previous layout");
     const recents = screen.getByLabelText("Recent conversations");
     expect(recents).toHaveProperty("value", "5");
     for (const value of ["0", "10"]) {

@@ -1,3 +1,5 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
+import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { WidgetPackageSettingsStore } from "../stores/WidgetPackageSettingsStore";
 import { Button } from "./ui/button";
@@ -11,48 +13,49 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
   settings: WidgetPackageSettingsStore;
 }) {
   return (
-    <section id="widget-packages-title" aria-label="Widget packages" className="grid gap-1.5">
-      <header className="flex items-center justify-between gap-3 px-0.5">
-        <h2 className="text-xs font-semibold text-foreground">Widget packages</h2>
+    <SettingsSection
+      titleId="widget-packages-title"
+      title="Widget packages"
+      actions={
         <Button
           variant="outline"
           size="sm"
-          className="rounded-sm"
           disabled={settings.busy}
           onClick={() => void settings.load()}
         >
           Refresh packages
         </Button>
-      </header>
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
-        <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch">
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <strong className="text-xs font-medium text-foreground">Package name or version</strong>
-            <small className="text-xs text-muted-foreground">
-              Install npm packages for interactive widgets. React and ReactDOM are built in.
-            </small>
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Input
-              aria-label="Widget package specifier"
-              placeholder="@scope/package@version"
-              className="h-8 w-56 rounded-sm font-mono text-xs"
-              value={settings.specifier}
-              disabled={settings.busy}
-              onChange={(event) => {
-                settings.specifier = event.target.value;
-              }}
-            />
-            <Button
-              size="sm"
-              className="rounded-sm"
-              disabled={settings.busy || !settings.specifier.trim()}
-              onClick={() => void settings.install()}
-            >
-              Install widget package
-            </Button>
-          </div>
-        </div>
+      }
+    >
+      <SettingsGroup>
+        <SettingsRow
+          label="Package name or version"
+          description="Install npm packages for interactive widgets. React and ReactDOM are built in."
+          control="wide"
+        >
+          {(field) => (
+            <>
+              <Input
+                {...field}
+                aria-label="Widget package specifier"
+                placeholder="@scope/package@version"
+                className="font-mono"
+                value={settings.specifier}
+                disabled={settings.busy}
+                onChange={(event) => {
+                  settings.specifier = event.target.value;
+                }}
+              />
+              <Button
+                size="sm"
+                disabled={settings.busy || !settings.specifier.trim()}
+                onClick={() => void settings.install()}
+              >
+                Install widget package
+              </Button>
+            </>
+          )}
+        </SettingsRow>
         {!settings.busy && settings.snapshot?.packages.length === 0 && (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
             No widget packages installed.
@@ -69,7 +72,7 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
             <Button
               variant="outline"
               size="sm"
-              className="ml-auto rounded-sm"
+              className="ml-auto"
               disabled={settings.busy}
               onClick={() => void settings.remove(pkg.name)}
             >
@@ -77,7 +80,7 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
             </Button>
           </div>
         ))}
-      </div>
+      </SettingsGroup>
       {settings.snapshot && (
         <p className="break-all px-0.5 text-xs text-muted-foreground">
           Backend package directory: {settings.snapshot.directory}
@@ -90,6 +93,6 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
       )}
       {settings.error && <Callout variant="error">{settings.error}</Callout>}
       {settings.notice && <Callout variant="info">{settings.notice}</Callout>}
-    </section>
+    </SettingsSection>
   );
 });

@@ -88,7 +88,7 @@ it("enables the server, copies client config, changes port, rotates and disables
   await waitFor(() => expect(copy).toHaveBeenCalledWith(expect.stringContaining("Bearer token-1")));
   await f.user.clear(f.section.getByRole("textbox", { name: "MCP server port" }));
   await f.user.type(f.section.getByRole("textbox", { name: "MCP server port" }), "4319");
-  await f.user.click(f.section.getByRole("button", { name: "Apply" }));
+  await f.user.click(f.section.getByRole("button", { name: "Apply port" }));
   await f.section.findByText("http://127.0.0.1:4319/mcp");
   expect(f.changes[1]).toEqual({ enabled: true, port: 4319 });
   await f.user.click(f.section.getByRole("button", { name: "Reset access token" }));
@@ -120,7 +120,7 @@ it("rejects automatic and invalid ports before enabling or applying settings", a
     await f.user.click(f.section.getByRole("switch", { name: "Enable MCP server" }));
     await f.section.findByText("Port must be an integer from 1 to 65535.");
     expect(f.changes).toHaveLength(0);
-    await f.user.click(f.section.getByRole("button", { name: "Apply" }));
+    await f.user.click(f.section.getByRole("button", { name: "Apply port" }));
     expect(f.changes).toHaveLength(0);
   }
 });

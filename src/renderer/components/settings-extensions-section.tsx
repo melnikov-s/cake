@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { observer } from "r-state-tree/react";
 import type { ProviderSettingsStore } from "../stores/ProviderSettingsStore";
 import { SettingsToggle } from "./settings/settings-toggle";
@@ -10,23 +11,22 @@ export const SettingsExtensionsSection = observer(function SettingsExtensionsSec
   providers: ProviderSettingsStore;
 }) {
   return (
-    <section className="grid gap-1.5" aria-labelledby="extensions-title">
-      <header className="flex items-center justify-between gap-3 px-0.5">
-        <h2 id="extensions-title" className="text-xs font-semibold text-foreground">
-          Automatic extensions
-        </h2>
+    <SettingsSection
+      titleId="extensions-title"
+      title="Automatic extensions"
+      actions={
         <Button
           variant="outline"
           size="sm"
-          className="rounded-sm"
           disabled={providers.extensionsLoading || Boolean(providers.extensionUpdateId)}
           onClick={() => void providers.loadExtensions()}
         >
           Refresh extensions
         </Button>
-      </header>
+      }
+    >
       {providers.extensionsLoading && <LoadingSpinner label="Loading extensions" />}
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+      <SettingsGroup>
         {providers.extensionSources.length === 0 && !providers.extensionsLoading ? (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">No discovered extensions.</p>
         ) : (
@@ -45,7 +45,7 @@ export const SettingsExtensionsSection = observer(function SettingsExtensionsSec
             />
           ))
         )}
-      </div>
-    </section>
+      </SettingsGroup>
+    </SettingsSection>
   );
 });

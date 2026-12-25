@@ -40,7 +40,9 @@ afterEach(cleanup);
 describe("Hotkey settings workflow", () => {
   it("lists the fixed Recents keys without offering to change them", () => {
     using _fixture = renderHotkeys();
-    const row = screen.getByText("Previous or next recent item").closest("div")!;
+    const row = screen
+      .getByText("Previous or next recent item")
+      .closest<HTMLElement>(".scroll-mt-8")!;
     expect(row.textContent).toContain(formatHotkey("Shift+ArrowUp"));
     expect(row.textContent).toContain(formatHotkey("Shift+ArrowDown"));
     expect(within(row).queryByRole("button")).toBeNull();
@@ -78,7 +80,7 @@ describe("Hotkey settings workflow", () => {
     expect(sidebar.recorder.textContent).toBe("Not assigned");
 
     await fixture.user.click(terminal.clear);
-    await fixture.user.click(screen.getByRole("button", { name: "Reset all" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Reset all shortcuts" }));
     expect(terminal.recorder.textContent).toMatch(/^(Ctrl\+|⌘)J$/);
     expect(sidebar.recorder.textContent).toMatch(/^(Ctrl\+|⌘)B$/);
     expect(terminal.clear).toHaveProperty("disabled", false);

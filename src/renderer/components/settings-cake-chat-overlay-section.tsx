@@ -1,3 +1,5 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
+import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { CakeChatOverlaySettingsStore } from "../stores/CakeChatOverlaySettingsStore";
 import { DEFAULT_CAKE_CHAT_OVERLAY_SHORTCUT } from "../../contracts/desktop/cake-chat-overlay-data";
@@ -11,21 +13,13 @@ export const SettingsCakeChatOverlaySection = observer(function SettingsCakeChat
   store: CakeChatOverlaySettingsStore;
 }) {
   return (
-    <section className="grid gap-1.5" aria-labelledby="cake-chat-overlay-settings-title">
-      <h2
-        id="cake-chat-overlay-settings-title"
-        className="px-0.5 text-xs font-semibold text-foreground"
-      >
-        Drop-down Cake Chat
-      </h2>
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <strong className="text-xs font-medium text-foreground">Global shortcut</strong>
-            <small className="text-xs text-muted-foreground">
-              Opens Cake Chat from the top of the screen while another app is active.
-            </small>
-          </span>
+    <SettingsSection titleId="cake-chat-overlay-settings-title" title="Drop-down Cake Chat">
+      <SettingsGroup>
+        <SettingsRow
+          label="Global shortcut"
+          description="Opens Cake Chat from the top of the screen while another app is active."
+          control="fit"
+        >
           <HotkeyRecorder
             label="Drop-down Cake Chat"
             value={store.shortcut}
@@ -34,7 +28,7 @@ export const SettingsCakeChatOverlaySection = observer(function SettingsCakeChat
             onClear={() => void store.setShortcut("")}
             onReset={() => void store.setShortcut(DEFAULT_CAKE_CHAT_OVERLAY_SHORTCUT)}
           />
-        </div>
+        </SettingsRow>
         <SettingsToggle
           id="setting-cake-chat-overlay-selected-text"
           label="Bring selected text along"
@@ -42,12 +36,12 @@ export const SettingsCakeChatOverlaySection = observer(function SettingsCakeChat
           checked={store.captureSelectedText}
           onChange={(enabled) => void store.setCaptureSelectedText(enabled)}
         />
-      </div>
+      </SettingsGroup>
       <p className="px-0.5 text-xs text-muted-foreground">
         If macOS uses Command–` for window switching, choose another shortcut or disable “Move focus
         to next window” in System Settings.
       </p>
       {store.error && <Callout variant="error">{store.error}</Callout>}
-    </section>
+    </SettingsSection>
   );
 });

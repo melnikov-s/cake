@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { observer } from "r-state-tree/react";
 import { cakeDefaultTools } from "../../contracts/pi/native-tool-defaults";
 import type { ProviderSettingsStore } from "../stores/ProviderSettingsStore";
@@ -19,37 +20,37 @@ export const SettingsNativeToolsSection = observer(function SettingsNativeToolsS
     (settings?.defaultTools?.length === cakeDefaultTools.length &&
       settings.defaultTools.every((entry, index) => entry === cakeDefaultTools[index]));
   return (
-    <section className="grid gap-1.5" aria-labelledby="native-tools-title">
-      <header className="flex flex-wrap items-center justify-between gap-3 px-0.5">
-        <h3 id="native-tools-title" className="text-xs font-semibold text-foreground">
-          Native tools & codemode
-        </h3>
-        {settings && (
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-sm"
-              disabled={busy || settings.defaultTools?.length === 0}
-              onClick={() => void providers.setPiSetting({ key: "defaultTools", value: [] })}
-            >
-              Disable built-in tools
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-sm"
-              disabled={busy || usingDefaults}
-              onClick={() => void providers.setPiSetting({ key: "defaultTools", value: null })}
-            >
-              Use Cake defaults
-            </Button>
-          </div>
-        )}
-      </header>
+    <SettingsSection
+      titleId="native-tools-title"
+      title="Native tools & codemode"
+      actions={
+        <>
+          {settings && (
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || settings.defaultTools?.length === 0}
+                onClick={() => void providers.setPiSetting({ key: "defaultTools", value: [] })}
+              >
+                Disable built-in tools
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || usingDefaults}
+                onClick={() => void providers.setPiSetting({ key: "defaultTools", value: null })}
+              >
+                Use Cake defaults
+              </Button>
+            </div>
+          )}
+        </>
+      }
+    >
       {settings ? (
         <>
-          <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+          <SettingsGroup>
             <SettingsToggle
               id="setting-codemode"
               label="Codemode"
@@ -90,7 +91,7 @@ export const SettingsNativeToolsSection = observer(function SettingsNativeToolsS
               value={settings.defaultTools ?? []}
               onApply={(value) => void providers.setPiSetting({ key: "defaultTools", value })}
             />
-          </div>
+          </SettingsGroup>
           <p className="px-0.5 text-xs text-muted-foreground" role="status">
             {usingDefaults
               ? "Using Cake’s default tool selection (codemode enabled)"
@@ -104,6 +105,6 @@ export const SettingsNativeToolsSection = observer(function SettingsNativeToolsS
           {providers.loadingSettings ? "Loading Pi’s settings…" : "Pi’s settings are unavailable."}
         </p>
       )}
-    </section>
+    </SettingsSection>
   );
 });

@@ -29,12 +29,7 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
               Downloading Pocket TTS… {downloaded} / {size}
             </p>
             {speech.canCancelDownload && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-sm"
-                onClick={() => speech.cancelDownload()}
-              >
+              <Button variant="outline" size="sm" onClick={() => speech.cancelDownload()}>
                 Cancel download
               </Button>
             )}
@@ -47,7 +42,6 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
             <Button
               variant="outline"
               size="sm"
-              className="rounded-sm"
               disabled={speech.busy}
               onClick={() => void speech.removeLocalModel()}
             >
@@ -57,7 +51,6 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
         ) : (
           <Button
             size="sm"
-            className="rounded-sm"
             disabled={speech.busy || !model?.supported || !model.engineAvailable}
             onClick={() => void speech.downloadLocalModel()}
           >

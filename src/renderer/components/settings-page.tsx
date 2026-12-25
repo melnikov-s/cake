@@ -1,3 +1,5 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
+import { SettingsRow } from "./settings/settings-row";
 import { SettingsCakeChatSection } from "./settings-cake-chat-section";
 import { SettingsCakeChatOverlaySection } from "./settings-cake-chat-overlay-section";
 import { SettingsMcpSection } from "./settings-mcp-section";
@@ -356,52 +358,36 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "models" && (
             <div className="grid gap-5">
               {configuration?.session?.model && configuration.canConfigure && (
-                <section className="grid gap-1.5" aria-labelledby="pi-settings-title">
-                  <h2
-                    id="pi-settings-title"
-                    className="px-0.5 text-xs font-semibold text-foreground"
-                  >
-                    Current chat
-                  </h2>
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
-                    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <strong className="text-xs font-medium text-foreground">
-                          Model configuration
-                        </strong>
-                        <small className="text-xs text-muted-foreground">
-                          {hasCustom && !configuration.canSelectIntegration
-                            ? "This session stays with its original integration."
-                            : "Model, reasoning effort, and priority mode for this chat."}
-                        </small>
-                      </span>
+                <SettingsSection titleId="pi-settings-title" title="Current chat">
+                  <SettingsGroup>
+                    <SettingsRow
+                      label="Model configuration"
+                      description={
+                        hasCustom && !configuration.canSelectIntegration
+                          ? "This session stays with its original integration."
+                          : "Model, reasoning effort, and priority mode for this chat."
+                      }
+                      control="fit"
+                    >
                       <ChatConfigurationSelector configuration={configuration} />
-                    </div>
-                  </div>
-                </section>
+                    </SettingsRow>
+                  </SettingsGroup>
+                </SettingsSection>
               )}
 
               <ModelPresetSettings settings={settings.modelPresets} />
 
-              <section className="grid gap-1.5" aria-labelledby="utility-model-title">
-                <h2
-                  id="utility-model-title"
-                  className="px-0.5 text-xs font-semibold text-foreground"
-                >
-                  Utility model
-                </h2>
-                <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
-                  <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <strong className="text-xs font-medium text-foreground">
-                        Model & reasoning
-                      </strong>
-                      <small className="text-xs text-muted-foreground">
-                        {hasCustom
-                          ? "Uses Pi for background tasks such as naming sessions."
-                          : "Runs lightweight background tasks such as naming sessions."}
-                      </small>
-                    </span>
+              <SettingsSection titleId="utility-model-title" title="Utility model">
+                <SettingsGroup>
+                  <SettingsRow
+                    label="Model & reasoning"
+                    description={
+                      hasCustom
+                        ? "Uses Pi for background tasks such as naming sessions."
+                        : "Runs lightweight background tasks such as naming sessions."
+                    }
+                    control="fit"
+                  >
                     <ModelPicker
                       ariaLabel="Utility model"
                       placeholder="No utility model"
@@ -428,9 +414,9 @@ export const SettingsPage = observer(function SettingsPage({
                         void utility.select(`${provider}/${modelId}`, thinkingLevel);
                       }}
                     />
-                  </div>
-                </div>
-              </section>
+                  </SettingsRow>
+                </SettingsGroup>
+              </SettingsSection>
             </div>
           )}
 
@@ -438,12 +424,9 @@ export const SettingsPage = observer(function SettingsPage({
             <div className="grid gap-5">
               <SettingsAgentNavigationSection navigation={settings.agentNavigation} />
 
-              <section className="grid gap-1.5" aria-labelledby="behavior-title">
-                <h2 id="behavior-title" className="px-0.5 text-xs font-semibold text-foreground">
-                  Agent behavior
-                </h2>
+              <SettingsSection titleId="behavior-title" title="Agent behavior">
                 {pi ? (
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+                  <SettingsGroup>
                     <SettingsToggle
                       id="setting-auto-compact"
                       label="Auto-compact"
@@ -489,72 +472,59 @@ export const SettingsPage = observer(function SettingsPage({
                         void providers.setPiSetting({ key: "hideThinkingBlock", value })
                       }
                     />
-                    <label
+                    <SettingsRow
                       id="setting-steering-mode"
-                      className="scroll-mt-8 flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch max-[620px]:gap-2"
+                      label="Steering mode"
+                      description="How steering messages are delivered while Pi is working."
                     >
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <strong className="text-xs font-medium text-foreground">
-                          Steering mode
-                        </strong>
-                        <small className="text-xs text-muted-foreground">
-                          How steering messages are delivered while Pi is working.
-                        </small>
-                      </span>
-                      <Select
-                        aria-label="Steering mode"
-                        className="h-8 w-44 rounded-sm text-xs max-[620px]:w-full"
-                        value={pi.steeringMode}
-                        onChange={(event) =>
-                          void providers.setPiSetting({
-                            key: "steeringMode",
-                            value: queueMode(event.target.value),
-                          })
-                        }
-                      >
-                        <option value="one-at-a-time">One at a time</option>
-                        <option value="all">All at once</option>
-                      </Select>
-                    </label>
-                    <label
+                      {(field) => (
+                        <Select
+                          {...field}
+                          aria-label="Steering mode"
+                          value={pi.steeringMode}
+                          onChange={(event) =>
+                            void providers.setPiSetting({
+                              key: "steeringMode",
+                              value: queueMode(event.target.value),
+                            })
+                          }
+                        >
+                          <option value="one-at-a-time">One at a time</option>
+                          <option value="all">All at once</option>
+                        </Select>
+                      )}
+                    </SettingsRow>
+                    <SettingsRow
                       id="setting-follow-up-mode"
-                      className="scroll-mt-8 flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch max-[620px]:gap-2"
+                      label="Follow-up mode"
+                      description="How queued follow-ups are delivered after Pi stops."
                     >
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <strong className="text-xs font-medium text-foreground">
-                          Follow-up mode
-                        </strong>
-                        <small className="text-xs text-muted-foreground">
-                          How queued follow-ups are delivered after Pi stops.
-                        </small>
-                      </span>
-                      <Select
-                        aria-label="Follow-up mode"
-                        className="h-8 w-44 rounded-sm text-xs max-[620px]:w-full"
-                        value={pi.followUpMode}
-                        onChange={(event) =>
-                          void providers.setPiSetting({
-                            key: "followUpMode",
-                            value: queueMode(event.target.value),
-                          })
-                        }
-                      >
-                        <option value="one-at-a-time">One at a time</option>
-                        <option value="all">All at once</option>
-                      </Select>
-                    </label>
-                  </div>
+                      {(field) => (
+                        <Select
+                          {...field}
+                          aria-label="Follow-up mode"
+                          value={pi.followUpMode}
+                          onChange={(event) =>
+                            void providers.setPiSetting({
+                              key: "followUpMode",
+                              value: queueMode(event.target.value),
+                            })
+                          }
+                        >
+                          <option value="one-at-a-time">One at a time</option>
+                          <option value="all">All at once</option>
+                        </Select>
+                      )}
+                    </SettingsRow>
+                  </SettingsGroup>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>
                 )}
-              </section>
+              </SettingsSection>
 
-              <section className="grid gap-1.5" aria-labelledby="content-title">
-                <h2 id="content-title" className="px-0.5 text-xs font-semibold text-foreground">
-                  Content
-                </h2>
+              <SettingsSection titleId="content-title" title="Content">
                 {pi ? (
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+                  <SettingsGroup>
                     <SettingsToggle
                       id="setting-auto-resize-images"
                       label="Auto-resize images"
@@ -591,22 +561,19 @@ export const SettingsPage = observer(function SettingsPage({
                         void providers.setPiSetting({ key: "showCacheMissNotices", value })
                       }
                     />
-                  </div>
+                  </SettingsGroup>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>
                 )}
-              </section>
+              </SettingsSection>
             </div>
           )}
 
           {activePage === "runtime" && (
             <div className="grid gap-5">
-              <section className="grid gap-1.5" aria-labelledby="execution-title">
-                <h2 id="execution-title" className="px-0.5 text-xs font-semibold text-foreground">
-                  Execution
-                </h2>
+              <SettingsSection titleId="execution-title" title="Execution">
                 {pi ? (
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+                  <SettingsGroup>
                     <SettingsTextField
                       id="setting-shell-path"
                       label="Shell path"
@@ -632,32 +599,31 @@ export const SettingsPage = observer(function SettingsPage({
                       value={pi.npmCommand}
                       onApply={(value) => void providers.setPiSetting({ key: "npmCommand", value })}
                     />
-                  </div>
+                  </SettingsGroup>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>
                 )}
-              </section>
+              </SettingsSection>
 
               <SettingsNativeToolsSection providers={providers} />
               <SettingsExtensionsSection providers={providers} />
 
-              <section className="grid gap-1.5" aria-labelledby="resources-title">
-                <header className="flex items-center justify-between gap-3 px-0.5">
-                  <h2 id="resources-title" className="text-xs font-semibold text-foreground">
-                    Resources
-                  </h2>
+              <SettingsSection
+                titleId="resources-title"
+                title="Resources"
+                actions={
                   <Button
                     variant="outline"
                     size="sm"
                     type="button"
-                    className="rounded-sm"
                     onClick={() => void providers.reloadPi()}
                   >
                     {pi?.reloadPending ? "Reload queued" : "Reload Pi"}
                   </Button>
-                </header>
+                }
+              >
                 {pi ? (
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+                  <SettingsGroup>
                     <SettingsPackagesField
                       id="setting-packages"
                       value={pi.packages}
@@ -684,11 +650,11 @@ export const SettingsPage = observer(function SettingsPage({
                       value={pi.prompts}
                       onApply={(value) => void providers.setPiSetting({ key: "prompts", value })}
                     />
-                  </div>
+                  </SettingsGroup>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>
                 )}
-              </section>
+              </SettingsSection>
             </div>
           )}
 
@@ -713,81 +679,67 @@ export const SettingsPage = observer(function SettingsPage({
               ) : !settings.desktopConnection?.remote ? (
                 <SettingsDesktopSharingSection sharing={settings.desktopSharing} />
               ) : null}
-              <section className="grid gap-1.5" aria-labelledby="network-title">
-                <h2 id="network-title" className="px-0.5 text-xs font-semibold text-foreground">
-                  Network
-                </h2>
+              <SettingsSection titleId="network-title" title="Network">
                 {pi ? (
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
-                    <label
+                  <SettingsGroup>
+                    <SettingsRow
                       id="setting-transport"
-                      className="scroll-mt-8 flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch max-[620px]:gap-2"
+                      label="Transport"
+                      description="Preferred transport when a provider supports more than one."
                     >
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <strong className="text-xs font-medium text-foreground">Transport</strong>
-                        <small className="text-xs text-muted-foreground">
-                          Preferred transport when a provider supports more than one.
-                        </small>
-                      </span>
-                      <Select
-                        aria-label="Provider transport"
-                        className="h-8 w-44 rounded-sm text-xs max-[620px]:w-full"
-                        value={pi.transport}
-                        onChange={(event) =>
-                          void providers.setPiSetting({
-                            key: "transport",
-                            value: transportMode(event.target.value),
-                          })
-                        }
-                      >
-                        <option value="auto">Automatic</option>
-                        <option value="sse">SSE</option>
-                        <option value="websocket">WebSocket</option>
-                        <option value="websocket-cached">WebSocket cached</option>
-                      </Select>
-                    </label>
-                    <label
+                      {(field) => (
+                        <Select
+                          {...field}
+                          aria-label="Provider transport"
+                          value={pi.transport}
+                          onChange={(event) =>
+                            void providers.setPiSetting({
+                              key: "transport",
+                              value: transportMode(event.target.value),
+                            })
+                          }
+                        >
+                          <option value="auto">Automatic</option>
+                          <option value="sse">SSE</option>
+                          <option value="websocket">WebSocket</option>
+                          <option value="websocket-cached">WebSocket cached</option>
+                        </Select>
+                      )}
+                    </SettingsRow>
+                    <SettingsRow
                       id="setting-http-idle-timeout"
-                      className="scroll-mt-8 flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch max-[620px]:gap-2"
+                      label="HTTP idle timeout"
+                      description="Maximum pause while Pi waits for HTTP data."
                     >
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <strong className="text-xs font-medium text-foreground">
-                          HTTP idle timeout
-                        </strong>
-                        <small className="text-xs text-muted-foreground">
-                          Maximum pause while Pi waits for HTTP data.
-                        </small>
-                      </span>
-                      <Select
-                        aria-label="HTTP idle timeout"
-                        className="h-8 w-44 rounded-sm text-xs max-[620px]:w-full"
-                        value={pi.httpIdleTimeoutMs}
-                        onChange={(event) =>
-                          void providers.setPiSetting({
-                            key: "httpIdleTimeoutMs",
-                            value: Number(event.target.value),
-                          })
-                        }
-                      >
-                        <option value={30_000}>30 seconds</option>
-                        <option value={60_000}>1 minute</option>
-                        <option value={120_000}>2 minutes</option>
-                        <option value={300_000}>5 minutes</option>
-                        <option value={0}>Disabled</option>
-                      </Select>
-                    </label>
-                  </div>
+                      {(field) => (
+                        <Select
+                          {...field}
+                          aria-label="HTTP idle timeout"
+                          value={pi.httpIdleTimeoutMs}
+                          onChange={(event) =>
+                            void providers.setPiSetting({
+                              key: "httpIdleTimeoutMs",
+                              value: Number(event.target.value),
+                            })
+                          }
+                        >
+                          <option value={30_000}>30 seconds</option>
+                          <option value={60_000}>1 minute</option>
+                          <option value={120_000}>2 minutes</option>
+                          <option value={300_000}>5 minutes</option>
+                          <option value={0}>Disabled</option>
+                        </Select>
+                      )}
+                    </SettingsRow>
+                  </SettingsGroup>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>
                 )}
-              </section>
+              </SettingsSection>
 
-              <section className="grid gap-1.5" aria-labelledby="safety-title">
-                <h2 id="safety-title" className="px-0.5 text-xs font-semibold text-foreground">
-                  Safety & privacy
-                </h2>
+              <SettingsSection titleId="safety-title" title="Safety & privacy">
                 {pi ? (
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+                  <SettingsGroup>
                     <SettingsToggle
                       id="setting-anthropic-extra-usage-warning"
                       label="Anthropic extra usage warning"
@@ -797,11 +749,11 @@ export const SettingsPage = observer(function SettingsPage({
                         void providers.setPiSetting({ key: "anthropicExtraUsageWarning", value })
                       }
                     />
-                  </div>
+                  </SettingsGroup>
                 ) : (
                   <p className="text-xs text-muted-foreground">{piSettingsStatus}</p>
                 )}
-              </section>
+              </SettingsSection>
             </div>
           )}
 
@@ -814,7 +766,7 @@ export const SettingsPage = observer(function SettingsPage({
 
           {activePage === "prompts" && (
             <div className="grid gap-5">
-              <div className="rounded-lg border border-border/80 bg-card/50">
+              <SettingsGroup>
                 <SettingsToggle
                   id="setting-post-process-prompts"
                   label="Post-process prompts on send"
@@ -823,15 +775,12 @@ export const SettingsPage = observer(function SettingsPage({
                   disabled={!settings.cakePrompts.prompts || settings.cakePrompts.savingPostProcess}
                   onChange={(enabled) => void settings.cakePrompts.setPostProcessOnSend(enabled)}
                 />
-              </div>
-              <section className="grid gap-1.5" aria-labelledby="global-instructions-title">
-                <h2
-                  id="global-instructions-title"
-                  className="px-0.5 text-xs font-semibold text-foreground"
-                >
-                  Global custom instructions
-                </h2>
-                <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+              </SettingsGroup>
+              <SettingsSection
+                titleId="global-instructions-title"
+                title="Global custom instructions"
+              >
+                <SettingsGroup>
                   <SettingsPromptField
                     id="setting-global-custom-instructions"
                     label="Global instructions"
@@ -840,17 +789,11 @@ export const SettingsPage = observer(function SettingsPage({
                     defaultValue=""
                     onApply={(value) => void settings.globalInstructions.update(value)}
                   />
-                </div>
-              </section>
+                </SettingsGroup>
+              </SettingsSection>
 
-              <section className="grid gap-1.5" aria-labelledby="scoped-instructions-title">
-                <h2
-                  id="scoped-instructions-title"
-                  className="px-0.5 text-xs font-semibold text-foreground"
-                >
-                  Scoped instructions
-                </h2>
-                <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+              <SettingsSection titleId="scoped-instructions-title" title="Scoped instructions">
+                <SettingsGroup>
                   <SettingsPromptField
                     id="setting-cake-chat-instructions"
                     label="Permanent-chat instructions"
@@ -875,18 +818,12 @@ export const SettingsPage = observer(function SettingsPage({
                     defaultValue=""
                     onApply={(value) => void settings.delegatedInstructions.update(value)}
                   />
-                </div>
-              </section>
+                </SettingsGroup>
+              </SettingsSection>
 
               {settings.cakePrompts.prompts && (
-                <section className="grid gap-1.5" aria-labelledby="cake-prompts-title">
-                  <h2
-                    id="cake-prompts-title"
-                    className="px-0.5 text-xs font-semibold text-foreground"
-                  >
-                    Worktree automation
-                  </h2>
-                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+                <SettingsSection titleId="cake-prompts-title" title="Worktree automation">
+                  <SettingsGroup>
                     <SettingsPromptField
                       id="setting-prompt-worktree-commit"
                       label="Commit before merge"
@@ -940,8 +877,8 @@ export const SettingsPage = observer(function SettingsPage({
                         void settings.cakePrompts.update("worktreeSquashMessage", value)
                       }
                     />
-                  </div>
-                </section>
+                  </SettingsGroup>
+                </SettingsSection>
               )}
             </div>
           )}

@@ -141,7 +141,7 @@ it.each([false, true])(
     expect(qr.getAttribute("src")).toBe(
       `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
     );
-    expect(panel.getByText("Configured URL · reachability not verified")).toBeDefined();
+    expect(panel.getByText("Cake has not checked that this address is reachable.")).toBeDefined();
     if (google) expect(panel.getByText(/Google sign-in required/)).toBeDefined();
     expect(f.configure).not.toHaveBeenCalled();
     await act(async () => {

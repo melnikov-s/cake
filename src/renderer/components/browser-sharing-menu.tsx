@@ -106,7 +106,7 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
             />
             <p className="text-xs text-muted-foreground">
               {sharing.state?.preferences.publicOrigin
-                ? "Configured URL · reachability not verified"
+                ? "Cake has not checked that this address is reachable."
                 : "Devices must be on the same network."}
             </p>
           </div>

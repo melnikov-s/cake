@@ -261,7 +261,7 @@ describe("settings catalog through the cake tool", () => {
     await user.tab();
     await waitFor(() => expect(h.saved().dictationCleanupMinimumCharacters).toBe(0));
     expect(h.saved().cakePrompts.dictationCleanup).toBe("Keep my custom prompt.");
-    expect(screen.getByText(/shorter transcripts/).textContent).toContain("Unicode code points");
+    expect(screen.getByText(/Shorter speech/).textContent).toContain("Spaces count");
   });
 
   it("discloses progressively: categories first, then one category's compact rows", async () => {

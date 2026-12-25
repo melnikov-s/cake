@@ -300,7 +300,7 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
     await expect(toolbarQr).toHaveAttribute("src", (await qr.first().getAttribute("src"))!);
     await expect(panel).toContainText("https://laptop.tailnet.ts.net/");
     await expect(panel).toContainText("Google sign-in required");
-    await expect(panel).toContainText("reachability not verified");
+    await expect(panel).toContainText("has not checked that this address is reachable");
     await page.keyboard.press("Escape");
     await openSharing(page);
     await accounts.fill("owner@gmail.com");

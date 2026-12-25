@@ -1,3 +1,5 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
+import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { NonChatModelType } from "../../contracts/models/non-chat-model-data";
 import type { NonChatModelSettingsStore } from "../stores/NonChatModelSettingsStore";
@@ -31,58 +33,52 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
   const label = type === "image" ? "image" : "classifier";
   return (
     <div className="grid gap-5">
-      <section className="grid gap-1.5" aria-labelledby={`setting-${type}-preference`}>
-        <h3
-          id={`setting-${type}-preference`}
-          className="px-0.5 text-xs font-semibold text-foreground"
-        >
-          Preferred {label} model
-        </h3>
-        <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
-          <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch">
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <strong className="text-xs font-medium text-foreground">
-                Preferred {label} model
-              </strong>
-              <small className="text-xs text-muted-foreground">
-                Advisory default when an agent does not specify a {label} model.
-              </small>
-            </span>
-            <Select
-              aria-label={`Preferred ${label} model`}
-              className="h-8 w-64 rounded-sm text-xs max-[620px]:w-full"
-              value={value}
-              disabled={providers.catalog.loading}
-              onChange={(event) => {
-                if (event.target.value === "") void preferences.select(type, null);
-                else {
-                  const model = models.find(
-                    (candidate) => modelValue(candidate) === event.target.value,
-                  );
-                  if (model)
-                    void preferences.select(type, { provider: model.provider, modelId: model.id });
-                }
-              }}
-            >
-              <option value="">No preference — agent chooses</option>
-              {preference && !selected && (
-                <option value={value}>
-                  {preference.provider}/{preference.modelId} — not in current catalog
-                </option>
-              )}
-              {models.map((model) => (
-                <option key={modelValue(model)} value={modelValue(model)}>
-                  {model.providerName} / {model.name} ({model.id})
-                  {model.available
-                    ? ""
-                    : model.authenticated
-                      ? " — unavailable"
-                      : " — credentials required"}
-                </option>
-              ))}
-            </Select>
-          </label>
-        </div>
+      <SettingsSection titleId={`setting-${type}-preference`} title="Default">
+        <SettingsGroup>
+          <SettingsRow
+            label={`Preferred ${label} model`}
+            description="Used when an agent does not name a model."
+          >
+            {(field) => (
+              <Select
+                {...field}
+                aria-label={`Preferred ${label} model`}
+                value={value}
+                disabled={providers.catalog.loading}
+                onChange={(event) => {
+                  if (event.target.value === "") void preferences.select(type, null);
+                  else {
+                    const model = models.find(
+                      (candidate) => modelValue(candidate) === event.target.value,
+                    );
+                    if (model)
+                      void preferences.select(type, {
+                        provider: model.provider,
+                        modelId: model.id,
+                      });
+                  }
+                }}
+              >
+                <option value="">No preference — agent chooses</option>
+                {preference && !selected && (
+                  <option value={value}>
+                    {preference.provider}/{preference.modelId} — not in current catalog
+                  </option>
+                )}
+                {models.map((model) => (
+                  <option key={modelValue(model)} value={modelValue(model)}>
+                    {model.providerName} / {model.name} ({model.id})
+                    {model.available
+                      ? ""
+                      : model.authenticated
+                        ? " — unavailable"
+                        : " — credentials required"}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </SettingsRow>
+        </SettingsGroup>
         {preferences.saving && (
           <p className="px-0.5 text-xs text-muted-foreground" role="status">
             Saving preference…
@@ -99,7 +95,7 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
             ? "Requires native codemode in Execution & resources. Generation may incur provider charges."
             : "Requires native codemode in Execution & resources. Choosing a preference does not enable background classification or Auto routing."}
         </p>
-      </section>
+      </SettingsSection>
       <SettingsProvidersSection providers={providers} providerGroups={groups} />
     </div>
   );

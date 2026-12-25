@@ -1,3 +1,5 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
+import { SettingsRow } from "./settings/settings-row";
 import { useState } from "react";
 import { SettingsDictationDiscardFilters } from "./settings-dictation-discard-filters";
 import { observer } from "r-state-tree/react";
@@ -18,14 +20,8 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
   const values = store.values;
   const sensitivity = speechInputControls[0];
   return (
-    <section
-      className="grid min-w-0 max-w-3xl gap-1.5"
-      aria-labelledby="speech-input-settings-title"
-    >
-      <h2 id="speech-input-settings-title" className="px-0.5 text-xs font-semibold text-foreground">
-        Speech input
-      </h2>
-      <div className="min-w-0 divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+    <SettingsSection titleId="speech-input-settings-title" title="Speech input">
+      <SettingsGroup>
         <SettingSlider
           id={`voice-${sensitivity.key}`}
           label={sensitivity.label}
@@ -122,30 +118,26 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
                       );
                     })}
                   {group === "Interruptions" && (
-                    <div className="flex items-center justify-between gap-6 px-3.5 py-3">
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <label
-                          htmlFor="voice-short-commands"
-                          className="text-xs font-medium text-foreground"
-                        >
-                          Allow short interruption commands
-                        </label>
-                        <p
-                          id="voice-short-commands-description"
-                          className="max-w-prose text-xs leading-relaxed text-muted-foreground"
-                        >
-                          <span className="sr-only">Voice mode only. </span>
-                          Let “stop,” “wait,” “please stop” and “please wait” interrupt immediately.
-                        </p>
-                      </div>
-                      <Switch
-                        id="voice-short-commands"
-                        aria-label="Allow short interruption commands"
-                        aria-describedby="voice-short-commands-description"
-                        checked={values.shortCommands}
-                        onCheckedChange={(enabled) => store.setShortCommands(enabled)}
-                      />
-                    </div>
+                    <SettingsRow
+                      controlId="voice-short-commands"
+                      label="Allow short interruption commands"
+                      description={
+                        <>
+                          <span className="sr-only">Voice mode only. </span> Let “stop,” “wait,”
+                          “please stop” and “please wait” interrupt immediately.
+                        </>
+                      }
+                      control="fit"
+                    >
+                      {(field) => (
+                        <Switch
+                          {...field}
+                          aria-label="Allow short interruption commands"
+                          checked={values.shortCommands}
+                          onCheckedChange={(enabled) => store.setShortCommands(enabled)}
+                        />
+                      )}
+                    </SettingsRow>
                   )}
                 </div>
               </div>
@@ -162,7 +154,7 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
             </div>
           </div>
         )}
-      </div>
-    </section>
+      </SettingsGroup>
+    </SettingsSection>
   );
 });

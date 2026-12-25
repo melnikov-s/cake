@@ -121,7 +121,7 @@ test("remaps application hotkeys from Settings", async () => {
 
     await page.getByLabel("Settings", { exact: true }).click();
     await page.getByRole("button", { name: "Hotkeys" }).click();
-    await page.getByRole("button", { name: "Reset all" }).click();
+    await page.getByRole("button", { name: "Reset all shortcuts" }).click();
     await sidebarShortcut.click();
     await expect(sidebarShortcut).toBeFocused();
     await page.evaluate(() => {

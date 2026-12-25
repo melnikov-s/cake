@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { observer } from "r-state-tree/react";
 import type { AgentNavigationSettingsStore } from "../stores/AgentNavigationSettingsStore";
 import { SettingsToggle } from "./settings/settings-toggle";
@@ -8,11 +9,8 @@ export const SettingsAgentNavigationSection = observer(function SettingsAgentNav
   navigation: AgentNavigationSettingsStore;
 }) {
   return (
-    <section className="grid gap-1.5" aria-labelledby="agent-navigation-title">
-      <h2 id="agent-navigation-title" className="px-0.5 text-xs font-semibold text-foreground">
-        Cake navigation
-      </h2>
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+    <SettingsSection titleId="agent-navigation-title" title="Cake navigation">
+      <SettingsGroup>
         <SettingsToggle
           id="setting-agent-session-navigation"
           label="Allow agent session navigation"
@@ -20,7 +18,7 @@ export const SettingsAgentNavigationSection = observer(function SettingsAgentNav
           checked={navigation.enabled}
           onChange={(enabled) => navigation.setEnabled(enabled)}
         />
-      </div>
-    </section>
+      </SettingsGroup>
+    </SettingsSection>
   );
 });

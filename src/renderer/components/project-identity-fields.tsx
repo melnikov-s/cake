@@ -1,3 +1,4 @@
+import { SettingsGroup } from "./settings/settings-section";
 import { observer } from "r-state-tree/react";
 import type { ProjectIdentityStore } from "../stores/ProjectIdentityStore";
 import { Avatar } from "./ui/avatar";
@@ -19,7 +20,7 @@ export const ProjectIdentityFields = observer(function ProjectIdentityFields({
   disabled?: boolean;
 }) {
   return (
-    <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/80 bg-card/50">
+    <SettingsGroup className="overflow-hidden">
       <div className="grid gap-3 px-3.5 py-3">
         <div className="flex items-center gap-3">
           <Avatar
@@ -87,6 +88,6 @@ export const ProjectIdentityFields = observer(function ProjectIdentityFields({
           <p className="text-xs text-muted-foreground">Registered folder can’t be changed here.</p>
         )}
       </div>
-    </div>
+    </SettingsGroup>
   );
 });

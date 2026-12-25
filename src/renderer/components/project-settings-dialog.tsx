@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import type { FormEvent } from "react";
 import { observer } from "r-state-tree/react";
 import type { ProjectSettingsStore } from "../stores/ProjectSettingsStore";
@@ -55,20 +56,14 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-            <section aria-labelledby="project-general-title" className="grid gap-1.5">
-              <h3
-                id="project-general-title"
-                className="px-0.5 text-xs font-semibold text-foreground"
-              >
-                General
-              </h3>
+            <SettingsSection titleId="project-general-title" title="General">
               <ProjectIdentityFields
                 store={store.identity}
                 path={store.projectPath}
                 registered
                 disabled={store.saving}
               />
-            </section>
+            </SettingsSection>
 
             <ProjectMergeWorkflowField
               value={store.worktreeLanding}
@@ -76,14 +71,8 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
               disabled={store.saving}
             />
 
-            <section aria-labelledby="project-browser-title" className="grid gap-1.5">
-              <h3
-                id="project-browser-title"
-                className="px-0.5 text-xs font-semibold text-foreground"
-              >
-                Browser
-              </h3>
-              <div className="overflow-hidden rounded-lg border border-border/80 bg-card/50">
+            <SettingsSection titleId="project-browser-title" title="Browser">
+              <SettingsGroup className="overflow-hidden">
                 <label className="grid gap-1.5 px-3.5 py-3">
                   <span className="text-xs font-medium text-foreground">Browser default URL</span>
                   <Input
@@ -103,17 +92,11 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     https://www.google.com/.
                   </span>
                 </label>
-              </div>
-            </section>
+              </SettingsGroup>
+            </SettingsSection>
 
-            <section aria-labelledby="project-instructions-title" className="grid gap-1.5">
-              <h3
-                id="project-instructions-title"
-                className="px-0.5 text-xs font-semibold text-foreground"
-              >
-                Instructions
-              </h3>
-              <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/80 bg-card/50">
+            <SettingsSection titleId="project-instructions-title" title="Instructions">
+              <SettingsGroup className="overflow-hidden">
                 <label className="grid gap-1.5 px-3.5 py-3">
                   <span className="text-xs font-medium text-foreground">
                     Project Chat instructions
@@ -159,17 +142,11 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     Cake installation.
                   </span>
                 </label>
-              </div>
-            </section>
+              </SettingsGroup>
+            </SettingsSection>
 
-            <section aria-labelledby="project-worktrees-title" className="grid gap-1.5">
-              <h3
-                id="project-worktrees-title"
-                className="px-0.5 text-xs font-semibold text-foreground"
-              >
-                Managed worktrees
-              </h3>
-              <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/80 bg-card/50">
+            <SettingsSection titleId="project-worktrees-title" title="Managed worktrees">
+              <SettingsGroup className="overflow-hidden">
                 <label className="grid gap-1.5 px-3.5 py-3">
                   <span className="text-xs font-medium text-foreground">
                     Worktree creation command
@@ -300,8 +277,8 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     ))}
                   </dl>
                 </div>
-              </div>
-            </section>
+              </SettingsGroup>
+            </SettingsSection>
 
             <LabelSettings
               store={store}

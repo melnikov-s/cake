@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { SessionLabel, SessionLabelColor } from "../../contracts/application/application-data";
@@ -46,26 +47,24 @@ export const LabelSettings = observer(function LabelSettings({
   };
 
   return (
-    <section className="grid gap-1.5" aria-labelledby="session-labels-title">
-      <div className="flex items-center justify-between gap-3 px-0.5">
-        <div>
-          <h3 id="session-labels-title" className="text-xs font-semibold text-foreground">
-            {title}
-          </h3>
-          <p className="text-xs text-muted-foreground">{description}</p>
-        </div>
+    <SettingsSection
+      titleId="session-labels-title"
+      title={title}
+      actions={
         <Button
           type="button"
           size="sm"
           variant="outline"
-          className="shrink-0 gap-1.5 rounded-sm"
+          className="shrink-0 gap-1.5"
           onClick={() => setNewLabelOpen((open) => !open)}
         >
           <PlusIcon /> Add label
         </Button>
-      </div>
+      }
+    >
+      <p className="px-0.5 text-xs text-muted-foreground">{description}</p>
 
-      <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/80 bg-card/50">
+      <SettingsGroup className="overflow-hidden">
         {store.labels.map((label, index) => {
           const editing = editingId === label.id;
           const draft = nameDrafts[label.id] ?? label.name;
@@ -107,7 +106,6 @@ export const LabelSettings = observer(function LabelSettings({
                   <div className="flex items-center gap-2">
                     <Input
                       size="sm"
-                      className="rounded-sm"
                       value={draft}
                       maxLength={40}
                       disabled={pending}
@@ -122,7 +120,6 @@ export const LabelSettings = observer(function LabelSettings({
                     <Button
                       type="button"
                       size="sm"
-                      className="rounded-sm"
                       disabled={!draft.trim() || pending}
                       onClick={() => {
                         if (draft.trim() !== label.name)
@@ -155,14 +152,13 @@ export const LabelSettings = observer(function LabelSettings({
         {store.labels.length === 0 && (
           <p className="px-3.5 py-4 text-center text-xs text-muted-foreground">No labels yet.</p>
         )}
-      </div>
+      </SettingsGroup>
 
       {newLabelOpen && (
-        <div className="grid gap-3 rounded-lg border border-border/80 bg-card/50 px-3.5 py-2.5">
+        <SettingsGroup className="grid gap-3 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <Input
               size="sm"
-              className="rounded-sm"
               value={newName}
               maxLength={40}
               placeholder={placeholder}
@@ -179,7 +175,6 @@ export const LabelSettings = observer(function LabelSettings({
             <Button
               type="button"
               size="sm"
-              className="rounded-sm"
               disabled={!newName.trim() || store.addingLabel}
               onClick={() => void add()}
             >
@@ -187,8 +182,8 @@ export const LabelSettings = observer(function LabelSettings({
             </Button>
           </div>
           <ColorPicker value={newColor} onChange={setNewColor} label="New label color" />
-        </div>
+        </SettingsGroup>
       )}
-    </section>
+    </SettingsSection>
   );
 });

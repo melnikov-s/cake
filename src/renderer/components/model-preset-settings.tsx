@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { useEffect, useState, type FormEvent } from "react";
 import { observer } from "r-state-tree/react";
 import type { ModelPreset } from "../../contracts/conversations/session-contract";
@@ -133,27 +134,21 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
   };
 
   return (
-    <section className="grid gap-1.5" aria-labelledby="model-presets-title">
-      <header className="flex items-center justify-between gap-3 px-0.5">
-        <h2 id="model-presets-title" className="text-xs font-semibold text-foreground">
-          Model Presets
-        </h2>
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            className="rounded-sm"
-            onClick={() => begin()}
-          >
+    <SettingsSection
+      titleId="model-presets-title"
+      title="Model Presets"
+      actions={
+        <>
+          <Button variant="outline" size="sm" type="button" onClick={() => begin()}>
             New preset
           </Button>
-        </div>
-      </header>
+        </>
+      }
+    >
       {settings.catalog.error && (
         <ErrorNotice title="Could not load models" {...settings.catalog.error} />
       )}
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+      <SettingsGroup>
         {settings.presets.length === 0 && !editingId && (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
             {hasCustom
@@ -264,7 +259,6 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                 <Button
                   variant={isDefault ? "outline" : "ghost"}
                   size="sm"
-                  className="rounded-sm"
                   aria-pressed={isDefault}
                   disabled={disabled}
                   title={
@@ -278,18 +272,12 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                 >
                   {isDefault ? "Default" : isGoTo ? "Switch back" : "Set default"}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="rounded-sm"
-                  onClick={() => begin(preset)}
-                >
+                <Button variant="ghost" size="sm" onClick={() => begin(preset)}>
                   Edit
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="rounded-sm"
                   disabled={disabled}
                   onClick={() => void settings.duplicatePreset(preset.id)}
                 >
@@ -298,7 +286,6 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="rounded-sm"
                   onClick={() => void settings.deletePreset(preset.id)}
                 >
                   Delete
@@ -307,7 +294,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
             </article>
           );
         })}
-      </div>
+      </SettingsGroup>
       <IntegrationDefaultScope settings={settings} />
       {editingId && (
         <form
@@ -318,7 +305,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
             <span className="text-xs font-medium text-foreground">Name</span>
             <Input
               autoFocus
-              className="h-8 w-64 rounded-sm text-xs"
+              className="h-8 w-64 text-xs"
               value={draft.name}
               maxLength={80}
               placeholder="e.g. Deep review"
@@ -433,20 +420,15 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
             />
           </div>
           <div className="flex justify-end gap-2 px-3.5 py-2.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="rounded-sm"
-              onClick={() => setEditingId(undefined)}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setEditingId(undefined)}>
               Cancel
             </Button>
-            <Button size="sm" type="submit" className="rounded-sm" disabled={!canSave}>
+            <Button size="sm" type="submit" disabled={!canSave}>
               Save preset
             </Button>
           </div>
         </form>
       )}
-    </section>
+    </SettingsSection>
   );
 });

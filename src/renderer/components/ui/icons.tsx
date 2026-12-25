@@ -321,6 +321,12 @@ export const CautionIcon = ({ size = 15 }: { size?: number }) => (
     <path d="M12 9v4M12 17h.01" />
   </Icon>
 );
+export const InfoIcon = () => (
+  <Icon size={13}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5M12 7.75h.01" />
+  </Icon>
+);
 export const EditIcon = () => (
   <Icon size={13} strokeWidth={2}>
     <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />

@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { observer } from "r-state-tree/react";
 import type { ProviderSettingsStore } from "../stores/ProviderSettingsStore";
 import { integrationName } from "./settings-model-eligibility";
@@ -20,13 +21,11 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
       Number(left.account?.authenticated ?? left.models.some((model) => model.authenticated)),
   );
   return (
-    <section className="grid gap-1.5" aria-labelledby="providers-title">
-      <header className="flex items-center justify-between gap-3 px-0.5">
-        <h2 id="providers-title" className="text-xs font-semibold text-foreground">
-          Providers
-        </h2>
-        <RefreshModelsButton catalog={providers.catalog} />
-      </header>
+    <SettingsSection
+      titleId="providers-title"
+      title="Providers"
+      actions={<RefreshModelsButton catalog={providers.catalog} />}
+    >
       {providers.catalog.catalogs.map(
         (info) =>
           (hasCustom || info.integration === "pi") &&
@@ -41,7 +40,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
       {providers.catalog.error && (
         <ErrorNotice title="Could not load models" {...providers.catalog.error} />
       )}
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+      <SettingsGroup>
         {providerGroups.length === 0 ? (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
             {providers.catalog.loading ? "Loading providers…" : "No providers are available."}
@@ -111,7 +110,6 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                         variant="outline"
                         size="sm"
                         type="button"
-                        className="rounded-sm"
                         disabled={Boolean(operation)}
                         onClick={() => void providers.logout(provider.id, provider.integration)}
                       >
@@ -132,7 +130,6 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                         variant={authType === "oauth" ? "default" : "outline"}
                         size="sm"
                         type="button"
-                        className="rounded-sm"
                         disabled={Boolean(operation)}
                         onClick={() =>
                           void providers.authenticate(provider.id, authType, provider.integration)
@@ -162,7 +159,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                           variant="outline"
                           size="sm"
                           type="button"
-                          className="mt-2 rounded-sm"
+                          className="mt-2"
                           onClick={() =>
                             void providers.openAuthUrl(
                               providers.authNotices[provider.key]?.url ?? "",
@@ -187,7 +184,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                           variant="outline"
                           size="sm"
                           type="button"
-                          className="mt-2 rounded-sm"
+                          className="mt-2"
                           onClick={() =>
                             void providers.openAuthUrl(
                               providers.authNotices[provider.key]?.verificationUri ?? "",
@@ -206,7 +203,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
             );
           })
         )}
-      </div>
-    </section>
+      </SettingsGroup>
+    </SettingsSection>
   );
 });

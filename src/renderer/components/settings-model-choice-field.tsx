@@ -1,3 +1,4 @@
+import { SettingsRow } from "./settings/settings-row";
 import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import {
@@ -100,114 +101,112 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   };
 
   return (
-    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm max-[620px]:flex-col max-[620px]:items-stretch">
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <strong className="text-xs font-medium text-foreground">{label}</strong>
-        <small className="text-xs text-muted-foreground">{description}</small>
-      </span>
-      <span className="flex shrink-0 flex-col items-end gap-2">
-        <Select
-          aria-label={label}
-          className="h-8 w-64 rounded-sm text-xs max-[620px]:w-full"
-          value={value}
-          onChange={(event) => choose(event.target.value)}
-        >
-          <option value="inherit">{optionLabel("Inherit chat model", "inherit")}</option>
-          <option value="default" disabled={disabled(defaultPreset)}>
-            {optionLabel(
-              "Default preset",
-              "default",
-              isRetiredModel(defaultPreset)
-                ? retiredModelName
-                : defaultPreset && presetLabel(defaultPreset),
-            )}
-          </option>
-          <option
-            value="utility"
-            disabled={isRetiredModel(utility) || (!utility && stored.source !== "utility")}
+    <SettingsRow label={label} description={description}>
+      {(field) => (
+        <span className="flex shrink-0 flex-col items-end gap-2">
+          <Select
+            {...field}
+            aria-label={label}
+            value={value}
+            onChange={(event) => choose(event.target.value)}
           >
-            {optionLabel(
-              "Utility model",
-              "utility",
-              isRetiredModel(utility) ? retiredModelName : (utility?.modelId ?? "not configured"),
+            <option value="inherit">{optionLabel("Inherit chat model", "inherit")}</option>
+            <option value="default" disabled={disabled(defaultPreset)}>
+              {optionLabel(
+                "Default preset",
+                "default",
+                isRetiredModel(defaultPreset)
+                  ? retiredModelName
+                  : defaultPreset && presetLabel(defaultPreset),
+              )}
+            </option>
+            <option
+              value="utility"
+              disabled={isRetiredModel(utility) || (!utility && stored.source !== "utility")}
+            >
+              {optionLabel(
+                "Utility model",
+                "utility",
+                isRetiredModel(utility) ? retiredModelName : (utility?.modelId ?? "not configured"),
+              )}
+            </option>
+            {presets.length > 0 && (
+              <optgroup label="Presets">
+                {presets.map((preset) => (
+                  <option
+                    key={preset.id}
+                    value={`${PRESET_PREFIX}${preset.id}`}
+                    disabled={disabled(preset)}
+                  >
+                    {presetLabel(preset)}
+                  </option>
+                ))}
+              </optgroup>
             )}
-          </option>
-          {presets.length > 0 && (
-            <optgroup label="Presets">
-              {presets.map((preset) => (
-                <option
-                  key={preset.id}
-                  value={`${PRESET_PREFIX}${preset.id}`}
-                  disabled={disabled(preset)}
-                >
-                  {presetLabel(preset)}
-                </option>
-              ))}
-            </optgroup>
+            {missingPresetId && (
+              <option value={`${PRESET_PREFIX}${missingPresetId}`} disabled>
+                Deleted preset
+              </option>
+            )}
+            {unavailableModel && (
+              <option value="unavailable-model" disabled>
+                {!catalog.integrations.loaded && !catalog.integrations.error
+                  ? unavailableModel.modelId || "Specific model…"
+                  : `${integrationName(catalog, unavailableModel.integration)} · ${unavailableModel.modelId || "Integration default"} (unavailable)`}
+              </option>
+            )}
+            <option value="model">Specific model…</option>
+          </Select>
+          {value === "model" && (
+            <ModelPicker
+              ariaLabel={`${label} configuration`}
+              placeholder="Choose model"
+              groups={() => (plugin ? pluginGroups : catalog.coordinatorModelsByProvider)}
+              onOpen={() => {
+                if (!catalog.integrations.loaded) void catalog.integrations.load();
+                loadOwner(owner);
+              }}
+              onOpenChange={(open) => {
+                if (!open) setBrowsing(undefined);
+              }}
+              // Browsing an empty catalog does not apply the integration's default.
+              integrationOptions={pluginGroups.length > 0}
+              configureOptions={plugin}
+              ownerLabel={showIntegration ? integrationName(catalog, owner) : undefined}
+              integrationChoice={(showModels) =>
+                showIntegration && (
+                  <IntegrationChoice
+                    integrations={catalog.integrations}
+                    value={owner}
+                    onChange={(next) => {
+                      showModels();
+                      setBrowsing(next);
+                      loadOwner(next);
+                    }}
+                  />
+                )
+              }
+              error={
+                plugin
+                  ? (catalog.catalogs.find((info) => info.integration === owner)?.error ??
+                    catalog.error?.message)
+                  : catalog.coordinator.error?.message
+              }
+              value={selected}
+              currentModelName={
+                selected?.modelId || (selected && plugin ? "Integration default" : undefined)
+              }
+              onSelect={(model) => {
+                setChoosingModel(false);
+                void store.setModelChoice(setting, {
+                  source: "model",
+                  model: plugin ? { ...model, integration: owner } : model,
+                });
+              }}
+            />
           )}
-          {missingPresetId && (
-            <option value={`${PRESET_PREFIX}${missingPresetId}`} disabled>
-              Deleted preset
-            </option>
-          )}
-          {unavailableModel && (
-            <option value="unavailable-model" disabled>
-              {!catalog.integrations.loaded && !catalog.integrations.error
-                ? unavailableModel.modelId || "Specific model…"
-                : `${integrationName(catalog, unavailableModel.integration)} · ${unavailableModel.modelId || "Integration default"} (unavailable)`}
-            </option>
-          )}
-          <option value="model">Specific model…</option>
-        </Select>
-        {value === "model" && (
-          <ModelPicker
-            ariaLabel={`${label} configuration`}
-            placeholder="Choose model"
-            groups={() => (plugin ? pluginGroups : catalog.coordinatorModelsByProvider)}
-            onOpen={() => {
-              if (!catalog.integrations.loaded) void catalog.integrations.load();
-              loadOwner(owner);
-            }}
-            onOpenChange={(open) => {
-              if (!open) setBrowsing(undefined);
-            }}
-            // Browsing an empty catalog does not apply the integration's default.
-            integrationOptions={pluginGroups.length > 0}
-            configureOptions={plugin}
-            ownerLabel={showIntegration ? integrationName(catalog, owner) : undefined}
-            integrationChoice={(showModels) =>
-              showIntegration && (
-                <IntegrationChoice
-                  integrations={catalog.integrations}
-                  value={owner}
-                  onChange={(next) => {
-                    showModels();
-                    setBrowsing(next);
-                    loadOwner(next);
-                  }}
-                />
-              )
-            }
-            error={
-              plugin
-                ? (catalog.catalogs.find((info) => info.integration === owner)?.error ??
-                  catalog.error?.message)
-                : catalog.coordinator.error?.message
-            }
-            value={selected}
-            currentModelName={
-              selected?.modelId || (selected && plugin ? "Integration default" : undefined)
-            }
-            onSelect={(model) => {
-              setChoosingModel(false);
-              void store.setModelChoice(setting, {
-                source: "model",
-                model: plugin ? { ...model, integration: owner } : model,
-              });
-            }}
-          />
-        )}
-      </span>
-    </div>
+        </span>
+      )}
+    </SettingsRow>
   );
 });

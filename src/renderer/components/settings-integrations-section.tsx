@@ -1,3 +1,4 @@
+import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { useEffect, useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { ModelCatalogStore } from "../stores/ModelCatalogStore";
@@ -26,11 +27,8 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
   const running = (entry: (typeof integrations.entries)[number]) =>
     entry.id !== "pi" && entry.enabled !== false && !entry.error;
   return (
-    <section className="grid gap-1.5" aria-labelledby="installed-integrations">
-      <h2 id="installed-integrations" className="px-0.5 text-xs font-semibold text-foreground">
-        Installed integrations
-      </h2>
-      <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-card/50">
+    <SettingsSection titleId="installed-integrations" title="Installed integrations">
+      <SettingsGroup>
         {integrations.entries.map((entry) => (
           <article key={entry.id} className="flex items-center gap-3 px-3.5 py-2.5 text-xs">
             {/* Pi is the default, so its sessions carry no icon. */}
@@ -167,8 +165,8 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
             </p>
           </form>
         )}
-      </div>
+      </SettingsGroup>
       {integrations.error && <ErrorNotice title="Integration error" {...integrations.error} />}
-    </section>
+    </SettingsSection>
   );
 });
