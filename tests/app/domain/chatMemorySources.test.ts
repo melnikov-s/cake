@@ -7,7 +7,9 @@ import { join } from "node:path";
 import type { MemorySource } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import { source, type SourceContext } from "../../../src/domain/cake-chats/chatMemorySources";
+import { page as transcriptPage } from "../../../src/domain/cake-chats/chatTranscript";
 import { claudeHistory } from "../../../src/services/integrations/builtin/claude/history";
+import { sessionNotes } from "../../../src/services/integrations/builtin/claude/store";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makeIntegrationHistory } from "../../../src/services/integrations/history";
 import {
@@ -319,6 +321,32 @@ describe("reading the session behind a message", () => {
           expect(page.note).toContain("no longer has this session");
           expect(page.items.map(({ text }) => text)).toEqual(dialogue);
         }
+      }),
+    ),
+  );
+
+  it.effect("keeps a deleted session's dialogue in the transcript", () =>
+    onComputer((computer) =>
+      Effect.gen(function* () {
+        const file = yield* claudeSession(computer);
+        // Cake notes the turn it ran, so Claude's reader answers with a notice, not an error.
+        yield* Effect.promise(() =>
+          sessionNotes(computer.root, claudeId).write({ turn: { uuid: uuid(1), complete: true } }),
+        );
+        const transcript = transcriptPage({
+          address: chat.chatId,
+          scope: chat,
+          workingDirectory: project,
+          sessionDirectory: computer.sessionDirectory,
+        });
+        expect((yield* transcript).parts.map(({ kind }) => kind)).toContain("tool");
+        yield* Effect.promise(() => rm(file));
+        const { parts } = yield* transcript;
+        expect(parts).toMatchObject([
+          { kind: "notice", title: "Context compacted" },
+          { kind: "text", role: "user", text: "Why blue?" },
+          { kind: "text", role: "assistant", text: "The palette says so" },
+        ]);
       }),
     ),
   );

@@ -243,6 +243,10 @@ export interface TranscriptPage {
   readonly newerCursor?: string;
 }
 
+/** An integration can answer for a deleted session with nothing but a notice about it. */
+export const isGone = (parts: readonly UiPart[], cursor: string | undefined) =>
+  cursor === undefined && parts.every(({ kind }) => kind === "notice");
+
 const readRows = Effect.fn("ChatTranscript.readRows")(function* (
   chat: PermanentChat,
   source: ChatSource,
@@ -264,15 +268,21 @@ const readRows = Effect.fn("ChatTranscript.readRows")(function* (
     .pipe(Effect.map((messages): TranscriptPage => ({ parts: messages.map(savedRow) })));
   if (imported(source)) return yield* saved;
   const continues = (yield* memory.sourceSetup(sessionId))?.continues !== undefined;
-  return yield* (yield* CakeSessionRuntimes).inspect(target).pipe(
-    Effect.map(({ parts, historyCursor: cursor }): TranscriptPage => ({
-      // The request is on an older page if there is one.
-      parts: sourceRows(parts, continues && cursor === undefined),
-      ...(cursor === undefined ? null : { cursor }),
-    })),
-    // The session was deleted, or its integration is not installed. Cake still has the dialogue.
-    Effect.catch(() => saved),
+  const kept = yield* (yield* CakeSessionRuntimes).inspect(target).pipe(
+    Effect.map(({ parts, historyCursor: cursor }): TranscriptPage | undefined =>
+      isGone(parts, cursor)
+        ? undefined
+        : {
+            // The request is on an older page if there is one.
+            parts: sourceRows(parts, continues && cursor === undefined),
+            ...(cursor === undefined ? null : { cursor }),
+          },
+    ),
+    // Its integration is not installed, or cannot read it.
+    Effect.catch(() => Effect.succeed(undefined)),
   );
+  // Cake still has the dialogue of a session that is gone.
+  return kept ?? (yield* saved);
 });
 
 /** Rows shown before a message that the user jumps to. */

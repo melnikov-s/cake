@@ -604,6 +604,33 @@ const secondRun = Effect.fn("Test.secondRun")(function* (deleted: string) {
   step("transcript without a deleted session");
 });
 
+const endsOnClaude = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* chat.applyConfiguration(choose(claude));
+  yield* send(chat, "Last words on Claude");
+  const { sessionId, integration } = (yield* sources).at(-1)!;
+  assert.equal(integration, "cake.claude");
+  return sessionId;
+});
+
+/** Claude Code deletes a session it has not used for 30 days, also the chat's current one. */
+const withoutClaudeSession = Effect.fn("Test.withoutClaudeSession")(function* (deleted: string) {
+  const chat = yield* acquireAvailable(chatId);
+  const parts = yield* wholeTranscript(chat);
+  const spoken = words(parts);
+  assert.equal(spoken.filter((row) => row === "user: Last words on Claude").length, 1);
+  assert.match(spoken.at(-1) ?? "", /^assistant: /);
+  assert.doesNotMatch(JSON.stringify(parts), /no longer has this conversation/);
+  yield* send(chat, "Are you still there?");
+  const last = (yield* sources).at(-1);
+  assert.equal(last?.integration, "cake.claude");
+  assert.notEqual(last?.sessionId, deleted);
+  const after = words(yield* wholeTranscript(chat));
+  for (const text of ["Hello there", "Last words on Claude", "Are you still there?"])
+    assert.equal(after.filter((row) => row === `user: ${text}`).length, 1, text);
+  step("starts a new session when the current one was deleted");
+});
+
 const anchorOf = (entryId: string) => ({
   path: `session:${chatId}/message/${entryId}`,
   view: "message" as const,
@@ -1283,6 +1310,12 @@ const importedChat = (start: "first" | "second") =>
         `assistant: old answer ${oldTurns}`,
       ]);
       yield* send(chat, "What came before?");
+      assert.deepEqual(words((yield* chat.snapshot()).parts).slice(-4), [
+        `user: old question ${oldTurns}`,
+        `assistant: old answer ${oldTurns}`,
+        "user: What came before?",
+        "assistant: Done.",
+      ]);
       // It still runs on the model it had, not on the default one.
       assert.equal(request().model, second.modelId);
       // The new session knows of the old topics, but not every old message.
@@ -1463,6 +1496,15 @@ try {
     assert.ok(file, `The first session has no file: ${files.join("\n")}`);
     await rm(join(paths.piAgent, file));
     await backend(secondRun(oldest));
+    const onClaude = await backend(endsOnClaude);
+    const claudeDirectory = fake.env.CLAUDE_CONFIG_DIR;
+    assert.ok(claudeDirectory);
+    const transcript = (await readdir(claudeDirectory, { recursive: true })).find((name) =>
+      name.endsWith(`${onClaude}.jsonl`),
+    );
+    assert.ok(transcript);
+    await rm(join(claudeDirectory, transcript));
+    await backend(withoutClaudeSession(onClaude));
   }
   console.log("permanent-chat-backend-ok");
 } finally {

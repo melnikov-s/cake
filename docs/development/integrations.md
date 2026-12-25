@@ -123,7 +123,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 
 **Limits:**
 
-- Claude Code deletes conversations after 30 days without use, unless `cleanupPeriodDays` in its settings is higher. Cake then says that the conversation is gone.
+- Claude Code deletes conversations after 30 days without use, unless `cleanupPeriodDays` in its settings is higher. Cake then says that the conversation is gone. A permanent chat shows its saved messages instead, and starts a new session for the next message.
 - `/clear` and similar commands are refused, because they would move Claude to a different conversation than the one Cake shows.
 - Pruning ends the running `claude`, and with it any shell command that Claude left running, such as a development server.
 - Once Claude Code deletes the original of a pruned session, Cake shows only the messages from before the prune, without their tool activity. A copy (fork) from after a prune also starts with only those messages.

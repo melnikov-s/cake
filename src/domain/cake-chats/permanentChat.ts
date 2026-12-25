@@ -68,6 +68,7 @@ import {
   historyCursor,
   page,
   reportMessage,
+  isGone,
   sourceRows,
   withNotes,
   withSubjects,
@@ -625,6 +626,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       undefined,
       current && { sessionId: current.source.sessionId, handle: current.handle },
     );
+    const previous = (yield* memory.sources(memoryScope)).at(-1);
     yield* memory.startSource(source, setup);
     const old = current;
     yield* attach({
@@ -632,7 +634,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       setup,
       told,
       settledIds: new Set(),
-      earlier: { ...earlier, ...(old ? { sessionId: old.source.sessionId } : null) },
+      earlier: { ...earlier, ...(previous ? { sessionId: previous.sessionId } : null) },
       ...opened,
     });
     idle = { parts: [] };
@@ -647,6 +649,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const setup = yield* memory.sourceSetup(source.sessionId);
     const opened = yield* acquire(source.sessionId, false, setup);
     wanted ??= setup?.configuration;
+    const { parts, historyCursor: more } = yield* opened.handle.snapshot();
+    if (
+      isGone(parts, more) &&
+      (yield* memory.sourceMessages(source.sessionId)).some(({ role }) => role === "assistant")
+    ) {
+      yield* Scope.close(opened.scope, Exit.void);
+      return yield* Effect.fail(new Error("The integration no longer has this session"));
+    }
     const older = sources.at(-2);
     // A fork has its parent's prompt, and only learns what changes from now on.
     const told = setup?.guidance ?? (yield* guidance);
