@@ -133,6 +133,7 @@ test("a comment-only message leaves no sending row after a chat on Claude compac
     const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
     await configuration.click();
     const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
+    await picker.getByRole("button", { name: "Change model" }).click();
     await picker.getByRole("button", { name: /^Haiku/ }).click();
     const apply = picker.getByRole("button", { name: "Apply", exact: true });
     if (await apply.isVisible()) await apply.click();
