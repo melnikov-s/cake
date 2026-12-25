@@ -324,6 +324,9 @@ export const uiPartSchema = Schema.Union([
     text: boundedText,
     /** An explicit application-admitted task discussion, not a human message. */
     taskTodoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
+    /** Where the user opened that to-do, and why it was there. Unknown for some older ones. */
+    openedFrom: Schema.optionalKey(Schema.Literals(["attention", "recommended"])),
+    openedReason: Schema.optionalKey(boundedText),
     /** A worker's report to this session. A permanent chat shows it as a message. */
     subagentReport: Schema.optionalKey(SubagentReportOrigin),
   }),

@@ -15,6 +15,8 @@ it.concurrent.each([
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
   ["attachments on Pi", "remembers comments and attachments, also without text"],
   ["attachments on Claude", "remembers comments and attachments, also without text"],
+  ["opened to-dos on Pi", "shows that the user opened a to-do, not its prompt for the agent"],
+  ["opened to-dos on Claude", "shows that the user opened a to-do, not its prompt for the agent"],
   ["import", "opens with its dialogue from Pi Durable, once, also when another import fails"],
   ["forks", "starts side chats and subagent forks from its session"],
 ])(

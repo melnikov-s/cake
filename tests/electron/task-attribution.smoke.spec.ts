@@ -223,7 +223,7 @@ test("Project Chat preserves explicit attention context without overriding norma
     await expect.poll(endGap).toBeLessThanOrEqual(2);
     await expectTask(recommendation, "Navigation improvements");
     await expect(transcript.locator('[data-slot="task-discussion"]')).toHaveText(
-      "Discussing · Navigation improvements",
+      "You opened Needs attention · Navigation improvements",
     );
     await expect(composer).toHaveValue("Keep this draft while reviewing");
     await expect(

@@ -3,7 +3,11 @@ import { taskDiscussionPartId } from "../../../contracts/cake-chats/cake-chat-id
 import { sessionDigestParts } from "../../../contracts/cake-chats/session-digest-reminder";
 import { splitContextReminders } from "./session-context-reminders";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { InternalInput } from "../../../contracts/conversations/internal-input";
+import {
+  InternalInput,
+  isOpenedTodo,
+  type OpenedTodo,
+} from "../../../contracts/conversations/internal-input";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 import type { AgentUpdate } from "../../../contracts/conversations/agent-update";
 import { SubagentReportOrigin } from "../../../contracts/subagents/subagent-data";
@@ -156,18 +160,32 @@ export function queuedAutomaticInputPart(
   };
 }
 
-/** The to-do that the user opened from the chat, over the agent's answer about it. */
+/** What the user did in place of a message: they opened a to-do from the chat. */
+export function openedTodoPart(
+  { _tag, todoId, title, reason }: Pick<OpenedTodo, "_tag" | "todoId" | "title" | "reason">,
+  id: string,
+): UiPart {
+  const attention = _tag === "AttentionItem";
+  return {
+    id,
+    kind: "context",
+    title: attention ? "You opened Needs attention" : "You opened Recommended next",
+    text: title,
+    taskTodoId: todoId,
+    openedFrom: attention ? "attention" : "recommended",
+    ...(reason ? { openedReason: reason } : null),
+  };
+}
+
 export function openedTodoParts(origin: InternalInput | undefined, baseId: string): UiPart[] {
-  if (origin?._tag !== "AttentionItem" && origin?._tag !== "RecommendedTodo") return [];
-  return [
-    {
-      id: origin.turnId ? taskDiscussionPartId(origin.turnId) : `${baseId}-discussion`,
-      kind: "context",
-      title: "Discussing",
-      text: origin.title,
-      taskTodoId: origin.todoId,
-    },
-  ];
+  return isOpenedTodo(origin)
+    ? [
+        openedTodoPart(
+          origin,
+          origin.turnId ? taskDiscussionPartId(origin.turnId) : `${baseId}-discussion`,
+        ),
+      ]
+    : [];
 }
 
 /** Names the opened to-do; its held reports are counted, not inlined. */

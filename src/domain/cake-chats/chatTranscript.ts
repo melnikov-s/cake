@@ -1,10 +1,12 @@
 import { Effect, Option, Schema } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
+import type { OpenedTodo } from "../../contracts/conversations/internal-input";
 import type { ChatMessage, ChatNote, ChatSource } from "../../contracts/cake-chats/chat-memory";
 import {
   cakeChatSideChatParentId,
   isCakeChatSessionId,
   isMemorySideChatId,
+  taskDiscussionPartId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import type { ChatSectionIndex } from "../../contracts/cake-chats/chat-sections";
 import {
@@ -22,6 +24,11 @@ import {
   readMessage,
   readOriginal,
 } from "../../services/integrations/history-sources";
+import {
+  openedTodoPart,
+  passiveNoticeParts,
+} from "../../services/pi/runtime/internal-input-projection";
+import { referenceNotificationsTitle } from "../../services/pi/runtime/session-context-reminders";
 import {
   ChatMemoryStorage,
   type ChatPlacement,
@@ -110,11 +117,16 @@ export interface Timeline {
     readonly byMessage: ReadonlyMap<string, SubjectLabel>;
     readonly byTurn: ReadonlyMap<string, SubjectLabel>;
   };
+  /** The turns that the user started by opening a to-do. */
+  readonly opened: ReadonlyMap<string, OpenedTurn>;
 }
+/** The other fields are missing for a turn from before Cake saved what was opened. */
+export type OpenedTurn = OpenedTodo | { readonly _tag?: undefined; readonly todoId: string };
 export const noTimeline: Timeline = {
   notes: [],
   sentAt: new Map(),
   subjects: { byMessage: new Map(), byTurn: new Map() },
+  opened: new Map(),
 };
 export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
   { scope }: PermanentChat,
@@ -144,6 +156,12 @@ export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
     // Notes tell the main chat about its side chats, so a side chat has none.
     notes: scope.sideChatId ? [] : yield* memory.notes(scope.chatId),
     subjects: { byMessage, byTurn },
+    opened: new Map(
+      (yield* memory.openedTurns(scope.chatId)).flatMap(({ turnId, todoId, opened }) => {
+        const turn = opened ?? (todoId === undefined ? undefined : { todoId });
+        return turn ? [[turnId, turn] as const] : [];
+      }),
+    ),
     sentAt: new Map(
       messages.flatMap(({ messageId, createdAt }) => (messageId ? [[messageId, createdAt]] : [])),
     ),
@@ -218,6 +236,47 @@ export function withSubjects(
       return { ...rest, ...own };
     });
   });
+}
+
+/**
+ * An integration shows everything it was sent, so an opened to-do appears there as a message with
+ * its prompt for the agent. The chat shows what the user did, and the reports held for it.
+ */
+export function withOpenedTodos(
+  rows: readonly UiPart[],
+  { opened }: Pick<Timeline, "opened">,
+  waiting: ReadonlyMap<string, string> = new Map(),
+): UiPart[] {
+  const shown: UiPart[] = [];
+  for (const row of rows) {
+    const turnId =
+      row.kind === "text" && row.role === "user" ? (row.turnId ?? waiting.get(row.id)) : undefined;
+    const turn = turnId === undefined ? undefined : opened.get(turnId);
+    if (row.kind !== "text" || turnId === undefined || !turn) {
+      shown.push(row);
+      continue;
+    }
+    const id = taskDiscussionPartId(turnId);
+    if (turn._tag) {
+      // The same reports, as the agent got them.
+      const last = shown.at(-1);
+      if (last?.kind === "context" && last.title === referenceNotificationsTitle) shown.pop();
+      shown.push(
+        ...passiveNoticeParts(turn).map((part) =>
+          part.kind === "text" ? { ...part, entryId: row.entryId } : part,
+        ),
+        openedTodoPart(turn, id),
+      );
+    } else
+      shown.push({
+        id,
+        kind: "context",
+        title: "You opened a to-do",
+        text: "",
+        taskTodoId: turn.todoId,
+      });
+  }
+  return shown;
 }
 
 /** `before` counts rows; `native` is the source's own cursor; `until` is when the next page starts.
@@ -321,7 +380,7 @@ const windowPage = Effect.fn("ChatTranscript.windowPage")(function* (
   const source = sources[index]!;
   const { sessionId } = source;
   const times = yield* timeline(chat, sessionId);
-  const rows = withSubjects(yield* readWhole(chat, source, live), times);
+  const rows = withOpenedTodos(withSubjects(yield* readWhole(chat, source, live), times), times);
   const found =
     at === undefined ? -1 : rows.findIndex((row) => row.kind === "text" && row.entryId === at);
   if (at !== undefined && found < 0)
@@ -373,12 +432,13 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
   if (at?.at !== undefined || at?.from !== undefined || at?.whole)
     return yield* windowPage(chat, sources, index, at, handle);
   const rows = yield* readRows(chat, source, at?.native, handle);
-  const end = Math.min(at?.before ?? rows.parts.length, rows.parts.length);
+  const times = yield* timeline(chat, sessionId);
+  const all = withOpenedTodos(withSubjects(rows.parts, times), times);
+  const end = Math.min(at?.before ?? all.length, all.length);
   const start = rows.cursor === undefined && !at?.native ? Math.max(0, end - rowsPerPage) : 0;
   const older = sources[index - 1];
   const until = at?.until ?? sources[index + 1]?.startedAt;
-  const times = yield* timeline(chat, sessionId);
-  const own = withSubjects(rows.parts, times).slice(start, end);
+  const own = all.slice(start, end);
   const more =
     start > 0 ? { before: start } : rows.cursor === undefined ? undefined : { native: rows.cursor };
   if (more) {

@@ -11,8 +11,10 @@ import {
   Struct,
 } from "effect";
 import {
+  isOpenedTodo,
   withoutSessionReports,
   type InternalInput,
+  type OpenedTodo,
 } from "../../contracts/conversations/internal-input";
 import {
   builtinSlashCommands,
@@ -77,6 +79,7 @@ import {
   isGone,
   sourceRows,
   withNotes,
+  withOpenedTodos,
   withSubjects,
   noTimeline,
   timeline,
@@ -111,6 +114,8 @@ interface Earlier {
 }
 interface RunningTurn {
   readonly input: IntegrationInput;
+  /** The to-do that the user opened instead of writing a message. */
+  readonly opened?: OpenedTodo;
   /** Joined a reply that was already running. */
   readonly steers: boolean;
   /** Joined it in an older session. It settles with this turn, which a new session finishes. */
@@ -329,6 +334,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     }
     return waiting;
   };
+  /** Rows as the chat shows them. A turn that began just now is not in `times` yet. */
+  const chatRows = (rows: readonly UiPart[]) => {
+    const waiting = waitingRows(rows);
+    const opened = new Map(times.opened);
+    for (const [turnId, turn] of running) if (turn.opened) opened.set(turnId, turn.opened);
+    return withOpenedTodos(withSubjects(rows, times, waiting), { opened }, waiting);
+  };
   const present = (inner: ConversationSnapshot | undefined): IntegrationSnapshot => {
     const base = inner ?? emptySnapshot(chat, idleCommands);
     contextWindow = base.usage?.context?.contextWindow ?? contextWindow;
@@ -336,7 +348,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       base.parts,
       current?.setup?.continues !== undefined && base.historyCursor === undefined,
     );
-    const rows = withSubjects(received, times, waitingRows(received));
+    const rows = chatRows(received);
     const known = new Set(rows.map(({ id }) => id));
     savedMessages = new Set(
       received.map(messageKey).flatMap((message) => (message?.saved ? [message.key] : [])),
@@ -466,12 +478,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   );
 
   /** A row of the running reply, which the session reports by itself. */
-  const labelled = (part: UiPart): UiPart => {
-    if (part.kind !== "text") return part;
-    const [row = part] = withSubjects([part], times, waitingRows([part]));
-    if (row !== part || part.role === "user") return row;
+  const labelled = (part: UiPart): readonly UiPart[] => {
+    if (part.kind !== "text") return [part];
+    const rows = chatRows([part]);
+    if (rows[0] !== part || part.role === "user") return rows;
     const label = [...running.keys()].map((id) => times.subjects.byTurn.get(id)).findLast(Boolean);
-    return label ? { ...part, ...label } : part;
+    return [label ? { ...part, ...label } : part];
   };
 
   /** Saves what the agent said since the reply began, except the message that ends it. */
@@ -545,7 +557,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         // A snapshot overtakes the session's events, so a live row can come after its saved one.
         const message = messageKey(event.part);
         if (message && !message.saved && savedMessages.has(message.key)) return;
-        emit({ ...event, part: labelled(reportMessage(event.part)) });
+        for (const part of labelled(reportMessage(event.part))) emit({ ...event, part });
         return;
       }
       case "usage-updated":
@@ -747,7 +759,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const id =
       internal?._tag === "UserWithReminders"
         ? internal.selectedTodoId
-        : internal?._tag === "AttentionItem" || internal?._tag === "RecommendedTodo"
+        : isOpenedTodo(internal)
           ? internal.todoId
           : undefined;
     return id ? todoTarget(chatId, id) : Effect.succeed(undefined);
@@ -800,7 +812,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (subject)
       yield* memory.placeTurn(
         memoryScope,
-        { id: turnId, at: yield* now, opened: opened !== undefined },
+        {
+          id: turnId,
+          at: yield* now,
+          ...(opened && isOpenedTodo(input.internal) ? { opened: input.internal } : null),
+        },
         subject,
       );
   });
@@ -843,7 +859,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       queue = [{ ...item, delivery: "follow-up" }, ...queue];
       return yield* publish;
     }
-    running.set(item.turnId, { input: item, steers, ...(before ? { before } : null) });
+    running.set(item.turnId, {
+      input: item,
+      steers,
+      ...(isOpenedTodo(input.internal) ? { opened: input.internal } : null),
+      ...(before ? { before } : null),
+    });
     yield* Effect.gen(function* () {
       if (human) yield* remember(input, visibleText(item), source.sessionId, picked);
       // The message moved the chat to the to-do that the user picked, so the note names that one.

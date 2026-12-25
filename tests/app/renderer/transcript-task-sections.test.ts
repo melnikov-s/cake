@@ -107,7 +107,13 @@ it("starts a heading where the subject of a message or reply changes", () => {
 it("starts a heading where the user opened a to-do", () => {
   const parts: UiPart[] = [
     filed(user("first"), copy),
-    { kind: "context", id: "opened", title: "Discussing", text: "B", taskTodoId: "B" },
+    {
+      kind: "context",
+      id: "opened",
+      title: "You opened Needs attention",
+      text: "B",
+      taskTodoId: "B",
+    },
     { ...answer("streaming"), status: "streaming" },
   ];
   expect(headings(parts)).toEqual([
@@ -177,7 +183,7 @@ it("uses the opened discussion and exact reply identity without carrying it into
   const opening = (id: string, taskTodoId: string): UiPart => ({
     kind: "context",
     id,
-    title: "Discussing",
+    title: "You opened Needs attention",
     text: "Same title",
     taskTodoId,
   });

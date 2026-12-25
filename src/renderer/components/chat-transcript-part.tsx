@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { AttachmentReference } from "./ui/attachment-reference";
 import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { BrowserIcon, EditIcon, MarkdownIcon, TodoIcon, TreeIcon } from "@/components/ui/icons";
+import { BrowserIcon, EditIcon, MarkdownIcon, TreeIcon } from "@/components/ui/icons";
 import { Interview } from "@/components/interview";
 import { ArtifactHost } from "@/components/artifact-host";
 import { InlineArtifactPreview } from "./inline-artifact-preview";
@@ -25,6 +25,7 @@ import {
   ChatTextMessage,
   type CanonicalTranscriptBehavior,
 } from "./chat-message";
+import { OpenedTodoBadge } from "./opened-todo-badge";
 import { ReviewRunMessage } from "./chat-transcript-elements";
 import { RetryNotice } from "./retry-notice";
 import { ContextPill } from "./ui/context-pill";
@@ -393,17 +394,10 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
   if (part.kind === "context") {
     if (part.taskTodoId)
       return (
-        <div
-          data-slot="task-discussion"
-          className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <span aria-hidden="true" className="shrink-0">
-            <TodoIcon />
-          </span>
-          <span className="min-w-0 break-words">
-            {part.title} · <span className="font-medium text-foreground">{part.text}</span>
-          </span>
-        </div>
+        <OpenedTodoBadge
+          part={part}
+          title={part.text || behavior.todos?.transcriptTodos.get(part.taskTodoId)?.title}
+        />
       );
     const updates = behavior.store.sessionUpdates.filter((entry) => entry.props.partId === part.id);
     if (updates.length)

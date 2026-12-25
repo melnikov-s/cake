@@ -18,6 +18,8 @@ import { reviewChatReminder } from "../../../contracts/reviews/review-chat-conte
 import { stripChatContext } from "../../../contracts/cake-chats/chat-context";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 
+export const referenceNotificationsTitle = "Cake · reference notifications";
+
 /** Only remove Cake-owned blocks at their injection boundaries, never user-authored tags. */
 export function splitContextReminders(text: string, origin?: InternalInput) {
   const withoutResponse = stripResponseModeReminder(text);
@@ -47,7 +49,7 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
   if (artifact.reminder)
     reminders.push({ title: "Cake · application view", text: artifact.reminder });
   if (references.reminder)
-    reminders.push({ title: "Cake · reference notifications", text: references.reminder });
+    reminders.push({ title: referenceNotificationsTitle, text: references.reminder });
   if (digest.reminder && sessionNotificationEntries(digest.reminder).length)
     reminders.push({ title: "Cake · session updates", text: digest.reminder });
   if (todos.reminder) reminders.push(projectTodoContextPresentation(todos.reminder));

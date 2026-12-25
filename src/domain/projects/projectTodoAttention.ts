@@ -268,6 +268,7 @@ export const activate = Effect.fn("ProjectTodoAttention.activate")(
             _tag: "AttentionItem",
             todoId: item.id,
             title: item.title,
+            ...(item.attentionReason ? { reason: item.attentionReason } : null),
             turnId,
             reportNotices: presentation.notices,
             updates: presentation.updates,

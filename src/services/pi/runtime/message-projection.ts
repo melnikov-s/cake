@@ -27,7 +27,7 @@ import {
   agentUpdatePart,
   openedTodoParts,
 } from "./internal-input-projection";
-import { splitContextReminders } from "./session-context-reminders";
+import { referenceNotificationsTitle, splitContextReminders } from "./session-context-reminders";
 import { sessionDigestParts } from "../../../contracts/cake-chats/session-digest-reminder";
 import {
   createSystemContextProjector,
@@ -118,7 +118,7 @@ export function partsFromMessage(
             (internal?._tag === "UpdateBatch" ||
               internal?._tag === "AttentionItem" ||
               (internal?._tag === "UserWithReminders" && internal.userText !== undefined)) &&
-            (reminder.title === "Cake · reference notifications" ||
+            (reminder.title === referenceNotificationsTitle ||
               reminder.title === "Cake · batched updates")
           ),
       )

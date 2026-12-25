@@ -53,15 +53,19 @@ it("shows which to-do the user opened, under the ID that the interface scrolls t
   const opened = { todoId: "todo", title: "Review merge fix" };
   const row = {
     kind: "context",
-    title: "Discussing",
+    title: "You opened Needs attention",
     text: "Review merge fix",
     taskTodoId: "todo",
+    openedFrom: "attention",
+    openedReason: "Approve it",
   };
-  expect(project({ _tag: "AttentionItem", ...opened, turnId: "turn" }).at(-1)).toEqual({
-    ...row,
-    id: "task-discussion-turn",
-  });
-  expect(project({ _tag: "RecommendedTodo", ...opened }).at(-1)).toMatchObject(row);
+  const reason = "Approve it";
+  expect(project({ _tag: "AttentionItem", ...opened, reason, turnId: "turn" })).toEqual([
+    { ...row, id: "task-discussion-turn" },
+  ]);
+  expect(project({ _tag: "RecommendedTodo", ...opened, reason })).toMatchObject([
+    { ...row, title: "You opened Recommended next", openedFrom: "recommended" },
+  ]);
   expect(project({ _tag: "UpdateBatch", notices: [] })).not.toContainEqual(
     expect.objectContaining({ kind: "context" }),
   );

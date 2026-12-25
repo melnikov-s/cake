@@ -51,6 +51,8 @@ export class Message extends Model {
   queuedInput: Extract<UiPart, { kind: "text" }>["queuedInput"];
   response: PromptCacheResponse | undefined;
   taskTodoId: string | null | undefined;
+  openedFrom: Extract<UiPart, { kind: "context" }>["openedFrom"];
+  openedReason: string | undefined;
   topicTitle: string | null | undefined;
   topic: Extract<UiPart, { kind: "text" }>["topic"];
   name: string | undefined;
@@ -108,6 +110,8 @@ export class Message extends Model {
         this.title = part.title;
         this.text = part.text;
         this.taskTodoId = part.taskTodoId;
+        this.openedFrom = part.openedFrom;
+        this.openedReason = part.openedReason;
         return true;
       case "text":
         this.role = part.role;
@@ -236,6 +240,8 @@ export class Message extends Model {
           title: this.title!,
           text: this.text!,
           ...(this.taskTodoId ? { taskTodoId: this.taskTodoId } : null),
+          ...(this.openedFrom ? { openedFrom: this.openedFrom } : null),
+          ...(this.openedReason ? { openedReason: this.openedReason } : null),
         };
       case "text":
         // SAFETY: snapshots and update() keep status aligned with the part discriminant.

@@ -30,6 +30,8 @@ export const InternalInput = Schema.TaggedUnion({
   RecommendedTodo: {
     todoId: Schema.String,
     title: Schema.String,
+    /** Why it was recommended. */
+    reason: Schema.optionalKey(Schema.String),
     /** The turn it starts, which the interface scrolls to. */
     turnId: Schema.optionalKey(Schema.String),
   },
@@ -37,6 +39,8 @@ export const InternalInput = Schema.TaggedUnion({
   AttentionItem: {
     todoId: Schema.String,
     title: Schema.String,
+    /** Why it needed attention. */
+    reason: Schema.optionalKey(Schema.String),
     /** The turn it starts, which the interface scrolls to. */
     turnId: Schema.optionalKey(Schema.String),
     updates: Schema.optionalKey(Schema.Array(AgentUpdate)),
@@ -55,6 +59,15 @@ export const InternalInput = Schema.TaggedUnion({
   },
 });
 export type InternalInput = Schema.Schema.Type<typeof InternalInput>;
+
+/** The user opened a to-do from the chat. Its text is a prompt for the agent only. */
+export const OpenedTodo = Schema.Union([
+  InternalInput.cases.AttentionItem,
+  InternalInput.cases.RecommendedTodo,
+]);
+export type OpenedTodo = typeof OpenedTodo.Type;
+export const isOpenedTodo = (origin: InternalInput | undefined): origin is OpenedTodo =>
+  origin?._tag === "AttentionItem" || origin?._tag === "RecommendedTodo";
 
 /** The session that answers has the digest, so its transcript needs no second copy. */
 export function withoutSessionReports(origin: InternalInput): InternalInput {

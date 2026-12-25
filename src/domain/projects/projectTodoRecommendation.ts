@@ -68,7 +68,13 @@ export const discussRecommendation = Effect.fn("ProjectTodos.discussRecommendati
         attachments: [],
         markdown: false,
         automaticTitle: false,
-        internal: { _tag: "RecommendedTodo", todoId: item.id, title: item.title, turnId },
+        internal: {
+          _tag: "RecommendedTodo",
+          todoId: item.id,
+          title: item.title,
+          reason: expected.reason,
+          turnId,
+        },
       })
       .pipe(deadline);
     // Admission opens the discussion even when it has to wait in Pi's queue.

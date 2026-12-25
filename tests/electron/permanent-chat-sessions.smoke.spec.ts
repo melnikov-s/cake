@@ -19,6 +19,7 @@ import { leaveRail, openProjectChat, openSettings } from "./fixtures/workspace-n
 const repository = resolve(import.meta.dirname, "../..");
 const todoId = "00000000-0000-4000-8000-000000000011";
 const todoTitle = "Write the release notes";
+const attentionTitle = "Choose the release date";
 
 /** What the local model does with each user message, by the text the message ends with. */
 const script: Record<string, { file?: object; reply: string }> = {
@@ -86,6 +87,17 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
                     revision: 0,
                     associations: [],
                   },
+                  {
+                    id: "00000000-0000-4000-8000-000000000012",
+                    title: attentionTitle,
+                    description: "",
+                    status: "",
+                    state: "open",
+                    revision: 0,
+                    associations: [],
+                    needsAttention: true,
+                    attentionReason: "Friday or the Monday after",
+                  },
                 ],
               },
             },
@@ -94,19 +106,21 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
       }),
     );
     await writeFile(join(userData, "window-state.json"), windowState({ project, theme: "dark" }));
-    app = await electron.launch({
-      args: [repository],
-      cwd: repository,
-      env: {
-        ...process.env,
-        ...fake.env,
-        CAKE_ELECTRON_SMOKE: "1",
-        CAKE_HOME: cakeHome,
-        CAKE_ELECTRON_USER_DATA: userData,
-        PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
-        PI_CODING_AGENT_SESSION_DIR: "",
-      },
-    });
+    const launch = () =>
+      electron.launch({
+        args: [repository],
+        cwd: repository,
+        env: {
+          ...process.env,
+          ...fake.env,
+          CAKE_ELECTRON_SMOKE: "1",
+          CAKE_HOME: cakeHome,
+          CAKE_ELECTRON_USER_DATA: userData,
+          PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
+          PI_CODING_AGENT_SESSION_DIR: "",
+        },
+      });
+    app = await launch();
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1280, height: 900 });
     const capture = (name: string, target: Pick<Locator, "screenshot"> = page) =>
@@ -229,11 +243,40 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     await capture("9-claude-context-text");
     expect(claudeTurns()).toBe(turns);
     await context.getByRole("button", { name: "Close context", exact: true }).click();
+
+    // Opening a to-do's attention shows what the user did, not the prompt that Claude gets.
+    await page.getByRole("button", { name: /^Needs attention · 1 to-dos$/ }).click();
+    await page
+      .getByRole("button", { name: `Open attention: ${attentionTitle}`, exact: true })
+      .click();
+    const expectBadge = async (view: Locator) => {
+      await expect(view.getByText("Both dates work. Which one do you want?")).toBeVisible();
+      const badge = view.locator('[data-slot="task-discussion"]');
+      await expect(badge).toHaveText(`You opened Needs attention · ${attentionTitle}`);
+      await expect(badge).toBeInViewport();
+      await expect(view.getByText("The user opened")).toHaveCount(0);
+    };
+    await expectBadge(transcript);
+    await idle();
+    await capture("10-opened-attention-dark");
+    expect(JSON.stringify(fake.log())).toContain("The user opened this to-do's attention");
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isFocused()),
       ),
     ).toBe(true);
+
+    await app.close();
+    await writeFile(join(userData, "window-state.json"), windowState({ project, theme: "light" }));
+    app = await launch();
+    const reopened = await app.firstWindow();
+    await reopened.setViewportSize({ width: 1280, height: 900 });
+    await openProjectChat(reopened, "Release");
+    await expectBadge(reopened.getByRole("region", { name: "Conversation" }).first());
+    await reopened.screenshot({
+      path: info.outputPath("11-opened-attention-light.png"),
+      animations: "disabled",
+    });
   } finally {
     await app?.close();
     await server.close();

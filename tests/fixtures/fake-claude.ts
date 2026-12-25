@@ -1031,6 +1031,8 @@ async function run(message: Fields) {
     if (script) await script(current);
     else if (steps) await longTask(current, Number(steps), Number(stepTokens));
     else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
+    else if (current.text.includes("The user opened "))
+      await say(text("Both dates work. Which one do you want?"));
     else if (current.text.startsWith("Call ")) {
       const { command, input } = JSON.parse(current.text.slice("Call ".length));
       const answer = await cake(command, input ?? {}, current);

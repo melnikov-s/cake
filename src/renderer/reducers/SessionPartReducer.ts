@@ -94,7 +94,13 @@ export function messageSnapshots(
     }
     if (part.kind === "context") {
       const { subagentReport: _report, ...fields } = part;
-      return { ...fields, ...identity, taskTodoId: part.taskTodoId };
+      return {
+        ...fields,
+        ...identity,
+        taskTodoId: part.taskTodoId,
+        openedFrom: part.openedFrom,
+        openedReason: part.openedReason,
+      };
     }
     if (part.kind === "skill") {
       const { entryId, ...fields } = part;

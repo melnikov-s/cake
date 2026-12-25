@@ -3,7 +3,7 @@ import { chmodSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
-import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect";
 import type { ChatGuidance } from "../../contracts/cake-chats/chat-context";
 import {
   AgentMessage,
@@ -25,6 +25,7 @@ import {
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
+import { OpenedTodo } from "../../contracts/conversations/internal-input";
 import { textSearchQuery } from "../../utils/text-search-query";
 
 /** Dialogue that belongs to a side chat until it is merged, or to the chat itself. */
@@ -37,6 +38,15 @@ interface Period {
   readonly from: number;
   /** Exclusive. */
   readonly to: number;
+}
+
+/** A turn that the user started by opening a to-do instead of writing. */
+export interface OpenedTurn {
+  readonly turnId: string;
+  /** The to-do it is filed under now. A turn can also move to a topic. */
+  readonly todoId?: string;
+  /** What was opened. Turns from before Cake saved this have none. */
+  readonly opened?: OpenedTodo;
 }
 
 export interface ChatPlacement {
@@ -105,9 +115,10 @@ export class ChatMemoryStorage extends Context.Service<
      * the user chose this subject, which makes it the chat's current one. */
     readonly placeTurn: (
       scope: ChatScope,
-      turn: { readonly id: string; readonly at: number; readonly opened?: boolean },
+      turn: { readonly id: string; readonly at: number; readonly opened?: OpenedTodo },
       subject: ChatSubjectTarget,
     ) => Result<ChatSubject>;
+    readonly openedTurns: (chatId: string) => Result<readonly OpenedTurn[]>;
     /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
     readonly file: (
       scope: ChatScope,
@@ -222,7 +233,9 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 2;
+const version = 3;
+/** Version 3 added what the user opened, whose text in the session is only a prompt. */
+const openedTodoSchema = "ALTER TABLE turn_subjects ADD COLUMN opened_todo TEXT;";
 /** Version 2 added these. Nothing that version 1 saved changes. */
 const agentMessageSchema = `
   CREATE TABLE agent_messages (
@@ -313,8 +326,8 @@ function openDatabase(path: string) {
     if (saved > version) throw new Error("It was saved by a newer version of Cake");
     if (saved < version)
       db.exec(
-        `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${agentMessageSchema}
-         PRAGMA user_version = ${version}; COMMIT;`,
+        `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
+         ${openedTodoSchema} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -362,6 +375,16 @@ function decodeMessage(row: Record<string, SQLOutputValue | boolean>): ChatMessa
       };
 }
 const decodeAgentMessage = Schema.decodeUnknownSync(AgentMessage);
+const OpenedTodoJson = Schema.fromJsonString(OpenedTodo);
+const encodeOpenedTodo = Schema.encodeSync(OpenedTodoJson);
+const decodeOpenedTodo = Schema.decodeUnknownOption(OpenedTodoJson);
+const decodeOpenedTurn = Schema.decodeUnknownSync(
+  Schema.Struct({
+    turnId: Schema.String,
+    todoId: Schema.optionalKey(Schema.String),
+    opened: Schema.optionalKey(Schema.String),
+  }),
+);
 const decodeNote = Schema.decodeUnknownSync(ChatNote);
 const decodePlacement = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -707,15 +730,16 @@ function makeOperations(db: DatabaseSync) {
       }),
     placeTurn: (
       scope: ChatScope,
-      { id: turnId, at, opened = false }: Parameters<ChatMemoryStorage["Service"]["placeTurn"]>[1],
+      { id: turnId, at, opened }: Parameters<ChatMemoryStorage["Service"]["placeTurn"]>[1],
       target: ChatSubjectTarget,
     ) =>
       transaction(() => {
         const id = resolveTarget(scope.chatId, target);
         db.prepare(
-          `INSERT INTO turn_subjects(chat_id, turn_id, subject_id, opened) VALUES (?, ?, ?, ?)
+          `INSERT INTO turn_subjects(chat_id, turn_id, subject_id, opened, opened_todo)
+             VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(chat_id, turn_id) DO UPDATE SET subject_id = excluded.subject_id`,
-        ).run(scope.chatId, turnId, id, opened ? 1 : 0);
+        ).run(scope.chatId, turnId, id, opened ? 1 : 0, opened ? encodeOpenedTodo(opened) : null);
         db.prepare(
           "UPDATE messages SET subject_id = ? WHERE chat_id = ? AND side_chat_id IS ? AND turn_id = ?",
         ).run(id, ...inScope(scope), turnId);
@@ -728,6 +752,18 @@ function makeOperations(db: DatabaseSync) {
           id,
         );
         return decodeSubject({ ...empty, firstMessageAt: at, lastMessageAt: at, messageCount: 0 });
+      }),
+    openedTurns: (chatId: string): readonly OpenedTurn[] =>
+      all(
+        `SELECT t.turn_id AS turnId, t.opened_todo AS opened,
+           CASE s.kind WHEN 'todo' THEN s.id END AS todoId
+         FROM turn_subjects t JOIN subjects s ON s.id = t.subject_id
+         WHERE t.chat_id = ? AND t.opened = 1`,
+        chatId,
+      ).map((row) => {
+        const { opened, ...turn } = decodeOpenedTurn(row);
+        const saved = Option.getOrUndefined(decodeOpenedTodo(opened));
+        return { ...turn, ...(saved ? { opened: saved } : null) };
       }),
     file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>
       transaction(() => {
@@ -1146,6 +1182,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
           writing(effect("importSource")(source, messages, configuration), () => [source.chatId]),
         placeTurn: (scope, turn, subject) =>
           writing(effect("placeTurn")(scope, turn, subject), () => [scope.chatId]),
+        openedTurns: effect("openedTurns"),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
         // The topic is gone afterwards, so its chats are read first.

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
@@ -15,7 +16,11 @@ import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lin
 import type { SessionChatPromptInput } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
-import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  taskDiscussionPartId,
+} from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
 import {
   projectChatSessionId,
   projectLocation,
@@ -34,6 +39,8 @@ import * as messageReferences from "../../../src/domain/conversations/messageRef
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import { convertTopic } from "../../../src/domain/projects/projectChatTopic";
+import * as projectTodoAttention from "../../../src/domain/projects/projectTodoAttention";
+import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import { createProjectChatScrollNavigator } from "../../../src/renderer/lib/project-chat-scroll-navigator";
 import { chatSections } from "../../../src/renderer/lib/transcript-task-sections";
 import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
@@ -44,7 +51,10 @@ import {
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
-import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
+import {
+  CHAT_MEMORY_DATABASE,
+  ChatMemoryStorage,
+} from "../../../src/services/storage/ChatMemoryStorage";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
@@ -1427,6 +1437,128 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
 });
 
 /** Worker reports, steering, side chats, forks, and a backend that ends during a reply. */
+/** What the chat shows of the user. The fake Claude's answers repeat its prompts. */
+const openedRows = (parts: readonly UiPart[]) => {
+  assert.doesNotMatch(
+    JSON.stringify(parts.filter((part) => part.kind !== "text" || part.role === "user")),
+    /The user opened|Cake batched updates|"associations|\\"todoId/,
+  );
+  return parts.flatMap((part) =>
+    part.kind === "context" && part.taskTodoId
+      ? [[part.title, part.text, part.openedFrom, part.openedReason]]
+      : part.kind === "text" && part.role === "user"
+        ? [part.agentSource ? [`report: ${part.text}`] : [part.text]]
+        : [],
+  );
+};
+const attentionReason = "Choose the first or the second page";
+const opensTodos = Effect.fn("Test.opensTodos")(function* (configuration: typeof first) {
+  const chat = yield* acquireAvailable(chatId);
+  const login = "00000000-0000-4000-8000-0000000000b1";
+  yield* chat.applyConfiguration(choose(configuration));
+  yield* send(chat, "Hello there");
+  const live: UiPart[] = [];
+  yield* chat.updates.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        if (update._tag === "Snapshot") live.push(...update.snapshot.parts);
+        else if (update.event.type === "snapshot-updated")
+          live.push(...update.event.snapshot.parts);
+        else if (update.event.type === "part-updated") live.push(update.event.part);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+
+  yield* (yield* SessionFamilyStorage).deferReferenceNotice({
+    id: "held-report",
+    recipientSessionId: chatId,
+    text: "Both pages work",
+    attentionTodoId: login,
+    source: {
+      kind: "subagent",
+      handleId: researchOrigin.handleId,
+      sessionId: "worker",
+      task: "Compare the pages",
+      status: "completed",
+    },
+  });
+  const flagged = yield* projectTodos.mutateUser(project, {
+    _tag: "SetAttention",
+    id: login,
+    expectedRevision: 0,
+    needsAttention: true,
+    attentionReason,
+  });
+  const revision = flagged.items.find(({ id }) => id === login)?.revision;
+  assert.ok(revision !== undefined);
+  const { responseTurnId } = yield* projectTodoAttention.activate(project, login, revision);
+  yield* idle;
+  const prompt =
+    configuration === claude
+      ? JSON.stringify(fake.log().findLast(({ event }) => event === "user"))
+      : lastUser(request());
+  assert.match(
+    prompt,
+    /The user opened this to-do's attention in its owning chat[\s\S]*Fix the login/,
+  );
+  assert.match(prompt, /Both pages work/);
+
+  const shown = (yield* chat.snapshot()).parts;
+  const badge = shown.findIndex(({ id }) => id === taskDiscussionPartId(responseTurnId));
+  assert.equal(shown[badge - 1]?.id, "agent-update-held-report");
+  assert.ok(shown.slice(badge).some((part) => part.kind === "text" && part.role === "assistant"));
+  assert.equal(headings(shown).at(-1), login);
+
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "The user opened Recommended next to discuss this to-do.",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "RecommendedTodo", todoId: login, title: "Fix the login page" },
+  });
+  yield* idle;
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: updateBatchReminder,
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "UpdateBatch", notices: [] },
+  });
+  yield* idle;
+  const rows = openedRows((yield* chat.snapshot()).parts.filter(isNotBatch));
+  assert.deepEqual(rows, openedHistory);
+  openedRows(live.filter(isNotBatch));
+  step("opened to-dos");
+});
+/** Batched updates are inspectable context, not a message. */
+const isNotBatch = (part: UiPart) =>
+  !(part.kind === "context" && part.title === "Cake · batched updates");
+const openedHistory = [
+  ["Hello there"],
+  ["report: Both pages work"],
+  ["You opened Needs attention", "Fix the login page", "attention", attentionReason],
+  ["You opened Recommended next", "Fix the login page", "recommended", undefined],
+];
+const opensTodosAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  assert.deepEqual(openedRows((yield* wholeTranscript(chat)).filter(isNotBatch)), openedHistory);
+  step("opened to-dos after a restart");
+});
+/** Claude's own transcript has only the prompt. The chat's memory knows that the user opened it. */
+const opensOlderTodos = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const older = ["You opened a to-do", "", undefined, undefined];
+  assert.deepEqual(openedRows((yield* wholeTranscript(chat)).filter(isNotBatch)), [
+    ["Hello there"],
+    older,
+    older,
+  ]);
+  step("to-dos opened before Cake saved what was opened");
+});
+
 const interrupted = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
@@ -1989,6 +2121,7 @@ type Needs = Effect.Services<
   | typeof spoken
   | typeof betweenAgents
   | typeof claudeLimit
+  | ReturnType<typeof opensTodos>
   | typeof forkedWork
   | ReturnType<typeof importedChat>
 >;
@@ -2082,6 +2215,16 @@ try {
     await backend(withAttachments(first));
   } else if (process.env.CAKE_TEST_PART === "attachments on Claude") {
     await backend(withAttachments(claude));
+  } else if (process.env.CAKE_TEST_PART === "opened to-dos on Pi") {
+    await backend(opensTodos(first));
+    await backend(opensTodosAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "opened to-dos on Claude") {
+    await backend(opensTodos(claude));
+    await backend(opensTodosAfterRestart);
+    const db = new DatabaseSync(join(paths.state, CHAT_MEMORY_DATABASE));
+    db.exec("UPDATE turn_subjects SET opened_todo = NULL");
+    db.close();
+    await backend(opensOlderTodos);
   } else if (process.env.CAKE_TEST_PART === "instructions") {
     await backend(changedInstructions);
     await backend(instructionsAfterRestart);

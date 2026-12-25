@@ -157,8 +157,8 @@ describe("the rows of a chat's session", () => {
       text: key,
     });
     const times = {
+      ...noTimeline,
       notes: [note("before", 5), note("between", 15), note("last", 40), note("next page", 60)],
-      subjects: noTimeline.subjects,
       sentAt: new Map([
         ["one", 10],
         ["two", 20],

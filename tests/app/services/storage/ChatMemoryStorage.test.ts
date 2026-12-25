@@ -331,12 +331,35 @@ describe("ChatMemoryStorage", () => {
     ),
   );
 
+  const openedTodo = { _tag: "AttentionItem", todoId, title: "Fix login" } as const;
+  it.effect("knows which older turns opened a to-do, from before it saved what was opened", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const opened = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
+        Effect.flatMap(ChatMemoryStorage, use).pipe(
+          Effect.provide(makeChatMemoryStorageLive(path)),
+        );
+      yield* opened((memory) =>
+        memory.placeTurn({ chatId }, { id: "opened", at: 15, opened: openedTodo }, todo),
+      );
+      const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
+      db.exec("ALTER TABLE turn_subjects DROP COLUMN opened_todo; PRAGMA user_version = 2;");
+      db.close();
+      expect(yield* opened((memory) => memory.openedTurns(chatId))).toEqual([
+        { turnId: "opened", todoId },
+      ]);
+    }),
+  );
+
   it.effect("stays on the to-do the user opened, but a late reply does not move the chat", () =>
     withMemory((memory) =>
       Effect.gen(function* () {
         const current = Effect.map(memory.currentSubject({ chatId }), (subject) => subject?.id);
         yield* memory.save([user("t1", 10, newTopic("main"))]);
-        yield* memory.placeTurn({ chatId }, { id: "opened", at: 15, opened: true }, todo);
+        yield* memory.placeTurn({ chatId }, { id: "opened", at: 15, opened: openedTodo }, todo);
+        expect(yield* memory.openedTurns(chatId)).toEqual([
+          { turnId: "opened", todoId, opened: openedTodo },
+        ]);
         yield* memory.save([reply("opened", 20, sameTurn)]);
         expect(yield* current).toBe(todoId);
         yield* memory.save([user("t2", 30, newTopic("later")), reply("t1", 40, todo)]);
@@ -596,7 +619,8 @@ describe("ChatMemoryStorage", () => {
       );
       // Version 1 was the same without these.
       const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
-      db.exec(`DROP TABLE agent_message_text; DROP TABLE agent_messages; PRAGMA user_version = 1;`);
+      db.exec(`DROP TABLE agent_message_text; DROP TABLE agent_messages;
+        ALTER TABLE turn_subjects DROP COLUMN opened_todo; PRAGMA user_version = 1;`);
       db.close();
       yield* opened((memory) =>
         Effect.gen(function* () {
