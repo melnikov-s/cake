@@ -133,8 +133,8 @@ test("session label icons show assigned names without changing picker or row nav
       .getByRole("button", { name: "Open Project Chat for Label project", exact: true })
       .locator('[data-slot="avatar"]');
     await expect(projectIcon).toHaveAttribute("data-variant", "artwork");
-    await expect(projectIcon).toHaveCSS("width", "32.5px");
-    await expect(projectIcon).toHaveCSS("height", "32.5px");
+    await expect(projectIcon).toHaveCSS("width", "28px");
+    await expect(projectIcon).toHaveCSS("height", "28px");
     const projectImageSource = await projectIcon.locator("img").getAttribute("src");
     expect(projectImageSource).toBeTruthy();
     await page.emulateMedia({ reducedMotion: "no-preference" });

@@ -37,7 +37,7 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
   return {
     name: "interface-icons",
     description:
-      "24px view switches, 18px shell navigation and 12px inline actions; unchanged targets/status dots",
+      "18px shell navigation, 12px view switches and inline actions; unchanged targets/status dots",
     states: ["todos", "sessions", "terminal", "actions"],
     async seed(paths, theme) {
       await todos.seed(paths, theme);
@@ -89,8 +89,8 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
       expect(cakeGeometry.inside).toBe(true);
       const project = rail.getByRole("button", { name: /^Open Project Chat for / }).first();
       const projectIcon = await project.locator('[data-slot="avatar"] img').boundingBox();
-      expect(projectIcon!.width).toBe(32.5);
-      expect(projectIcon!.height).toBe(32.5);
+      expect(projectIcon!.width).toBe(28);
+      expect(projectIcon!.height).toBe(28);
       expect((await project.boundingBox())!.height).toBe(32);
       const breadcrumbIcon = page
         .getByRole("navigation", { name: "Conversation identity" })
@@ -116,10 +116,10 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
         await expectGlyph(control, 18);
         expect((await control.boundingBox())!.height).toBe(height);
       }
-      // Borderless pill-tray mode switcher with 18px icons (84ece906).
+      // Labelled mode switcher with 12px icons.
       for (const name of ["Main", "VS Code", "Browser"]) {
         const control = page.getByRole("button", { name, exact: true });
-        await expectGlyph(control, 18);
+        await expectGlyph(control, 12);
         // 24px buttons inside the slimmer tray (915f0e09).
         expect((await control.boundingBox())!.height).toBe(24);
       }
@@ -177,6 +177,10 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
           page.getByRole("button", { name: "Remove Reply to message", exact: true }),
           12,
         );
+        // The row's actions float over its title and take the pointer only while it is hovered.
+        await workspace
+          .getByRole("button", { name: "Improve project navigation", exact: true })
+          .hover();
         await workspace
           .getByRole("button", {
             name: "Attach to-do as context: Improve project navigation",
@@ -241,6 +245,7 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
             const row = disclosure.parentElement!;
             const list = element.closest('[role="list"], ul')!.getBoundingClientRect();
             const rowBox = row.getBoundingClientRect();
+            // Actions float over the end of the title, so titles keep the full row width.
             const actions = element
               .querySelector('[data-slot="todo-actions"]')!
               .getBoundingClientRect();
@@ -248,7 +253,7 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
               .querySelector('[data-slot="nav-trailing"]')!
               .getBoundingClientRect();
             return {
-              separated: done.right <= title.left && title.right <= actions.left,
+              separated: done.right <= title.left && done.right <= actions.left,
               fits:
                 row.scrollWidth <= row.clientWidth &&
                 rowBox.left >= list.left - 8 &&
@@ -265,14 +270,14 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
   };
 }
 
-/** Project artwork keeps its historical dimensions in both rail disclosure states. */
+/** Project artwork keeps one size, centered in its row, in both rail disclosure states. */
 export function createProjectThumbnailsScenario(
   navigation: VisualCaptureScenario,
 ): VisualCaptureScenario {
   return {
     name: "project-thumbnails",
     description:
-      "32.5px custom/fallback project artwork, selected/running project and compact 32px rows",
+      "28px custom/fallback project artwork, selected/running project and compact 32px rows",
     states: ["compact", "expanded"],
     seed: navigation.seed,
     async prepare(page, state, application) {
@@ -295,18 +300,15 @@ export function createProjectThumbnailsScenario(
       expect(await buttons.count()).toBeGreaterThan(3);
       for (const button of (await buttons.all()).slice(0, 5)) {
         const artwork = button.locator('[data-slot="avatar"] img');
-        await expect(artwork).toHaveCSS("width", "32.5px");
-        await expect(artwork).toHaveCSS("height", "32.5px");
+        await expect(artwork).toHaveCSS("width", "28px");
+        await expect(artwork).toHaveCSS("height", "28px");
         await expect(button).toHaveCSS("height", "32px");
         const image = (await artwork.boundingBox())!;
         const target = (await button.boundingBox())!;
         const bounds = (await rail.boundingBox())!;
         expect(image.x).toBeGreaterThanOrEqual(target.x);
         expect(image.x + image.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-        // Historical artwork is 0.5px taller than the retained compact row: center it,
-        // allowing only a quarter-pixel overhang above and below, not layout growth.
-        expect(image.y).toBe(target.y - 0.25);
-        expect(image.y + image.height).toBe(target.y + target.height + 0.25);
+        expect(image.y - target.y).toBe(target.y + target.height - (image.y + image.height));
       }
       await expect(selected.locator("img")).toHaveCSS("object-fit", "contain");
       const dot = selected.getByRole("img", { name: "Work running in cake", exact: true });
@@ -319,7 +321,7 @@ export function createProjectThumbnailsScenario(
       console.log(
         "PROJECT_THUMBNAIL_GEOMETRY",
         JSON.stringify({
-          artwork: ["32.5px", "32.5px"],
+          artwork: ["28px", "28px"],
           targetHeight: "32px",
           status: ["6px", "6px"],
           state,

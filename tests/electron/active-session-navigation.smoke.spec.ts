@@ -123,7 +123,7 @@ async function verifyNavigation(activityOrdering: boolean) {
           id: "user",
           parentId: "model",
           timestamp,
-          message: { role: "user", content: [{ type: "text", text: id }], timestamp: 0 },
+          message: { role: "user", content: [{ type: "text", text: `Work on ${id}` }], timestamp: 0 },
         },
       ]
         .map((entry) => JSON.stringify(entry))
@@ -180,8 +180,10 @@ async function verifyNavigation(activityOrdering: boolean) {
     await openSession("alpha-worker");
     if (activityOrdering) {
       const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await expect(row("beta-worker")).toBeVisible();
-      await expect(row("idle-session")).toBeVisible();
+      await expect(row("alpha-worker")).toBeVisible();
+      // Project Sessions lists the focused project only.
+      await expect(row("beta-worker")).toHaveCount(0);
+      await expect(row("idle-session")).toHaveCount(0);
       const alphaOrder = () =>
         workspace
           .locator('.session-item[data-session-id^="alpha-"]')

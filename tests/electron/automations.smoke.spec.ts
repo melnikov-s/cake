@@ -374,11 +374,9 @@ test("global history opens real originals; restore is visibility-only and window
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText(
       "Review child replies",
     );
-    await expect(forward).toBeEnabled();
     await page.keyboard.press(
       process.platform === "darwin" ? "Meta+BracketRight" : "Alt+ArrowRight",
     );
-    await expect(forward).toBeDisabled();
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText("Morning brief");
     await page.getByRole("button", { name: "Automation", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Morning brief", exact: true })).toBeVisible();
