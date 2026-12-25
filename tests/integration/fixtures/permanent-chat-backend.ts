@@ -1802,6 +1802,8 @@ const claudeLimit = Effect.gen(function* () {
   );
   assert.ok(settings.length > 10);
   assert.ok(settings.every(({ request: { settings } }) => settings.autoCompactEnabled === false));
+  // What keeps the context small at the start comes along with it.
+  assert.ok(settings.every(({ request: { settings } }) => settings.disableBundledSkills === true));
   assert.deepEqual(events("compacted"), []);
 });
 /** What Claude Code said about the full window is not shown after a restart either. */

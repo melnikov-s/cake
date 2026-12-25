@@ -63,7 +63,7 @@ An agent can use `settings.integrations.set-icon` with `{ "id": "aquifer", "icon
 
 ## Claude
 
-The built-in Claude integration (`cake.claude`) runs Project Sessions on the `claude` program the user already installed, through Anthropic's Agent SDK. The user's own sign-in, settings, hooks, skills and MCP servers apply. It is called "Claude" everywhere, because Anthropic's branding rules don't allow "Claude Code" as a product name.
+The built-in Claude integration (`cake.claude`) runs Project Sessions on the `claude` program the user already installed, through Anthropic's Agent SDK. The user's own sign-in, settings, hooks, skills, commands and MCP servers apply. It is called "Claude" everywhere, because Anthropic's branding rules don't allow "Claude Code" as a product name.
 
 **Turning it on.** Switch on **Claude** in **Settings → Integrations**. The row then shows the account in use, such as `Max plan · ada@example.com`, or what is wrong and what to do:
 
@@ -75,7 +75,7 @@ The built-in Claude integration (`cake.claude`) runs Project Sessions on the `cl
 
 Cake looks for `claude` on the login shell's `PATH`, then in `~/.local/bin` and `~/.claude/local`. To use one exact program, set `CAKE_CLAUDE_EXECUTABLE` to its path.
 
-A company can install a launcher named `claude` that adds settings of its own, such as a proxy and extra models. Cake therefore passes no settings when it starts Claude Code: the two would clash, or the launcher would drop its own. Cake applies what it needs right after the start, before the first message: reading `AGENTS.md`, and in a permanent chat no automatic compaction.
+A company can install a launcher named `claude` that adds settings of its own, such as a proxy and extra models. Cake therefore passes no settings when it starts Claude Code: the two would clash, or the launcher would drop its own. Cake applies what it needs right after the start, before the first message: reading `AGENTS.md`, hiding skills that Cake doesn't use, and in a permanent chat no automatic compaction. These settings last for that one run, and nothing is written to the user's settings files.
 
 **Who pays.** `ANTHROPIC_API_KEY` outranks a subscription in Claude Code, so Cake never passes on the one in its environment. To use a key on purpose, set it in Claude Code's own settings, for example with `apiKeyHelper`. The account row then says so.
 
@@ -83,23 +83,31 @@ A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can c
 
 **Model button.** It reads "Claude Code · Opus · High": what the session runs on, its model and its reasoning effort. Pi sessions show no first part, so no name means Pi. Claude Code reports the effort it really uses, after the user's own settings and company limits, and Cake shows that instead of the choice. Before Claude Code has answered, or in a draft, an untouched setting reads "Default effort": Cake never guesses the level. The report comes with all of the user's Claude settings, so `inUse` in `claude.ts` keeps only the model and effort.
 
-**Permissions.** Sessions run with full access and no approval prompts. When Claude Code asks its host about a call anyway, for example because of an `ask` rule in the user's settings, Cake allows it. `deny` rules in those settings still apply. Claude Code's worktree and plan-mode tools are switched off: Cake manages worktrees, and has no plan approval.
+**Permissions.** Sessions run with full access and no approval prompts. When Claude Code asks its host about a call anyway, for example because of an `ask` rule in the user's settings, Cake allows it. `deny` rules in those settings still apply.
 
 **One message, step by step.** For example, "Fix the greeting" in a reopened session:
 
 1. Opening the session only read Claude Code's transcript file. Sending the message starts `claude --resume <session>`.
 2. Cake sends the message under its own turn ID. Any Cake context travels in a separate `<cake_context>` block, so a restarted Cake can show exactly what the user typed.
 3. Text, thinking and tool calls stream into rows. A row's ID comes from Claude's message or tool-call ID, so it is the same live, after a restart and in a fork. Cards depend on that.
-4. If Claude calls `mcp__cake__cake`, Cake runs that tool in its own process and puts any card on the call's row. Claude's own question tool goes to Cake's question card the same way.
+4. If Claude calls `mcp__cake__cake`, Cake runs that tool in its own process and puts any card on the call's row.
 5. Claude Code reports the result. Cake settles the turn, then sends the next queued message.
 
 Cake holds the queue itself and sends one message at a time, because Claude Code merges waiting messages and can't give one back for editing. Steering goes straight to the running turn.
+
+**What Claude starts with.** Everything here is in the context of every chat, so Cake leaves out what it doesn't need. In a new Project Chat this saves about 16,000 tokens.
+
+- _System prompt._ `systemPrompt` in `instructions.ts` replaces Claude Code's own with a few rules, followed by Cake's instructions as a second block, which the Context dialog shows separately. Claude Code still sends the directory, platform, model, date and Git status in messages of its own.
+- _Tools._ `claudeTools` in `session.ts` is the whole list of built-in tools. Claude's subagents, plan mode, worktrees and schedules are not on it, because Cake has its own. Neither is `AskUserQuestion`: Claude asks with Cake's `interview.open`. `ToolSearch` keeps the tools of MCP servers out of the context until Claude needs them.
+- _Skills and commands._ The user's own stay, and so do those of the project and of installed plugins. `ownSkillsOnly` in `claude.ts` hides the ones that come with Claude Code and the ones synced from claude.ai. Claude Code reads its skills before it gets these settings, so Cake then has it reload them. The menu offers only what is left.
+
+A conversation that began with other instructions or tools keeps them when it resumes, because Claude Code records both in the transcript. A tool or skill that is gone answers with an error that says so. After the next compaction or Tool Prune, the conversation has the prompt, tools and skills above.
 
 **Instructions.** Claude Code loads `AGENTS.md` itself, alongside `CLAUDE.md`, so Cake removes its own copy. It keeps the copy if the user disabled the Claude plugin that reads `AGENTS.md`. Claude Code reuses the system prompt a conversation started with, so when Cake's instructions change, the next message carries the new ones.
 
 **Context dialog.** Claude Code reports how many tokens each part of its context takes. Cake asks for the full report only when the user opens or refreshes the view, because it uses Anthropic's token-counting API. An idle session starts `claude --resume` for the question, without saving anything, and ends it again. The text of each part comes from what Claude Code recorded in the transcript. That format is undocumented, so a missing or unknown record only leaves out the text, and the size stays.
 
-**Slash commands.** The menu shows Cake's own commands, then the integration's. `/name` and `/sidechat` work in every integration, `/model` needs `configure`, `/schedule` needs `receipts`, and `/toolprune` needs `toolPrune`. An integration's command wins over Cake's with the same name, in the menu and when it is typed. In Claude sessions that applies to Claude Code's `/model`, and to its `/schedule` skill where the account has it.
+**Slash commands.** The menu shows Cake's own commands, then the integration's. `/name` and `/sidechat` work in every integration, `/model` needs `configure`, `/schedule` needs `receipts`, and `/toolprune` needs `toolPrune`. An integration's command wins over Cake's with the same name, in the menu and when it is typed. In Claude sessions that applies to Claude Code's `/model`.
 
 **Tool Prune.** Claude Code can't remove tool activity from a conversation, so Cake continues in another Claude session:
 
@@ -144,7 +152,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 | `context.ts`                              | Lists what Claude has in its context, with sizes, for the Context dialog                                          |
 | `native.ts`, `history.ts`                 | Read transcript files without starting anything                                                                   |
 | `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                                               |
-| `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, instructions, Cake's tools and questions                                          |
+| `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, the system prompt and Cake's tools                                                |
 | `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text                     |
 
 **Testing it.** Never run the real `claude` in a test. `installFakeClaude` in `tests/helpers/fakeClaude.ts` installs `tests/fixtures/fake-claude.ts`, which speaks the real SDK's protocol and writes real-looking transcripts. It names itself with `CAKE_CLAUDE_EXECUTABLE`, so an installed `claude` is never found. `tests/setup.ts` and the Electron setup point that variable at a missing file, so a test that forgets the fake can't reach the real program either.

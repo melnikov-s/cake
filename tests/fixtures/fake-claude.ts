@@ -203,12 +203,37 @@ const connect = () =>
     return listed;
   })());
 
-const commands = [
+/** `from` tells which of Claude Code's settings hides it. The real program doesn't say. */
+const everyCommand: {
+  name: string;
+  from?: "bundled" | "claude.ai";
+  [key: string]: Json | undefined;
+}[] = [
   { name: "compact", description: "Shorten the conversation", argumentHint: "", builtin: true },
   { name: "clear", description: "Start over", argumentHint: "", builtin: true },
   { name: "model", description: "Set the AI model", argumentHint: "<model>", builtin: true },
+  { name: "agents", description: "(removed)", argumentHint: "", builtin: true },
+  {
+    name: "schedule",
+    description: "Schedule a cloud agent",
+    argumentHint: "",
+    builtin: true,
+    from: "bundled",
+  },
+  { name: "docx", description: "Write Word files", argumentHint: "", from: "claude.ai" },
   { name: "review", description: "Review the current changes", argumentHint: "[path]" },
 ];
+const flagSettings: Fields = {};
+let commands = everyCommand;
+/** Bundled skills go as soon as the setting arrives. Others were already read from disk. */
+const listCommands = (reload: boolean) => {
+  commands = commands.filter(
+    ({ from }) =>
+      !(from === "bundled" && flagSettings.disableBundledSkills) &&
+      !(from === "claude.ai" && reload && flagSettings.syncClaudeAiSkills === false),
+  );
+  return commands.map(({ from: _, ...command }) => command);
+};
 const models = [
   {
     value: "default",
@@ -599,49 +624,54 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     await tool("Bash", { command: "cat greeting.txt" }, "Hello");
     await say(text("The greeting now says **Hello**."));
   },
-  async "Ask me where to deploy"({ controller }) {
-    const id = `toolu_${randomUUID().slice(0, 12)}`;
-    const input = {
-      questions: [
-        {
-          question: "Which region should this deploy to?",
-          header: "Region",
-          multiSelect: false,
-          options: [
-            { label: "US East", description: "Closest to the database" },
-            { label: "EU West", description: "Closest to most users" },
-          ],
-        },
-        {
-          question: "What should run afterwards?",
-          header: "Checks",
-          multiSelect: true,
-          options: [
-            { label: "Smoke tests", description: "About two minutes" },
-            { label: "Load test", description: "About ten minutes" },
-          ],
-        },
-      ],
+  async "Ask me where to deploy"(current) {
+    const option = (label: string, description: string) => ({ value: label, label, description });
+    const request = {
+      protocol: "cake.request/v1",
+      id: "deployment",
+      title: "Deployment",
+      responseSchema: { type: "object" },
+      view: {
+        type: "form",
+        fields: [
+          {
+            id: "region",
+            label: "Which region should this deploy to?",
+            type: "select",
+            options: [
+              option("US East", "Closest to the database"),
+              option("EU West", "Closest to most users"),
+            ],
+          },
+          {
+            id: "checks",
+            label: "What should run afterwards?",
+            type: "select",
+            multiple: true,
+            options: [
+              option("Smoke tests", "About two minutes"),
+              option("Load test", "About ten minutes"),
+            ],
+          },
+        ],
+      },
+      fallback: { markdown: "Which region, and what should run afterwards?" },
     };
-    const block = { type: "tool_use", id, name: "AskUserQuestion", input };
-    assistant(messageId(), block, {}, "tool_use");
-    const decision = await ask(
-      { subtype: "can_use_tool", tool_name: "AskUserQuestion", input, tool_use_id: id },
-      controller.signal,
-    ).catch((error) => {
-      result(id, `${interruptedText} for tool use]`, {}, true);
-      throw error;
-    });
-    log({ event: "decision", decision });
-    if (decision.behavior === "deny") {
-      result(id, decision.message, {}, true);
-      return say(text(`No answer: ${decision.message}`));
-    }
-    const { answers, response } = decision.updatedInput;
-    result(id, response ?? JSON.stringify(answers));
+    const answer = await cake("interview.open", { request }, current);
+    const { cancelled, value } = JSON.parse(answer.content[0].text);
     await say(
-      text(response ? "You skipped the questions." : `Answers: ${JSON.stringify(answers)}`),
+      text(
+        cancelled
+          ? "You skipped the questions."
+          : `Answers: ${[value.region, ...value.checks].join(", ")}`,
+      ),
     );
+  },
+  /** Claude Code's own question tool, which Cake no longer offers. Older conversations have it. */
+  async "Ask with your own tool"() {
+    const question = { question: "Which region?", header: "Region", options: [] };
+    await tool("AskUserQuestion", { questions: [question] }, '{"Which region?":"EU West"}');
+    await say(text("EU West it is."));
   },
   async "Show the test results"(current) {
     await cake(
@@ -879,7 +909,7 @@ const tools = {
   mcp__cake__cake: "Cake controls: {command,input}.",
 };
 const agentsFile = "Use pnpm in this project.";
-let appended = "";
+let customPrompt: readonly string[] = [];
 /** What the real program notes before its first request. */
 function noteRequest() {
   if (state.requestNotes === "none") return;
@@ -912,15 +942,9 @@ function noteRequest() {
       { path: join(cwd, "AGENTS.md"), type: "Project", content: agentsFile },
     ],
   });
-  const systemPrompt = [
-    "\nYou are an agent working with the user toward their goals.",
-    "__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__",
-    "# Environment\n - Platform: darwin",
-    ...(appended ? [appended] : []),
-  ];
-  note("prompt_snapshot", { systemPrompt });
+  note("prompt_snapshot", { systemPrompt: customPrompt });
   note("prompt_snapshot", {
-    systemPrompt,
+    systemPrompt: customPrompt,
     tools: Object.entries(tools).map(([name, description]) => ({ name, description })),
     cliPrefix: "You are Claude Code.",
   });
@@ -1103,9 +1127,9 @@ function control(request_id: string, request: Fields): Fields | undefined {
     case "initialize":
       preToolUse = request.hooks?.PreToolUse ?? [];
       postToolBatch = request.hooks?.PostToolBatch ?? [];
-      appended = request.appendSystemPrompt ?? "";
+      customPrompt = request.systemPrompt ?? [];
       return {
-        commands,
+        commands: listCommands(false),
         agents: [],
         output_style: "default",
         available_output_styles: ["default"],
@@ -1125,8 +1149,20 @@ function control(request_id: string, request: Fields): Fields | undefined {
       return {};
     case "apply_flag_settings":
       if ("effortLevel" in request.settings) effort = request.settings.effortLevel;
+      Object.assign(flagSettings, request.settings);
       autoCompacts = request.settings.autoCompactEnabled ?? autoCompacts;
       return {};
+    case "reload_skills": {
+      const listed = listCommands(true);
+      send({
+        type: "system",
+        subtype: "commands_changed",
+        commands: listed,
+        uuid: randomUUID(),
+        session_id: sessionId,
+      });
+      return { skills: listed.filter(({ builtin }) => !builtin) };
+    }
     case "get_settings":
       return {
         // All of the user's settings come along. Nothing of this may reach Cake's window or files.

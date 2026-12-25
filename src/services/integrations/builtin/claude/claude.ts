@@ -74,6 +74,17 @@ export const contextIn = (running: Query): Promise<IntegrationUsage["context"]> 
     () => undefined,
   );
 
+/**
+ * Leaves out the skills that come with Claude Code or from claude.ai. Those of the user, the
+ * project and installed plugins stay, and so do the user's own choices for each of them.
+ */
+const ownSkillsOnly: Settings = {
+  disableBundledSkills: true,
+  syncClaudeAiSkills: false,
+  // Its one skill counts as a plugin's, so the first setting misses it.
+  enabledPlugins: { "plugin-authoring@builtin": false },
+};
+
 /** Each source with its own size. Claude Code asks Anthropic's API to count, which runs no model. */
 export async function detailedContext(running: Query, signal: AbortSignal): Promise<JsonValue> {
   signal.throwIfAborted();
@@ -94,9 +105,11 @@ export function refuseCommand(text: string) {
   if (command)
     throw new Error(`${command} doesn’t work here. Start another session in Cake instead.`);
 }
+/** Claude Code's own commands for its subagents and for sessions that its servers start. */
+const withoutUse = new Set(["agents", "list-agents", "__remote-workflow", "workflow-launch-exec"]);
 export const slashCommands = ({ commands }: Pick<Report, "commands">): IntegrationCommand[] =>
   commands.flatMap(({ name, description, argumentHint, builtin }) =>
-    replacesSession.test(name)
+    replacesSession.test(name) || (builtin && withoutUse.has(name))
       ? []
       : [
           {
@@ -175,8 +188,10 @@ export class ClaudeCode {
     const ready = async () => {
       const report = await running.initializationResult();
       if (isSignedOut(report.account)) throw signedOut(this.env);
-      if (settings) await running.applyFlagSettings(settings);
-      return report;
+      await running.applyFlagSettings({ ...ownSkillsOnly, ...settings });
+      // It read its skills before it had these settings.
+      await running.reloadSkills();
+      return { ...report, commands: await running.supportedCommands() };
     };
     try {
       const report = await within(startupTimeout, ready());

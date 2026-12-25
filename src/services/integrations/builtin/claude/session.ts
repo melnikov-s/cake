@@ -46,7 +46,7 @@ import { contextOutline } from "./context";
 import type { Conversation } from "./conversation";
 import { deleted, prunedEntry, type SavedConversation } from "./history";
 import { claudeMessage, continuation, nativeId } from "./input";
-import { claudeInstructions, fingerprint } from "./instructions";
+import { claudeInstructions, fingerprint, systemPrompt } from "./instructions";
 import {
   cacheUse,
   contentBlocks,
@@ -67,10 +67,30 @@ import {
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import { writePruned } from "./prune";
-import { answerClaude, cakeServer, refusals } from "./tools";
+import { cakeServer, refusals } from "./tools";
 
-/** Cake manages worktrees, and has no plan approval. */
-const unavailableTools = ["EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode"];
+/**
+ * Claude Code's own tools that Cake offers. Cake has sessions, forks, worktrees, schedules and
+ * questions itself. Tools of MCP servers are not affected.
+ */
+const claudeTools = [
+  "Bash",
+  "Read",
+  "Edit",
+  "Write",
+  "WebSearch",
+  "WebFetch",
+  "Skill",
+  // Loads the tools of MCP servers, and the ones below, only when Claude needs them.
+  "ToolSearch",
+  // For commands in the background. Bash tells Claude to wait for one with Monitor.
+  "TaskStop",
+  "Monitor",
+  // What MCP servers offer besides tools. Claude Code lists these only if a server has some.
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
+];
 const stopTimeout = 5_000;
 const measureTimeout = 1_000;
 /** Background tasks in which a model works, unlike a shell command or a monitor. */
@@ -506,8 +526,10 @@ export class ClaudeSession implements IntegrationSession {
       ...claudeSelection(this.#selection),
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
-      canUseTool: answerClaude(tools),
-      disallowedTools: unavailableTools,
+      // Claude Code asks even with full access if one of the user's settings says so. The user
+      // chose no approval prompts.
+      canUseTool: async (_name, input) => ({ behavior: "allow", updatedInput: input }),
+      tools: claudeTools,
       hooks: {
         ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
         ...(this.#request.continueElsewhere
@@ -517,9 +539,8 @@ export class ClaudeSession implements IntegrationSession {
       includePartialMessages: true,
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
       systemPrompt: {
-        type: "preset",
-        preset: "claude_code",
-        append: instructions,
+        type: "custom",
+        prompt: systemPrompt(instructions),
         snapshot: true,
       },
       ...(tools.tools().length ? { mcpServers: { cake: cakeServer(tools) } } : null),

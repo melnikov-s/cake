@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -308,7 +309,8 @@ it.live("runs with full access and the user's settings, never their API key", ()
         "--permission-mode=bypassPermissions",
         "--allow-dangerously-skip-permissions",
         "--include-partial-messages",
-        "--disallowedTools=EnterWorktree,ExitWorktree,EnterPlanMode,ExitPlanMode",
+        // Everything else that Claude Code has costs context in every chat.
+        "--tools=Bash,Read,Edit,Write,WebSearch,WebFetch,Skill,ToolSearch,TaskStop,Monitor,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool",
       ]),
     );
     // The user's own settings, hooks, skills and MCP servers all apply.
@@ -319,15 +321,29 @@ it.live("runs with full access and the user's settings, never their API key", ()
     const initialize = controls(fake, "initialize").find((request) => request.sdkMcpServers);
     // On top of whatever settings Claude Code was started with, and before the first message.
     const events = fake.log().filter(({ event }) => event === "control" || event === "user");
-    const applied = events.findIndex(({ request }) => request?.subtype === "apply_flag_settings");
-    expect(events[applied]?.request.settings.pluginConfigs).toEqual({
-      "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
+    const applied = events.findIndex(({ request }) => request?.settings?.pluginConfigs);
+    expect(events[applied]?.request.settings).toEqual({
+      disableBundledSkills: true,
+      syncClaudeAiSkills: false,
+      enabledPlugins: { "plugin-authoring@builtin": false },
+      pluginConfigs: {
+        "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
+      },
     });
-    expect(applied).toBeLessThan(events.findIndex(({ event }) => event === "user"));
+    // Without a reload, the skills from claude.ai would stay.
+    const first = events.findIndex(({ event }) => event === "user");
+    expect(
+      events.slice(applied, first).some(({ request }) => request?.subtype === "reload_skills"),
+    ).toBe(true);
+    // Cake's prompt takes the place of Claude Code's own, which `appendSystemPrompt` would keep.
+    expect(initialize.appendSystemPrompt).toBeUndefined();
+    expect(initialize.systemPrompt).toHaveLength(2);
+    const prompt = initialize.systemPrompt.join("\n\n");
+    expect(prompt).toMatch(/^You are Claude Code, a coding agent running inside Cake/);
     // Claude Code reads AGENTS.md by itself, so Cake's copy would be a second one.
-    expect(initialize.appendSystemPrompt).toContain("mcp__cake__cake");
-    expect(initialize.appendSystemPrompt).toContain("cake:create-integration");
-    expect(initialize.appendSystemPrompt).not.toContain("Always write tests.");
+    expect(prompt).toContain("mcp__cake__cake");
+    expect(prompt).toContain("cake:create-integration");
+    expect(prompt).not.toContain("Always write tests.");
     const messages = sent(fake).map((content) => JSON.stringify(content));
     expect(messages.map((message) => message.includes("Draw a board"))).toEqual([
       false,
@@ -365,11 +381,53 @@ it.live("keeps Cake's copy of AGENTS.md when the user stopped Claude Code from r
     });
     yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Hello")));
     const initialize = controls(fake, "initialize").find((request) => request.sdkMcpServers);
-    expect(initialize.appendSystemPrompt.split("Always write tests.")).toHaveLength(2);
+    expect(initialize.systemPrompt[1].split("Always write tests.")).toHaveLength(2);
   }),
 );
 
-it.live("asks Claude's own question on Cake's card, and keeps the answer", () =>
+it.live(
+  "continues an older conversation with its history, and doesn't repeat Cake's instructions",
+  () =>
+    Effect.gen(function* () {
+      const { root, fake, cake } = yield* setup();
+      const before = yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          yield* session.ask("Ask with your own tool");
+          return (yield* session.handle.snapshot()).parts;
+        }),
+      );
+      const started = controls(fake, "initialize").findLast((request) => request.sdkMcpServers);
+      // An older Cake appended its instructions to Claude Code's prompt and noted their fingerprint
+      // alone. Were the rest of today's prompt in it, every older chat would be sent them again.
+      const instructions = started.systemPrompt[1];
+      const notes = join(root, "data", "sessions", `${sessionId}.json`);
+      const saved = JSON.parse(yield* Effect.promise(() => readFile(notes, "utf8")));
+      expect(saved.instructions).toBe(createHash("sha256").update(instructions).digest("hex"));
+
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const reopened = (yield* session.handle.snapshot()).parts;
+          expect(stable(reopened)).toEqual(stable(before));
+          // The question tool is gone, but what it asked is still shown as a question.
+          expect(yield* session.rows).toEqual([
+            expect.objectContaining({ command: "interview.open", state: "success" }),
+          ]);
+          expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
+        }),
+      );
+      const resumed = fake.log().find(({ args }) => args?.includes(`--resume=${sessionId}`));
+      expect(resumed?.args.filter((arg: string) => arg.startsWith("--tools="))).toEqual([
+        expect.not.stringMatching(/Agent|AskUserQuestion/),
+      ]);
+      const context = fake.log().find(({ event }) => event === "context");
+      expect(JSON.stringify(context?.messages)).toContain("EU West it is.");
+      expect(JSON.stringify(sent(fake).at(-1))).not.toContain("Cake's current instructions");
+    }),
+);
+
+it.live("asks Claude's question on Cake's card, and keeps the answer", () =>
   Effect.gen(function* () {
     const { cake } = yield* setup();
     const rows = yield* cake(
@@ -378,7 +436,7 @@ it.live("asks Claude's own question on Cake's card, and keeps the answer", () =>
         const settled = yield* session.send("Ask me where to deploy");
         const asked = yield* session.nextQuestion;
         expect(asked.record.request).toMatchObject({
-          title: "Claude has questions",
+          title: "Deployment",
           view: {
             fields: [
               {
@@ -395,16 +453,11 @@ it.live("asks Claude's own question on Cake's card, and keeps the answer", () =>
         });
         yield* session.respond(asked, {
           cancelled: false,
-          value: { "question-0": "EU West", "question-1": ["Smoke tests", "a dry run"] },
+          value: { region: "EU West", checks: ["Smoke tests", "a dry run"] },
         });
         expect(yield* Fiber.join(settled)).toMatchObject({ outcome: "complete" });
         const { parts } = yield* session.handle.snapshot();
-        expect(text(parts).at(-1)).toBe(
-          `assistant: Answers: ${JSON.stringify({
-            "Which region should this deploy to?": "EU West",
-            "What should run afterwards?": "Smoke tests, a dry run",
-          })}`,
-        );
+        expect(text(parts).at(-1)).toBe("assistant: Answers: EU West, Smoke tests, a dry run");
         return yield* session.rows;
       }),
     );
@@ -438,10 +491,6 @@ it.live("tells Claude that a question was skipped, and closes one that is stoppe
         yield* session.nextQuestion;
         yield* session.handle.abort({ by: "user" });
         expect(yield* Fiber.join(stopped)).toMatchObject({ outcome: "aborted" });
-        // Claude is stopped first. Told only that its question closed, it would go on without.
-        expect(fake.log().flatMap(({ decision }) => (decision ? [decision.behavior] : []))).toEqual(
-          ["allow"],
-        );
         expect(yield* session.coordinator.pendingUserInputs()).toEqual([]);
         expect((yield* session.rows).map((row) => row.state)).toEqual(["success", "interrupted"]);
         expect(yield* session.ask("Go on")).toMatchObject({ answer: "Echo: Go on" });
@@ -862,10 +911,12 @@ it.live("suggests Claude's commands, runs them, and keeps history from before a 
         const { commands } = yield* until(session.handle.snapshot(), (snapshot) =>
           snapshot.commands.some(({ source }) => source === "skill"),
         );
-        // Clearing would leave Cake attached to a conversation that no longer continues.
+        // Clearing would leave Cake attached to a conversation that no longer continues. Skills
+        // that Cake hides from Claude would not run, and /agents has nothing to manage.
         expect(commands.map(({ name, source }) => [name, source])).toEqual([
           ["name", "builtin"],
           ["sidechat", "builtin"],
+          // Cake's own, now that Claude Code's skill of that name is gone.
           ["schedule", "builtin"],
           ["toolprune", "builtin"],
           ["compact", "extension"],
@@ -2012,7 +2063,7 @@ it.live("goes on with a read-only fork from the parent's session, prompt and too
     expect(JSON.stringify(initialize.at(-1))).toContain("The parent's saved prompt");
     const parent = starts.find(({ args }) => args.includes(`--session-id=${sessionId}`));
     const toolsOf = (args: string[] = []) =>
-      args.filter((arg) => /^--(dis)?allowed-?tools/i.test(arg));
+      args.filter((arg) => /^--(?:(?:dis)?allowed-?)?tools/i.test(arg));
     expect(toolsOf(parent?.args)).toHaveLength(1);
     expect(toolsOf(resumed?.args)).toEqual(toolsOf(parent?.args));
   }),
@@ -2070,7 +2121,7 @@ it.live("refuses file edits in a Project Chat, but offers the same tools as Cake
           event === "start" && args.includes(`--session-id=${id}`) ? [args] : [],
         )
         .flat()
-        .filter((arg: string) => /^--(dis)?allowed-?tools/i.test(arg));
+        .filter((arg: string) => /^--(?:(?:dis)?allowed-?)?tools/i.test(arg));
     expect(toolsOf(project)).toHaveLength(1);
     expect(toolsOf(project)).toEqual(toolsOf(global));
   }),
