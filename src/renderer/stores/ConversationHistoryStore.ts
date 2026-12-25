@@ -22,14 +22,23 @@ export class ConversationHistoryStore extends Store<{
 
   constructor(props: ConversationHistoryStore["props"]) {
     super(props);
+    const restart = () => {
+      this.cancel();
+      this.loaded = false;
+      this.cursor = undefined;
+      this.completedCursors.clear();
+    };
     this.reaction(
       () => props.model.observedSnapshotRevision,
       (revision) => {
-        if (revision !== 0) return;
-        this.cancel();
-        this.loaded = false;
-        this.cursor = undefined;
-        this.completedCursors.clear();
+        if (revision === 0) restart();
+      },
+    );
+    // A snapshot that no longer meets the loaded pages drops them.
+    this.reaction(
+      () => props.model.earlierParts.length > 0,
+      (loaded) => {
+        if (!loaded) restart();
       },
     );
     this.effect(() => () => {
@@ -88,6 +97,14 @@ export class ConversationHistoryStore extends Store<{
     this.error = undefined;
     void this.loadPage(cursor, controller, generation).then(done.resolve, done.reject);
     return done.promise;
+  }
+
+  /** Adds messages read elsewhere that end where the loaded ones start; `cursor` continues them. */
+  prepend(parts: readonly UiPart[], cursor: string | undefined) {
+    this.cancel();
+    this.props.model.earlierParts = observable([...parts, ...this.props.model.earlierParts]);
+    this.cursor = cursor;
+    this.loaded = true;
   }
 
   /** Probe without publishing unrelated pages or moving the ordinary history cursor.

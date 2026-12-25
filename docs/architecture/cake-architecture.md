@@ -104,8 +104,12 @@ projections needed by a surface. References do not transfer ownership.
   5. While following at the bottom, streaming output stays pinned.
   6. The reader scrolling back to the very end, explicit bottom navigation or an
      accepted composer Enter resumes following; the list's own corrections never do.
-     Earlier history pages load on the reader's approach to the top, or to retrieve
-     the complete conversation for an open to-do. Rules
+     History pages load by themselves while an end of the loaded messages is within
+     a screen of the viewport, in the transcript, to-do Focus and a subject's messages
+     (`history-edge.tsx` is the only place that decides). It reads the position after
+     layout has settled and limits pages that load without reader input, so opening a
+     chat or adding a page never reads the whole history. A failed page waits for Retry.
+     Rules
      are verified in `tests/electron/transcript-follow.smoke.spec.ts`. Do not add
      another scroll writer or compensate layout outside the list.
 - Regular-Pi display history is the complete active branch from
@@ -697,8 +701,9 @@ is a refactoring signal, not precedent.
   one of those names just that discussion. Global Cake Chat and side chats show no heading
   until there is a title.
   Choosing an older stop opens an addressable message window with some later
-  context, without filling the gap to the live transcript. The window can page
-  toward either end. Its edge cues follow the transcript viewport and paging state,
+  context, without filling the gap to the live transcript. The window pages
+  toward either end as the reader nears it. When it reaches the messages of the live
+  transcript it becomes part of that transcript, at the same reading position. Its edge cues follow the transcript viewport and paging state,
   not the ends of the visible stops: a chevron means more conversation, while a dot
   marks a true boundary. Scroll the Scroll Navigator or use Page Up, Page Down,
   Home and End to browse its stops independently of the transcript. Confirmed tasks

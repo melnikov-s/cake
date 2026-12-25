@@ -11,10 +11,12 @@ import {
   extensionUiEventSchema,
   sessionUsageSchema,
   conversationSnapshotSchema,
+  type UiPart,
   type ConversationSnapshot as RuntimeConversationSnapshot,
   uiPartSchema,
 } from "../../contracts/conversations/session-contract";
 import { projectionId } from "../../utils/projection-id";
+import { isSystemPromptBaseline } from "../../utils/system-prompt-baseline";
 import { modelOptionKey } from "../../utils/model-option-key";
 import type { Conversation } from "../models/Conversation";
 import { applyConversationCatalog } from "./ConversationCatalogReducer";
@@ -115,6 +117,36 @@ export function applyDiscussionSessionUpdate(
   applyConversationEvent(model, update.event);
 }
 
+const entryIdOf = (part: UiPart) =>
+  "entryId" in part && part.entryId !== undefined ? part.entryId : undefined;
+
+/** A live snapshot is a bounded recent window. Retain what left it only after older history was
+ * loaded, so the two stay contiguous; ordinary observation stays bounded. */
+function retainEvictedParts(model: Conversation, incoming: readonly UiPart[]) {
+  const ids = new Set(incoming.flatMap((part) => [part.id, entryIdOf(part) ?? part.id]));
+  const known = new Set(model.earlierParts.map((part) => part.id));
+  const current = model.parts.map((part) => part.value);
+  const start = current.findIndex(
+    (part) => part.kind === "text" && (ids.has(part.id) || ids.has(part.entryId ?? part.id)),
+  );
+  let evicted = current.slice(0, Math.max(0, start));
+  if (start < 0) {
+    // Only numbered entries can still tell what came before.
+    const oldest = Math.min(...incoming.flatMap((part) => Number(entryIdOf(part) ?? [])));
+    evicted = current.filter((part) => Number(entryIdOf(part)) < oldest);
+    if (!evicted.length && current.length && incoming.length) {
+      // Messages between the two are missing, so older history is read again from the new window.
+      model.earlierParts.splice(0);
+      return;
+    }
+  }
+  model.earlierParts.push(
+    ...evicted.filter(
+      (part) => !ids.has(part.id) && !known.has(part.id) && !isSystemPromptBaseline(part),
+    ),
+  );
+}
+
 export function applyConversationSnapshot(
   model: Conversation,
   conversation: ConversationSnapshot,
@@ -132,27 +164,7 @@ export function applyConversationSnapshot(
   });
   const authoritative = untracked(() => conversationSnapshot(parsed, model));
   batch(() => {
-    // A live snapshot is a bounded recent window. Retain evicted originals only
-    // after the user explicitly loaded history; ordinary observation stays bounded.
-    if (model.earlierParts.length) {
-      const sourceIds = parsed.parts.flatMap((part) =>
-        "entryId" in part && part.entryId !== undefined ? [Number(part.entryId)] : [],
-      );
-      const oldest = sourceIds.length ? Math.min(...sourceIds) : undefined;
-      const known = new Set(model.earlierParts.map((part) => part.id));
-      if (oldest !== undefined)
-        model.earlierParts.push(
-          ...model.parts
-            .map((part) => part.value)
-            .filter(
-              (part) =>
-                "entryId" in part &&
-                part.entryId !== undefined &&
-                Number(part.entryId) < oldest &&
-                !known.has(part.id),
-            ),
-        );
-    }
+    if (model.earlierParts.length) retainEvictedParts(model, parsed.parts);
     model.reconcileIncomingOrder(parsed.parts);
     applyConversationCatalog(model, parsed, historyOnly);
     const { modelOptions, ...projection } = authoritative;

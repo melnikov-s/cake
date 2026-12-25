@@ -141,7 +141,9 @@ direction; the page changes only when the reading position leaves its range. The
 any empty slots with preceding stops and stays visible while reading within that overlap. The two
 end cues show chevrons where conversation continues, independent of the visible stops. The cue
 just below the last visible stop stays a dot when the latest content fits above the composer, even
-with whitespace left to scroll. The transcript pagers own loading messages. Opening a to-do row
+with whitespace left to scroll. The transcript pagers own loading messages. Reading on is
+enough to load more in either direction: show no button or label for it, only a small spinner while
+a page loads, and an error with Retry if it fails. Opening a to-do row
 shows that conversation and assigns new messages to it until the user switches or chooses All
 messages. The sticky to-do title also opens that conversation; choosing the selected row again
 returns to All messages. The row chevron controls details independently. Focus shows the

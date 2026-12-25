@@ -67,5 +67,10 @@ export function useFocusHistory(
     return () => controller.abort();
   }, [request]);
   const current = request && result?.request === request ? result : undefined;
-  return { page: current?.page, error: current?.error, retry: () => retry((n) => n + 1) };
+  return {
+    page: current?.page,
+    loading: Boolean(request && !current),
+    error: current?.error,
+    retry: () => retry((n) => n + 1),
+  };
 }

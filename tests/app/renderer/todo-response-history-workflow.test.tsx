@@ -11,7 +11,7 @@ import { ChatTranscript } from "../../../src/renderer/components/chat-transcript
 import { ProjectTodosPanel } from "../../../src/renderer/components/project-todos-panel";
 import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReducer";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import { scrollTranscriptEarlier } from "./scroll-transcript-earlier";
+import { installHistoryEdges } from "./history-edges";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const todoId = "00000000-0000-4000-8000-000000000011";
@@ -29,8 +29,9 @@ const other = { ...task, id: "00000000-0000-4000-8000-000000000012", title: "Oth
 afterEach(cleanup);
 
 it.each(["older only", "switch from another to-do", "recent match"])(
-  "opens the first Global Cake Chat Focus range and leaves separate ranges manual (%s)",
+  "opens the first Global Cake Chat Focus range and loads separate ranges as the reader reaches them (%s)",
   async (mode) => {
+    const edges = installHistoryEdges();
     const recentMatch = mode === "recent match";
     const conversation: UiPart[] = [];
     const append = (text: string, taskTodoId: string) => {
@@ -80,6 +81,7 @@ it.each(["older only", "switch from another to-do", "recent match"])(
       </StoreProvider>,
     );
     try {
+      await edges.settle();
       expect(history).not.toHaveBeenCalled();
       const u = userEvent.setup();
       const panel = within(screen.getByRole("complementary", { name: "To-do" }));
@@ -99,19 +101,20 @@ it.each(["older only", "switch from another to-do", "recent match"])(
       expect(session.model.earlierParts).toHaveLength(0);
       if (recentMatch) expect(chat.transcriptInteraction.selectedMessageId).not.toBeUndefined();
       expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
       await act(async () => gate.resolve());
       if (recentMatch) {
-        const more = await screen.findByRole("button", { name: "Show more" });
+        await edges.settle();
         expect(screen.queryByText("Middle backend follow-up answer")).toBeNull();
-        await u.click(more);
+        await edges.reach("earlier");
       }
       expect(await screen.findByText("Middle backend follow-up answer")).toBeDefined();
       expect(screen.queryByText("Original backend question")).toBeNull();
       expect(history).toHaveBeenCalledTimes(2);
       expect(screen.queryByRole("button", { name: `Show in To-do: ${task.title}` })).toBeNull();
       expect(view.container.querySelector('[data-slot="task-section-disclosure"]')).toBeNull();
-      await u.click(await screen.findByRole("button", { name: "Show more" }));
+      await edges.settle();
+      expect(chat.history?.hasMore).toBe(true);
+      await edges.reach("earlier");
       await waitFor(() => expect(chat.history?.hasMore).toBe(false));
       expect(history).toHaveBeenCalledTimes(2);
       expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -161,6 +164,7 @@ it.each(["older only", "switch from another to-do", "recent match"])(
 it.each([0, 2, 4, 8])(
   "respects Focus exhaustion after matching page %i (0 = recent only)",
   async (gap) => {
+    const edges = installHistoryEdges();
     const message = (text: string, taskTodoId: string) => ({
       id: text,
       text,
@@ -194,13 +198,14 @@ it.each([0, 2, 4, 8])(
     );
     try {
       await act(async () => session.todos.selectConversation(task.id));
-      const top = () => scrollTranscriptEarlier(screen.getByText("Latest match"));
+      const edge = () => document.querySelector('[data-slot="history-edge"]');
+      await edges.settle();
       expect(session.model.earlierParts).toHaveLength(0);
       expect(screen.queryByText("Search further back")).toBeNull();
       if (gap) {
-        expect(await screen.findByRole("button", { name: "Show more" })).toBeDefined();
+        expect(edge()).not.toBeNull();
         expect(screen.queryByText("Older match")).toBeNull();
-        await act(async () => top());
+        await edges.reach("earlier");
         expect(screen.getByText("Older match")).toBeDefined();
       }
       // Only skipped payloads outside the short cache are fetched again on demand.
@@ -208,26 +213,23 @@ it.each([0, 2, 4, 8])(
       expect(history).toHaveBeenCalledTimes(reads);
       expect(session.model.earlierParts).toHaveLength(gap);
       expect(session.history.hasMore).toBe(true);
-      expect(screen.queryByText("Earlier messages")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(edge()).toBeNull();
       await act(async () => {
         applySnapshot(fixture.models.cakeChatTodos, {
           todos: { ...emptyProjectTodos(), items: [{ ...task, title: "Renamed" }, other] },
         });
       });
-      top();
-      top();
+      await edges.reach("earlier");
       expect(history).toHaveBeenCalledTimes(reads);
       expect(screen.queryByText(/^Other /)).toBeNull();
       await act(async () => session.todos.selectConversation(other.id));
       if (gap === 0) {
         expect(screen.getByText("Other 1")).toBeDefined();
       } else {
-        expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
-        expect(screen.getByText("Earlier messages")).toBeDefined();
+        expect(edge()).not.toBeNull();
       }
       act(() => session.todos.clearFocus());
-      if (gap) await act(async () => scrollTranscriptEarlier(screen.getByText("Earlier messages")));
+      if (gap) await edges.reach("earlier");
       expect(session.history.hasMore).toBe(false);
       expect(session.model.uiParts[0]?.id).toBe("Other " + (gap + 1));
     } finally {
@@ -236,9 +238,10 @@ it.each([0, 2, 4, 8])(
   },
 );
 
-it.each(["probe", "manual prepend", "automatic prepend"])(
+it.each(["probe", "reached prepend", "automatic prepend"])(
   "hides pending history and cancels a late sparse %s after Focus switches",
   async (phase) => {
+    const edges = installHistoryEdges();
     const automatic = phase === "automatic prepend";
     const pending = Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["history"]>>>();
     let readsAtFour = 0;
@@ -275,8 +278,7 @@ it.each(["probe", "manual prepend", "automatic prepend"])(
     );
     try {
       await act(async () => session.todos.selectConversation(task.id));
-      if (phase === "manual prepend")
-        await userEvent.setup().click(screen.getByRole("button", { name: "Show more" }));
+      if (phase === "reached prepend") await edges.reach("earlier");
       const reads = phase === "probe" ? 4 : 6;
       expect(history).toHaveBeenCalledTimes(reads);
       if (automatic) {
@@ -285,7 +287,6 @@ it.each(["probe", "manual prepend", "automatic prepend"])(
       } else {
         expect(screen.getByText("First message")).toBeDefined();
       }
-      expect(screen.queryByText(/Earlier messages|Show more|Search further back/)).toBeNull();
       history.mockResolvedValue({ parts: [], cursor: undefined });
       await act(async () => session.todos.selectConversation(other.id));
       expect(history.mock.calls[reads - 1]![1]?.signal?.aborted).toBe(true);
@@ -295,7 +296,6 @@ it.each(["probe", "manual prepend", "automatic prepend"])(
       expect(screen.queryByText("Late message")).toBeNull();
       if (automatic) expect(screen.getByText("First message")).toBeDefined();
       else expect(screen.getByText("No messages tagged to this to-do.")).toBeDefined();
-      expect(screen.queryByText(/Earlier messages|Show more|Search further back/)).toBeNull();
       expect(history).toHaveBeenCalledTimes(reads + 1);
       expect(session.history.nextCursor).toBe("1");
       expect(session.model.earlierParts).toHaveLength(0);
@@ -323,7 +323,7 @@ it("shows an empty Focus only after checking earlier history without advancing i
   try {
     act(() => session.todos.selectConversation(task.id));
     expect(await screen.findByText("No messages tagged to this to-do.")).toBeDefined();
-    expect(screen.queryByText("Earlier messages")).toBeNull();
+    expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
     expect(session.history.nextCursor).toBe("first");
     expect(history).toHaveBeenCalledOnce();
   } finally {
@@ -350,7 +350,6 @@ it("retries Focus paging errors without falsely declaring empty history or conti
   );
   try {
     act(() => session.todos.selectConversation(task.id));
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(await screen.findByText("Originals temporarily unavailable")).toBeDefined();
     expect(screen.queryByText("No messages tagged to this to-do.")).toBeNull();
     expect(history).toHaveBeenCalledOnce();

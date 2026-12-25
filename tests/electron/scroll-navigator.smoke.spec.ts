@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import {
@@ -43,6 +43,49 @@ async function expectEdges(navigator: Locator, above: boolean, below: boolean) {
   const bottom = below ? "More conversation below." : "End of conversation.";
   await expect(navigator).toHaveAccessibleDescription(new RegExp(`^${top} ${bottom}`));
 }
+
+/** Holds every read of a history page until it is released, so a test can see the wait. */
+async function holdHistory(app: ElectronApplication) {
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "cake:rpc:request";
+    const listeners = ipcMain.listeners(channel) as ((...args: unknown[]) => void)[];
+    const held: (() => void)[] = [];
+    ipcMain.removeAllListeners(channel);
+    ipcMain.on(channel, (...args) => {
+      const deliver = () => listeners.forEach((listener) => listener(...args));
+      const message = args[1] as { _tag?: string; tag?: string } | undefined;
+      if (message?._tag === "Request" && message.tag === "sessionChats.history") held.push(deliver);
+      else deliver();
+    });
+    Object.assign(globalThis, {
+      releaseHistory: () => {
+        ipcMain.removeAllListeners(channel);
+        for (const listener of listeners) ipcMain.on(channel, listener);
+        for (const deliver of held) deliver();
+      },
+    });
+  });
+  return () => app.evaluate(() => Reflect.get(globalThis, "releaseHistory")());
+}
+
+/** The first message on screen and where it is. */
+const readingPosition = (transcript: Locator) =>
+  transcript.evaluate((element) => {
+    const { top } = element.getBoundingClientRect();
+    const rows = [...element.querySelectorAll<HTMLElement>("[data-transcript-anchor-id]")];
+    const row = rows
+      .filter((candidate) => candidate.getBoundingClientRect().bottom > top + 60)
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]!;
+    return { id: row.dataset.transcriptAnchorId!, y: row.getBoundingClientRect().y };
+  });
+const rowY = (transcript: Locator, id: string) =>
+  transcript.evaluate(
+    (element, anchor) =>
+      [...element.querySelectorAll<HTMLElement>("[data-transcript-anchor-id]")]
+        .find((row) => row.dataset.transcriptAnchorId === anchor)
+        ?.getBoundingClientRect().y,
+    id,
+  );
 
 test("Project Chat ticks jump to each A → B → A passage without moving on reveal", async ({}, info) => {
   await withScrollNavigator("scroll-navigator", async (page) => {
@@ -531,6 +574,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     const navigator = chat.getByRole("navigation", { name: "Scroll Navigator" });
     const mark = (index: number) => navigator.locator(`[data-scroll-navigator-index="${index}"]`);
     const ticks = navigator.locator("[data-scroll-navigator-mark]");
+    const active = navigator.locator('[aria-current="location"]');
     const count = async () => Number(await transcript.getAttribute("data-transcript-loaded-parts"));
     await expect(navigator).toHaveAttribute("data-scroll-navigator-count", "545");
     // The final turn alone exceeds the recent page. Its original question
@@ -551,10 +595,15 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await atEdge(transcript, "bottom");
     await expectEdges(navigator, true, false);
     // Even at the physical start of the recent page, earlier history exists.
+    // Reaching it loads one page above, and only one.
     await transcript.evaluate((el) => {
       el.scrollTop = 0;
     });
-    await atEdge(transcript, "top");
+    await expect.poll(count).toBeGreaterThan(initial);
+    const recent = await count();
+    expect(recent).toBeLessThanOrEqual(initial + 202);
+    await page.waitForTimeout(500);
+    expect(await count()).toBe(recent);
     await expectEdges(navigator, true, true);
     await transcript.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
@@ -574,7 +623,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       [3, "To-do: Name the Workspace toggle"],
     ] as const)
       await expect(mark(index)).toHaveAccessibleName(name);
-    expect(await count()).toBe(initial);
+    expect(await count()).toBe(recent);
     await expect(
       transcript.getByText("When should we publish the release notes?", { exact: true }),
     ).toHaveCount(0);
@@ -597,12 +646,20 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     });
     const older = await count();
     expect(older).toBeLessThanOrEqual(202);
-    const newer = transcript.getByRole("button", { name: "Load newer messages" });
-    await newer.click();
+    await page.waitForTimeout(500);
+    expect(await count()).toBe(older);
+    // The next page loads before the reader reaches the end of this one.
+    await transcript.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
     await expect.poll(count).toBe(older + 200);
-    await newer.scrollIntoViewIfNeeded();
-    await expect(transcript.getByText(/^Workspace review 131:/)).toBeInViewport();
-    // The newer page holds another 130 stops, so the navigator followed the reader there.
+    await transcript.evaluate((el) => {
+      el.scrollTop = el.scrollHeight - el.clientHeight * 3;
+    });
+    await expect
+      .poll(async () => Number(await active.getAttribute("data-scroll-navigator-index")))
+      .toBeGreaterThan(100);
+    await page.waitForTimeout(300);
     await ticks.last().press("Home");
     // Show both nearby A occurrences are independently addressable.
     await mark(3).click();
@@ -626,16 +683,24 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await transcript.getByRole("button", { name: "Make to-do" }).click();
     await expect(mark(2)).toHaveAccessibleName("To-do: Release note timing");
     await expect(navigator).toHaveAttribute("data-scroll-navigator-count", "545");
+    // This heading's page reaches the recent messages, so the jump lands in the live chat.
     await mark(2).press("End");
     await mark(544).click();
-    await expect(
-      transcript.getByText("How should we describe the shortcut?", { exact: true }),
-    ).toBeInViewport();
+    const lastQuestion = transcript.getByText("How should we describe the shortcut?", {
+      exact: true,
+    });
+    await expect(lastQuestion).toBeInViewport();
+    await expect.poll(count).toBeGreaterThan(recent - 1);
+    const landed = (await lastQuestion.boundingBox())!.y;
+    await page.waitForTimeout(500);
+    expect(Math.abs((await lastQuestion.boundingBox())!.y - landed)).toBeLessThanOrEqual(1);
+    const live = await count();
     await chat.locator("[data-chat-scroll-to-bottom]").click();
     await expect(
       transcript.getByText("Final turn continuation 231", { exact: true }),
     ).toBeInViewport();
-    expect(await count()).toBe(initial);
+    await atEdge(transcript, "bottom");
+    expect(await count()).toBe(live);
     await chat.screenshot({
       path: info.outputPath("latest-stop-after-return.png"),
       animations: "disabled",
@@ -653,54 +718,168 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await ticks.first().press("PageDown");
     await mark(middle).click();
     await expect(mark(middle)).toHaveAttribute("aria-current", "location");
-    const middleParts = await count();
-    expect(middleParts).toBeLessThanOrEqual(202);
     await transcript.press("ArrowUp");
     await expect(
       transcript.locator('[data-slot="transcript-item"][aria-current="true"]'),
     ).toBeInViewport();
     await transcript.press("Escape");
-    await transcript.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    await transcript.hover({ position: { x: 80, y: 110 } });
-    await page.mouse.wheel(0, -150);
-    await expect.poll(count).toBeGreaterThan(middleParts);
-    expect(await count()).toBeLessThanOrEqual(middleParts + 202);
+    // The window starts shortly before the heading, so reading up from it can already load a page.
+    await page.waitForTimeout(500);
+    const middleParts = await count();
+    // Rows measured on the way up can end the browser's animated Home early; press it again then.
+    await expect
+      .poll(async () => {
+        const parts = await count();
+        if (parts === middleParts) await transcript.press("Home");
+        return parts;
+      })
+      .toBeGreaterThan(middleParts);
+    await page.waitForTimeout(500);
+    // One more page at most, if the last press came while the first page landed.
+    expect(await count()).toBeLessThanOrEqual(middleParts + 402);
     await expectEdges(navigator, true, true);
+    // The down arrow goes straight to the latest message, from any window.
     await chat.locator("[data-chat-scroll-to-bottom]").click();
     await expect(transcript.getByRole("heading", { name: "Shortcut hints" })).toBeInViewport();
-    expect(await count()).toBe(initial);
-    console.log(
-      `Cold Project Chat: 545 stops / 1,452 text messages; loaded ${initial} recent and ${older} on the boundary jump; one newer read added 64.`,
-    );
-
-    // Read the final continuation through the last newer page without rejoining live.
-    await ticks.last().press("End");
-    await mark(544).click();
-    await expect(newer).toBeVisible();
-    await transcript.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
     await atEdge(transcript, "bottom");
-    await expectEdges(navigator, true, true);
-    const newerPager = transcript.getByRole("button", {
-      name: /^(Load newer messages|Loading messages…)$/,
+    expect(await count()).toBe(live);
+
+    // On a very tall screen, what follows this heading does not reach far enough, so a newer page
+    // loads as soon as the reader lands. The heading stays where it is.
+    await page.setViewportSize({ width: 1440, height: 16_000 });
+    await ticks.last().press("Home");
+    await mark(2).click();
+    const question = transcript.getByText("When should we publish the release notes?", {
+      exact: true,
     });
-    for (let i = 0; i < 4 && (await newerPager.count()); i++) {
-      const prior = await count();
-      await newer.click();
-      await expect.poll(count).toBeGreaterThan(prior);
+    await expect(question).toBeInViewport();
+    await expect.poll(count).toBe(older + 200);
+    await page.waitForTimeout(500);
+    // Right under its heading, at the top of the screen.
+    const top = (await question.boundingBox())!.y - (await transcript.boundingBox())!.y;
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(150);
+  });
+});
+
+test("a reader scrolls from the first message into the live chat without a click", async ({}, info) => {
+  await withScrollNavigator("scroll-navigator-paged", async (page, _restart, model, app) => {
+    await findVisualCaptureScenario("scroll-navigator-paged")!.prepare(page, "default");
+    const chat = page.locator('[data-slot="chat"]').last();
+    const transcript = chat.getByRole("region", { name: "Conversation" });
+    const navigator = chat.getByRole("navigation", { name: "Scroll Navigator" });
+    const count = async () => Number(await transcript.getAttribute("data-transcript-loaded-parts"));
+    const endDistance = () =>
+      transcript.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    const active = navigator.locator('[aria-current="location"]');
+    const newerEdge = transcript.locator('[data-slot="history-edge"][data-side="newer"]');
+    await expect(navigator).toHaveAttribute("data-scroll-navigator-count", "545", {
+      timeout: 30_000,
+    });
+    await navigator.locator("[data-scroll-navigator-mark]").last().press("Home");
+    await navigator.locator('[data-scroll-navigator-index="0"]').click();
+    await expect(transcript.getByText(toggleCopy, { exact: true })).toBeInViewport();
+    await expect(newerEdge).toHaveCount(1);
+    const firstPage = await count();
+
+    // Hold the next page to see the end of this one, then let it in under the reader.
+    const release = await holdHistory(app());
+    await transcript.hover({ position: { x: 80, y: 300 } });
+    while ((await endDistance()) >= 1) {
+      await page.mouse.wheel(0, 4_000);
+      await page.waitForTimeout(30);
     }
-    await expect(newerPager).toHaveCount(0);
-    await transcript.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
+    await expect(newerEdge.getByRole("status", { name: "Loading newer messages" })).toBeVisible();
+    await expect(transcript.getByRole("button", { name: /^(Load|Show) / })).toHaveCount(0);
+    await chat.screenshot({ path: info.outputPath("old-page-end-before.png") });
+    const held = await readingPosition(transcript);
+    await release();
+    await expect.poll(count).toBeGreaterThan(firstPage);
+    await page.waitForTimeout(300);
+    expect(Math.abs((await rowY(transcript, held.id))! - held.y)).toBeLessThanOrEqual(1);
+    await chat.screenshot({ path: info.outputPath("old-page-end-after.png") });
+
+    // Only the wheel from here. No page may move the text while it is read.
+    let rejoined: { id: string; y: number } | undefined;
+    for (let step = 0; step < 400 && (await endDistance()) >= 1; step++) {
+      const inWindow = (await newerEdge.count()) > 0;
+      const before = await readingPosition(transcript);
+      // Slow down where the next page arrives.
+      const delta = (await endDistance()) < 4_000 ? 200 : 2_500;
+      await page.mouse.wheel(0, delta);
+      const frames = await transcript.evaluate(async (element, id) => {
+        const ys: (number | undefined)[] = [];
+        for (let frame = 0; frame < 8; frame++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          ys.push(
+            [...element.querySelectorAll<HTMLElement>("[data-transcript-anchor-id]")]
+              .find((row) => row.dataset.transcriptAnchorId === id)
+              ?.getBoundingClientRect().y,
+          );
+        }
+        return ys;
+      }, before.id);
+      if (delta === 200)
+        for (const y of frames) {
+          expect(y, JSON.stringify({ step, before, frames })).toBeDefined();
+          expect(y! - before.y, JSON.stringify({ step, before, frames })).toBeLessThanOrEqual(3);
+          expect(y! - before.y, JSON.stringify({ step, before, frames })).toBeGreaterThanOrEqual(
+            -delta - 3,
+          );
+        }
+      if (inWindow && !rejoined && (await newerEdge.count()) === 0) {
+        rejoined = await readingPosition(transcript);
+        await page.waitForTimeout(300);
+        expect(Math.abs((await rowY(transcript, rejoined.id))! - rejoined.y)).toBeLessThanOrEqual(
+          1,
+        );
+        await chat.screenshot({ path: info.outputPath("rejoined-live-chat.png") });
+      }
+    }
+    expect(rejoined).toBeDefined();
     await expect(
       transcript.getByText("Final turn continuation 231", { exact: true }),
     ).toBeInViewport();
-    await atEdge(transcript, "bottom");
     await expectEdges(navigator, true, false);
+    expect(await count()).toBeGreaterThan(1_400);
+
+    // A new reply appears here and is followed.
+    await chat
+      .getByRole("combobox", { name: "Message Project Chat" })
+      .fill("Is the shortcut hint final?");
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => model!.assistantRequests.length).toBe(1);
+    model!.write(
+      Array.from({ length: 40 }, (_, index) => `Shortcut answer ${index + 1}.`).join("\n\n"),
+    );
+    await expect(transcript.getByText("Shortcut answer 40.", { exact: true })).toBeInViewport();
+    await atEdge(transcript, "bottom");
+    model!.write("\n\nThe hint is final.");
+    await expect(transcript.getByText("The hint is final.", { exact: true })).toBeInViewport();
+    await atEdge(transcript, "bottom");
+    await chat.screenshot({ path: info.outputPath("live-reply-followed.png") });
+    model!.release();
+    await expect(chat.getByRole("button", { name: "Stop", exact: true })).toBeHidden();
+    await atEdge(transcript, "bottom");
+
+    // Reopening the chat returns to a message that the reader reached in the old pages.
+    await transcript.hover({ position: { x: 80, y: 300 } });
+    while (Number(await active.getAttribute("data-scroll-navigator-index")) > 530) {
+      await page.mouse.wheel(0, -4_000);
+      await page.waitForTimeout(50);
+    }
+    await page.waitForTimeout(500);
+    const left = await readingPosition(transcript);
+    await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
+    await page
+      .getByRole("button", { name: /^Open Project Chat for / })
+      .first()
+      .evaluate((button: HTMLButtonElement) => button.click());
+    await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
+    await expect
+      .poll(async () => Math.abs(((await rowY(transcript, left.id)) ?? Infinity) - left.y))
+      .toBeLessThanOrEqual(1);
   });
 });
 
@@ -713,10 +892,11 @@ async function withScrollNavigator(
   run: (
     page: Page,
     restart: () => Promise<Page>,
-    model?: Awaited<ReturnType<typeof startFixtureModelServer>>,
+    model: Awaited<ReturnType<typeof startFixtureModelServer>> | undefined,
+    app: () => ElectronApplication,
   ) => Promise<void>,
 ) {
-  test.setTimeout(name === "scroll-navigator-paged" ? 120_000 : 90_000);
+  test.setTimeout(name === "scroll-navigator-paged" ? 180_000 : 90_000);
   const root = await mkdtemp(join(tmpdir(), "cake-scroll-navigator-"));
   const paths = {
     cakeHome: join(root, "cake"),
@@ -728,7 +908,7 @@ async function withScrollNavigator(
   let model: Awaited<ReturnType<typeof startFixtureModelServer>> | undefined;
   try {
     await scenario.seed(paths, name === "scroll-navigator" ? "dark" : "light");
-    if (name === "scroll-navigator-short") {
+    if (name === "scroll-navigator-short" || name === "scroll-navigator-paged") {
       model = await startFixtureModelServer();
       await writeFixtureModels(paths.cakeHome, model);
       const file = join(paths.cakeHome, "state", "application.json");
@@ -762,7 +942,7 @@ async function withScrollNavigator(
       await page.setViewportSize({ width: 1440, height: 1050 });
       return page;
     };
-    await run(await restart(), restart, model);
+    await run(await restart(), restart, model, () => app!);
   } finally {
     await app?.close();
     await model?.close();

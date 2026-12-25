@@ -431,7 +431,10 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
 
   @child
   get projectChatScrollNavigator(): ProjectChatScrollNavigatorStore {
-    return createStore(ProjectChatScrollNavigatorStore, { model: this.model });
+    return createStore(ProjectChatScrollNavigatorStore, {
+      model: this.model,
+      history: this.history,
+    });
   }
 
   @child

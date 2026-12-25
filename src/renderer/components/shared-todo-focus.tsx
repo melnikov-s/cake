@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { messageReference } from "../../contracts/conversations/message-reference";
@@ -18,6 +18,7 @@ import type { ChatTranscriptBehavior, CanonicalTranscriptBehavior } from "./chat
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { LoadingState } from "./ui/loading-state";
+import { HistoryEdge } from "./history-edge";
 import { TodoFocusSources } from "./todo-focus-sources";
 
 export const SharedTodoFocus = observer(function SharedTodoFocus({
@@ -42,6 +43,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
   visible: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const [scrollArea, setScrollArea] = useState<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [openingSelection, setOpeningSelection] = useState<string>();
@@ -51,6 +53,10 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
+  const attachScroller = useCallback((node: HTMLDivElement | null) => {
+    scroller.current = node;
+    setScrollArea(node);
+  }, []);
   const revision = todos.sharedFocusRevision;
   const streaming = store.streaming;
   const reportedError = errorOverride ?? store.error;
@@ -98,8 +104,8 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
     const request = new AbortController();
     setLoading(true);
     setError(undefined);
+    const next: SharedTodoPage[] = [];
     void (async () => {
-      const next = [];
       let before;
       for (let index = 0; index < depth; index++) {
         const page = await todos.readSharedFocus(scope, todo.id, store.id, request.signal, before);
@@ -111,8 +117,8 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
     })()
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
-        // Never keep a stale authorized page after a failed revalidation.
-        setPages([]);
+        // Keep only what this read authorized again, never a stale page.
+        setPages(next);
         setError(describeError(cause).message);
       })
       .finally(() => {
@@ -180,7 +186,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
       stateSessionId={store.id}
     >
       <div
-        ref={scroller}
+        ref={attachScroller}
         tabIndex={-1}
         role="region"
         aria-label="Conversation"
@@ -197,22 +203,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
           ref={content}
           className="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 ps-9 max-[620px]:pe-4 in-[.chat-layout-compact]:pe-3"
         >
-          {pages.at(-1)?.before && (
-            <div className="grid justify-items-center py-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  following.current = false;
-                  setDepth(depth + 1);
-                }}
-              >
-                Show more
-              </Button>
-            </div>
-          )}
-          {error && (
+          {error && !pages.length && (
             <div className="mx-auto max-w-3xl py-4">
               <Callout variant="error">{error}</Callout>
               <Button variant="ghost" size="sm" onClick={() => setRetry(retry + 1)}>
@@ -234,6 +225,19 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
                 onOpenSourceLocation={behavior?.openSourceLocation}
               />
             </div>
+          )}
+          {pages.length > 0 && (
+            <HistoryEdge
+              side="earlier"
+              scroller={scrollArea}
+              page={pages.at(-1)?.before ?? undefined}
+              loading={loading && pages.length < depth}
+              paused={!visible || loading}
+              error={error}
+              anchor='[data-slot="shared-todo-range"]'
+              onLoad={() => setDepth(pages.length + 1)}
+              onRetry={() => setRetry(retry + 1)}
+            />
           )}
           {!loading && !error && !ranges.length && !live.length && !pages[0]?.linkedRefs.length && (
             <p className="mx-auto max-w-3xl py-4 text-sm text-muted-foreground">

@@ -170,6 +170,7 @@ for (const mode of [
       const all = pane.getByRole("button", { name: "All messages", exact: true });
       const originalStart = transcript.getByText(original[0]!, { exact: true });
       const middle = transcript.getByText("Middle task answer", { exact: true });
+      const edge = transcript.locator('[data-slot="history-edge"]');
       if (olderOnly) {
         const recent = transcript.getByText(latestUnrelated, { exact: true });
         await expect(recent).toBeVisible();
@@ -192,15 +193,10 @@ for (const mode of [
         await expect(
           middle.locator('xpath=ancestor::*[@data-slot="transcript-item"]'),
         ).toHaveAttribute("aria-current", "true");
-        const more = transcript.getByRole("button", { name: "Show more", exact: true });
-        if (globalChat) {
-          await expect(more).toBeVisible();
-          await expect(originalStart).toHaveCount(0);
-          await more.click();
-        }
-        // Shared paging counts owned ranges, not pages of unrelated messages.
+        // The short conversation leaves room, so its older ranges load without a click.
         await expect(originalStart).toBeAttached();
-        await expect(more).toHaveCount(0);
+        await expect(edge).toHaveCount(0);
+        await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
         await pane.screenshot({ path: testInfo.outputPath(`focus-${mode}.png`) });
         await all.click();
         await expect(all).toHaveCount(0);
@@ -223,7 +219,7 @@ for (const mode of [
             element.dispatchEvent(new WheelEvent("wheel", { deltaY: -680, bubbles: true }));
           });
         }
-        await expect(transcript.getByText("Earlier messages")).toHaveCount(0);
+        await expect(edge).toHaveCount(0);
         await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
         await expect(transcript.getByText("Search further back")).toHaveCount(0);
         await pane.screenshot({ path: testInfo.outputPath("focus-exhausted.png") });
@@ -232,20 +228,36 @@ for (const mode of [
         await transcript.evaluate((element) => {
           element.scrollTop = 0;
         });
-        await expect(transcript.getByText("Earlier messages")).toBeVisible();
+        await expect.poll(async () => (await reads()).local).toBeGreaterThan(0);
         return;
       }
       if (mode === "history") {
-        const more = transcript.getByRole("button", { name: "Show more", exact: true });
         await expect(transcript.getByText("Latest task answer", { exact: true })).toBeVisible();
-        await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
-        await more.click();
-        await expect(transcript.getByText("Middle task answer", { exact: true })).toBeVisible();
-        await expect(transcript.getByText(original[0]!, { exact: true })).toHaveCount(0);
-        await expect(more).toBeVisible();
         await pane.screenshot({ path: testInfo.outputPath("focus-sparse.png") });
-        await more.click();
-        await expect(more).toHaveCount(0);
+        const ranges = transcript.locator('[data-slot="shared-todo-range"]');
+        // At the very top the browser itself would not hold the text while a page lands above.
+        for (const loaded of [2, 3]) {
+          const moved = await transcript.evaluate(async (element) => {
+            const count = () => element.querySelectorAll('[data-slot="shared-todo-range"]').length;
+            const before = count();
+            const row = element.querySelector("[data-transcript-item-key]")!;
+            element.scrollTop = 0;
+            let y = row.getBoundingClientRect().y;
+            for (let frame = 0; frame < 300; frame++) {
+              // What the frame painted, after its layout corrections.
+              await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+              const next = row.getBoundingClientRect().y;
+              if (count() > before) return next - y;
+              y = next;
+            }
+            return undefined;
+          });
+          expect(Math.abs(moved!)).toBeLessThanOrEqual(1);
+          await page.waitForTimeout(300);
+          await expect(ranges).toHaveCount(loaded);
+        }
+        await expect(edge).toHaveCount(0);
+        await expect(transcript.getByRole("button", { name: "Show more" })).toHaveCount(0);
       }
       await transcript.evaluate((element) => {
         element.scrollTop = 0;
@@ -293,7 +305,8 @@ for (const mode of [
         element.scrollTop = 0;
       });
       if (mode === "history") {
-        await expect(transcript.getByText("Earlier messages", { exact: true })).toBeVisible();
+        // Focus read its ranges elsewhere; the chat's own transcript pages by itself.
+        await expect(edge).toHaveCount(1);
         await expect(originalStart).toHaveCount(0);
         return;
       }

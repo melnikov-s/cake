@@ -10,6 +10,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { ChatTranscript } from "../../../src/renderer/components/chat-transcript";
 import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReducer";
+import { installHistoryEdges } from "./history-edges";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import {
   createRendererStoreFixture,
@@ -114,6 +115,7 @@ it("opens directly on the shared range without replacing or advancing the local 
 });
 
 it("shows the running reply after the saved messages, and pages to older ones", async () => {
+  const edges = installHistoryEdges();
   const saved = (text: string) => ({
     ...message(text, todoId),
     id: `saved:${text}`,
@@ -176,7 +178,7 @@ it("shows the running reply after the saved messages, and pages to older ones", 
   expect(log.querySelector('[data-part-id="owned_lookup"]')).not.toBeNull();
   expect(log.querySelector('[data-part-id="unrelated_lookup"]')).toBeNull();
   expect(screen.queryByText("Earlier message")).toBeNull();
-  await userEvent.setup().click(await screen.findByRole("button", { name: "Show more" }));
+  await edges.reach("earlier");
   expect(await screen.findByText("Earlier message")).toBeDefined();
   expect(focus.mock.calls.at(-1)?.[0].before).toBe("2-2");
 });

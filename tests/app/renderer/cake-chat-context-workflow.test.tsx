@@ -19,6 +19,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { toJsonValue } from "../../../src/utils/to-json-value";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { renderTranscriptContent as render } from "./render-transcript-content";
+import { installHistoryEdges } from "./history-edges";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const at = Date.UTC(2026, 11, 20, 12);
@@ -341,19 +342,23 @@ it("estimates the cache only from replies of the current session", () => {
 });
 
 it("lists topics and to-dos with their dates and pages through what was said", async () => {
+  const edges = installHistoryEdges();
   using f = fixture();
-  f.subjectMessages.mockImplementation(async ({ before }) =>
-    before
-      ? { messages: [message("The first question")] }
-      : {
-          messages: [
-            message("When do we cut the release?"),
-            message("On Friday.", { role: "assistant" }),
-            message("From the project", { chatId: chats[1]! }),
-          ],
-          before: "older",
-        },
-  );
+  let busy = true;
+  f.subjectMessages.mockImplementation(async ({ before }) => {
+    if (!before)
+      return {
+        messages: [
+          message("When do we cut the release?"),
+          message("On Friday.", { role: "assistant" }),
+          message("From the project", { chatId: chats[1]! }),
+        ],
+        before: "older",
+      };
+    if (!busy) return { messages: [message("The first question")] };
+    busy = false;
+    throw new Error("Chat memory is busy");
+  });
   const user = userEvent.setup();
   await user.click(f.meter);
   await user.click(screen.getByRole("button", { name: "Topics" }));
@@ -373,7 +378,11 @@ it("lists topics and to-dos with their dates and pages through what was said", a
   expect(document.activeElement?.textContent).toBe("Release schedule");
   expect(screen.getByText("Assistant")).toBeTruthy();
   expect(screen.getAllByText("Project Chat")).toHaveLength(1);
-  await user.click(screen.getByRole("button", { name: "Show older messages" }));
+  await edges.reach("earlier");
+  expect(screen.getByRole("alert").textContent).toBe("Chat memory is busy");
+  await edges.reach("earlier");
+  expect(f.subjectMessages).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Retry loading earlier messages" }));
   await screen.findByText("The first question");
   expect(f.subjectMessages.mock.lastCall?.[0]).toMatchObject({ before: "older" });
   expect(
@@ -384,7 +393,7 @@ it("lists topics and to-dos with their dates and pages through what was said", a
     "On Friday.",
     "From the project",
   ]);
-  expect(screen.queryByRole("button", { name: "Show older messages" })).toBeNull();
+  expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
   await user.click(screen.getByRole("button", { name: "Topics and to-dos" }));
   await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Release schedule"));
 });

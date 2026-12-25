@@ -1,39 +1,128 @@
-import { createStore, mount } from "r-state-tree";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
-import { Conversation } from "../../../../src/renderer/models/Conversation";
+import type { Client } from "../../../../src/renderer/client/Client";
 import { applyPartUpdate } from "../../../../src/renderer/reducers/SessionPartReducer";
-import { ProjectChatScrollNavigatorStore } from "../../../../src/renderer/stores/ProjectChatScrollNavigatorStore";
+import { createRendererStoreFixture } from "../renderer-store-fixture";
 
-const message = (entryId: string): Extract<UiPart, { kind: "text" }> => ({
-  id: `entry-${entryId}-text`,
-  entryId,
+type History = Client["sessionChats"]["history"];
+type Page = Awaited<ReturnType<History>>;
+
+const chatId = `project-chat:${"a".repeat(64)}`;
+const message = (entry: number, id = `entry-${entry}-text`): Extract<UiPart, { kind: "text" }> => ({
+  id,
+  entryId: `m${entry}`,
   kind: "text",
   role: "user",
-  text: `Message ${entryId}`,
+  text: `Message ${entry}`,
   status: "complete",
 });
+const messages = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, index) => message(from + index));
 
-it("reports messages arriving beyond a detached window that had reached the end", () => {
-  using model = Conversation.create({ sessionId: "project-chat:fixture" });
-  using navigator = mount(createStore(ProjectChatScrollNavigatorStore, { model }));
-  const olderSnapshot = message("22");
-  const endOfWindow = message("23");
-  navigator.window = { parts: [olderSnapshot, endOfWindow] };
+/** The live chat holds messages 60–79 and pages back from "live-older". */
+function setup(pages: Record<string, Page | Error>, live: readonly UiPart[] = messages(60, 80)) {
+  const history = vi.fn<History>(async ({ cursor }) => {
+    const page = pages[cursor];
+    if (!page) throw new Error(`Unexpected page ${cursor}`);
+    if (page instanceof Error) throw page;
+    return page;
+  });
+  const fixture = createRendererStoreFixture({ client: { sessionChats: { history } } });
+  onTestFinished(() => fixture[Symbol.dispose]());
+  const {
+    model,
+    history: pager,
+    projectChatScrollNavigator: navigator,
+  } = fixture.root.cakeChatCollectionStore.registry.load(chatId);
+  model.historyCursor = "live-older";
+  for (const part of live) applyPartUpdate(model.parts, part, chatId);
+  const shown = () =>
+    (navigator.window?.parts ?? model.uiParts).map((part) =>
+      part.kind === "text" ? Number(part.entryId?.slice(1)) : part.id,
+    );
+  return { history, model, pager, navigator, shown };
+}
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
 
-  // A live snapshot can lag behind a history response. That is not a newer edge.
-  applyPartUpdate(model.parts, olderSnapshot, model.sessionId);
-  expect(navigator.hasNewer).toBe(false);
-  applyPartUpdate(model.parts, endOfWindow, model.sessionId);
-  expect(navigator.hasNewer).toBe(false);
+it("becomes the live chat once a newer page reaches it, without a gap or a repeat", async () => {
+  const f = setup({
+    jump: { parts: messages(10, 30), cursor: "older", newerCursor: "n1" },
+    n1: { parts: messages(30, 50), newerCursor: "n2" },
+    n2: { parts: messages(50, 70), newerCursor: "n3" },
+  });
+  await f.navigator.jump("jump", "m12");
+  f.navigator.loadNewer();
+  await vi.waitFor(() => expect(f.shown()).toEqual(range(10, 50)));
+  expect(f.navigator.window).toBeDefined();
+  expect(f.pager.nextCursor).toBe("live-older");
 
-  const incoming = message("24");
-  applyPartUpdate(model.parts, { ...incoming, deliveryState: "queued" }, model.sessionId);
-  expect(navigator.hasNewer).toBe(false);
-  applyPartUpdate(model.parts, incoming, model.sessionId);
-  expect(navigator.hasNewer).toBe(true);
-  expect(navigator.window.parts.at(-1)).toEqual(endOfWindow);
+  f.navigator.loadNewer();
+  await vi.waitFor(() => expect(f.navigator.window).toBeUndefined());
+  expect(f.shown()).toEqual(range(10, 80));
+  // Paging back continues above the joined messages.
+  expect(f.pager.nextCursor).toBe("older");
+  applyPartUpdate(f.model.parts, message(80), chatId);
+  expect(f.shown()).toEqual(range(10, 81));
+});
 
-  navigator.returnToRecent();
-  expect(navigator.hasNewer).toBe(false);
+it("lands in the live chat when the page of a heading already reaches it", async () => {
+  const f = setup({ jump: { parts: messages(45, 65), newerCursor: "n1" } });
+  expect(await f.navigator.jump("jump", "m50")).toBe(true);
+  expect(f.navigator.window).toBeUndefined();
+  expect(f.shown()).toEqual(range(45, 80));
+  expect(f.pager.hasMore).toBe(false);
+});
+
+it("recognizes a message that the live chat shows under another ID", async () => {
+  const f = setup({ jump: { parts: messages(55, 65), cursor: "older" } }, [
+    message(60, "live-1-text"),
+    message(61, "live-2-text"),
+  ]);
+  await f.navigator.jump("jump", "m55");
+  expect(f.shown()).toEqual(range(55, 62));
+});
+
+it("adds nothing when the live chat already holds the start of the window", async () => {
+  const f = setup({ jump: { parts: messages(65, 80), cursor: "inside" } });
+  await f.navigator.jump("jump", "m70");
+  expect(f.navigator.window).toBeUndefined();
+  expect(f.shown()).toEqual(range(60, 80));
+  expect(f.pager.nextCursor).toBe("live-older");
+});
+
+it("keeps a failure at each end until that end is retried", async () => {
+  const pages: Record<string, Page | Error> = {
+    jump: { parts: messages(10, 30), cursor: "older", newerCursor: "n1" },
+    older: new Error("Older is unavailable"),
+    n1: new Error("Newer is unavailable"),
+  };
+  const f = setup(pages);
+  await f.navigator.jump("jump", "m12");
+  f.navigator.loadEarlier();
+  await vi.waitFor(() => expect(f.navigator.edgeErrors.earlier).toBe("Older is unavailable"));
+  f.navigator.loadNewer();
+  await vi.waitFor(() => expect(f.navigator.edgeErrors.newer).toBe("Newer is unavailable"));
+  // Reading one end must not clear the other's failure, or the two would retry each other forever.
+  expect(f.navigator.edgeErrors.earlier).toBe("Older is unavailable");
+  expect(f.navigator.error).toBeUndefined();
+  expect(f.shown()).toEqual(range(10, 30));
+
+  pages.older = { parts: messages(0, 10) };
+  f.navigator.loadEarlier();
+  await vi.waitFor(() => expect(f.shown()).toEqual(range(0, 30)));
+  expect(f.navigator.edgeErrors).toEqual({ newer: "Newer is unavailable" });
+});
+
+it("cannot join a window that the reader has left", async () => {
+  const page = Promise.withResolvers<Page>();
+  const f = setup({ jump: { parts: messages(10, 30), cursor: "older", newerCursor: "n1" } });
+  await f.navigator.jump("jump", "m12");
+  f.history.mockReturnValueOnce(page.promise);
+  f.navigator.loadNewer();
+  f.navigator.returnToRecent();
+  page.resolve({ parts: messages(30, 70) });
+  await page.promise;
+  await Promise.resolve();
+  expect(f.shown()).toEqual(range(60, 80));
+  expect(f.pager.nextCursor).toBe("live-older");
 });

@@ -20,7 +20,7 @@ import { applyDiscussionCatalogUpdate } from "../../../src/renderer/reducers/Dis
 import type { CakeChatSessionStore } from "../../../src/renderer/stores/CakeChatSessionStore";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
-import { scrollTranscriptEarlier } from "./scroll-transcript-earlier";
+import { installHistoryEdges } from "./history-edges";
 import { inMessage } from "./message-queries";
 
 const scopes = [
@@ -257,7 +257,7 @@ it.each([{ parts: [] }, { parts: [{ ...older, originalHistory: true }] }, { part
     const history = vi.fn<Client["sessionChats"]["history"]>();
     using fixture = renderHistory(CAKE_CHAT_SESSION_ID, history, false, parts);
     expect(fixture.panel.queryByRole("separator")).toBeNull();
-    expect(fixture.panel.queryByText("Earlier messages")).toBeNull();
+    expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
     expect(fixture.panel.queryByText("Original history")).toBeNull();
     expect(history).not.toHaveBeenCalled();
   },
@@ -266,6 +266,7 @@ it.each([{ parts: [] }, { parts: [{ ...older, originalHistory: true }] }, { part
 it.each(scopes)(
   "crosses %s local and inherited page boundaries without duplicates or reordering",
   async (_scope, parentSessionId) => {
+    const edges = installHistoryEdges();
     const parent = {
       ...older,
       id: "entry-90-text",
@@ -278,10 +279,10 @@ it.each(scopes)(
       .mockResolvedValueOnce({ parts: [parent, older, older, recent], cursor: olderCursor })
       .mockResolvedValueOnce({ parts: [firstParent, parent], cursor: undefined });
     using fixture = renderHistory(parentSessionId, history);
-    scrollTranscriptEarlier(fixture.panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     await fixture.panel.findByText(parent.text);
     expect(fixture.model.uiParts.map((p) => p.id)).toEqual([parent.id, older.id, recent.id]);
-    scrollTranscriptEarlier(fixture.panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     await fixture.panel.findByText(firstParent.text);
     expect(fixture.model.uiParts.map((p) => p.id)).toEqual([
       firstParent.id,
@@ -290,7 +291,7 @@ it.each(scopes)(
       recent.id,
     ]);
     expect(fixture.panel.getAllByRole("separator")).toHaveLength(1);
-    expect(fixture.panel.queryByText("Earlier messages")).toBeNull();
+    expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
     expect(fixture.panel.queryByText("Original history")).toBeNull();
   },
 );
@@ -298,6 +299,7 @@ it.each(scopes)(
 it.each(scopes)(
   "ends %s non-advancing loading with a visible retry and accepts empty advancing pages",
   async (_scope, parentSessionId) => {
+    const edges = installHistoryEdges();
     const history = vi
       .fn<Client["sessionChats"]["history"]>()
       .mockResolvedValueOnce({ parts: [older], cursor })
@@ -306,19 +308,19 @@ it.each(scopes)(
       .mockResolvedValueOnce({ parts: [], cursor: undefined });
     using fixture = renderHistory(parentSessionId, history);
     const user = userEvent.setup();
-    scrollTranscriptEarlier(fixture.panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     await fixture.panel.findByText(
       "Earlier history did not advance. Retry loading earlier messages.",
     );
-    expect(fixture.panel.queryByText("Loading earlier messages…")).toBeNull();
+    expect(fixture.panel.queryByRole("status", { name: "Loading earlier messages" })).toBeNull();
     expect(fixture.model.uiParts.map((p) => p.id)).toEqual([recent.id]);
     await user.click(fixture.panel.getByRole("button", { name: "Retry loading earlier messages" }));
-    scrollTranscriptEarlier(fixture.panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     await fixture.panel.findByText(
       "Earlier history did not advance. Retry loading earlier messages.",
     );
     await user.click(fixture.panel.getByRole("button", { name: "Retry loading earlier messages" }));
-    expect(fixture.panel.queryByText("Earlier messages")).toBeNull();
+    expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
     expect(history).toHaveBeenCalledTimes(4);
   },
 );
@@ -326,6 +328,7 @@ it.each(scopes)(
 it.each(scopes)(
   "pages %s side-chat originals in order, retries and keeps loaded history through live rollover",
   async (_scope, parentSessionId) => {
+    const edges = installHistoryEdges();
     const history = vi
       .fn<Client["sessionChats"]["history"]>()
       .mockRejectedValueOnce(new Error("Read temporarily unavailable"))
@@ -335,13 +338,13 @@ it.each(scopes)(
     const user = userEvent.setup();
     const panel = fixture.panel;
     expect(history).not.toHaveBeenCalled();
-    scrollTranscriptEarlier(panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     expect(await panel.findByText("Read temporarily unavailable")).toBeTruthy();
-    scrollTranscriptEarlier(panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     expect(history).toHaveBeenCalledTimes(1);
     await user.click(panel.getByRole("button", { name: "Retry loading earlier messages" }));
     expect(await panel.findByText("Older side-chat original")).toBeTruthy();
-    scrollTranscriptEarlier(panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     expect(await panel.findByText("Oldest side-chat original")).toBeTruthy();
     expect(history.mock.calls.map(([input]) => input)).toEqual([
       { sessionId: fixture.sidecarSessionId, cursor },
@@ -377,11 +380,12 @@ it.each(scopes)(
 it.each(scopes)(
   "closing/disposal of a %s side chat never stops model execution and disposal cancels the history read",
   async (_scope, parentSessionId) => {
+    const edges = installHistoryEdges();
     const pending = Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["history"]>>>();
     const history = vi.fn<Client["sessionChats"]["history"]>(() => pending.promise);
     using fixture = renderHistory(parentSessionId, history);
     const user = userEvent.setup();
-    scrollTranscriptEarlier(fixture.panel.getByText("Earlier messages"));
+    await edges.reach("earlier");
     const signal = history.mock.calls[0]?.[1]?.signal;
     expect(signal).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Close and resolve" }));

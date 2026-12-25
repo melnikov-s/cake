@@ -11,6 +11,7 @@ import { Callout } from "./ui/callout";
 import { ArrowLeftIcon, ChatIcon, ChevronIcon, TodoIcon } from "./ui/icons";
 import { LoadingSpinner } from "./ui/loading-state";
 import { NavItem } from "./ui/nav-item";
+import { HistoryEdge } from "./history-edge";
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
 const dates = ({ createdAt, lastDiscussedAt }: ChatSubjectView) =>
@@ -19,8 +20,10 @@ const dates = ({ createdAt, lastDiscussedAt }: ChatSubjectView) =>
 /** What a permanent chat has been about, and what was said. Reading adds nothing to its context. */
 export const ChatSubjects = observer(function ChatSubjects({
   store,
+  scroller,
 }: {
   store: ChatSubjectsStore;
+  scroller: HTMLElement | null;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -36,7 +39,7 @@ export const ChatSubjects = observer(function ChatSubjects({
       returnTo.current = undefined;
     }
   }, [selected, store.subjects]);
-  const status = (
+  const status = !store.readingOlder && (
     <>
       {store.loading && (
         <LoadingSpinner label={selected ? "Loading messages" : "Loading subjects"} />
@@ -115,38 +118,42 @@ export const ChatSubjects = observer(function ChatSubjects({
     );
   return (
     <section aria-label="Messages about this subject" className="space-y-3">
-      <Button
-        size="sm"
-        variant="ghost"
-        className="-ml-2"
-        onClick={() => void store.select(undefined)}
-      >
-        <ArrowLeftIcon /> Topics and to-dos
-      </Button>
-      <div>
-        <h3
-          ref={heading}
-          tabIndex={-1}
-          className="text-base font-semibold wrap-anywhere outline-none"
-        >
-          {selected.title}
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">{dates(selected)}</p>
-      </div>
-      {store.before && (
+      {/* Older messages load above the ones being read, so the subject and the way back stay. */}
+      <div className="sticky -top-3 z-10 -mx-4 space-y-3 bg-card px-4 py-3">
         <Button
           size="sm"
           variant="ghost"
-          disabled={store.loading}
-          onClick={() => void store.olderMessages()}
+          className="-ml-2"
+          onClick={() => void store.select(undefined)}
         >
-          Show older messages
+          <ArrowLeftIcon /> Topics and to-dos
         </Button>
-      )}
+        <div>
+          <h3
+            ref={heading}
+            tabIndex={-1}
+            className="text-base font-semibold wrap-anywhere outline-none"
+          >
+            {selected.title}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">{dates(selected)}</p>
+        </div>
+      </div>
+      <HistoryEdge
+        side="earlier"
+        scroller={scroller}
+        page={store.before}
+        loading={store.loading && store.readingOlder}
+        paused={store.loading}
+        error={store.readingOlder ? store.error : undefined}
+        anchor="[data-subject-message]"
+        onLoad={() => void store.olderMessages()}
+        onRetry={() => void store.retry()}
+      />
       {store.messages.length > 0 && (
         <ol className="space-y-3">
           {store.messages.map((message) => (
-            <li key={`${message.chatId}:${message.key}`} className="space-y-1">
+            <li key={`${message.chatId}:${message.key}`} data-subject-message className="space-y-1">
               <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
                 <span className="font-semibold">
                   {message.role === "user" ? "User" : "Assistant"}

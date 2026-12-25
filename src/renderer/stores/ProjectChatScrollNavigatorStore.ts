@@ -1,8 +1,9 @@
-import { batch, computed, Store } from "r-state-tree";
+import { batch, Store } from "r-state-tree";
 import type { ChatSectionMessage } from "../../contracts/cake-chats/chat-sections";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { Conversation } from "../models/Conversation";
 import { describeError } from "../lib/error-details";
+import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { ClientContext } from "./context/ClientContext";
 
 interface HistoryWindow {
@@ -11,13 +12,45 @@ interface HistoryWindow {
   readonly newerCursor?: string;
 }
 
+type Edge = "earlier" | "newer";
+const entryIds = (parts: readonly UiPart[]) =>
+  new Set(parts.flatMap((part) => (part.kind === "text" && part.entryId ? [part.entryId] : [])));
+
+function extend(previous: HistoryWindow, page: HistoryWindow, direction: Edge): HistoryWindow {
+  const ids = new Set(previous.parts.map((part) => part.id));
+  const incoming = page.parts.filter((part) => !ids.has(part.id));
+  if (direction === "earlier")
+    return {
+      cursor: page.cursor,
+      newerCursor: previous.newerCursor,
+      parts: [...incoming, ...previous.parts],
+    };
+  // Overlapping projections may finish a tool that had been clipped at the
+  // previous newer edge. Refresh it in place without duplicating messages.
+  const updated = new Map(
+    page.parts.filter((part) => part.kind === "tool").map((part) => [part.id, part]),
+  );
+  return {
+    cursor: previous.cursor,
+    newerCursor: page.newerCursor,
+    parts: [...previous.parts.map((part) => updated.get(part.id) ?? part), ...incoming],
+  };
+}
+
 /** Visible Project Chat owns index demand and a separate, bounded jump window.
- * A jump never advances or fills gaps in the ordinary contiguous pager. */
-export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation }> {
+ * A jump never fills gaps in the ordinary contiguous pager. A window that reaches the
+ * messages loaded there has no gap left, so it becomes part of the live chat. */
+export class ProjectChatScrollNavigatorStore extends Store<{
+  model: Conversation;
+  history: Pick<ConversationHistoryStore, "prepend">;
+}> {
   messages: readonly ChatSectionMessage[] | undefined;
   window: HistoryWindow | undefined;
-  loading = false;
+  loading: Edge | "jump" | undefined;
+  /** Why the last jump failed. */
   error: string | undefined;
+  /** Each end fails and retries on its own; loading one must not retry the other. */
+  edgeErrors: Partial<Record<Edge, string>> = {};
   indexError: string | undefined;
   private readers = 0;
   private indexRequest: AbortController | undefined;
@@ -39,26 +72,6 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
       this.indexRequest?.abort();
       this.windowRequest?.abort();
     });
-  }
-
-  @computed
-  get hasNewer() {
-    const window = this.window;
-    if (!window) return false;
-    if (window.newerCursor) return true;
-    // The cursor only says we reached the end when the detached page was read. Later messages
-    // still point readers to the live transcript, without refreshing or moving this window.
-    const lastLive = this.props.model.parts.findLast(
-      (part) =>
-        part.kind === "text" &&
-        part.deliveryState !== "queued" &&
-        part.deliveryState !== "steering" &&
-        part.piId,
-    );
-    return (
-      lastLive !== undefined &&
-      !window.parts.some((part) => part.kind === "text" && part.entryId === lastLive.piId)
-    );
   }
 
   retain() {
@@ -140,13 +153,13 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
   cancelRead() {
     this.windowRequest?.abort();
     this.windowRequest = undefined;
-    this.loading = false;
+    this.loading = undefined;
     this.error = undefined;
   }
 
   returnToRecent() {
     this.cancelRead();
-    this.window = undefined;
+    this.show(undefined);
   }
 
   jump(cursor: string, anchor: string) {
@@ -161,13 +174,36 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
     if (this.window?.newerCursor && !this.loading) void this.read(this.window.newerCursor, "newer");
   }
 
-  private async read(cursor: string, direction: "earlier" | "newer" | "jump", anchor?: string) {
+  private show(window: HistoryWindow | undefined) {
+    this.window = window;
+    this.edgeErrors = {};
+  }
+
+  /** Adds the window to the live chat if nothing is missing between them. */
+  private rejoin({ parts, cursor, newerCursor }: HistoryWindow) {
+    const live = this.props.model.uiParts;
+    const messages = entryIds(live);
+    const shared = parts.findIndex(
+      (part) => part.kind === "text" && part.entryId !== undefined && messages.has(part.entryId),
+    );
+    if (shared < 0 && newerCursor !== undefined) return false;
+    const known = new Set(live.map((part) => part.id));
+    const older = (shared < 0 ? parts : parts.slice(0, shared)).filter(({ id }) => !known.has(id));
+    batch(() => {
+      if (older.length) this.props.history.prepend(older, cursor);
+      this.show(undefined);
+    });
+    return true;
+  }
+
+  private async read(cursor: string, direction: Edge | "jump", anchor?: string) {
     const previous = this.window;
     this.windowRequest?.abort();
     const request = new AbortController();
     this.windowRequest = request;
-    this.loading = true;
+    this.loading = direction;
     this.error = undefined;
+    if (direction !== "jump") this.edgeErrors = { ...this.edgeErrors, [direction]: undefined };
     try {
       const page = await ClientContext.consume(this)!.sessionChats.history(
         { sessionId: this.props.model.sessionId, cursor },
@@ -178,37 +214,22 @@ export class ProjectChatScrollNavigatorStore extends Store<{ model: Conversation
         throw new Error("This section was not found in Project Chat history.");
       if (page.cursor === cursor || page.newerCursor === cursor)
         throw new Error("Project Chat history did not advance.");
-      if (direction === "jump" || !previous) this.window = page;
-      else {
-        const ids = new Set(previous.parts.map((part) => part.id));
-        const incoming = page.parts.filter((part) => !ids.has(part.id));
-        if (direction === "earlier")
-          this.window = {
-            ...page,
-            newerCursor: previous.newerCursor,
-            parts: [...incoming, ...previous.parts],
-          };
-        else {
-          // Overlapping projections may finish a tool that had been clipped at the
-          // previous newer edge. Refresh it in place without duplicating messages.
-          const updated = new Map(
-            page.parts.filter((part) => part.kind === "tool").map((part) => [part.id, part]),
-          );
-          this.window = {
-            ...previous,
-            newerCursor: page.newerCursor,
-            parts: [...previous.parts.map((part) => updated.get(part.id) ?? part), ...incoming],
-          };
-        }
+      const window = direction === "jump" || !previous ? page : extend(previous, page, direction);
+      if (!this.rejoin(window)) {
+        if (direction === "jump") this.show(window);
+        else this.window = window;
       }
       return true;
     } catch (error) {
-      if (!request.signal.aborted) this.error = describeError(error).message;
+      if (request.signal.aborted) return false;
+      const { message } = describeError(error);
+      if (direction === "jump") this.error = message;
+      else this.edgeErrors = { ...this.edgeErrors, [direction]: message };
       return false;
     } finally {
       if (this.windowRequest === request) {
         this.windowRequest = undefined;
-        this.loading = false;
+        this.loading = undefined;
       }
     }
   }

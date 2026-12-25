@@ -88,7 +88,7 @@ for (const localCount of [1, 230]) {
         });
         if (
           before.scrollTop <= 1 &&
-          (await panel.getByText("Earlier messages", { exact: true }).count()) === 0
+          (await panel.locator('[data-slot="history-edge"]').count()) === 0
         ) {
           reachedEnd = true;
           break;
@@ -126,7 +126,7 @@ for (const localCount of [1, 230]) {
       }
       expect(reachedEnd).toBe(true);
       await expect(panel.getByText("Parent original 0", { exact: true })).toBeVisible();
-      await expect(panel.getByText("Earlier messages", { exact: true })).toHaveCount(0);
+      await expect(panel.locator('[data-slot="history-edge"]')).toHaveCount(0);
       await expect(panel.getByText("LATER PARENT MUST NOT LEAK", { exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Close side chat", exact: true }).click();
       await expect(panel).toHaveCount(0);

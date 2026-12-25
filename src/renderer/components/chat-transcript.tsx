@@ -74,6 +74,7 @@ import { cn } from "../lib/utils";
 import { chatHeaderSpaceClassName } from "./chat-header";
 import { TaskSectionRail } from "./task-section-rail";
 import { isTopicPlaceholder } from "../../utils/topic-title";
+import { HistoryEdge } from "./history-edge";
 import { TodoFocusSources } from "./todo-focus-sources";
 import { SharedTodoFocus } from "./shared-todo-focus";
 import { useFocusHistory } from "./use-focus-history";
@@ -772,30 +773,20 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         viewOffset: revealMargin(list, resultItemKey),
       });
   }, [resultReveal, resultItemKey, stopFollowing]);
-  // Earlier pages load only when the reader scrolls toward the start, one page
-  // per approach; layout, streaming and short transcripts never page by themselves.
-  const readerApproached = useRef(false);
-  const loadEarlier = useCallback(() => {
-    const history = store.history;
-    if (!readerApproached.current) return;
-    readerApproached.current = false;
-    if (focused) {
-      if (focusHistory.page?.kind === "match") focusHistory.page.apply();
-    } else if (navigatorStore?.window) {
-      if (!navigatorStore.error) navigatorStore.loadEarlier();
-    } else if (history?.hasMore && !history.loading && !history.error) void history.load();
-  }, [store, focused, focusHistory.page, navigatorStore]);
+  const showsList = visibleParts.length > 0 && !(focused && items.length === 0);
+  // Until the list has placed its content, its position says nothing about the reader.
+  const [placed, setPlaced] = useState(false);
   useEffect(() => {
-    if (!scroller) return;
-    // Scrolling up at the very top moves nothing, so the list reports no reader scroll.
-    const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY >= 0 || scroller.scrollTop > 1) return;
-      readerApproached.current = true;
-      loadEarlier();
+    const list = listRef.current;
+    if (!showsList || !list) return;
+    const update = () => setPlaced(list.anchorVisibleContent({ hold: false }) !== undefined);
+    update();
+    const stop = list.getState().listen("readyToRender", update);
+    return () => {
+      stop();
+      setPlaced(false);
     };
-    scroller.addEventListener("wheel", handleWheel, { passive: true });
-    return () => scroller.removeEventListener("wheel", handleWheel);
-  }, [loadEarlier, scroller]);
+  }, [scroller, showsList]);
   // Each selection is revealed once, by its stable key. Arriving or streaming
   // messages cannot retarget it, and the selection pauses following.
   const selectedItemKey = selectedItemIndex >= 0 ? itemKeys[selectedItemIndex] : undefined;
@@ -852,12 +843,19 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   );
   const currentAnchorIds = useRef(anchorIds);
   currentAnchorIds.current = anchorIds;
+  const inWindow = Boolean(historical);
   // The list reports scrolling at most once per frame.
   const recordPosition = useCallback(() => {
     const list = listRef.current;
     const position = list && captureScrollPosition(list, currentAnchorIds.current);
-    if (position && !historical) store.transcriptInteraction.setTranscriptScrollPosition(position);
-  }, [store, historical]);
+    if (position && !inWindow) store.transcriptInteraction.setTranscriptScrollPosition(position);
+  }, [store, inWindow]);
+  // Rejoining the live chat moves nothing, so the list reports no scroll to record.
+  const wasInWindow = useRef(inWindow);
+  useEffect(() => {
+    if (wasInWindow.current && !inWindow) recordPosition();
+    wasInWindow.current = inWindow;
+  }, [inWindow, recordPosition]);
   const reportedError = errorOverride ?? store.error;
   const errorKey = reportedError?.message ? footerNoticeKey(reportedError) : undefined;
   // A different notice, or none, forgets an earlier dismissal.
@@ -1044,50 +1042,43 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       </FullscreenTranscriptContext>
     );
   };
-  const pagingError = focused
-    ? focusHistory.error
-    : historical
-      ? navigatorStore?.error
-      : history?.error;
+  // A covered transcript must keep the row that owns the fullscreen reader mounted.
+  const edgesPaused = !transcriptVisible || covered || (showsList && items.length > 0 && !placed);
+  const focusPage =
+    focusHistory.page?.kind === "match" && !firstFocusPage ? focusHistory.page : undefined;
   const earlier = focused
-    ? focusHistory.page?.kind === "match" && !firstFocusPage
+    ? {
+        page: focusPage,
+        // An empty Focus says what it is checking.
+        loading: focusHistory.loading && items.length > 0,
+        error: focusHistory.error,
+        onLoad: () => void focusPage?.apply(),
+        onRetry: focusHistory.retry,
+      }
     : historical
-      ? historical.cursor
-      : history?.hasMore;
-  const historyHeader = (earlier || pagingError) && (
-    <div className="grid min-h-10 justify-items-center gap-2 px-6 py-2">
-      {earlier && (
-        <span role="status" className="text-xs text-muted-foreground" aria-live="polite">
-          {(historical ? navigatorStore?.loading : history?.loading)
-            ? "Loading earlier messages…"
-            : "Earlier messages"}
-        </span>
-      )}
-      {focused && earlier && !pagingError && (
-        <Button variant="ghost" size="sm" onClick={focusHistory.page?.apply}>
-          Show more
-        </Button>
-      )}
-      {pagingError && (
-        <>
-          <Callout variant="error">{pagingError}</Callout>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={history?.loading}
-            onClick={() =>
-              focused
-                ? focusHistory.retry()
-                : historical
-                  ? navigatorStore?.loadEarlier()
-                  : void history?.load()
-            }
-          >
-            Retry loading earlier messages
-          </Button>
-        </>
-      )}
-    </div>
+      ? {
+          page: historical.cursor,
+          loading: navigatorStore?.loading === "earlier",
+          error: navigatorStore?.edgeErrors.earlier,
+          onLoad: () => navigatorStore?.loadEarlier(),
+        }
+      : {
+          page: history?.nextCursor,
+          loading: history?.loading,
+          error: history?.error,
+          onLoad: () => void history?.load(),
+        };
+  const pagingError = earlier.error;
+  const earlierEdge = (
+    <HistoryEdge
+      side="earlier"
+      scroller={scroller}
+      paused={
+        edgesPaused ||
+        (historical ? navigatorStore?.loading !== undefined : history?.awaitingInitialPage)
+      }
+      {...earlier}
+    />
   );
   const hasLinkedSources = projectChat && focused && Boolean(behavior.todos?.focusedSources.length);
   const focusSources = hasLinkedSources && transcriptVisible && (
@@ -1111,7 +1102,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   const headerSpace = belowHeader && (
     <div aria-hidden className={chatHeaderSpaceClassName} data-slot="chat-header-space" />
   );
-  const showsList = visibleParts.length > 0 && !(focused && items.length === 0);
   return (
     <ConversationMarkdownProvider
       workspacePath={behavior.workspacePath}
@@ -1158,7 +1148,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
               lastItemKey={itemKeys.at(-1)!}
               lastStickyIndex={stickyIndices.at(-1)!}
               hasEarlier={hasEarlier}
-              hasNewer={navigatorStore?.hasNewer ?? false}
+              hasNewer={Boolean(historical)}
               onReaderScroll={resetNavigatorBrowsing}
               onJump={jumpFromNavigator}
             />
@@ -1207,17 +1197,15 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             onUserScroll={() => {
               navigatorTarget.current = undefined;
               resetNavigatorBrowsing.current?.();
-              readerApproached.current = true;
               store.transcriptInteraction.cancelResultReveal();
             }}
-            onStartReached={loadEarlier}
             onScroll={recordPosition}
             onItemSizeChanged={follow.update}
             ListHeaderComponent={
               <>
                 {headerSpace}
-                {historyHeader}
                 {focusSources}
+                {earlierEdge}
                 <div
                   aria-hidden
                   className={belowHeader ? "h-3" : "h-[42px] in-[.chat-layout-compact]:h-5"}
@@ -1228,18 +1216,17 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             ListFooterComponent={
               <ChatTranscriptFooter
                 footer={
-                  historical?.newerCursor ? (
-                    <div className="grid justify-items-center px-6 py-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={navigatorStore?.loading}
-                        onClick={() => navigatorStore?.loadNewer()}
-                      >
-                        {navigatorStore?.loading ? "Loading messages…" : "Load newer messages"}
-                      </Button>
-                    </div>
-                  ) : historical ? undefined : (
+                  historical ? (
+                    <HistoryEdge
+                      side="newer"
+                      scroller={scroller}
+                      page={historical.newerCursor}
+                      loading={navigatorStore?.loading === "newer"}
+                      paused={edgesPaused || navigatorStore?.loading !== undefined}
+                      error={navigatorStore?.edgeErrors.newer}
+                      onLoad={() => navigatorStore?.loadNewer()}
+                    />
+                  ) : (
                     footer
                   )
                 }
@@ -1256,7 +1243,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           className={scrollerClassName}
         >
           {headerSpace}
-          {historyHeader}
+          {earlierEdge}
           <Conversation
             className={cn("px-6 pb-[210px] max-[620px]:px-4", belowHeader ? "pt-3" : "pt-[42px]")}
           >

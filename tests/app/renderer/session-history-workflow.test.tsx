@@ -10,7 +10,7 @@ import { ChatTranscript } from "../../../src/renderer/components/chat-transcript
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
-import { scrollTranscriptEarlier } from "./scroll-transcript-earlier";
+import { installHistoryEdges } from "./history-edges";
 
 const part = (id: string): UiPart => ({
   kind: "text",
@@ -38,6 +38,7 @@ const snapshot = (sessionId: string, parts: UiPart[]): ConversationSnapshot => (
 afterEach(cleanup);
 
 it("ordinary sessions admit one page, serialize reads, preserve live rollover and stop at exhaustion", async () => {
+  const edges = installHistoryEdges();
   const pending = Promise.withResolvers<Awaited<ReturnType<Client["sessionChats"]["history"]>>>();
   const history = vi
     .fn<Client["sessionChats"]["history"]>()
@@ -59,14 +60,16 @@ it("ordinary sessions admit one page, serialize reads, preserve live rollover an
   const store = session.conversationSessionStore.chatStore;
   const view = render(<ChatTranscript store={store} />);
   try {
+    await edges.settle();
     expect(history).not.toHaveBeenCalled();
-    scrollTranscriptEarlier(screen.getByText("Earlier messages"));
+    expect(screen.queryByRole("status")).toBeNull();
+    await edges.reach("earlier");
     expect(history).toHaveBeenCalledExactlyOnceWith(
       { sessionId: "session", cursor: "older-1" },
       { signal: expect.any(AbortSignal) },
     );
-    expect(screen.getByRole("status").textContent).toBe("Loading earlier messages…");
-    scrollTranscriptEarlier(screen.getByText("Loading earlier messages…"));
+    expect(screen.getByRole("status", { name: "Loading earlier messages" })).toBeDefined();
+    await edges.reach("earlier");
     const joined = vi.fn();
     void store.history!.load().then(joined);
     expect(history).toHaveBeenCalledOnce();
@@ -78,14 +81,14 @@ it("ordinary sessions admit one page, serialize reads, preserve live rollover an
     expect(joined).toHaveBeenCalledExactlyOnceWith(true);
     expect(session.model.uiParts.map((p) => p.id)).toEqual(["older", "recent", "streamed"]);
     expect(history).toHaveBeenCalledOnce();
-    scrollTranscriptEarlier(screen.getByText("Earlier messages"));
+    await edges.reach("earlier");
     await screen.findByText("oldest");
     expect(history).toHaveBeenCalledTimes(2);
     expect(history.mock.calls[1]?.[0]).toEqual({ sessionId: "session", cursor: "older-2" });
     expect(store.history!.hasMore).toBe(false);
     await store.history!.load();
     expect(history).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("Earlier messages")).toBeNull();
+    expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
   } finally {
     view.unmount();
   }

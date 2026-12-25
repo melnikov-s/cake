@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { ContextInspectorStore } from "../stores/ContextInspectorStore";
 import { ContextInspectorNode } from "./context-inspector-node";
@@ -21,6 +21,7 @@ export const ContextInspector = observer(function ContextInspector({
   usage?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const { status, tokens, isPermanentChat, showsTopics, inspection } = store;
   const counted = tokens !== undefined || inspection?.tokens !== undefined;
   const headerTokens = tokens ?? store.sourceTokens;
@@ -101,7 +102,7 @@ export const ContextInspector = observer(function ContextInspector({
                 </IconButton>
               </div>
             </header>
-            <div className="min-h-0 space-y-3 overflow-auto px-4 py-3">
+            <div ref={setScroller} className="min-h-0 space-y-3 overflow-auto px-4 py-3">
               {status && (
                 <div className="rounded-lg border border-border/75 bg-card/50 p-2">
                   <table
@@ -154,7 +155,7 @@ export const ContextInspector = observer(function ContextInspector({
                 </SegmentedControlGroup>
               )}
               {showsTopics ? (
-                <ChatSubjects store={store.subjects} />
+                <ChatSubjects store={store.subjects} scroller={scroller} />
               ) : (
                 <ModelContext store={store} />
               )}

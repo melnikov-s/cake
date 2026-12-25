@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,10 +9,11 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
-import { scrollTranscriptEarlier } from "./scroll-transcript-earlier";
+import { installHistoryEdges } from "./history-edges";
 
 afterEach(cleanup);
 it("loads older originals through the shared Chat, retries failure, and retains them through live snapshots", async () => {
+  const edges = installHistoryEdges();
   const older = {
     id: "entry-1-text",
     kind: "text" as const,
@@ -56,11 +57,17 @@ it("loads older originals through the shared Chat, retries failure, and retains 
   );
   try {
     const user = userEvent.setup();
+    await edges.settle();
     expect(history).not.toHaveBeenCalled();
-    scrollTranscriptEarlier(screen.getByText("Earlier messages"));
+    // The start stays on screen, but only the reader retries a failed page.
+    let start = 0;
+    await edges.layout(() => start);
     expect(await screen.findByText("Read temporarily unavailable")).toBeTruthy();
-    scrollTranscriptEarlier(screen.getByText("Earlier messages"));
+    await edges.settle();
+    fireEvent.wheel(document.querySelector(".transcript")!, { deltaY: -680 });
+    await edges.settle();
     expect(history).toHaveBeenCalledTimes(1);
+    start = Infinity;
     await user.click(screen.getByRole("button", { name: "Retry loading earlier messages" }));
     expect(history).toHaveBeenLastCalledWith(
       { sessionId: CAKE_CHAT_SESSION_ID, cursor },
