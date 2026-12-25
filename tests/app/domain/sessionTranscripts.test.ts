@@ -565,6 +565,35 @@ describe("reading the session behind a message", () => {
     ),
   );
 
+  it.effect("starts at the turn that sent a message to another agent", () =>
+    onComputer((computer) =>
+      Effect.gen(function* () {
+        const { sessionId } = yield* piChatSession(computer);
+        const call = { ref: refOf("tool-call-entry"), include: everything };
+        expect((yield* Effect.flip(computer.read(call))).message).toContain("No saved message");
+        yield* (yield* ChatMemoryStorage).saveAgentMessages([
+          {
+            ...chat,
+            key: "sent:m1",
+            direction: "sent",
+            agent: `cake://session/${worker}`,
+            agentTitle: "Theme worker",
+            text: "Make it blue",
+            createdAt: 4,
+            turnId: "t2",
+            sourceSessionId: sessionId,
+            ref: call.ref,
+            otherwise: topicNamed("red"),
+          },
+        ]);
+        const page = yield* computer.read(call);
+        expect(page).toMatchObject({ sessionId, from: "session" });
+        expect(page.items[0]).toMatchObject({ kind: "user", text: "Why red?" });
+        expect(page.items.map(({ kind }) => kind)).toContain("tool");
+      }),
+    ),
+  );
+
   it.effect("shows Claude's reasoning and tool calls, however long ago they were", () =>
     onComputer((computer) =>
       Effect.gen(function* () {

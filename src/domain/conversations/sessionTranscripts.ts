@@ -372,7 +372,6 @@ export const read = Effect.fn("SessionTranscripts.read")(function* (
   const matches = ({ kind }: Item) =>
     include.includes(kind === "tool" ? "tools" : kind === "reasoning" ? "reasoning" : "messages");
   const messageId = link?.messageId;
-  const selection = { input, matches, ...(messageId ? { messageId } : null) };
   const asked = include.filter((kind) => kind !== "messages");
   const reader = chatScope(readerId);
   let found = yield* findChatSession(reader, requested, messageId);
@@ -382,6 +381,8 @@ export const read = Effect.fn("SessionTranscripts.read")(function* (
     // “parent” can name a permanent chat.
     if (sessionId !== requested) found = yield* findChatSession(reader, sessionId, messageId);
   }
+  const start = found ? found.messageId : messageId;
+  const selection = { input, matches, ...(start ? { messageId: start } : null) };
   const rows = found
     ? yield* readChatSession(found, selection, asked)
     : {
