@@ -478,7 +478,8 @@ const firstRun = Effect.gen(function* () {
   assert.match(JSON.stringify(sourceOf(claudeContext, "messages")), /Now on Claude/);
   assert.ok(sourceOf(claudeContext, "skills")?.children?.length);
   assert.equal(claudeContext.tokens, onClaude.usage?.context?.tokens);
-  assert.match((yield* ownRow) ?? "", / active - 1K warm \d+s 59m - \| .*Project Chat$/);
+  // The clock of this test is half an hour ahead of the one that Claude Code's lines carry.
+  assert.match((yield* ownRow) ?? "", / active - 1K warm 3\dm 2\dm - \| .*Project Chat$/);
   assert.equal(claudeTurns(), turnsBefore);
   step("context on Claude");
   yield* send(chat, "Still on Claude");
