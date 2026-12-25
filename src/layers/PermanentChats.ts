@@ -331,11 +331,17 @@ export const PermanentChatsLive = Layer.effect(
         input: Parameters<CakeSessionHandle["callCakeTool"]>[1],
       ) =>
         Effect.tryPromise({
-          try: (signal) =>
-            offered.invoke(
+          try: (signal) => {
+            const model = active.operationModel();
+            return offered.invoke(
               { command, input },
-              { signal, toolCallId: crypto.randomUUID(), runtime: { sessionId: address } },
-            ),
+              {
+                signal,
+                toolCallId: crypto.randomUUID(),
+                runtime: { sessionId: address, ...(model ? { model } : null) },
+              },
+            );
+          },
           catch: chatError("callCakeOperation"),
         });
       const handle: CakeSessionHandle = {

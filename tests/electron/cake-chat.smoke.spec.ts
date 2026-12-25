@@ -312,7 +312,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     await inspectButton.click();
     const contextDialog = page.getByRole("dialog", { name: "Context", exact: true });
     await expect(page.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
-    await contextDialog.getByRole("button", { name: "Messages", exact: true }).click();
+    await contextDialog.getByRole("button", { name: /^Untitled topic/ }).click();
     await expect(contextDialog).toContainText("Discuss my priorities again");
     expect(requests).toHaveLength(requestCount);
     await page.keyboard.press("Escape");
@@ -338,7 +338,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
       )
       .toBe(true);
     await inspectButton.click();
-    await contextDialog.getByRole("button", { name: "Messages", exact: true }).click();
+    await contextDialog.getByRole("button", { name: /^Untitled topic/ }).click();
     await expect(contextDialog).toContainText("Discuss my priorities again");
     await page.getByRole("button", { name: "Close context", exact: true }).click();
 

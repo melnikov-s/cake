@@ -25,7 +25,7 @@ const print = (text: string, chars: number) => ({
   arguments: JSON.stringify({ command: `yes '${`${text} `.repeat(12)}' | head -c ${chars}` }),
 });
 
-test("Cake Chat compacts partway through a reply, finishes it, and explains a result that cannot fit", async ({}, testInfo) => {
+test("Cake Chat compacts partway through a reply, finishes it, and shortens results that cannot fit", async ({}, testInfo) => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "cake-mid-reply-compaction-"));
   const paths = {
@@ -174,23 +174,25 @@ test("Cake Chat compacts partway through a reply, finishes it, and explains a re
     await expect(page.getByText("Model request failed")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("mid-reply-compacted.png") });
 
-    // Results that together exceed the limit cannot be compacted: end once and say so.
-    const failing = requests.length;
+    // Results that together exceed the limit are cut short for the session that finishes the reply.
+    const printing = requests.length;
     await ask(
       "Print all eight full logs",
-      [Array.from({ length: 8 }, () => print("full log line", resultChars))],
-      "The newest tool calls and results are about",
-    );
-    await expect(page.getByText("Model request failed")).toHaveCount(1);
-    expect(requests).toHaveLength(failing + 1);
-    await page.screenshot({ path: testInfo.outputPath("tool-results-too-large.png") });
-
-    await ask(
-      "Summarize without printing them",
-      ["All eight logs are clean."],
+      [
+        Array.from({ length: 8 }, () => print("full log line", resultChars)),
+        "All eight logs are clean.",
+      ],
       "All eight logs are clean.",
     );
-    await page.screenshot({ path: testInfo.outputPath("next-message-recovers.png") });
+    await expect(page.getByText("Model request failed")).toHaveCount(0);
+    expect(requests).toHaveLength(printing + 2);
+    const finishing = requests.at(-1)!;
+    expect(finishing.tokens).toBeLessThan(limit);
+    const given = JSON.stringify(finishing.messages);
+    expect(given).toContain("Print all eight full logs");
+    expect(given).toContain("full log line");
+    expect(given).toContain("earlier steps are left out");
+    await page.screenshot({ path: testInfo.outputPath("tool-results-shortened.png") });
   } finally {
     await app?.close();
     server.closeAllConnections();

@@ -1,4 +1,4 @@
-import { Schema, Struct } from "effect";
+import { Option, Schema, Struct } from "effect";
 import type {
   IntegrationCapabilities,
   IntegrationInput,
@@ -10,6 +10,7 @@ import type {
   SessionBinding,
 } from "../../integration-sdk";
 import {
+  attachmentSchema,
   conversationSnapshotSchema,
   extensionUiEventSchema,
   integrationBuiltinSlashCommands,
@@ -21,9 +22,17 @@ import {
   type SessionUsage,
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { InternalInput } from "../../contracts/conversations/internal-input";
 import { readMessageSender } from "../../contracts/conversations/message-sender";
 import type { SessionCards } from "../../contracts/conversations/session-card";
+import {
+  isAutomaticInput,
+  queuedAutomaticInputPart,
+} from "../pi/runtime/internal-input-projection";
 import { withCards } from "./cards";
+
+const decodeAttachments = Schema.decodeUnknownSync(Schema.Array(attachmentSchema));
+const decodeInternalInput = Schema.decodeUnknownOption(InternalInput);
 
 /** The native messages view is authoritative when supplied. A parts-only
  * adapter can still identify exact originals and settled assistant turns. */
@@ -229,7 +238,7 @@ export function projectSnapshot(
           ...queue.map((item) => {
             const cross = parseCrossSessionMessage(item.text);
             const text = item.displayText ?? cross?.text ?? item.text;
-            return {
+            const row: Extract<UiPart, { kind: "text" }> = {
               kind: "text",
               id: `queue:${item.turnId}`,
               role: "user",
@@ -241,10 +250,13 @@ export function projectSnapshot(
                 itemId: item.turnId,
                 turnId: item.turnId,
                 text,
-                attachments: item.attachments ?? [],
+                attachments: decodeAttachments(item.attachments ?? []),
                 renderUserMessageAsMarkdown: item.metadata?.markdown === true,
               },
             };
+            // What Cake sent by itself holds instructions for the agent, not a message to edit.
+            const internal = Option.getOrUndefined(decodeInternalInput(item.metadata?.internal));
+            return isAutomaticInput(internal) ? queuedAutomaticInputPart(internal, row) : row;
           }),
         ]
       : parts,

@@ -94,9 +94,9 @@ const forkPoint = Effect.fn("ChatForks.forkPoint")(function* (
     ? yield* memory.source(anchor.sourceSessionId)
     : (yield* memory.sources(parent)).at(-1);
   if (!source || (messageId && !anchor)) return undefined;
-  // Replies are saved when their turn ends, so a running turn is never among them.
+  // Only a finished reply can be forked after. Others can have tool calls without results.
   const replies = (yield* memory.sourceMessages(source.sessionId)).filter(
-    (message) => message.role === "assistant" && message.messageId,
+    ({ role, messageId: id, interim }) => role === "assistant" && id && !interim,
   );
   const reply = anchor
     ? (replies.findLast(({ turnId }) => turnId !== undefined && turnId === anchor.turnId) ??

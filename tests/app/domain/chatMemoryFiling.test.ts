@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import type { InternalInput } from "../../../src/contracts/conversations/internal-input";
 import type { StartedWork } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
 import * as filing from "../../../src/domain/cake-chats/chatMemoryFiling";
@@ -110,6 +111,63 @@ describe("filing messages", () => {
     ),
   );
 
+  it.effect("files the answer to an automatic input before it is written", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        yield* ask(chat, "t1", 10, { subject: topicNamed("old") });
+        const filed = yield* filing.setSubject(during(chat, "report"), { newTopic: "Checks" });
+        expect(filed).toMatchObject({ kind: "topic", title: "Checks" });
+        yield* answer(chat, "report", 20);
+        expect(yield* keysOf(filed.id)).toHaveLength(1);
+        expect(yield* keysOf("topic-old")).toEqual(["question t1"]);
+      }),
+    ),
+  );
+
+  it.effect("finds the to-do that a report is about", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const handleId = "10000000-0000-4000-8000-000000000002";
+        const session = yield* todos.create(project, {
+          title: "Session work",
+          description: "",
+          associations: [{ kind: "session", sessionId: "worker-session", title: "Worker" }],
+        });
+        const worker = yield* todos.create(project, {
+          title: "Subagent work",
+          description: "",
+          associations: [
+            { kind: "subagent", parentSessionId: chat.chatId, handleId, title: "Worker" },
+          ],
+        });
+        const update = (sessionId: string) => ({
+          id: sessionId,
+          text: "Done",
+          source: { title: "Worker", href: `cake://session/${sessionId}` },
+        });
+        const about = (internal: InternalInput) =>
+          Effect.map(filing.reportedTodo(chat, { text: "Done", internal }), (target) =>
+            target?._tag === "Todo" ? target.id : undefined,
+          );
+        expect(yield* about({ _tag: "SubagentCompletion", details: { handleId } })).toBe(worker.id);
+        expect(yield* about({ _tag: "AgentUpdate", update: update("worker-session") })).toBe(
+          session.id,
+        );
+        expect(yield* about({ _tag: "AgentUpdate", update: update("stranger") })).toBeUndefined();
+        // Two subjects at once: the agent decides.
+        expect(
+          yield* about({
+            _tag: "UpdateBatch",
+            notices: [],
+            updates: [update("worker-session"), update("stranger")],
+          }),
+        ).toBeUndefined();
+        yield* todos.update(project, { id: worker.id, expectedRevision: 0, state: "done" });
+        expect(yield* about({ _tag: "SubagentCompletion", details: { handleId } })).toBe(worker.id);
+      }),
+    ),
+  );
+
   it.effect("explains why it cannot file", () =>
     withPermanentChats(
       Effect.gen(function* () {
@@ -118,9 +176,14 @@ describe("filing messages", () => {
           description: "",
         });
         yield* ask(chat, "t1", 10, { subject: topicNamed("old") });
+        expect(yield* failure(filing.setSubject(during(chat), { newTopic: "Report" }))).toContain(
+          "Nothing is being answered",
+        );
         expect(
-          yield* failure(filing.setSubject(during(chat, "automatic"), { newTopic: "Report" })),
-        ).toContain("no user message to file");
+          yield* failure(
+            filing.setSubject(during(chat, "t1"), { newTopic: "Report", turnIds: ["none"] }),
+          ),
+        ).toContain("turn ID none");
         expect(
           yield* failure(filing.setSubject(during(chat, "t1"), { todoId: global.id })),
         ).toContain("not in this chat's list");

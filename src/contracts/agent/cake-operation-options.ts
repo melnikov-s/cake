@@ -204,6 +204,8 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   projectCanvas?: ProjectCanvasControl;
   /** Permanent chats on ordinary sessions only. */
   chatMemory?: ChatMemoryControl;
+  /** Why the agent of a permanent chat may only read at the moment, or undefined. */
+  chatSource?: { readonly refusal: () => Promise<string | undefined> };
   cakeChatWorktrees?: CakeChatWorktreeControl;
   cakeChatProjects?: CakeChatProjectControl;
   /** Parent Project Session gateway granted to an auxiliary runtime, not coordinator authority. */

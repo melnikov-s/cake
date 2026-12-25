@@ -36,7 +36,7 @@ import { prepareAgentResources, PreparedAgentHost } from "../../agent/runtime/ag
 import { cakeBuiltinSkillsOverride } from "./cake-builtin-skills";
 import { prepareSkillWidgetTemplates } from "./skill-widget-templates";
 import type { ResolveWidgetTemplate } from "../../../contracts/widgets/widget-template";
-import { readOnlyForkExtension } from "./fork-continuation";
+import { readOnlyForkExtension, refusalExtension } from "./fork-continuation";
 import { createCakeSystemPromptExtension } from "./cake-system-prompt-extension";
 import { formatUnknown } from "./tool-projection";
 import { toolFailureMessage } from "./tool-error-text";
@@ -336,6 +336,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
                 ? []
                 : [fixedSystemPromptExtension(savedInstructions)]),
               ...(options.fork?.readOnly ? [readOnlyForkExtension] : []),
+              ...(chatSource ? [refusalExtension(chatSource.refusal)] : []),
             ],
           }),
   });

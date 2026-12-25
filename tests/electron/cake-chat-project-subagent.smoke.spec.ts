@@ -406,7 +406,7 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     );
     const coordinatorContext = JSON.stringify(coordinatorRequests);
     expect(coordinatorContext).toContain("Compare Godot and Three.js game-development workflows");
-    expect(coordinatorContext).toContain("Worker provenance:");
+    expect(coordinatorContext).toContain("[Full agent response](cake://");
     expect(coordinatorContext).toContain("Game-development workflow comparison");
     const workerContext = JSON.stringify(workerRequests);
     expect(workerContext).toContain("PROJECT_CONTEXT_SENTINEL");

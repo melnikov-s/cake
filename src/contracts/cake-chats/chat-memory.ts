@@ -107,6 +107,8 @@ export const ChatMessage = Schema.Struct({
   sourceSessionId: identity,
   /** ID in the source session, and in `cake://session/<chat>?message=<id>` links. */
   messageId: Schema.optionalKey(identity),
+  /** What the agent said on the way to its reply, or before it was stopped. No fork starts here. */
+  interim: Schema.optionalKey(Schema.Literal(true)),
   subjectId: ChatSubjectId,
 });
 export interface ChatMessage extends Schema.Schema.Type<typeof ChatMessage> {}

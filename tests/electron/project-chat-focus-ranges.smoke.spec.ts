@@ -199,13 +199,9 @@ test("Project Chat Focus keeps complete A ranges live, while switching and after
       reloaded.transcript.getByText("First A reply is streaming and now complete."),
     ).toBeVisible();
     await expect(reloaded.transcript.getByText("Answer for bravo.")).toHaveCount(0);
+    // Focus shows the saved dialogue. The work behind it is in the chat.
     const logs = reloaded.transcript.locator('[data-slot="activity-group"]');
-    await expect(logs).toHaveCount(2);
-    for (const log of await logs.all()) {
-      if ((await log.getAttribute("open")) === null) await log.locator("summary").click();
-    }
-    await expect(logs.getByRole("button", { name: /todos\.read/ })).toBeVisible();
-    await expect(logs.getByRole("button", { name: /projects\.list/ })).toBeVisible();
+    await expect(logs).toHaveCount(0);
     await reloaded.transcript.evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await reloaded.pane.screenshot({
       path: info.outputPath("focus-reloaded-ranges.png"),
@@ -213,6 +209,12 @@ test("Project Chat Focus keeps complete A ranges live, while switching and after
     });
     await reloaded.pane.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(reloaded.transcript.getByText("Answer for bravo.")).toBeVisible();
+    await expect(logs).toHaveCount(2);
+    for (const log of await logs.all()) {
+      if ((await log.getAttribute("open")) === null) await log.locator("summary").click();
+    }
+    await expect(logs.getByRole("button", { name: /todos\.read/ })).toBeVisible();
+    await expect(logs.getByRole("button", { name: /projects\.list/ })).toBeVisible();
   } finally {
     for (const response of requests.values()) if (!response.writableEnded) response.end();
     await app?.close();

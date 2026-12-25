@@ -4,17 +4,17 @@ For the dialogue of permanent chats, not arbitrary transcript or database access
 
 ## Subjects
 
-Every message belongs to one to-do or topic. A topic has no open or closed state, and one without messages disappears. `memory.set-subject` files the current message; pass `turnIds` to move earlier ones. `todos.promote-topic` turns a topic into a to-do and moves its messages there.
+Every message belongs to one to-do or topic. A topic has no open or closed state, and one without messages disappears. `memory.set-subject` files the current message, or your answer to a worker's report; pass `turnIds` to move earlier ones. `todos.promote-topic` turns a topic into a to-do and moves its messages there.
 A to-do's dialogue is shared: the project's chat also sees what global Cake Chat filed under it. A side chat's messages stay out of the main chat's memory until it is merged.
 
 ## Finding and reading
 
 - `memory.search {query, subjectId?, project?, on? | from?, to?}` finds messages by any of the words, best match first. No match is not proof of absence; try other words.
 - `memory.discussed {on | from, to, project?}` lists the subjects of a day or period. Days are the user's, in their time zone.
-- `memory.read {subjectId, before?}` starts with the latest messages. Page with `before` until it is absent before you claim that something was never said.
+- `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. Page with `before` until it is absent before you claim that something was never said.
 - `memory.source {ref}` reads the session behind a message, with tool calls and reasoning. Continue with `before` or `after`; pass `itemId` and `nextOffset` for the rest of a long item.
 
-Project Chat looks in its own project unless you pass `project`. Global Cake Chat must name a project, or `cake-chat` for its own history. Reading another project's history does not change where you may send messages or start work.
+Project Chat looks in its own project unless you pass `project`. Global Cake Chat must always name a project, or `cake-chat` for its own history. Reading another project's history does not change where you may send messages or start work.
 
 ## Older history
 

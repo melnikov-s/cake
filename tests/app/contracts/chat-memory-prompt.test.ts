@@ -44,6 +44,18 @@ describe("chat memory prompt", () => {
       "Read its latest messages with memory.read {subjectId} before answering.",
     );
   });
+  it("names the pick of a Project Chat, or says that it has none", () => {
+    const text = (currentPick?: string | null) =>
+      chatMemoryBaseline({
+        clock,
+        openTodos: [],
+        recent: [],
+        ...(currentPick === undefined ? null : { currentPick }),
+      });
+    expect(text("todo-a")).toContain("Current pick: todo-a.");
+    expect(text(null)).toContain("Current pick: none.");
+    expect(text()).not.toContain("Current pick");
+  });
   it("does not claim a compaction in a new chat", () => {
     expect(chatMemoryBaseline({ clock, openTodos: [], recent: [] })).not.toContain("compacted");
   });

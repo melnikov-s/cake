@@ -72,13 +72,16 @@ describe("finding past dialogue", () => {
         yield* everywhere;
         for (const message of [
           yield* failure(recall.search(from(cakeChat), { query: "toolbar" })),
+          yield* failure(
+            recall.search(from(cakeChat), { query: "toolbar", subjectId: "topic-bakery" }),
+          ),
           yield* failure(recall.discussed(from(cakeChat), { on: "yesterday" })),
           yield* failure(recall.search(from(chat), { query: "toolbar", project: "Nothing" })),
         ])
           for (const choice of ['"Cake" (/work/cake)', '"Bakery" (/work/bakery)', "cake-chat"])
             expect(message).toContain(choice);
-        // A subject belongs to one project, so it is enough.
-        const { matches } = yield* recall.search(from(cakeChat), {
+        // In a Project Chat a subject says which project it is.
+        const { matches } = yield* recall.search(from(chat), {
           query: "toolbar",
           subjectId: "topic-bakery",
         });

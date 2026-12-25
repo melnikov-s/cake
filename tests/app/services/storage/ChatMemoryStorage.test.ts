@@ -26,6 +26,8 @@ const newTopic = (id: string, title = `Topic ${id}`): ChatSubjectTarget => ({
   title,
 });
 
+const sameTurn = { _tag: "SameTurn", otherwise: topic("main") } as const;
+
 const directory = Effect.acquireRelease(
   Effect.promise(() => mkdtemp(join(tmpdir(), "cake-chat-memory-"))),
   (path) => Effect.promise(() => rm(path, { force: true, recursive: true })),
@@ -277,10 +279,62 @@ describe("ChatMemoryStorage", () => {
     withMemory((memory) =>
       Effect.gen(function* () {
         const current = Effect.map(memory.currentSubject({ chatId }), (subject) => subject?.id);
-        yield* memory.save([user("t1", 10, newTopic("main")), reply("opened", 20, todo)]);
+        yield* memory.save([user("t1", 10, newTopic("main"))]);
+        yield* memory.placeTurn({ chatId }, { id: "opened", at: 15, opened: true }, todo);
+        yield* memory.save([reply("opened", 20, sameTurn)]);
         expect(yield* current).toBe(todoId);
         yield* memory.save([user("t2", 30, newTopic("later")), reply("t1", 40, todo)]);
         expect(yield* current).toBe("topic-later");
+      }),
+    ),
+  );
+
+  it.effect(
+    "files the answer to a report where its turn was placed, not as the user's subject",
+    () =>
+      withMemory((memory) =>
+        Effect.gen(function* () {
+          const scope = { chatId };
+          yield* memory.save([user("t1", 10, newTopic("main"))]);
+          const place = (target: ChatSubjectTarget) =>
+            memory.placeTurn(scope, { id: "report", at: 15 }, target);
+          expect(yield* place(newTopic("first"))).toMatchObject({
+            title: "Topic first",
+            messageCount: 0,
+          });
+          yield* place(newTopic("second"));
+          yield* memory.save([
+            { ...reply("report", 20, sameTurn), interim: true },
+            reply("report-2", 21, sameTurn, { turnId: "report" }),
+          ]);
+          expect(yield* memory.subjects(["topic-first"])).toEqual([]);
+          expect(yield* memory.subjects(["topic-second"])).toMatchObject([{ messageCount: 2 }]);
+          expect(yield* memory.currentSubject(scope)).toMatchObject({ id: "topic-main" });
+          expect(yield* memory.turns(scope, ["report", "missing"])).toEqual(["report"]);
+
+          // Moving it later leaves nothing behind.
+          yield* memory.file(scope, ["report"], topic("main"));
+          yield* memory.save([reply("report-3", 30, sameTurn, { turnId: "report" })]);
+          expect(ids(yield* memory.recentSubjects(scope, 10))).toEqual(["topic-main"]);
+          const recreated = yield* place(newTopic("second"));
+          expect(recreated).toMatchObject({ messageCount: 3 });
+        }),
+      ),
+  );
+
+  it.effect("no longer calls a message a step once it turns out to end the reply", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const steps = Effect.map(memory.sourceMessages("s1"), (messages) =>
+          messages.map(({ interim }) => interim),
+        );
+        const message = reply("t1", 20, newTopic("main"));
+        yield* memory.save([{ ...message, interim: true }]);
+        expect(yield* steps).toEqual([true]);
+        yield* memory.save([message]);
+        expect(yield* steps).toEqual([undefined]);
+        yield* memory.save([{ ...message, interim: true }]);
+        expect(yield* steps).toEqual([undefined]);
       }),
     ),
   );

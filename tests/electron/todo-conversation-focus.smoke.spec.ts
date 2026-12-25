@@ -1,10 +1,13 @@
-import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
-import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
+import {
+  findVisualCaptureScenario,
+  taskRailsDialogue,
+} from "../../scripts/visual-capture/scenarios";
+import { seedPermanentChat } from "../helpers/permanentChat";
 import { openCakeChat, showTodos } from "./fixtures/workspace-navigation";
 import { inDisplayOrder } from "./fixtures/transcript-order";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
@@ -31,12 +34,7 @@ for (const global of [false, true])
       // copy, so each title names one global to-do.
       application.data.projects[0].todos = emptyProjectTodos();
       await writeFile(file, JSON.stringify(application));
-      const hash = createHash("sha256").update(paths.project).digest("hex");
-      await cp(
-        join(paths.cakeHome, "pi", "project-chats", hash),
-        join(paths.cakeHome, "pi", "global-chat"),
-        { recursive: true },
-      );
+      await seedPermanentChat(paths.cakeHome, taskRailsDialogue);
     }
     const app = await electron.launch({
       args: [repository],

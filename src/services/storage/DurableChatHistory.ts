@@ -22,6 +22,8 @@ interface DurableChatMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: number;
+  /** Said before a tool call, or before the reply was stopped. */
+  readonly interim?: true;
   /** What its label said. Absent when the message continues the one before it. */
   readonly label?: DurableChatLabel;
 }
@@ -189,6 +191,7 @@ function labelOf(labels: Labels, entryId: string, at: number): DurableChatLabel 
 
 const presentation = /^<cake-input-presentation>([^\n]*)<\/cake-input-presentation>\n/;
 const hiddenLabel = /<cake-todo>\s*\{[^<]*\}\s*<\/cake-todo>\s*/g;
+const unfinishedLabel = /^\s*<cake-todo>[^\n]*$/;
 const isText = Schema.is(Schema.String);
 const textOf = (content: typeof TextBlocks.Type) =>
   isText(content)
@@ -211,11 +214,11 @@ function humanText(content: typeof TextBlocks.Type): string | undefined {
   const names = [...input.files.flatMap(({ name }) => name ?? []), ...input.imageNames];
   return words.trim() ? words : names.length ? `[Attached: ${names.join(", ")}]` : words;
 }
-/** A finished reply without its hidden label, or undefined for a step before a tool call. */
-function replyText({ content, stopReason }: typeof Message.Type): string | undefined {
-  if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "length") return;
-  return textOf(content).replace(hiddenLabel, "").trimStart();
-}
+/** What the agent said, without its hidden label, which a stopped reply can end in. */
+const replyText = ({ content }: typeof Message.Type) =>
+  textOf(content).replace(hiddenLabel, "").replace(unfinishedLabel, "").trimStart();
+const isInterim = ({ stopReason }: typeof Message.Type) =>
+  stopReason !== undefined && stopReason !== "stop" && stopReason !== "length";
 
 const PAGE = 500;
 const decodeRow = Schema.decodeUnknownSync(
@@ -254,21 +257,25 @@ const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: Database
       }
       for (const { sourceEntryId, ...message } of entry.data?.messages ?? []) {
         const text = message.role === "user" ? textOf(message.content) : replyText(message);
-        if (text === undefined || (message.role !== "user" && message.role !== "assistant"))
-          continue;
-        add({ entryId: sourceEntryId, role: message.role, text, createdAt: message.timestamp });
+        if (message.role !== "user" && message.role !== "assistant") continue;
+        add({
+          entryId: sourceEntryId,
+          role: message.role,
+          text,
+          createdAt: message.timestamp,
+          ...(isInterim(message) ? { interim: true } : null),
+        });
       }
       const message = entry.model?.find(({ role }) => role === "user" || role === "assistant");
       if (!message) continue;
       if (message.role === "assistant") {
-        const text = replyText(message);
-        if (text === undefined) continue;
         add({
           entryId,
           ...(turnEntryId === undefined ? null : { turnEntryId }),
           role: "assistant",
-          text,
+          text: replyText(message),
           createdAt: message.timestamp,
+          ...(isInterim(message) ? { interim: true } : null),
         });
         continue;
       }

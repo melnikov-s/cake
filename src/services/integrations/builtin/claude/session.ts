@@ -61,7 +61,7 @@ import {
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import { writePruned } from "./prune";
-import { answerClaude, cakeServer, refuseEdits } from "./tools";
+import { answerClaude, cakeServer, refusals } from "./tools";
 
 /** Cake manages worktrees, and has no plan approval. */
 const unavailableTools = ["EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode"];
@@ -492,7 +492,9 @@ export class ClaudeSession implements IntegrationSession {
       allowDangerouslySkipPermissions: true,
       canUseTool: answerClaude(tools),
       disallowedTools: unavailableTools,
-      ...(this.#request.readOnly ? { hooks: refuseEdits } : null),
+      ...(this.#request.readOnly || this.#request.refusal
+        ? { hooks: refusals(this.#request) }
+        : null),
       includePartialMessages: true,
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
       systemPrompt: {

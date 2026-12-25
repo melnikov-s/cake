@@ -7,7 +7,11 @@ import {
   type ChatSubjectView,
 } from "../../contracts/cake-chats/chat-memory";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
+import {
+  CAKE_CHAT_TODO_SCOPE,
+  projectTodoRecommendationItem,
+  type ProjectTodo,
+} from "../../contracts/projects/project-todos";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { UNKNOWN_TODO_TITLE, UNTITLED_TOPIC_TITLE } from "../../utils/topic-title";
@@ -113,8 +117,15 @@ export const baselineSubjects = Effect.fn("ChatMemory.baselineSubjects")(functio
       scope.sideChatId,
     )).map((subject) => [subject.id, subject]),
   );
+  const project = (yield* ApplicationState)
+    .snapshot()
+    .projects.find(({ path }) => path === todoScope);
+  const pick = project?.todoRecommendation;
   return {
     openTodos: open.map((todo) => todoView(todo, discussed.get(todo.id))),
+    ...(project
+      ? { currentPick: (pick && projectTodoRecommendationItem(open, pick)?.id) ?? null }
+      : null),
     recent: yield* memory
       .recentSubjects(scope, RECENT_SUBJECTS)
       .pipe(Effect.flatMap(describeSubjects)),
@@ -140,8 +151,6 @@ export interface DialogueMessage {
   readonly messageId?: string;
   readonly text: string;
   readonly createdAt: number;
-  /** The subject is already known, for example because the user opened a to-do. */
-  readonly subject?: ChatSubjectTarget;
 }
 
 const currentTarget = Effect.fn("ChatMemory.currentTarget")(function* (scope: ChatScope) {
@@ -156,7 +165,13 @@ const currentTarget = Effect.fn("ChatMemory.currentTarget")(function* (scope: Ch
  * set another subject, a message continues the current one. */
 export const rememberUserMessage = Effect.fn("ChatMemory.rememberUserMessage")(function* (
   scope: ChatScope,
-  { subject, ...message }: DialogueMessage,
+  {
+    subject,
+    ...message
+  }: DialogueMessage & {
+    /** Already known, because the user wrote from a to-do. */
+    readonly subject?: ChatSubjectTarget;
+  },
 ) {
   yield* (yield* ChatMemoryStorage).save([
     {
@@ -169,11 +184,11 @@ export const rememberUserMessage = Effect.fn("ChatMemory.rememberUserMessage")(f
   ]);
 });
 
-/** A reply stays with the message it answers. A reply to an automatic input, which is not
- * dialogue itself, goes to `subject`, or else to the current one. */
+/** What the agent said stays with the message it answers. An automatic input is not dialogue
+ * itself. The answer to one goes where its turn was placed, or else to the current subject. */
 export const rememberReply = Effect.fn("ChatMemory.rememberReply")(function* (
   scope: ChatScope,
-  { subject, ...message }: DialogueMessage & { readonly messageId: string },
+  message: DialogueMessage & { readonly messageId: string; readonly interim?: true },
 ) {
   yield* (yield* ChatMemoryStorage).save([
     {
@@ -181,7 +196,7 @@ export const rememberReply = Effect.fn("ChatMemory.rememberReply")(function* (
       ...message,
       key: `${message.sourceSessionId}:${message.messageId}`,
       role: "assistant",
-      subject: { _tag: "SameTurn", otherwise: subject ?? (yield* currentTarget(scope)) },
+      subject: { _tag: "SameTurn", otherwise: yield* currentTarget(scope) },
     },
   ]);
 });

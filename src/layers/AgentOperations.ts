@@ -22,6 +22,7 @@ import type {
   ProjectCakeOperations,
   CoordinatorCakeOperations,
 } from "../contracts/agent/cake-operation-api";
+import type { CakeOperationDefinition } from "../contracts/agent/cake-operation";
 import type { CakeOperationOptions } from "../contracts/agent/cake-operation-options";
 import {
   artifactRecordSchema,
@@ -206,12 +207,36 @@ const interviewOperations = (
       })
     : [];
 
+/** What an agent needs to say where a to-do stands. */
+const evidence = new Set([
+  "todos.read",
+  "messages.read",
+  "memory.read",
+  "memory.search",
+  "memory.discussed",
+  "memory.source",
+]);
+const refusable = (
+  operation: CakeOperationDefinition,
+  refusal: () => Promise<string | undefined>,
+): CakeOperationDefinition =>
+  evidence.has(operation.command)
+    ? operation
+    : {
+        ...operation,
+        async execute(input, context) {
+          const reason = await refusal();
+          if (reason) throw new Error(reason);
+          return operation.execute(input, context);
+        },
+      };
+
 export function coordinatorCakeOperations(
   options: CakeOperationOptions,
 ): CoordinatorCakeOperations {
   const control = options.globalControl;
   if (!control) throw new Error("The coordinator control is unavailable");
-  const { chatMemory } = options;
+  const { chatMemory, chatSource } = options;
   return (bridge, access) => {
     const definitions = [
       ...withChatContextLimit(
@@ -300,9 +325,12 @@ export function coordinatorCakeOperations(
         !options.allowedCakeOperations ||
         options.allowedCakeOperations.includes(operation.command),
     );
-    return [
+    const offered = [
       ...(chatMemory ? withFiledWork(definitions, chatMemory) : definitions),
       ...(options.allowBlockingUserInput ? interviewOperations(options, bridge) : []),
     ];
+    return chatSource && !access?.fullControl
+      ? offered.map((operation) => refusable(operation, chatSource.refusal))
+      : offered;
   };
 }

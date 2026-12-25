@@ -9,7 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { Option, Schema } from "effect";
 import type { InterviewDefinition } from "../../../../contracts/interviews/interview";
-import type { IntegrationTool, Options } from "../../../../integration-sdk";
+import type { IntegrationTool, OpenSessionRequest, Options } from "../../../../integration-sdk";
 import type { AcpElicitationRequest, AcpMcpHttpServer, AcpPermissionRequest } from "./acp";
 import { stripToolSummary } from "./conversation";
 
@@ -165,15 +165,19 @@ const FieldProperty = Schema.Struct({
 const decodeFormSchema = Schema.decodeUnknownOption(FormSchema);
 const decodeFieldProperty = Schema.decodeUnknownOption(FieldProperty);
 const askQuestionId = /^q\d+$/;
+/** ACP tool kinds that write to disk. A shell command is `execute`. */
+const changesFiles: ReadonlySet<string> = new Set(["edit", "delete", "move"]);
 
 /**
  * Handles `session/request_permission` from `agy acp`:
  * - Native `interaction_*` questions go to Cake's interview card.
- * - Tool approval requests are auto-approved, matching Cake's full-access model.
+ * - Tool approval requests are auto-approved, matching Cake's full-access model, except that a
+ *   read-only session refuses to change files.
  */
 export async function answerPermission(
   host: Pick<ToolHost, "tools" | "stopped">,
   request: AcpPermissionRequest,
+  { readOnly, refusal }: Pick<OpenSessionRequest, "readOnly" | "refusal"> = {},
 ): Promise<{
   readonly outcome:
     | { readonly outcome: "selected"; readonly optionId: string }
@@ -227,6 +231,17 @@ export async function answerPermission(
       // Stopped or closed.
     }
     return { outcome: { outcome: "cancelled" } };
+  }
+
+  const edits = changesFiles.has(toolCall.kind ?? "");
+  if (
+    (readOnly && edits) ||
+    ((edits || toolCall.kind === "execute") && (await refusal?.()) !== undefined)
+  ) {
+    const refusal = options.find((option) => option.kind?.startsWith("reject"));
+    return refusal
+      ? { outcome: { outcome: "selected", optionId: refusal.optionId } }
+      : { outcome: { outcome: "cancelled" } };
   }
 
   const chosen =

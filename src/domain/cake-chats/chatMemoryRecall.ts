@@ -33,7 +33,8 @@ export interface RecallContext extends FilingContext {
 }
 
 const MATCHES = 10;
-const MESSAGES = 20;
+/** Includes what the agent said on the way to its replies, so one long turn can fill a page. */
+const MESSAGES = 40;
 const SUBJECTS = 100;
 /** Text on one page, so that reading a long subject cannot fill the context at once. */
 const PAGE_CHARS = 20_000;
@@ -103,12 +104,18 @@ export const presentSubject = (
     : { lastDiscussed: chatDate(view.lastDiscussedAt, clock) }),
 });
 
-const messageRow = Effect.fnUntraced(function* (scope: ChatScope, clock: ChatClock) {
+const messageRow = Effect.fnUntraced(function* (
+  scope: ChatScope,
+  clock: ChatClock,
+  shown: readonly ChatMessage[],
+) {
+  const asked = new Set(shown.flatMap(({ role, turnId }) => (role === "user" ? [turnId] : [])));
   const names = new Map((yield* memories()).map(({ chatId, name }) => [chatId, name]));
   return ({ role, createdAt, turnId, chatId, messageId, sourceSessionId }: ChatMessage) => ({
     role,
     at: chatDate(createdAt, clock),
-    ...(role === "user" && turnId ? { turnId } : null),
+    // The answer to an automatic input has no user message that could name the turn.
+    ...(turnId && (role === "user" || !asked.has(turnId)) ? { turnId } : null),
     ...(messageId ? { ref: messageReference(chatId, messageId) } : { sessionId: sourceSessionId }),
     ...(chatId === scope.chatId ? null : { chat: names.get(chatId) ?? "a removed project" }),
   });
@@ -122,7 +129,7 @@ const subjectViews = Effect.fnUntraced(function* (ids: readonly string[], scope:
   return new Map<string, ChatSubjectView>(views.map((view) => [view.id, view]));
 });
 
-/** A subject belongs to one project, so naming it is enough even in Cake Chat. */
+/** A subject belongs to one project, so naming it says which. */
 const memoryOfSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId: string) {
   const [subject] = yield* (yield* ChatMemoryStorage).subjects([subjectId], scope.sideChatId);
   if (!subject) return yield* fail("search", `No messages are filed under ${subjectId}`);
@@ -140,7 +147,8 @@ export const search = Effect.fn("ChatMemory.search")(function* (
   const memory = yield* ChatMemoryStorage;
   const clock = yield* clockOf(context);
   const { scope, name } =
-    subjectId && project === undefined
+    // Cake Chat belongs to no project, so it always has to name one.
+    subjectId && project === undefined && context.scope.chatId !== CAKE_CHAT_SESSION_ID
       ? yield* memoryOfSubject(context.scope, subjectId)
       : yield* resolveMemory(context.scope, project);
   const period = yield* resolvePeriod(days, clock);
@@ -159,7 +167,11 @@ export const search = Effect.fn("ChatMemory.search")(function* (
   }))
     .filter(({ message }) => !message.turnId || !executing.has(message.turnId))
     .slice(0, limit);
-  const row = yield* messageRow(context.scope, clock);
+  const row = yield* messageRow(
+    context.scope,
+    clock,
+    matches.map(({ message }) => message),
+  );
   const views = yield* subjectViews(
     [...new Set(matches.map(({ message }) => message.subjectId))],
     scope,
@@ -247,7 +259,7 @@ export const read = Effect.fn("ChatMemory.read")(function* (
   // Read again, so that the cursor continues where this page ends.
   const page =
     count < full.messages.length ? yield* memory.subjectMessages({ ...input, limit: count }) : full;
-  const row = yield* messageRow(scope, clock);
+  const row = yield* messageRow(scope, clock, page.messages);
   return {
     subject: presentSubject(view, clock),
     timeZone: clock.timeZone,

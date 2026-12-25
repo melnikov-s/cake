@@ -102,7 +102,11 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
     }
     if (human.includes(recall)) {
       if (last?.role !== "tool")
-        return cake("memory.search", { subjectId: todoId, query: "cobalt retention policy" });
+        return cake("memory.search", {
+          subjectId: todoId,
+          project,
+          query: "cobalt retention policy",
+        });
       requestChecks.globalFoundBoth =
         result.includes("21 days") &&
         result.includes("initial draft cobalt is 90 days") &&

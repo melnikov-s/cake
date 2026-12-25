@@ -125,6 +125,7 @@ const parentAndFork = async () => {
       address: "cake-chat",
       instructions,
       editsFiles: true,
+      refusal: async () => undefined,
       continueElsewhere: () => false,
       setModel: async () => undefined,
     },

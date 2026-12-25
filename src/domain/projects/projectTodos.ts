@@ -172,6 +172,26 @@ export const ofSession = Effect.fn("ProjectTodos.ofSession")(function* (sessionI
   return (yield* owners(snapshot(), sessionId, todoArchive))[0]?.item;
 });
 
+/** The to-do a subagent works for, open or done. */
+export const ofSubagent = Effect.fn("ProjectTodos.ofSubagent")(function* (
+  parentSessionId: string,
+  handleId: string,
+) {
+  const { snapshot, todoArchive } = yield* ApplicationState;
+  const key = JSON.stringify(["worker", parentSessionId, handleId]);
+  for (const { scope, todos } of todoLists(snapshot())) {
+    if (!todos) continue;
+    const open = todos.items.find((item) => projectTodoResultKeys(item).includes(key));
+    if (open) return open;
+    if (!todoArchive || !todos.archiveRevision) continue;
+    const [done] = yield* todoArchive
+      .byTargets({ scope, revision: todos.archiveRevision }, [key], 1)
+      .pipe(mapError);
+    if (done) return done;
+  }
+  return undefined;
+});
+
 const ownershipError = (sessionId: string, existing: readonly Owner[]) =>
   error(
     `Project Session ${sessionId} already belongs to ${existing

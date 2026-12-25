@@ -298,9 +298,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await page.getByRole("combobox", { name: "Message Project Chat" }).fill("Not yet, thanks.");
     await companion.getByRole("button", { name: "Send", exact: true }).click();
     await expect(companion.getByText("I’ll leave the task open.", { exact: true })).toBeVisible();
-    expect(requests[7]).toContain(
-      `<cake-task-context todoId=\\"${todo.id}\\" mode=\\"selected\\"/>`,
-    );
+    expect(requests[7]).toContain(`Current subject: to-do ${todo.id}`);
     expect(await taskFields()).toEqual(todo);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();

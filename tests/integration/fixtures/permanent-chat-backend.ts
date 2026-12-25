@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
@@ -125,6 +126,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 const systemOf = ({ messages }: Request) => textOf(messages[0]?.content);
 const lastUser = ({ messages }: Request) =>
   textOf(messages.findLast(({ role }) => role === "user")?.content);
+/** A model step that says something and then calls Cake. */
+const sayAndCall = (text: string, id: string, invocation: Parameters<typeof fixtureCakeCall>[1]) =>
+  fixtureTextReply(text).split("\n\n")[0] + "\n\n" + fixtureCakeCall(id, invocation);
 /** Everything the first request sent is at the start of the second, byte for byte. */
 const assertPrefix = (earlier: Request, later: Request) => {
   assert.equal(JSON.stringify(later.tools), JSON.stringify(earlier.tools));
@@ -796,6 +800,195 @@ const holding = Effect.fn("Test.holding")(function* (chat: CakeSessionHandle, te
   return turnId;
 });
 
+/** What the agent says is saved while it works, and an answer to a report goes where it belongs. */
+const spoken = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  const memory = yield* ChatMemoryStorage;
+  const said = Effect.map(saved, (messages) =>
+    messages.map(({ role, text, interim }) => `${role}${interim ? " (step)" : ""}: ${text}`),
+  );
+
+  // Text before a tool call is saved while the reply goes on, and stays when it is stopped.
+  script.push({ reply: sayAndCall("The cookie expires.", "look", { command: "todos.list" }) });
+  script.push({ reply: "", hold: true });
+  yield* chat.prompt("Why does the login fail?");
+  yield* until("the step is saved", said, (all) =>
+    all.includes("assistant (step): The cookie expires."),
+  );
+  assert.equal((yield* sessions.currentTurnIds(target)).length, 1);
+  yield* chat.abort({ by: "user" });
+  yield* until("stopped", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+  yield* idle;
+  assert.deepEqual(yield* said, [
+    "user: Why does the login fail?",
+    "assistant (step): The cookie expires.",
+  ]);
+  const found = yield* memory.search({ scope, query: "cookie", limit: 5 });
+  assert.equal(found.length, 1);
+
+  // A finished reply is not a step, and nothing is saved twice.
+  script.push({ reply: sayAndCall("Checking the list.", "again", { command: "todos.list" }) });
+  say("It is the cookie.");
+  yield* send(chat, "Go on");
+  assert.deepEqual((yield* said).slice(2), [
+    "user: Go on",
+    "assistant (step): Checking the list.",
+    "assistant: It is the cookie.",
+  ]);
+  step("steps of a reply");
+
+  // Only a finished reply can be forked after.
+  script.push({ reply: sayAndCall("Halfway there.", "half", { command: "todos.list" }) });
+  script.push({ reply: "", hold: true });
+  yield* chat.prompt("One more thing");
+  yield* until("the second step is saved", said, (all) =>
+    all.includes("assistant (step): Halfway there."),
+  );
+  const options = yield* sessions.currentOptions!(chatId, target);
+  const { fork, sideChatId } = yield* startSideChat({
+    chatId,
+    place: {
+      workingDirectory: options.runtime.cwd,
+      sessionDirectory: options.runtime.sessionDir,
+    },
+    configuration: choose(first),
+    title: "Aside",
+  });
+  const answer = (yield* saved).find(({ text }) => text === "It is the cookie.");
+  assert.equal(fork._tag === "Forked" && fork.messageId, answer?.messageId);
+  yield* chat.abort({ by: "user" });
+  yield* until("stopped again", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+  yield* idle;
+  // What the side chat has from its parent is not its own dialogue.
+  const side = yield* sessions.acquire({
+    ...options,
+    runtime: { ...options.runtime, sessionId: sideChatId },
+  });
+  say("Yes, aside.");
+  yield* side.prompt("Is this aside?");
+  yield* until(
+    "side idle",
+    sessions.currentTurnIds({ ...target, sessionId: sideChatId }),
+    (ids) => ids.length === 0,
+  );
+  assert.deepEqual(
+    (yield* memory.sideChatMessages({ chatId, sideChatId })).map(({ text }) => text),
+    ["Is this aside?", "Yes, aside."],
+  );
+  step("forks skip steps");
+
+  // The agent files its answer to a report, and the user's own subject stays.
+  const login = "00000000-0000-4000-8000-0000000000b1";
+  script.push({
+    reply: fixtureCakeCall("holidays", {
+      command: "memory.set-subject",
+      input: { newTopic: "Holidays" },
+    }),
+  });
+  yield* send(chat, "Now the holidays");
+  const report = (reply: string, details: typeof researchOrigin) =>
+    Effect.gen(function* () {
+      say(reply);
+      yield* chat.submit({
+        turnId: crypto.randomUUID(),
+        text: "Worker report: all checks pass",
+        delivery: "prompt",
+        attachments: [],
+        markdown: false,
+        internal: { _tag: "SubagentCompletion", details },
+      });
+      yield* idle;
+      return (yield* saved).find(({ text }) => text === reply)?.subjectId;
+    });
+  script.push({
+    reply: fixtureCakeCall("login", { command: "memory.set-subject", input: { todoId: login } }),
+  });
+  assert.equal(yield* report("The login page works.", researchOrigin), login);
+  script.push({
+    reply: fixtureCakeCall("new", {
+      command: "memory.set-subject",
+      input: { newTopic: "Release checks" },
+    }),
+  });
+  const checks = yield* report("The checks are fine.", researchOrigin);
+  assert.deepEqual(
+    (yield* memory.subjects([checks ?? ""])).map(({ title }) => title),
+    ["Release checks"],
+  );
+  assert.equal((yield* memory.currentSubject(scope))?.title, "Holidays");
+
+  // A report from the worker of a to-do needs no filing.
+  const worker = { ...researchOrigin, handleId: "10000000-0000-4000-8000-000000000003" };
+  yield* (yield* ApplicationState).transact((state) =>
+    Effect.succeed({
+      ...state,
+      projects: state.projects.map((item) => ({
+        ...item,
+        todos: {
+          ...emptyProjectTodos(),
+          ...item.todos,
+          items: (item.todos?.items ?? []).map((entry) =>
+            entry.id === login
+              ? {
+                  ...entry,
+                  associations: [
+                    {
+                      kind: "subagent" as const,
+                      parentSessionId: chatId,
+                      handleId: worker.handleId,
+                      title: "Login worker",
+                    },
+                  ],
+                }
+              : entry,
+          ),
+        },
+      })),
+    }),
+  );
+  assert.equal(yield* report("The login worker is done.", worker), login);
+  yield* send(chat, "Where were we?");
+  assert.match(lastUser(request()), /Current subject: topic topic-\w+ "Holidays"/);
+  step("answers to reports");
+
+  // Recommended next only opens a discussion, until the user answers.
+  const shell = (id: string) =>
+    fixtureCakeCall(id, { command: `touch ${id}` }).replace('"name":"cake"', '"name":"bash"');
+  const results = (from: Request) =>
+    from.messages.filter(({ role }) => role === "tool").map((message) => JSON.stringify(message));
+  script.push({ reply: shell("refused-shell") });
+  script.push({
+    reply: fixtureCakeCall("refused", {
+      command: "todos.recommend",
+      input: { id: login, reason: "Again" },
+    }),
+  });
+  script.push({
+    reply: fixtureCakeCall("read", { command: "memory.read", input: { subjectId: login } }),
+  });
+  say("Shall I start?");
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "The user opened Recommended next to discuss this to-do.",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "RecommendedTodo", todoId: login, title: "Fix the login page" },
+  });
+  yield* idle;
+  const [shellResult, recommendResult, readResult] = results(request()).slice(-3);
+  assert.match(shellResult ?? "", /Recommended next opens a read-only discussion/);
+  assert.match(recommendResult ?? "", /Recommended next opens a read-only discussion/);
+  assert.doesNotMatch(readResult ?? "", /read-only discussion/);
+  assert.ok(!existsSync(join(project, "refused-shell")));
+  script.push({ reply: shell("allowed-shell") });
+  say("Started.");
+  yield* send(chat, "Yes, start");
+  assert.ok(existsSync(join(project, "allowed-shell")));
+  step("recommended to-do");
+});
+
 /** Worker reports, steering, side chats, forks, and a backend that ends during a reply. */
 const interrupted = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
@@ -1012,8 +1205,10 @@ const resumed = Effect.gen(function* () {
     const turn = messages.find((message) => message.text === text)?.turnId;
     return messages.some((message) => message.role === "assistant" && message.turnId === turn);
   });
-  assert.deepEqual(yield* sessions.executingTurnIds(target), []);
+  // The answer is saved just before its turn settles.
+  yield* until("settled", sessions.executingTurnIds(target), (ids) => ids.length === 0);
   assert.equal((yield* saved).filter((message) => message.text === text).length, 1);
+  assert.equal((yield* saved).at(-1)?.interim, undefined);
   assert.equal((yield* sources).length, 1);
   const chat = yield* acquireAvailable(chatId);
   assert.equal(
@@ -1139,6 +1334,7 @@ type Needs = Effect.Services<
   | ReturnType<typeof secondRun>
   | typeof interrupted
   | typeof resumed
+  | typeof spoken
   | typeof forkedWork
   | ReturnType<typeof importedChat>
 >;
@@ -1231,6 +1427,8 @@ try {
   if (process.env.CAKE_TEST_PART === "instructions") {
     await backend(changedInstructions);
     await backend(instructionsAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "spoken") {
+    await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "interruptions") {
     await backend(interrupted);
     server.release();

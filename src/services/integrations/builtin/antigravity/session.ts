@@ -446,7 +446,7 @@ export class AntigravitySession implements IntegrationSession {
         for (const part of parts) this.#showSoon(part);
       },
       onRequestPermission: (request: Parameters<typeof answerPermission>[1]) =>
-        answerPermission(toolHost, request),
+        answerPermission(toolHost, request, this.#request),
       onElicitation: (request: Parameters<typeof answerElicitation>[1]) =>
         answerElicitation(toolHost, request),
       onExit: (reason: string) => {

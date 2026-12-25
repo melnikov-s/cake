@@ -56,6 +56,7 @@ import type { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { describeSubjects, rememberReply, rememberUserMessage, todoTarget } from "./chatMemory";
+import { reportedTodo } from "./chatMemoryFiling";
 import {
   carriedWork,
   compactionNotice,
@@ -91,6 +92,8 @@ interface Current {
   told: ChatGuidance;
   /** The end of the transcript before this session. */
   readonly earlier: Earlier;
+  /** Agent messages that need no saving: they are saved, or older than the running reply. */
+  readonly settledIds: Set<string>;
 }
 interface Earlier {
   readonly parts: readonly UiPart[];
@@ -126,7 +129,36 @@ export interface PermanentChatOptions {
   readonly emit: (event: IntegrationEvent) => void;
 }
 
+const hasId = (part: UiPart) => part.kind === "text" && part.entryId !== undefined;
+/** Names a finished message of the agent the same way in its live row and its saved one. */
+const finished = (part: UiPart) =>
+  part.kind === "text" && part.role === "assistant" && part.status === "complete"
+    ? (part.renderKey ?? part.entryId ?? part.id)
+    : undefined;
+/** The agent's messages in these rows that have an ID, which they get when they are finished. */
+function agentMessages(rows: readonly UiPart[]) {
+  const messages = new Map<
+    string,
+    { texts: string[]; at: number; requestedAt?: number; turnIds: readonly string[] }
+  >();
+  rows.forEach((part, at) => {
+    if (part.kind !== "text" || part.role !== "assistant") return;
+    if (part.entryId === undefined || part.status === "streaming" || !part.text.trim()) return;
+    const known = messages.get(part.entryId);
+    if (known) known.texts.push(part.text);
+    else
+      messages.set(part.entryId, {
+        texts: [part.text],
+        at,
+        ...(part.requestedAt === undefined ? null : { requestedAt: part.requestedAt }),
+        turnIds: part.responseToTurnIds ?? [],
+      });
+  });
+  return messages;
+}
+
 const error = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
+const isUser = (part: UiPart) => part.kind === "text" && part.role === "user";
 const visibleText = (input: IntegrationInput) => input.displayText ?? input.text;
 /** A message's live row and its saved one share this. */
 const messageKey = (part: UiPart) =>
@@ -207,6 +239,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const spawn = yield* FiberSet.makeRuntime<Services>();
   /** One change of session or start of a turn at a time. */
   const gate = yield* Semaphore.make(1);
+  /** One look for unsaved messages at a time. The others then find nothing left to do. */
+  const saving = yield* Semaphore.make(1);
 
   let current: Current | undefined;
   let queue: IntegrationInput[] = [];
@@ -229,6 +263,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   let times: Timeline = noTimeline;
   /** The current session's `earlier` rows, under the subjects they have now. */
   let earlierRows: readonly UiPart[] = [];
+  /** Names the message that the agent finished last, until it is saved. A session gives it an ID a
+   * little later, so each part the session reports is another chance. */
+  let unsaved: string | undefined;
   /** Messages the last snapshot had from the session's file. */
   let savedMessages: ReadonlySet<string> = new Set();
 
@@ -406,6 +443,54 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     return label ? { ...part, ...label } : part;
   };
 
+  /** Saves what the agent said since the reply began, except the message that ends it. */
+  const saveMessages = Effect.fn("PermanentChat.saveMessages")(function* (
+    { source, settledIds }: Current,
+    parts: readonly UiPart[],
+    final?: string,
+  ) {
+    const waiting = waitingRows(parts);
+    const asker = [...running].find(([, { steers }]) => !steers)?.[0];
+    for (const [messageId, { texts, at, requestedAt, turnIds }] of agentMessages(parts)) {
+      if (settledIds.has(messageId) || messageId === final) continue;
+      const asked = parts.slice(0, at).findLast((part) => part.kind === "text" && isUser(part));
+      const question =
+        asked?.kind === "text" && asked.entryId
+          ? yield* memory.message(chatId, asked.entryId)
+          : undefined;
+      const turnId =
+        turnIds.find((id) => running.has(id)) ??
+        // Not every input has a row, so the last one can belong to an older turn.
+        (question?.turnId !== undefined && running.has(question.turnId)
+          ? question.turnId
+          : undefined) ??
+        (asked && waiting.get(asked.id)) ??
+        asker;
+      if (turnId === undefined) continue;
+      yield* rememberReply(memoryScope, {
+        turnId,
+        sourceSessionId: source.sessionId,
+        messageId,
+        text: texts.join("\n\n"),
+        createdAt: requestedAt ?? (yield* now),
+        interim: true,
+      });
+      settledIds.add(messageId);
+    }
+  });
+  const saveSteps = (owner: Current) =>
+    Effect.gen(function* () {
+      const waiting = unsaved;
+      if (waiting === undefined || current !== owner || running.size === 0) return;
+      const { parts } = yield* owner.handle.snapshot();
+      yield* saveMessages(owner, parts);
+      if (unsaved === waiting && parts.some((part) => finished(part) === waiting && hasId(part)))
+        unsaved = undefined;
+    }).pipe(
+      saving.withPermit,
+      Effect.catch((cause) => Effect.logError("Could not save what a permanent chat said", cause)),
+    );
+
   /** Forwards what the session shows. The chat reports turns, queue and streaming by itself. */
   const forward = (owner: Current, update: SessionRuntimeUpdate) => {
     if (closed || current !== owner) return;
@@ -424,6 +509,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         return;
       case "part-updated": {
         if (event.part.kind === "text" && event.part.queuedInput) return;
+        unsaved = finished(event.part) ?? unsaved;
+        if (unsaved !== undefined) spawn(saveSteps(owner));
         // A snapshot overtakes the session's events, so a live row can come after its saved one.
         const message = messageKey(event.part);
         if (message && !message.saved && savedMessages.has(message.key)) return;
@@ -477,6 +564,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         address,
         ...(setup ? { instructions: setup.instructions } : null),
         editsFiles: chatId === CAKE_CHAT_SESSION_ID,
+        refusal: () => promise(refusal),
         continueElsewhere,
         setModel: (model) => promise(configure(model)),
       },
@@ -543,6 +631,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       source,
       setup,
       told,
+      settledIds: new Set(),
       earlier: { ...earlier, ...(old ? { sessionId: old.source.sessionId } : null) },
       ...opened,
     });
@@ -566,6 +655,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       source,
       setup,
       told,
+      settledIds: new Set(),
       earlier: older
         ? {
             ...(yield* page(chat, historyCursor({ source: older.sessionId }))),
@@ -642,6 +732,37 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       Effect.map((receipt) => receipt !== undefined && receipt !== "canceled"),
     );
 
+  /** The user opened a recommended to-do to talk about it. Only what they say next can ask for work. */
+  const refusal = Effect.gen(function* () {
+    for (const [turnId, { input, steers }] of [...running].toReversed()) {
+      const given = yield* originalInput(input);
+      if (given.internal?._tag === "RecommendedTodo")
+        return "Recommended next opens a read-only discussion. Ask the user before acting.";
+      // The agent has not read a steering message that still waits.
+      const read =
+        steers && current?.handle.inputReceipt
+          ? (yield* current.handle.inputReceipt(turnId)) === "consumed"
+          : true;
+      if (isDialogue(given) && read) return undefined;
+    }
+    return undefined;
+  });
+
+  /** Files a turn without a user message under the to-do that it is about. */
+  const placeAutomatic = Effect.fn("PermanentChat.placeAutomatic")(function* (
+    turnId: string,
+    input: RuntimeRecoveryInput,
+  ) {
+    const opened = yield* pickedTodo(input);
+    const subject = opened ?? (yield* reportedTodo(memoryScope, input));
+    if (subject)
+      yield* memory.placeTurn(
+        memoryScope,
+        { id: turnId, at: yield* now, opened: opened !== undefined },
+        subject,
+      );
+  });
+
   /** Gives one input to the current session. The message is saved before the agent can file it. */
   const give = Effect.fn("PermanentChat.give")(function* (item: IntegrationInput, steers: boolean) {
     if (!current) return yield* Effect.fail(new Error("The chat has no session"));
@@ -655,6 +776,20 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const picked = human ? yield* pickedTodo(input) : undefined;
     const read = human && !received ? notes() : Effect.succeed(noNotes);
     const earlier = picked ? undefined : yield* read;
+    if (!steers) {
+      const { parts } = yield* handle.snapshot();
+      // After a restart the reply may have begun, so what follows its request can still be new.
+      const end = received ? parts.findLastIndex(isUser) : parts.length;
+      for (const id of agentMessages(parts.slice(0, Math.max(0, end))).keys())
+        session.settledIds.add(id);
+    }
+    // A session that has it already may have filed it elsewhere.
+    if (!human && !received)
+      yield* placeAutomatic(item.turnId, input).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("An automatic message was not filed under its to-do", cause),
+        ),
+      );
     running.set(item.turnId, { input: item, steers });
     yield* Effect.gen(function* () {
       if (human) yield* remember(input, visibleText(item), source.sessionId, picked);
@@ -837,6 +972,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       )
         yield* memory.forget(chatId, [turnId]);
     }
+    const final = complete?.entryId ?? (reply?.kind === "text" ? reply.entryId : undefined);
+    yield* saveMessages(owner, parts, outcome === "complete" ? final : undefined);
     // The agent had answered before it read this message. That reply ends no turn of its own.
     const earlier = parts.slice(0, request ? parts.indexOf(request) : 0);
     const answered = earlier.findLast(({ kind }) => kind === "text" || kind === "tool");
@@ -871,7 +1008,6 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         messageId: entryId,
         text,
         createdAt: yield* now,
-        subject: yield* pickedTodo(input),
       });
     return {
       stopReason: "stop",
@@ -1143,6 +1279,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     chooseModel: (model: Pick<ChatConfiguration, "provider" | "modelId">) =>
       adjust(model, ["integration", "options", "preset"]),
     sourceIds,
+    /** The Pi model of the next message, for operations that are called from outside a turn. */
+    operationModel: () => {
+      const chosen = configurationNow();
+      return chosen && (chosen.integration ?? "pi") === "pi"
+        ? { provider: chosen.provider, id: chosen.modelId }
+        : undefined;
+    },
     /** Shows what changed in chat memory, such as the note of a merged side chat. */
     refresh: publish,
     current: () => current?.handle,

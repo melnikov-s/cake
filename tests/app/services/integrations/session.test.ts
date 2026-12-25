@@ -1,7 +1,7 @@
 import queuedIntegration from "../../../fixtures/queued-integration";
 import { it } from "@effect/vitest";
 import { expect } from "vitest";
-import { Deferred, Effect, Layer, Queue, Scope, Stream, Fiber } from "effect";
+import { Deferred, Effect, Layer, Queue, type Schema, Scope, Stream, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import type {
   CakeIntegration,
@@ -599,6 +599,30 @@ it("shows who sent a message from another session, only from Cake's own envelope
   expect(
     projectActivity(binding.sessionId, { type: "part-updated", part: parts[0]! }, false),
   ).toMatchObject({ part: { text: "Do this", crossSession: metadata } });
+});
+
+it("names what Cake queued by itself instead of showing its instructions", () => {
+  const waiting = (internal?: Schema.JsonObject) => ({
+    turnId: crypto.randomUUID(),
+    text: "Instructions for the agent",
+    delivery: "follow-up" as const,
+    ...(internal ? { metadata: { internal } } : null),
+  });
+  const out = projectSnapshot(
+    binding,
+    { streaming: true, messages: [], parts: [] },
+    { queue: true },
+    "/repo",
+    [waiting({ _tag: "RecommendedTodo", todoId: "todo", title: "Verify the build" }), waiting()],
+  );
+  expect(out.parts).toMatchObject([
+    {
+      text: "Recommended next: Verify the build",
+      queuedInput: { text: "Recommended next: Verify the build", internal: "RecommendedTodo" },
+    },
+    { text: "Instructions for the agent" },
+  ]);
+  expect(out.parts[1]).not.toHaveProperty("queuedInput.internal");
 });
 
 it("the queue retains an unrelated tool sharing its turn ID", () => {

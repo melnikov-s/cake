@@ -109,7 +109,7 @@ export interface MemorySubject extends Schema.Schema.Type<typeof MemorySubject> 
 const messageFields = {
   role: Schema.Literals(["user", "assistant"]),
   at: Schema.String,
-  /** Names a turn for memory.set-subject. On user messages only. */
+  /** Names a turn for memory.set-subject. On a reply only if the user message is not listed. */
   turnId: Schema.optionalKey(Schema.String),
   /** For memory.source and for links. Without one, the session is named instead. */
   ref: Schema.optionalKey(Schema.String),

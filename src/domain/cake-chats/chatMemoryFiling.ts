@@ -1,7 +1,8 @@
-import { Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import {
   ChatMemoryError,
   isChatTopicId,
+  type ChatSubject,
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
 import type {
@@ -10,7 +11,11 @@ import type {
   PromoteTopic,
   StartedWork,
 } from "../../contracts/cake-chats/chat-memory-operations";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import type { InternalInput } from "../../contracts/conversations/internal-input";
+import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import { ProjectTodo } from "../../contracts/projects/project-todos";
+import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import * as projectTodos from "../projects/projectTodos";
 import { projectChatSessionId } from "./cakeChatLocations";
@@ -22,26 +27,30 @@ export interface FilingContext {
   readonly executingTurnIds: () => Effect.Effect<readonly string[], unknown>;
 }
 
+const decodeReport = Schema.decodeUnknownOption(Schema.Struct({ handleId: Schema.String }));
+
 const fail = (message: string) => new ChatMemoryError({ operation: "file", message });
+
+const executing = ({ executingTurnIds }: FilingContext) =>
+  executingTurnIds().pipe(
+    Effect.mapError((cause) => fail(cause instanceof Error ? cause.message : String(cause))),
+  );
 
 /** The newest user message that is executing. A steered message joins the turn it interrupts, and
  * is then the one the agent files. Undefined while only automatic inputs execute. */
-const currentMessage = Effect.fn("ChatMemory.currentMessage")(function* ({
-  scope,
-  executingTurnIds,
-}: FilingContext) {
-  const turnIds = yield* executingTurnIds().pipe(
-    Effect.mapError((cause) => fail(cause instanceof Error ? cause.message : String(cause))),
-  );
-  return (yield* (yield* ChatMemoryStorage).userMessages(scope, turnIds)).at(-1);
+const currentMessage = Effect.fn("ChatMemory.currentMessage")(function* (context: FilingContext) {
+  const memory = yield* ChatMemoryStorage;
+  return (yield* memory.userMessages(context.scope, yield* executing(context))).at(-1);
 });
 
-const describe = Effect.fnUntraced(function* (id: string, { sideChatId }: ChatScope) {
-  const [view] = yield* describeSubjects(
-    yield* (yield* ChatMemoryStorage).subjects([id], sideChatId),
-  );
+const viewOf = Effect.fnUntraced(function* (subject: ChatSubject | undefined, id: string) {
+  const [view] = subject ? yield* describeSubjects([subject]) : [];
   if (!view) return yield* fail(`Unknown subject ${id}`);
   return view;
+});
+const describe = Effect.fnUntraced(function* (id: string, { sideChatId }: ChatScope) {
+  const [subject] = yield* (yield* ChatMemoryStorage).subjects([id], sideChatId);
+  return yield* viewOf(subject, id);
 });
 
 const requireTodo = Effect.fnUntraced(function* (chatId: string, todoId: string) {
@@ -65,18 +74,70 @@ export const setSubject = Effect.fn("ChatMemory.setSubject")(function* (
         : undefined;
   if (!target) return yield* fail("Pass todoId, topicId or newTopic");
   if (turnIds) {
-    const known = new Set((yield* memory.userMessages(scope, turnIds)).map((item) => item.turnId));
+    const known = new Set(yield* memory.turns(scope, turnIds));
     const unknown = turnIds.filter((id) => !known.has(id));
     if (unknown.length)
-      return yield* fail(`No user message in this chat has turn ID ${unknown.join(", ")}`);
+      return yield* fail(`No message in this chat has turn ID ${unknown.join(", ")}`);
+    const filed = yield* memory.file(scope, turnIds, target);
+    return yield* viewOf(filed, filed.id);
   }
-  const current = turnIds ? undefined : (yield* currentMessage(context))?.turnId;
-  if (!turnIds && !current)
-    return yield* fail(
-      "This turn has no user message to file. A reply to an automatic message stays with the current subject. Pass turnIds to move an earlier message.",
-    );
-  const filed = yield* memory.file(scope, turnIds ?? (current ? [current] : []), target);
-  return yield* describe(filed.id, scope);
+  // Without a user message, it is the answer to a worker's report or another automatic input.
+  const turnId = (yield* currentMessage(context))?.turnId ?? (yield* executing(context)).at(-1);
+  if (turnId === undefined)
+    return yield* fail("Nothing is being answered now. Pass turnIds to move an earlier message.");
+  const at = yield* Clock.currentTimeMillis;
+  const filed = yield* memory.placeTurn(scope, { id: turnId, at }, target);
+  return yield* viewOf(filed, filed.id);
+});
+
+/** The sessions and subagents that an automatic input speaks for. */
+function reporters(
+  chatAddress: string,
+  { text, internal }: { readonly text: string; readonly internal?: InternalInput },
+) {
+  const sender = parseCrossSessionMessage(text)?.metadata.sender.sessionId;
+  const updates =
+    internal?._tag === "AgentUpdate"
+      ? [internal.update]
+      : internal?._tag === "UpdateBatch"
+        ? (internal.updates ?? [])
+        : [];
+  const notices =
+    internal?._tag === "UpdateBatch"
+      ? [...internal.notices, ...(internal.reportNotices ?? [])]
+      : [];
+  const report =
+    internal?._tag === "SubagentCompletion"
+      ? Option.getOrUndefined(decodeReport(internal.details))
+      : undefined;
+  return {
+    sessionIds: [
+      ...(sender ? [sender] : []),
+      ...updates.flatMap(({ source }) => parseSessionLink(source.href)?.sessionId ?? []),
+      ...notices.map(({ crossSession }) => crossSession.sender.sessionId),
+    ],
+    workers: [
+      ...(report ? [{ parentSessionId: chatAddress, handleId: report.handleId }] : []),
+      ...updates.flatMap(({ source }) => parseSubagentLink(source.href) ?? []),
+    ],
+  };
+}
+
+/** The to-do that a worker's report is about, which is the one it works for. Undefined if it has
+ * none, or if the input brings reports about several. */
+export const reportedTodo = Effect.fn("ChatMemory.reportedTodo")(function* (
+  { chatId, sideChatId }: ChatScope,
+  input: { readonly text: string; readonly internal?: InternalInput },
+) {
+  const { sessionIds, workers } = reporters(sideChatId ?? chatId, input);
+  const todos = yield* Effect.all([
+    ...sessionIds.map((id) => projectTodos.ofSession(id)),
+    ...workers.map(({ parentSessionId, handleId }) =>
+      projectTodos.ofSubagent(parentSessionId, handleId),
+    ),
+  ]);
+  const [id, ...others] = new Set(todos.map((todo) => todo?.id));
+  return id === undefined || others.length ? undefined : yield* todoTarget(chatId, id);
 });
 
 export const renameTopic = Effect.fn("ChatMemory.renameTopic")(function* (

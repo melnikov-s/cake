@@ -356,7 +356,7 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
         rawInput: editArgs,
         locations: [{ path: greetingFile, line: 1 }],
       });
-      await callClient("session/request_permission", {
+      const permission = (await callClient("session/request_permission", {
         sessionId,
         toolCall: {
           toolCallId: "call-edit-1",
@@ -368,13 +368,14 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
           { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
           { optionId: "reject_once", name: "Deny", kind: "reject_once" },
         ],
-      });
-      writeFileSync(greetingFile, "Hello\n");
+      })) as { outcome?: { optionId?: string } };
+      const allowed = permission.outcome?.optionId === "allow_once";
+      if (allowed) writeFileSync(greetingFile, "Hello\n");
       notify(sessionId, {
         sessionUpdate: "tool_call_update",
         toolCallId: "call-edit-1",
-        status: "completed",
-        rawOutput: "Updated",
+        status: allowed ? "completed" : "failed",
+        rawOutput: allowed ? "Updated" : "Denied",
       });
 
       notify(sessionId, {

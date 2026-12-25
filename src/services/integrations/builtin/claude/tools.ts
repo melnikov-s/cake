@@ -1,5 +1,8 @@
 import type {
   CanUseTool,
+  HookCallbackMatcher,
+  HookInput,
+  HookJSONOutput,
   McpSdkServerConfigWithInstance,
   Options as ClaudeOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -11,7 +14,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { Option, Schema } from "effect";
 import type { InterviewDefinition } from "../../../../contracts/interviews/interview";
-import type { IntegrationTool, Options } from "../../../../integration-sdk";
+import type { IntegrationTool, OpenSessionRequest, Options } from "../../../../integration-sdk";
 
 /** Where Claude Code puts the ID of the transcript row that a tool call belongs to. */
 const CallMetadata = Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString });
@@ -76,26 +79,55 @@ export function cakeServer(host: ToolHost): McpSdkServerConfigWithInstance {
   return { type: "sdk", name: "cake", instance, timeout: sevenDays };
 }
 
+const deny = (permissionDecisionReason: string): HookJSONOutput => ({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason,
+  },
+});
 /** For a Project Chat or a read-only fork. Claude Code asks a hook even with full access, and
  * unlike a disallowed tool, a refused one stays in the tool list that the cached prompt begins
  * with. */
-export const refuseEdits: NonNullable<ClaudeOptions["hooks"]> = {
-  PreToolUse: [
-    {
-      matcher: "Edit|MultiEdit|Write|NotebookEdit",
-      hooks: [
-        async () => ({
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "deny",
-            permissionDecisionReason:
-              "This session is read-only. Report the change you would make instead.",
-          },
-        }),
-      ],
-    },
-  ],
+const refuseEdits: HookCallbackMatcher = {
+  matcher: "Edit|MultiEdit|Write|NotebookEdit",
+  hooks: [async () => deny("This session is read-only. Report the change you would make instead.")],
 };
+/** `cake` refuses its operations one by one. */
+const readingTools = new Set([
+  "Read",
+  "Grep",
+  "Glob",
+  "ToolSearch",
+  "WebFetch",
+  "WebSearch",
+  "mcp__cake__cake",
+]);
+/** What a session refuses when a tool is called. */
+export function refusals({
+  readOnly,
+  refusal,
+}: Pick<OpenSessionRequest, "readOnly" | "refusal">): NonNullable<ClaudeOptions["hooks"]> {
+  return {
+    PreToolUse: [
+      ...(readOnly ? [refuseEdits] : []),
+      ...(refusal
+        ? [
+            {
+              hooks: [
+                async (input: HookInput) => {
+                  if (input.hook_event_name !== "PreToolUse" || readingTools.has(input.tool_name))
+                    return {};
+                  const reason = await refusal();
+                  return reason ? deny(reason) : {};
+                },
+              ],
+            },
+          ]
+        : []),
+    ],
+  };
+}
 
 const Questions = Schema.Struct({
   questions: Schema.Array(

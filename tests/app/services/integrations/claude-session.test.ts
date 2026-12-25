@@ -2000,7 +2000,7 @@ it.live("goes on with a read-only fork from the parent's session, prompt and too
 it.live("refuses file edits in a Project Chat, but offers the same tools as Cake Chat", () =>
   Effect.gen(function* () {
     const { root, fake, cake } = yield* setup();
-    const edit = Effect.fnUntraced(function* (id: string, editsFiles: boolean) {
+    const edit = Effect.fnUntraced(function* (id: string, editsFiles: boolean, refusal?: string) {
       const { runtime, ...rest } = options({
         cwd: root,
         sessionId: id,
@@ -2012,6 +2012,7 @@ it.live("refuses file edits in a Project Chat, but offers the same tools as Cake
           address: "chat",
           instructions: "The chat's own prompt",
           editsFiles,
+          refusal: async () => refusal,
           continueElsewhere: () => false,
           setModel: async () => undefined,
         },
@@ -2029,12 +2030,16 @@ it.live("refuses file edits in a Project Chat, but offers the same tools as Cake
     });
     const project = "50000000-0000-4000-8000-000000000001";
     const global = "50000000-0000-4000-8000-000000000002";
+    const discussion = "50000000-0000-4000-8000-000000000003";
     yield* cake(
       Effect.gen(function* () {
         const refused = yield* edit(project, false);
         expect(refused).toMatchObject({ state: "error" });
         expect(JSON.stringify(refused)).toContain("This session is read-only");
         expect(yield* edit(global, true)).toMatchObject({ state: "success" });
+        const discussing = yield* edit(discussion, true, "Ask the user before acting.");
+        expect(discussing).toMatchObject({ state: "error" });
+        expect(JSON.stringify(discussing)).toContain("Ask the user before acting.");
       }),
     );
     const toolsOf = (id: string) =>

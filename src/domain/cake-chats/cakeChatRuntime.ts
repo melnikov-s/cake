@@ -679,7 +679,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 [
                   "## Composer recommendation",
                   'cake {command:"todos.recommend", input:{id, reason}} — pick one open, non-snoozed to-do with a brief reason why it should be next.',
-                  'On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use the open preview below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.',
+                  `On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use ${prompt?.fixed ? "Open to-dos" : "the open preview"} below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.`,
                   ...(prompt?.fixed
                     ? []
                     : [picked ? `Current pick: ${picked.id}.` : "Current pick: none."]),

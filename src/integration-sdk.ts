@@ -274,6 +274,11 @@ export interface OpenSessionRequest extends SessionBinding {
    * fork, keep offering the tool, because its absence would change the prompt.
    */
   readonly readOnly?: boolean;
+  /**
+   * Ask before each tool call that could change something, including shell commands. If it answers
+   * with a reason, refuse the call with that text. Cake refuses its own `cake` tool by itself.
+   */
+  readonly refusal?: () => Promise<string | undefined>;
 }
 /** `busy` and `unchanged` changed nothing. */
 export type ToolPruneOutcome = "compacted" | "unchanged" | "busy";

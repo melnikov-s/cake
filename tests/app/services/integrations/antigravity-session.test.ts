@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Fiber, Stream } from "effect";
@@ -233,6 +233,35 @@ it.live(
         }),
       );
     }),
+);
+
+it.live.each([
+  { session: "a read-only session", limits: { readOnly: true } },
+  {
+    session: "a session that may only read for now",
+    limits: { refusal: async () => "Ask first." },
+  },
+])("refuses to change files in $session", ({ limits }) =>
+  Effect.gen(function* () {
+    const { root, env } = yield* setup();
+    const plugin: CakeIntegration = antigravity(env);
+    const dataDir = join(root, "data");
+    yield* Effect.promise(async () => plugin.initialize?.({ dataDir }));
+    yield* inBackend(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Fix the greeting");
+        const { parts } = yield* session.handle.snapshot();
+        expect(parts.find((part) => part.kind === "tool" && part.name === "edit")).toMatchObject({
+          state: "error",
+        });
+      }),
+      root,
+      { ...plugin, open: (request) => plugin.open({ ...request, dataDir, ...limits }) },
+    );
+    const greeting = yield* Effect.promise(() => readFile(join(root, "greeting.txt"), "utf8"));
+    expect(greeting).toBe("Helo\n");
+  }),
 );
 
 it.live(

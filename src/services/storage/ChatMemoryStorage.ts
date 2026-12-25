@@ -92,6 +92,13 @@ export class ChatMemoryStorage extends Context.Service<
       messages: readonly ChatMessageSave[],
       configuration?: SessionChatConfiguration,
     ) => Result<void>;
+    /** Files a turn before or while it has messages, so that later ones follow. `opened` means that
+     * the user chose this subject, which makes it the chat's current one. */
+    readonly placeTurn: (
+      scope: ChatScope,
+      turn: { readonly id: string; readonly at: number; readonly opened?: boolean },
+      subject: ChatSubjectTarget,
+    ) => Result<ChatSubject>;
     /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
     readonly file: (
       scope: ChatScope,
@@ -101,7 +108,8 @@ export class ChatMemoryStorage extends Context.Service<
     /** Moves every message of a topic, for example when it becomes a to-do. */
     readonly moveTopic: (topicId: string, subject: ChatSubjectTarget) => Result<ChatSubject>;
     readonly renameTopic: (topicId: string, title: string) => Result<void>;
-    /** Where the newest user message went. A new side chat starts with its parent's. */
+    /** Where the newest user message went, or the to-do that the user opened since. A reply to a
+     * worker does not change it. A new side chat starts with its parent's. */
     readonly currentSubject: (scope: ChatScope) => Result<ChatSubject | undefined>;
     readonly subjects: (
       ids: readonly string[],
@@ -135,6 +143,8 @@ export class ChatMemoryStorage extends Context.Service<
       scope: ChatScope,
       turnIds: readonly string[],
     ) => Result<readonly ChatMessage[]>;
+    /** Those of these turns that have a message. */
+    readonly turns: (scope: ChatScope, turnIds: readonly string[]) => Result<readonly string[]>;
     /** Saved dialogue of a session, to show when the session itself is gone. */
     readonly sourceMessages: (sessionId: string) => Result<readonly ChatMessage[]>;
     /** The subject of every message that its session gave an ID, over all sessions of the chat or
@@ -193,12 +203,19 @@ const schema = `
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), text TEXT NOT NULL,
     created_at INTEGER NOT NULL, merged_at INTEGER, turn_id TEXT,
     source_session_id TEXT NOT NULL REFERENCES sources(session_id), message_id TEXT,
-    subject_id TEXT NOT NULL REFERENCES subjects(id), UNIQUE (chat_id, key)
+    interim INTEGER CHECK (interim = 1), subject_id TEXT NOT NULL REFERENCES subjects(id), UNIQUE (chat_id, key)
   ) STRICT;
   CREATE INDEX messages_by_chat ON messages(chat_id, created_at);
   CREATE INDEX messages_by_subject ON messages(subject_id, created_at);
   CREATE INDEX messages_by_source ON messages(source_session_id);
   CREATE INDEX messages_by_link ON messages(chat_id, message_id);
+  CREATE INDEX messages_by_turn ON messages(chat_id, turn_id);
+  CREATE TABLE turn_subjects (
+    chat_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+    subject_id TEXT NOT NULL REFERENCES subjects(id), opened INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, turn_id)
+  ) STRICT;
+  CREATE INDEX turn_subjects_by_subject ON turn_subjects(subject_id);
   CREATE VIRTUAL TABLE message_text USING fts5(
     text, content='messages', content_rowid='id', tokenize='unicode61'
   );
@@ -239,7 +256,11 @@ function openDatabase(path: string) {
 
 /** Columns that are null when absent, so that a row decodes as its contract. */
 const present = (row: Record<string, SQLOutputValue>) =>
-  Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
+  Object.fromEntries(
+    Object.entries(row).flatMap(([name, value]) =>
+      value === null ? [] : [[name, name === "interim" ? value === 1 : value]],
+    ),
+  );
 const decodeSubject = Schema.decodeUnknownSync(ChatSubject);
 const decodeSource = Schema.decodeUnknownSync(ChatSource);
 const decodeActivity = Schema.decodeUnknownSync(
@@ -272,7 +293,7 @@ const sourceColumns = `session_id AS sessionId, chat_id AS chatId, side_chat_id 
   integration, started_at AS startedAt, reason`;
 const messageColumns = `m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, m.text,
   m.created_at AS createdAt, m.turn_id AS turnId, m.source_session_id AS sourceSessionId,
-  m.message_id AS messageId, m.subject_id AS subjectId`;
+  m.message_id AS messageId, m.interim, m.subject_id AS subjectId`;
 const subjectColumns = `s.id, s.kind, s.chat_id AS chatId, s.title,
   min(m.created_at) AS firstMessageAt, max(m.created_at) AS lastMessageAt,
   count(*) AS messageCount`;
@@ -358,19 +379,21 @@ function makeOperations(db: DatabaseSync) {
   const dropEmptyTopics = () =>
     db
       .prepare(
-        "DELETE FROM subjects WHERE kind = 'topic' AND NOT EXISTS (SELECT 1 FROM messages WHERE subject_id = subjects.id)",
+        `DELETE FROM subjects WHERE kind = 'topic'
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE subject_id = subjects.id)
+           AND NOT EXISTS (SELECT 1 FROM turn_subjects WHERE subject_id = subjects.id)`,
       )
       .run();
-  /** The subject of the newest turn. The user can start one without a message, by opening a to-do. */
+  /** The subject of the user's newest turn. They can start one without a message, by opening a
+   * to-do. */
   const newestTurnSubject = (scope: ChatScope) => {
     const row = db
       .prepare(
         `SELECT subject_id AS id FROM messages m WHERE chat_id = ? AND side_chat_id IS ?
            AND merged_at IS NULL
-           AND (role = 'user' OR turn_id IS NOT NULL AND NOT EXISTS (
-             SELECT 1 FROM messages asked WHERE asked.chat_id = m.chat_id
-               AND asked.side_chat_id IS m.side_chat_id AND asked.turn_id = m.turn_id
-               AND asked.role = 'user'))
+           AND (role = 'user' OR EXISTS (
+             SELECT 1 FROM turn_subjects opened WHERE opened.chat_id = m.chat_id
+               AND opened.turn_id = m.turn_id AND opened.opened = 1))
          ORDER BY created_at DESC, id DESC LIMIT 1`,
       )
       .get(...inScope(scope));
@@ -387,7 +410,12 @@ function makeOperations(db: DatabaseSync) {
          ORDER BY id DESC LIMIT 1`,
       )
       .get(...inScope(message), turnId ?? null);
-    return decodeId(sibling)?.id ?? resolveTarget(chatId, subject.otherwise);
+    const placed = db
+      .prepare("SELECT subject_id AS id FROM turn_subjects WHERE chat_id = ? AND turn_id = ?")
+      .get(chatId, turnId ?? null);
+    return (
+      decodeId(sibling)?.id ?? decodeId(placed)?.id ?? resolveTarget(chatId, subject.otherwise)
+    );
   };
   /** Must run in a transaction: the note and what it reports go together. */
   const insertNote = ({ key, chatId, createdAt, title, detail, text, todoIds }: ChatNoteSave) => {
@@ -419,7 +447,8 @@ function makeOperations(db: DatabaseSync) {
         .prepare(
           `UPDATE messages SET
              source_session_id = iif(message_id IS NULL AND ? IS NOT NULL, ?, source_session_id),
-             message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?)
+             message_id = coalesce(message_id, ?), turn_id = coalesce(turn_id, ?),
+             interim = iif(?, interim, NULL)
            WHERE chat_id = ? AND key = ?`,
         )
         .run(
@@ -427,13 +456,15 @@ function makeOperations(db: DatabaseSync) {
           message.sourceSessionId,
           message.messageId ?? null,
           message.turnId ?? null,
+          message.interim ? 1 : 0,
           message.chatId,
           message.key,
         );
       if (added.changes) continue;
       db.prepare(
         `INSERT INTO messages(key, chat_id, side_chat_id, role, text, created_at, turn_id,
-           source_session_id, message_id, subject_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           source_session_id, message_id, interim, subject_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         message.key,
         ...inScope(message),
@@ -443,6 +474,7 @@ function makeOperations(db: DatabaseSync) {
         message.turnId ?? null,
         message.sourceSessionId,
         message.messageId ?? null,
+        message.interim ? 1 : null,
         messageSubject(message),
       );
     }
@@ -506,6 +538,29 @@ function makeOperations(db: DatabaseSync) {
             "INSERT INTO chosen_configurations VALUES (?, ?) ON CONFLICT(address) DO NOTHING",
           ).run(source.sideChatId ?? source.chatId, JSON.stringify(configuration));
       }),
+    placeTurn: (
+      scope: ChatScope,
+      { id: turnId, at, opened = false }: Parameters<ChatMemoryStorage["Service"]["placeTurn"]>[1],
+      target: ChatSubjectTarget,
+    ) =>
+      transaction(() => {
+        const id = resolveTarget(scope.chatId, target);
+        db.prepare(
+          `INSERT INTO turn_subjects(chat_id, turn_id, subject_id, opened) VALUES (?, ?, ?, ?)
+           ON CONFLICT(chat_id, turn_id) DO UPDATE SET subject_id = excluded.subject_id`,
+        ).run(scope.chatId, turnId, id, opened ? 1 : 0);
+        db.prepare(
+          "UPDATE messages SET subject_id = ? WHERE chat_id = ? AND side_chat_id IS ? AND turn_id = ?",
+        ).run(id, ...inScope(scope), turnId);
+        dropEmptyTopics();
+        const [subject] = subjects([id], scope.sideChatId);
+        if (subject) return subject;
+        const [empty] = all(
+          "SELECT id, kind, chat_id AS chatId, title FROM subjects WHERE id = ?",
+          id,
+        );
+        return decodeSubject({ ...empty, firstMessageAt: at, lastMessageAt: at, messageCount: 0 });
+      }),
     file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>
       transaction(() => {
         const id = resolveTarget(scope.chatId, target);
@@ -516,6 +571,10 @@ function makeOperations(db: DatabaseSync) {
           )
           .run(id, ...inScope(scope), JSON.stringify(turnIds));
         if (!changes) throw new Error("There is no such message in this chat");
+        db.prepare(
+          `UPDATE turn_subjects SET subject_id = ? WHERE chat_id = ?
+             AND turn_id IN (SELECT value FROM json_each(?))`,
+        ).run(id, scope.chatId, JSON.stringify(turnIds));
         dropEmptyTopics();
         return requireSubject(id, scope.sideChatId);
       }),
@@ -524,7 +583,8 @@ function makeOperations(db: DatabaseSync) {
         if (!isChatTopicId(topicId)) throw new Error("Only a topic can be moved");
         const topic = requireSubject(topicId);
         const id = resolveTarget(topic.chatId, target);
-        db.prepare("UPDATE messages SET subject_id = ? WHERE subject_id = ?").run(id, topicId);
+        for (const table of ["messages", "turn_subjects"])
+          db.prepare(`UPDATE ${table} SET subject_id = ? WHERE subject_id = ?`).run(id, topicId);
         dropEmptyTopics();
         return requireSubject(id);
       }),
@@ -629,6 +689,13 @@ function makeOperations(db: DatabaseSync) {
         ...inScope(scope),
         JSON.stringify(turnIds),
       ).map((row) => decodeMessage(row)),
+    turns: (scope: ChatScope, turnIds: readonly string[]): readonly string[] =>
+      all(
+        `SELECT DISTINCT turn_id AS turnId FROM messages WHERE chat_id = ? AND side_chat_id IS ?
+           AND turn_id IN (SELECT value FROM json_each(?))`,
+        ...inScope(scope),
+        JSON.stringify(turnIds),
+      ).map(({ turnId }) => String(turnId)),
     sourceMessages: (sessionId: string) =>
       all(
         `SELECT ${messageColumns} FROM messages m WHERE m.source_session_id = ?
@@ -790,6 +857,8 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
           writing(effect("save")(messages), () => messages.map(({ chatId }) => chatId)),
         importSource: (source, messages, configuration) =>
           writing(effect("importSource")(source, messages, configuration), () => [source.chatId]),
+        placeTurn: (scope, turn, subject) =>
+          writing(effect("placeTurn")(scope, turn, subject), () => [scope.chatId]),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
         // The topic is gone afterwards, so its chats are read first.
@@ -809,6 +878,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         subjectMessages: effect("subjectMessages"),
         message: effect("message"),
         userMessages: effect("userMessages"),
+        turns: effect("turns"),
         sourceMessages: effect("sourceMessages"),
         placements: effect("placements"),
         activity: effect("activity"),

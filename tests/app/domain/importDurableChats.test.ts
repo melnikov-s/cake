@@ -150,7 +150,7 @@ it.effect("files old dialogue under its to-dos and topics, once", () =>
       expect(dialogue).toEqual({
         "Old idea": ["a deleted to-do", "[Attached: shot.png]", "merged words"],
         Sounds: ["about sounds", "and volume"],
-        [todo.id]: ["fix it", "fixed", "the worker agrees"],
+        [todo.id]: ["fix it", "looking", "fixed", "the worker agrees"],
         "Conversation on Oct 1, 2026": ["before labels", "an early answer"],
       });
       // Links to the old messages keep working, and a turn can still be filed elsewhere.

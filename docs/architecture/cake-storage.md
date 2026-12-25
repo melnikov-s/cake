@@ -116,6 +116,7 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 | ----------------------- | --------------------------------------------------------------------------------------- |
 | `messages`              | User and assistant text only. Never tool calls, reasoning or automatic inputs           |
 | `subjects`              | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
+| `turn_subjects`         | Where a turn was filed before it had messages, and whether the user opened that to-do   |
 | `sources`               | The ordinary sessions each chat or side chat ran on, their integration, and why started |
 | `notes`                 | What happened outside the main chat, for its agent and its transcript                   |
 | `chosen_configurations` | The model each chat or side chat was last set to                                        |
@@ -129,7 +130,13 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 - A session keeps the system prompt it started with, so that it stays cached. `sources.setup` also
   has the instructions and settings text the session was told. When that text changes, the next
   message carries the new version of the changed part.
+- Everything the agent says is saved as soon as the message is finished, also before a tool call.
+  `interim` marks what did not end a reply, including what a stopped reply had said. A fork never
+  starts after an interim message.
 - A turn moves as a whole. A reply goes wherever its user message is by then.
+- The answer to a worker's report goes under the to-do of that session or subagent, else under the
+  current subject. The agent can file it elsewhere with `memory.set-subject`. Only the user's
+  messages, and to-dos the user opens, change the current subject.
 - Side chat messages carry `side_chat_id` until they are merged. Until then only the side chat
   reads them. Closing a side chat leaves them that way.
 - Merging a side chat and writing its note happen in one step. The note lists subjects and new

@@ -14,6 +14,17 @@ export const recordedTools = (manager: SessionManager) =>
 
 const writingTools = new Set(["edit", "write"]);
 
+/** `cake` refuses its operations one by one. */
+const readingTools = new Set(["read", "grep", "find", "ls", "cake"]);
+export const refusalExtension =
+  (refusal: () => Promise<string | undefined>): ExtensionFactory =>
+  (pi) => {
+    pi.on("tool_call", async ({ toolName }) => {
+      const reason = readingTools.has(toolName) ? undefined : await refusal();
+      return reason ? { block: true, reason } : undefined;
+    });
+  };
+
 /** The tools stay on offer, because the parent's prompt lists them. */
 export const readOnlyForkExtension: ExtensionFactory = (pi) => {
   pi.on("tool_call", ({ toolName }) =>

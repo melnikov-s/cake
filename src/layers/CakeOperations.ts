@@ -63,6 +63,7 @@ export function configureCakeSessionRuntime(
     recommendProjectTodo,
     projectCanvas,
     chatMemory,
+    chatSource: runtime.chatSource,
     messageReferenceControl,
     attachmentReferenceControl,
     cwd: runtime.cwd,
