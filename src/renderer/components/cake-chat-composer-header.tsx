@@ -2,11 +2,12 @@ import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationActivity } from "./conversation-activity";
-import { ConversationAttention } from "./conversation-attention";
+import { ClearAttentionButton, ConversationAttention } from "./conversation-attention";
 import { AttentionIcon, CloseIcon, TodoIcon } from "./ui/icons";
 import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
 import { textPreview } from "../lib/text-preview";
+import { projectTodoAttentionDetail } from "../../contracts/projects/project-todos";
 
 // Keep the baseline above the optional strip: it unmounts when the queue empties.
 function useAttentionArrivals(session: CakeChatSessionStore) {
@@ -43,6 +44,8 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   // Only a live pick earns a row; no pick or a stale one leaves no placeholder.
   const recommendation =
     session.isProjectChat && !attentionCount ? session.composerRecommendation : undefined;
+  const only = attentionCount === 1 ? session.todos.attentionItems[0] : undefined;
+  const reason = only && projectTodoAttentionDetail(only);
   return (
     <>
       <ConversationActivity
@@ -68,9 +71,17 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
                     </span>
                   ),
                   summary: "to-dos",
-                  accessibleLabel: `Needs attention · ${attentionCount} to-dos`,
+                  accessibleLabel: only
+                    ? `Open attention: ${only.title}`
+                    : `Needs attention · ${attentionCount} to-dos`,
                   regionLabel: "Needs attention",
                   busy: session.todos.busy,
+                  ...(only && {
+                    accessibleDescription: reason,
+                    tooltip: reason ? `${only.title} — ${reason}` : only.title,
+                    onActivate: () => void session.activateAttention(only),
+                    actions: <ClearAttentionButton todos={session.todos} item={only} />,
+                  }),
                   renderContent: () => (
                     <ConversationAttention
                       todos={session.todos}

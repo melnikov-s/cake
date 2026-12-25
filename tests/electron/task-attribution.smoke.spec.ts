@@ -162,7 +162,9 @@ test("Project Chat preserves explicit attention context without overriding norma
     };
     const openAttention = async (title: string) => {
       const section = page.getByRole("button", { name: /^Needs attention · \d+ to-dos$/ });
-      if ((await section.getAttribute("aria-expanded")) === "false") await section.click();
+      // A single item opens from the strip, without a list.
+      if ((await section.count()) && (await section.getAttribute("aria-expanded")) === "false")
+        await section.click();
       await page.getByRole("button", { name: `Open attention: ${title}`, exact: true }).click();
     };
     /** Streams the held answer, and checks its section before and after it is complete. */

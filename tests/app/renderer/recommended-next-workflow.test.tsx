@@ -77,7 +77,7 @@ it("dismisses without sending, honors attention and stale picks, and keeps the d
     applySnapshot(fixture.models.projects, { projects: [project(reason, true)] }),
   );
   expect(screen.queryByRole("button", { name: label })).toBeNull();
-  expect(screen.getByRole("button", { name: /^Needs attention ·/ })).toBeDefined();
+  expect(screen.getByRole("button", { name: /^Open attention:/ })).toBeDefined();
   await session.openRecommendedTodo({ ...pick, reason });
   expect(discussRecommendation).not.toHaveBeenCalled();
 

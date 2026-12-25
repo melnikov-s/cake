@@ -149,3 +149,47 @@ it("surfaces compact activity and inline preview on one floating strip with left
   await user.keyboard("{ArrowLeft}");
   expect(document.activeElement).toBe(activity);
 });
+
+it("runs a direct section from the strip, and returns to the list without it", async () => {
+  const user = userEvent.setup();
+  const onActivate = vi.fn();
+  const [activity, attention] = sections(1, 1);
+  const direct = (extra?: Partial<InsetDisclosureSection>) => [
+    activity!,
+    {
+      ...attention!,
+      preview: "Choose shortcut",
+      accessibleLabel: "Open Choose shortcut",
+      tooltip: "Which shortcut?",
+      arrivals: new Set(["one"]),
+      onActivate,
+      ...extra,
+    },
+  ];
+  const view = render(<InsetDisclosures sections={direct()} />);
+  const strip = screen.getByRole("button", { name: "Open Choose shortcut" });
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(strip.hasAttribute("aria-expanded")).toBe(false);
+  expect(strip.hasAttribute("aria-controls")).toBe(false);
+  await user.hover(strip);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Which shortcut?");
+  await user.click(strip);
+  await user.keyboard("{Enter} ");
+  expect(onActivate).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("region")).toBeNull();
+
+  view.rerender(<InsetDisclosures sections={direct({ busy: true })} />);
+  await user.click(strip);
+  await user.keyboard("{Enter}");
+  expect(onActivate).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(strip);
+
+  // The same trigger keeps focus as the section changes between its two modes.
+  const list = { onActivate: undefined, tooltip: undefined, arrivals: new Set(["two"]) };
+  view.rerender(<InsetDisclosures sections={direct(list)} />);
+  expect(strip.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("region", { name: "Queued review" })).toBeTruthy();
+  view.rerender(<InsetDisclosures sections={direct()} />);
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(document.activeElement).toBe(strip);
+});

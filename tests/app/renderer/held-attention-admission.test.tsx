@@ -130,7 +130,6 @@ it.each([
           </StoreProvider>,
         ),
       );
-      fireEvent.click(screen.getByRole("button", { name: /^Needs attention ·/ }));
       const open = () => screen.getByRole("button", { name: "Open attention: Investigate merge" });
       backend.state.reject = !held;
       backend.state.sourceAvailable = !held;
@@ -138,7 +137,7 @@ it.each([
       expect((await screen.findByRole("alert")).textContent).toContain(
         "Could not open attention item",
       );
-      expect(open()).not.toHaveProperty("disabled", true);
+      expect(open().hasAttribute("aria-disabled")).toBe(false);
       expect(backend.submissions).toHaveLength(0);
       expect((await backend.runtime.runPromise(todos.read(scope, item.id))).needsAttention).toBe(
         true,
@@ -152,16 +151,13 @@ it.each([
         fireEvent.click(open());
         fireEvent.click(open());
       });
-      expect(open()).toHaveProperty("disabled", true);
-      expect(
-        screen.getByRole("region", { name: "Needs attention" }).getAttribute("aria-busy"),
-      ).toBe("true");
-      expect(screen.getByRole("region", { name: "Needs attention" })).toBeTruthy();
+      expect(open().getAttribute("aria-disabled")).toBe("true");
+      expect(open().getAttribute("aria-busy")).toBe("true");
       await act(async () => {
         await Effect.runPromise(Deferred.succeed(gate, undefined));
       });
       await waitFor(() =>
-        expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull(),
+        expect(screen.queryByRole("button", { name: /^Open attention:/ })).toBeNull(),
       );
       expect(backend.submissions).toHaveLength(1);
       expect(

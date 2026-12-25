@@ -3,6 +3,8 @@ import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { IconButton } from "./icon-button";
 import { ChevronIcon, CloseIcon } from "./icons";
+import { LoadingSpinner } from "./loading-state";
+import { TooltipBubble, useTooltip } from "./tooltip";
 
 export interface InsetDisclosureSection {
   id: string;
@@ -25,6 +27,10 @@ export interface InsetDisclosureSection {
   /** A fresh set requests one reveal of the matching data-inset-item rows. */
   arrivals?: ReadonlySet<string>;
   onOpen?(): void;
+  /** Runs from the strip instead of opening the sheet; ignored while busy. */
+  onActivate?(): void;
+  /** Hover and keyboard-focus tooltip for a section with onActivate. */
+  tooltip?: string;
   renderContent(collapse: () => void): ReactNode;
 }
 
@@ -40,7 +46,9 @@ export function InsetDisclosures({
   const prefix = useId();
   const group = useRef<HTMLDivElement>(null);
   const openPanel = useRef<HTMLDivElement>(null);
-  const incoming = sections.find((section) => section.arrivals?.size);
+  const { anchor, hide, show } = useTooltip();
+  const tooltip = sections.find((section) => section.id === anchor?.dataset.section)?.tooltip;
+  const incoming = sections.find((section) => !section.onActivate && section.arrivals?.size);
   const handled = useRef<ReadonlySet<string> | undefined>(undefined);
   const expanding = useRef(false);
   useLayoutEffect(() => {
@@ -87,8 +95,9 @@ export function InsetDisclosures({
         timing,
       );
   }, [incoming, openId]);
-  // Removed work must not reopen itself if it arrives again later.
-  if (openId !== null && !sections.some((section) => section.id === openId)) setOpenId(null);
+  // Removed or directly activated work must not reopen itself if it arrives again later.
+  if (openId !== null && !sections.some((section) => section.id === openId && !section.onActivate))
+    setOpenId(null);
 
   const multiSection = sections.length > 1;
 
@@ -130,6 +139,7 @@ export function InsetDisclosures({
       }}
     >
       {sections.map((section) => {
+        if (section.onActivate) return null;
         const open = section.id === openId;
         const panelId = `${prefix}-${section.id}-panel`;
         return (
@@ -190,6 +200,8 @@ export function InsetDisclosures({
             const headerId = `${prefix}-${section.id}-header`;
             const panelId = `${prefix}-${section.id}-panel`;
             const expands = Boolean(section.preview) || !multiSection;
+            const { onActivate } = section;
+            const activating = Boolean(onActivate && section.busy);
             return (
               <Fragment key={section.id}>
                 {index > 0 && (
@@ -214,15 +226,32 @@ export function InsetDisclosures({
                     )}
                     aria-label={section.accessibleLabel}
                     aria-description={section.accessibleDescription}
-                    aria-expanded={open}
-                    aria-controls={panelId}
+                    aria-expanded={onActivate ? undefined : open}
+                    aria-controls={onActivate ? undefined : panelId}
+                    aria-busy={activating || undefined}
+                    // Unlike disabled, this keeps keyboard focus if the action fails.
+                    aria-disabled={activating || undefined}
+                    onMouseEnter={(event) => {
+                      if (section.tooltip) show(event.currentTarget);
+                    }}
+                    onMouseLeave={hide}
+                    onMouseDown={hide}
+                    onFocus={(event) => {
+                      if (section.tooltip && event.currentTarget.matches(":focus-visible"))
+                        show(event.currentTarget);
+                    }}
+                    onBlur={hide}
                     onClick={() => {
+                      if (onActivate) {
+                        if (!section.busy) onActivate();
+                        return;
+                      }
                       if (!open) section.onOpen?.();
                       setOpenId(open ? null : section.id);
                     }}
                   >
                     <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
-                      {section.icon}
+                      {activating ? <LoadingSpinner /> : section.icon}
                     </span>
                     {section.preview ? (
                       <>
@@ -243,12 +272,14 @@ export function InsetDisclosures({
                           >
                             {section.count > 1 ? section.count : section.label}
                           </span>
-                          <ChevronIcon
-                            className={cn(
-                              "shrink-0 text-muted-foreground transition-transform duration-150",
-                              !open && "-rotate-90",
-                            )}
-                          />
+                          {!onActivate && (
+                            <ChevronIcon
+                              className={cn(
+                                "shrink-0 text-muted-foreground transition-transform duration-150",
+                                !open && "-rotate-90",
+                              )}
+                            />
+                          )}
                         </span>
                       </>
                     ) : section.compactLabel && multiSection ? (
@@ -265,12 +296,14 @@ export function InsetDisclosures({
                         >
                           {section.summary}
                         </span>
-                        <ChevronIcon
-                          className={cn(
-                            "shrink-0 text-muted-foreground transition-transform duration-150",
-                            !open && "-rotate-90",
-                          )}
-                        />
+                        {!onActivate && (
+                          <ChevronIcon
+                            className={cn(
+                              "shrink-0 text-muted-foreground transition-transform duration-150",
+                              !open && "-rotate-90",
+                            )}
+                          />
+                        )}
                       </>
                     )}
                   </Button>
@@ -282,6 +315,9 @@ export function InsetDisclosures({
         </div>
       )}
       {afterSections}
+      {anchor && tooltip && (
+        <TooltipBubble label={tooltip} anchor={anchor} placement="above" wrap />
+      )}
     </div>
   );
 }

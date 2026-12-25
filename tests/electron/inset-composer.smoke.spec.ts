@@ -243,9 +243,14 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await expect(composer).toHaveValue("Keep this unsent draft");
     await update(0, 1);
     await expect(activity).toHaveCount(0);
-    await expect(attentionPanel.getByRole("listitem")).toHaveCount(1);
+    // One remaining item closes the list and opens from the strip.
+    const single = page.getByRole("button", { name: /^Open attention:/ });
+    await expect(single).toHaveCount(1);
+    await expect(single).not.toHaveAttribute("aria-expanded");
+    await expect(attentionPanel).toHaveCount(0);
+    await expect(composer).toBeFocused();
     await update(1, 0);
-    await expect(attention).toHaveCount(0);
+    await expect(single).toHaveCount(0);
     await expect(activity).toHaveAttribute("aria-expanded", "false");
     await update(0, 0);
     await expect(activity).toHaveCount(0);
@@ -362,7 +367,7 @@ test("warning contrast in the transcript and composer", async () => {
       root.style.minHeight = "0";
       root.style.height = "560px";
     });
-    const attention = page.getByRole("button", { name: "Needs attention · 1 to-dos" });
+    const attention = page.getByRole("button", { name: /^Open attention:/ });
     const blocked = page.getByText("Merge blocked", { exact: true });
     const pending = page.locator('[data-pending-incoming="true"]');
     const badge = attention.getByText("Needs attention", { exact: true });
@@ -401,12 +406,11 @@ test("warning contrast in the transcript and composer", async () => {
       for (const [name, ratio] of Object.entries(samples))
         expect(ratio, `${theme} ${name}`).toBeGreaterThanOrEqual(4.5);
 
-      for (const state of ["resting", "hovered", "expanded"]) {
+      for (const state of ["resting", "hovered", "focused"]) {
         if (state === "hovered") await attention.hover();
-        if (state === "expanded") {
-          await attention.press("Enter");
+        if (state === "focused") {
           await page.mouse.move(1, 1);
-          await expect(attention).toHaveAttribute("aria-expanded", "true");
+          await attention.focus();
         }
         const badgeRatio = await renderedContrast(badge);
         const iconRatio = await renderedContrast(icon);
@@ -416,7 +420,6 @@ test("warning contrast in the transcript and composer", async () => {
         expect(badgeRatio, `${theme} ${state} badge`).toBeGreaterThanOrEqual(4.5);
         expect(iconRatio, `${theme} ${state} icon`).toBeGreaterThanOrEqual(3);
       }
-      await attention.press("Escape");
       await attention.blur();
     }
   } finally {

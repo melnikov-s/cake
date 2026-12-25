@@ -4,13 +4,42 @@ import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { CloseIcon } from "./ui/icons";
+import { cn } from "@/lib/utils";
+
+type AttentionItem = Parameters<ProjectTodosStore["activateAttention"]>[0];
+
+/** Clears the request without opening its report. */
+export const ClearAttentionButton = observer(function ClearAttentionButton({
+  todos,
+  item,
+  className,
+}: {
+  todos: ProjectTodosStore;
+  item: AttentionItem;
+  className?: string;
+}) {
+  return (
+    <IconButton
+      iconSize="inline"
+      tooltip={`Clear attention: ${item.title}`}
+      disabled={todos.busy}
+      className={cn(
+        "mr-1 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground",
+        className,
+      )}
+      onClick={() => void todos.dismissAttention(item, { notifyOnError: true })}
+    >
+      <CloseIcon size={12} />
+    </IconButton>
+  );
+});
 
 export const ConversationAttention = observer(function ConversationAttention({
   todos,
   activate,
 }: {
   todos: ProjectTodosStore;
-  activate(item: Parameters<ProjectTodosStore["activateAttention"]>[0]): Promise<void>;
+  activate(item: AttentionItem): Promise<void>;
 }) {
   const items = todos.attentionItems;
 
@@ -39,15 +68,11 @@ export const ConversationAttention = observer(function ConversationAttention({
                   {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
                 </span>
               </Button>
-              <IconButton
-                iconSize="inline"
-                tooltip={`Clear attention: ${item.title}`}
-                disabled={todos.busy}
-                className="mr-1 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground [@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 [@media(hover:hover)_and_(not_(any-pointer:coarse))]:group-hover/attention:opacity-100 group-focus-within/attention:opacity-100"
-                onClick={() => void todos.dismissAttention(item, { notifyOnError: true })}
-              >
-                <CloseIcon size={12} />
-              </IconButton>
+              <ClearAttentionButton
+                todos={todos}
+                item={item}
+                className="[@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 [@media(hover:hover)_and_(not_(any-pointer:coarse))]:group-hover/attention:opacity-100 group-focus-within/attention:opacity-100"
+              />
             </div>
           );
         })}

@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
-import { afterEach, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { applyProjectCatalogUpdate } from "../../../src/renderer/reducers/CatalogReducer";
@@ -75,12 +76,26 @@ it("reveals only new queue members, not hydration, edits, reorder or switching p
   fireEvent.click(trigger());
   publish([{ ...third, title: "Renamed" }, second]);
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  const region = () => screen.queryByRole("region", { name: "Needs attention" });
+  const direct = (title: string) => {
+    const strip = screen.getByRole("button", { name: `Open attention: ${title}` });
+    expect(strip.hasAttribute("aria-expanded")).toBe(false);
+    expect(region()).toBeNull();
+  };
   publish([third]);
-  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  direct("Third");
   publish([third, second]);
   expect(trigger().getAttribute("aria-expanded")).toBe("true");
+  // The open list closes at one item, and one new arrival never opens it.
+  publish([second]);
+  direct("Second");
+  publish([]);
+  publish([third]);
+  direct("Third");
+  publish([third, second]);
+  expect(region()).toBeTruthy();
   view.rerender(header(otherChat));
-  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  direct(item.title);
   view.rerender(header(chat));
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
 });
@@ -148,13 +163,11 @@ it("shows the next-action slot only for a live pick, without changing the attent
 
   publish([recommended, item], recommendation);
   expect(pick()).toBeNull();
-  expect(
-    screen.getByRole("button", { name: /^Needs attention ·/ }).getAttribute("aria-expanded"),
-  ).toBe("true");
   expect(screen.getByRole("button", { name: "Open attention: Choose shortcut" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   publish([recommended, { ...item, needsAttention: false }], recommendation);
   expect(pick()).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Needs attention ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Open attention:/ })).toBeNull();
 
   // Defensive projection: accept only live items from the owning project.
   for (const items of [
@@ -378,7 +391,11 @@ it("shows every own attention item even when focused or filtered; X never activa
   );
   expandAttention();
   const queue = screen.getByRole("region", { name: "Needs attention" });
-  expect(within(queue).getAllByRole("button")).toHaveLength(4);
+  expect(
+    within(within(queue).getByRole("list", { name: "Needs attention items" })).getAllByRole(
+      "button",
+    ),
+  ).toHaveLength(4);
   expect(screen.queryByText("Review")).toBeNull();
   expect(screen.queryByText("This chat’s to-dos")).toBeNull();
   await act(async () =>
@@ -407,7 +424,7 @@ it("shows every own attention item even when focused or filtered; X never activa
   expect(items[0]?.state).toBe("open");
 });
 
-it.each([1, 3, 10])("keeps all %i attention items in the inner list and in order", (count) => {
+it.each([2, 3, 10])("keeps all %i attention items in the inner list and in order", (count) => {
   const items = Array.from({ length: count }, (_, index) => ({
     ...item,
     id: `00000000-0000-4000-8000-${String(index + 11).padStart(12, "0")}`,
@@ -435,7 +452,7 @@ it.each([1, 3, 10])("keeps all %i attention items in the inner list and in order
   expandAttention();
   const queue = screen.getByRole("region", { name: "Needs attention" });
   expect(screen.getByRole("button", { name: /^Needs attention ·/ }).textContent).toBe(
-    `Needs attention${count}to-dos`,
+    `Finding 1${count}`,
   );
   const list = within(queue).getByRole("list", { name: "Needs attention items" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(count);
@@ -665,7 +682,6 @@ it("never borrows the global chat's list and keeps a failed activation visible",
       <CakeChatComposerHeader session={session} />
     </StoreProvider>,
   );
-  expandAttention();
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Open attention: Choose shortcut" })),
   );
@@ -681,6 +697,94 @@ it("never borrows the global chat's list and keeps a failed activation visible",
   expect(
     screen
       .getByRole("button", { name: "Open attention: Choose shortcut" })
-      .hasAttribute("disabled"),
+      .hasAttribute("aria-disabled"),
   ).toBe(false);
+});
+
+it.each([
+  ["click", chat],
+  ["{Enter}", chat],
+  [" ", chat],
+  ["click", CAKE_CHAT_SESSION_ID],
+])("opens a single item directly from the strip with %j in %s", async (input, sessionId) => {
+  const user = userEvent.setup();
+  const receipt = Promise.withResolvers<AttentionActivation>();
+  const activateAttention = vi.fn(() => receipt.promise);
+  const todos = { ...emptyProjectTodos(), items: [item] };
+  const global = sessionId === CAKE_CHAT_SESSION_ID;
+  using fixture = createRendererStoreFixture({
+    projects: global ? [] : [{ ...projectRecord({ path: "/cake" }), todos }],
+    client: { projectTodos: { activateAttention } },
+  });
+  if (global) applySnapshot(fixture.models.cakeChatTodos, { todos });
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [
+      { sessionId: chat, title: "Project Chat", projectPath: "/cake" },
+      { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+    ],
+  });
+  render(
+    <StoreProvider store={fixture.root}>
+      <CakeChatComposerHeader
+        session={fixture.root.cakeChatCollectionStore.registry.load(sessionId)}
+      />
+    </StoreProvider>,
+  );
+  const strip = screen.getByRole("button", { name: `Open attention: ${item.title}` });
+  expect(strip.getAttribute("aria-description")).toBe(item.attentionReason);
+  const activate = async () => {
+    if (input === "click") return user.click(strip);
+    strip.focus();
+    await user.keyboard(input);
+  };
+  await activate();
+  expect(strip.getAttribute("aria-busy")).toBe("true");
+  expect(strip.getAttribute("aria-disabled")).toBe("true");
+  await activate();
+  expect(activateAttention).toHaveBeenCalledTimes(1);
+  expect(activateAttention).toHaveBeenCalledWith(
+    expect.objectContaining({ id: item.id, expectedRevision: 0 }),
+    expect.anything(),
+  );
+  expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  await act(async () =>
+    receipt.resolve({
+      todos,
+      resultPartIds: [],
+      responseTurnId: "attention-turn",
+      resultSource: "incoming",
+    }),
+  );
+  expect(strip.hasAttribute("aria-busy")).toBe(false);
+});
+
+it("clears a single item from the strip without opening it", async () => {
+  const activateAttention = vi.fn();
+  const mutateUser = vi.fn(async () => emptyProjectTodos());
+  using fixture = createRendererStoreFixture({
+    projects: [
+      { ...projectRecord({ path: "/cake" }), todos: { ...emptyProjectTodos(), items: [item] } },
+    ],
+    client: { projectTodos: { activateAttention, mutateUser } },
+  });
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [{ sessionId: chat, title: "Project Chat", projectPath: "/cake" }],
+  });
+  render(
+    <StoreProvider store={fixture.root}>
+      <CakeChatComposerHeader session={fixture.root.cakeChatCollectionStore.registry.load(chat)} />
+    </StoreProvider>,
+  );
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: `Clear attention: ${item.title}` })),
+  );
+  expect(mutateUser).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mutation: expect.objectContaining({ _tag: "SetAttention", needsAttention: false }),
+    }),
+    expect.anything(),
+  );
+  expect(activateAttention).not.toHaveBeenCalled();
 });
