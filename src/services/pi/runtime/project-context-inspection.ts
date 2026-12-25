@@ -15,9 +15,11 @@ export function projectContextInspection(
   session: Pick<AgentSession, "messages" | "systemPrompt" | "sessionManager">,
   cwd: string,
   tools: readonly unknown[],
+  /** Sent in place of Pi's own prompt. Pi keeps it for a running turn only, not in the session. */
+  fixedPrompt?: string,
 ): ContextInspection {
   const sources = contextSources(
-    getCurrentSystemPrompt(session.messages) || session.systemPrompt,
+    fixedPrompt ?? (getCurrentSystemPrompt(session.messages) || session.systemPrompt),
     tools,
     cwd,
   );

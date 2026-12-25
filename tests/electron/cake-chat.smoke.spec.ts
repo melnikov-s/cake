@@ -156,9 +156,11 @@ test("permanent Cake Chat retains its input, history and settings across restart
       toolbarBounds!.y + toolbarBounds!.height,
     );
     await inspectButton.click();
+    await expect(page.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
+    await expect(page.getByText(/^This chat has no session yet\./)).toBeVisible();
+    await page.getByRole("button", { name: "Topics", exact: true }).click();
     await expect(page.getByText("No messages yet.", { exact: true })).toBeVisible();
     expect(requests).toHaveLength(0);
-    await expect(page.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(inspectButton).toBeFocused();
     // An empty composer starts at the frame's normal inset, without a reserved header row.
@@ -312,6 +314,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     await inspectButton.click();
     const contextDialog = page.getByRole("dialog", { name: "Context", exact: true });
     await expect(page.getByRole("button", { name: "Close context", exact: true })).toBeFocused();
+    await contextDialog.getByRole("button", { name: "Topics", exact: true }).click();
     await contextDialog.getByRole("button", { name: /^Untitled topic/ }).click();
     await expect(contextDialog).toContainText("Discuss my priorities again");
     expect(requests).toHaveLength(requestCount);
@@ -338,6 +341,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
       )
       .toBe(true);
     await inspectButton.click();
+    await contextDialog.getByRole("button", { name: "Topics", exact: true }).click();
     await contextDialog.getByRole("button", { name: /^Untitled topic/ }).click();
     await expect(contextDialog).toContainText("Discuss my priorities again");
     await page.getByRole("button", { name: "Close context", exact: true }).click();

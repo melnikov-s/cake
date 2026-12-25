@@ -370,6 +370,11 @@ export const PermanentChatsLive = Layer.effect(
               Effect.map(toJsonValue),
               Effect.mapError(chatError(query.kind)),
             );
+          if (query.kind === "context-outline" && !active.current())
+            return Effect.succeed({
+              sources: [],
+              unavailable: "This chat has no session yet. The next message starts one.",
+            });
           return current("inspectSession", (session) => session.inspectSession(query));
         },
         callCakeOperation: (command, input) =>

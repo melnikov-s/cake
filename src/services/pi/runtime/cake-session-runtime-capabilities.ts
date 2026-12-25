@@ -148,6 +148,8 @@ interface RuntimeIdentity {
 
 export interface CakeSessionRuntimeCapabilities {
   readonly resourceLoader: Awaited<ReturnType<typeof loadCakeSessionRuntimeResourceLoader>>;
+  /** The saved instructions that replace Pi's own prompt in a permanent chat or a fork. */
+  readonly fixedPrompt: string | undefined;
   readonly eventBus: EventBus;
   readonly operationApi: RuntimeOperationApiReference;
   readonly operationRegistry: RuntimeOperationRegistryReference;
@@ -343,6 +345,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   );
   return {
     resourceLoader,
+    fixedPrompt: savedInstructions,
     eventBus,
     operationApi,
     operationRegistry,

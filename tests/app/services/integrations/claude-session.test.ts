@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
 import { afterEach, expect, vi } from "vitest";
+import { decodeContextInspection } from "../../../../src/contracts/conversations/context-inspection";
 import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { CakeIntegration, IntegrationInput } from "../../../../src/integration-sdk";
@@ -3025,6 +3026,131 @@ it.live("sends only the message that the user sent now from a paused queue", () 
       expect(await list()).toEqual(["First", "Fourth"]);
       expect(await session.snapshot()).toMatchObject({ queuePaused: true });
       await session.close();
+    });
+  }),
+);
+
+const outline = (session: Session) =>
+  Effect.map(session.handle.inspectSession({ kind: "context-outline" }), decodeContextInspection);
+const starts = (fake: ReturnType<typeof installFakeClaude>) =>
+  fake.log().flatMap(({ event, args }) => (event === "start" ? [args as string[]] : []));
+const savedLines = (fake: ReturnType<typeof installFakeClaude>) =>
+  Effect.flatMap(transcriptOf(fake), (file) => Effect.promise(() => readFile(file, "utf8")));
+
+it.live("shows what Claude has in its context, from the program that runs", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Hello");
+        const before = [starts(fake).length, sent(fake).length, yield* savedLines(fake)];
+        const { sources, tokens, notice } = yield* outline(session);
+        const { usage } = yield* session.handle.snapshot();
+        expect(tokens).toBe(usage?.context?.tokens);
+        expect(notice).not.toContain("unavailable");
+        const text = (id: string) => JSON.stringify(sources.find((source) => source.id === id));
+        expect(text("cake-instructions")).toContain("mcp__cake__cake");
+        expect(text("tools")).toContain("Executes a bash command");
+        expect(text("skills")).toContain("Use it when the user mentions the inbox.");
+        expect(text("instruction-files")).toContain(join(root, "AGENTS.md"));
+        expect(text("messages")).toContain("Echo: Hello");
+        // The meter asks for a summary. Only this view has Claude Code count everything.
+        const asked = controls(fake, "get_context_usage").map(({ detail }) => detail);
+        expect(asked.filter((detail) => detail === "full")).toHaveLength(1);
+        expect(asked.at(-1)).toBe("full");
+        expect([starts(fake).length, sent(fake).length, yield* savedLines(fake)]).toEqual(before);
+      }),
+    );
+  }),
+);
+
+it.live("reads the context of a session that is not running without changing it", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup({ contextTokens: 38_000 });
+    yield* cake(Effect.flatMap(openSession, ({ ask }) => ask("Hello")));
+    const before = yield* savedLines(fake);
+    const messages = sent(fake).length;
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const inspection = yield* outline(session);
+        expect(inspection.tokens).toBe(38_000);
+        expect(JSON.stringify(inspection.sources)).toContain("Echo: Hello");
+        const resumed = starts(fake).filter((args) =>
+          args.some((arg) => arg.startsWith("--resume")),
+        );
+        expect(resumed).toHaveLength(1);
+        expect(resumed[0]).toContain("--no-session-persistence");
+        expect(JSON.stringify(resumed[0])).toContain("disableAllHooks");
+        yield* Effect.promise(() => fake.ended());
+        // The next message goes to a program of its own, and to the same conversation.
+        expect(sent(fake)).toHaveLength(messages);
+        expect(yield* savedLines(fake)).toBe(before);
+        expect(yield* session.ask("Go on")).toMatchObject({ outcome: "complete" });
+      }),
+    );
+  }),
+);
+
+it.live("does not start Claude for the context of a session without a message", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const inspection = yield* outline(yield* openSession);
+        expect(inspection).toEqual({
+          sources: [],
+          unavailable: expect.stringContaining("no messages yet"),
+        });
+        expect(starts(fake).every((args) => args.includes("--no-session-persistence"))).toBe(true);
+        expect(controls(fake, "get_context_usage")).toEqual([]);
+      }),
+    );
+  }),
+);
+
+it.live.each(["none", "unknown"] as const)(
+  "still shows the sizes when Claude Code's notes about its requests are %s",
+  (requestNotes) =>
+    Effect.gen(function* () {
+      const { cake } = yield* setup({ requestNotes, contextTokens: 38_000 });
+      yield* cake(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          yield* session.ask("Hello");
+          const { sources, tokens, notice } = yield* outline(session);
+          expect(tokens).toBe(38_000);
+          expect(notice).toContain("text of some sources is unavailable");
+          expect(sources.find(({ id }) => id === "tools")).toEqual({
+            id: "tools",
+            title: "Claude Code’s tools",
+            tokens: 17_100,
+          });
+        }),
+      );
+    }),
+);
+
+it.live("says so when an integration can't tell what it sends", () =>
+  Effect.gen(function* () {
+    const { root, env } = yield* setup();
+    const plugin = claude(env);
+    const inspection = yield* inBackend(Effect.flatMap(openSession, outline), root, {
+      ...plugin,
+      open: async (request) => {
+        const session = await plugin.open(request);
+        return {
+          snapshot: () => session.snapshot(),
+          submit: (item) => session.submit(item),
+          stop: () => session.stop(),
+          close: () => session.close(),
+        };
+      },
+    });
+    expect(inspection).toEqual({
+      sources: [],
+      unavailable: "This integration doesn’t tell Cake what it sends to the model.",
     });
   }),
 );

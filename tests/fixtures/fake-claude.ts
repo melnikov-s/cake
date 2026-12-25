@@ -33,6 +33,10 @@ export interface FakeClaudeState {
   silentAboutUse?: boolean;
   /** How long what a request writes to the prompt cache lasts, or that it does not say. */
   cacheLasts?: "5m" | "1h" | "unsaid";
+  /** How many tokens it says its context has. */
+  contextTokens?: number;
+  /** Save no notes about the system prompt, tools and skills, or save them in another format. */
+  requestNotes?: "none" | "unknown";
   /** Never answer when it is given settings. */
   ignoresSettings?: boolean;
 }
@@ -769,10 +773,114 @@ const record = (entry: Fields) => {
   mkdirSync(directory, { recursive: true });
   appendFileSync(file, `${JSON.stringify({ sessionId, ...entry })}\n`);
 };
+const skills = {
+  "release-notes": "Write release notes from the changes merged since the last tag.",
+  triage: "Sort new issues by area.\nUse it when the user mentions the inbox.",
+};
+const tools = {
+  Bash: `Executes a bash command and returns its output. ${"Prefer absolute paths. ".repeat(30)}`,
+  Edit: `Replaces text in a file. ${"Read the file first. ".repeat(10)}`,
+  mcp__cake__cake: "Cake controls: {command,input}.",
+};
+const agentsFile = "Use pnpm in this project.";
+let appended = "";
+/** What the real program notes before its first request. */
+function noteRequest() {
+  if (state.requestNotes === "none") return;
+  const note = (type: string, fields: Fields) =>
+    save({
+      type: "attachment",
+      attachment: state.requestNotes === "unknown" ? { type, v2: fields } : { type, ...fields },
+    });
+  note("deferred_tools_delta", {
+    addedNames: ["CronCreate", "WebSearch"],
+    addedLines: ["CronCreate", "WebSearch: Searches the web."],
+    removedNames: [],
+  });
+  note("agent_listing_delta", {
+    addedTypes: ["Explore"],
+    addedLines: ["- Explore: Searches the project."],
+    removedTypes: [],
+  });
+  note("skill_listing", {
+    content: Object.entries(skills)
+      .map(([name, description]) => `- ${name}: ${description}`)
+      .join("\n"),
+    skillCount: 2,
+    isInitial: true,
+    names: Object.keys(skills),
+  });
+  note("instructions", {
+    files: [
+      { path: "/home/ada/.claude/CLAUDE.md", type: "User", content: "Be brief." },
+      { path: join(cwd, "AGENTS.md"), type: "Project", content: agentsFile },
+    ],
+  });
+  const systemPrompt = [
+    "\nYou are an agent working with the user toward their goals.",
+    "__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__",
+    "# Environment\n - Platform: darwin",
+    ...(appended ? [appended] : []),
+  ];
+  note("prompt_snapshot", { systemPrompt });
+  note("prompt_snapshot", {
+    systemPrompt,
+    tools: Object.entries(tools).map(([name, description]) => ({ name, description })),
+    cliPrefix: "You are Claude Code.",
+  });
+}
+/** The sizes that the real program reports, and the details that it leaves out. */
+function contextUsage(total: number) {
+  const part = (percent: number) => Math.round((total * percent) / 100);
+  const used = {
+    system_prompt: ["System prompt", part(22)],
+    system_tools: ["System tools", part(45)],
+    mcp_tools: ["MCP tools", part(3)],
+    memory_files: ["Memory files", part(6)],
+    skills: ["Skills", part(14)],
+  } as const;
+  const rest = total - Object.values(used).reduce((sum, [, tokens]) => sum + tokens, 0);
+  return {
+    categories: [
+      ...Object.entries(used).map(([id, [name, tokens]]) => ({ id, name, tokens, kind: "used" })),
+      { id: "messages", name: "Messages", tokens: rest, kind: "used" },
+      {
+        id: "system_tools_deferred",
+        name: "System tools (deferred)",
+        tokens: 4048,
+        kind: "deferred",
+      },
+      { id: "autocompact_buffer", name: "Autocompact buffer", tokens: 33000, kind: "buffer" },
+      { id: "free_space", name: "Free space", tokens: 200000 - total, kind: "free" },
+    ],
+    mcpTools: [
+      { name: "mcp__cake__cake", serverName: "cake", tokens: part(3), isLoaded: true },
+      { name: "mcp__slow__crawl", serverName: "slow", tokens: 0, isLoaded: false },
+    ],
+    memoryFiles: [{ path: "/home/ada/.claude/CLAUDE.md", type: "User", tokens: part(6) }],
+    skills: {
+      totalSkills: 2,
+      includedSkills: 2,
+      tokens: part(14),
+      skillFrontmatter: [
+        { name: "triage", source: "built-in", tokens: part(4) },
+        {
+          name: "release-notes",
+          source: "userSettings",
+          path: "/home/ada/.claude/skills/release-notes/SKILL.md",
+          tokens: part(10),
+        },
+      ],
+    },
+  };
+}
+let noted = resumed !== undefined;
 function read_(message: Fields) {
   record({ type: "queue-operation", operation: "enqueue", timestamp: new Date().toISOString() });
   save({ type: "user", uuid: message.uuid, message: message.message });
   save({ type: "attachment", attachment: { type: "environment" } });
+  if (!noted) noteRequest();
+  noted = true;
   // A copy of what was sent to the model. It looks like a message, but has no place of its own.
   record({ type: "api-request-blob", hash: "0", message: message.message });
   record({ type: "last-prompt", lastPrompt: plain(message.message.content), leafUuid: parent });
@@ -887,6 +995,7 @@ function control(request_id: string, request: Fields): Fields | undefined {
   switch (request.subtype) {
     case "initialize":
       preToolUse = request.hooks?.PreToolUse ?? [];
+      appended = request.appendSystemPrompt ?? "";
       return {
         commands,
         agents: [],
@@ -919,11 +1028,13 @@ function control(request_id: string, request: Fields): Fields | undefined {
           effort: model === "haiku" ? null : (state.effortLimit ?? effort ?? "medium"),
         },
       };
-    case "get_context_usage":
+    case "mcp_status":
+      return { mcpServers: [{ name: "cake", status: "connected" }] };
+    case "get_context_usage": {
+      // Before its first reply, Claude Code estimates what it resumed.
+      const totalTokens = state.contextTokens ?? (turns ? 1000 * turns : 10 * context.length);
       return {
         categories: [],
-        // Before its first reply, Claude Code estimates what it resumed.
-        totalTokens: turns ? 1000 * turns : 10 * context.length,
         maxTokens: 160000,
         rawMaxTokens: 200000,
         percentage: turns / 2,
@@ -935,7 +1046,10 @@ function control(request_id: string, request: Fields): Fields | undefined {
         agents: [],
         isAutoCompactEnabled: true,
         apiUsage: null,
+        ...(request.detail === "full" ? contextUsage(totalTokens) : null),
+        totalTokens,
       };
+    }
     default:
       return {};
   }

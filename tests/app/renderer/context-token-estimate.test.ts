@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  contextNodeTokens,
+  contextTokens,
   estimateContextTokens,
   formatEstimatedContextTokens,
 } from "../../../src/renderer/lib/context-token-estimate";
@@ -51,6 +53,18 @@ describe("Browse context token estimate", () => {
         { id: "b", title: "B", text: "b" },
       ]),
     ).toBe(1);
+  });
+
+  it("prefers the integration's sizes, and leaves out what is not loaded", () => {
+    const sources = [
+      { id: "a", title: "A", text: "abcd" },
+      { id: "b", title: "B", text: "x".repeat(400), loaded: false },
+    ] as const;
+    expect(contextTokens({ sources })).toBe(1);
+    expect(contextTokens({ sources, tokens: 70 })).toBe(70);
+    expect(contextNodeTokens({ ...sources[0], tokens: 9 })).toBe(9);
+    expect(contextNodeTokens(sources[0])).toBe(1);
+    expect(contextNodeTokens({ id: "c", title: "Only a name" })).toBeUndefined();
   });
 
   it.each([

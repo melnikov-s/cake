@@ -97,6 +97,8 @@ Cake holds the queue itself and sends one message at a time, because Claude Code
 
 **Instructions.** Claude Code loads `AGENTS.md` itself, alongside `CLAUDE.md`, so Cake removes its own copy. It keeps the copy if the user disabled the Claude plugin that reads `AGENTS.md`. Claude Code reuses the system prompt a conversation started with, so when Cake's instructions change, the next message carries the new ones.
 
+**Context dialog.** Claude Code reports how many tokens each part of its context takes. Cake asks for the full report only when the user opens or refreshes the view, because it uses Anthropic's token-counting API. An idle session starts `claude --resume` for the question, without saving anything, and ends it again. The text of each part comes from what Claude Code recorded in the transcript. That format is undocumented, so a missing or unknown record only leaves out the text, and the size stays.
+
 **Slash commands.** The menu shows Cake's own commands, then the integration's. `/name` and `/sidechat` work in every integration, `/model` needs `configure`, `/schedule` needs `receipts`, and `/toolprune` needs `toolPrune`. An integration's command wins over Cake's with the same name, in the menu and when it is typed. In Claude sessions that applies to Claude Code's `/model`, and to its `/schedule` skill where the account has it.
 
 **Tool Prune.** Claude Code can't remove tool activity from a conversation, so Cake continues in another Claude session:
@@ -139,6 +141,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 | `claude.ts`                               | Starts it, and reads its models, commands and account                                                             |
 | `session.ts`                              | Runs one session: Claude Code lifecycle, turns, steering, pruning, stop and recovery (uses shared `SessionQueue`) |
 | `conversation.ts`                         | Turns Claude's messages into Cake's rows, live and saved                                                          |
+| `context.ts`                              | Lists what Claude has in its context, with sizes, for the Context dialog                                          |
 | `native.ts`, `history.ts`                 | Read transcript files without starting anything                                                                   |
 | `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                                               |
 | `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, instructions, Cake's tools and questions                                          |
@@ -286,6 +289,12 @@ For example, Bob starts a run in a session you have open:
 **Names are other people's text.** Cake keeps one short visible line, never treats it as markup, and adds the ID when two people share a name or someone calls themselves "You". `messages.list` and `messages.read` give agents the same `sender`.
 
 Where this lives: the contract is in `src/integration-sdk.ts`, the name rules in `src/contracts/conversations/message-sender.ts`, the check in `src/services/integrations/shared-run.ts` (called from `endRun` in `session.ts`), and the question in `src/renderer/stores/SharedRunPromptStore.ts` and `src/renderer/components/shared-run-dialog.tsx`. `tests/fixtures/shared-integration.ts` plays the colleagues in tests.
+
+## Show what the agent has in its context
+
+The Context dialog lists the instructions, tools, skills and messages that a session sends to the model, with their sizes. Implement `IntegrationSession.contextOutline()` to fill it. Without it, the dialog says that the integration doesn't provide this. Give `tokens` where the agent reports them; Cake estimates the rest from the text. Never start a turn, call a model or change the session for it.
+
+In a permanent chat, this is the "Model context" view beside "Topics". `projectContextInspection` in `src/services/pi/runtime/project-context-inspection.ts` does the same for Pi.
 
 ## Fork a session
 

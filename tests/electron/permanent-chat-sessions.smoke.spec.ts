@@ -158,8 +158,25 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     const context = page.getByRole("dialog", { name: "Context", exact: true });
     await expect(context.getByRole("row", { name: /^Next message Continues/ })).toBeVisible();
     await expect(context.getByRole("button", { name: /reset|compact/i })).toHaveCount(0);
-    await expect(context.getByRole("button", { name: /Release schedule/ })).toBeVisible();
+    const source = (name: string) => context.getByRole("button", { name, exact: true });
+    const sized = (name: string) =>
+      expect(source(name)).toHaveAccessibleDescription(/^≈.* tokens?, \d+% of the context$/);
+    const sizes = context.locator('[data-slot="context-size-notice"]');
+    // Everything the model is given, with sizes, and the text behind each.
+    await sized("System prompt");
+    await sized("Tools");
+    await sized("Messages");
+    await expect(sizes).toContainText("4 characters per token");
     await capture("3-context");
+    await source("Tools").click();
+    await expect(source("cake")).toBeVisible();
+    await source("Tools").click();
+    await source("System prompt").click();
+    await expect(context.getByText("You are the permanent Project Chat").first()).toBeVisible();
+    await capture("3-context-text");
+    await context.getByRole("button", { name: "Topics", exact: true }).click();
+    await expect(context.getByRole("button", { name: /Release schedule/ })).toBeVisible();
+    await capture("3-context-topics");
     await context.getByRole("button", { name: /Release schedule/ }).click();
     await expect(context.getByText("When do we cut the release?")).toBeVisible();
     await capture("4-context-topic");
@@ -196,6 +213,22 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     expect(server.assistantRequests).toHaveLength(asked);
     await idle();
     await capture("8-on-claude");
+
+    // The same view on Claude Code, without another message.
+    const claudeTurns = () => fake.log().filter(({ event }) => event === "user").length;
+    const turns = claudeTurns();
+    await meter.click();
+    await sized("Cake’s instructions");
+    await sized("Skills");
+    await sized("Messages");
+    await expect(sizes).toBeVisible();
+    await capture("9-claude-context");
+    await source("Skills").click();
+    await source("Cake’s instructions").click();
+    await expect(context.getByText("You are the permanent Project Chat").first()).toBeVisible();
+    await capture("9-claude-context-text");
+    expect(claudeTurns()).toBe(turns);
+    await context.getByRole("button", { name: "Close context", exact: true }).click();
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isFocused()),

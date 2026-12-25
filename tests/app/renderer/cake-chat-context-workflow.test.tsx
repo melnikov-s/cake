@@ -10,11 +10,13 @@ import {
   type ChatMessage,
   type ChatSubjectView,
 } from "../../../src/contracts/cake-chats/chat-memory";
+import type { ContextInspection } from "../../../src/contracts/conversations/context-inspection";
 import type { SessionUsage, UiPart } from "../../../src/contracts/conversations/session-contract";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { toJsonValue } from "../../../src/utils/to-json-value";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { renderTranscriptContent as render } from "./render-transcript-content";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -60,6 +62,37 @@ const message = (key: string, change: Partial<ChatMessage> = {}): ChatMessage =>
   ...change,
 });
 
+/** As the Claude integration describes it. */
+const onClaude: ContextInspection = {
+  tokens: 45_000,
+  notice: "Claude Code reports these sizes.",
+  sources: [
+    { id: "cake", title: "Cake’s instructions", text: "Be a Project Chat", tokens: 9_000 },
+    {
+      id: "deferred",
+      title: "Tools it can load",
+      tokens: 60_000,
+      loaded: false,
+      children: [{ id: "deferred-web", title: "WebSearch", loaded: false }],
+    },
+    {
+      id: "tools",
+      title: "Claude Code’s tools",
+      tokens: 27_000,
+      children: [
+        { id: "bash", title: "Bash", text: "Runs a command", tokens: 26_000 },
+        { id: "edit", title: "Edit", tokens: 1_000 },
+      ],
+    },
+    {
+      id: "messages",
+      title: "Messages",
+      tokens: 9_000,
+      children: [{ id: "m1", title: "You", text: "hi", kind: "original" }],
+    },
+  ],
+};
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -73,7 +106,7 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
   const subjectMessages = vi.fn<Client["sessionChats"]["subjectMessages"]>(async () => ({
     messages: [],
   }));
-  const inspect = vi.fn<Client["sessionChats"]["inspect"]>();
+  const inspect = vi.fn<Client["sessionChats"]["inspect"]>(async () => toJsonValue(onClaude));
   const f = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
     client: { sessionChats: { chatSubjects, subjectMessages, inspect } },
@@ -155,10 +188,86 @@ it.each(chats)("shows how full %s is, its cache and its next message", async (se
   f.publish(usage({ context: { tokens: 48_000, contextWindow: 1_000_000, percent: 4.8 } }));
   expect(statistic("Tokens")).toBe("48,000");
   expect(f.meter.textContent).toContain("≈48k/300k");
-  // It is a view: nothing here changes the context, and nothing reads the model's prompt.
+  // It is a view: nothing here changes the context.
   expect(screen.queryByRole("button", { name: /reset|compact/i })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Model context" })).toBeNull();
+});
+
+it.each(chats)("lists everything that the model of %s is given, largest first", async (chat) => {
+  using f = fixture(chat);
+  // Sizes are counted when the user asks, not for the meter.
   expect(f.inspect).not.toHaveBeenCalled();
+  const user = userEvent.setup();
+  await user.click(f.meter);
+  const tools = await screen.findByRole("button", { name: "Claude Code’s tools" });
+  expect(f.inspect).toHaveBeenCalledExactlyOnceWith(
+    { sessionId: chat, kind: "context-outline" },
+    expect.anything(),
+  );
+  expect(f.chatSubjects).not.toHaveBeenCalled();
+  const rows = () =>
+    [...document.querySelectorAll("[data-slot=context-source] > button")].map((row) => [
+      row.getAttribute("aria-label"),
+      row.getAttribute("aria-description"),
+    ]);
+  expect(rows()).toEqual([
+    ["Claude Code’s tools", "≈27k tokens, 60% of the context"],
+    ["Cake’s instructions", "≈9k tokens, 20% of the context"],
+    ["Messages", "≈9k tokens, 20% of the context"],
+    ["Tools it can load", "≈60k tokens, not loaded"],
+  ]);
+  await user.click(tools);
+  await user.click(screen.getByRole("button", { name: "Bash" }));
+  expect(screen.getByText("Runs a command")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByText("The text is unavailable.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Messages" }));
+  expect(screen.getByText("hi", { selector: "pre" })).toBeTruthy();
+  expect(screen.getByText("Claude Code reports these sizes.")).toBeTruthy();
+});
+
+it("explains a total that differs from the meter", async () => {
+  using f = fixture();
+  f.inspect.mockResolvedValue({
+    sources: [{ id: "system", title: "System prompt", text: "x".repeat(4_000) }],
+  });
+  const user = userEvent.setup();
+  await user.click(f.meter);
+  expect((await screen.findByText(/^The sources add up/)).textContent).toBe(
+    "The sources add up to ≈1k tokens. The meter shows ≈45k, which was measured after the last reply. Cake estimates these sizes at about 4 characters per token.",
+  );
+  f.publish(usage({ context: { tokens: null, contextWindow: 1_000_000, percent: null } }));
+  expect(screen.getByText(/The meter starts with the first reply\./)).toBeTruthy();
+});
+
+it("says why a chat has no context to show", async () => {
+  using f = fixture();
+  const unavailable = "This chat has no session yet. The next message starts one.";
+  f.inspect.mockResolvedValue({ sources: [], unavailable });
+  await userEvent.setup().click(f.meter);
+  expect(await screen.findByText(unavailable)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/add up/)).toBeNull();
+});
+
+it("keeps topics and the model context side by side", async () => {
+  using f = fixture();
+  const user = userEvent.setup();
+  await user.click(f.meter);
+  await screen.findByRole("button", { name: "Messages" });
+  await user.click(screen.getByRole("button", { name: "Topics" }));
+  await screen.findByRole("button", { name: /Release schedule/ });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Topics" }));
+  expect(screen.queryByRole("button", { name: "Messages" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Model context" }));
+  expect(screen.getByRole("button", { name: "Messages" })).toBeTruthy();
+  expect(f.inspect).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Refresh context" }));
+  await screen.findByRole("button", { name: "Messages" });
+  expect(f.inspect).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Topics" }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull();
+  expect(document.activeElement).toBe(f.meter);
 });
 
 it("says that the next message starts fresh once the cache expires", () => {
@@ -247,6 +356,7 @@ it("lists topics and to-dos with their dates and pages through what was said", a
   );
   const user = userEvent.setup();
   await user.click(f.meter);
+  await user.click(screen.getByRole("button", { name: "Topics" }));
   const topic = await screen.findByRole("button", { name: /Release schedule/ });
   expect(topic.textContent).toContain("Created Nov 2, 2026 · Last discussed Dec 19, 2026");
   const todo = screen.getByRole("button", { name: /Write release notes/ });
@@ -284,6 +394,7 @@ it("explains a failed read, reads again on request, and forgets it all when clos
   f.chatSubjects.mockRejectedValueOnce(new Error("Chat memory is busy"));
   const user = userEvent.setup();
   await user.click(f.meter);
+  await user.click(screen.getByRole("button", { name: "Topics" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Chat memory is busy");
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByRole("button", { name: /Release schedule/ });
@@ -297,6 +408,7 @@ it("explains a failed read, reads again on request, and forgets it all when clos
   expect(document.activeElement).toBe(f.meter);
   f.chatSubjects.mockResolvedValue({ subjects: [], more: false });
   await user.click(f.meter);
+  await user.click(screen.getByRole("button", { name: "Topics" }));
   await act(async () => late.resolve({ subjects, more: false }));
   await screen.findByText("No messages yet.");
   expect(screen.queryByRole("button", { name: /Release schedule/ })).toBeNull();

@@ -7,6 +7,7 @@ import type {
   Settings,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
+import { jsonValueSchema, type JsonValue } from "../../../../contracts/serialization/json-contract";
 import type {
   IntegrationCatalog,
   IntegrationCommand,
@@ -17,6 +18,7 @@ import type {
 import { readTranscript } from "./native";
 import {
   accountLabel,
+  agentsFileSettings,
   claudeEnvironment,
   ClaudeUnavailable,
   findClaude,
@@ -30,6 +32,9 @@ export const provider = "claude";
 const defaultModel = "default";
 const checkedFor = 5 * 60_000;
 const startupTimeout = 60_000;
+const countTimeout = 60_000;
+/** How long the MCP servers of a session that is only looked at get to connect. */
+const serversTimeout = 5_000;
 /** A company can manage MCP servers here. Claude Code then refuses to ignore other servers. */
 const managedServers = "/Library/Application Support/ClaudeCode/managed-mcp.json";
 
@@ -69,6 +74,14 @@ export const contextIn = (running: Query): Promise<IntegrationUsage["context"]> 
     }),
     () => undefined,
   );
+
+/** Each source with its own size. Claude Code asks Anthropic's API to count, which runs no model. */
+export async function detailedContext(running: Query, signal: AbortSignal): Promise<JsonValue> {
+  signal.throwIfAborted();
+  const answer = await within(countTimeout, running.getContextUsage({ detail: "full" }));
+  if (!answer) throw new Error("Claude Code took too long to count its context. Try again.");
+  return Schema.decodeUnknownSync(jsonValueSchema)(answer);
+}
 
 /** What Claude Code reports about itself when it starts. */
 interface Report extends Pick<SDKControlInitializeResponse, "account" | "commands" | "models"> {
@@ -203,6 +216,38 @@ export class ClaudeCode {
     done.abort();
     query.close();
     return { ...report, inUse: used };
+  }
+
+  /**
+   * Continues a session just long enough to count its context. It is sent nothing, runs none of
+   * the user's hooks and saves nothing, so the session stays as it was.
+   */
+  async peek(options: Omit<ClaudeOptions, "settings">, signal: AbortSignal): Promise<JsonValue> {
+    signal.throwIfAborted();
+    const done = new AbortController();
+    const { query } = await this.start(
+      silence(done.signal),
+      { ...options, persistSession: false, managedSettings: { disableAllHooks: true } },
+      agentsFileSettings,
+    );
+    const end = () => {
+      done.abort();
+      query.close();
+    };
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      signal.throwIfAborted();
+      const until = Date.now() + serversTimeout;
+      while (
+        Date.now() < until &&
+        (await query.mcpServerStatus()).some(({ status }) => status === "pending")
+      )
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      return await detailedContext(query, signal);
+    } finally {
+      signal.removeEventListener("abort", end);
+      end();
+    }
   }
 
   /** Remembered for a few minutes. A failure is not, so signing in takes effect at once. */

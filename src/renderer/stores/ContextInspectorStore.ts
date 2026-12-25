@@ -4,11 +4,12 @@ import { isPermanentChatId } from "../../contracts/cake-chats/cake-chat-identity
 import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
 import {
   decodeContextInspection,
+  type ContextInspection,
   type ContextInspectionNode,
 } from "../../contracts/conversations/context-inspection";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
-import { estimateContextTokens } from "../lib/context-token-estimate";
+import { contextNodeTokens, contextTokens, formatTokenCount } from "../lib/context-token-estimate";
 import { promptCachePrediction } from "../../utils/prompt-cache-prediction";
 import { sessionEnd } from "../../utils/chat-session-end";
 
@@ -21,8 +22,8 @@ const nextMessage = {
   "context-limit": "Starts fresh: the context limit is reached",
 } as const;
 
-/** What a model's context holds. For a permanent chat, how full it is, what the next message will
- * do and what the chat has been about. Only reads. */
+/** What a model's context holds. For a permanent chat, also how full it is, what the next message
+ * will do and what the chat has been about. Only reads. */
 export class ContextInspectorStore extends Store<{
   sessionId: string;
   isPending(): boolean;
@@ -109,7 +110,9 @@ export class ContextInspectorStore extends Store<{
   open = false;
   loading = false;
   error: string | undefined;
-  sources: readonly ContextInspectionNode[] = [];
+  /** A permanent chat's other view is its topics and to-dos. */
+  view: "context" | "topics" = "context";
+  inspection: ContextInspection | undefined;
   expanded: readonly string[] = ["memory"];
   details: Readonly<Record<string, readonly ContextInspectionNode[]>> = {};
   detailErrors: Readonly<Record<string, string>> = {};
@@ -117,9 +120,32 @@ export class ContextInspectorStore extends Store<{
   private generation = 0;
   private controller: AbortController | undefined;
 
-  get estimatedTokens(): number | undefined {
-    if (!this.open || this.loading || this.error || this.isPermanentChat) return undefined;
-    return estimateContextTokens(this.sources);
+  /** Largest first, with what is not in the context at the end. */
+  @computed
+  get sources(): readonly ContextInspectionNode[] {
+    const rank = (node: ContextInspectionNode) =>
+      node.loaded === false ? -1 : (contextNodeTokens(node) ?? 0);
+    return (this.inspection?.sources ?? []).toSorted((left, right) => rank(right) - rank(left));
+  }
+  /** What the sources add up to. */
+  @computed
+  get sourceTokens(): number | undefined {
+    if (!this.open || this.loading || this.error || !this.inspection) return undefined;
+    return this.inspection.unavailable ? undefined : contextTokens(this.inspection);
+  }
+  /** How the sizes were found, and why they can differ from the meter. */
+  get sizeNotice(): string | undefined {
+    const { sourceTokens, tokens, inspection } = this;
+    if (sourceTokens === undefined || !this.sources.length) return undefined;
+    const found =
+      inspection?.notice ?? "Cake estimates these sizes at about 4 characters per token.";
+    const [sum, meter] = [sourceTokens, tokens ?? sourceTokens].map(formatTokenCount);
+    if (sum === meter) return found;
+    return `The sources add up to ${sum} tokens. ${
+      tokens
+        ? `The meter shows ${meter}, which was measured after the last reply.`
+        : "The meter starts with the first reply."
+    } ${found}`;
   }
 
   @child
@@ -130,8 +156,18 @@ export class ContextInspectorStore extends Store<{
     });
   }
 
+  get showsTopics() {
+    return this.isPermanentChat && this.view === "topics";
+  }
+
   refreshView() {
-    return this.isPermanentChat ? this.subjects.refresh() : this.refresh();
+    return this.showsTopics ? this.subjects.refresh() : this.refresh();
+  }
+
+  showView(view: ContextInspectorStore["view"]) {
+    if (this.view === view) return;
+    this.view = view;
+    if (view === "topics" || !this.controller) void this.refreshView();
   }
 
   show() {
@@ -149,7 +185,8 @@ export class ContextInspectorStore extends Store<{
       if (!this.signal.aborted && this.isPermanentChat) this.subjects.close();
       this.loading = false;
       this.error = undefined;
-      this.sources = [];
+      this.view = "context";
+      this.inspection = undefined;
       this.expanded = ["memory"];
       this.details = {};
       this.detailErrors = {};
@@ -170,7 +207,7 @@ export class ContextInspectorStore extends Store<{
     batch(() => {
       this.loading = true;
       this.error = undefined;
-      this.sources = [];
+      this.inspection = undefined;
       this.details = {};
       this.detailErrors = {};
       this.pending = [];
@@ -179,13 +216,19 @@ export class ContextInspectorStore extends Store<{
     try {
       // An unsent conversation has no Pi runtime or assembled context to inspect.
       // Do not materialize one merely to browse, or confuse acquisition failure with emptiness.
-      if (this.props.isPending()) return;
+      if (this.props.isPending()) {
+        this.inspection = {
+          sources: [],
+          unavailable: "This chat has no session yet. The next message starts one.",
+        };
+        return;
+      }
       const value = await ClientContext.consume(this)!.sessionChats.inspect(
         { sessionId: this.props.sessionId, kind: "context-outline" },
         { signal },
       );
       const inspection = decodeContextInspection(value);
-      if (this.current(generation, signal)) this.sources = inspection.sources;
+      if (this.current(generation, signal)) this.inspection = inspection;
     } catch (error) {
       if (this.current(generation, signal)) this.error = describeError(error).message;
     } finally {

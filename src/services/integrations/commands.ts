@@ -7,6 +7,7 @@ import {
   PiPendingMessages,
   PiQueuedMessages,
 } from "../../contracts/conversations/pending-message-data";
+import { ContextInspection } from "../../contracts/conversations/context-inspection";
 import { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 import { QueuedSessionCommandReceipt } from "../../contracts/conversations/session-query-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
@@ -256,11 +257,24 @@ export function sessionCommands(
     editMessage: (...args) => send("editMessage", ...args),
     setUserMessageMarkdown: (...args) => send("setUserMessageMarkdown", ...args),
     queueCommand: (input) => command("queueCommand", QueuedSessionCommandReceipt, [input]),
-    inspectSession: (query) =>
+    inspectSession: (query) => {
+      if (supports("inspectSession")) return command("inspectSession", Schema.Json, [query]);
       // Every integration's queue is readable; other views need the integration's own support.
-      query.kind === "pending" && !supports("inspectSession")
-        ? list().pipe(Effect.map((items) => toJsonValue(pending(items))))
-        : command("inspectSession", Schema.Json, [query]),
+      if (query.kind === "pending")
+        return list().pipe(Effect.map((items) => toJsonValue(pending(items))));
+      if (query.kind !== "context-outline") return unsupported("inspectSession");
+      const outline = session.contextOutline?.bind(session);
+      if (!outline)
+        return Effect.succeed({
+          sources: [],
+          unavailable: "This integration doesn’t tell Cake what it sends to the model.",
+        });
+      return run("contextOutline", outline).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(ContextInspection)),
+        Effect.map(toJsonValue),
+        Effect.mapError((error) => runtimeError("contextOutline", error)),
+      );
+    },
     executeCommand: (...args) => command("executeCommand", Schema.UndefinedOr(Schema.String), args),
     setModel: (provider, modelId) =>
       !supports("setModel") && session.configure

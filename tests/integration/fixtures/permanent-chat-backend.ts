@@ -7,6 +7,10 @@ import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import {
+  decodeContextInspection,
+  type ContextInspection,
+} from "../../../src/contracts/conversations/context-inspection";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -175,6 +179,11 @@ const saved = Effect.gen(function* () {
   );
   return all.flat();
 });
+const outline = sessionChats
+  .inspect({ sessionId: chatId, kind: "context-outline" })
+  .pipe(Effect.map(decodeContextInspection));
+const sourceOf = ({ sources: all }: ContextInspection, id: string) =>
+  all.find((source) => source.id === id);
 const step = (name: string) => console.log(`ok ${name}`);
 
 const wholeTranscript = Effect.fn("Test.wholeTranscript")(function* (chat: CakeSessionHandle) {
@@ -239,6 +248,14 @@ const firstRun = Effect.gen(function* () {
   assert.ok(commands.includes("model") && commands.includes("skill:release"), commands.join());
   assert.ok(!commands.includes("compact"));
 
+  // Looking at its context does not start one.
+  const nothing = yield* outline;
+  assert.deepEqual(nothing.sources, []);
+  assert.match(nothing.unavailable ?? "", /no session yet/);
+  assert.deepEqual(yield* sources, []);
+  assert.equal(server.assistantRequests.length, 0);
+  step("no context before the first message");
+
   // The first session: baseline, subject note, one saved message and reply.
   say("Hello to you.");
   const helloTurn = yield* send(chat, "Hello there");
@@ -253,6 +270,17 @@ const firstRun = Effect.gen(function* () {
     "user: Hello there",
     "assistant: Hello to you.",
   ]);
+  // The Context dialog shows what the model was given, without another request.
+  const context = yield* outline;
+  const contextText = JSON.stringify(context);
+  assert.match(contextText, /permanent Project Chat/);
+  assert.match(contextText, /Hello to you\./);
+  // Pi's own prompt and its skills are not sent to a permanent chat.
+  assert.ok(!context.sources.some(({ title }) => title === "Skills"));
+  assert.ok(sourceOf(context, "tools")?.children?.some(({ title }) => title === "cake"));
+  assert.ok(sourceOf(context, "messages"));
+  assert.equal(server.assistantRequests.length, 1);
+  step("context on Pi");
   const [question, answer, ...others] = yield* saved;
   assert.deepEqual(others, []);
   assert.deepEqual(
@@ -420,6 +448,15 @@ const firstRun = Effect.gen(function* () {
       ({ role, text }) => role === "assistant" && /Echo:[\s\S]*Now on Claude/.test(text),
     ),
   );
+  const claudeTurns = () => fake.log().filter(({ event }) => event === "user").length;
+  const turnsBefore = claudeTurns();
+  const claudeContext = yield* outline;
+  assert.match(sourceOf(claudeContext, "cake-instructions")?.text ?? "", /permanent Project Chat/);
+  assert.match(JSON.stringify(sourceOf(claudeContext, "messages")), /Now on Claude/);
+  assert.ok(sourceOf(claudeContext, "skills")?.children?.length);
+  assert.equal(claudeContext.tokens, onClaude.usage?.context?.tokens);
+  assert.equal(claudeTurns(), turnsBefore);
+  step("context on Claude");
   yield* send(chat, "Still on Claude");
   const claudeStart = JSON.stringify(fake.log().filter((entry) => entry.event === "start"));
   assert.match(

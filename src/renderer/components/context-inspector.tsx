@@ -11,6 +11,7 @@ import { LoadingSpinner } from "./ui/loading-state";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
 import { ChatSubjects } from "./chat-subjects";
+import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 
 export const ContextInspector = observer(function ContextInspector({
   store,
@@ -20,8 +21,9 @@ export const ContextInspector = observer(function ContextInspector({
   usage?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const { status, tokens, isPermanentChat } = store;
-  const headerTokens = tokens ?? store.estimatedTokens;
+  const { status, tokens, isPermanentChat, showsTopics, inspection } = store;
+  const counted = tokens !== undefined || inspection?.tokens !== undefined;
+  const headerTokens = tokens ?? store.sourceTokens;
   const statistics: [string, string][] = status
     ? [
         ["Tokens", (tokens ?? 0).toLocaleString()],
@@ -76,18 +78,20 @@ export const ContextInspector = observer(function ContextInspector({
                     title={
                       tokens !== undefined
                         ? "What the last reply was given, including instructions and tools. Reading earlier messages here adds nothing."
-                        : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
+                        : counted
+                          ? "What the integration reports for this context, including instructions and tools."
+                          : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
                     }
                   >
                     {formatEstimatedContextTokens(headerTokens)} ·{" "}
-                    {tokens !== undefined ? "active context" : "current text"}
+                    {counted ? "active context" : "current text"}
                   </p>
                 )}
               </div>
               <div className="flex items-center gap-1">
                 <IconButton
-                  tooltip={isPermanentChat ? "Refresh messages" : "Refresh context"}
-                  disabled={isPermanentChat ? store.subjects.loading : store.loading}
+                  tooltip={showsTopics ? "Refresh messages" : "Refresh context"}
+                  disabled={showsTopics ? store.subjects.loading : store.loading}
                   onClick={() => void store.refreshView()}
                 >
                   <ReloadIcon />
@@ -97,10 +101,7 @@ export const ContextInspector = observer(function ContextInspector({
                 </IconButton>
               </div>
             </header>
-            <div
-              className="min-h-0 space-y-3 overflow-auto px-4 py-3"
-              key={store.loading ? "loading" : "context"}
-            >
+            <div className="min-h-0 space-y-3 overflow-auto px-4 py-3">
               {status && (
                 <div className="rounded-lg border border-border/75 bg-card/50 p-2">
                   <table
@@ -134,36 +135,76 @@ export const ContextInspector = observer(function ContextInspector({
                   </table>
                 </div>
               )}
-              {isPermanentChat && <ChatSubjects store={store.subjects} />}
-              {store.loading && <LoadingSpinner label="Loading context" />}
-              {store.error && (
-                <Callout variant="error" role="alert">
-                  <span>{store.error}</span>
-                  <Button
-                    variant="outline"
+              {isPermanentChat && (
+                <SegmentedControlGroup size="sm" aria-label="Context view">
+                  <SegmentedControlButton
                     size="sm"
-                    className="justify-self-start"
-                    onClick={() => void store.refresh()}
+                    active={!showsTopics}
+                    onClick={() => store.showView("context")}
                   >
-                    Try again
-                  </Button>
-                </Callout>
+                    Model context
+                  </SegmentedControlButton>
+                  <SegmentedControlButton
+                    size="sm"
+                    active={showsTopics}
+                    onClick={() => store.showView("topics")}
+                  >
+                    Topics
+                  </SegmentedControlButton>
+                </SegmentedControlGroup>
               )}
-              {!isPermanentChat && !store.loading && !store.error && store.sources.length === 0 && (
-                <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
-                  No assembled context yet.
-                </p>
-              )}
-              {store.sources.length > 0 && (
-                <div className="space-y-1">
-                  {store.sources.map((node) => (
-                    <ContextInspectorNode key={node.id} node={node} store={store} />
-                  ))}
-                </div>
+              {showsTopics ? (
+                <ChatSubjects store={store.subjects} />
+              ) : (
+                <ModelContext store={store} />
               )}
             </div>
           </DialogContent>
         </DialogBackdrop>
+      )}
+    </>
+  );
+});
+
+/** Everything the model is given, largest first. */
+const ModelContext = observer(function ModelContext({ store }: { store: ContextInspectorStore }) {
+  if (store.loading) return <LoadingSpinner label="Loading context" />;
+  if (store.error)
+    return (
+      <Callout variant="error" role="alert">
+        <span>{store.error}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          className="justify-self-start"
+          onClick={() => void store.refresh()}
+        >
+          Try again
+        </Button>
+      </Callout>
+    );
+  if (!store.sources.length)
+    return (
+      <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
+        {store.inspection?.unavailable ?? "No assembled context yet."}
+      </p>
+    );
+  return (
+    <>
+      <div className="space-y-1">
+        {store.sources.map((node) => (
+          <ContextInspectorNode
+            key={node.id}
+            node={node}
+            store={store}
+            total={store.sourceTokens}
+          />
+        ))}
+      </div>
+      {store.sizeNotice && (
+        <p data-slot="context-size-notice" className="px-2.5 text-xs text-muted-foreground">
+          {store.sizeNotice}
+        </p>
       )}
     </>
   );

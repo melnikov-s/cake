@@ -422,9 +422,23 @@ export interface ActiveMessage {
 export async function readActive(env: NodeJS.ProcessEnv, sessionId: string) {
   const path = await findTranscript(env, sessionId);
   if (!path) return undefined;
-  const { lines, fieldsOf, whole } = parse(await readFile(path, "utf8"));
+  const parsed = parse(await readFile(path, "utf8"));
+  const messages = activeMessages(parsed);
+  if (!messages) throw new Error("Cake can’t read all of Claude’s record of this conversation.");
+  const saved = savedIds(parsed.lines);
+  return {
+    path,
+    /** The last line there is, shown or not. */
+    last: parsed.lines.at(-1)?.uuid,
+    hasSaved: (uuid: string) => saved.has(uuid),
+    messages,
+  };
+}
+
+/** `undefined` when Cake can't tell which messages belong together. */
+function activeMessages({ lines, fieldsOf, whole }: ReturnType<typeof parse>) {
   const chain = whole ? conversationLines(lines) : undefined;
-  if (!chain) throw new Error("Cake can’t read all of Claude’s record of this conversation.");
+  if (!chain) return undefined;
   const start = chain.findLastIndex(({ subtype }) => subtype === "compact_boundary");
   const boundary = chain[start];
   const since = chain.slice(start + 1);
@@ -433,16 +447,25 @@ export async function readActive(env: NodeJS.ProcessEnv, sessionId: string) {
   const preserved = lines.filter(({ uuid }) => kept.has(uuid) && !later.has(uuid));
   const summaries = since.findLastIndex(({ isCompactSummary }) => isCompactSummary) + 1;
   const active = [...since.slice(0, summaries), ...preserved, ...since.slice(summaries)];
-  const saved = savedIds(lines);
+  return active.flatMap((line): ActiveMessage[] => {
+    const entry = entryOf(line, undefined);
+    const fields = fieldsOf.get(line.uuid);
+    return entry && fields ? [{ entry, fields }] : [];
+  });
+}
+
+/**
+ * Claude Code's notes about what it sends besides the messages, oldest first, and the messages
+ * themselves if Cake can read them all. `undefined` when there is no transcript.
+ */
+export async function readSent(env: NodeJS.ProcessEnv, sessionId: string) {
+  const path = await findTranscript(env, sessionId);
+  if (!path) return undefined;
+  const parsed = parse(await readFile(path, "utf8"));
   return {
-    path,
-    /** The last line there is, shown or not. */
-    last: lines.at(-1)?.uuid,
-    hasSaved: (uuid: string) => saved.has(uuid),
-    messages: active.flatMap((line): ActiveMessage[] => {
-      const entry = entryOf(line, undefined);
-      const fields = fieldsOf.get(line.uuid);
-      return entry && fields ? [{ entry, fields }] : [];
-    }),
+    attachments: parsed.lines.flatMap(({ uuid, type, isSidechain }) =>
+      type === "attachment" && !isSidechain ? [parsed.fieldsOf.get(uuid)?.attachment] : [],
+    ),
+    messages: activeMessages(parsed)?.map(({ entry }) => entry),
   };
 }

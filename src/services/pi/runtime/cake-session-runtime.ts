@@ -978,7 +978,12 @@ export async function createCakeSessionRuntime(
       if (disposed) throw new Error("The Cake runtime has been disposed");
       if (query.kind === "context-outline")
         return Schema.decodeUnknownSync(jsonValueSchema)(
-          projectContextInspection(session, options.cwd, runtimeSystemTools(session)),
+          projectContextInspection(
+            session,
+            options.cwd,
+            runtimeSystemTools(session),
+            capabilities.fixedPrompt,
+          ),
         );
       if (query.kind === "memory-detail")
         return Schema.decodeUnknownSync(jsonValueSchema)(

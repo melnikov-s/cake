@@ -1,4 +1,8 @@
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  createSyntheticSourceInfo,
+  formatSkillsForPrompt,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import { contextSources } from "../../../../src/services/pi/runtime/context-outline";
 import {
@@ -32,7 +36,59 @@ describe("context outline", () => {
     expect(sources.find((source) => source.title === "Tools")?.text).toContain(
       "Use tools carefully",
     );
-    expect(sources.find((source) => source.title === "Tools")?.text).toContain('"name": "read"');
+    expect(sources.find((source) => source.title === "Tools")?.children).toEqual([
+      expect.objectContaining({ title: "read", text: expect.stringContaining('"name": "read"') }),
+    ]);
+  });
+
+  it("lists each tool and skill by itself, largest first, and repeats no text", () => {
+    const skill = (name: string, description: string) => ({
+      name,
+      description,
+      filePath: `/skills/${name}/SKILL.md`,
+      baseDir: `/skills/${name}`,
+      disableModelInvocation: false,
+      sourceInfo: createSyntheticSourceInfo(`/skills/${name}/SKILL.md`, { source: "test" }),
+    });
+    const listed = formatSkillsForPrompt([
+      skill("a & b", "Short."),
+      skill("release", "Writes release notes from the merged changes."),
+    ]).trim();
+    const sources = contextSources(
+      `System instructions\n\n<skills>\n${listed}\n</skills>`,
+      [{ name: "read" }, { name: "bash", description: "Runs a command" }, "unnamed"],
+      "/work",
+    );
+    expect(
+      sources.find((source) => source.title === "Tools")?.children?.map(({ title }) => title),
+    ).toEqual(["bash", "read", "Tool 3"]);
+    const skills = sources.find((source) => source.title === "Skills");
+    expect(skills?.children).toEqual([
+      expect.objectContaining({ title: "release", source: "/skills/release/SKILL.md" }),
+      expect.objectContaining({ title: "a & b", source: "/skills/a & b/SKILL.md" }),
+    ]);
+    expect(skills?.text).toContain("specialized instructions");
+    expect(skills?.text).not.toContain("release notes");
+  });
+
+  it("shows the prompt that replaces Pi's own, not the one Pi recorded", () => {
+    const manager = SessionManager.inMemory("/work");
+    manager.appendMessage({ role: "user", content: "Hi", timestamp: 1 });
+    const { sources } = projectContextInspection(
+      {
+        sessionManager: manager,
+        messages: manager.buildSessionContext().messages,
+        systemPrompt: "Pi's own prompt\n\n<skills>\nPi's skills\n</skills>",
+      },
+      "/work",
+      [],
+      "You are the permanent Project Chat.\n\n<cake-chat-instructions>\nBe brief.\n</cake-chat-instructions>",
+    );
+    expect(sources.map(({ title, text }) => [title, text])).toEqual([
+      ["System prompt", "You are the permanent Project Chat."],
+      ["Cake Chat instructions", "Be brief."],
+      ["Messages", undefined],
+    ]);
   });
 
   it("separates current compaction memory from kept messages and reads only its earlier originals", () => {

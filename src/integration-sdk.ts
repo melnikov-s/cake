@@ -752,6 +752,31 @@ export interface IntegrationQueue {
    */
   sendNow?(turnId: string, run?: Pick<IntegrationRun, "id">): Promise<void>;
 }
+/** Something in the agent's context: its instructions, a tool, a skill, a message. */
+export interface IntegrationContextSource {
+  readonly id: string;
+  readonly title: string;
+  /** The exact text the agent gets. Omit it if you don't know it. */
+  readonly text?: string;
+  /** Where it comes from, such as a file's path. */
+  readonly source?: string;
+  /** `original` marks a message, which Cake shows in full. */
+  readonly kind?: "original";
+  /** Its size with everything in `children`. Cake estimates it from the text if you omit it. */
+  readonly tokens?: number;
+  /** `false` for what the agent could load but does not have. It is in no total. */
+  readonly loaded?: false;
+  readonly children?: readonly IntegrationContextSource[];
+}
+export interface IntegrationContextOutline {
+  readonly sources: readonly IntegrationContextSource[];
+  /** The size of everything that is loaded. */
+  readonly tokens?: number;
+  /** For the user: how the sizes were found, or what is missing. */
+  readonly notice?: string;
+  /** For the user: why there are no sources, such as a session without a message. */
+  readonly unavailable?: string;
+}
 export interface IntegrationSession {
   /** Resolved native identity when the host did not request a specific session. */
   readonly nativeRef?: string;
@@ -790,6 +815,11 @@ export interface IntegrationSession {
    * place in the queue: settle it like any other, and go on with the queue even if it fails.
    */
   pruneTools?(): Promise<ToolPruneOutcome>;
+  /**
+   * What the agent has in its context now, for the Context dialog. The user asked for it, so it
+   * may take a few seconds. Never start a turn, call a model or change the session.
+   */
+  contextOutline?(signal: AbortSignal): Promise<IntegrationContextOutline>;
   history?(cursor: string): Promise<IntegrationSnapshot>;
   fork?(
     messageId: string,

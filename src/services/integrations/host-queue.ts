@@ -653,6 +653,9 @@ export function withHostQueue(
       ...(rawSession.history ? { history: rawSession.history.bind(rawSession) } : null),
       ...(rawSession.fork ? { fork: rawSession.fork.bind(rawSession) } : null),
       ...(pruneTools ? { pruneTools } : null),
+      ...(rawSession.contextOutline
+        ? { contextOutline: rawSession.contextOutline.bind(rawSession) }
+        : null),
       snapshot: async () => decorate(await rawSession.snapshot()),
       submit: (input) => engine.submit(input),
       stop: (reason, run) => engine.stop(reason, run),

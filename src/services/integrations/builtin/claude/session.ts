@@ -9,6 +9,7 @@ import type {
 import { Option, type Schema } from "effect";
 import type {
   InputReceipt,
+  IntegrationContextOutline,
   IntegrationCommand,
   IntegrationInput,
   IntegrationPart,
@@ -30,6 +31,7 @@ import {
 import {
   claudeSelection,
   contextIn,
+  detailedContext,
   inUse,
   provider,
   refuseCommand,
@@ -38,6 +40,7 @@ import {
   type ClaudeCode,
   type InUse,
 } from "./claude";
+import { contextOutline } from "./context";
 import type { Conversation } from "./conversation";
 import { deleted, prunedEntry, type SavedConversation } from "./history";
 import { claudeMessage, continuation, nativeId } from "./input";
@@ -46,6 +49,7 @@ import {
   cacheUse,
   contentBlocks,
   findTranscript,
+  readSent,
   readTranscript,
   toolReport,
   type NativeEntry,
@@ -180,6 +184,7 @@ export class ClaudeSession implements IntegrationSession {
   #signedOut = false;
   #explained = false;
   #closed = false;
+  readonly #closing = new AbortController();
 
   readonly #changed = new Map<string, IntegrationPart>();
   #redraw: NodeJS.Timeout | undefined;
@@ -465,15 +470,13 @@ export class ClaudeSession implements IntegrationSession {
     return this.#starting;
   }
 
-  async #launch(): Promise<Live> {
-    const { env } = this.#claude;
+  /** How this session starts, whether Claude is sent something or only asked about its context. */
+  async #options(
+    instructions: string,
+    transcript: string | undefined,
+  ): Promise<Parameters<ClaudeCode["start"]>[1]> {
     const { workingDirectory, host } = this.#request;
-    const nativeRef = this.#nativeRef;
-    const [{ thinking }, instructions, transcript] = await Promise.all([
-      userChoices(env),
-      this.#instructions(),
-      findTranscript(env, nativeRef),
-    ]);
+    const { thinking } = await userChoices(this.#claude.env);
     const tools = {
       tools: () => host.tools ?? [],
       stopped: () => this.#calls.signal,
@@ -488,10 +491,9 @@ export class ClaudeSession implements IntegrationSession {
         return this.#conversation.findCall(tool, input, true);
       },
     };
-    const inbox = new Inbox();
-    const options: Parameters<ClaudeCode["start"]>[1] = {
+    return {
       cwd: workingDirectory,
-      ...(transcript ? { resume: nativeRef } : { sessionId: nativeRef }),
+      ...(transcript ? { resume: this.#nativeRef } : { sessionId: this.#nativeRef }),
       ...claudeSelection(this.#selection),
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
@@ -510,6 +512,15 @@ export class ClaudeSession implements IntegrationSession {
       },
       ...(tools.tools().length ? { mcpServers: { cake: cakeServer(tools) } } : null),
     };
+  }
+
+  async #launch(): Promise<Live> {
+    const [instructions, transcript] = await Promise.all([
+      this.#instructions(),
+      findTranscript(this.#claude.env, this.#nativeRef),
+    ]);
+    const inbox = new Inbox();
+    const options = await this.#options(instructions, transcript);
     const { query, report } = await this.#claude.start(inbox, options, agentsFileSettings);
     if (!transcript) {
       const lost = this.#notes.turn !== undefined && !this.#notes.lost;
@@ -813,6 +824,31 @@ export class ClaudeSession implements IntegrationSession {
     });
   }
 
+  /** What Claude has in its context, from the running program or from one started for this. */
+  async contextOutline(signal: AbortSignal): Promise<IntegrationContextOutline> {
+    const { env } = this.#claude;
+    const either = AbortSignal.any([signal, this.#closing.signal]);
+    const live = this.#live ?? (await this.#starting?.catch(() => undefined));
+    const transcript = await findTranscript(env, this.#nativeRef);
+    if (!transcript)
+      return {
+        sources: [],
+        unavailable: this.#notes.lost
+          ? deleted.detail
+          : "This session has no messages yet. Claude gets its context with the first one.",
+      };
+    const instructions = await this.#instructions();
+    const usage = live
+      ? await detailedContext(live.query, either)
+      : await this.#claude.peek(await this.#options(instructions, transcript), either);
+    // Read last, so that the text is at least as new as the sizes.
+    const sent = await readSent(env, this.#nativeRef);
+    return contextOutline(usage, sent, {
+      instructions,
+      current: fingerprint(instructions) === this.#notes.instructions,
+    });
+  }
+
   // Stopping
 
   async stop() {
@@ -1042,6 +1078,7 @@ export class ClaudeSession implements IntegrationSession {
 
   async close() {
     this.#closed = true;
+    this.#closing.abort(new Error("The session was closed"));
     this.#queue.close();
     clearTimeout(this.#redraw);
     clearTimeout(this.#suggesting);
