@@ -79,12 +79,11 @@ it("pages through global and project archives with no open items and routes each
     });
     await user.click(screen.getByRole("button", { name: "Closed 20" }));
     const owner = f.root.cakeChatCollectionStore.registry.load(projectChat).todos;
-    await waitFor(() => expect(owner.focusedItems).toEqual([alpha[20]]));
-    expect(history.lookup.mock.calls.map(([input]) => input)).toEqual([
-      { scope: "/alpha", ids: [alpha[20]!.id] },
-    ]);
-    expect(todos.archive.rows).toEqual([]);
-    expect(todos.focusedItems).toEqual([]);
+    // Focus stays in the chat that opened it, on the row that is already loaded.
+    await waitFor(() => expect(todos.focusedItems).toEqual([alpha[20]]));
+    expect(todos.sharedFocusScope).toBe("/alpha");
+    expect(history.lookup).not.toHaveBeenCalled();
+    expect(owner.focusedItems).toEqual([]);
     expect(screen.getByRole("button", { name: "Reopen: Closed 20" })).toBeDefined();
   } finally {
     view.unmount();

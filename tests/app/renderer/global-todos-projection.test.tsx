@@ -377,13 +377,11 @@ it("routes projected actions to the same original item and scope, including glob
   const beta = f.models.projects.find("/beta")!.todos.items[0]!;
   const global = f.models.cakeChatTodos.todos.items[0]!;
   await f.user.click(screen.getByRole("button", { name: "Investigate startup" }));
-  expect(f.store.focusedItems).toEqual([]);
+  // Focus stays in the chat that opened it, on the project's own item.
+  expect(f.store.focusedItems[0]).toBe(alpha);
   const owner = f.root.cakeChatCollectionStore.registry.load(projectChat);
-  expect(owner.todos.focusedItems[0]).toBe(alpha);
-  expect(f.root.appShellStore.activeConversation?.sessionId).toBe(projectChat);
-  await act(async () => {
-    await f.root.navigationStore.openGlobalChat();
-  });
+  expect(owner.todos.focusedItems).toEqual([]);
+  expect(f.root.appShellStore.activeConversation?.sessionId).toBe(CAKE_CHAT_SESSION_ID);
   expect(document.querySelectorAll(`[data-todo-id="${alpha.id}"]`)).toHaveLength(1);
   await f.user.click(screen.getByRole("button", { name: "Mark done: Improve navigation" }));
   expect(f.mutateUser.mock.calls.at(-1)![0]).toEqual({

@@ -98,6 +98,8 @@ describe("linear Project To-dos classification", () => {
               }),
           ),
         );
+        // Focus belongs to one list; choosing a to-do records which.
+        if (focusCount) fixture.store.selectConversation(items[0]!.id);
         fixture.store.focusedItemIds = items.slice(0, focusCount).map((item) => item.id);
         stateReads = 0;
         sortReads = 0;

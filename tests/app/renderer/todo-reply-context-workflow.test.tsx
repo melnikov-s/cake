@@ -86,6 +86,15 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
     const admitted = Promise.withResolvers<TurnId>();
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(() => admitted.promise);
     let todos = { ...emptyProjectTodos(), items: [a, b] };
+    const olderAnswer = {
+      kind: "text",
+      id: "old",
+      entryId: "old-entry",
+      role: "assistant",
+      text: "Older answer",
+      status: "complete",
+      taskTodoId: a.id,
+    } as const;
     const project = () => ({ ...projectRecord({ path: "/project" }), todos });
     using f = createRendererStoreFixture({
       projects: [
@@ -101,6 +110,11 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
             publishTodos();
             return todos;
           },
+          focus: async ({ id }) => ({
+            ranges: id === a.id ? [{ id: "older", sessionId, parts: [olderAnswer] }] : [],
+            before: null,
+            linkedRefs: [],
+          }),
         },
       },
     });
@@ -138,15 +152,7 @@ it.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
         extensionUi: { statuses: [] },
         tree: [],
         parts: [
-          {
-            kind: "text",
-            id: "old",
-            entryId: "old-entry",
-            role: "assistant",
-            text: "Older answer",
-            status: "complete",
-            taskTodoId: a.id,
-          },
+          olderAnswer,
           {
             kind: "text",
             id: "new",

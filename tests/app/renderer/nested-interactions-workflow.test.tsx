@@ -224,12 +224,12 @@ describe("child-scoped nested interaction routing", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
-    await fixture.user.click(
-      within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
-        "button",
-        { name: parentSessionId },
-      ),
-    );
+    // The panel replaces a narrow chat and names it above; the covered chat keeps its own row, inert.
+    const identities = screen
+      .getAllByRole("navigation", { name: "Conversation identity" })
+      .filter((identity) => !identity.closest("[inert]"));
+    expect(identities).toHaveLength(1);
+    await fixture.user.click(within(identities[0]!).getByRole("button", { name: parentSessionId }));
     expect(screen.getByRole("textbox", { name: "Answer" })).toBeDefined();
     expect(respond).toHaveBeenCalledTimes(1);
   });

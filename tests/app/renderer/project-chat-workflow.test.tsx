@@ -63,6 +63,7 @@ async function fixture(
   ],
   taskWorkingDirectory = "/zombies",
   hydrateProjectChats = true,
+  focusTodo?: Client["projectTodos"]["focus"],
 ) {
   const browserState = (sessionId: string) => ({
     sessionId,
@@ -103,7 +104,10 @@ async function fixture(
       sessionChats: { prompt },
       projectSessions: { open: async () => undefined },
       workspaces: { loadStagedSlashCommands: async () => [] },
-      projectTodos: mutateTodos ? { mutateUser: mutateTodos } : {},
+      projectTodos: {
+        ...(mutateTodos ? { mutateUser: mutateTodos } : null),
+        ...(focusTodo ? { focus: focusTodo } : null),
+      },
       browser: {
         open: browserOpen,
         updateBounds: async ({ sessionId }) => browserState(sessionId),
@@ -638,28 +642,16 @@ it("toggles Project Chat to-dos in the existing side pane, opens a conversation,
   }
 });
 
-it.each(["response", "table"] as const)(
-  "keeps the selected fullscreen %s through background Project Chat activity",
-  async (surface) => {
+it.each([
+  ["response", "all messages"],
+  ["table", "all messages"],
+  ["response", "to-do Focus"],
+  ["table", "to-do Focus"],
+] as const)(
+  "keeps the selected fullscreen %s in %s through background Project Chat activity",
+  async (surface, view) => {
     const first = "00000000-0000-4000-8000-000000000001";
     const second = "00000000-0000-4000-8000-000000000002";
-    using f = await fixture(undefined, [
-      {
-        ...projectRecord({ path: "/zombies", name: "zombies" }),
-        todos: {
-          ...emptyProjectTodos(),
-          items: [first, second].map((id) => ({
-            id,
-            title: `Task ${id}`,
-            description: "A tracked task",
-            status: "",
-            state: "open" as const,
-            revision: 0,
-            associations: [],
-          })),
-        },
-      },
-    ]);
     const input: UiPart = {
       id: "input",
       kind: "text",
@@ -674,6 +666,34 @@ it.each(["response", "table"] as const)(
       text: `${"Selected answer. ".repeat(340)}\n\n| Selected content | Value |\n| --- | --- |\n| Original table | Retained |`,
       status: "complete",
     };
+    const focus = vi.fn<Client["projectTodos"]["focus"]>(async () => ({
+      ranges: [{ id: "range", sessionId: projectId, parts: [answer] }],
+      before: null,
+      linkedRefs: [],
+    }));
+    using f = await fixture(
+      undefined,
+      [
+        {
+          ...projectRecord({ path: "/zombies", name: "zombies" }),
+          todos: {
+            ...emptyProjectTodos(),
+            items: [first, second].map((id) => ({
+              id,
+              title: `Task ${id}`,
+              description: "A tracked task",
+              status: "",
+              state: "open" as const,
+              revision: 0,
+              associations: [],
+            })),
+          },
+        },
+      ],
+      undefined,
+      undefined,
+      focus,
+    );
     act(() =>
       f.root.cakeChatCollectionStore.registry
         .load(projectId)
@@ -684,14 +704,12 @@ it.each(["response", "table"] as const)(
     f.publish(projectId, [input, answer], false);
     await f.user.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));
     await openTodos(f.user);
+    // Only the user changes Focus, and never from behind a fullscreen reader.
+    if (view === "to-do Focus")
+      await f.user.click(screen.getByRole("button", { name: `Task ${second}` }));
     const title = surface === "response" ? "Cake" : "Table";
     await f.user.click(await screen.findByRole("button", { name: `View ${surface} fullscreen` }));
     const reader = screen.getByRole("dialog", { name: title });
-    // A background focus change must not unmount the message owning the reader.
-    act(() => {
-      const todos = f.root.cakeChatCollectionStore.registry.load(projectId).todos;
-      todos.openConversation(todos.value!.items.find((item) => item.id === second)!);
-    });
     // Attribution arrives with a transcript refresh, not a user navigation or dismissal.
     f.publish(projectId, [{ ...input, taskTodoId: first }, answer], false);
     expect(screen.getByRole("dialog", { name: title })).toBe(reader);
@@ -744,8 +762,9 @@ it.each(["response", "table"] as const)(
     expect(f.setFullscreenSurfaceOpen.mock.calls.map(([, open]) => open)).toEqual([true]);
     await f.user.click(within(reader).getByRole("button", { name: `Exit fullscreen ${title}` }));
     expect(screen.queryByRole("dialog", { name: title })).toBeNull();
-    // Filtering is deferred, not overridden: the untagged answer disappears on exit.
-    expect(screen.queryByRole("button", { name: `View ${surface} fullscreen` })).toBeNull();
+    expect(screen.getByRole("button", { name: `View ${surface} fullscreen` })).toBeDefined();
+    // Each background change reloads the shared range under the open reader.
+    if (view === "to-do Focus") expect(focus.mock.calls.length).toBeGreaterThan(1);
   },
 );
 
