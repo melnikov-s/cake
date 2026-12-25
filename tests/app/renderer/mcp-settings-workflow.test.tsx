@@ -135,10 +135,10 @@ describe("Native MCP Settings with real config storage and controlled service bo
     await fixture.user.click(screen.getByRole("button", { name: "Refresh MCP" }));
     await screen.findByRole("button", { name: "Edit docs" });
     expect(fixture.reads.every((path) => path.startsWith("/remote-backend/"))).toBe(true);
-    await fixture.user.click(screen.getByRole("button", { name: "Disable docs" }));
-    await screen.findByRole("button", { name: "Enable docs" });
-    await fixture.user.click(screen.getByRole("button", { name: "Enable docs" }));
-    await screen.findByRole("button", { name: "Disable docs" });
+    await fixture.user.click(screen.getByRole("switch", { name: "Enable docs", checked: true }));
+    await screen.findByRole("switch", { name: "Enable docs", checked: false });
+    await fixture.user.click(screen.getByRole("switch", { name: "Enable docs" }));
+    await screen.findByRole("switch", { name: "Enable docs", checked: true });
     await fixture.user.click(screen.getByRole("button", { name: "Remove docs" }));
     await screen.findByText("No MCP servers configured.");
   });
@@ -217,7 +217,7 @@ describe("Native MCP Settings with real config storage and controlled service bo
       "project",
     );
     await screen.findByText("Overridden by the project");
-    await screen.findByRole("button", { name: "Enable docs" });
+    await screen.findByRole("switch", { name: "Enable docs", checked: false });
     await fixture.user.click(screen.getByRole("button", { name: "Remove docs" }));
     await waitFor(() => expect(screen.queryByText("Overridden by the project")).toBeNull());
     expect(screen.getByRole("button", { name: "Override docs in Project" })).toBeDefined();

@@ -46,15 +46,17 @@ for (const theme of ["dark", "light"] as const) {
         await expect(section).toBeVisible();
         const geometry = await rows.evaluateAll((elements) =>
           elements.map((row) => {
-            const text = row.firstElementChild!;
-            const actions = row.lastElementChild!;
+            const layout = row.firstElementChild!;
+            const text = layout.firstElementChild!;
+            const actions = layout.lastElementChild!;
             const bounds = row.getBoundingClientRect();
             const textBounds = text.getBoundingClientRect();
             const actionBounds = actions.getBoundingClientRect();
             const buttons = [...actions.querySelectorAll("button")];
             return {
-              textUsesRowWidth: textBounds.width >= bounds.width - 32,
-              actionsBelowText: actionBounds.top >= textBounds.bottom + 8,
+              textHasRoom: textBounds.width >= Math.min(320, bounds.width - 32),
+              actionsClearOfText:
+                actionBounds.top >= textBounds.bottom || actionBounds.left >= textBounds.right,
               noOverflow: row.scrollWidth <= row.clientWidth,
               buttonsContained: buttons.every((button) => {
                 const box = button.getBoundingClientRect();
@@ -85,13 +87,13 @@ for (const theme of ["dark", "light"] as const) {
         );
         for (const row of geometry) {
           expect(row).toEqual({
-            textUsesRowWidth: true,
-            actionsBelowText: true,
+            textHasRoom: true,
+            actionsClearOfText: true,
             noOverflow: true,
             buttonsContained: true,
             buttonsDoNotOverlap: true,
-            count: 6,
-            enabled: [true, true, true, false, false, false],
+            count: 3,
+            enabled: [true, true, true],
           });
         }
         expect(

@@ -4,12 +4,28 @@ import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { McpSettingsStore } from "../stores/McpSettingsStore";
 import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
+import { EditIcon, ReloadIcon, TrashIcon } from "./ui/icons";
 import { Input } from "./ui/input";
+import { MetaList } from "./ui/meta-list";
+import { Switch } from "./ui/switch";
 import { Select } from "./ui/select";
 import { Textarea } from "./ui/textarea";
 import { Callout } from "./ui/callout";
 import { mcpText } from "../lib/mcp-config-draft";
 import { SettingsToggle } from "./settings/settings-toggle";
+
+const exposureLabels = new Map([
+  ["codemode", "Codemode"],
+  ["deferred", "Tool search"],
+  ["direct", "Direct"],
+  ["hidden", "Hidden"],
+]);
+const nativeActions = [
+  { action: "login", label: "Sign in" },
+  { action: "logout", label: "Sign out" },
+  { action: "reconnect", label: "Reconnect" },
+] as const;
 
 export const SettingsMcpSection = observer(function SettingsMcpSection({
   settings,
@@ -24,14 +40,13 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
       aria-label="MCP configuration"
       actions={
         <>
-          <Button
-            variant="outline"
-            size="sm"
+          <IconButton
+            tooltip="Refresh MCP"
             disabled={settings.busy || settings.authenticating}
             onClick={() => void settings.load()}
           >
-            Refresh MCP
-          </Button>
+            <ReloadIcon />
+          </IconButton>
           <Button
             variant="outline"
             size="sm"
@@ -58,6 +73,11 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
               ? settings.projectPath
               : "Project entries override backend-wide servers of the same name."
           }
+          help={
+            settings.projectScope
+              ? undefined
+              : "Choose the current project to sign in to a server, sign out or reconnect."
+          }
         >
           {(field) => (
             <Select
@@ -82,89 +102,90 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
             key={`${entry.scope}:${entry.name}`}
             role="group"
             aria-label={`MCP server ${entry.name} (${entry.scope})`}
-            className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 px-3.5 py-2.5"
+            className="@container min-w-0 px-3.5 py-2.5"
           >
-            <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="text-xs font-medium text-foreground">{entry.name}</strong>
-                <span className="text-xs text-muted-foreground">
-                  {entry.scope}, {String(entry.config.exposure ?? "codemode")}
-                  {entry.config.enabled === false ? ", disabled" : ""}
-                </span>
-                {entry.overridden && <Badge size="xs">Overridden by the project</Badge>}
+            <div className="flex min-w-0 flex-col gap-2 @min-[36rem]:flex-row @min-[36rem]:items-center @min-[36rem]:justify-between @min-[36rem]:gap-4">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <strong className="font-medium text-foreground">{entry.name}</strong>
+                  <MetaList
+                    items={[
+                      settings.projectScope && (entry.scope === "project" ? "Project" : "Backend"),
+                      exposureLabels.get(String(entry.config.exposure ?? "codemode")) ??
+                        String(entry.config.exposure),
+                      entry.scope !== target && entry.config.enabled === false && "Off",
+                    ]}
+                  />
+                  {entry.overridden && <Badge size="xs">Overridden by the project</Badge>}
+                </div>
+                {mcpText(entry.config.description) && (
+                  <span>{mcpText(entry.config.description)}</span>
+                )}
+                <code className="truncate" title={entry.source}>
+                  {entry.source}
+                </code>
               </div>
-              <small className="truncate font-mono text-xs text-muted-foreground">
-                {entry.source}
-              </small>
-              {mcpText(entry.config.description) && (
-                <small className="text-xs text-muted-foreground">
-                  {mcpText(entry.config.description)}
-                </small>
-              )}
-            </div>
-            <div
-              role="group"
-              aria-label={`Actions for ${entry.name}`}
-              className="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-auto min-h-8 min-w-0 max-w-full whitespace-normal py-1.5 [overflow-wrap:anywhere]"
-                disabled={settings.busy || settings.authenticating}
-                onClick={() => settings.edit(entry)}
+              <div
+                role="group"
+                aria-label={`Actions for ${entry.name}`}
+                className="flex shrink-0 flex-wrap items-center gap-1.5"
               >
-                {entry.scope === target
-                  ? `Edit ${entry.name}`
-                  : `Override ${entry.name} in Project`}
-              </Button>
-              {entry.scope === target && (
-                <>
+                {!entry.overridden &&
+                  settings.projectScope &&
+                  nativeActions.map(({ action, label }) => (
+                    <Button
+                      key={action}
+                      variant="outline"
+                      size="sm"
+                      aria-label={`${label} ${entry.name}`}
+                      disabled={
+                        !settings.nativeActionsAvailable || settings.busy || settings.authenticating
+                      }
+                      onClick={() => void settings.nativeAction(entry.name, action)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                {entry.scope === target ? (
+                  <>
+                    <IconButton
+                      tooltip="Edit"
+                      ariaLabel={`Edit ${entry.name}`}
+                      disabled={settings.busy || settings.authenticating}
+                      onClick={() => settings.edit(entry)}
+                    >
+                      <EditIcon />
+                    </IconButton>
+                    <IconButton
+                      tooltip="Remove"
+                      ariaLabel={`Remove ${entry.name}`}
+                      disabled={settings.busy || settings.authenticating}
+                      onClick={() => void settings.mutate(entry.name, "remove")}
+                    >
+                      <TrashIcon />
+                    </IconButton>
+                    <Switch
+                      className="ml-1"
+                      aria-label={`Enable ${entry.name}`}
+                      checked={entry.config.enabled !== false}
+                      disabled={settings.busy || settings.authenticating}
+                      onCheckedChange={(enabled) =>
+                        void settings.mutate(entry.name, enabled ? "enable" : "disable")
+                      }
+                    />
+                  </>
+                ) : (
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-auto min-h-8 min-w-0 max-w-full whitespace-normal py-1.5 [overflow-wrap:anywhere]"
+                    aria-label={`Override ${entry.name} in Project`}
                     disabled={settings.busy || settings.authenticating}
-                    onClick={() =>
-                      void settings.mutate(
-                        entry.name,
-                        entry.config.enabled === false ? "enable" : "disable",
-                      )
-                    }
+                    onClick={() => settings.edit(entry)}
                   >
-                    {entry.config.enabled === false ? "Enable" : "Disable"} {entry.name}
+                    Override
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-auto min-h-8 min-w-0 max-w-full whitespace-normal py-1.5 [overflow-wrap:anywhere]"
-                    disabled={settings.busy || settings.authenticating}
-                    onClick={() => void settings.mutate(entry.name, "remove")}
-                  >
-                    Remove {entry.name}
-                  </Button>
-                </>
-              )}
-              {!entry.overridden &&
-                (["login", "logout", "reconnect"] as const).map((action) => (
-                  <Button
-                    key={action}
-                    variant="outline"
-                    size="sm"
-                    className="h-auto min-h-8 min-w-0 max-w-full whitespace-normal py-1.5 [overflow-wrap:anywhere]"
-                    disabled={
-                      !settings.nativeActionsAvailable || settings.busy || settings.authenticating
-                    }
-                    onClick={() => void settings.nativeAction(entry.name, action)}
-                  >
-                    {action === "login"
-                      ? "Sign in"
-                      : action === "logout"
-                        ? "Sign out"
-                        : "Reconnect"}{" "}
-                    {entry.name}
-                  </Button>
-                ))}
+                )}
+              </div>
             </div>
           </div>
         ))}
@@ -188,109 +209,120 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
       )}
       {settings.editing && settings.scopeMatches && (
         <SettingsGroup aria-label="MCP server editor">
-          <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">Server name</span>
-            <Input
-              aria-label="MCP server name"
-              className="h-8 w-64 font-mono text-xs"
-              value={settings.name}
-              disabled={settings.existing || settings.busy}
-              onChange={(event) => {
-                settings.name = event.target.value;
-              }}
-            />
-          </label>
-          <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">Transport</span>
-            <Select
-              aria-label="MCP transport"
-              className="h-8 w-64 text-xs"
-              value={settings.transport}
-              onChange={(event) => {
-                settings.transport = event.target.value;
-              }}
-            >
-              <option value="stdio">Local executable (stdio)</option>
-              <option value="http">Streamable HTTP</option>
-            </Select>
-          </label>
-          <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">
-              {settings.transport === "stdio" ? "Executable" : "HTTP URL"}
-            </span>
-            <Input
-              aria-label="MCP executable or URL"
-              className="h-8 w-64 font-mono text-xs"
-              value={settings.endpoint}
-              onChange={(event) => {
-                settings.endpoint = event.target.value;
-              }}
-            />
-          </label>
+          <SettingsRow label="Server name">
+            {(field) => (
+              <Input
+                {...field}
+                aria-label="MCP server name"
+                className="font-mono"
+                value={settings.name}
+                disabled={settings.existing || settings.busy}
+                onChange={(event) => {
+                  settings.name = event.target.value;
+                }}
+              />
+            )}
+          </SettingsRow>
+          <SettingsRow label="Transport">
+            {(field) => (
+              <Select
+                {...field}
+                aria-label="MCP transport"
+                value={settings.transport}
+                onChange={(event) => {
+                  settings.transport = event.target.value;
+                }}
+              >
+                <option value="stdio">Local executable (stdio)</option>
+                <option value="http">Streamable HTTP</option>
+              </Select>
+            )}
+          </SettingsRow>
+          <SettingsRow label={settings.transport === "stdio" ? "Executable" : "HTTP URL"}>
+            {(field) => (
+              <Input
+                {...field}
+                aria-label="MCP executable or URL"
+                className="font-mono"
+                value={settings.endpoint}
+                onChange={(event) => {
+                  settings.endpoint = event.target.value;
+                }}
+              />
+            )}
+          </SettingsRow>
           {settings.transport === "stdio" && (
             <>
-              <label className="grid gap-1.5 px-3.5 py-2.5 text-xs">
-                <span className="font-medium text-foreground">Arguments (one per line)</span>
-                <Textarea
-                  aria-label="MCP arguments"
-                  className="min-h-16 font-mono text-xs"
-                  value={settings.args}
-                  onChange={(event) => {
-                    settings.args = event.target.value;
-                  }}
-                />
-              </label>
-              <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-                <span className="font-medium text-foreground">Working directory</span>
-                <Input
-                  aria-label="MCP working directory"
-                  className="h-8 w-64 font-mono text-xs"
-                  value={settings.cwd}
-                  onChange={(event) => {
-                    settings.cwd = event.target.value;
-                  }}
-                />
-              </label>
-              <label className="grid gap-1.5 px-3.5 py-2.5 text-xs">
-                <span className="font-medium text-foreground">Environment (JSON)</span>
-                <Textarea
-                  aria-label="MCP environment"
-                  className="min-h-16 font-mono text-xs"
-                  value={settings.env}
-                  onChange={(event) => {
-                    settings.env = event.target.value;
-                  }}
-                />
-              </label>
+              <SettingsRow label="Arguments (one per line)" control="stacked">
+                {(field) => (
+                  <Textarea
+                    {...field}
+                    aria-label="MCP arguments"
+                    font="mono"
+                    value={settings.args}
+                    onChange={(event) => {
+                      settings.args = event.target.value;
+                    }}
+                  />
+                )}
+              </SettingsRow>
+              <SettingsRow label="Working directory">
+                {(field) => (
+                  <Input
+                    {...field}
+                    aria-label="MCP working directory"
+                    className="font-mono"
+                    value={settings.cwd}
+                    onChange={(event) => {
+                      settings.cwd = event.target.value;
+                    }}
+                  />
+                )}
+              </SettingsRow>
+              <SettingsRow label="Environment (JSON)" control="stacked">
+                {(field) => (
+                  <Textarea
+                    {...field}
+                    aria-label="MCP environment"
+                    font="mono"
+                    value={settings.env}
+                    onChange={(event) => {
+                      settings.env = event.target.value;
+                    }}
+                  />
+                )}
+              </SettingsRow>
             </>
           )}
-          <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">Description</span>
-            <Input
-              aria-label="MCP description"
-              className="h-8 w-64 text-xs"
-              value={settings.description}
-              onChange={(event) => {
-                settings.description = event.target.value;
-              }}
-            />
-          </label>
-          <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">Tool exposure</span>
-            <Select
-              aria-label="MCP tool exposure"
-              className="h-8 w-64 text-xs"
-              value={settings.exposure}
-              onChange={(event) => {
-                settings.exposure = event.target.value;
-              }}
-            >
-              <option value="codemode">Codemode (discovered in scripts)</option>
-              <option value="deferred">Deferred (tool search)</option>
-              <option value="direct">Direct (declared to model)</option>
-              <option value="hidden">Hidden (unreachable)</option>
-            </Select>
-          </label>
+          <SettingsRow label="Description">
+            {(field) => (
+              <Input
+                {...field}
+                aria-label="MCP description"
+                value={settings.description}
+                onChange={(event) => {
+                  settings.description = event.target.value;
+                }}
+              />
+            )}
+          </SettingsRow>
+          <SettingsRow label="Tool exposure">
+            {(field) => (
+              <Select
+                {...field}
+                aria-label="MCP tool exposure"
+                value={settings.exposure}
+                onChange={(event) => {
+                  settings.exposure = event.target.value;
+                }}
+              >
+                <option value="codemode">Codemode (discovered in scripts)</option>
+                <option value="deferred">Deferred (tool search)</option>
+                <option value="direct">Direct (declared to model)</option>
+                <option value="hidden">Hidden (unreachable)</option>
+              </Select>
+            )}
+          </SettingsRow>
           <SettingsToggle
             label="Enabled in configuration"
             description="Connect when an eligible session starts or reloads."
@@ -299,18 +331,20 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
               settings.enabled = value;
             }}
           />
-          <label className="grid gap-1.5 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">Advanced configuration (JSON)</span>
-            <Textarea
-              aria-label="MCP advanced configuration"
-              className="min-h-24 font-mono text-xs"
-              rows={5}
-              value={settings.advanced}
-              onChange={(event) => {
-                settings.advanced = event.target.value;
-              }}
-            />
-          </label>
+          <SettingsRow label="Advanced configuration (JSON)" control="stacked">
+            {(field) => (
+              <Textarea
+                {...field}
+                aria-label="MCP advanced configuration"
+                font="mono"
+                rows={5}
+                value={settings.advanced}
+                onChange={(event) => {
+                  settings.advanced = event.target.value;
+                }}
+              />
+            )}
+          </SettingsRow>
           <div className="flex items-center justify-end gap-2 px-3.5 py-2.5">
             <Button
               variant="outline"
