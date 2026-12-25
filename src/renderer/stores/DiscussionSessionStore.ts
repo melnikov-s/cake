@@ -1,4 +1,7 @@
-import { isPermanentChatId } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  isPermanentChatId,
+  isRetiredSideChat,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { Store, child, createStore } from "r-state-tree";
 import type { ModelPreset, UiPart } from "../../contracts/conversations/session-contract";
 import type { ReviewThread } from "../models/ReviewThread";
@@ -113,6 +116,9 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
           ? { contextUsage: true }
           : { estimatedContextUsage: true }),
         history: this.history,
+        fallbackError: () => ({
+          message: isRetiredSideChat(this.thread) ? this.model.observationError : undefined,
+        }),
         commands: () => [],
         placeholder: () =>
           this.thread.anchor.view === "semantic-review"

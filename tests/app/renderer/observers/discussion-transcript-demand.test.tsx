@@ -1,15 +1,23 @@
 /** @vitest-environment jsdom */
 import { Effect, Queue, Stream } from "effect";
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  cakeChatSideChatSessionId,
+  isRetiredSideChat,
+  memorySideChatId,
+} from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { DiscussionSessionError } from "../../../../src/contracts/discussion-sessions/discussion-session-data";
 import type {
   DiscussionThread,
   DiscussionThreadMetadata,
   DiscussionSessionUpdate,
 } from "../../../../src/contracts/discussion-sessions/discussion-session-data";
 import { ChatTranscript } from "../../../../src/renderer/components/chat-transcript";
+import { NestedChat } from "../../../../src/renderer/components/nested-chat";
 import { TranscriptVisibilityContext } from "../../../../src/renderer/components/transcript-visibility-context";
 import { observeApplicationEvents } from "../../../../src/renderer/observers/application-events";
 import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-contract";
@@ -21,7 +29,13 @@ import { observerClient, observerRuntime } from "./observer-test-runtime";
 const thread = (parentSessionId: string, index: number): DiscussionThread => ({
   id: `${parentSessionId}-thread-${index}`,
   parentSessionId,
-  sidecarSessionId: `${parentSessionId}-sidecar-${index}`,
+  sidecarSessionId:
+    parentSessionId === CAKE_CHAT_SESSION_ID
+      ? memorySideChatId(
+          parentSessionId,
+          `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+        )
+      : `${parentSessionId}-sidecar-${index}`,
   title: `Side chat ${index}`,
   workingDirectory: "/project",
   anchor: {
@@ -63,8 +77,25 @@ const snapshot = (sessionId: string) => ({
   tree: [],
 });
 
-async function setup() {
+const retiredMessage =
+  "This side chat is from an older version of Cake and can no longer be opened. Start a new one from the main chat.";
+const refusal = (record: DiscussionThread) =>
+  isRetiredSideChat(record)
+    ? new DiscussionSessionError({ operation: "acquire", message: retiredMessage })
+    : undefined;
+const retired = (index: number, overrides: Partial<DiscussionThread> = {}): DiscussionThread => ({
+  ...thread(CAKE_CHAT_SESSION_ID, index),
+  sidecarSessionId: cakeChatSideChatSessionId(index),
+  status: "resolved",
+  ...overrides,
+});
+
+async function setup({
+  extra = [],
+  snapshot: saved,
+}: { extra?: readonly DiscussionThread[]; snapshot?: StoreSnapshot } = {}) {
   const fixture = createRendererStoreFixture({
+    snapshot: saved,
     client: {
       cakeChats: {
         lookup: async ({ sessionId }) => ({
@@ -87,6 +118,7 @@ async function setup() {
   const threads = ["project-parent", CAKE_CHAT_SESSION_ID].flatMap((id) =>
     Array.from({ length: 15 }, (_, index) => thread(id, index)),
   );
+  threads.push(...extra);
   for (const id of ["project-parent", CAKE_CHAT_SESSION_ID]) {
     applyDiscussionCatalogUpdate(fixture.models.discussionCatalog(id), id, {
       _tag: "Snapshot",
@@ -100,10 +132,13 @@ async function setup() {
     Queue.unbounded<Extract<CakeEvent, { type: "interview-requested" | "interview-closed" }>>(),
   );
   const ended: string[] = [];
+  const running = new Set<string>();
   const starts: string[] = [];
   const observe = vi.fn(
     ({ parentSessionId, threadId }: { parentSessionId: string; threadId: string }) => {
       const record = threads.find((thread) => thread.id === threadId)!;
+      const refused = refusal(record);
+      if (refused) return Stream.fail(refused);
       const update: DiscussionSessionUpdate = {
         _tag: "Snapshot",
         revision: 1,
@@ -126,6 +161,18 @@ async function setup() {
       );
     },
   );
+  const observeLifecycle = vi.fn(({ threadId }: { threadId: string }) => {
+    const record = threads.find((thread) => thread.id === threadId)!;
+    const refused = refusal(record);
+    if (refused) return Stream.fail(refused);
+    return Stream.make({
+      _tag: "Runtime" as const,
+      sessionId: record.sidecarSessionId!,
+      ready: true,
+      streaming: running.has(threadId),
+      activeTurnIds: [],
+    }).pipe(Stream.concat(Stream.never));
+  });
   const releaseMain = chat.model.retainTranscript();
   const runtime = observerRuntime(
     observerClient({
@@ -163,14 +210,7 @@ async function setup() {
       },
       discussionSessions: {
         observe,
-        observeLifecycle: ({ threadId }) =>
-          Stream.make({
-            _tag: "Runtime" as const,
-            sessionId: threads.find((thread) => thread.id === threadId)!.sidecarSessionId!,
-            ready: true,
-            streaming: false,
-            activeTurnIds: [],
-          }).pipe(Stream.concat(Stream.never)),
+        observeLifecycle,
         observeCatalog: () => Stream.never,
         observeMetadata: () => Stream.never,
       },
@@ -187,6 +227,8 @@ async function setup() {
     chat,
     metadata,
     observe,
+    observeLifecycle,
+    running,
     ended,
     starts,
     [Symbol.dispose]() {
@@ -394,4 +436,98 @@ it("a nonvisual command waits for runtime readiness without a transcript", async
   const session = test.fixture.root.reviewsStore.discussionSession(record.id)!;
   expect(await session.conversationSessionStore.prepareForCommand()).toBe(true);
   expect(test.observe).not.toHaveBeenCalled();
+});
+
+/** Saves a window whose user opened these side chats, as a restart restores it. */
+async function savedAfterOpening(extra: readonly DiscussionThread[], ids: readonly string[]) {
+  using before = await setup({ extra });
+  for (const id of ids) before.chat.sideChats.discussionSession(id);
+  return toSnapshot(before.fixture.root);
+}
+const lifecycleIds = (test: { observeLifecycle: ReturnType<typeof vi.fn> }) =>
+  test.observeLifecycle.mock.calls.map(([target]) => target.threadId);
+
+it("never asks for an old side chat restored from a snapshot, and restores a current one", async () => {
+  const old = retired(61672, { id: "old-resolved" });
+  const oldOpen = retired(69385, { id: "old-open", status: "open" });
+  const copied = retired(3, { id: "old-copied", sidecarSessionId: "copied-context-sidecar" });
+  const extra = [old, oldOpen, copied];
+  const current = thread(CAKE_CHAT_SESSION_ID, 2);
+  const saved = await savedAfterOpening(extra, [...extra.map(({ id }) => id), current.id]);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    using test = await setup({ extra, snapshot: saved });
+    expect(test.chat.sideChats.discussionSessions).toHaveLength(4);
+    const session = test.chat.sideChats.discussionSessions.find(
+      ({ threadId }) => threadId === current.id,
+    )!;
+    await vi.waitFor(() => expect(session.model.readyForCommands).toBe(true));
+    const release = session.model.retainTranscript();
+    await vi.waitFor(() => expect(session.model.transcriptCurrent).toBe(true));
+    // Longer than the first retries of a refused request.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(lifecycleIds(test)).toEqual([current.id]);
+    expect(test.observe).toHaveBeenCalledOnce();
+    expect(logged).not.toHaveBeenCalled();
+    expect(test.fixture.root.toastStore.toasts).toEqual([]);
+    release();
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+it.each(["resolved", "open"] as const)(
+  "shows why an old %s side chat cannot open after one request",
+  async (status) => {
+    const old = retired(61672, { id: "old", status });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      using test = await setup({ extra: [old] });
+      act(() => {
+        expect(
+          test.chat.openSideChat(old.id, status === "resolved" ? "source-entry" : undefined),
+        ).toBe(true);
+      });
+      const chatStore = test.chat.conversationSessionStore.sideChatStore.target!.chatStore!;
+      const view = render(
+        <StoreProvider store={test.fixture.root}>
+          <NestedChat store={chatStore} />
+        </StoreProvider>,
+      );
+      expect(await screen.findAllByText(retiredMessage)).toHaveLength(1);
+      // Other demand changes re-run observation; they must not ask again either.
+      act(() => {
+        test.chat.sideChats.discussionSession(thread(CAKE_CHAT_SESSION_ID, 1).id);
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(test.observe).toHaveBeenCalledOnce();
+      expect(lifecycleIds(test)).not.toContain(old.id);
+      expect(screen.getAllByText(retiredMessage)).toHaveLength(1);
+      expect(test.fixture.root.toastStore.toasts).toEqual([]);
+      expect(logged.mock.calls.flat().join()).not.toContain("observation failed");
+      view.unmount();
+    } finally {
+      logged.mockRestore();
+    }
+  },
+);
+
+it("watches a resolved current side chat only while it is read or still running", async () => {
+  const resolved = { ...thread(CAKE_CHAT_SESSION_ID, 40), status: "resolved" as const };
+  const saved = await savedAfterOpening([resolved], [resolved.id]);
+  using test = await setup({ extra: [resolved], snapshot: saved });
+  await vi.waitFor(() => expect(test.chat.model.observedSnapshotRevision).toBe(1));
+  expect(test.chat.sideChats.discussionSessions).toHaveLength(1);
+  expect(test.observeLifecycle).not.toHaveBeenCalled();
+
+  test.running.add(resolved.id);
+  const { model } = test.chat.sideChats.discussionSessions[0]!;
+  const release = model.retainTranscript();
+  await vi.waitFor(() => expect(model.streaming).toBe(true));
+  expect(model.readyForCommands).toBe(true);
+  release();
+  expect(model.readyForCommands).toBe(true);
+  model.streaming = false;
+  expect(model.readyForCommands).toBe(false);
+  expect(test.observeLifecycle).toHaveBeenCalledOnce();
 });

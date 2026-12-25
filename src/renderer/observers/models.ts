@@ -1,5 +1,8 @@
 import { Schema, type Stream } from "effect";
-import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  isRetiredSideChat,
+} from "../../contracts/cake-chats/cake-chat-identity";
 import { rendererStartupTiming } from "../lib/startup-timing";
 import { batch, effect as reactiveEffect, reaction, untracked, type Model } from "r-state-tree";
 import type {
@@ -109,6 +112,8 @@ interface ModelObservation {
   readonly replacementGroup?: string;
   readonly clear?: () => void;
   readonly failed?: (error: unknown) => void;
+  /** An expected, final answer that the conversation itself shows: no retry, log or toast. */
+  readonly refused?: (error: unknown) => boolean;
 }
 
 type ModelObservationOptions = Omit<ModelObservation, "model" | "stop">;
@@ -221,6 +226,8 @@ export const createModelObserver = (
       },
       {
         onStopped: (error) => {
+          // Stays registered, so nothing asks again until the reader closes and reopens it.
+          if (options.refused?.(error)) return;
           if (unavailable(key, error)) {
             // A later explicit open can retry a terminally unavailable observation.
             if (observations.get(key)?.stop === stopObservation) stop(key, false);
@@ -233,11 +240,13 @@ export const createModelObserver = (
           });
         },
         classifyFailure: (error): StreamFailureAction =>
-          unavailable(key, error) || unavailableDiscussion(key, error) ? "stop" : "retry",
+          options.refused?.(error) || unavailable(key, error) || unavailableDiscussion(key, error)
+            ? "stop"
+            : "retry",
         reportFailure: (error) => {
           if (stopped) return;
           options.failed?.(error);
-          if (!unavailable(key, error))
+          if (!options.refused?.(error) && !unavailable(key, error))
             console.error(
               `[cake.renderer] ${key} observation failed\n${observationFailureDetails(key, error)}`,
             );
@@ -560,10 +569,13 @@ export const createModelObserver = (
         workingDirectory: thread.workingDirectory,
         threadId: thread.id,
       };
-      untracked(() => {
-        model.lifecycleObserved = true;
-      });
-      observeLifecycle(model, (client) => client.discussionSessions.observeLifecycle(target));
+      const retired = isRetiredSideChat(thread);
+      if (!retired) {
+        untracked(() => {
+          model.lifecycleObserved = true;
+        });
+        observeLifecycle(model, (client) => client.discussionSessions.observeLifecycle(target));
+      }
       if (model.transcriptReaders > 0)
         observe(
           `discussion-session:${sessionId}`,
@@ -571,7 +583,10 @@ export const createModelObserver = (
           (client) => client.discussionSessions.observe(target),
           (update: DiscussionSessionUpdate) =>
             applyDiscussionSessionUpdate(model, sessionId, update),
-          transcriptOptions(model),
+          {
+            ...transcriptOptions(model),
+            ...(retired ? { refused: Schema.is(DiscussionSessionError) } : null),
+          },
         );
     }
 
@@ -883,7 +898,14 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
           ...root.reviewsStore.discussionSessions,
           ...cakeChats.flatMap((session) => session.sideChats.discussionSessions),
           ...root.discussionNavigationStore.sessions,
-        ].map((session) => session.thread),
+        ]
+          // A resolved side chat is listed nowhere, and a new turn reopens it. Until then only
+          // a reader or its own unfinished work needs its runtime.
+          .filter(
+            ({ thread, model, chatStore }) =>
+              thread.status === "open" || model.transcriptReaders > 0 || chatStore.loading,
+          )
+          .map((session) => session.thread),
       ];
     },
     projectSessionCatalogQueries: () =>

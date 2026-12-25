@@ -48,6 +48,11 @@ export const isMemorySideChatId = (sessionId: string | undefined) => {
     uuid.test(sessionId.slice(parent.length + SIDE_CHAT_SEPARATOR.length))
   );
 };
+/** A permanent chat's side chat from before chat memory. Cake refuses every request to open it. */
+export const isRetiredSideChat = (thread: {
+  readonly parentSessionId: string;
+  readonly sidecarSessionId?: string | undefined;
+}) => isCakeChatSessionId(thread.parentSessionId) && !isMemorySideChatId(thread.sidecarSessionId);
 /** A side chat of a permanent chat, whatever it runs on. */
 export const isCakeChatSideChatId = (sessionId: string | undefined) =>
   cakeChatSideChatConversationId(sessionId) !== undefined || isMemorySideChatId(sessionId);
