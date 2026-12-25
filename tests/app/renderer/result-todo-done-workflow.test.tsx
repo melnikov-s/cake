@@ -377,7 +377,7 @@ it("keeps report footers passive for completed, interim, request, notice and exa
   expect(f.mutateUser).not.toHaveBeenCalled();
   await f.clickPane("Mark done", "Fix the build");
   expect((await f.read(f.items.sessionTodo.id)).state).toBe("done");
-  expect(within(f.groupFor("session-progress")!).getByText("Done · View to-do")).toBeDefined();
+  expect(within(f.groupFor("session-progress")!).getByText("View completed to-do")).toBeDefined();
 });
 
 it.each(["blocked", "failed", "result", "completed"] as const)(
@@ -501,7 +501,7 @@ it.each(
   expect(entries).toHaveLength(2);
   for (const item of [linked, standalone]) {
     const action = within(group).getByRole("button", { name: `Mark done: ${item.title}` });
-    expect(action.previousElementSibling?.textContent).toBe(`To-do · ${item.title}`);
+    expect(action.previousElementSibling?.textContent).toBe(item.title);
   }
   const expectedRevision = linked.revision;
   await f.user.click(within(group).getByRole("button", { name: `Mark done: ${linked.title}` }));
@@ -533,7 +533,7 @@ it.each(
       title: "Evidence reviewed",
     }),
   );
-  expect(within(group).getByText("To-do · Evidence reviewed")).toBeDefined();
+  expect(within(group).getByText("Evidence reviewed")).toBeDefined();
   expect(within(group).getByRole("button", { name: "Done: Evidence reviewed" })).toBeDefined();
   await f.clickPane("Reopen", "Evidence reviewed");
   expect(within(group).getByRole("button", { name: "Mark done: Evidence reviewed" })).toBeDefined();

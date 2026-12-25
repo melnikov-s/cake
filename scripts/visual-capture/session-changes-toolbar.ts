@@ -25,7 +25,7 @@ export function createSessionChangesToolbarScenario(count: number): VisualCaptur
       await search.getByRole("combobox", { name: "Search session titles" }).fill("Review changes");
       await search.getByRole("option").filter({ hasText: "Review changes" }).click();
       const toggle = page.getByRole("button", {
-        name: `Review changes · ${count} commits`,
+        name: `Review changes, ${count} commits`,
         exact: true,
       });
       await expect(toggle).toBeVisible();

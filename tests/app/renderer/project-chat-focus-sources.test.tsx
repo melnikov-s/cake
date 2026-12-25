@@ -237,7 +237,7 @@ it.each(["readable", "denied", "wrong original"] as const)(
     });
     if (outcome === "readable") {
       expect(await linked.findByText(originalText)).toBeDefined();
-      expect(linked.getByText("Original message · assistant")).toBeDefined();
+      expect(linked.getByText("Original message from assistant")).toBeDefined();
     } else {
       expect(await linked.findByText("Original message unavailable")).toBeDefined();
       expect(linked.queryByText(originalText)).toBeNull();

@@ -78,7 +78,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       users.set(turn, await seed(user, `user-${turn}`));
       const links =
         turn === 12
-          ? `\n\n[${linkedAnswerLabel}](cake://session/${sessionId}?message=${assistants.get(6)}) · [Linked request](cake://session/${sessionId}?message=${users.get(6)})`
+          ? `\n\n[${linkedAnswerLabel}](cake://session/${sessionId}?message=${assistants.get(6)}), [Linked request](cake://session/${sessionId}?message=${users.get(6)})`
           : "";
       const text = [
         `Answer ${turn}.${links}`,

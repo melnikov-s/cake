@@ -211,7 +211,7 @@ for (const [kind, method, enabled, succeeds] of [
 
         const messages = page.locator('[data-slot="message"]');
         const processing = messages.filter({
-          has: page.getByText("You · processing", { exact: true }),
+          has: page.getByText("You, processing", { exact: true }),
         });
         if (enabled) {
           await expect(processing.getByText(raw, { exact: true })).toBeVisible();

@@ -18,7 +18,7 @@ export function SessionChangeFile({
       variant="ghost"
       size="sm"
       className="h-auto w-full justify-start gap-2 rounded-none px-4 py-1.5 text-xs font-normal text-foreground"
-      title={`${file.path} · Open changes in VS Code`}
+      title={`Open changes to ${file.path} in VS Code`}
       onClick={() => void store.openFile(file, contribution)}
     >
       <span className="shrink-0 text-muted-foreground">

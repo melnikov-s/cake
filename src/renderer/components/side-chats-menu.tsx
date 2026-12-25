@@ -59,9 +59,7 @@ export const SideChatsMenu = observer(function SideChatsMenu({
           <div className="flex items-center justify-between gap-2 border-b border-border/65 bg-sidebar/30 px-3 py-2">
             <h2 className="text-xs font-semibold text-foreground">Side chats</h2>
             {entries.length > 0 && (
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                {entries.length}
-              </span>
+              <span className="text-xs tabular-nums text-muted-foreground">{entries.length}</span>
             )}
           </div>
           {entries.length === 0 ? (

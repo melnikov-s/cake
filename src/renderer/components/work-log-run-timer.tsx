@@ -19,7 +19,7 @@ export const WorkLogRunTimer = observer(function WorkLogRunTimer({
   if (!elapsed) return null;
   return (
     <span
-      className="flex items-center gap-1 font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap"
+      className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground whitespace-nowrap"
       aria-label="elapsed time"
     >
       {elapsed}

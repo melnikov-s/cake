@@ -64,7 +64,7 @@ export const ProjectIdentityFields = observer(function ProjectIdentityFields({
           )}
         </div>
         <p className="text-xs text-muted-foreground">
-          <span>{store.icon ? "Custom icon" : "Generated from the project name"}</span> · PNG, JPEG,
+          <span>{store.icon ? "Custom icon" : "Generated from the project name"}</span>. PNG, JPEG,
           GIF, or WebP under 750 KB.
         </p>
         {store.error && (

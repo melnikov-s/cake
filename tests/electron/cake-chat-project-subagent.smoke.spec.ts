@@ -218,7 +218,7 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     await expect(cakeChatRunning).toBeVisible();
     const activity = page
       .locator('[data-slot="composer-dock"]')
-      .getByRole("button", { name: "Activity · 1 running" });
+      .getByRole("button", { name: "Activity, 1 running" });
     await expect(activity).toBeVisible();
     for (const width of [1280, 900]) {
       await app.evaluate(({ BrowserWindow }, width) => {

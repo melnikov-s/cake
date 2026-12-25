@@ -253,7 +253,7 @@ export const ModelPicker = observer(function ModelPicker({
             className="mr-1 size-3.5 align-text-bottom"
           />
         )}
-        {`${info.name} · ${text}`}
+        {`${info.name}: ${text}`}
       </>
     );
   };
@@ -559,11 +559,7 @@ export const ModelPicker = observer(function ModelPicker({
                 {ownerLabel}
               </span>
             )}
-            {ownerLabel && (
-              <span aria-hidden="true" className="text-muted-foreground">
-                ·
-              </span>
-            )}
+
             <span
               className={cn(
                 "truncate font-semibold text-foreground",
@@ -574,14 +570,14 @@ export const ModelPicker = observer(function ModelPicker({
             >
               {activeName}
             </span>
-            {effort && <span className="min-w-0 truncate text-muted-foreground">· {effort}</span>}
+            {effort && <span className="min-w-0 truncate text-muted-foreground">{effort}</span>}
             {thinkingText && (
               <span className="shrink-0 text-muted-foreground max-[520px]:hidden">
-                · {thinkingText}
+                {thinkingText}
               </span>
             )}
             {showFastMode && displayFast && (
-              <span className="shrink-0 text-muted-foreground max-[580px]:hidden">· Fast</span>
+              <span className="shrink-0 text-muted-foreground max-[580px]:hidden">Fast</span>
             )}
           </span>
           <div className="flex shrink-0 items-center gap-1 text-muted-foreground">
@@ -862,7 +858,7 @@ export const ModelPicker = observer(function ModelPicker({
                           presetDefaults ? (
                             <span className="block truncate">
                               {!runsOnPlugin(entry) &&
-                                `${reasoningLabel(entry.thinkingLevel)}${entry.fastMode ? " · Fast" : ""} · `}
+                                `${reasoningLabel(entry.thinkingLevel)}${entry.fastMode ? ", Fast" : ""}, `}
                               {describe(entry)}
                             </span>
                           ) : (
@@ -876,7 +872,7 @@ export const ModelPicker = observer(function ModelPicker({
                         trailing={
                           defaultButton(entry) ??
                           (!presetDefaults && !runsOnPlugin(entry) && (
-                            <div className="flex shrink-0 items-center gap-1 font-mono text-xs">
+                            <div className="flex shrink-0 items-center gap-1 text-xs">
                               <Badge variant="outline" className="text-xs font-medium">
                                 {reasoningLabel(entry.thinkingLevel)}
                               </Badge>

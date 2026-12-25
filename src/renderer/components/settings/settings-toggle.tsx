@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SettingsRow } from "./settings-row";
 import { Switch } from "../ui/switch";
 
@@ -12,7 +13,7 @@ export function SettingsToggle({
 }: {
   id?: string;
   label: string;
-  description?: string;
+  description?: ReactNode;
   help?: string;
   checked: boolean;
   disabled?: boolean;

@@ -224,14 +224,14 @@ describe("Workspace session scopes", () => {
     act(() => navigator.setQuery(alpha, ""));
     expect(
       screen
-        .getByRole("button", { name: /^Project Sessions · 0 running · 0 unread/ })
+        .getByRole("button", { name: /^Project Sessions, 0 running, 0 unread/ })
         .getAttribute("title"),
     ).toContain("3 total in this project");
 
     // A delegated parent still belongs to the My sessions lane with its user child.
     act(() => root.sidebarStore.sessionListStore.setArchiveExpanded(alpha, true));
     expect(ids()).toContain("alpha-resolved");
-    const mine = screen.getByRole("button", { name: "My Sessions · 2 total across all projects" });
+    const mine = screen.getByRole("button", { name: "My Sessions, 2 total across all projects" });
     expect(mine.textContent).toBe("My Sessions 2");
     await user.click(mine);
     expect(ids()).toEqual(["alpha-session", "beta-session"]);
@@ -260,7 +260,7 @@ describe("Workspace session scopes", () => {
     });
     expect(screen.getByRole("region", { name: "My Sessions" })).toBeTruthy();
     expect(ids()).toContain("beta-session");
-    await user.click(screen.getByRole("button", { name: /^All Sessions · 2 running · 1 unread/ }));
+    await user.click(screen.getByRole("button", { name: /^All Sessions, 2 running, 1 unread/ }));
     expect(screen.queryByRole("region", { name: "Project Sessions" })).toBeNull();
     expect(screen.getByRole("region", { name: "All Sessions" })).toBeTruthy();
     const delegatedProject = within(screen.getByRole("region", { name: "Delegated project" }));
@@ -298,8 +298,7 @@ describe("Workspace session scopes", () => {
     expect(screen.queryByText("Unregistered project")).toBeNull();
     expect(screen.queryByText("Archived Alpha")).toBeNull();
     expect(
-      screen.getByRole("button", { name: /^(?:Project|All) Sessions · 1 running · 1 unread$/ })
-        .title,
+      screen.getByRole("button", { name: /^(?:Project|All) Sessions, 1 running, 1 unread$/ }).title,
     ).toContain("4 total in all projects");
   });
 
@@ -349,7 +348,7 @@ describe("Workspace session scopes", () => {
     );
     const expectTotal = (count: number) =>
       expect(
-        screen.getByRole("button", { name: `My Sessions · ${count} total across all projects` })
+        screen.getByRole("button", { name: `My Sessions, ${count} total across all projects` })
           .textContent,
       ).toBe(`My Sessions ${count}`);
     expectTotal(1);
@@ -573,7 +572,7 @@ describe("Workspace session scopes", () => {
     const { root, models, user } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
     const expectTotal = () => {
-      const name = "My Sessions · 23 total across all projects";
+      const name = "My Sessions, 23 total across all projects";
       const tab = screen.getByRole("button", { name });
       expect(tab.textContent).toBe("My Sessions 23");
       expect(tab.title).toBe(name);
@@ -723,7 +722,7 @@ describe("Workspace session scopes", () => {
       for (let index = 0; index < 10; index++)
         catalog.find(`extra-${index}`)!.modifiedAt = "2026-01-03T00:00:00Z";
     });
-    await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+    await user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
     const mine = within(screen.getByRole("region", { name: "My Sessions" }));
     const button = (name: string, expanded?: boolean) =>
       mine.getByRole("button", { name, expanded });
@@ -760,9 +759,9 @@ describe("Workspace session scopes", () => {
     await user.click(button("Collapse Shared title", true));
     expect(ids()).toEqual(collapsedList);
     // Project Sessions retains its own expansion state.
-    await user.click(screen.getByRole("button", { name: /^Project Sessions ·/ }));
+    await user.click(screen.getByRole("button", { name: /^Project Sessions,/ }));
     expect(ids()).toContain("grandchild");
-    await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+    await user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
     expect(button("Expand Shared title", false)).toBeTruthy();
 
     const search = mine.getByRole("searchbox", { name: "Search sessions" });
@@ -794,14 +793,14 @@ describe("Workspace session scopes", () => {
     let saved: StoreSnapshot | undefined;
     {
       using fixture = renderSessions(alpha, false, false, { snapshot: legacy });
-      await fixture.user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+      await fixture.user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
       expect(fixture.ids("[data-session-id]")).toContain("child");
       await fixture.user.click(screen.getByRole("button", { name: "Collapse Shared title" }));
       saved = toSnapshot(fixture.root);
     }
     expect(saved).toBeDefined();
     using restored = renderSessions(alpha, false, false, { snapshot: saved });
-    await restored.user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
+    await restored.user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
     expect(restored.ids("[data-session-id]")).toEqual(["alpha-session", "beta-session"]);
     await restored.user.click(screen.getByRole("button", { name: "Expand Shared title" }));
     expect(restored.ids("[data-session-id]")).toContain("child");
@@ -833,7 +832,7 @@ describe("Workspace session scopes", () => {
     expectChildGuard();
 
     await user.click(
-      screen.getByRole("button", { name: "My Sessions · 2 total across all projects" }),
+      screen.getByRole("button", { name: "My Sessions, 2 total across all projects" }),
     );
     await user.click(screen.getByRole("button", { name: "Expand Shared title" }));
     expectChildGuard();
@@ -852,7 +851,7 @@ describe("Workspace session scopes", () => {
     expect(ids()).toEqual(["alpha-session", "child"]);
     expect(fixture.row("child").dataset.depth).toBe("1");
     expect(
-      screen.getByRole("button", { name: "My Sessions · 1 total across all projects" }),
+      screen.getByRole("button", { name: "My Sessions, 1 total across all projects" }),
     ).toBeTruthy();
 
     act(() => root.navigationStore.selectCakeChat(betaChat));
@@ -864,8 +863,8 @@ describe("Workspace session scopes", () => {
     );
     expect(resolve).toHaveBeenCalledTimes(2);
     // The last session takes its tab along; the current project's list and tab take over.
-    const mineTab = () => screen.queryByRole("button", { name: /^My Sessions ·/ });
-    const projectTab = screen.getByRole("button", { name: /^Project Sessions ·/ });
+    const mineTab = () => screen.queryByRole("button", { name: /^My Sessions,/ });
+    const projectTab = screen.getByRole("button", { name: /^Project Sessions,/ });
     expect(mineTab()).toBeNull();
     expect(screen.getByRole("region", { name: "Project Sessions" })).toBeTruthy();
     expect(projectTab.getAttribute("aria-pressed")).toBe("true");
@@ -892,7 +891,7 @@ describe("Workspace session scopes", () => {
     const outside = document.body.appendChild(document.createElement("input"));
     outside.focus();
     empty();
-    expect(screen.queryByRole("button", { name: /^My Sessions ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^My Sessions,/ })).toBeNull();
     expect(root.workspaceNavigatorStore.mode).toBe("todos");
     expect(document.activeElement).toBe(outside);
     outside.remove();

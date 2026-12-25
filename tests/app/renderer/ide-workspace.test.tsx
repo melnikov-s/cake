@@ -319,7 +319,7 @@ describe("IDE conversation workflows", () => {
     expect(screen.queryByText("Chat about selection")).toBeNull();
     fixture.nativeEvent(opened);
     expect(screen.getByText("Chat about selection")).toBeDefined();
-    expect(screen.getByText("src/app.ts · L4–6")).toBeDefined();
+    expect(screen.getByText("src/app.ts, L4–6")).toBeDefined();
     expect(screen.getByRole("combobox", { name: "Reply to code chat" })).toBeDefined();
     expect(await screen.findByText("Because it preserves state.")).toBeDefined();
     expect(screen.queryByRole("combobox", { name: "Message" })).toBeNull();

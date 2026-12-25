@@ -234,9 +234,9 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                       {preset.modelId
                         ? preset.integration && preset.integration !== "pi"
                           ? `${preset.provider}/${preset.modelId}`
-                          : `${preset.provider}/${preset.modelId} · ${reasoningLabel(preset.thinkingLevel)}`
+                          : `${preset.provider}/${preset.modelId}, ${reasoningLabel(preset.thinkingLevel)}`
                         : "Integration default"}
-                      {preset.fastMode ? " · Fast" : ""}
+                      {preset.fastMode ? ", Fast" : ""}
                     </small>
                   )}
                   {defaultStatus && !isDefault && (

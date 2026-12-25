@@ -59,7 +59,7 @@ describe.each(["project", "cake-chat", "project-chat"] as const)(
           streaming: false,
         });
         expect(transcript().getAllByText("Same text", inMessage)).toHaveLength(2);
-        expect(transcript().queryByText("You · sending")).toBeNull();
+        expect(transcript().queryByText("You, sending")).toBeNull();
       },
     );
   },

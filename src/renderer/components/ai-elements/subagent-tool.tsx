@@ -1,3 +1,4 @@
+import { MetaList } from "../ui/meta-list";
 import { cn } from "../../lib/utils";
 import { associationHighlightClassName } from "../ui/nav-item";
 import { useContext, type ReactNode } from "react";
@@ -79,9 +80,9 @@ export const SubagentTool = observer(function SubagentTool({
     ? "Foreground"
     : background
       ? waitCount > 0
-        ? `Background · ${waitCount === 1 ? "waited" : `${waitCount} waits`}`
+        ? `Background, ${waitCount === 1 ? "waited" : `${waitCount} waits`}`
         : automaticallyCompleted
-          ? "Background · notified"
+          ? "Background, notified"
           : "Background"
       : automaticallyCompleted
         ? "Background completion"
@@ -118,9 +119,7 @@ export const SubagentTool = observer(function SubagentTool({
                         : "ready"
           }
         />
-        <strong className="font-mono font-semibold">
-          {parallel ? "Delegated work" : "Subagent"}
-        </strong>
+        <strong className="font-semibold">{parallel ? "Delegated work" : "Subagent"}</strong>
         {timer}
         <span className="ml-auto text-muted-foreground">
           {parallel
@@ -166,27 +165,28 @@ export const SubagentTool = observer(function SubagentTool({
                             : "pending"
                 }
               />
-              {parallel && <strong className="shrink-0 font-mono text-xs">Subagent</strong>}
+              {parallel && <strong className="shrink-0 text-xs">Subagent</strong>}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs" title={run.task}>
                   {run.task}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {[
-                    parallel ? undefined : protocolActivity,
-                    activity,
-                    modelLabel(run),
-                    released ? "Resources released" : undefined,
-                    !run.handleId || run.failurePhase === "start"
-                      ? run.status === "running"
-                        ? "Waiting for the start result"
-                        : "No worker was created"
-                      : !run.available && !released && run.parts.length === 0
-                        ? "Conversation unavailable — see error"
-                        : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  <MetaList
+                    className="flex-nowrap"
+                    items={[
+                      parallel ? undefined : protocolActivity,
+                      activity,
+                      modelLabel(run),
+                      released ? "Resources released" : undefined,
+                      !run.handleId || run.failurePhase === "start"
+                        ? run.status === "running"
+                          ? "Waiting for the start result"
+                          : "No worker was created"
+                        : !run.available && !released && run.parts.length === 0
+                          ? "Conversation unavailable — see error"
+                          : undefined,
+                    ]}
+                  />
                 </p>
               </div>
               {run.error && <p className="text-xs text-destructive">{run.error}</p>}
@@ -207,7 +207,7 @@ export const SubagentTool = observer(function SubagentTool({
                       title: "Subagent",
                       eyebrow: () => {
                         const current = subagents.run(run.key);
-                        return `${runOutcome(current ?? run).replaceAll("-", " ")}${current?.released ? " · Resources released" : ""}`;
+                        return `${runOutcome(current ?? run).replaceAll("-", " ")}${current?.released ? ", resources released" : ""}`;
                       },
                       model: () => subagents.model(run.key),
                       chatStore,

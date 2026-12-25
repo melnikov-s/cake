@@ -222,7 +222,7 @@ test("Sessions shows Auto-merge only in the scoped project on desktop and browse
         contentType: "image/png",
       });
       await workspace(page)
-        .getByRole("button", { name: /^My Sessions ·/ })
+        .getByRole("button", { name: /^My Sessions,/ })
         .click();
       await expect(switches(page)).toHaveCount(0);
       await workspace(page).getByText(title, { exact: true }).click();

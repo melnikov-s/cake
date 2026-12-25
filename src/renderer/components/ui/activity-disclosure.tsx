@@ -53,7 +53,7 @@ export function ActivityDisclosure({
         variant="ghost"
         className="h-auto min-h-9 min-w-0 w-full justify-start gap-2 rounded-[7px] px-2 py-1.5 text-left"
         aria-label={item.accessibleLabel}
-        aria-description={`${item.iconLabel} · ${item.description}`}
+        aria-description={`${item.iconLabel}, ${item.description}`}
         title={`${item.iconLabel}: ${item.fullText ?? item.title} — ${item.description}`}
         onClick={() => {
           item.onSelect();
@@ -85,7 +85,7 @@ export function ActivityDisclosure({
   if (presentation === "inset") {
     const breakdown =
       sessionCount > 0 && subagentCount > 0
-        ? `${sessionCount} ${sessionCount === 1 ? "session" : "sessions"} · ${subagentCount} ${subagentCount === 1 ? "subagent" : "subagents"}`
+        ? `${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}, ${subagentCount} ${subagentCount === 1 ? "subagent" : "subagents"}`
         : "running";
     return (
       <InsetDisclosures
@@ -99,7 +99,7 @@ export function ActivityDisclosure({
                   count: items.length,
                   compactLabel: summary,
                   icon: <StatusDot status={status} size="sm" />,
-                  accessibleLabel: `Activity · ${summary}`,
+                  accessibleLabel: `Activity, ${summary}`,
                   accessibleDescription: `${sessionCount} Project Sessions and ${subagentCount} Temporary subagents`,
                   regionLabel: "Conversation activity",
                   summary: <span>{breakdown}</span>,
@@ -133,8 +133,8 @@ export function ActivityDisclosure({
           ref={triggerRef}
           variant="outline"
           size="sm"
-          className="h-7 gap-1.5 rounded-full bg-card/95 px-2.5 font-mono text-xs shadow-sm"
-          aria-label={`Activity · ${summary}`}
+          className="h-7 gap-1.5 rounded-full bg-card/95 px-2.5 text-xs shadow-sm"
+          aria-label={`Activity, ${summary}`}
           aria-expanded={open}
           aria-controls={contentId}
           onClick={() => {
@@ -143,7 +143,7 @@ export function ActivityDisclosure({
           }}
         >
           <StatusDot status={status} />
-          <span className="@max-[640px]/session-pane:hidden">Activity ·</span>
+          <span className="@max-[640px]/session-pane:hidden">Activity</span>
           <span>{summary}</span>
           <ChevronIcon className={cn(open && "rotate-180")} />
         </Button>

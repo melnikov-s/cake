@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { observer } from "r-state-tree/react";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
 import { FullscreenSurface } from "./fullscreen-surface";
@@ -19,7 +20,7 @@ export const MessageReferencePreview = observer(function MessageReferencePreview
   return (
     <FullscreenSurface
       eyebrow="Original message"
-      title={`${page.message.role} · ${page.message.entryId}`}
+      title={`${page.message.role}, ${page.message.entryId}`}
       onClose={() => store.close()}
       toolbar={
         <div className="flex items-center gap-1.5">
@@ -43,11 +44,15 @@ export const MessageReferencePreview = observer(function MessageReferencePreview
       }
     >
       <div className="flex w-full flex-col gap-4">
-        <div className="flex items-center justify-between gap-3 rounded-md border border-border/65 bg-muted/35 px-3 py-1.5 font-mono text-xs text-muted-foreground">
-          <span className="break-all">
-            {page.message.timestamp} · {page.message.ref}
-          </span>
-        </div>
+        <MetaList
+          className="text-xs text-muted-foreground"
+          items={[
+            page.message.timestamp,
+            <code key="ref" className="break-all">
+              {page.message.ref}
+            </code>,
+          ]}
+        />
         <ConversationMarkdownProvider
           stateSessionId={page.message.sessionId}
           loadWorkspaceImage={store.loadWorkspaceImage}
@@ -73,7 +78,7 @@ export const MessageReferencePreview = observer(function MessageReferencePreview
             >
               Previous
             </Button>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               Characters {page.offset + 1}–{page.offset + page.text.length} of {page.totalChars}
             </span>
             <Button

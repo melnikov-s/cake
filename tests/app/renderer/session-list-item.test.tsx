@@ -112,7 +112,7 @@ describe("session row metadata", () => {
     );
   });
 
-  it("removes the entire source and its separator without changing branch, stats or activity", () => {
+  it("removes the entire source without changing branch, stats or activity", () => {
     const metadata: SessionListItemProps = {
       ...props,
       activity: "unread",
@@ -135,10 +135,7 @@ describe("session row metadata", () => {
     rerender(<SessionListItem {...metadata} />);
     const description = container.querySelector('[data-slot="session-description"]')!;
     expect(container.querySelector('[data-slot="session-source"]')).toBeNull();
-    expect(
-      Array.from(description.children).filter((child) => child.textContent === "·"),
-    ).toHaveLength(2);
-    expect(description.textContent).toBe("1 day ago·+120−35·long-branch-for-narrow-pane");
+    expect(description.textContent).toBe("1 day ago+120−35long-branch-for-narrow-pane");
     expect(screen.getByTitle("long-branch-for-narrow-pane")).toBeTruthy();
     expect(screen.getByRole("img", { name: "Contribution: +120 −35" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Ready, unread" })).toBeTruthy();
@@ -168,20 +165,20 @@ describe("session row metadata", () => {
     ["time only", "1 day ago", undefined, undefined, "1 day ago"],
     ["branch only", "", "feature", undefined, "feature"],
     ["source only", "", undefined, { kind: "cake-chat", name: "Cake Chat" }, "Cake Chat"],
-    ["time and branch", "1 day ago", "feature", undefined, "1 day ago·feature"],
+    ["time and branch", "1 day ago", "feature", undefined, "1 day agofeature"],
     [
       "source and branch",
       "",
       "feature",
       { kind: "cake-chat", name: "Cake Chat" },
-      "feature·Cake Chat",
+      "featureCake Chat",
     ],
     [
       "source, time and branch",
       "1 day ago",
       "feature",
       { kind: "cake-chat", name: "Cake Chat" },
-      "1 day ago·feature·Cake Chat",
+      "1 day agofeatureCake Chat",
     ],
   ] as const)(
     "formats %s without dangling separators",

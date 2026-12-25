@@ -32,9 +32,9 @@ export function CloudWorkspaceBadge({
       <span className="min-w-0 truncate">
         {!url && "Cloud"}
         <span className="@max-[15.5rem]/worktree:sr-only">
-          {url ? "Cloud workspace · " : " workspace"}
+          {url ? "Cloud workspace: " : " workspace"}
         </span>
-        {!url && " · "}
+        {!url && ": "}
         {name}
       </span>
     </>
@@ -50,7 +50,7 @@ export function CloudWorkspaceBadge({
       <MarkdownLink
         data-testid="cloud-workspace-badge"
         href={url}
-        aria-label={`Open Cloud workspace · ${name} in browser`}
+        aria-label={`Open Cloud workspace: ${name} in browser`}
         className={cn(className, "font-normal no-underline hover:underline [&>svg]:shrink-0")}
         showIcon
       >

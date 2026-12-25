@@ -196,7 +196,7 @@ for (const state of ["default", "project", "reference"]) {
       // Attached reminders now precede the user input and can be above the virtualized window.
       await page.locator(".transcript").hover();
       await page.mouse.wheel(0, -3000);
-      const context = page.getByRole("button", { name: "Cake · response mode", exact: true });
+      const context = page.getByRole("button", { name: "Cake, response mode", exact: true });
       await context.click();
       await expect(page.getByText(/Cake response mode: text/)).toBeVisible();
       await context.click();

@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
@@ -28,7 +29,7 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         ? "Starting…"
         : sharing.state.status === "stopping"
           ? "Stopping…"
-          : "Off · sharing stays off at launch";
+          : "Off";
 
   return (
     <SettingsSection
@@ -102,8 +103,20 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         </SettingsRow>
         <SettingsGoogleRemoteAccess sharing={sharing} />
         {sharing.state?.status === "serving" && sharing.state.publicOrigin && (
-          <div className="px-3.5 py-2 font-mono text-xs text-muted-foreground">
-            Listener {sharing.state.bind}:{sharing.state.port} · Origin {sharing.state.publicOrigin}
+          <div className="px-3.5 py-2 text-xs text-muted-foreground">
+            <MetaList
+              items={[
+                <>
+                  Listener{" "}
+                  <code>
+                    {sharing.state.bind}:{sharing.state.port}
+                  </code>
+                </>,
+                <>
+                  Origin <code>{sharing.state.publicOrigin}</code>
+                </>,
+              ]}
+            />
           </div>
         )}
       </SettingsGroup>

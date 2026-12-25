@@ -160,14 +160,14 @@ export const ActivityGroup = observer(function ActivityGroup({
     waitingForNextPart;
   const label =
     changeSummary.editCount > 0
-      ? `${changeSummary.editCount} ${changeSummary.editCount === 1 ? "edit" : "edits"} · +${changeSummary.additions} −${changeSummary.deletions}`
+      ? `${changeSummary.editCount} ${changeSummary.editCount === 1 ? "edit" : "edits"}, +${changeSummary.additions} −${changeSummary.deletions}`
       : tools === 0
         ? "Reasoning"
         : `${tools} tool ${tools === 1 ? "call" : "calls"}`;
   const activityCountLabel =
     tools === 0
       ? "Reasoning"
-      : `${tools} tool ${tools === 1 ? "call" : "calls"}${reasoningHasContent ? " · reasoning" : ""}`;
+      : `${tools} tool ${tools === 1 ? "call" : "calls"}${reasoningHasContent ? " and reasoning" : ""}`;
   const latestPart = parts.at(-1);
   const latestAction = activityIsRunning
     ? latestPart?.kind === "tool"
@@ -219,7 +219,7 @@ export const ActivityGroup = observer(function ActivityGroup({
         <StatusDot status={activityIsRunning ? "running" : "complete"} />
         <span className="min-w-0 truncate">
           {compacted
-            ? "Compacted work log · Reasoning details not exposed"
+            ? "Compacted work log. Reasoning is not available."
             : reasoningIsStreaming
               ? "Thinking…"
               : "Reasoning details not exposed"}
@@ -249,12 +249,12 @@ export const ActivityGroup = observer(function ActivityGroup({
       >
         <StatusDot status={activityIsRunning ? "running" : "complete"} />
         <span className="shrink-0">{compacted ? "Compacted work log" : "Work log"}</span>
-        <small className="ml-1 min-w-0 truncate font-mono font-normal text-muted-foreground">
+        <small className="ml-1 min-w-0 truncate font-normal text-muted-foreground">
           {label}
           {!open && latestAction ? (
             // Fade for a new action, not for each chunk of its streamed arguments.
-            <span key={latestPart?.id} className="motion-safe:animate-fade-in">
-              {` · ${latestAction}`}
+            <span key={latestPart?.id} className="ml-2 motion-safe:animate-fade-in">
+              {latestAction}
             </span>
           ) : null}
         </small>

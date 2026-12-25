@@ -92,12 +92,12 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
             }
             onClick={() => void store.install(true)}
           >
-            Download vocabulary encoder · 103 MB
+            Download vocabulary encoder (103 MB)
           </Button>
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">
-          Local vocabulary encoder installed · {state.vocabularyCount} saved entries
+          Vocabulary encoder installed. {state.vocabularyCount} saved entries.
         </p>
       )}
       <Input

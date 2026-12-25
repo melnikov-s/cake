@@ -967,7 +967,7 @@ const modelPickerScenario: VisualCaptureScenario = {
     await page.getByRole("button", { name: /^Open Project Chat for / }).click();
     await page
       .getByRole("group", { name: "Workspace content" })
-      .getByRole("button", { name: /^Project Sessions ·/ })
+      .getByRole("button", { name: /^Project Sessions,/ })
       .click();
     await page
       .getByLabel("Session conversations", { exact: true })
@@ -1638,7 +1638,7 @@ const inlineLinks: VisualCaptureScenario = {
       await page
         .getByRole("link", { name: "User Session an original request", exact: true })
         .click();
-      await expect(page.getByRole("dialog", { name: "user · original-source" })).toContainText(
+      await expect(page.getByRole("dialog", { name: "user, original-source" })).toContainText(
         "Original message evidence from a previous branch.",
       );
       return;
@@ -1653,7 +1653,7 @@ const inlineLinks: VisualCaptureScenario = {
   },
   region(page, state) {
     if (state === "attachment") return page.getByRole("dialog", { name: "Capture notes.txt" });
-    if (state === "original") return page.getByRole("dialog", { name: "user · original-source" });
+    if (state === "original") return page.getByRole("dialog", { name: "user, original-source" });
     if (state === "message")
       return page.locator('[data-slot="transcript-item"][aria-current="true"]');
     return page
@@ -2147,7 +2147,7 @@ export default function Visual() {
     if (state === "footer") {
       const resize = disclosure.getByRole("separator", { name: "Resize Inline visualization" });
       const preview = disclosure.getByRole("button", {
-        name: `${INITIAL_WIDGET_PREVIEW_LABEL} Retained · r1`,
+        name: `${INITIAL_WIDGET_PREVIEW_LABEL} Retained, r1`,
         exact: true,
       });
       const image = disclosure.getByRole("img", { name: INITIAL_WIDGET_PREVIEW_LABEL });
@@ -2556,7 +2556,7 @@ const stackedAttentionPrototype: VisualCaptureScenario = {
       .click();
     await page
       .getByRole("complementary", { name: "Workspace", exact: true })
-      .getByRole("button", { name: /^(?:Project|All) Sessions / })
+      .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
       .click();
     await page
       .locator('.session-item[data-session-id="stacked-attention-prototype"] .session-row')
@@ -2586,7 +2586,7 @@ const stackedAttentionPrototype: VisualCaptureScenario = {
       );
     } else if (state !== "default") {
       await frame.getByRole("button", { name: "Conversation", exact: true }).click();
-      if (state === "narrow") await frame.getByRole("button", { name: "Narrow · 360" }).click();
+      if (state === "narrow") await frame.getByRole("button", { name: "Narrow, 360" }).click();
       await frame.locator('[data-section="attention"]').click();
     }
   },
@@ -2617,7 +2617,7 @@ export default function Widget() {
   const [open, setOpen] = useState(false);
   return <main className="theme-sample" data-initial-theme={useState(() => document.documentElement.dataset.theme)[0]}>
     <style>{${JSON.stringify(styles)}}</style>
-    <h2>Live Cake theme · React</h2>
+    <h2>Live Cake theme, React</h2>
     <p>Session updates follow the current appearance.</p>
     <input aria-label="Draft" defaultValue="Keep my draft" />
     <button aria-expanded={open} onClick={() => setOpen(!open)}>Report details</button>
@@ -2626,7 +2626,7 @@ export default function Widget() {
   </main>;
 }`
           : `<!doctype html><html><head><style>${styles}</style></head><body>
-<main class="theme-sample"><h2>Live Cake theme · HTML</h2>
+<main class="theme-sample"><h2>Live Cake theme, HTML</h2>
 <p>Session updates follow the current appearance.</p>
 <input aria-label="Draft" value="Keep my draft">
 <button aria-expanded="false">Report details</button>
@@ -2692,9 +2692,9 @@ const messageBoardScenario: VisualCaptureScenario = {
       .getByRole("button", { name: /Editor isolation/ })
       .click();
     const board = page.locator(`[data-artifact-id="${MESSAGE_BOARD_FIXTURE_ID}"]`);
-    await board.getByRole("button", { name: /^#1 · Editor isolation/ }).waitFor();
+    await board.getByRole("button", { name: /^Editor isolation/ }).waitFor();
     if (state !== "default") {
-      await board.getByRole("button", { name: /^#1 · Editor isolation/ }).click();
+      await board.getByRole("button", { name: /^Editor isolation/ }).click();
       await board.getByText("Finding:", { exact: true }).waitFor();
     }
     if (state === "receipts") {
@@ -3165,7 +3165,7 @@ const sessionLabelTooltipScenario: VisualCaptureScenario = {
     if (!(await workspace.isVisible())) {
       await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
     }
-    await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
+    await workspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ }).click();
     const session = workspace.locator('[data-session-id="visual-assistant-markdown-code"]');
     const trigger = session.getByRole("button", { name: /Current labels: Feature$/ });
     await trigger.hover();
@@ -3994,7 +3994,7 @@ const projectChatTaskRails: VisualCaptureScenario = {
     const hash = createHash("sha256").update(paths.project).digest("hex");
     const chatId = `project-chat:${hash}`;
     const source =
-      '<main style="font-family:var(--font-sans);color:var(--foreground);background:var(--background);padding:24px"><h3>Cold launch comparison</h3><p>Project loading · Configuration reads · First response</p><div style="height:150px;border:1px solid var(--border);background:var(--muted);padding:20px">Trace visualization</div></main>';
+      '<main style="font-family:var(--font-sans);color:var(--foreground);background:var(--background);padding:24px"><h3>Cold launch comparison</h3><p>Project loading, Configuration reads, First response</p><div style="height:150px;border:1px solid var(--border);background:var(--muted);padding:20px">Trace visualization</div></main>';
     await seedArtifact(
       paths,
       {
@@ -6154,7 +6154,7 @@ const sessionMessagesScenario: VisualCaptureScenario = {
     ).toBeVisible();
     await expect(page.getByRole("button", { name: /^View message fullscreen:/ })).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Cake · response mode", exact: true }),
+      page.getByRole("button", { name: "Cake, response mode", exact: true }),
     ).toBeVisible();
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
@@ -6440,7 +6440,7 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
     if (await openWorkspace.isVisible()) await openWorkspace.click();
     await page
       .getByRole("complementary", { name: "Workspace", exact: true })
-      .getByRole("button", { name: /^(?:Project|All) Sessions / })
+      .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
       .click();
     await expect(
       page
@@ -7373,7 +7373,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
     await expect(batch.locator('footer, [data-slot="result-todo-done"]')).toHaveCount(0);
     await expect(batch).not.toContainText(/Open session|Open source|To-do ·|View to-do/);
     await expect(batch.getByText("Merged and resolved", { exact: true })).toHaveCount(2);
-    await expect(batch.getByText("Merged · resolution failed", { exact: true })).toBeVisible();
+    await expect(batch.getByText("Merged, resolution failed", { exact: true })).toBeVisible();
     await expect(batch.getByText("Merge blocked", { exact: true })).toBeVisible();
     await expect(
       batch.getByText("Changes landed, but resolution failed. Review the session before retrying."),
@@ -7729,7 +7729,7 @@ const cakeChatSessionUpdatesScenario: VisualCaptureScenario = {
     await assistantMarkdownCode.prepare(page, "default");
     await startActivityFixtureSession(page, "docs-pass");
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-    const activity = page.getByRole("button", { name: "Activity · 1 running" });
+    const activity = page.getByRole("button", { name: "Activity, 1 running" });
     await expect(activity).toBeVisible();
     if (state === "open") {
       await activity.click();
@@ -7823,7 +7823,7 @@ const activityLongPromptScenario: VisualCaptureScenario = {
       .getByRole("combobox", { name: "Message", exact: true })
       .fill("Investigate the Activity rows.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await page.getByRole("button", { name: "Activity · 1 running" }).click({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Activity, 1 running" }).click({ timeout: 20_000 });
     const activity = page.getByRole("region", { name: "Conversation activity", exact: true });
     await expect(activity).toBeVisible();
     await expect(
@@ -7905,7 +7905,7 @@ const activityWorktreeScenario: VisualCaptureScenario = {
     await search.getByRole("option").first().click();
     const cap = page.getByTestId("worktree-pill");
     await expect(cap.getByRole("button", { name: "Rebase", exact: true })).toBeVisible();
-    const activity = cap.getByRole("button", { name: "Activity · 1 running" });
+    const activity = cap.getByRole("button", { name: "Activity, 1 running" });
     await expect(activity).toBeVisible();
     await expect(activity).toHaveAttribute("aria-expanded", "false");
     const toggle = cap.getByRole("switch", { name: /^Auto-merge:/ });
@@ -8489,7 +8489,7 @@ const queuedAttentionScenario: VisualCaptureScenario = {
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     // Click only once the agent runs the message, so the opened item queues behind it.
-    await expect(page.getByText(/· sending$/)).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByText(/, sending$/)).toHaveCount(0, { timeout: 20_000 });
     await page.getByRole("button", { name: "Open attention: Review the merge fix" }).click();
     const queue = page.getByRole("list", { name: "Queued prompts" });
     await expect(
@@ -10063,7 +10063,7 @@ const emptyAssistantScenario: VisualCaptureScenario = {
   async prepare(page) {
     await page
       .getByRole("complementary", { name: "Workspace", exact: true })
-      .getByRole("button", { name: /^(?:Project|All) Sessions / })
+      .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
       .click();
     await page.locator('[data-session-id="visual-assistant-markdown-code"] .session-row').click();
     await expect(

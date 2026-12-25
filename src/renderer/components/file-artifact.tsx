@@ -23,7 +23,7 @@ export function FileArtifact({
     anchor.download = name;
     anchor.click();
   };
-  const metadata = `${mimeType} · ${formatBytes(byteSize)}`;
+  const metadata = `${mimeType}, ${formatBytes(byteSize)}`;
 
   if (mimeType === "text/markdown") return <Markdown>{new TextDecoder().decode(bytes)}</Markdown>;
   if (mimeType.startsWith("text/") || isTextualApplication(mimeType))
@@ -65,7 +65,7 @@ export function FileArtifact({
     <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-border/75 bg-card/50 p-6 text-center">
       <div>
         <p className="text-sm font-medium text-foreground">{name}</p>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">{metadata}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{metadata}</p>
       </div>
       <Button variant="outline" size="sm" onClick={download}>
         Download file

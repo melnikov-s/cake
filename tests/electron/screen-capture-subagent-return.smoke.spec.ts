@@ -162,7 +162,7 @@ test("capture completion reveals and focuses the Project Chat attachment destina
     await expect(page.getByText("Parent ready.", { exact: true })).toBeVisible();
     await composer.click();
     await composer.pressSequentially("Retained destination draft");
-    await page.getByRole("button", { name: "Activity · 1 running", exact: true }).click();
+    await page.getByRole("button", { name: "Activity, 1 running", exact: true }).click();
     await page
       .getByRole("button", {
         name: "Inspect subagent: Inspect capture return navigation",

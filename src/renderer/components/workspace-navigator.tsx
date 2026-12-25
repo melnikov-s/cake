@@ -33,9 +33,9 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
   const { projectPath } = navigator;
   const projectLabel = projectSessionListLabel(projectPath);
   const { running, unread, total } = sessions.summaryCounts(projectPath);
-  const activity = `${running} running · ${unread} unread`;
+  const activity = `${running} running, ${unread} unread`;
   const myTotal = sessions.mySessionsTotal;
-  const myLabel = `My Sessions · ${myTotal} total across all projects`;
+  const myLabel = `My Sessions, ${myTotal} total across all projects`;
   const commandVisible =
     !companion &&
     Boolean(root.projectWorkbenchStore.commandPaneStore.pane) &&
@@ -63,7 +63,7 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       active: todosActive,
       onSelect: () => navigator.show("todos"),
       ariaLabel: `To-dos ${todoCount}`,
-      title: `To-dos · ${todoCount} open`,
+      title: `To-dos, ${todoCount} open`,
       counts: (
         <span
           className={cn("tabular-nums", todosActive ? "text-accent/85" : "text-muted-foreground")}
@@ -79,8 +79,8 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       icon: <SessionsIcon />,
       active: activeTab === "sessions",
       onSelect: () => navigator.show("sessions"),
-      ariaLabel: `${projectLabel} · ${activity}`,
-      title: `${activity} · ${total} total in ${projectPath !== undefined ? "this project" : "all projects"}`,
+      ariaLabel: `${projectLabel}, ${activity}`,
+      title: `${activity}, ${total} total in ${projectPath !== undefined ? "this project" : "all projects"}`,
       counts:
         running > 0 || unread > 0 ? (
           <span className="inline-flex items-center gap-1.5">

@@ -197,7 +197,7 @@ test("delegated family children show working but never unread activity on rows o
     await expect.poll(() => Boolean(childResponse)).toBe(true);
     const activity = page
       .locator('[data-slot="composer-dock"]')
-      .getByRole("button", { name: "Activity · 2 running" });
+      .getByRole("button", { name: "Activity, 2 running" });
     // Prove the child hydrated without relying on opening the Sessions catalog.
     await expect(activity).toBeVisible();
     await expect(page.getByText("Could not load delegated session", { exact: true })).toHaveCount(
@@ -266,7 +266,7 @@ test("delegated family children show working but never unread activity on rows o
     ).toBeVisible();
     await expect(
       activityMenu.getByRole("button", { name: "Open session: Background worker" }),
-    ).toHaveAttribute("aria-description", /Project Session · Running/);
+    ).toHaveAttribute("aria-description", /Project Session, Running/);
     await activityMenu.press("Escape");
     await expect(activityMenu).toHaveCount(0);
     await expect(activity).toBeFocused();
@@ -302,7 +302,7 @@ test("delegated family children show working but never unread activity on rows o
     expect(workerRequests).toBe(2);
     // A narrow pane shows the inspected chat in place of the parent conversation.
     await page.getByRole("button", { name: "Back to source conversation", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Activity · 1 running" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Activity, 1 running" })).toBeVisible();
 
     // Family disclosure lives on the Sessions navigator row around the session item.
     const parentRow = page.locator(

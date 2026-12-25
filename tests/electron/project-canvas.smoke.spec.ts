@@ -37,7 +37,7 @@ async function checkoutScreens() {
     const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
     const render = async (after: boolean) => {
       await page.setContent(
-        `<body style="margin:0;background:#f4f5f7;color:#19283c;font:18px -apple-system,sans-serif"><header style="padding:24px 60px;background:white;border-bottom:1px solid #e0e5eb;font-weight:700">FIELDWORK <span style="float:right;font-weight:normal">Bag / Checkout</span></header><main style="display:grid;grid-template-columns:1.3fr 1fr;gap:30px;padding:36px 60px"><section><small>STEP 1 OF 3</small><h1>Checkout</h1><p>${after ? "Check out as a guest" : "Sign in to continue"}</p><div style="background:white;border:1px solid #d4dae2;padding:16px;border-radius:8px;color:#626e7e">Email address</div><p style="background:${after ? "#36556c" : "#4e5969"};color:white;border-radius:8px;text-align:center;padding:16px">${after ? "Continue as guest" : "Sign in"}</p><p style="color:#626e7e">${after ? "Already have an account? Sign in" : "Create an account"}</p></section><aside style="background:white;border-radius:12px;padding:24px"><h2>Order summary</h2><div style="background:#e2e8dd;border-radius:6px;padding:22px">Trail kit · Moss</div><p>Subtotal <span style="float:right">$58.00</span></p><p>Shipping <span style="float:right">$6.00</span></p><hr><strong>Total <span style="float:right">$64.00</span></strong></aside></main></body>`,
+        `<body style="margin:0;background:#f4f5f7;color:#19283c;font:18px -apple-system,sans-serif"><header style="padding:24px 60px;background:white;border-bottom:1px solid #e0e5eb;font-weight:700">FIELDWORK <span style="float:right;font-weight:normal">Bag / Checkout</span></header><main style="display:grid;grid-template-columns:1.3fr 1fr;gap:30px;padding:36px 60px"><section><small>STEP 1 OF 3</small><h1>Checkout</h1><p>${after ? "Check out as a guest" : "Sign in to continue"}</p><div style="background:white;border:1px solid #d4dae2;padding:16px;border-radius:8px;color:#626e7e">Email address</div><p style="background:${after ? "#36556c" : "#4e5969"};color:white;border-radius:8px;text-align:center;padding:16px">${after ? "Continue as guest" : "Sign in"}</p><p style="color:#626e7e">${after ? "Already have an account? Sign in" : "Create an account"}</p></section><aside style="background:white;border-radius:12px;padding:24px"><h2>Order summary</h2><div style="background:#e2e8dd;border-radius:6px;padding:22px">Trail kit, Moss</div><p>Subtotal <span style="float:right">$58.00</span></p><p>Shipping <span style="float:right">$6.00</span></p><hr><strong>Total <span style="float:right">$64.00</span></strong></aside></main></body>`,
       );
       return (await page.screenshot()).toString("base64");
     };
@@ -116,21 +116,21 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
           try: (signal) => tool.execute(input, { signal, toolCallId: crypto.randomUUID() }),
           catch: (error) => new Error(String(error)),
         }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CanvasDetail)));
-      const group = "Guest checkout · review";
+      const group = "Guest checkout, review";
       const before = yield* publish({
         group,
-        title: "Before · account gate",
+        title: "Before, account gate",
         content: { kind: "screenshot", attachmentId: refs[0]!.id },
       });
       yield* publish({
         group,
-        title: "After · guest checkout",
+        title: "After, guest checkout",
         previous: before.link,
         content: { kind: "screenshot", attachmentId: refs[1]!.id },
       });
       yield* publish({
         group,
-        title: "Before · reference",
+        title: "Before, reference",
         content: { kind: "screenshot", attachmentId: refs[0]!.id },
       });
       yield* publish({
@@ -223,7 +223,7 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
     await page.getByRole("button", { name: label, exact: true }).click();
     const board = page.getByLabel("Canvas board", { exact: true });
     const world = board.getByTestId("canvas-world");
-    await expect(world.getByRole("img", { name: "After · guest checkout" })).toBeVisible();
+    await expect(world.getByRole("img", { name: "After, guest checkout" })).toBeVisible();
     await expect(world.getByRole("img", { name: "Checkout prototype" })).toBeVisible();
     await page.screenshot({ path: info.outputPath("canvas-overview.png") });
     await test.step("the same WebGL ground follows live Cake appearance and system changes", async () => {
@@ -376,10 +376,10 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
     await page.getByRole("button", { name: "Search Canvas" }).click();
     await page.getByRole("textbox", { name: "Search cards" }).fill("account gate");
     await page.getByRole("textbox", { name: "Search cards" }).press("Enter");
-    const stage = page.getByRole("dialog", { name: "Review Before · account gate" });
-    await expect(stage.getByRole("img", { name: "Before · account gate" })).toBeVisible();
+    const stage = page.getByRole("dialog", { name: "Review Before, account gate" });
+    await expect(stage.getByRole("img", { name: "Before, account gate" })).toBeVisible();
     await stage.getByRole("button", { name: "Compare", exact: true }).click();
-    await expect(stage.getByRole("img", { name: "After · guest checkout" })).toBeVisible();
+    await expect(stage.getByRole("img", { name: "After, guest checkout" })).toBeVisible();
     await page.screenshot({ path: info.outputPath("canvas-compare.png") });
     await saveClipboardSnapshot(app, "canvas-smoke-clipboard");
     try {
@@ -411,8 +411,8 @@ test("Project Chat Canvas: published screenshots, exact link, pinned review, iso
     await showTodos(page);
     await page.getByRole("button", { name: "Show 1 link for Review checkout" }).click();
     await page.getByRole("link", { name: "Open original Canvas revision" }).click();
-    const reopened = page.getByRole("dialog", { name: "Review Before · account gate" });
-    await expect(reopened.getByRole("img", { name: "Before · account gate" })).toBeVisible();
+    const reopened = page.getByRole("dialog", { name: "Review Before, account gate" });
+    await expect(reopened.getByRole("img", { name: "Before, account gate" })).toBeVisible();
     await reopened.getByRole("button", { name: "Feedback pin 1" }).click();
     await expect(reopened.getByText("Keep this path visible.")).toBeVisible();
   } finally {

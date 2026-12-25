@@ -46,7 +46,7 @@ export function TextAttachment({
       )}
       <PopoverContent className="w-[min(36rem,90vw)]" data-cake-private-preview="true">
         <p className="mb-2 text-xs text-muted-foreground">
-          Attachment preview · opening this does not change model access
+          Opening this preview does not change what the model can read.
         </p>
         <pre className="max-h-72 overflow-auto whitespace-pre-wrap font-mono text-xs">
           {preview}

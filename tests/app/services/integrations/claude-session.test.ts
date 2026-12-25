@@ -1782,7 +1782,7 @@ it.live("warns when a session is not billed to the plan, although Settings shows
       projectAccount: { tokenSource: "ANTHROPIC_AUTH_TOKEN", email },
     });
     const { providers } = yield* Effect.promise(async () => claude(env).models!.catalog());
-    expect(providers[0]?.authLabel).toBe("Max plan · ada@example.com");
+    expect(providers[0]?.authLabel).toBe("Max plan, ada@example.com");
     yield* cake(
       Effect.gen(function* () {
         const { handle, ask } = yield* openSession;
@@ -1790,7 +1790,7 @@ it.live("warns when a session is not billed to the plan, although Settings shows
         const warning = expect.objectContaining({
           tone: "warning",
           title: "This session isn’t using a Claude plan",
-          detail: expect.stringContaining("Token from ANTHROPIC_AUTH_TOKEN · ada@example.com"),
+          detail: expect.stringContaining("Token from ANTHROPIC_AUTH_TOKEN, ada@example.com"),
         });
         const { parts } = yield* until(handle.snapshot(), (snapshot) => snapshot.parts.length > 0);
         expect(parts).toEqual([warning]);
@@ -1798,7 +1798,7 @@ it.live("warns when a session is not billed to the plan, although Settings shows
         expect(yield* ask("Hello")).toMatchObject({ outcome: "complete" });
         expect(notices((yield* handle.snapshot()).parts)).toEqual([
           expect.objectContaining({
-            detail: expect.stringContaining("API key from apiKeyHelper · ada@example.com"),
+            detail: expect.stringContaining("API key from apiKeyHelper, ada@example.com"),
           }),
         ]);
         // Back on the plan.

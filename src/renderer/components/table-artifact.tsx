@@ -66,7 +66,7 @@ export function TableArtifact({
           />
         </div>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {rows.length} {rows.length === 1 ? "row" : "rows"}
           </span>
           <Button variant="outline" size="sm" onClick={exportCsv}>

@@ -116,8 +116,8 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
       onBlur={hide}
     >
       <span className="truncate text-muted-foreground">{configuration.agentLabel}</span>
-      {model && <span className="truncate">· {model.name}</span>}
-      {effort && <span className="truncate text-muted-foreground">· {effort.text}</span>}
+      {model && <span className="truncate">{model.name}</span>}
+      {effort && <span className="truncate text-muted-foreground">{effort.text}</span>}
       {inline
         ? options.map((option) => (
             <span
@@ -125,12 +125,12 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
               data-slot="bound-option"
               className="truncate text-muted-foreground max-[520px]:hidden"
             >
-              · {option.short}
+              {option.short}
             </span>
           ))
         : options.length > 0 && (
             <span data-slot="bound-option" className="shrink-0 text-muted-foreground">
-              · {options.length} options
+              {options.length} options
             </span>
           )}
       {anchor && (

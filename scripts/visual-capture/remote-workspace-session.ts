@@ -217,10 +217,10 @@ export function createRemoteWorkspaceSessionScenario(
       } else {
         const bar = pane.getByTestId("cloud-workspace");
         await expect(pane.getByTestId("cloud-workspace-badge")).toHaveText(
-          "Cloud workspace · Aquifer",
+          "Cloud workspace: Aquifer",
         );
         // The saved session predates links; opening it is enough to get one.
-        const link = bar.getByRole("link", { name: "Open Cloud workspace · Aquifer in browser" });
+        const link = bar.getByRole("link", { name: "Open Cloud workspace: Aquifer in browser" });
         const copy = bar.getByRole("button", { name: "Copy session link" });
         if (fixture === "link") {
           await expect(link).toHaveAttribute("href", sessionPage);

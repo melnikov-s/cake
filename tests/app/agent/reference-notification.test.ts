@@ -60,7 +60,7 @@ describe("passive reference notifications", () => {
     expect(presentation.notices).toHaveLength(1);
     expect(presentation.notices[0]?.crossSession).toMatchObject({ sourceMessageRef: ref });
     const context = addReferenceNotifications("Review", reports);
-    for (const report of reports) expect(context).toContain(`Report ${report.id} · pending`);
+    for (const report of reports) expect(context).toContain(`Report ${report.id}, pending`);
     expect(context).toContain("2 pending");
     // Equivalent URL spelling still identifies the same original.
     expect(
@@ -265,8 +265,8 @@ describe("passive reference notifications", () => {
     const split = splitContextReminders(text);
     expect(split.text).toBe("Continue");
     expect(split.reminders.map((item) => item.title)).toEqual([
-      "Cake · reference notifications",
-      "Cake · session updates",
+      "Cake, reference notifications",
+      "Cake, session updates",
     ]);
     expect(split.reminders[0]?.text).toContain(ref);
     expect(addReferenceNotifications("Literal user input", [])).toBe("Literal user input");

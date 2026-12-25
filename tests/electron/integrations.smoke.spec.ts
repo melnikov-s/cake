@@ -616,7 +616,7 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
           await (chat === "Cake Chat" ? openCakeChat(page) : openProjectChat(page, "Project"));
           const composer = page.getByRole("combobox", { name: `Message ${chat}`, exact: true });
           const chip = composer.getByRole("button", {
-            name: "Edit model reference: Harbor · harbor-deep · high",
+            name: "Edit model reference: Harbor, harbor-deep, high",
             exact: true,
           });
           return { composer, chip };
@@ -699,7 +699,7 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
         await composer.press("Enter");
         await expect(page.getByText("Noted", { exact: true })).toBeVisible();
         const sent = page.locator('[data-slot="message-content"] [data-slot="model-reference"]');
-        await expect(sent).toHaveText("Harbor · harbor-deep · high");
+        await expect(sent).toHaveText("Harbor, harbor-deep, high");
         expect(await work()).toEqual([]);
 
         // Copying the sent message keeps the whole reference; the agent launches it on request.
@@ -714,7 +714,7 @@ for (const chat of ["Cake Chat", "Project Chat"]) {
           return clipboardData.getData("text/plain");
         });
         expect(copied).toMatch(/^Compare <cake-model>.*<\/cake-model> with the usual one\s*$/);
-        await expect(sent).toHaveText("Harbor · harbor-deep · high");
+        await expect(sent).toHaveText("Harbor, harbor-deep, high");
         await composer.click();
         await page.keyboard.type("Start a session. ");
         await composer.evaluate((element, text) => {

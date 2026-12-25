@@ -187,7 +187,7 @@ describe("Built-in integrations", () => {
       integration: off.id,
       name: "Fixture",
       providers: [
-        { id: "fixture", name: "Fixture", authenticated: true, authLabel: "Max plan · a@b.c" },
+        { id: "fixture", name: "Fixture", authenticated: true, authLabel: "Max plan, a@b.c" },
       ],
     };
     let directory: IntegrationCatalogInfo = {
@@ -214,7 +214,7 @@ describe("Built-in integrations", () => {
     expect(await screen.findByText("Fixture agent is signed out. Run fixture login.")).toBeTruthy();
     directory = signedIn;
     await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByText("Account: Max plan · a@b.c")).toBeTruthy();
+    expect(await screen.findByText("Account: Max plan, a@b.c")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 

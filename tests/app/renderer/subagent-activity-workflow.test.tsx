@@ -174,9 +174,9 @@ describe("Subagent activity workflow", () => {
     using fixture = renderSubagentActivity({ activity, parts: workerTranscript() });
     const panel = within(await openWorkerChat(fixture.user));
     const model = panel.getByLabelText(
-      "Model: anthropic-250k-prefer-using-this-one/claude-opus-5-5 \u00b7 Xhigh reasoning \u00b7 Fast mode",
+      "Model: anthropic-250k-prefer-using-this-one/claude-opus-5-5, Xhigh reasoning, Fast mode",
     );
-    expect(model.textContent).toBe("claude-opus-5-5\u00b7 Xhigh\u00b7 Fast");
+    expect(model.textContent).toBe("claude-opus-5-5XhighFast");
     expect(await panel.findByLabelText(/^49% context used; 123k \/ 250k tokens/)).toBeDefined();
 
     // Usage follows the running worker, as it does in a normal session.
@@ -289,7 +289,7 @@ describe("Subagent activity workflow", () => {
     expect(prompt).not.toHaveBeenCalled();
 
     fixture.publish({ _tag: "Removed", revision: 3, parentSessionId, handleId });
-    expect(await within(panel).findByText("complete · Resources released")).toBeDefined();
+    expect(await within(panel).findByText("complete, resources released")).toBeDefined();
     expect(within(panel).getByText("Cancellation boundary checked.")).toBeDefined();
     expect(within(panel).queryByRole("combobox", { name: "Message subagent" })).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Send" })).toBeNull();

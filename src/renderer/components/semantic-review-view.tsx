@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
@@ -193,8 +194,9 @@ export const SemanticReviewView = observer(function SemanticReviewView({
               <span className="min-w-0 flex-1 truncate" title={doc.title}>
                 {doc.title}
               </span>
-              <span className="shrink-0 whitespace-nowrap max-[480px]:hidden">
-                {doc.files.length} files · <span className="text-success">+{stats[0]}</span>{" "}
+              <span className="flex shrink-0 items-baseline gap-2 whitespace-nowrap max-[480px]:hidden">
+                {doc.files.length} {doc.files.length === 1 ? "file" : "files"}{" "}
+                <span className="text-success">+{stats[0]}</span>{" "}
                 <span className="text-destructive">−{stats[1]}</span>
               </span>
               <Button
@@ -496,7 +498,7 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
                   </p>
                   <h1 className="font-mono text-lg font-semibold">{file.path.split("/").at(-1)}</h1>
                   <p className="text-xs text-muted-foreground">
-                    {fileStatus[file.status]} · {file.branch}
+                    <MetaList items={[fileStatus[file.status], file.branch]} />
                   </p>
                 </div>
                 <div className="flex gap-2 text-xs">

@@ -41,8 +41,8 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
             speech.localModel && !speech.localModel.supported
               ? "Local output requires Apple Silicon and macOS 14 or later."
               : speech.localSelected
-                ? "Pocket TTS · local Core ML · 24 kHz audio"
-                : "ElevenLabs Flash · streaming 24 kHz audio"
+                ? "Runs on this Mac."
+                : "Sends reply text to ElevenLabs."
           }
         >
           {(field) => (
@@ -52,9 +52,9 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
               disabled={speech.busy || speech.installing || !speech.settings}
               onChange={(event) => void speech.selectProvider(event.target.value)}
             >
-              <option value="elevenlabs">ElevenLabs · cloud</option>
+              <option value="elevenlabs">ElevenLabs (cloud)</option>
               <option value="pocket-tts" disabled={!speech.localModel?.supported}>
-                Pocket TTS · local
+                Pocket TTS (on this Mac)
               </option>
             </Select>
           )}
@@ -67,10 +67,9 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
               controlId="speech-key"
               label="ElevenLabs API key"
               description={
-                <>
-                  {speech.settings?.keyConfigured ? "Key configured" : "No key configured"} · stored
-                  encrypted on this desktop.
-                </>
+                speech.settings?.keyConfigured
+                  ? "Saved and encrypted on this Mac."
+                  : "Will be encrypted on this Mac."
               }
               control="wide"
             >

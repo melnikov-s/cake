@@ -71,7 +71,7 @@ export const ConversationActivity = observer(function ConversationActivity({
         ...sessions.map((session) => ({
           id: `session:${session.sessionId}`,
           title: session.title,
-          description: ["Running", session.projectName].filter(Boolean).join(" · "),
+          description: ["Running", session.projectName].filter(Boolean).join(" in "),
           icon: (
             <SessionPurposeIndicator
               purpose={root.sessionCatalogStore.sessionPurpose(session.sessionId) ?? "user"}
@@ -86,7 +86,7 @@ export const ConversationActivity = observer(function ConversationActivity({
           id: `subagent:${run.key}`,
           title: subagentTitle(run),
           fullText: run.task,
-          description: "Running · Temporary subagent",
+          description: "Running",
           icon: <SessionPurposeIndicator purpose="subagent" />,
           iconLabel: "Temporary subagent",
           status: "running" as const,
@@ -104,7 +104,7 @@ export const ConversationActivity = observer(function ConversationActivity({
               title: "Subagent",
               eyebrow: () => {
                 const current = subagents.run(run.key);
-                return `${current?.status ?? run.status}${current?.released ? " · Resources released" : ""}`;
+                return `${current?.status ?? run.status}${current?.released ? ", resources released" : ""}`;
               },
               model: () => subagents.model(run.key),
               chatStore,

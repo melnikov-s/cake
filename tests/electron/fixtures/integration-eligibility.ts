@@ -30,7 +30,7 @@ export async function plainSettings(page: Page, phase: "before" | "removed") {
   const presets = page.getByRole("region", { name: "Model Presets" });
   const row = presets.locator(`[data-preset-id="${pi.id}"]`);
   await expect(row.getByText(pi.name, { exact: true })).toBeVisible();
-  await expect(row.getByText("fixture/fixture-model · Off", { exact: true })).toBeVisible();
+  await expect(row.getByText("fixture/fixture-model, Off", { exact: true })).toBeVisible();
   const active = row.getByRole("button", { name: "Default", exact: true });
   await expect(active).toHaveAttribute("title", "Use for new conversations");
   await expect(active).toHaveAttribute("aria-pressed", "true");

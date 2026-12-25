@@ -245,7 +245,7 @@ describe("Work-log presentation workflow", () => {
     fixture.publish([tool, readFile("next", "running")], true);
     const nextAction = summary.querySelector("small > span");
     expect(nextAction).not.toBe(action);
-    expect(nextAction?.textContent).toBe(" · read next.ts");
+    expect(nextAction?.textContent).toBe("read next.ts");
     expect(nextAction?.className).toContain("motion-safe:animate-fade-in");
     fixture.publish([tool, readFile("next")]);
     expect(summary.querySelector("small > span")).toBeNull();
@@ -256,7 +256,7 @@ describe("Work-log presentation workflow", () => {
     const tool = readFile("current");
     using fixture = renderWorkLog([tool], { streaming: true });
     const { summary, group } = workLog();
-    expect(summary.textContent).toContain("1 tool call · read current.ts");
+    expect(summary.textContent).toContain("1 tool callread current.ts");
     expect(summary.querySelector('span[aria-hidden="true"]')?.className).toContain("animate-pulse");
     fixture.publish(
       [
@@ -306,7 +306,7 @@ describe("Work-log presentation workflow", () => {
     expect(screen.getByRole("region", { name: "File changes to src/added.ts" })).toBe(diff);
     expect(diff.textContent).toContain("one");
     expect(diff.textContent).toContain("three");
-    expect(screen.getByRole("button", { name: "1 tool call · 1s Activity Hide steps" })).toBe(
+    expect(screen.getByRole("button", { name: "1 tool call in 1s Activity Hide steps" })).toBe(
       steps,
     );
     expect(tool.getAttribute("aria-expanded")).toBe("true");
@@ -315,7 +315,7 @@ describe("Work-log presentation workflow", () => {
   it("summarizes added and removed files without counting reads or inventing elapsed history", async () => {
     using fixture = renderWorkLog([addedFile(), readFile("read-only"), removedFile()]);
     const { summary, group } = workLog();
-    expect(summary.textContent).toContain("2 edits · +3 −4");
+    expect(summary.textContent).toContain("2 edits, +3 −4");
     expect(group.open).toBe(false);
     await fixture.user.click(summary);
     const added = screen.getByRole("region", { name: "File changes to src/added.ts" });
@@ -342,13 +342,13 @@ describe("Work-log presentation workflow", () => {
     ).toBeDefined();
     act(() => vi.advanceTimersByTime(1_000));
     expect(
-      within(group).getByRole("button", { name: "1 tool call · 1s Activity View steps" }),
+      within(group).getByRole("button", { name: "1 tool call in 1s Activity View steps" }),
     ).toBeDefined();
 
     fixture.publish([addedFile(), removedFile("running")], true);
     act(() => vi.advanceTimersByTime(1_500));
     const steps = within(group).getByRole("button", {
-      name: "2 tool calls · 2s Activity View steps",
+      name: "2 tool calls in 2s Activity View steps",
     });
     await fixture.user.click(steps);
     expect(
@@ -361,7 +361,7 @@ describe("Work-log presentation workflow", () => {
     expect(group.open).toBe(true);
     act(() => vi.advanceTimersByTime(5_000));
     expect(
-      within(group).getByRole("button", { name: "2 tool calls · 2s Activity Hide steps" }),
+      within(group).getByRole("button", { name: "2 tool calls in 2s Activity Hide steps" }),
     ).toBeDefined();
     expect(
       within(group)

@@ -192,7 +192,7 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
         );
         await copy.locator("xpath=ancestor::article").hover();
       } else if (state === "sessions") {
-        await workspace.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
+        await workspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ }).click();
         await expect(workspace.locator("[data-navigation-item]").first()).toBeVisible();
         expect(
           await workspace.evaluate((element) => element.scrollWidth <= element.clientWidth),

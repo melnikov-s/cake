@@ -625,7 +625,7 @@ export function createChatFirstNavigationScenario(
       // Project homes arrive in the catalog independently of the global transcript.
       // Wait for the real Sessions row before invoking its rail action.
       const globalWorkspace = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await globalWorkspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
+      await globalWorkspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ }).click();
       await expect(globalWorkspace.getByRole("button", { name: "cake", exact: true })).toBeVisible({
         timeout: 20_000,
       });
@@ -701,7 +701,7 @@ export function createChatFirstNavigationScenario(
           dialog.getByRole("button", { name: "Choose icon…", exact: true }),
         ).toBeVisible();
       } else if (state !== "project-todos") {
-        await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
+        await workspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ }).click();
         const tree = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
         if (
           !runningStarted &&
@@ -744,7 +744,7 @@ export function createChatFirstNavigationScenario(
           } else {
             // Running workers are summarized by the composer Activity disclosure; the Side chats
             // menu lists only side chats (3eebcea3).
-            await expect(page.getByRole("button", { name: /^Activity · 3 running/ })).toBeVisible();
+            await expect(page.getByRole("button", { name: /^Activity, 3 running/ })).toBeVisible();
           }
           runningStarted = true;
           if (
@@ -1095,7 +1095,7 @@ export function createChatFirstNavigationScenario(
             return;
           }
           // Running subagents open from the composer Activity disclosure (3eebcea3).
-          await page.getByRole("button", { name: /^Activity · \d+ running/ }).click();
+          await page.getByRole("button", { name: /^Activity, \d+ running/ }).click();
           await page
             .getByRole("button", { name: "Inspect subagent: Breadcrumb audit", exact: true })
             .click();

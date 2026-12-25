@@ -177,7 +177,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     await unlink(gate);
     const header = dialog.locator("header").first();
     const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
-    const counts = header.getByText(/^3 files ·/);
+    const counts = header.getByText(/^3 files/);
     const complete = header.getByRole("button", { name: "Complete review →" });
     await expect(complete).toBeVisible();
     await expect(back).toBeFocused();
@@ -212,7 +212,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     expect(await window.evaluate((native) => native.isMinimized())).toBe(false);
 
     await window.evaluate((native) => native.setContentSize(1440, 860));
-    await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+    await page.getByRole("button", { name: "Review changes, 3 commits", exact: true }).click();
     const openBranch = page.getByRole("button", { name: "Review branch", exact: true });
     await expect(page.getByRole("button", { name: "Review session tree" })).toHaveCount(0);
     await holdProbe();
@@ -272,7 +272,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     await expect(reviewedSession).toBeVisible();
     await expect(reviewedSession.getByRole("combobox")).toBeFocused();
     if (!(await openBranch.isVisible()))
-      await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+      await page.getByRole("button", { name: "Review changes, 3 commits", exact: true }).click();
     await openBranch.click();
     await expect(dialog.getByText(followupReply)).toBeVisible();
     expect(await preparationCount()).toBe(2);

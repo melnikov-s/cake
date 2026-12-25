@@ -25,7 +25,7 @@ export const WorkLogActivityTrigger = observer(function WorkLogActivityTrigger({
       ? store.workLogPresentation.elapsedMsRange(firstPartId, lastPartId)
       : undefined;
   const elapsed = formatVisibleElapsed(elapsedMs);
-  const title = elapsed ? `${activityCountLabel} · ${elapsed}` : activityCountLabel;
+  const title = elapsed ? `${activityCountLabel} in ${elapsed}` : activityCountLabel;
 
   return (
     <DisclosureTrigger

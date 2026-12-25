@@ -80,7 +80,7 @@ export const AutomationEventFilters = observer(function AutomationEventFilters()
                 filter.contentContains ? "Message filter" : undefined,
               ]
                 .filter(Boolean)
-                .join(" · ")
+                .join(", ")
             : undefined
         }
         chevronPosition="start"

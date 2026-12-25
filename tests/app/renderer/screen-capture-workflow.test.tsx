@@ -310,7 +310,7 @@ const png =
 const navigator = () => screen.getByRole("complementary", { name: "Workspace" });
 async function showSessions(fixture: ReturnType<typeof renderCapture>) {
   await fixture.user.click(
-    within(navigator()).getByRole("button", { name: /^(?:Project|All) Sessions / }),
+    within(navigator()).getByRole("button", { name: /^(?:Project|All) Sessions,/ }),
   );
 }
 const popup = () => screen.getByRole("dialog", { name: "Screenshot destination" });

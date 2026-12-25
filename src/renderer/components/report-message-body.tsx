@@ -15,7 +15,7 @@ export function ReportMessageBody({ children, ...props }: ComponentProps<typeof 
         <div className="min-w-0">
           {presentation.extracted && (
             <p className="mb-2 text-xs text-muted-foreground">
-              Extracted message text · command execution not verified
+              Extracted message text. Cake has not checked that this command ran.
             </p>
           )}
           <DisclosureTrigger

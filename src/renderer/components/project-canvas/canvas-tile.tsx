@@ -47,7 +47,7 @@ export function CanvasTile({
         <LinkIcon />
       </IconButton>
       {revision.pins.length > 0 && (
-        <span className="pointer-events-none absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-card font-mono text-xs text-accent shadow-md">
+        <span className="pointer-events-none absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-card text-xs text-accent shadow-md">
           {revision.pins.length}
         </span>
       )}

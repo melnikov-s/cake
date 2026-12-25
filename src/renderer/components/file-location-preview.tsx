@@ -40,10 +40,10 @@ export const FileLocationPreview = observer(function FileLocationPreview({
       allowSourceView
       eyebrow={
         changes
-          ? "Text file · Diff unavailable outside the selected project; showing current file, not the requested revision"
+          ? "This file is outside the selected project, so Cake shows its current text without the requested diff"
           : location.symbol
-            ? `Text file · Symbol lookup unavailable: ${location.symbol}`
-            : "Text file · Read only"
+            ? `Could not look up ${location.symbol}`
+            : "Read only"
       }
       title={formatSourceLocation({ ...location, path: preview.path })}
       text={preview.content}

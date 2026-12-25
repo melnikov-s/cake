@@ -181,7 +181,7 @@ test("My session descendants stay together and mixed to-do session links retain 
   try {
     const page = await app.firstWindow();
     await page.getByRole("button", { name: "Open Project Chat for project", exact: true }).click();
-    await page.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }).click();
+    await page.getByRole("button", { name: /^(?:Project|All) Sessions,/ }).click();
     const conversations = page.getByLabel("Session conversations", { exact: true });
     await expect(conversations.getByRole("heading", { name: "My Sessions" })).toBeVisible();
     await expect(conversations.getByRole("heading", { name: "Delegated" })).toBeVisible();

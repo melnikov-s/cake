@@ -658,7 +658,7 @@ describe.each([
       )!;
       expect(sentMessage).not.toBeNull();
       expect(sentMessage.querySelector('[data-slot="message-label"]')?.textContent).toBe(
-        "You · sending",
+        "You, sending",
       );
       expect(sentMessage.querySelectorAll('[data-slot="message-content"]')).toHaveLength(
         text ? 1 : 0,

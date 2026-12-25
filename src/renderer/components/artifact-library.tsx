@@ -79,7 +79,7 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
               <option value="media">Media</option>
               <option value="diff">Diff</option>
             </Select>
-            <span className="shrink-0 px-1 font-mono text-xs tabular-nums text-muted-foreground">
+            <span className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">
               {store.total} {store.total === 1 ? "lineage" : "lineages"}
             </span>
           </div>
@@ -112,7 +112,7 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
                     lineage.latest?.kind === "message-board"
                       ? (store.boardPreviews[lineage.id] ?? "Shared family coordination")
                       : (lineage.description ??
-                        `Updated ${displayDate(lineage.latest?.publishedAt ?? lineage.createdAt)} · r${lineage.latestRevision}`)
+                        `Updated ${displayDate(lineage.latest?.publishedAt ?? lineage.createdAt)}, r${lineage.latestRevision}`)
                   }
                   badge={
                     <span className="flex items-center gap-1">

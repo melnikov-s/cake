@@ -63,7 +63,7 @@ export function CaptureToolbar({
     >
       {destination}
       <IconButton
-        tooltip="Crop · drag to attach"
+        tooltip="Crop: drag to attach"
         ariaLabel="Crop"
         aria-pressed={mode === "crop"}
         disabled={busy}
@@ -72,7 +72,7 @@ export function CaptureToolbar({
         <CropIcon />
       </IconButton>
       <IconButton
-        tooltip="Annotate · draw an arrow"
+        tooltip="Annotate: draw an arrow"
         ariaLabel="Annotate"
         aria-pressed={mode === "annotate"}
         disabled={busy}
@@ -120,7 +120,7 @@ export function CaptureToolbar({
       </IconButton>
       <IconButton
         iconSize="inline"
-        tooltip={busy ? "Attaching screenshot…" : "Attach full display · Enter"}
+        tooltip={busy ? "Attaching screenshot…" : "Attach full display (Enter)"}
         ariaLabel="Attach full display"
         disabled={busy || !canAttach}
         onClick={onCapture}
@@ -128,7 +128,7 @@ export function CaptureToolbar({
         <CaptureDisplayIcon />
       </IconButton>
       <IconButton
-        tooltip="Cancel · Escape"
+        tooltip="Cancel (Escape)"
         ariaLabel="Cancel"
         disabled={!canCancel}
         onClick={onCancel}

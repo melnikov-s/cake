@@ -43,7 +43,7 @@ export const ResultTodoDone = observer(function ResultTodoDone({
             data-slot="result-todo-entry"
             className="flex min-w-0 items-start gap-2"
           >
-            <span className="min-w-0 flex-1 break-words">To-do · {item.title}</span>
+            <span className="min-w-0 flex-1 break-words">{item.title}</span>
             {readOnly ? (
               <Button
                 variant="ghost"
@@ -52,7 +52,7 @@ export const ResultTodoDone = observer(function ResultTodoDone({
                 aria-label={`View linked to-do: ${item.title}`}
                 onClick={() => todos.reveal(item)}
               >
-                {done ? "Done · View to-do" : "View to-do"}
+                {done ? "View completed to-do" : "View to-do"}
               </Button>
             ) : (
               <Button

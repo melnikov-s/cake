@@ -92,11 +92,11 @@ const Usage = observer(function Usage({ store }: { store: ChatStore }) {
             ? "moderate"
             : "normal";
   const cacheSummary = cache ? `${cache.label}. ${cache.detail}` : "Cache status unavailable";
-  const tooltipLabel = `${contextTitle} · ${usage.tokens.total.toLocaleString()} billed tokens · ${cacheSummary}`;
+  const tooltipLabel = `${contextTitle}. ${usage.tokens.total.toLocaleString()} billed tokens. ${cacheSummary}`;
   return (
     <div
       className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[7px] p-0 font-mono text-xs text-muted-foreground tabular-nums select-none hover:bg-foreground/[0.06] hover:text-foreground transition-colors cursor-default @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2",
+        "flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[7px] p-0 text-xs text-muted-foreground tabular-nums select-none hover:bg-foreground/[0.06] hover:text-foreground transition-colors cursor-default @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2",
         cache?.state === "likely-warm" &&
           "shadow-[inset_0_-1px_color-mix(in_srgb,var(--success)_40%,transparent)]",
         cache?.state === "uncertain" &&
@@ -133,7 +133,6 @@ const Usage = observer(function Usage({ store }: { store: ChatStore }) {
       </span>
       {context && (
         <span className="hidden whitespace-nowrap text-muted-foreground @min-[40rem]/context-composer:inline">
-          ·{" "}
           {`${formatCompactTokenCount(context.tokens)}/${formatCompactTokenCount(context.contextWindow)}`}
         </span>
       )}
@@ -162,9 +161,7 @@ const DictationSubmission = observer(function DictationSubmission({ store }: { s
       className="mb-2 ml-auto flex w-fit max-w-full items-center gap-3 rounded-xl border border-hairline bg-user-message px-3 py-2 text-user-message-foreground"
     >
       {store.draft.trim() && <span className="truncate text-sm">{store.draft}</span>}
-      <span className="shrink-0 text-xs text-muted-foreground">
-        Send pending · Finishing dictation…
-      </span>
+      <span className="shrink-0 text-xs text-muted-foreground">Sends when dictation finishes…</span>
     </div>
   );
 });

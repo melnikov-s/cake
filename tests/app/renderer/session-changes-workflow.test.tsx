@@ -151,7 +151,7 @@ function renderChanges(
 
 async function openChanges(fixture: ReturnType<typeof renderChanges>, commits = 2) {
   const toggle = await screen.findByRole("button", {
-    name: `Review changes · ${commits} commits`,
+    name: `Review changes, ${commits} commits`,
   });
   // The bubble caps at 99+; the accessible name keeps the exact count.
   expect(toggle.textContent).toBe(commits > 99 ? "99+" : String(commits));
@@ -211,7 +211,7 @@ describe("Session Changes review", () => {
 
       // Repeated opens must not turn a temporary replacement into a saved preference.
       await openChanges(fixture);
-      await fixture.user.click(screen.getByRole("button", { name: "Review changes · 2 commits" }));
+      await fixture.user.click(screen.getByRole("button", { name: "Review changes, 2 commits" }));
       expect(Boolean(companion())).toBe(shown);
       expect(navigator.companionTab).toBe(tab);
     },
@@ -240,10 +240,10 @@ describe("Session Changes review", () => {
     await fixture.user.click(within(pane).getByRole("button", { name: "Close Changes" }));
     expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
     await fixture.user.click(
-      await screen.findByRole("button", { name: "Review changes · 2 commits" }),
+      await screen.findByRole("button", { name: "Review changes, 2 commits" }),
     );
     await fixture.user.click(
-      await screen.findByRole("button", { name: "Review changes · 2 commits" }),
+      await screen.findByRole("button", { name: "Review changes, 2 commits" }),
     );
     expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
   });
@@ -423,8 +423,8 @@ describe("Session Changes review", () => {
     await openChanges(fixture);
     await fixture.user.click(screen.getByRole("button", { name: "Search sessions" }));
     await fixture.user.click(screen.getByRole("option", { name: /^Other session / }));
-    const toggle = await screen.findByRole("button", { name: "Review changes · 0 commits" });
-    expect(toggle.getAttribute("aria-label")).toBe("Review changes · 0 commits");
+    const toggle = await screen.findByRole("button", { name: "Review changes, 0 commits" });
+    expect(toggle.getAttribute("aria-label")).toBe("Review changes, 0 commits");
     expect(within(toggle).queryByText("0")).toBeNull();
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
@@ -434,7 +434,7 @@ describe("Session Changes review", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Search sessions" }));
     await fixture.user.click(screen.getByRole("option", { name: /^Editor conversation / }));
     expect(
-      (await screen.findByRole("button", { name: "Review changes · 2 commits" })).getAttribute(
+      (await screen.findByRole("button", { name: "Review changes, 2 commits" })).getAttribute(
         "aria-pressed",
       ),
     ).toBe("true");

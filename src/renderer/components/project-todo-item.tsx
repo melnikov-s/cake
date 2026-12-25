@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { Fragment, useId, useRef, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import {
@@ -388,18 +389,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               unlabelledClassName={hoverActionClassName}
             />
             {statusParts.length > 0 && (
-              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                {statusParts.map((part, index) => (
-                  <Fragment key={index}>
-                    {index > 0 && (
-                      <span aria-hidden="true" className="text-muted-foreground/70">
-                        ·
-                      </span>
-                    )}
-                    {part}
-                  </Fragment>
-                ))}
-              </span>
+              <MetaList className="items-center gap-y-0.5" items={statusParts} />
             )}
           </div>
           {totalLinks > 0 && (

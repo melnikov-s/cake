@@ -249,7 +249,7 @@ export const WorktreePill = observer(function WorktreePill({
             <PullRequestIcon />
             <span className="max-w-56 truncate @max-[460px]/worktree:sr-only">
               {selectedExisting
-                ? `${selectedExisting.sessionTitle} · ${selectedExisting.branch.replace(/^agent\//, "")}`
+                ? `${selectedExisting.sessionTitle} (${selectedExisting.branch.replace(/^agent\//, "")})`
                 : "Existing worktree"}
             </span>
             <IconSizeProvider size="inline">

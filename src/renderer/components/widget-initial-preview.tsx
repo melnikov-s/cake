@@ -21,7 +21,7 @@ export function WidgetInitialPreview({
     >
       <DisclosureTrigger
         title={INITIAL_WIDGET_PREVIEW_LABEL}
-        subtitle={`Retained · r${artifact.revision}`}
+        subtitle={`Initial view of r${artifact.revision}`}
         open={open}
         onClick={() => setOpen(!open)}
       />
@@ -30,12 +30,12 @@ export function WidgetInitialPreview({
           <ImagePreview
             src={`data:image/png;base64,${artifact.payload.preview.data}`}
             alt={INITIAL_WIDGET_PREVIEW_LABEL}
-            caption={`cake://artifact/${artifact.id}@r${artifact.revision} · retained-initial-state`}
+            caption={`cake://artifact/${artifact.id}@r${artifact.revision}`}
             imageClassName="max-h-96 max-w-full object-contain"
           />
           <figcaption className="mt-1 text-xs text-muted-foreground">
-            cake://artifact/{artifact.id}@r{artifact.revision} · retained-initial-state. Does not
-            track interactive selections.
+            cake://artifact/{artifact.id}@r{artifact.revision}. This is how the widget first looked,
+            without your later selections.
           </figcaption>
         </figure>
       )}

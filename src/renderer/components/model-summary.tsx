@@ -29,7 +29,7 @@ export function ModelSummary({
     fastMode && "Fast mode",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   return (
     <div
       data-slot="model-summary"
@@ -48,12 +48,12 @@ export function ModelSummary({
       </span>
       {thinking && (
         <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-          · {thinking}
+          {thinking}
         </span>
       )}
       {fastMode && (
         <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-          · Fast
+          Fast
         </span>
       )}
       {anchor && <TooltipBubble label={description} anchor={anchor} />}

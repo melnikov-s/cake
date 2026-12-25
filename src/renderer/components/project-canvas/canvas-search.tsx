@@ -1,3 +1,4 @@
+import { MetaList } from "../ui/meta-list";
 import { useState } from "react";
 import { searchCanvas } from "../../../utils/project-canvas-search";
 import type { CanvasTarget } from "../../../contracts/project-canvas/canvas-link";
@@ -68,7 +69,7 @@ export function CanvasSearch({
           >
             <span className="truncate text-foreground">{hit.revision.title}</span>
             <span className="ml-auto truncate text-xs text-muted-foreground">
-              {hit.card.group} · r{hit.revision.number}
+              <MetaList items={[hit.card.group, `r${hit.revision.number}`]} />
             </span>
           </Button>
         ))}

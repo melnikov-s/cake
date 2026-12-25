@@ -36,13 +36,13 @@ export const ProjectTodoWorkLink = observer(function ProjectTodoWorkLink({
   const mergeStatus = readiness
     ? readiness.outcome?.merged
       ? readiness.outcome.resolutionSucceeded
-        ? `Merged and resolved · ${readiness.outcome.message}`
+        ? `Merged and resolved: ${readiness.outcome.message}`
         : `Merged; resolution failed: ${readiness.outcome.message}`
       : readiness.state === "failed"
         ? `Merge failed: ${readiness.message ?? readiness.outcome?.message ?? "Open the session for details"}`
         : readiness.state === "landing"
           ? "Landing…"
-          : `Ready to Merge${readiness.message ? ` · ${readiness.message}` : ""}`
+          : `Ready to Merge${readiness.message ? `: ${readiness.message}` : ""}`
     : undefined;
   return (
     <span

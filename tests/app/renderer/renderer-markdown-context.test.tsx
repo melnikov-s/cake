@@ -50,7 +50,7 @@ const MarkdownSurface = memo(function MarkdownSurface() {
     <Profiler key={index} id={`markdown-${index}`} onRender={markdownCommits}>
       <Markdown>
         {index === 0
-          ? `[Message](cake://session/beta?message=entry-42) · [Attachment](cake://session/beta?attachment=${attachmentId})`
+          ? `[Message](cake://session/beta?message=entry-42), [Attachment](cake://session/beta?attachment=${attachmentId})`
           : `Visible Markdown block ${index}`}
       </Markdown>
     </Profiler>

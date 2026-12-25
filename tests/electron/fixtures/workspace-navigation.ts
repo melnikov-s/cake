@@ -140,7 +140,7 @@ export async function showSessions(page: Page) {
   if (!(await workspace.isVisible())) {
     await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
   }
-  await workspace.getByRole("button", { name: /^(?:Project|All) Sessions / }).click();
+  await workspace.getByRole("button", { name: /^(?:Project|All) Sessions,/ }).click();
   return workspace;
 }
 

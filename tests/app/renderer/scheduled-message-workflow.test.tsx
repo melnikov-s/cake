@@ -339,7 +339,7 @@ describe("Scheduled message workflow", () => {
     const group = within(pending).getByRole("group", { name: "Scheduled" });
     const summary = within(group).getByRole("button", { name: /2 scheduled/ });
     expect(summary.ariaExpanded).toBe("false");
-    expect(summary.textContent).toBe("2 scheduled·next in 0:15·1 repeating");
+    expect(summary.textContent).toBe("2 schedulednext in 0:151 repeating");
     expect(within(group).queryByRole("listitem")).toBeNull();
 
     await fixture.user.click(summary);

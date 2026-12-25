@@ -39,12 +39,12 @@ describe("NumberedIconButton", () => {
       <NumberedIconButton
         count={count}
         countPlacement="inline"
-        tooltip={`Review changes · ${count} commits`}
+        tooltip={`Review changes, ${count} commits`}
       >
         <ArtifactIcon />
       </NumberedIconButton>,
     );
-    const button = screen.getByRole("button", { name: `Review changes · ${count} commits` });
+    const button = screen.getByRole("button", { name: `Review changes, ${count} commits` });
     expect(button.textContent).toBe(shown);
     if (shown) expect(screen.getByText(shown).closest('[aria-hidden="true"]')).not.toBeNull();
   });

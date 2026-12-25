@@ -102,7 +102,7 @@ describe.each([
 
     session.settle(turnId);
     expect(session.pending()).toBe(0);
-    expect(transcript().queryByText("You · sending")).toBeNull();
+    expect(transcript().queryByText("You, sending")).toBeNull();
     session.publish({ parts: [row("later", "user", "Next", crypto.randomUUID())] });
     expect(session.order()).toEqual(["later"]);
   });

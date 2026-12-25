@@ -82,7 +82,7 @@ for (const theme of ["dark", "light"] as const) {
         const strip = page.locator(
           '[data-slot="inset-disclosure-trigger"][data-section="attention"]',
         );
-        const trigger = page.getByRole("button", { name: /^Needs attention ·/ });
+        const trigger = page.getByRole("button", { name: /^Needs attention,/ });
         const panel = page
           .locator(".workbench-composer")
           .getByRole("region", { name: "Needs attention" });

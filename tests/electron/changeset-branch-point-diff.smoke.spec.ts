@@ -106,7 +106,7 @@ test("changeset clicks compare the branch point with dirty content, including ad
       .getByRole("dialog", { name: "Search sessions", exact: true })
       .locator(`[data-session-id="${sessionId}"]`)
       .click();
-    await page.getByRole("button", { name: "Review changes · 2 commits" }).click();
+    await page.getByRole("button", { name: "Review changes, 2 commits" }).click();
     const changes = page.getByRole("complementary", { name: "Changes" });
     await changes.getByRole("button", { name: /First session commit/ }).click();
     await changes

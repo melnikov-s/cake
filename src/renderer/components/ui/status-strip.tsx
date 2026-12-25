@@ -25,7 +25,7 @@ function StatusText({
     <span
       className={cn(
         "max-w-64 shrink-0 truncate",
-        separated && "before:mx-1.5 before:content-['·']",
+        separated && "ml-3",
         // The last one takes whatever room is left rather than a fixed share of it.
         last && "max-w-none min-w-0 shrink",
       )}

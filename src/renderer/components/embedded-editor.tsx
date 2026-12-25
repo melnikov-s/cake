@@ -24,9 +24,9 @@ const StatusCard = observer(function StatusCard({ store }: { store: EmbeddedEdit
         </p>
       ) : null}
       {store.statusMessage ? (
-        <p className="font-mono text-xs text-muted-foreground">{store.statusMessage}</p>
+        <p className="text-xs text-muted-foreground">{store.statusMessage}</p>
       ) : null}
-      {store.error ? <p className="font-mono text-xs text-destructive">{store.error}</p> : null}
+      {store.error ? <p className="text-xs text-destructive">{store.error}</p> : null}
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {setupRequired ? (
           <>

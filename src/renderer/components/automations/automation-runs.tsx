@@ -74,9 +74,9 @@ export const AutomationRuns = observer(function AutomationRuns() {
                     {occurrence.source._tag === "Manual"
                       ? "Manual trigger"
                       : occurrence.source._tag === "Schedule"
-                        ? `Schedule · ${new Date(occurrence.source.scheduledAt).toLocaleString()}`
+                        ? `Schedule, ${new Date(occurrence.source.scheduledAt).toLocaleString()}`
                         : occurrence.source._tag === "Webhook"
-                          ? `GitHub · ${occurrence.source.data.repository} #${occurrence.source.data.pullRequest}`
+                          ? `GitHub, ${occurrence.source.data.repository} #${occurrence.source.data.pullRequest}`
                           : occurrence.source.event.replaceAll("-", " ")}
                     <span className="mt-1 block text-muted-foreground">
                       {occurrence.source._tag === "Event" ? (

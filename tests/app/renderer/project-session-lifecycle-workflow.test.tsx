@@ -93,7 +93,7 @@ it("reconciles an initial side-chat echo that arrives before the start receipt",
     within(panel).getByRole("combobox", { name: "Reply to selection side chat" }),
   ).toBeDefined();
   expect(within(panel).getAllByText("Early echo", { exact: true })).toHaveLength(1);
-  expect(within(panel).queryByText("You · sending")).toBeNull();
+  expect(within(panel).queryByText("You, sending")).toBeNull();
 });
 
 it.each([false, true])(
@@ -109,7 +109,7 @@ it.each([false, true])(
     await waitFor(() => expect(start).toHaveBeenCalledOnce());
     expect(input).toHaveProperty("value", "");
     expect(within(panel).getAllByText("Why this?", { exact: true })).toHaveLength(1);
-    expect(within(panel).getByText("You · sending")).toBeDefined();
+    expect(within(panel).getByText("You, sending")).toBeDefined();
     expect(start).toHaveBeenCalledWith(
       {
         parentSessionId: "parent",
@@ -165,7 +165,7 @@ it.each([false, true])(
         [{ id: "initial-echo", kind: "text", role: "user", text: "Why this?", status: "complete" }],
       );
       expect(within(panel).getAllByText("Why this?", { exact: true })).toHaveLength(1);
-      expect(within(panel).queryByText("You · sending")).toBeNull();
+      expect(within(panel).queryByText("You, sending")).toBeNull();
       expect(within(panel).getByText("Side chat")).toBeDefined();
       expect(within(panel).getByRole("button", { name: "Close and resolve" })).toBeDefined();
     }

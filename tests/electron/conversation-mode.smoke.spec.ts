@@ -1305,9 +1305,7 @@ test("uninstalled local output offers one download button and never falls back t
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await f.page.getByLabel("Speech provider").selectOption("pocket-tts");
-    await expect(
-      f.page.getByRole("button", { name: "Download Pocket TTS · 370 MB" }),
-    ).toBeEnabled();
+    await expect(f.page.getByRole("button", { name: "Download Pocket TTS, 370 MB" })).toBeEnabled();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
     await expect(

@@ -36,7 +36,7 @@ export const semanticReviewHeaderScenario: VisualCaptureScenario = {
   },
   async prepare(page) {
     await openSession(page, "Review changes");
-    await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+    await page.getByRole("button", { name: "Review changes, 3 commits", exact: true }).click();
     await page.getByRole("button", { name: "Review branch", exact: true }).click();
     const review = page.getByRole("dialog", { name: "Semantic review" });
     await expect(review.getByText(`${longReviewBranch} → main`, { exact: true })).toBeVisible();

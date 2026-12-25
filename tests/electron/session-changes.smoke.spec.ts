@@ -39,7 +39,7 @@ test("open Changes discovers external staged, unstaged and untracked edits and r
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await sessionChangesScenario.prepare(page, "closed");
-    const toggle = page.getByRole("button", { name: "Review changes · 3 commits", exact: true });
+    const toggle = page.getByRole("button", { name: "Review changes, 3 commits", exact: true });
     const count = toggle.getByText("3", { exact: true });
     await expect(count).toBeVisible();
     const icon = (await toggle.locator("svg").boundingBox())!;
@@ -124,7 +124,7 @@ for (const theme of ["dark", "light"] as const) {
       const page = await app.firstWindow();
       await page.setViewportSize({ width: 1440, height: 900 });
       await sessionChangesScenario.prepare(page, "closed");
-      await page.getByRole("button", { name: "Review changes · 3 commits", exact: true }).click();
+      await page.getByRole("button", { name: "Review changes, 3 commits", exact: true }).click();
       const panel = page.getByRole("complementary", { name: "Changes", exact: true });
       const picker = panel.getByRole("combobox", { name: "Compare with" });
       await expect(picker).toHaveValue(sessionChangesComparisonBranch);
@@ -241,7 +241,7 @@ test("VS Code Changes replaces shown and hidden companions outside the native ed
     const original = await nativeEditor();
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const panel = page.getByRole("complementary", { name: "Changes", exact: true });
-    const toggle = page.getByRole("button", { name: "Review changes · 3 commits", exact: true });
+    const toggle = page.getByRole("button", { name: "Review changes, 3 commits", exact: true });
     for (const shown of [true, false]) {
       if (!shown) {
         await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
@@ -339,7 +339,7 @@ test("Changes shares responsive panels: wide split, narrow and Browser Mode repl
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await sessionChangesScenario.prepare(page, "closed");
-    const toggle = page.getByRole("button", { name: "Review changes · 3 commits", exact: true });
+    const toggle = page.getByRole("button", { name: "Review changes, 3 commits", exact: true });
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveText("3");
     await toggle.focus();

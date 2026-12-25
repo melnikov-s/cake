@@ -131,7 +131,7 @@ describe("Model picker integration options", () => {
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText("Scripted · Integration default")).toBeTruthy();
+    expect(dialog.getByText("Scripted: Integration default")).toBeTruthy();
     expect(dialog.getByText("Change model")).toBeTruthy();
     // Catalog-level fields, not the first model's own fields.
     expect(dialog.queryByLabelText("Environment")).toBeNull();
@@ -164,7 +164,7 @@ describe("Model picker integration options", () => {
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     expect(screen.queryByRole("button", { name: "Model configuration" })).toBeNull();
     const chip = screen.getByText("Scripted model", { exact: false }).parentElement!;
-    expect(chip.textContent).toBe("Scripted· Scripted model· brief· staging");
+    expect(chip.textContent).toBe("ScriptedScripted modelbriefstaging");
     expect(chip.getAttribute("aria-description")).toBe("Tone: brief\nEnvironment: staging");
     await user.hover(chip);
     expect((await screen.findByRole("tooltip")).textContent).toBe(
@@ -181,7 +181,7 @@ describe("Model picker integration options", () => {
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     const chip = screen.getByText("Scripted model", { exact: false }).parentElement!;
     // Without a loaded directory, the owner and option labels fall back to their IDs.
-    expect(chip.textContent).toBe("scripted· Scripted model· 3 options");
+    expect(chip.textContent).toBe("scriptedScripted model3 options");
     expect(chip.getAttribute("aria-description")).toBe(
       "tone: brief\nenvironment: staging\nverbose: On",
     );
@@ -244,7 +244,7 @@ describe("Model picker integration options", () => {
       await fixture.root.modelCatalogStore.integrations.load();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
       const button = screen.getByRole("button", { name: "Model configuration" });
-      await waitFor(() => expect(button.textContent).toBe(`Scripted Agent·Thinker· ${shown}`));
+      await waitFor(() => expect(button.textContent).toBe(`Scripted AgentThinker${shown}`));
       expect(button.getAttribute("aria-description")).toBe(
         `Integration: Scripted Agent\nModel: Thinker\nEffort: ${shown}`,
       );
@@ -260,7 +260,7 @@ describe("Model picker integration options", () => {
       await fixture.root.modelCatalogStore.ensureLoaded();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
       expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toBe(
-        "Scripted·Scripted model",
+        "ScriptedScripted model",
       );
     });
 
@@ -318,9 +318,9 @@ describe("Model picker integration options", () => {
       );
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
       const button = screen.getByRole("button", { name: "Model configuration" });
-      expect(button.textContent).toBe("Scripted Agent·Thinker· Default effort");
+      expect(button.textContent).toBe("Scripted AgentThinkerDefault effort");
       await act(() => config.selectPreset(preset));
-      expect(button.textContent).toBe("Scripted Agent·Thinker· High");
+      expect(button.textContent).toBe("Scripted AgentThinkerHigh");
       expect(button.getAttribute("aria-description")).toContain("Preset: Deep work");
     });
 
@@ -339,7 +339,7 @@ describe("Model picker integration options", () => {
       await fixture.root.modelCatalogStore.ensureLoaded();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
       const chip = screen.getByText("Thinker", { exact: false }).parentElement!;
-      expect(chip.textContent).toBe("Scripted Agent· Thinker· Medium· brief");
+      expect(chip.textContent).toBe("Scripted AgentThinkerMediumbrief");
       expect(chip.getAttribute("aria-description")).toBe("Effort: Medium\nTone: brief");
     });
   });

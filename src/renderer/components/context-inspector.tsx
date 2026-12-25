@@ -75,7 +75,7 @@ export const ContextInspector = observer(function ContextInspector({
                 <DialogTitle className="text-sm font-semibold text-foreground">Context</DialogTitle>
                 {headerTokens !== undefined && (
                   <p
-                    className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground"
+                    className="mt-0.5 text-xs tabular-nums text-muted-foreground"
                     title={
                       tokens !== undefined
                         ? "What the last reply was given, including instructions and tools. Reading earlier messages here adds nothing."
@@ -84,7 +84,7 @@ export const ContextInspector = observer(function ContextInspector({
                           : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
                     }
                   >
-                    {formatEstimatedContextTokens(headerTokens)} ·{" "}
+                    {formatEstimatedContextTokens(headerTokens)} in{" "}
                     {counted ? "active context" : "current text"}
                   </p>
                 )}
@@ -126,7 +126,7 @@ export const ContextInspector = observer(function ContextInspector({
                           </th>
                           <td
                             role="cell"
-                            className="text-right font-mono font-medium tabular-nums text-foreground"
+                            className="text-right font-medium tabular-nums text-foreground"
                           >
                             {value}
                           </td>

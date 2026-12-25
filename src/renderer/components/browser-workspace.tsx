@@ -181,7 +181,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
         </div>
       )}
       {browser.error ? (
-        <div className="border-b border-destructive/25 bg-destructive/8 px-3.5 py-2 font-mono text-xs text-destructive">
+        <div className="border-b border-destructive/25 bg-destructive/8 px-3.5 py-2 text-xs text-destructive">
           {browser.error}
         </div>
       ) : null}

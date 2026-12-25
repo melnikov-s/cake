@@ -243,7 +243,7 @@ function createScenario(
         await page.getByRole("separator", { name: "Resize Workspace", exact: true }).press("End");
       if (state === "global-sessions") {
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-        await workspaceTab(/^All Sessions ·/).click();
+        await workspaceTab(/^All Sessions,/).click();
         const build = list.getByRole("region", { name: "Build tools" });
         await expect(build.getByText("Plan build improvements")).toBeVisible();
         await build.getByRole("button", { name: "Delegated", exact: true }).click();
@@ -277,9 +277,7 @@ function createScenario(
               .getByRole("separator", { name: "Resize Workspace", exact: true })
               .press("Home");
           const total = families ? 12 : 3;
-          const tab = workspaceTab(
-            new RegExp(`^My Sessions · ${total} total across all projects$`),
-          );
+          const tab = workspaceTab(new RegExp(`^My Sessions, ${total} total across all projects$`));
           await expect(tab).toHaveText(compact ? String(total) : `My Sessions ${total}`);
           await tab.click();
         }
@@ -331,9 +329,7 @@ function createScenario(
           await expect(resolve).toHaveCSS("opacity", "1");
           if (state === "my-sessions-resolved") {
             await resolve.click();
-            await expect(
-              workspaceTab(/^My Sessions · 11 total across all projects$/),
-            ).toBeVisible();
+            await expect(workspaceTab(/^My Sessions, 11 total across all projects$/)).toBeVisible();
             await expect(rows).toHaveCount(11);
             await expect(root).toHaveCount(0);
             await expect(child).toHaveCount(0);
@@ -345,7 +341,7 @@ function createScenario(
         return;
       }
       if (state === "last-resolved") {
-        const mineTab = workspaceTab(/^My Sessions ·/);
+        const mineTab = workspaceTab(/^My Sessions,/);
         await projectChat.click();
         await mineTab.click();
         for (const { title } of userSessions) {
@@ -357,8 +353,8 @@ function createScenario(
           await expect(row).toHaveCount(0);
         }
         await expect(mineTab).toHaveCount(0);
-        await expect(workspaceTab(/^Project Sessions ·/)).toHaveAttribute("aria-pressed", "true");
-        await expect(workspaceTab(/^Project Sessions ·/)).toBeFocused();
+        await expect(workspaceTab(/^Project Sessions,/)).toHaveAttribute("aria-pressed", "true");
+        await expect(workspaceTab(/^Project Sessions,/)).toBeFocused();
       }
       const empty = state === "empty";
       const none = empty || state === "last-resolved";
@@ -366,7 +362,7 @@ function createScenario(
       await page
         .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
         .click();
-      await workspaceTab(/^Project Sessions ·/).click();
+      await workspaceTab(/^Project Sessions,/).click();
       const project = list.getByRole("region", { name: projectName, exact: true });
       const resolved = project.getByRole("button", { name: "Resolved sessions", exact: true });
       const group = project.getByRole("region", { name: "Delegated", exact: true });
@@ -387,7 +383,7 @@ function createScenario(
         if (total) await expect(heading.locator(count)).toHaveText(String(total));
         else await expect(heading).toHaveCount(0);
       }
-      await expect(workspaceTab(/^My Sessions ·/)).toHaveCount(
+      await expect(workspaceTab(/^My Sessions,/)).toHaveCount(
         variant === "delegated" || state === "last-resolved" ? 0 : 1,
       );
       await expect(resolved).toHaveAttribute("aria-expanded", "false");

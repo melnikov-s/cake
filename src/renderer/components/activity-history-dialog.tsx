@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import {
@@ -215,10 +216,7 @@ const ActivityRow = observer(function ActivityRow({
   return (
     <li className="grid min-w-0 gap-1 py-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
-        <span>
-          {entryLabels[entry.kind]}
-          {entry.trigger && ` · ${entry.trigger}`}
-        </span>
+        <MetaList items={[entryLabels[entry.kind], entry.trigger]} />
         <time className="tabular-nums" dateTime={entry.at}>
           {dateLabel}
         </time>

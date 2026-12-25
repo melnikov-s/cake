@@ -278,7 +278,7 @@ export function SearchableChoiceDialog<Choice extends SearchableChoice>({
               >
                 Previous results
               </Button>
-              <span className="font-mono tabular-nums">
+              <span className="tabular-nums">
                 {pageStart + 1}–{pageEnd} of {choices.length}
               </span>
               <Button

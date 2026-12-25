@@ -105,7 +105,7 @@ async function setup(
   );
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /First board/ }));
-  await screen.findByRole("button", { name: /^#1 · First finding$/ });
+  await screen.findByRole("button", { name: /^First finding$/ });
   return {
     backend,
     board,
@@ -150,7 +150,7 @@ describe("live Workboard workflow", () => {
       },
     }));
     try {
-      await f.user.click(screen.getByRole("button", { name: /^#1 · First finding$/ }));
+      await f.user.click(screen.getByRole("button", { name: /^First finding$/ }));
       await screen.findByText("Stable evidence");
       hold = true;
       await act(() =>
@@ -173,8 +173,8 @@ describe("live Workboard workflow", () => {
         ),
       );
       await act(async () => release.resolve());
-      await screen.findByRole("button", { name: /^#3 · Third finding$/ });
-      expect(screen.getAllByRole("button", { name: /^#2 · Second finding$/ })).toHaveLength(1);
+      await screen.findByRole("button", { name: /^Third finding$/ });
+      expect(screen.getAllByRole("button", { name: /^Second finding$/ })).toHaveLength(1);
       expect(screen.getByText("Stable evidence")).toBeDefined();
       const before = queries;
       await act(() =>
@@ -187,7 +187,7 @@ describe("live Workboard workflow", () => {
         ),
       );
       // Observe completion of the unrelated preview query before checking isolation.
-      await screen.findByText(/#2 · Unrelated change/);
+      await screen.findByText(/#2, Unrelated change/);
       expect(queries).toBe(before);
       fail = true;
       await act(() =>
@@ -202,7 +202,7 @@ describe("live Workboard workflow", () => {
       await screen.findByText("Board connection interrupted");
       expect(screen.getByText("Stable evidence")).toBeDefined();
       await f.user.click(screen.getByRole("button", { name: "Retry board update" }));
-      await screen.findByRole("button", { name: /^#4 · Fourth finding$/ });
+      await screen.findByRole("button", { name: /^#4, Fourth finding$/ });
       expect(screen.queryByText("Board connection interrupted")).toBeNull();
     } finally {
       release.resolve();
@@ -234,14 +234,11 @@ describe("live Workboard workflow", () => {
         f.backend.runPromise(boards.recordIntake("child", f.board.lineageId, [1], "readAt")),
       );
       await waitFor(() =>
-        expect(screen.getByText(/Notified: Not recorded · Read:/).textContent).not.toContain(
-          "Read: Not recorded",
-        ),
+        expect(screen.getByText(/^Read:/).textContent).not.toContain("Not recorded"),
       );
       await act(async () => release.resolve());
-      expect(screen.getByText(/Notified: Not recorded · Read:/).textContent).not.toContain(
-        "Read: Not recorded",
-      );
+      expect(screen.getByText(/^Notified:/).textContent).toContain("Not recorded");
+      expect(screen.getByText(/^Read:/).textContent).not.toContain("Not recorded");
     } finally {
       release.resolve();
       await f.dispose();
@@ -276,7 +273,7 @@ describe("live Workboard workflow", () => {
       },
     }));
     try {
-      await f.user.click(screen.getByRole("button", { name: /^#1 · First finding$/ }));
+      await f.user.click(screen.getByRole("button", { name: /^First finding$/ }));
       await bodyRequested.promise;
       hold = true;
       await act(() =>
@@ -290,17 +287,17 @@ describe("live Workboard workflow", () => {
       );
       await pageRequested.promise;
       await f.user.click(screen.getByRole("button", { name: /Other board/ }));
-      await screen.findByRole("button", { name: /^#1 · Other finding$/ });
+      await screen.findByRole("button", { name: /^Other finding$/ });
       expect(pageSignal?.aborted).toBe(true);
       expect(bodySignal?.aborted).toBe(true);
       await act(async () => {
         releaseBody.resolve();
         releasePage.resolve();
       });
-      expect(screen.queryByRole("button", { name: /^#2 · Late old finding$/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^#2, Late old finding$/ })).toBeNull();
       expect(screen.queryByText("Stable evidence")).toBeNull();
       // Start one more real body request and verify terminal owner cancellation.
-      await f.user.click(screen.getByRole("button", { name: /^#1 · Other finding$/ }));
+      await f.user.click(screen.getByRole("button", { name: /^Other finding$/ }));
       await screen.findByText("Other evidence");
       f.fixture.root[Symbol.dispose]();
       expect(bodySignal?.aborted).toBe(true);

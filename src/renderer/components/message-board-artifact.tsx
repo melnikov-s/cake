@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { observer } from "r-state-tree/react";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { Button } from "@/components/ui/button";
@@ -46,25 +47,28 @@ export const MessageBoardArtifact = observer(function MessageBoardArtifact({
           className="min-w-0 rounded-lg border border-border/80 bg-card/55 p-3.5 shadow-2xs"
         >
           <DisclosureTrigger
-            title={`#${entry.sequence} · ${entry.description}`}
+            title={entry.description}
             open={store.expanded.includes(entry.sequence)}
             onClick={() => void store.toggleBody(entry.sequence)}
           />
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span>
-              From{" "}
-              <SessionIdLink sessionId={entry.authorSessionId} knownSessionIds={knownSessionIds} />{" "}
-              · {new Date(entry.createdAt).toLocaleString()}
-            </span>
-            {entry.topic && (
-              <span className="break-all">
-                · Topic: {entry.topic}
-                {entry.supersedes?.length
-                  ? ` · Supersedes ${entry.supersedes.map((sequence) => `#${sequence}`).join(", ")} for this entry's audience`
-                  : ""}
-              </span>
-            )}
-          </div>
+          <MetaList
+            className="mt-1.5 flex gap-y-1 text-xs text-muted-foreground"
+            items={[
+              `#${entry.sequence}`,
+              <>
+                From{" "}
+                <SessionIdLink
+                  sessionId={entry.authorSessionId}
+                  knownSessionIds={knownSessionIds}
+                />
+              </>,
+              new Date(entry.createdAt).toLocaleString(),
+              entry.topic && <span className="break-all">Topic: {entry.topic}</span>,
+              entry.topic &&
+                entry.supersedes?.length &&
+                `Replaces ${entry.supersedes.map((sequence) => `#${sequence}`).join(", ")} for this entry's audience`,
+            ]}
+          />
           {store.expanded.includes(entry.sequence) && (
             <div className="mt-3 min-w-0 rounded-md border border-border/65 bg-background/70 p-3">
               {store.bodies[entry.sequence] ? (
@@ -104,20 +108,27 @@ export const MessageBoardArtifact = observer(function MessageBoardArtifact({
                     key={receipt.sessionId}
                     className="flex flex-wrap items-center justify-between gap-2 break-all border-t border-border/50 pt-1.5 first:border-t-0 first:pt-0"
                   >
-                    <span className="font-mono">
-                      <SessionIdLink
-                        sessionId={receipt.sessionId}
-                        knownSessionIds={knownSessionIds}
-                      />
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      Notified:{" "}
-                      {receipt.notifiedAt
-                        ? new Date(receipt.notifiedAt).toLocaleString()
-                        : "Not recorded"}{" "}
-                      · Read:{" "}
-                      {receipt.readAt ? new Date(receipt.readAt).toLocaleString() : "Not recorded"}
-                    </span>
+                    <SessionIdLink
+                      sessionId={receipt.sessionId}
+                      knownSessionIds={knownSessionIds}
+                    />
+                    <MetaList
+                      className="tabular-nums"
+                      items={[
+                        <>
+                          Notified:{" "}
+                          {receipt.notifiedAt
+                            ? new Date(receipt.notifiedAt).toLocaleString()
+                            : "Not recorded"}
+                        </>,
+                        <>
+                          Read:{" "}
+                          {receipt.readAt
+                            ? new Date(receipt.readAt).toLocaleString()
+                            : "Not recorded"}
+                        </>,
+                      ]}
+                    />
                   </div>
                 ))
               ) : (

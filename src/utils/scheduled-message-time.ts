@@ -15,8 +15,8 @@ export function describeScheduledOrigin(
   origin: Pick<ScheduledMessageOrigin, "createdAt" | "sendAt">,
 ): ScheduledOriginDescription {
   return {
-    summary: `scheduled ${clock(origin.createdAt)} · sent ${clock(origin.sendAt)}`,
-    detail: `Scheduled ${new Date(origin.createdAt).toLocaleString()} · sent ${new Date(origin.sendAt).toLocaleString()}`,
+    summary: `scheduled ${clock(origin.createdAt)}, sent ${clock(origin.sendAt)}`,
+    detail: `Scheduled ${new Date(origin.createdAt).toLocaleString()}, sent ${new Date(origin.sendAt).toLocaleString()}`,
   };
 }
 

@@ -17,7 +17,7 @@ export const SessionChangesToggle = observer(function SessionChangesToggle({
     <NumberedIconButton
       count={count}
       countPlacement="inline"
-      tooltip={`Review changes${secondaryFocused ? ` in ${session.workspacePath}` : ""}${count === undefined ? "" : ` · ${count} commits`}`}
+      tooltip={`Review changes${secondaryFocused ? ` in ${session.workspacePath}` : ""}${count === undefined ? "" : `, ${count} ${count === 1 ? "commit" : "commits"}`}`}
       wrapTooltip={secondaryFocused}
       pressedAppearance="subtle"
       aria-pressed={store.open}

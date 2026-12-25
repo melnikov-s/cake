@@ -87,8 +87,8 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="text-xs font-medium text-foreground">{entry.name}</strong>
                 <span className="text-xs text-muted-foreground">
-                  {entry.scope} · {String(entry.config.exposure ?? "codemode")}
-                  {entry.config.enabled === false ? " · Disabled" : ""}
+                  {entry.scope}, {String(entry.config.exposure ?? "codemode")}
+                  {entry.config.enabled === false ? ", disabled" : ""}
                 </span>
                 {entry.overridden && (
                   <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">

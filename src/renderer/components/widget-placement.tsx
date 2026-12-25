@@ -311,7 +311,7 @@ export function WidgetPlacement({ children }: { children: ReactNode }) {
                   {target.slot === "tab"
                     ? "Workspace"
                     : root.workspaceNavigatorStore.inCompanion
-                      ? `Chat · ${target.slot}`
+                      ? `Chat, ${target.slot}`
                       : target.slot}
                 </span>
               </div>
@@ -328,8 +328,8 @@ export function WidgetPlacement({ children }: { children: ReactNode }) {
               className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit max-w-full rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-sm"
             >
               {preview.keyboard
-                ? `Move widget: ${preview.slot}, position ${(preview.order ?? 0) + 1}. Arrow keys: edge · W: Workspace · Page Up/Down: order · Enter: place · Escape: cancel`
-                : "Drop to place widget · Escape to cancel"}
+                ? `Move widget: ${preview.slot}, position ${(preview.order ?? 0) + 1}. Arrow keys choose an edge, W the Workspace, Page Up and Page Down the order. Enter places it and Escape cancels.`
+                : "Drop to place the widget, or press Escape to cancel."}
             </div>
           </div>,
           document.body,

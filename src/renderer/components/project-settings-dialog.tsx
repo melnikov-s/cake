@@ -229,7 +229,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                   </div>
                   <Input
                     aria-label="Worktree command timeout in seconds"
-                    className="w-28 shrink-0 font-mono tabular-nums"
+                    className="w-28 shrink-0 tabular-nums"
                     inputMode="numeric"
                     placeholder="No limit"
                     value={store.worktreeCommandTimeout}

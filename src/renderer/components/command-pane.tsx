@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { observer } from "r-state-tree/react";
 import { Markdown } from "./ai-elements/markdown";
 import { Callout } from "./ui/callout";
@@ -117,7 +118,7 @@ export const CommandPane = observer(function CommandPane({
                 <section key={group.kind} className="grid gap-2">
                   <h3 className="m-0 flex items-center justify-between gap-2 text-xs font-semibold capitalize text-foreground">
                     <span>{group.kind[0]!.toUpperCase() + group.kind.slice(1)}s</span>
-                    <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    <span className="text-xs tabular-nums text-muted-foreground">
                       {group.resources.length}
                     </span>
                   </h3>
@@ -132,7 +133,7 @@ export const CommandPane = observer(function CommandPane({
                         <div className="flex items-baseline justify-between gap-3">
                           <strong className="text-xs">{resource.name}</strong>
                           <small className="text-xs text-muted-foreground">
-                            {resource.scope} · {resource.origin}
+                            <MetaList items={[resource.scope, resource.origin]} />
                           </small>
                         </div>
                         {resource.description && (

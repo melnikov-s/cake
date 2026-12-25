@@ -226,7 +226,7 @@ for (const timing of ["next-user", "timer"] as const)
         await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
       }
       await expect(
-        page.getByRole("button", { name: "Cake · passive updates", exact: true }),
+        page.getByRole("button", { name: "Cake, passive updates", exact: true }),
       ).toHaveCount(0);
       // Only the global model ran; opening alone neither drains the FYI nor starts the recipient.
       expect(requests).toHaveLength(timing === "next-user" ? 4 : 3);
@@ -300,7 +300,7 @@ for (const timing of ["next-user", "timer"] as const)
         await expect(handoff()).not.toContainText("You");
         await expect(page.locator(".transcript")).not.toContainText("Cake batched updates");
         await expect(
-          page.getByRole("button", { name: "Cake · passive updates", exact: true }),
+          page.getByRole("button", { name: "Cake, passive updates", exact: true }),
         ).toHaveCount(0);
       };
       await verifyHandoff();

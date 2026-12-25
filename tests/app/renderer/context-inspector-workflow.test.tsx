@@ -43,18 +43,18 @@ it("distinguishes loading, failed reads and true emptiness, then refreshes real 
   try {
     await user.click(screen.getByRole("button", { name: "Browse context" }));
     expect(screen.getByRole("status", { name: "Loading context" })).toBeTruthy();
-    expect(screen.queryByText(/tokens · current text/)).toBeNull();
+    expect(screen.queryByText(/tokens, current text/)).toBeNull();
     expect(screen.queryByText("No assembled context yet.")).toBeNull();
     await act(async () => pending.reject(new Error("Pi context read failed")));
     expect((await screen.findByRole("alert")).textContent).toContain("Pi context read failed");
-    expect(screen.queryByText(/tokens · current text/)).toBeNull();
+    expect(screen.queryByText(/tokens, current text/)).toBeNull();
     expect(screen.queryByText("No assembled context yet.")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("No assembled context yet.");
-    expect(screen.getByText("≈0 tokens · current text")).toBeTruthy();
+    expect(screen.getByText("≈0 tokens in current text")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Refresh context" }));
     await screen.findByRole("button", { name: "The current compressed summary" });
-    expect(screen.getByText("≈27 tokens · current text")).toBeTruthy();
+    expect(screen.getByText("≈27 tokens in current text")).toBeTruthy();
   } finally {
     view.unmount();
   }
@@ -170,7 +170,7 @@ it("browses sources and nested source detail as literal, read-only detail", asyn
   try {
     await user.click(screen.getByRole("button", { name: "Browse context" }));
     await screen.findByRole("button", { name: "The current compressed summary" });
-    expect(screen.getByText("≈27 tokens · current text").getAttribute("title")).toContain(
+    expect(screen.getByText("≈27 tokens in current text").getAttribute("title")).toContain(
       "Includes active summaries; excludes earlier detail",
     );
     expect(inspect).toHaveBeenCalledTimes(1);
@@ -216,9 +216,9 @@ it("browses sources and nested source detail as literal, read-only detail", asyn
       entryId: "leaf-a",
     });
     expect(inspect).toHaveBeenCalledTimes(4);
-    expect(screen.getByText("≈27 tokens · current text")).toBeTruthy();
+    expect(screen.getByText("≈27 tokens in current text")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Close context" }));
-    expect(screen.queryByText(/tokens · current text/)).toBeNull();
+    expect(screen.queryByText(/tokens, current text/)).toBeNull();
     expect(store.sources).toEqual([]);
     expect(store.details).toEqual({});
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Browse context" }));
@@ -253,7 +253,7 @@ it("offers retry for failed history without losing the current summary", async (
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("Keep it quiet and simple.");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("≈27 tokens · current text")).toBeTruthy();
+    expect(screen.getByText("≈27 tokens in current text")).toBeTruthy();
   } finally {
     view.unmount();
   }

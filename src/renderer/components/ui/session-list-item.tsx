@@ -361,7 +361,7 @@ export const SessionListItem = observer(function SessionListItem({
               <span
                 data-slot="session-description"
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs font-normal leading-none",
+                  "flex w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs font-normal leading-none",
                   focusMode && "text-xs leading-tight",
                   selected ? "text-sidebar-selection-foreground/80" : "text-muted-foreground/80",
                 )}
@@ -379,13 +379,11 @@ export const SessionListItem = observer(function SessionListItem({
                 )}
                 {hasStats && (
                   <>
-                    {hasActivityTime && <span aria-hidden="true">·</span>}
                     <ContributionStatsText stats={contributionStats} />
                   </>
                 )}
                 {branch && (
                   <>
-                    {(hasActivityTime || hasStats) && <span aria-hidden="true">·</span>}
                     <span
                       data-slot="session-worktree"
                       className="inline-flex min-w-0 items-center gap-1"
@@ -406,7 +404,6 @@ export const SessionListItem = observer(function SessionListItem({
                 )}
                 {source && !titleSource && (
                   <>
-                    {(hasActivityTime || hasStats || branch) && <span aria-hidden="true">·</span>}
                     <span
                       data-slot="session-source"
                       className="flex min-w-0 items-center gap-1"

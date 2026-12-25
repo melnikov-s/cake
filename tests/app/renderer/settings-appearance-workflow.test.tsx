@@ -265,7 +265,7 @@ describe("Appearance settings workflow", () => {
         `This theme will apply when ${inactiveLabel} mode is active.`,
       );
       expect(screen.getByText(`Saved: ${choice}`)).toBeTruthy();
-      expect(screen.getByText(`Saved: Cake ${label} · Active`)).toBeTruthy();
+      expect(screen.getByText(`Saved: Cake ${label} (active)`)).toBeTruthy();
       expect(
         screen.getByRole("button", { name: `${choice} theme` }).getAttribute("aria-pressed"),
       ).toBe("true");
@@ -312,7 +312,7 @@ describe("Appearance settings workflow", () => {
       setOS("dark");
       expect(document.documentElement.style.getPropertyValue("--background")).toBe("#2e3440");
       expect(screen.queryByRole("status")).toBeNull();
-      expect(screen.getByText("Saved: Nord · Active")).toBeTruthy();
+      expect(screen.getByText("Saved: Nord (active)")).toBeTruthy();
       await fixture.user.click(screen.getByRole("button", { name: "Light theme" }));
       await fixture.user.click(screen.getByRole("button", { name: "Cake Light theme" }));
       expect(screen.getByRole("status").textContent).toBe(

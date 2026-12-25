@@ -337,7 +337,7 @@ test("opens retained historical subagent conversations at exact original respons
     const subagent = log.locator('[data-slot="subagent-call"]');
     await expect(subagent).toHaveCount(1);
     await expect(subagent).toContainText("Tell one short programming joke");
-    await expect(subagent).toContainText("Background · 2 waits");
+    await expect(subagent).toContainText("Background, 2 waits");
     await expect(subagent).toContainText("openai-codex/gpt-5.6-sol");
     await expect(subagent).toHaveAttribute("data-status", "complete");
     await expect(subagent).not.toContainText(

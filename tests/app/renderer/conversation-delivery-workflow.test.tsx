@@ -101,7 +101,7 @@ describe("Conversation delivery workflow", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
-    expect(screen.getByText("You · sending")).toBeDefined();
+    expect(screen.getByText("You, sending")).toBeDefined();
     expect(screen.getAllByText("Hello", inMessage)).toHaveLength(1);
     expect(input().value).toBe("");
     fixture.publish([
@@ -115,7 +115,7 @@ describe("Conversation delivery workflow", () => {
       },
     ]);
     expect(screen.getAllByText("Hello", inMessage)).toHaveLength(1);
-    expect(screen.queryByText("You · sending")).toBeNull();
+    expect(screen.queryByText("You, sending")).toBeNull();
     await act(async () => {
       admission.resolve(turnId);
       await admission.promise;
@@ -179,7 +179,7 @@ describe("Conversation delivery workflow", () => {
       expect(modelText).toContain('"_tag":"SessionState"');
       canonical = [...canonical, ...projected];
       fixture.publish(canonical);
-      await waitFor(() => expect(screen.queryByText("You · sending")).toBeNull());
+      await waitFor(() => expect(screen.queryByText("You, sending")).toBeNull());
       expect(screen.getAllByText(text, inMessage)).toHaveLength(index);
     }
   });
@@ -252,7 +252,7 @@ describe("Conversation delivery workflow", () => {
       // Public transcript order is the regression: the optimistic edit must stay
       // before the original reply instead of becoming a new appended prompt.
       expect(edited.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-      expect(conversation.getByText("You · sending")).toBeDefined();
+      expect(conversation.getByText("You, sending")).toBeDefined();
       expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
       fixture.publish([]);
       expect(conversation.getByText(text, inMessage)).toBeDefined();
@@ -266,7 +266,7 @@ describe("Conversation delivery workflow", () => {
           status: "complete",
         },
       ]);
-      await waitFor(() => expect(conversation.queryByText("You · sending")).toBeNull());
+      await waitFor(() => expect(conversation.queryByText("You, sending")).toBeNull());
       expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
       await act(async () => {
         editing.resolve();
@@ -328,7 +328,7 @@ describe("Conversation delivery workflow", () => {
       await fixture.user.type(input(), "Pending message");
       await fixture.user.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
-      expect(screen.getByText("You · sending")).toBeDefined();
+      expect(screen.getByText("You, sending")).toBeDefined();
     } finally {
       fixture[Symbol.dispose]();
     }

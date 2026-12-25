@@ -16,7 +16,7 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <strong className="text-xs font-medium text-foreground">
-            Pocket TTS Core ML · English · Alba voice
+            Pocket TTS, English, Alba voice
           </strong>
           <small className="text-xs text-muted-foreground">
             {size} local model; no Python or API key is needed. Speaking speed is adjusted locally
@@ -54,7 +54,7 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
             disabled={speech.busy || !model?.supported || !model.engineAvailable}
             onClick={() => void speech.downloadLocalModel()}
           >
-            Download Pocket TTS · {size}
+            Download Pocket TTS ({size})
           </Button>
         )}
       </div>

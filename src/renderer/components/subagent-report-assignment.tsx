@@ -33,7 +33,7 @@ export function SubagentReportAssignment({ report }: { report: SubagentReportOri
               <dt className="inline font-medium">Model: </dt>
               <dd className="inline">
                 {report.resolvedModel.provider}/{report.resolvedModel.modelId}
-                {report.fastMode ? " · Fast mode" : ""}
+                {report.fastMode ? ", fast mode" : ""}
               </dd>
             </div>
           </dl>

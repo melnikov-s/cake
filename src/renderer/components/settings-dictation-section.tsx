@@ -78,8 +78,8 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
                 if (mode === "raw" || mode === "utility") store.setTextProcessingMode(mode);
               }}
             >
-              <option value="raw">Recognition · local live revisions</option>
-              <option value="utility">Utility model · customizable cleanup</option>
+              <option value="raw">As recognized</option>
+              <option value="utility">Cleaned up by the utility model</option>
             </Select>
           )}
         </SettingsRow>
@@ -161,7 +161,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
           />
         </div>
         <SettingsRow
-          label="Parakeet TDT 0.6B v2 · Core ML"
+          label="Parakeet TDT 0.6B v2"
           description={
             state?.modelPath ? `Installed: ${state.modelPath}` : "464 MB local English model"
           }

@@ -248,9 +248,7 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
                 >
                   {title}
                 </Button>
-                <span className="mb-1 shrink-0 font-mono text-sm text-muted-foreground">
-                  Project Canvas
-                </span>
+                <span className="mb-1 shrink-0 text-sm text-muted-foreground">Project Canvas</span>
               </div>
             )}
             {layout.groups.map((group) => (
@@ -266,10 +264,7 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
                   >
                     {group.name}
                   </Button>
-                  <time
-                    className="shrink-0 font-mono text-xs text-muted-foreground"
-                    dateTime={group.at}
-                  >
+                  <time className="shrink-0 text-xs text-muted-foreground" dateTime={group.at}>
                     {new Date(group.at).toLocaleDateString(undefined, {
                       month: "short",
                       day: "numeric",
@@ -329,10 +324,7 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
             <IconButton tooltip="Zoom out" onClick={() => changeZoom(0.8)}>
               <ZoomOutIcon />
             </IconButton>
-            <span
-              ref={zoomLabel}
-              className="w-10 text-center font-mono text-xs text-muted-foreground"
-            >
+            <span ref={zoomLabel} className="w-10 text-center text-xs text-muted-foreground">
               {Math.round(camera.now.z * 100)}%
             </span>
             <IconButton tooltip="Zoom in" onClick={() => changeZoom(1.25)}>

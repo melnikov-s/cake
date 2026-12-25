@@ -23,7 +23,7 @@ export const SettingsThemeGallery = observer(function SettingsThemeGallery({
         aria-label={`${label} theme`}
         aria-controls={`${mode}-theme-gallery`}
         title={`${label} theme`}
-        subtitle={`Saved: ${options.find((option) => option.choice === preferred)?.name}${appearance.resolvedMode === mode ? " · Active" : ""}`}
+        subtitle={`Saved: ${options.find((option) => option.choice === preferred)?.name}${appearance.resolvedMode === mode ? " (active)" : ""}`}
         open={open}
         onClick={() => appearance.browseThemes(mode)}
         className="rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring"

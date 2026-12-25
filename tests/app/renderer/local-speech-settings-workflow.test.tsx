@@ -118,7 +118,7 @@ describe("local speech settings", () => {
     using f = fixture();
     expect(f.installLocal).not.toHaveBeenCalled();
     await f.user.selectOptions(screen.getByLabelText("Speech provider"), "pocket-tts");
-    const download = await screen.findByRole("button", { name: "Download Pocket TTS · 370 MB" });
+    const download = await screen.findByRole("button", { name: "Download Pocket TTS (370 MB)" });
     expect(screen.getByText(/no Python or API key/)).toBeDefined();
     expect((screen.getByRole("slider", { name: "Speaking speed" }) as HTMLInputElement).value).toBe(
       "1",
@@ -134,7 +134,7 @@ describe("local speech settings", () => {
     expect(screen.getByText("1.10×")).toBeDefined();
     await f.user.selectOptions(screen.getByLabelText("Speech provider"), "pocket-tts");
     await f.user.click(await screen.findByRole("button", { name: "Remove local model" }));
-    await screen.findByRole("button", { name: "Download Pocket TTS · 370 MB" });
+    await screen.findByRole("button", { name: "Download Pocket TTS (370 MB)" });
     expect(f.removeLocal).toHaveBeenCalledTimes(1);
   });
 
@@ -179,7 +179,8 @@ describe("local speech settings", () => {
   it("keeps cloud speech usable on platforms that cannot run local Pocket TTS", async () => {
     using f = fixture(false);
     expect(
-      (screen.getByRole("option", { name: "Pocket TTS · local" }) as HTMLOptionElement).disabled,
+      (screen.getByRole("option", { name: "Pocket TTS (on this Mac)" }) as HTMLOptionElement)
+        .disabled,
     ).toBe(true);
     expect(screen.getByText(/Local output requires Apple Silicon/)).toBeDefined();
     expect(screen.getByLabelText("ElevenLabs API key")).toBeDefined();

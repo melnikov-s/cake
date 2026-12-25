@@ -148,7 +148,7 @@ describe("cake.composer.attach", () => {
     const chip = screen.getByRole("button", { name: `${pr.label} from Delta PRs` });
     await userEvent.setup().click(chip);
     const details = await screen.findByRole("dialog");
-    expect(within(details).getByText("From Delta PRs · revision 5")).toBeTruthy();
+    expect(within(details).getByText("From Delta PRs, revision 5")).toBeTruthy();
     expect(within(details).getByText(/"number": 123/)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: `Remove ${pr.label}` }));
     expect(widgetItems(draft(currentId).attachments)).toEqual([]);

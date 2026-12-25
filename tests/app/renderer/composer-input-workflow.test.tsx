@@ -103,7 +103,7 @@ describe("Composer input projection workflow", () => {
         expect.any(Object),
       ),
     );
-    expect(screen.getByText("You · sending")).toBeDefined();
+    expect(screen.getByText("You, sending")).toBeDefined();
     expect(screen.getAllByText("First message", inMessage)).toHaveLength(1);
     fixture.publishPart({
       id: "canonical-user",
@@ -115,7 +115,7 @@ describe("Composer input projection workflow", () => {
     });
     // An incomplete authoritative part must not prematurely consume admission
     // state. Completion updates the same projection Model, not a new snapshot.
-    expect(screen.getByText("You · sending")).toBeDefined();
+    expect(screen.getByText("You, sending")).toBeDefined();
     fixture.publishPart({
       id: "canonical-user",
       entryId: "canonical-entry",
@@ -124,7 +124,7 @@ describe("Composer input projection workflow", () => {
       text: "First message",
       status: "complete",
     });
-    await waitFor(() => expect(screen.queryByText("You · sending")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("You, sending")).toBeNull());
     expect(screen.getAllByText("First message", inMessage)).toHaveLength(1);
     await act(async () => {
       accept(TurnId.make("10000000-0000-4000-8000-000000000001"));

@@ -303,7 +303,7 @@ describe("Review side-chat workflow", () => {
     });
     expect(screen.getByText("Start rejected")).toBeDefined();
     expect(input.value).toBe("Explain code");
-    expect(screen.queryByText("You · sending")).toBeNull();
+    expect(screen.queryByText("You, sending")).toBeNull();
   });
 
   it("starts a selected-code discussion on the parent model and preserves a failed draft for retry", async () => {

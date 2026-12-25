@@ -112,7 +112,7 @@ for (const theme of ["light", "dark"] as const)
       await window.evaluate((native) => native.setContentSize(1440, 860));
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
       await openSession(page, "Review changes");
-      await page.getByRole("button", { name: "Review changes · 4 commits", exact: true }).click();
+      await page.getByRole("button", { name: "Review changes, 4 commits", exact: true }).click();
       await page.getByRole("button", { name: "Review branch", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Semantic review" });
       await expect(dialog.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
@@ -340,7 +340,7 @@ for (const theme of ["light", "dark"] as const)
         const back = dialog.getByRole("button", { name: "Back to Project Session" });
         const header = dialog.locator("header").first();
         const title = header.getByText(`${longReviewBranch} → main`, { exact: true });
-        const counts = header.getByText(/^4 files ·/);
+        const counts = header.getByText(/^4 files/);
         const complete = header.getByRole("button", { name: "Complete review →" });
         expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
           true,
@@ -363,7 +363,7 @@ for (const theme of ["light", "dark"] as const)
         await back.click();
         await expect(dialog).toHaveCount(0);
         await expect(
-          page.getByRole("button", { name: "Review changes · 4 commits", exact: true }),
+          page.getByRole("button", { name: "Review changes, 4 commits", exact: true }),
         ).toBeVisible();
         expect(await window.evaluate((native) => native.isMinimized())).toBe(false);
       }

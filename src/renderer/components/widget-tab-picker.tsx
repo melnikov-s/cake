@@ -45,7 +45,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
           aria-pressed={active}
           aria-label="Widgets"
           aria-description={title}
-          title={title ? `Widgets · ${title}` : "Widgets"}
+          title={title ? `Widgets: ${title}` : "Widgets"}
           className={cn(
             "h-full min-w-0 shrink-0 rounded-l-lg rounded-r-none pr-0.5 text-xs hover:bg-transparent",
             display === "full" ? "pl-2" : "pl-1.5",
@@ -82,7 +82,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
         )}
         aria-label="Widget tabs"
         aria-haspopup="menu"
-        title={title ? `Widgets · ${title}` : "Widgets"}
+        title={title ? `Widgets: ${title}` : "Widgets"}
       >
         <ChevronIcon />
       </Trigger>

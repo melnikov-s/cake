@@ -102,12 +102,10 @@ describe("message-board artifact workflow", () => {
             "message-board",
           );
           await user.click(await screen.findByRole("button", { name: /Workboard/ }));
-          await screen.findByRole("button", { name: /#1 · Finding 1/ });
+          await screen.findByRole("button", { name: /^Finding 1$/ });
           expect(screen.queryByRole("button", { name: /View .* fullscreen/ })).toBeNull();
           expect(screen.getByText("Append-only coordination log")).toBeDefined();
-          expect(
-            screen.getByText(/Topic: output.*Supersedes #1 for this entry's audience/),
-          ).toBeDefined();
+          expect(screen.getByText(/Replaces #1 for this entry's audience/)).toBeDefined();
           expect(screen.queryByText("Shared with workgroup")).toBeNull();
           expect(
             within(screen.getByRole("main").parentElement!).queryByRole("complementary"),
@@ -129,13 +127,13 @@ describe("message-board artifact workflow", () => {
           await user.click(screen.getByRole("button", { name: "Copy ID" }));
           expect(copy).toHaveBeenLastCalledWith(board.lineageId);
           expect(screen.queryByText("Evidence body 1")).toBeNull();
-          await user.click(screen.getByRole("button", { name: /#1 · Finding 1/ }));
+          await user.click(screen.getByRole("button", { name: /^Finding 1$/ }));
           expect(await screen.findByText("Evidence body 1")).toBeDefined();
           await user.click(screen.getByRole("button", { name: "Agent receipts for #1" }));
-          await screen.findByText(/Notified: .*Read: Not recorded/);
-          expect(screen.queryByRole("button", { name: /^#21 · Finding 21/ })).toBeNull();
+          await screen.findByText(/^Read: Not recorded/);
+          expect(screen.queryByRole("button", { name: /^#21, Finding 21/ })).toBeNull();
           await user.click(screen.getByRole("button", { name: "Load more entries" }));
-          await screen.findByRole("button", { name: /^#21 · Finding 21/ });
+          await screen.findByRole("button", { name: /^#21, Finding 21/ });
           expect(
             await backend.runPromise(
               Effect.flatMap(MessageBoardStorage, (storage) => storage.receipts(board.lineageId)),
@@ -148,10 +146,10 @@ describe("message-board artifact workflow", () => {
               body: "Additional evidence",
             }),
           );
-          await screen.findByRole("button", { name: /^#22 · Integration unblocked/ });
+          await screen.findByRole("button", { name: /^#22, Integration unblocked/ });
           expect(screen.getByText("Evidence body 1")).toBeDefined();
           expect(
-            screen.getByRole("button", { name: /#1 · Finding 1/ }).getAttribute("aria-expanded"),
+            screen.getByRole("button", { name: /^Finding 1$/ }).getAttribute("aria-expanded"),
           ).toBe("true");
           await act(() =>
             backend.runPromise(boards.recordIntake("child", board.lineageId, [1], "readAt")),
@@ -160,7 +158,7 @@ describe("message-board artifact workflow", () => {
           expect(screen.getByText(/Notified: .*Read:/)).toBeDefined();
           expect(screen.getByText("Evidence body 1")).toBeDefined();
           events.reconnect();
-          await screen.findByRole("button", { name: /^#22 · Integration unblocked/ });
+          await screen.findByRole("button", { name: /^#22, Integration unblocked/ });
         } finally {
           stopEvents();
           view.unmount();

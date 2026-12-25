@@ -175,14 +175,14 @@ describe("references to integration models", () => {
         .getAllByRole("button")
         .map((row) => row.textContent);
     expect(names().toSorted()).toEqual([
-      "Default modelHarbor · Harbor Swift",
-      "Harbor DeepHarbor · openai/deep",
-      "Harbor SwiftHarbor · openai/gpt-5",
+      "Default modelHarbor: Harbor Swift",
+      "Harbor DeepHarbor: openai/deep",
+      "Harbor SwiftHarbor: openai/gpt-5",
     ]);
     expect(picker.getByRole("button", { name: /Fleet review/ })).toBeTruthy();
     await fixture.user.clear(search(picker));
     await fixture.user.type(search(picker), "deep");
-    expect(names()).toEqual(["Harbor DeepHarbor · openai/deep"]);
+    expect(names()).toEqual(["Harbor DeepHarbor: openai/deep"]);
     expect(iconsIn(row(/Harbor Deep/))).toEqual(["waves"]);
     await fixture.user.click(row(/Harbor Deep/));
 
@@ -201,7 +201,7 @@ describe("references to integration models", () => {
     // Editing changes only what the user touches.
     await fixture.user.click(chip);
     const edit = within(await screen.findByRole("dialog", { name: "Model reference" }));
-    expect(edit.getByText("Harbor · openai/deep")).toBeTruthy();
+    expect(edit.getByText("Harbor: openai/deep")).toBeTruthy();
     expect(integrationSelector(edit).textContent).toBe("Harbor");
     await fixture.user.selectOptions(edit.getByLabelText("Effort"), "low");
     await fixture.user.click(edit.getByRole("button", { name: "Apply" }));

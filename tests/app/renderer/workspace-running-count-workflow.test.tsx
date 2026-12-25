@@ -67,14 +67,14 @@ function renderWorkspace({
 
 const sessionsTab = () =>
   within(screen.getByRole("group", { name: "Workspace content" })).getByRole("button", {
-    name: /^(?:Project|All) Sessions /,
+    name: /^(?:Project|All) Sessions,/,
   });
 
 function expectCount(count: number, visible = String(count), label = "Project Sessions") {
   const tab = sessionsTab();
-  expect(tab.getAttribute("aria-label")).toBe(`${label} · ${count} running · 0 unread`);
+  expect(tab.getAttribute("aria-label")).toBe(`${label}, ${count} running, 0 unread`);
   expect(tab.textContent).toBe(count > 0 ? `${label} ${visible}` : label);
-  expect(tab.getAttribute("title")).toContain(`${count} running ·`);
+  expect(tab.getAttribute("title")).toContain(`${count} running,`);
   if (count > 0) expect(within(tab).getByRole("img", { name: `${count} running` })).toBeTruthy();
   else expect(within(tab).queryByRole("img", { name: "0 running" })).toBeNull();
 }
@@ -111,7 +111,7 @@ describe("Workspace Sessions running count", () => {
     using fixture = renderWorkspace({ otherRunning: true });
     expectCount(0);
     expect(
-      screen.getByRole("button", { name: "My Sessions · 3 total across all projects" }).textContent,
+      screen.getByRole("button", { name: "My Sessions, 3 total across all projects" }).textContent,
     ).toBe("My Sessions 3");
     const tree = fixture.root.conversationNavigatorStore.tree(navigatorProjectPath);
     expect(fixture.root.conversationNavigatorStore.effectiveWorking(tree.roots[0]!)).toBe(true);
@@ -202,7 +202,7 @@ describe("Workspace Sessions running count", () => {
     using fixture = renderWorkspace({ large: true });
     expectCount(100, "99+");
     expect(sessionsTab().getAttribute("title")).toContain("105 total in this project");
-    const totalLabel = "My Sessions · 103 total across all projects";
+    const totalLabel = "My Sessions, 103 total across all projects";
     const mine = () => screen.getByRole("button", { name: totalLabel });
     expect(mine().textContent).toBe("My Sessions 103");
 

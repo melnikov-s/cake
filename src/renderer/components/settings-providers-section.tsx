@@ -69,18 +69,18 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                 key={provider.key}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <span className="grid size-7 shrink-0 place-items-center rounded-sm border border-border bg-card font-mono text-xs font-bold text-accent">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-sm border border-border bg-card text-xs font-bold text-accent">
                     {provider.name.slice(0, 1).toUpperCase()}
                   </span>
                   <span className="min-w-0">
                     <strong className="block truncate text-xs font-medium text-foreground">
-                      {provider.integration && `${provider.integration} · `}
+                      {provider.integration && `${provider.integration}: `}
                       {provider.name}
                     </strong>
                     {hasCustom && (
                       <small className="block break-words text-xs text-muted-foreground">
                         {provider.models.length && provider.models.every((model) => "type" in model)
-                          ? "Pi · Non-chat models"
+                          ? "Pi, non-chat models"
                           : integrationName(providers.catalog, provider.integration)}
                       </small>
                     )}
@@ -99,7 +99,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                       : operation === "logout"
                         ? "Disconnecting…"
                         : authenticated
-                          ? `Connected${connectionLabel ? ` · ${connectionLabel}` : ""}`
+                          ? `Connected${connectionLabel ? ` with ${connectionLabel}` : ""}`
                           : "Not connected"}
                   </span>
                 </span>
@@ -117,7 +117,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                       </Button>
                     ) : (
                       <small
-                        className="max-w-48 text-right font-mono text-xs text-muted-foreground"
+                        className="max-w-48 text-right text-xs text-muted-foreground"
                         title="Remove this credential from its environment or configuration source, then restart Cake."
                       >
                         Remove externally, then restart

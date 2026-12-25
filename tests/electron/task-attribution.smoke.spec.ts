@@ -161,7 +161,7 @@ test("Project Chat preserves explicit attention context without overriding norma
         .toBe(`Focus to-do: ${title}`);
     };
     const openAttention = async (title: string) => {
-      const section = page.getByRole("button", { name: /^Needs attention · \d+ to-dos$/ });
+      const section = page.getByRole("button", { name: /^Needs attention, \d+ to-dos$/ });
       // A single item opens from the strip, without a list.
       if ((await section.count()) && (await section.getAttribute("aria-expanded")) === "false")
         await section.click();
@@ -225,7 +225,7 @@ test("Project Chat preserves explicit attention context without overriding norma
     await expect.poll(endGap).toBeLessThanOrEqual(2);
     await expectTask(recommendation, "Navigation improvements");
     await expect(transcript.locator('[data-slot="task-discussion"]')).toHaveText(
-      "You opened Needs attention · Navigation improvements",
+      "You opened Needs attention: Navigation improvements",
     );
     await expect(composer).toHaveValue("Keep this draft while reviewing");
     await expect(

@@ -30,7 +30,7 @@ describe("Claude Code on this computer", () => {
   it("reports the signed-in account, its models and their effort levels", async () => {
     const fake = installFakeClaude(root);
     expect(await catalog({ HOME: root, ...fake.env })).toMatchObject({
-      providers: [{ name: "Claude", authenticated: true, authLabel: "Max plan · ada@example.com" }],
+      providers: [{ name: "Claude", authenticated: true, authLabel: "Max plan, ada@example.com" }],
       models: [
         {
           id: "default",
@@ -239,9 +239,9 @@ describe("Claude Code on this computer", () => {
       email: "a@b.c",
       tokenSource: "claude.ai",
     };
-    expect(accountLabel(subscription)).toBe("Pro plan · a@b.c");
+    expect(accountLabel(subscription)).toBe("Pro plan, a@b.c");
     expect(accountLabel({ ...subscription, apiKeySource: "apiKeyHelper" })).toBe(
-      "API key from apiKeyHelper · a@b.c",
+      "API key from apiKeyHelper, a@b.c",
     );
     expect(accountLabel({ apiProvider: "bedrock" })).toBe("Amazon Bedrock");
     expect(isSignedOut({ tokenSource: "none", apiKeySource: "none" })).toBe(true);
@@ -250,7 +250,7 @@ describe("Claude Code on this computer", () => {
     expect(isSignedOut({})).toBe(false);
     // A token is what gets charged, even when Claude Code also knows an email address.
     expect(accountLabel({ email: "a@b.c", tokenSource: "ANTHROPIC_AUTH_TOKEN" })).toBe(
-      "Token from ANTHROPIC_AUTH_TOKEN · a@b.c",
+      "Token from ANTHROPIC_AUTH_TOKEN, a@b.c",
     );
   });
 

@@ -82,17 +82,17 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
   await mkdir(output, { recursive: true });
   const { app, page, errors, close } = await launchInsetFixture();
   try {
-    const activity = page.getByRole("button", { name: /^Activity ·/ });
-    const attention = page.getByRole("button", { name: /^Needs attention ·/ });
+    const activity = page.getByRole("button", { name: /^Activity,/ });
+    const attention = page.getByRole("button", { name: /^Needs attention,/ });
     const activityPanel = page.getByRole("region", { name: "Conversation activity" });
     const attentionPanel = page.getByRole("region", { name: "Needs attention" });
     const composer = page.getByRole("combobox");
-    await expect(activity, errors.join("\n")).toHaveAttribute("aria-label", "Activity · 3 running");
+    await expect(activity, errors.join("\n")).toHaveAttribute("aria-label", "Activity, 3 running");
     await expect(activity).toHaveAttribute(
       "aria-description",
       "2 Project Sessions and 1 Temporary subagents",
     );
-    await expect(attention).toHaveAttribute("aria-label", "Needs attention · 2 to-dos");
+    await expect(attention).toHaveAttribute("aria-label", "Needs attention, 2 to-dos");
     await composer.fill("Keep this unsent draft");
     for (const theme of ["light", "dark"] as const) {
       for (const width of [820, 360]) {
@@ -214,12 +214,12 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
         return result;
       }, count);
     expect(await reveal(10)).toEqual({ expanded: true, arrivals: [3, 4, 5, 6, 7, 8, 9, 10] });
-    await expect(activity).toHaveAttribute("aria-label", "Activity · 4 running");
+    await expect(activity).toHaveAttribute("aria-label", "Activity, 4 running");
     await expect(activity).toHaveAttribute(
       "aria-description",
       "3 Project Sessions and 1 Temporary subagents",
     );
-    await expect(attention).toHaveAttribute("aria-label", "Needs attention · 10 to-dos");
+    await expect(attention).toHaveAttribute("aria-label", "Needs attention, 10 to-dos");
     await expect(composer).toBeFocused();
     await expect(attention).toHaveAttribute("aria-expanded", "true");
     await page.locator("#root").screenshot({ path: join(output, "auto-expanded.png") });

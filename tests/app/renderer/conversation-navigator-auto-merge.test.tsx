@@ -224,7 +224,7 @@ it("keeps composer Activity controls with their owning pane as selection and run
   expect(cakePane.queryByRole("switch")).toBeNull();
   for (const owner of owners) publishWorker(owner, "running");
   for (const scope of [cakePane, otherPane, globalPane, pane("Cake header without composer")]) {
-    await fixture.user.click(scope.getByRole("button", { name: "Activity · 1 running" }));
+    await fixture.user.click(scope.getByRole("button", { name: "Activity, 1 running" }));
   }
   const cakeSwitch = within(
     cakePane.getByRole("region", { name: "Conversation activity" }),

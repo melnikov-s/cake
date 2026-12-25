@@ -42,7 +42,7 @@ export const sessionChangesScenario = {
         await page.getByRole("button", { name: "To-do", exact: true }).click();
       await workspace
         .getByRole("button", {
-          name: state === "todos" ? /^To-dos / : /^(?:Project|All) Sessions /,
+          name: state === "todos" ? /^To-dos / : /^(?:Project|All) Sessions,/,
         })
         .click();
       await expect(
@@ -88,7 +88,7 @@ export const sessionChangesScenario = {
       await page.mouse.move(1, 1);
       return;
     }
-    const toggle = page.getByRole("button", { name: "Review changes · 3 commits", exact: true });
+    const toggle = page.getByRole("button", { name: "Review changes, 3 commits", exact: true });
     await expect(toggle).toBeVisible();
     if (state !== "closed") {
       await toggle.click();

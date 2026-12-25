@@ -171,7 +171,7 @@ describe("Markdown rendering integration", () => {
         `[${imageLabel}](https://example.com/full.png)`,
         "![Standalone](https://example.com/standalone.png)",
         "`[not a link](https://example.com)`",
-      ].join(" · "),
+      ].join(", "),
       { props: { onOpenSourceLocation: () => undefined } },
     );
     for (const name of ["Website", "source.ts", "Worker", "Report"]) {
@@ -203,7 +203,7 @@ describe("Markdown rendering integration", () => {
         "[absolute](/authorized/notes.txt?view=changes&side=before#L2)",
         "[protocol](docs/architecture/s4-artifact-protocol.md#authority-and-durability)",
         "src/main.ts:880:12 and `src/not-a-link.ts:3`",
-      ].join(" · "),
+      ].join(", "),
       { props: { onOpenSourceLocation: open } },
     );
     await fixture.user.click(screen.getByRole("link", { name: "file" }));
@@ -348,7 +348,7 @@ describe("Markdown rendering integration", () => {
     const id = "session with spaces";
     const target = "cake://session/session%20with%20spaces?message=entry%2F42";
     using fixture = renderMarkdown(
-      `[Full **agent response**](${target}) · [Capture notes](cake://session/session%20with%20spaces?attachment=00000000-0000-4000-8000-000000000001)`,
+      `[Full **agent response**](${target}), [Capture notes](cake://session/session%20with%20spaces?attachment=00000000-0000-4000-8000-000000000001)`,
       { actions: { sessionTitle: () => "Actual title", openSession } },
     );
     const report = screen.getByRole("link", { name: "Full agent response" });
@@ -414,7 +414,7 @@ describe("Markdown rendering integration", () => {
     const otherId = "01957936-0000-7000-8000-0002f80c961e";
     const openSession = vi.fn();
     using fixture = renderMarkdown(
-      `[1f80c961e](cake://session/${sessionId}?message=entry-42) · [Review worker](cake://session/${otherId})`,
+      `[1f80c961e](cake://session/${sessionId}?message=entry-42), [Review worker](cake://session/${otherId})`,
       { actions: { sessionIds: () => [sessionId, otherId], openSession } },
     );
     const label = sessionReference(sessionId, [sessionId, otherId]);
@@ -445,7 +445,7 @@ describe("Markdown rendering integration", () => {
 
   it("leaves literal reference text and code outside session links unchanged", () => {
     using fixture = renderMarkdown(
-      "Reference f80c961e and `f80c961e`. [f80c961e](https://example.com) · [f80c961e **worker**](cake://session/01957936-0000-7000-8000-0001f80c961e)",
+      "Reference f80c961e and `f80c961e`. [f80c961e](https://example.com), [f80c961e **worker**](cake://session/01957936-0000-7000-8000-0001f80c961e)",
     );
     expect(fixture.container.textContent).toContain("Reference f80c961e and f80c961e.");
     expect(screen.getByRole("link", { name: "f80c961e worker" })).toBeDefined();
@@ -476,7 +476,7 @@ describe("Markdown rendering integration", () => {
     const messageTarget = `cake://session/${sessionId}?message=entry-42`;
     const attachmentTarget = `cake://session/${sessionId}?attachment=${attachmentId}`;
     using fixture = renderMarkdown(
-      `[Exact message](${messageTarget} "Authored title") · [Exact attachment](${attachmentTarget} "Authored title")`,
+      `[Exact message](${messageTarget} "Authored title"), [Exact attachment](${attachmentTarget} "Authored title")`,
       {
         sessionLinkTarget: sessionId,
         sessionLinkParts: [

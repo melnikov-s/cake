@@ -167,7 +167,7 @@ describe("Session statuses in the cloud workspace bar", () => {
     using _session = await renderSession({ integration: cloud, statuses: aquifer });
     const bar = screen.getByTestId("cloud-workspace");
     expect(within(bar).getByTestId("cloud-workspace-badge").textContent).toBe(
-      "Cloud workspace · Aquifer",
+      "Cloud workspace: Aquifer",
     );
     expect(bar.contains(strip())).toBe(true);
     expect(line()).toEqual(["env production", "profile riverbed", "status idle"]);

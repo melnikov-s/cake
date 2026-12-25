@@ -25,7 +25,7 @@ function anchorTitle(anchor: NonNullable<ReviewsStore["draftAnchor"]>) {
   const start = anchor.start.newLine ?? anchor.start.oldLine;
   const end = anchor.end.newLine ?? anchor.end.oldLine;
   if (!start) return anchor.path;
-  return end && end !== start ? `${anchor.path} · L${start}–${end}` : `${anchor.path} · L${start}`;
+  return end && end !== start ? `${anchor.path}, L${start}–${end}` : `${anchor.path}, L${start}`;
 }
 
 export const IdeWorkspace = observer(function IdeWorkspace({

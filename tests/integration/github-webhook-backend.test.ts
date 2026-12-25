@@ -393,7 +393,7 @@ it("accepts a signed PR review on standalone ingress, survives a crash, and runs
           });
           const entry = activity.entries.find((item) => item.automationRun?.id === runId);
           expect(entry).toMatchObject({
-            trigger: "GitHub PR review submitted · Example/Repo #2",
+            trigger: "GitHub PR review submitted, Example/Repo #2",
             outcome: "Completed",
             automationId: setup.target.automationId,
             automationRun: { id: runId, reportOnly: true },

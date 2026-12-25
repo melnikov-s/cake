@@ -41,15 +41,14 @@ export const ScheduledGroup = observer(function ScheduledGroup({
       {othersPending && (
         <Button
           variant="ghost"
-          className="h-auto min-h-[30px] w-full flex-wrap justify-start gap-1.5 rounded-sm py-1 pr-1 pl-2 text-left text-xs font-normal whitespace-normal hover:bg-muted/40"
+          className="h-auto min-h-[30px] w-full flex-wrap justify-start gap-x-2.5 gap-y-1 rounded-sm py-1 pr-1 pl-2 text-left text-xs font-normal whitespace-normal hover:bg-muted/40"
           aria-expanded={expanded}
           title={describeScheduledSend(next)}
           onClick={() => store.toggleExpanded(othersPending)}
         >
           <ClockIcon />
           <span className="font-medium text-foreground">{messages.length} scheduled</span>
-          <span aria-hidden="true">·</span>
-          <span role="timer" className="font-mono tabular-nums">
+          <span role="timer" className="tabular-nums">
             {next.cancelRequested
               ? "cancelling…"
               : next.deliveryError
@@ -62,7 +61,6 @@ export const ScheduledGroup = observer(function ScheduledGroup({
           </span>
           {repeating > 0 && (
             <>
-              <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
                 <RepeatIcon size={11} />
                 {repeating} repeating
@@ -89,7 +87,7 @@ export const ScheduledGroup = observer(function ScheduledGroup({
             >
               <Button
                 variant="ghost"
-                className="h-auto min-w-0 flex-[1_1_160px] justify-start gap-1.5 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent"
+                className="h-auto min-w-0 flex-[1_1_160px] justify-start gap-x-2.5 gap-y-1 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent"
                 aria-label={`View scheduled message: ${message.text}`}
                 onClick={() => setFullscreenId(message.id)}
               >
@@ -107,7 +105,7 @@ export const ScheduledGroup = observer(function ScheduledGroup({
                 )}
                 <time
                   role="timer"
-                  className="min-w-16 text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums"
+                  className="min-w-16 text-right whitespace-nowrap text-muted-foreground tabular-nums"
                   dateTime={message.pendingOccurrenceId ? undefined : message.sendAt}
                 >
                   {message.cancelRequested

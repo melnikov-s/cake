@@ -258,7 +258,7 @@ describe("Workbench conversation lifecycle", () => {
       ...selection,
     });
     expect(screen.getByText("Chat about selection")).toBeDefined();
-    expect(screen.getByText("src/main.ts · L5–6")).toBeDefined();
+    expect(screen.getByText("src/main.ts, L5–6")).toBeDefined();
     fixture.hostEditorRequest({
       type: "embedded-editor-annotation-requested",
       workspacePath: "/elsewhere",

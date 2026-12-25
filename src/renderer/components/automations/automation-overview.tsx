@@ -164,7 +164,7 @@ export const AutomationOverview = observer(function AutomationOverview() {
                       ? `${item.activity.runningSessions} running`
                       : "Idle"}
                     {item.activity.queuedOccurrences
-                      ? ` · ${item.activity.queuedOccurrences} queued`
+                      ? `, ${item.activity.queuedOccurrences} queued`
                       : ""}
                   </td>
                   <td>

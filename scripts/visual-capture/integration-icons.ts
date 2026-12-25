@@ -177,7 +177,7 @@ export function createIntegrationIconsScenario(base: VisualCaptureScenario): Vis
           .click();
         await page
           .getByRole("group", { name: "Workspace content" })
-          .getByRole("button", { name: /^Project Sessions ·/ })
+          .getByRole("button", { name: /^Project Sessions,/ })
           .click();
         const list = page.getByLabel("Session conversations", { exact: true });
         const recents = page.getByRole("region", { name: "Recents", exact: true });

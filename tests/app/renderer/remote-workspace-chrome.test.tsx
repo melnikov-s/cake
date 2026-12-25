@@ -104,7 +104,7 @@ describe("Remote workspace chrome", () => {
     async (evidence) => {
       using _session = await renderSession(cloud, evidence);
       expect(screen.getByTestId("cloud-workspace-badge").textContent).toMatch(
-        evidence === "catalog" ? "Cloud workspace · Aquifer" : /^Cloud workspace · /,
+        evidence === "catalog" ? "Cloud workspace: Aquifer" : /^Cloud workspace: /,
       );
       expect(screen.queryByTestId("worktree-pill")).toBeNull();
       expect(localControls()).toEqual({ vscode: null, terminal: null, changes: null });
@@ -124,12 +124,12 @@ describe("Remote workspace chrome", () => {
   it("turns the marker into a link when its page becomes known, and back when it is removed", async () => {
     using session = await renderSession(cloud, "summary");
     const marker = () => screen.getByTestId("cloud-workspace-badge");
-    await waitFor(() => expect(marker().textContent).toBe("Cloud workspace · Aquifer"));
+    await waitFor(() => expect(marker().textContent).toBe("Cloud workspace: Aquifer"));
     expect(marker().tagName).toBe("SPAN");
     await session.signal(sessionPage);
-    expect(marker()).toBe(screen.getByRole("link", { name: /^Open Cloud workspace · / }));
+    expect(marker()).toBe(screen.getByRole("link", { name: /^Open Cloud workspace: / }));
     expect(marker().getAttribute("href")).toBe(sessionPage);
-    expect(marker().textContent).toBe("Cloud workspace · Aquifer");
+    expect(marker().textContent).toBe("Cloud workspace: Aquifer");
     await session.signal();
     expect(marker().tagName).toBe("SPAN");
     expect(screen.queryByRole("button", { name: "Copy session link" })).toBeNull();
@@ -188,7 +188,7 @@ describe("WorktreePill", () => {
     using _view = unmountOnDispose(render(pill({})));
     expect(screen.getByTestId("activity-strip")).toBeTruthy();
     expect(screen.getByTestId("cloud-workspace-badge").textContent).toBe(
-      "Cloud workspace · Aquifer",
+      "Cloud workspace: Aquifer",
     );
     expect(screen.queryByText("local-branch")).toBeNull();
     expect(screen.queryAllByRole("button")).toEqual([]);
@@ -205,8 +205,8 @@ describe("WorktreePill", () => {
     );
     const user = userEvent.setup();
     const copied = vi.spyOn(navigator.clipboard, "writeText");
-    const link = screen.getByRole("link", { name: "Open Cloud workspace · Aquifer in browser" });
-    expect(link.textContent).toBe("Cloud workspace · Aquifer");
+    const link = screen.getByRole("link", { name: "Open Cloud workspace: Aquifer in browser" });
+    expect(link.textContent).toBe("Cloud workspace: Aquifer");
     await user.click(link);
     expect(openExternalUrl.mock.calls).toEqual([[sessionPage]]);
     link.blur();

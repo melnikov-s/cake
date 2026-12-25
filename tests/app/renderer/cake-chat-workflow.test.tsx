@@ -476,7 +476,7 @@ it("opens Cake Chat project investigators in the existing subagent interface and
         handleId,
       }),
     );
-    expect(await within(panel).findByText("complete · Resources released")).toBeDefined();
+    expect(await within(panel).findByText("complete, resources released")).toBeDefined();
     expect(within(panel).queryByRole("combobox", { name: "Message subagent" })).toBeNull();
   } finally {
     view.unmount();

@@ -529,7 +529,7 @@ export function SlashCommandCombobox({
                   description={
                     command.source === "builtin" || isIntegrationSlashCommand(command)
                       ? command.sourceInfo.source
-                      : `${command.source} · ${command.sourceInfo.scope}`
+                      : `${command.source}, ${command.sourceInfo.scope}`
                   }
                 />
               ))}

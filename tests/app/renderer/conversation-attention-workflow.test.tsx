@@ -20,7 +20,7 @@ import { createRendererStoreFixture } from "./renderer-store-fixture";
 afterEach(cleanup);
 
 function expandAttention() {
-  const trigger = screen.getByRole("button", { name: /^Needs attention ·/ });
+  const trigger = screen.getByRole("button", { name: /^Needs attention, \d+ to-dos/ });
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
 }
@@ -65,7 +65,7 @@ it("reveals only new queue members, not hydration, edits, reorder or switching p
   const view = render(header(chat));
   const publish = (items: ProjectTodo[]) =>
     act(() => applySnapshot(fixture.models.projects, { projects: [project(items), other] }));
-  const trigger = () => screen.getByRole("button", { name: /^Needs attention ·/ });
+  const trigger = () => screen.getByRole("button", { name: /^Needs attention, \d+ to-dos/ });
   expandAttention();
   fireEvent.click(trigger());
   publish([second, { ...item, attentionReason: "Edited" }, { ...third, needsAttention: false }]);
@@ -451,7 +451,7 @@ it.each([2, 3, 10])("keeps all %i attention items in the inner list and in order
   );
   expandAttention();
   const queue = screen.getByRole("region", { name: "Needs attention" });
-  expect(screen.getByRole("button", { name: /^Needs attention ·/ }).textContent).toBe(
+  expect(screen.getByRole("button", { name: /^Needs attention,/ }).textContent).toBe(
     `Finding 1${count}`,
   );
   const list = within(queue).getByRole("list", { name: "Needs attention items" });

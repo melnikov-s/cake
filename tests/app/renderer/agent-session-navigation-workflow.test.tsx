@@ -432,7 +432,7 @@ describe("Agent session navigation workflow", () => {
         electron: { setFullscreenSurfaceOpen: async () => undefined },
       });
       await requestOpen(fixture, { sessionId, messageId: "original-entry" });
-      const dialog = await screen.findByRole("dialog", { name: "user · original-entry" });
+      const dialog = await screen.findByRole("dialog", { name: "user, original-entry" });
       expect(dialog.textContent).toContain("Exact original evidence");
       expect(screen.getByRole("heading", { name: "Original evidence" })).toBeDefined();
       expect(screen.getByText("Exact original evidence").getAttribute("data-streamdown")).toBe(
@@ -460,9 +460,9 @@ describe("Agent session navigation workflow", () => {
         opened: { sessionId, messageId: "original-entry" },
       });
       await fixture.user.click(
-        screen.getByRole("button", { name: "Exit fullscreen user · original-entry" }),
+        screen.getByRole("button", { name: "Exit fullscreen user, original-entry" }),
       );
-      expect(screen.queryByRole("dialog", { name: "user · original-entry" })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "user, original-entry" })).toBeNull();
     },
   );
 
@@ -559,7 +559,7 @@ describe("Agent session navigation workflow", () => {
       );
       render(
         <MarkdownLinkProvider actions={{ openExternalUrl: vi.fn(), openSession }}>
-          <Markdown>{`[Exact answer](${messageReference(sessionId, entryId)}) · [Dedicated fix](cake://session/${sessionId})`}</Markdown>
+          <Markdown>{`[Exact answer](${messageReference(sessionId, entryId)}), [Dedicated fix](cake://session/${sessionId})`}</Markdown>
         </MarkdownLinkProvider>,
       );
       await fixture.user.click(screen.getByRole("link", { name: "Exact answer" }));

@@ -73,12 +73,12 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
                   summary: "to-dos",
                   accessibleLabel: only
                     ? `Open attention: ${only.title}`
-                    : `Needs attention · ${attentionCount} to-dos`,
+                    : `Needs attention, ${attentionCount} to-dos`,
                   regionLabel: "Needs attention",
                   busy: session.todos.busy,
                   ...(only && {
                     accessibleDescription: reason,
-                    tooltip: reason ? `${only.title} — ${reason}` : only.title,
+                    tooltip: reason ? `${only.title}: ${reason}` : only.title,
                     onActivate: () => void session.activateAttention(only),
                     actions: <ClearAttentionButton todos={session.todos} item={only} />,
                   }),
@@ -123,9 +123,8 @@ const RecommendedNext = observer(function RecommendedNext({
           <TodoIcon />
         </span>
         <span className="min-w-0">
-          <span className="flex min-w-0 gap-1.5">
+          <span className="flex min-w-0 gap-2">
             <span className="shrink-0">Recommended next</span>
-            <span aria-hidden="true">·</span>
             <span className="truncate text-foreground">{title}</span>
           </span>
           <span className="block truncate font-normal text-muted-foreground">{description}</span>

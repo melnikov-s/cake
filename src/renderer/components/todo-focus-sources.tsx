@@ -80,7 +80,7 @@ export const TodoFocusSources = observer(function TodoFocusSources({
                 </MarkdownLink>
                 {message && (
                   <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
-                    <span>Original message · {message.role}</span> · {producer}
+                    <span>Original message from {message.role}</span>, {producer}
                   </p>
                 )}
               </div>

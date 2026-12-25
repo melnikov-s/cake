@@ -99,7 +99,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
         name: /Copy exact revision reference|Copy readable path|Pin r|Follow latest|Compare with latest|Restore as new latest/,
       }),
     ).toHaveCount(0);
-    const finding = board.getByRole("button", { name: /^#1 · Editor isolation/ });
+    const finding = board.getByRole("button", { name: /^Editor isolation/ });
     await expect(finding).toBeVisible();
     await finding.focus();
     await page.keyboard.press("Enter");
@@ -113,7 +113,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     expect(await readFile(receiptPath, "utf8")).toBe(before);
     await appendLiveEntries(application, 4, 1);
     await expect(
-      board.getByRole("button", { name: "#4 · Live finding 4", exact: true }),
+      board.getByRole("button", { name: "#4, Live finding 4", exact: true }),
     ).toBeVisible();
     await expect(finding).toHaveAttribute("aria-expanded", "true");
     await expect(board.getByText("Finding:", { exact: true })).toBeVisible();
@@ -132,7 +132,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     await expect(finding).toHaveAttribute("aria-expanded", "true");
     await appendLiveEntries(application, 5, 24);
     await expect(
-      board.getByRole("button", { name: "#28 · Live finding 28", exact: true }),
+      board.getByRole("button", { name: "#28, Live finding 28", exact: true }),
     ).toHaveCount(1);
     const scrollTop = await board.evaluate((element) => {
       element.scrollTop = 250;
@@ -141,7 +141,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     expect(scrollTop).toBeGreaterThan(0);
     await appendLiveEntries(application, 29, 1);
     await expect(
-      board.getByRole("button", { name: "#29 · Live finding 29", exact: true }),
+      board.getByRole("button", { name: "#29, Live finding 29", exact: true }),
     ).toHaveCount(1);
     expect(await board.evaluate((element) => element.scrollTop)).toBe(scrollTop);
     await expect(finding).toHaveAttribute("aria-expanded", "true");
@@ -159,7 +159,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     await lineages.getByRole("button", { name: /Switchboard/ }).click();
     const otherBoard = page.locator(`[data-artifact-id="${SWITCH_BOARD_FIXTURE_ID}"]`);
     const otherFinding = otherBoard.getByRole("button", {
-      name: "#1 · Switchboard finding",
+      name: "Switchboard finding",
       exact: true,
     });
     await expect(otherFinding).toBeVisible();
@@ -169,18 +169,18 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     await appendLiveEntries(application, 30, 1);
     await appendLiveEntries(application, 2, 1, "visual-switch-member-2");
     await expect(
-      otherBoard.getByRole("button", { name: "#2 · Live finding 2", exact: true }),
+      otherBoard.getByRole("button", { name: "#2, Live finding 2", exact: true }),
     ).toBeVisible();
     await expect(otherFinding).toHaveAttribute("aria-expanded", "true");
     await expect(
-      otherBoard.getByRole("button", { name: "#30 · Live finding 30", exact: true }),
+      otherBoard.getByRole("button", { name: "#30, Live finding 30", exact: true }),
     ).toHaveCount(0);
     await lineages.getByRole("button", { name: /Editor isolation/ }).click();
     await expect(finding).toBeVisible();
     await expect(finding).toHaveAttribute("aria-expanded", "false");
     await board.getByRole("button", { name: "Load more entries", exact: true }).click();
     await expect(
-      board.getByRole("button", { name: "#30 · Live finding 30", exact: true }),
+      board.getByRole("button", { name: "#30, Live finding 30", exact: true }),
     ).toHaveCount(1);
 
     // Navigate only this isolated renderer away: the real pagehide handlers dispose its
@@ -205,13 +205,13 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     await expect(finding).toBeVisible();
     await board.getByRole("button", { name: "Load more entries", exact: true }).click();
     await expect(
-      board.getByRole("button", { name: "#31 · Live finding 31", exact: true }),
+      board.getByRole("button", { name: "#31, Live finding 31", exact: true }),
     ).toHaveCount(1);
     await finding.click();
     await expect(board.getByText("Finding:", { exact: true })).toBeVisible();
     await appendLiveEntries(application, 32, 1);
     await expect(
-      board.getByRole("button", { name: "#32 · Live finding 32", exact: true }),
+      board.getByRole("button", { name: "#32, Live finding 32", exact: true }),
     ).toHaveCount(1);
     await expect(finding).toHaveAttribute("aria-expanded", "true");
     expect(

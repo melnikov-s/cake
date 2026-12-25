@@ -191,8 +191,8 @@ function WebhookSetup({ automationId }: { automationId: AutomationId }) {
       )}
       {status?.lastNote && (
         <p className="text-muted-foreground" role="status">
-          Latest ignored or duplicate delivery: {status.lastNote.outcome} ·{" "}
-          {new Date(status.lastNote.at).toLocaleString()} · {status.lastNote.reason}
+          Latest ignored or duplicate delivery: {status.lastNote.outcome} at{" "}
+          {new Date(status.lastNote.at).toLocaleString()}. {status.lastNote.reason}
         </p>
       )}
       <details className="grid gap-2">

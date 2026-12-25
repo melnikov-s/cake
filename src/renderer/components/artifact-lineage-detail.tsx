@@ -136,13 +136,15 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
             {lineage.description && (
               <p className="mt-1 text-xs text-muted-foreground">{lineage.description}</p>
             )}
-            <p className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
               {isWorkboard ? (
                 "Append-only coordination log"
               ) : (
                 <>
                   Revision {selectedNumber} of {lineage.latestRevision}
-                  {selectedNumber < lineage.latestRevision ? " · Historical revision" : " · Latest"}
+                  {selectedNumber < lineage.latestRevision
+                    ? ", an earlier revision"
+                    : ", the latest"}
                 </>
               )}
             </p>
@@ -240,12 +242,8 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               aria-label="Revision comparison"
             >
               <div className="grid grid-cols-2 divide-x divide-border/65 border-b border-border/65 bg-muted/40 text-xs font-medium text-muted-foreground max-[760px]:grid-cols-1 max-[760px]:divide-x-0 max-[760px]:divide-y">
-                <div className="px-3.5 py-2 font-mono">
-                  Revision r{store.comparison.fromRevision}
-                </div>
-                <div className="px-3.5 py-2 font-mono">
-                  Revision r{store.comparison.toRevision} (Latest)
-                </div>
+                <div className="px-3.5 py-2">Revision r{store.comparison.fromRevision}</div>
+                <div className="px-3.5 py-2">Revision r{store.comparison.toRevision} (Latest)</div>
               </div>
               <div className="grid grid-cols-2 divide-x divide-border/65 max-[760px]:grid-cols-1 max-[760px]:divide-x-0 max-[760px]:divide-y">
                 <pre className="max-h-80 overflow-auto p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
@@ -267,7 +265,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold text-foreground">Revision history</h2>
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {lineage.revisions.length}
               </span>
             </div>
@@ -289,7 +287,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
                 .toSorted((left, right) => right.revision - left.revision)
                 .map((revision) => (
                   <option key={revision.revision} value={revision.revision}>
-                    r{revision.revision} · {displayDate(revision.publishedAt)}
+                    r{revision.revision} ({displayDate(revision.publishedAt)})
                   </option>
                 ))}
             </Select>
@@ -354,7 +352,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
                                 />
                               ))}
                     </strong>
-                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {link.mode === "follow-latest"
                         ? "Following latest"
                         : `Pinned r${link.pinnedRevision}`}

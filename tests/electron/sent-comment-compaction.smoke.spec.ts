@@ -126,7 +126,7 @@ test("a comment-only message leaves no sending row after a chat on Claude compac
     // The fake repeats what it was given, and that quotes the first answer.
     await expect(transcript.getByText(/Echo:/).nth(1)).toBeVisible();
     await idle();
-    await expect(page.getByText(/You · sending/)).toHaveCount(0);
+    await expect(page.getByText(/You, sending/)).toHaveCount(0);
     await capture("1-comment-answered");
 
     // The next message starts a new session, because the model changed.
@@ -154,7 +154,7 @@ test("a comment-only message leaves no sending row after a chat on Claude compac
       })
       .toBe(true);
     await idle();
-    await expect(page.getByText(/You · sending/)).toHaveCount(0);
+    await expect(page.getByText(/You, sending/)).toHaveCount(0);
     // The agent got each message once.
     expect(sent()).toBe(before + 2);
     await capture("2-compacted");

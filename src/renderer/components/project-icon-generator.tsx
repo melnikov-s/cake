@@ -94,7 +94,9 @@ export const ProjectIconGenerator = observer(function ProjectIconGenerator({
         <div className="flex items-center gap-3 rounded-md border border-border/75 bg-muted/25 p-2.5">
           <img src={store.previewUrl} alt="Generated icon preview" className="size-14 rounded-md" />
           <div className="grid gap-1.5">
-            <p className="text-xs text-muted-foreground">Preview · current icon unchanged</p>
+            <p className="text-xs text-muted-foreground">
+              Preview. Your current icon has not changed.
+            </p>
             <div className="flex gap-2">
               <Button
                 size="sm"

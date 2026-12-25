@@ -179,13 +179,13 @@ export const ChatTextMessage = forwardRef<
   const scheduled = part.scheduled ? describeScheduledOrigin(part.scheduled) : undefined;
   const processing = part.deliveryState === "processing";
   const userLabel = scheduled
-    ? `You · ${scheduled.summary}`
+    ? `You, ${scheduled.summary}`
     : processing
-      ? "You · processing"
+      ? "You, processing"
       : part.deliveryState === "sending"
-        ? "You · sending"
+        ? "You, sending"
         : part.draft
-          ? "You · draft"
+          ? "You, draft"
           : "You";
   if (!agentMessage && !text.trim() && !beforeContent) return null;
   const BodyMarkdown = report || part.crossSession || agentSource ? ReportMessageBody : Markdown;
@@ -666,7 +666,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
               }}
             >
               <ChatIcon size={15} />
-              <b className="absolute -top-1.5 -right-1.5 grid min-w-6 min-h-6 px-1 place-items-center rounded-full border-2 border-background bg-accent text-accent-foreground font-mono font-bold text-xs">
+              <b className="absolute -top-1.5 -right-1.5 grid min-w-6 min-h-6 px-1 place-items-center rounded-full border-2 border-background bg-accent text-accent-foreground font-bold text-xs">
                 {thread.messageCount}
               </b>
             </IconButton>

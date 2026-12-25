@@ -307,7 +307,7 @@ function renderTodos(
     async associated() {
       const closed = Boolean(screen.queryByRole("button", { name: "Open Workspace" }));
       if (closed) await user.click(screen.getByRole("button", { name: "Open Workspace" }));
-      await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions / }));
+      await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ }));
       const ids = Array.from(
         view.container.querySelectorAll("[data-session-id][data-associated=true]"),
         (row) => row.getAttribute("data-session-id"),
@@ -629,7 +629,7 @@ it("shows Auto-merge only in Activity, not in Ready to Merge", async () => {
     ],
     autoMergeRequests: [mergeRequest("ready")],
   });
-  const activity = screen.getByRole("button", { name: "Activity · 1 running" });
+  const activity = screen.getByRole("button", { name: "Activity, 1 running" });
   expect(screen.queryByRole("switch", { name: /Auto-merge/ })).toBeNull();
   expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
   await fixture.user.click(activity);

@@ -15,7 +15,7 @@ export function ChangeStats({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-mono text-xs font-normal tabular-nums",
+        "inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-normal tabular-nums",
         className,
       )}
     >

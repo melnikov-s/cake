@@ -827,7 +827,7 @@ it("shows running but not failed settlements on Project Chat and Session rows wh
   using f = await fixture();
   await f.user.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));
   await f.user.click(screen.getByRole("button", { name: "Open Workspace" }));
-  await f.user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions / }));
+  await f.user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ }));
   const row = (id: string) =>
     document.querySelector<HTMLElement>(
       `[data-slot="conversation-navigator-row"][data-session-id="${id}"]`,

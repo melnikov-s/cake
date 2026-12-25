@@ -98,7 +98,7 @@ export const CanvasStage = observer(function CanvasStage({
             setHandoffFailed(false);
           }}
         >
-          <span className="font-mono text-xs">{index + 1}</span>
+          <span className="text-xs">{index + 1}</span>
         </IconButton>
       ))}
       {placing && (
@@ -158,16 +158,16 @@ export const CanvasStage = observer(function CanvasStage({
         >
           <div className={cn("min-w-0", lastRevision && !older && "order-first")}>
             {lastRevision && (
-              <p className="mb-2 text-center font-mono text-xs text-muted-foreground">
-                {older ? "After" : "Before"} · r{revision.number}
+              <p className="mb-2 text-center text-xs text-muted-foreground">
+                {older ? "After" : "Before"} (r{revision.number})
               </p>
             )}
             {current}
           </div>
           {lastRevision && (
             <div className={cn("min-w-0", older && "order-first")}>
-              <p className="mb-2 text-center font-mono text-xs text-muted-foreground">
-                {older ? "Before" : "After"} · r{lastRevision.number}
+              <p className="mb-2 text-center text-xs text-muted-foreground">
+                {older ? "Before" : "After"} (r{lastRevision.number})
               </p>
               <div
                 className="max-h-[60vh] overflow-hidden rounded-lg ring-1 ring-foreground/10 shadow-2xl"

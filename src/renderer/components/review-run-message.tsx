@@ -19,7 +19,7 @@ export function ReviewRunMessage({
         : `${count} ${count === 1 ? "comment" : "comments"} replied`;
   return (
     <Message className="mr-auto w-full">
-      <MessageLabel>{run.status === "running" ? "Cake · working" : "Cake"}</MessageLabel>
+      <MessageLabel>{run.status === "running" ? "Cake is reviewing" : "Cake"}</MessageLabel>
       <ActionCard
         disabled={!onOpen}
         onClick={() => onOpen?.(run.threadIds[0])}
@@ -31,7 +31,7 @@ export function ReviewRunMessage({
             <span className={run.status === "error" ? "text-destructive" : ""}>{label}</span>
           )
         }
-        trailing={<span className="font-mono text-xs text-accent">View in VS Code</span>}
+        trailing={<span className="text-xs text-accent">View in VS Code</span>}
       />
     </Message>
   );

@@ -179,7 +179,7 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
   await waitFor(() => expect(screen.getAllByRole("menuitemradio")).toHaveLength(2));
   await user.keyboard("{Home}{Enter}");
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
-  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }));
+  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ }));
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
   expect(fixture.root.workspaceNavigatorStore.mode).toBe("sessions");
   await user.click(screen.getByRole("button", { name: /To-dos/ }));
@@ -189,7 +189,7 @@ it("preserves one active view per global tab through keyboard/built-in/context/c
   await user.keyboard("{Home}{ArrowDown}{Enter}");
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("second");
   const title = f.records[1]!.revision.snapshot.title!;
-  expect(screen.getByRole("button", { name: "Widgets" }).title).toBe(`Widgets · ${title}`);
+  expect(screen.getByRole("button", { name: "Widgets" }).title).toBe(`Widgets: ${title}`);
   const post = vi.spyOn(frames[1]!.contentWindow!, "postMessage");
   act(() => {
     fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID);
@@ -343,11 +343,11 @@ it("keeps the picked widget on its tab across built-in tab switches until Clear"
   expect(pressed(/To-dos/)).toBe("false");
   expect(view.container.querySelector('[data-slot="widget-tab-viewport"]')).not.toBeNull();
 
-  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ }));
+  await user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ }));
   await user.click(screen.getByRole("button", { name: "Widgets" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
-  await user.click(screen.getByRole("button", { name: /^My Sessions ·/ }));
-  expect(pressed(/^My Sessions ·/)).toBe("true");
+  await user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
+  expect(pressed(/^My Sessions,/)).toBe("true");
   await user.click(screen.getByRole("button", { name: "Widgets" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
 
@@ -363,7 +363,7 @@ it("keeps the picked widget on its tab across built-in tab switches until Clear"
   await user.click(screen.getByRole("menuitem", { name: "Clear" }));
   expect(fixture.root.workspaceNavigatorStore.widgetId).toBeNull();
   expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(false);
-  expect(pressed(/^My Sessions ·/)).toBe("true");
+  expect(pressed(/^My Sessions,/)).toBe("true");
   expect(pressed("Widgets")).toBe("false");
   await user.click(screen.getByRole("button", { name: "Widget tabs" }));
   // Nothing to clear in the default state.
@@ -439,8 +439,8 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   const strip = () => view.container.querySelector('[data-slot="workspace-tab-strip"]')!;
   const widgetTab = () => screen.getByRole("button", { name: "Widgets" });
   const todos = () => screen.getByRole("button", { name: /^To-dos/ });
-  const sessions = () => screen.getByRole("button", { name: /^(?:Project|All) Sessions ·/ });
-  const mine = () => screen.getByRole("button", { name: /^My Sessions ·/ });
+  const sessions = () => screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ });
+  const mine = () => screen.getByRole("button", { name: /^My Sessions,/ });
 
   geometry.resize(500);
   expect(strip().getAttribute("data-stage")).toBe("full");
@@ -451,7 +451,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   geometry.resize(400);
   expect(strip().getAttribute("data-stage")).toBe("widget-icons");
   expect(widgetTab().textContent).toBe("");
-  expect(widgetTab().title).toBe("Widgets · Activity monitor");
+  expect(widgetTab().title).toBe("Widgets: Activity monitor");
   expect(widgetTab().querySelector("svg")).not.toBeNull();
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   expect(todos().textContent).toMatch(/^To-dos/);

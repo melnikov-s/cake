@@ -152,7 +152,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
               <option value="unavailable-model" disabled>
                 {!catalog.integrations.loaded && !catalog.integrations.error
                   ? unavailableModel.modelId || "Specific model…"
-                  : `${integrationName(catalog, unavailableModel.integration)} · ${unavailableModel.modelId || "Integration default"} (unavailable)`}
+                  : `${integrationName(catalog, unavailableModel.integration)}, ${unavailableModel.modelId || "Integration default"} (unavailable)`}
               </option>
             )}
             <option value="model">Specific model…</option>

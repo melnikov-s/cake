@@ -123,7 +123,7 @@ test("a session several people use names them, and asks before stopping their wo
     // The marker opens the session's page, once the service has given it one.
     const marker = () => page.getByTestId("cloud-workspace-badge");
     const link = () =>
-      page.getByRole("link", { name: "Open Cloud workspace · Shared in browser", exact: true });
+      page.getByRole("link", { name: "Open Cloud workspace: Shared in browser", exact: true });
     const opensPage = async () => {
       await link().focus();
       await page.keyboard.press("Enter");
@@ -135,10 +135,10 @@ test("a session several people use names them, and asks before stopping their wo
     // The user's own run stops at once.
     await send("Why does the build fail?");
     await expect(stop()).toBeVisible();
-    await expect(marker()).toHaveText("Cloud workspace · Shared");
+    await expect(marker()).toHaveText("Cloud workspace: Shared");
     await expect(link()).toHaveCount(0);
     await colleague({ webUrl: sessionPage });
-    await expect(link()).toHaveText("Cloud workspace · Shared");
+    await expect(link()).toHaveText("Cloud workspace: Shared");
     await opensPage();
     // Leave the clipboard of whoever runs this test alone.
     await page.evaluate(() => {

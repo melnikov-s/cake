@@ -334,7 +334,7 @@ describe("exact response presentation", () => {
     // Each card names its session once; the title is never repeated as a second header.
     for (const title of titles) expect(batch.textContent!.split(title)).toHaveLength(2);
     expect(screen.getAllByRole("status", { name: "Session results" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Cake · session updates" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cake, session updates" })).toBeNull();
     expect(inspect).not.toHaveBeenCalled();
     const user = userEvent.setup();
     const prompts = within(batch).getByRole("button", { name: titles[1] });
@@ -803,7 +803,7 @@ describe("exact response presentation", () => {
         content: "A later unrelated source message",
         timestamp: 2,
       });
-      const links = `[Review findings](${ref}) and [same original](${ref}).\n\n[Producer session](cake://session/${source.getSessionId()}) · [Website](https://example.com)`;
+      const links = `[Review findings](${ref}) and [same original](${ref}).\n\n[Producer session](cake://session/${source.getSessionId()}), [Website](https://example.com)`;
       const parent = SessionManager.inMemory("/project");
       if (delivery === "assistant") {
         parent.appendMessage({

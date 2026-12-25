@@ -722,9 +722,9 @@ it.effect(
       expect(projectTodoReceipt(text)?.sequence).toBe(1);
       const split = splitContextReminders(text);
       expect(split.text).toBe("Hello");
-      expect(split.reminders.map((entry) => entry.title)).toContain("Cake · Project Chat changes");
+      expect(split.reminders.map((entry) => entry.title)).toContain("Cake, Project Chat changes");
       expect(
-        split.reminders.find((entry) => entry.title === "Cake · Project Chat changes")?.text,
+        split.reminders.find((entry) => entry.title === "Cake, Project Chat changes")?.text,
       ).not.toContain("<system-reminder>");
       expect(prepared.text).not.toContain("</system-reminder> Not guidance");
       expect(projectTodoBaseline(yield* todos.list(project))).toContain("\\u003c");

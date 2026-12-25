@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { useId } from "react";
 import { observer } from "r-state-tree/react";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
@@ -90,7 +91,9 @@ export const MessageSourceBody = observer(function MessageSourceBody({
               />
             ) : (
               <div key={input.id} className="break-words text-xs text-muted-foreground">
-                {input.name} · {input.mimeType} · {input.byteLength} bytes
+                <MetaList
+                  items={[input.name, input.mimeType, `${input.byteLength.toLocaleString()} bytes`]}
+                />
               </div>
             ),
           )}

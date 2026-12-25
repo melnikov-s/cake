@@ -111,7 +111,7 @@ export const QuakeTerminal = observer(function QuakeTerminal({
               className="mr-2 max-w-52 shrink-0 truncate text-xs font-medium text-foreground"
               title={target.workingDirectory}
             >
-              Terminal · {target.label}
+              Terminal: {target.label}
             </span>
           )}
           <div
@@ -171,7 +171,7 @@ export const QuakeTerminal = observer(function QuakeTerminal({
               <PlusIcon size={18} />
             </IconButton>
           </div>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground">
+          <span className="shrink-0 text-xs text-muted-foreground">
             {store.toggleAcceleratorHint}
           </span>
           {store.docked ? (

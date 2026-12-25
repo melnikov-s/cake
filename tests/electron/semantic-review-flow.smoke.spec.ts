@@ -124,7 +124,7 @@ for (const change of changes)
       const window = await app.browserWindow(page);
       await window.evaluate((native) => native.setContentSize(1440, 860));
       await openSession(page, "Review changes");
-      const entry = page.getByRole("button", { name: "Review changes · 1 commits", exact: true });
+      const entry = page.getByRole("button", { name: "Review changes, 1 commits", exact: true });
       const reviewBranch = page.getByRole("button", { name: "Review branch", exact: true });
       const open = async () => {
         if (!(await reviewBranch.isVisible())) await entry.click();

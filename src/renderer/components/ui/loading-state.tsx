@@ -93,7 +93,7 @@ export function LoadingState({
       >
         {label}
       </span>
-      <span className="font-mono text-xs text-muted-foreground tabular-nums">
+      <span className="text-xs text-muted-foreground tabular-nums">
         {formatElapsed(now - effectiveStartedAt)}
       </span>
     </div>

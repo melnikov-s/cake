@@ -53,7 +53,7 @@ export function CanvasMedia({
     <div ref={node} className="size-full overflow-hidden bg-card text-card-foreground">
       {content.kind === "decision" ? (
         <div className="flex size-full flex-col gap-3 overflow-hidden p-5 text-left whitespace-normal">
-          <span className="font-mono text-xs text-muted-foreground">Decision</span>
+          <span className="text-xs text-muted-foreground">Decision</span>
           <strong className="truncate text-base">{revision.title}</strong>
           <span className="line-clamp-6 text-sm leading-relaxed whitespace-pre-wrap">
             {content.text}

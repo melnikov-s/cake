@@ -294,7 +294,7 @@ describe("Conversation navigator session groups", () => {
       ...parents,
       delegated("child", { familyParentSessionId: "mine" }),
     ]);
-    expect(view.count("Delegated")).toBe("1 delegated · 0 running");
+    expect(view.count("Delegated")).toBe("1 delegated, 0 running");
     await view.user.click(view.header("Delegated"));
     expect(
       within(screen.getByRole("region", { name: "Delegated" })).getByText("child"),
@@ -315,7 +315,7 @@ describe("Conversation navigator session groups", () => {
     });
     view.publish(myFamily[0]!);
     expect(view.count("My Sessions")).toBe("1");
-    expect(view.count("Delegated")).toBe("2 delegated · 0 running");
+    expect(view.count("Delegated")).toBe("2 delegated, 0 running");
   });
   it("counts only actually running delegated sessions, not their idle parents or a user's title", async () => {
     using view = renderGroups(
@@ -334,7 +334,7 @@ describe("Conversation navigator session groups", () => {
     expect(view.active().getByRole("heading", { name: "My Sessions" })).toBeDefined();
     expect(view.active().getByRole("heading", { name: "Delegated" })).toBeDefined();
     expect(view.count("My Sessions")).toBe("2");
-    expect(view.count("Delegated")).toBe("5 delegated · 2 running");
+    expect(view.count("Delegated")).toBe("5 delegated, 2 running");
     expect(view.count("Resolved sessions")).toBe("7");
     expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
     expect(view.header("My Sessions").getAttribute("aria-expanded")).toBe("true");
@@ -342,7 +342,7 @@ describe("Conversation navigator session groups", () => {
     expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
     expect(view.sessionIds()).toEqual(["mine-a", "mine-b"]);
     view.publish(delegated("other-worker"));
-    expect(view.count("Delegated")).toBe("5 delegated · 1 running");
+    expect(view.count("Delegated")).toBe("5 delegated, 1 running");
     await view.user.click(view.header("Delegated"));
     expect(
       within(screen.getByRole("region", { name: "Delegated" })).getAllByRole("img", {
@@ -353,7 +353,7 @@ describe("Conversation navigator session groups", () => {
 
   it("finds collapsed delegated rows in search without changing their normal disclosure", async () => {
     using view = renderGroups([delegated("only-a"), delegated("only-b")]);
-    expect(view.count("Delegated")).toBe("2 delegated · 0 running");
+    expect(view.count("Delegated")).toBe("2 delegated, 0 running");
     expect(view.sessionIds()).toEqual([]);
     const search = screen.getByRole("searchbox", { name: "Search sessions" });
     await view.user.type(search, "only-b");
@@ -373,7 +373,7 @@ describe("Conversation navigator session groups", () => {
     await view.user.click(view.header("Delegated"));
     expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
     expect(view.sessionIds()).toEqual(["mine-a"]);
-    expect(view.count("Delegated")).toBe("2 delegated · 0 running");
+    expect(view.count("Delegated")).toBe("2 delegated, 0 running");
     expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
     expect(list.isSessionKindGroupExpanded("/other", "delegated")).toBe(false);
 
@@ -399,7 +399,7 @@ describe("Conversation navigator session groups", () => {
       delegated("work-a"),
     ]);
     expect(view.sessionIds()).toHaveLength(10);
-    expect(view.count("Delegated")).toBe("1 delegated · 0 running");
+    expect(view.count("Delegated")).toBe("1 delegated, 0 running");
     expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
     await view.user.click(view.header("Delegated"));
     await view.user.click(view.header("My Sessions"));

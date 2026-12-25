@@ -144,7 +144,7 @@ describe("Provider settings workflow without an active chat", () => {
     fixture.root.settingsStore.selectPage("providers");
     const view = render(<SettingsPage settings={fixture.root.settingsStore} />);
     try {
-      expect(providerCard("remote · Anthropic").getByText("Remote")).toBeDefined();
+      expect(providerCard("remote: Anthropic").getByText("Remote")).toBeDefined();
       await act(async () => {
         await catalog.integrations.change({ id: "remote" });
       });
@@ -168,7 +168,7 @@ describe("Provider settings workflow without an active chat", () => {
       models: { list: async () => [model(), model({ integration: "remote" })], login },
     });
     expect(providerCard("Anthropic").getByText("Pi")).toBeDefined();
-    const remote = providerCard("remote · Anthropic");
+    const remote = providerCard("remote: Anthropic");
     expect(remote.getByText("Remote engine")).toBeDefined();
     await fixture.user.click(remote.getByRole("button", { name: "Add API key" }));
     expect(login).toHaveBeenCalledWith(
@@ -254,7 +254,7 @@ describe("Provider settings workflow without an active chat", () => {
       // authenticated model connects its provider, regardless of credential source.
       expect(order()).toEqual(["Beta", "Echo", "Zulu", "Alpha"]);
       expect(providerCard("Beta").getByText("2 models")).toBeDefined();
-      expect(providerCard("Echo").getByText("Connected · environment")).toBeDefined();
+      expect(providerCard("Echo").getByText("Connected with environment")).toBeDefined();
       await fixture.user.click(providerCard("Zulu").getByRole("button", { name: "Add API key" }));
       expect(providerCard("Zulu").getByRole("button", { name: "Connecting…" })).toBeDefined();
       expect(order()).toEqual(["Beta", "Echo", "Zulu", "Alpha"]);
@@ -499,7 +499,7 @@ describe("Provider settings workflow without an active chat", () => {
     });
     void fixture; // Keep the disposable UI fixture alive through the assertions.
 
-    expect(providerCard("Anthropic").getByText("Connected · environment")).toBeDefined();
+    expect(providerCard("Anthropic").getByText("Connected with environment")).toBeDefined();
     expect(providerCard("Anthropic").getByText("Remove externally, then restart")).toBeDefined();
     expect(providerCard("Anthropic").queryByRole("button", { name: "Disconnect" })).toBeNull();
   });

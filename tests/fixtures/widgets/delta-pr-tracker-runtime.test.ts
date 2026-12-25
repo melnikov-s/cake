@@ -394,7 +394,7 @@ describe("Delta PRs runtime grouping", () => {
       const pr = row(state, number);
       expect(pr.group).toBe("blocked");
       expect(pr.blockedBy).toEqual(["Conflict"]);
-      expect(pr.status).toMatch(/^Blocked: Conflict · Approved by aaron\.casanova/);
+      expect(pr.status).toMatch(/^Blocked: Conflict, Approved by aaron\.casanova/);
     }
   });
 
@@ -649,7 +649,7 @@ describe("Delta PRs runtime grouping", () => {
       expect(pending.blockReasons).toEqual([]);
       expect(pending.pending).toEqual(["CI running", "Binks reviewing"]);
       expect(pending.status).not.toContain("Blocked");
-      expect(pending.status).toContain("Binks reviewing · CI running");
+      expect(pending.status).toContain("Binks reviewing, CI running");
       expect(pending.fixKey).toBeNull();
       expect(row(state, 11).lanes).toEqual(["ready_to_merge"]);
       expect(row(state, 11).status).toContain("CI not run");
@@ -678,7 +678,7 @@ describe("Delta PRs runtime grouping", () => {
       expect(pr.lanes).toEqual(["blocked"]);
       expect(pr.blockReasons).toEqual(["Conflict"]);
       expect(pr.pending).toEqual(["CI running", "Binks reviewing"]);
-      expect(pr.status).toMatch(/^Blocked: Conflict · Approved by aaron\.casanova/);
+      expect(pr.status).toMatch(/^Blocked: Conflict, Approved by aaron\.casanova/);
     });
 
     it("lists an unapproved, blocked PR in Blocked and Waiting on review, and nothing else twice (#2407660)", async () => {
@@ -793,9 +793,7 @@ describe("Delta PRs runtime grouping", () => {
         ],
       });
       expect(row(state, 1).group).toBe("merging");
-      expect(row(state, 1).status).toMatch(
-        /^Merging: waiting for CI · Approved by aaron\.casanova/,
-      );
+      expect(row(state, 1).status).toMatch(/^Merging: waiting for CI, Approved by aaron\.casanova/);
       expect(row(state, 1).status).not.toContain("blocked");
       expect(row(state, 2).group).toBe("merging");
       expect(row(state, 2).status).toMatch(/^Merging: in merge queue/);
@@ -831,7 +829,7 @@ describe("Delta PRs runtime grouping", () => {
       });
       expect(row(state, 10).group).toBe("blocked");
       expect(row(state, 10).blockedBy).toEqual(["Merge queue conflict"]);
-      expect(row(state, 10).status).toContain("Merge stopped: Merge conflict ·");
+      expect(row(state, 10).status).toContain("Merge stopped: Merge conflict,");
       expect(row(state, 11).group).toBe("ready_to_merge");
       expect(row(state, 11).status).toContain(
         "Merge stopped: Merge conflict (before the latest push)",

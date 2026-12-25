@@ -4205,7 +4205,7 @@ describe("Dictation writing-field workflow", () => {
       expect(send().disabled).toBe(false);
       if (action === "Enter") fireEvent.keyDown(message(), { key: "Enter" });
       else fireEvent.click(send());
-      const pending = screen.getByText("Send pending · Finishing dictation…");
+      const pending = screen.getByText("Sends when dictation finishes…");
       expect(pending.closest('[role="status"]')).not.toBeNull();
       expect(f.chat.parts).toEqual([]);
       expect(f.chat.queuedPrompts).toEqual([]);

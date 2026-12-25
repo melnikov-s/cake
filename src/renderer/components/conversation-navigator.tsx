@@ -115,7 +115,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                         collapsedSummary={
                           running === undefined
                             ? undefined
-                            : `${count} delegated · ${running} running`
+                            : `${count} delegated, ${running} running`
                         }
                         hiddenActivity={
                           kind === "user" && !expanded

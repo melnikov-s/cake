@@ -37,9 +37,7 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
             Original
           </Badge>
           {tokens !== undefined && (
-            <span className="ml-auto font-mono font-normal tabular-nums">
-              {formatTokenCount(tokens)}
-            </span>
+            <span className="ml-auto font-normal tabular-nums">{formatTokenCount(tokens)}</span>
           )}
         </figcaption>
         <blockquote className="rounded-r-md border-l-2 border-accent/65 bg-muted/25 py-2 pl-3 pr-2.5">
@@ -75,7 +73,7 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
         aria-controls={open ? contentId : undefined}
         className="min-h-8 rounded-md px-2.5 py-1.5 text-xs font-medium leading-5 hover:bg-muted/60"
         trailing={
-          <span className="flex items-center gap-2 font-mono font-normal tabular-nums">
+          <span className="flex items-center gap-2 font-normal tabular-nums">
             {total !== undefined && !loaded && <span className="font-sans">Not loaded</span>}
             {percent !== undefined && (
               <span className="h-1 w-20 overflow-hidden rounded-full bg-muted phone:hidden">

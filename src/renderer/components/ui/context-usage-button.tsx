@@ -40,7 +40,7 @@ export function ContextUsageButton({
     "data-slot": "context-usage",
     "data-cache-state": cacheState,
     className: cn(
-      "inline-flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[7px] border border-transparent bg-transparent p-0 font-mono text-xs font-normal tabular-nums shadow-none hover:bg-foreground/[0.06] [&>svg]:shrink-0 @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2 transition-colors",
+      "inline-flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[7px] border border-transparent bg-transparent p-0 text-xs font-normal tabular-nums shadow-none hover:bg-foreground/[0.06] [&>svg]:shrink-0 @min-[28rem]/context-composer:w-auto @min-[28rem]/context-composer:px-2 transition-colors",
       cacheState === "likely-warm" &&
         "shadow-[inset_0_-1px_color-mix(in_srgb,var(--success)_40%,transparent)]",
     ),

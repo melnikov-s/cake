@@ -57,7 +57,7 @@ export function Reasoning({
       ) : (
         <div
           className={cn(
-            "flex items-center font-mono text-xs font-semibold text-foreground",
+            "flex items-center text-xs font-semibold text-foreground",
             statusDotGapClassName,
             timeline && "work-log-step-trigger relative",
           )}

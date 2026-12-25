@@ -14,7 +14,7 @@ function WidgetItemDetails({ item }: { item: WidgetItemFields }) {
   return (
     <div className="flex min-w-0 flex-col gap-2 text-xs">
       <p className="text-muted-foreground">
-        From {source(item)} · revision {item.widget.revision}
+        From {source(item)}, revision {item.widget.revision}
       </p>
       <p className="text-sm font-medium [overflow-wrap:anywhere]">{item.name}</p>
       <p className="font-mono text-muted-foreground [overflow-wrap:anywhere]">{item.itemId}</p>

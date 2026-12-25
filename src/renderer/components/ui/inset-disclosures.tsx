@@ -164,7 +164,7 @@ export function InsetDisclosures({
                       {section.icon}
                     </span>
                     <span className="truncate font-semibold text-foreground">{section.label}</span>
-                    <span className="shrink-0 font-mono text-xs font-normal tabular-nums text-muted-foreground">
+                    <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
                       {section.count}
                     </span>
                   </div>
@@ -266,7 +266,7 @@ export function InsetDisclosures({
                             className={cn(
                               "rounded bg-attention-ink/8 px-1.5 py-0.5 text-[11px] font-medium text-attention-ink",
                               section.count > 1
-                                ? "font-mono tabular-nums"
+                                ? "tabular-nums"
                                 : "@max-[380px]/inset-strip:hidden",
                             )}
                           >
@@ -287,7 +287,7 @@ export function InsetDisclosures({
                     ) : (
                       <>
                         <span className="min-w-0 truncate">{section.label}</span>
-                        <span className="shrink-0 font-mono font-normal tabular-nums text-muted-foreground">
+                        <span className="shrink-0 font-normal tabular-nums text-muted-foreground">
                           {section.count}
                         </span>
                         <span

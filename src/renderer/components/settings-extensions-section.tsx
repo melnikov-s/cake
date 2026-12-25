@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { observer } from "r-state-tree/react";
 import type { ProviderSettingsStore } from "../stores/ProviderSettingsStore";
@@ -35,9 +36,11 @@ export const SettingsExtensionsSection = observer(function SettingsExtensionsSec
               key={extension.id}
               label={extension.name}
               description={
-                extension.source === "builtin"
-                  ? "Pi built-in extension"
-                  : `${extension.source} · ${extension.path}`
+                extension.source === "builtin" ? (
+                  "Pi built-in extension"
+                ) : (
+                  <MetaList items={[extension.source, <code key="path">{extension.path}</code>]} />
+                )
               }
               checked={extension.enabled}
               disabled={providers.extensionsLoading || Boolean(providers.extensionUpdateId)}

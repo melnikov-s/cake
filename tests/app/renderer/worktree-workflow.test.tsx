@@ -1150,7 +1150,7 @@ describe("Existing worktree picker", () => {
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("button", { name: "Choose existing worktree" }).textContent).toContain(
-      "Team capacity · team-capacity-c48410",
+      "Team capacity (team-capacity-c48410)",
     );
 
     // Reopening starts from the current choice and marks it.

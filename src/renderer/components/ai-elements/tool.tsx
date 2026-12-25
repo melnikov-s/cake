@@ -302,10 +302,7 @@ export const Tool = observer(function Tool({
         </div>
         {timer}
         {elapsed && (
-          <span
-            className="font-mono text-xs tabular-nums text-muted-foreground"
-            aria-label="elapsed time"
-          >
+          <span className="text-xs tabular-nums text-muted-foreground" aria-label="elapsed time">
             {elapsed}
           </span>
         )}
@@ -385,7 +382,7 @@ export const Tool = observer(function Tool({
               <p className="text-xs text-muted-foreground">
                 Tool calls
                 {part.nestedCalls.complete === false
-                  ? " · Incomplete record (calls, arguments, or completion may be missing)"
+                  ? " (incomplete record: calls, arguments, or completion may be missing)"
                   : ""}
               </p>
               {part.nestedCalls.calls.map((call) => (

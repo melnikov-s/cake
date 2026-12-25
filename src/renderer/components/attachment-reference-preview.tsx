@@ -1,3 +1,4 @@
+import { MetaList } from "./ui/meta-list";
 import { useImageCopy } from "@/lib/use-image-copy";
 import { CopyButton } from "./ui/copy-button";
 import { observer } from "r-state-tree/react";
@@ -27,8 +28,13 @@ export const AttachmentReferencePreview = observer(function AttachmentReferenceP
       onClose={() => store.close()}
       toolbar={
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {content.reference.mimeType} · {content.reference.byteLength} bytes
+          <span className="text-xs text-muted-foreground tabular-nums">
+            <MetaList
+              items={[
+                content.reference.mimeType,
+                `${content.reference.byteLength.toLocaleString()} bytes`,
+              ]}
+            />
           </span>
           {content.kind === "image" && <CopyButton label="image" copy={copy} />}
           <CopyReferenceButton
@@ -61,7 +67,7 @@ export const AttachmentReferencePreview = observer(function AttachmentReferenceP
             >
               Previous
             </Button>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               Characters {content.offset + 1}–{content.offset + content.text.length} of{" "}
               {content.totalCharacters}
             </span>

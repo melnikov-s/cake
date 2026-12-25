@@ -148,7 +148,7 @@ const RecentSessionButton = observer(function RecentSessionButton({
   return (
     <IconButton
       label={title}
-      tooltip={[title, project, integration?.name].filter(Boolean).join(" · ")}
+      tooltip={[title, project, integration?.name].filter(Boolean).join(", ")}
       ariaLabel={`Open ${title} in ${project}`}
       aria-description={integration && `Runs on ${integration.name}`}
       aria-current={active ? "page" : undefined}
