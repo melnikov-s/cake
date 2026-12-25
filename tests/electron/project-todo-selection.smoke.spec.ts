@@ -184,6 +184,9 @@ test("to-do text selection and copying do not activate rows or their controls", 
         .projects[0].todos.selectedId;
     await focus.press("Space");
     await expect(focus).toHaveAttribute("aria-pressed", "true");
+    // A focused row returns to all messages (889d00037).
+    await focus.press("Enter");
+    await expect(focus).toHaveAttribute("aria-pressed", "false");
     await focus.press("Enter");
     await expect(focus).toHaveAttribute("aria-pressed", "true");
     await row.getByRole("button", { name: `All messages: ${title}` }).press("Enter");

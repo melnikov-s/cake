@@ -194,9 +194,9 @@ for (const theme of ["light", "dark"] as const) {
               actionsBox.x + actionsBox.width,
               `${width}px: ${name} action group stays inside the row (${JSON.stringify(layout)})`,
             ).toBeLessThanOrEqual(rowBox.x + rowBox.width + 0.1);
-            // Actions sit in their own reserved grid column (3977f22d), so the title ends
-            // before them rather than running underneath a floating pill (769a863c).
-            expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(actionsBox.x);
+            // Actions float over the end of the title (b51e457ad), so the title keeps the row's width.
+            expect(titleBox.x + titleBox.width).toBeGreaterThan(actionsBox.x);
+            expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
             expect(attachBox.width).toBeGreaterThanOrEqual(24);
             expect(attachBox.height).toBeGreaterThanOrEqual(24);
             const alignment = await action.evaluate((element) => {

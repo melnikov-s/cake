@@ -5686,7 +5686,10 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
         "Cake Chat",
       );
       const artifact = header.getByRole("button", { name: `${count} artifacts`, exact: true });
-      const chats = header.getByRole("button", { name: "Side chats, 1 open", exact: true });
+      const chats = header.getByRole("button", {
+        name: "Conversation options (1 side chat)",
+        exact: true,
+      });
       await expect(artifact).toBeVisible({ timeout: 20_000 });
       if (count > 0)
         await expect(
@@ -5713,7 +5716,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
             fontWeight: getComputedStyle(badge).fontWeight,
             badgeHeight: b.height,
             iconSize: [icon.width, icon.height],
-            glyphVisibleBelowBadge: icon.bottom > b.bottom,
+            glyphBesideBadge: icon.right <= b.left,
             textFits:
               digits.left >= b.left &&
               digits.right <= b.right &&
@@ -5733,7 +5736,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
             }),
             width: t.width,
             height: t.height,
-            // Session counts stay entirely inside their fixed-width button.
+            // Session counts stay entirely inside their button, which widens to hold them.
             contained:
               b.left >= t.left &&
               b.right <= t.right &&
@@ -5749,18 +5752,18 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
               }),
           };
         });
-        expect(geometry.fontSize).toBe("10px");
+        expect(geometry.fontSize).toBe("14px");
         expect(geometry.fontWeight).toBe("600");
-        expect(geometry.badgeHeight).toBe(14);
+        expect(geometry.badgeHeight).toBe(20);
         expect(geometry.background).not.toMatch(/\/|rgba|transparent/);
-        // Counted triggers keep the shared 28px title-bar target.
-        expect(geometry.width).toBe(28);
+        // Counted triggers keep the shared 28px title-bar height.
+        expect(geometry.width).toBeGreaterThan(28);
         expect(geometry.height).toBe(28);
         expect(geometry.contained).toBe(true);
         expect(geometry.textFits).toBe(true);
         expect(geometry.separated).toBe(true);
         expect(geometry.iconSize).toEqual([18, 18]);
-        expect(geometry.glyphVisibleBelowBadge).toBe(true);
+        expect(geometry.glyphBesideBadge).toBe(true);
       }
       const layout = await header.evaluate((element) => {
         const group = element.querySelector('[data-slot="session-tools"]')!;
@@ -5777,7 +5780,6 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
         const d = divider.getBoundingClientRect();
         return {
           names: buttons.map((button) => button.getAttribute("aria-label")),
-          widths: bounds.map((b) => b.width),
           heights: bounds.map((b) => b.height),
           centers: bounds.map((b) => b.y + b.height / 2),
           gaps: bounds.slice(1).map((b, index) => b.left - bounds[index]!.right),
@@ -5792,14 +5794,12 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       });
       expect(layout.names).toEqual([
         `${count} artifacts`,
-        "Side chats, 1 open",
         "Terminal",
-        "Work log display options",
+        "Conversation options (1 side chat)",
       ]);
-      expect(layout.widths).toEqual([28, 28, 28, 28]);
-      expect(layout.heights).toEqual([28, 28, 28, 28]);
+      expect(layout.heights).toEqual([28, 28, 28]);
       expect(new Set(layout.centers).size).toBe(1);
-      expect(layout.gaps).toEqual([4, 4, 4]);
+      expect(layout.gaps).toEqual([2, 2]);
       expect(layout.fullyVisible).toBe(true);
       expect(layout.modesSeparate).toBe(true);
       expect(Math.abs(layout.modesCenter - layout.windowCenter)).toBeLessThanOrEqual(1);
@@ -5811,7 +5811,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       await page.keyboard.press("Escape");
       await expect(artifact).toBeFocused();
       await chats.click();
-      await expect(page.getByRole("dialog", { name: "Open side chats" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Conversation options" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(chats).toBeFocused();
       if (state === "hover") {
