@@ -12,8 +12,8 @@ export interface SettingsFieldProps {
 
 const controlWidths = {
   fit: "shrink-0",
-  field: "w-64 shrink-0 max-[620px]:w-full",
-  wide: "w-96 shrink-0 max-[620px]:w-full",
+  field: "w-full @min-[36rem]:w-64 @min-[36rem]:shrink-0",
+  wide: "w-full @min-[36rem]:w-96 @min-[36rem]:shrink-0",
   /** The control sits below the label at full width. */
   stacked: "w-full",
 } as const;
@@ -73,13 +73,13 @@ export const SettingsRow = observer(function SettingsRow({
     </div>
   );
   return (
-    <div id={id} className="scroll-mt-8 grid min-w-0 gap-2 px-3.5 py-2.5">
+    <div id={id} className="@container min-w-0 scroll-mt-8 px-3.5 py-2.5">
       <div
         className={cn(
-          "flex min-w-0 items-center justify-between gap-4",
-          control !== "fit" &&
-            !stacked &&
-            "max-[620px]:flex-col max-[620px]:items-stretch max-[620px]:gap-2",
+          "flex min-w-0",
+          control === "fit" || stacked
+            ? "items-center justify-between gap-4"
+            : "flex-col gap-2 @min-[36rem]:flex-row @min-[36rem]:items-center @min-[36rem]:justify-between @min-[36rem]:gap-4",
         )}
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -115,7 +115,7 @@ export const SettingsRow = observer(function SettingsRow({
         </div>
         {stacked ? action : field}
       </div>
-      {stacked && field}
+      {stacked && <div className="mt-2">{field}</div>}
     </div>
   );
 });

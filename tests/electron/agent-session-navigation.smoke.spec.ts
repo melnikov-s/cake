@@ -176,7 +176,7 @@ for (const { disabled, late } of [
         }
         if (disabled) {
           await openSettings(page);
-          await page.getByRole("button", { name: /^Agent Behavior and content$/ }).click();
+          await page.getByRole("button", { name: /^Agent$/ }).click();
           const toggle = page.getByRole("switch", { name: "Allow agent session navigation" });
           await expect(toggle).toBeChecked();
           await toggle.click();
@@ -232,7 +232,7 @@ for (const { disabled, late } of [
           await installLocalModelHttpGuard(application, origin);
           const restored = await application.firstWindow();
           await openSettings(restored);
-          await restored.getByRole("button", { name: /^Agent Behavior and content$/ }).click();
+          await restored.getByRole("button", { name: /^Agent$/ }).click();
           await expect(
             restored.getByRole("switch", { name: "Allow agent session navigation" }),
           ).not.toBeChecked();

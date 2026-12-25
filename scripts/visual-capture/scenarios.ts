@@ -1212,7 +1212,7 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
     await expect(key).toBeVisible();
     await expect(key).toHaveAttribute("type", "password");
     await expect(key).toHaveValue("");
-    await expect(page.getByText(/No key configured/)).toBeVisible();
+    await expect(page.getByText(/Will be encrypted/)).toBeVisible();
     if (state === "configured") {
       // Save a non-secret fixture locally; no voice refresh or provider request.
       await key.fill("visual-fixture-key");
@@ -1249,7 +1249,7 @@ const agentNavigationSettingsScenario: VisualCaptureScenario = {
   async prepare(page, state, application) {
     await assistantMarkdownCode.prepare(page, "default", application);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: /^Agent Behavior and content$/ }).click();
+    await page.getByRole("button", { name: /^Agent$/ }).click();
     const toggle = page.getByRole("switch", { name: "Allow agent session navigation" });
     await expect(toggle).toBeChecked();
     if (state === "disabled") {
@@ -1278,7 +1278,7 @@ const compactionSettingsScenario: VisualCaptureScenario = {
   async prepare(page, _state, application) {
     await assistantMarkdownCode.prepare(page, "default", application);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: /^Agent Behavior and content$/ }).click();
+    await page.getByRole("button", { name: /^Agent$/ }).click();
     const behavior = page.getByRole("region", { name: "Agent behavior" });
     await expect(behavior.getByRole("switch", { name: "Auto-compact" })).not.toBeChecked();
     await expect(behavior.getByRole("textbox", { name: /^Compaction reserve/ })).toHaveValue(

@@ -1034,14 +1034,14 @@ describe("App shell navigation workflow", () => {
       expect(frames.size).toBeGreaterThan(0);
       if (showSettings) {
         await fixture.user.click(settings());
-        expect(screen.getByRole("button", { name: /^Agent Behavior and content$/ })).toBeDefined();
+        expect(screen.getByRole("button", { name: /^Agent$/ })).toBeDefined();
       }
       // Complete the held native-focus/selection boundary, not an elapsed sleep.
       const pending = [...frames.values()];
       frames.clear();
       await act(async () => pending.forEach((frame) => frame(0)));
       if (showSettings) {
-        expect(screen.getByRole("button", { name: /^Agent Behavior and content$/ })).toBeDefined();
+        expect(screen.getByRole("button", { name: /^Agent$/ })).toBeDefined();
         await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
         await expectProjectChat("beta");
       } else await expectProjectChat("alpha");
