@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 export const IntegrationId = Schema.NonEmptyString.check(Schema.isTrimmed());
-export const IntegrationOptions = Schema.Record(Schema.String, Schema.Json);
+const IntegrationOptions = Schema.Record(Schema.String, Schema.Json);
 
 export const integrationSelectionFields = {
   integration: Schema.optionalKey(IntegrationId),

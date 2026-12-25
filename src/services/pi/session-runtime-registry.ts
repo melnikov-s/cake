@@ -29,7 +29,7 @@ import {
 import type { CakeSessionRuntime } from "./runtime/cake-session-runtime";
 import { runtimeOperation, sessionError } from "./session-runtime-operations";
 
-export const PiSessionCapabilityProfile = Schema.TaggedUnion({
+const PiSessionCapabilityProfile = Schema.TaggedUnion({
   AutomationSession: {},
   ProjectSession: {},
   CakeChatSession: {},

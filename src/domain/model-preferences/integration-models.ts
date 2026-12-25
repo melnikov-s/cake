@@ -113,7 +113,7 @@ export const listIntegrationModels = Effect.fn("Models.list")((
   return refresh ? models.pipe(Effect.ensuring(announceCatalogChange())) : models;
 });
 
-export function nativeSelection(selection: ModelSelection): NativeSelection {
+function nativeSelection(selection: ModelSelection): NativeSelection {
   const options =
     (selection.integration ?? "pi") === "pi"
       ? {

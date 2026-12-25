@@ -7,9 +7,9 @@ import { spawn } from "node:child_process";
 const SENTINEL = "__CAKE_PATH__";
 const PRINT_PATH_SCRIPT = `printf "${SENTINEL}%s${SENTINEL}" "$PATH"`;
 const MACOS_FALLBACK_PATH_ENTRIES = ["/opt/homebrew/bin", "/usr/local/bin"] as const;
-export const SHELL_PATH_TIMEOUT_MS = 2_500;
+const SHELL_PATH_TIMEOUT_MS = 2_500;
 
-export type ShellPathResult =
+type ShellPathResult =
   | { readonly kind: "resolved"; readonly path: string }
   | { readonly kind: "failed"; readonly reason: string };
 
