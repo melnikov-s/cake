@@ -6,7 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../fixtures/window-state";
 
-test("centers the project rail's heading and rows until they need to scroll", async () => {
+test("keeps the project rail's heading and rows under the top actions and scrolls them when they overflow", async () => {
   test.setTimeout(90_000);
   const temporary = await mkdtemp(join(tmpdir(), "cake-project-rail-layout-"));
   const cakeHome = join(temporary, "cake-home");
@@ -100,10 +100,12 @@ test("centers the project rail's heading and rows until they need to scroll", as
         bottom: viewport!.y + viewport!.height - (end!.y + end!.height),
       };
     };
-    const expectCentered = async () => {
+    // The group starts below the actions' divider; spare height stays under its last row.
+    const expectAtTop = async () => {
       const { top, bottom } = await slack();
       expect(top).toBeGreaterThan(0);
-      expect(Math.abs(top - bottom)).toBeLessThanOrEqual(1);
+      expect(top).toBeLessThanOrEqual(8);
+      expect(bottom).toBeGreaterThan(0);
       return (await heading.boundingBox())!.y;
     };
     const capture = async (name: string) => {
@@ -120,16 +122,15 @@ test("centers the project rail's heading and rows until they need to scroll", as
         buttons.map((button) => button.getAttribute("aria-label")),
       ),
     ).toEqual(names.map((name) => `Open Project Chat for ${name}`));
-    const roomy = await expectCentered();
+    const roomy = await expectAtTop();
     await capture("fit");
 
     await resize(700);
-    expect(await expectCentered()).toBeLessThan(roomy);
+    expect(await expectAtTop()).toBe(roomy);
 
     await resize(560);
-    const { top, bottom } = await slack();
-    expect(Math.abs(top)).toBeLessThanOrEqual(1);
-    expect(bottom).toBeLessThan(0);
+    expect((await heading.boundingBox())!.y).toBe(roomy);
+    expect((await slack()).bottom).toBeLessThan(0);
     await expect(first).toBeInViewport({ ratio: 1 });
     await expect(last).not.toBeInViewport();
     await expect(fixedActions).toHaveCount(7);
@@ -157,7 +158,7 @@ test("centers the project rail's heading and rows until they need to scroll", as
     expect(await actionBounds()).toEqual(fixed);
 
     await resize(800);
-    expect(await expectCentered()).toBe(roomy);
+    expect(await expectAtTop()).toBe(roomy);
   } finally {
     await application.close();
     await rm(temporary, { recursive: true, force: true });
