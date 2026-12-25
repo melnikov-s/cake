@@ -181,12 +181,12 @@ projections needed by a surface. References do not transfer ownership.
   Parent anchors, handles, and projections do not merge transcript ownership.
   Permanent-chat implementation/code changes default to `sessions.create`: fresh
   independent Project Sessions with scoped tasks, meaningful context and managed
-  worktrees, never family children. Useful-context investigation with implementation
-  not yet clear uses `sessions.fork`: agent-owned read-only context-forked subagents,
-  never human Side Chats. Fork describes context inheritance, not role or ownership.
-  Needed code changes require findings handed off to a fresh Project Session.
-  Fresh-context subagents require an explicit request; context forks are allowed subagents.
-  Requested different models use fresh-context investigators directly.
+  worktrees, never family children. Research uses `subagents.start`: a fresh read-only
+  subagent with a self-contained brief, without a user request. `sessions.fork` is for
+  investigation that needs more context than a brief can carry: an agent-owned read-only
+  context-forked subagent, never a human Side Chat. Fork describes context inheritance,
+  not role or ownership. Needed code changes require findings handed off to a fresh
+  Project Session.
   The integration forks the chat's session after a completed reply, and the worker keeps its
   prompt and tools, so that it reuses the prompt cache. Its first message says that it is now
   a read-only subagent, and file edits are refused when they run. Without a fork, the worker
@@ -194,8 +194,8 @@ projections needed by a surface. References do not transfer ownership.
   in initialPrompt. No Discussion record, message anchor, pane, tab or merge-history
   affordance is created. Public handles, recovery, exact result links, notification/reply
   delivery and idle cleanup use the existing subagent lifecycle. Unsupported hosts fail
-  visibly, never fall back to a Side Chat. Notification is the default; reply is for
-  owed answers/dependencies.
+  visibly, never fall back to a Side Chat. Reply is for a waiting user or dependent work;
+  notification is for background work.
   Existing wrongly-created task Side Chats are preserved, not migrated or interrupted.
   Native Side Chat IDs resolve through their saved Discussion
   owner, not the Project Session catalog: exact messages, stop, metadata and navigation

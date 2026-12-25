@@ -218,6 +218,8 @@ export interface CakeSessionRuntimeOptions {
   ephemeral?: boolean;
   /** Fresh project resources/MCP with investigation-only instructions and no edit/write tools. */
   projectInvestigation?: boolean;
+  /** A permanent chat's investigator: integrations refuse its edits. Pi gets no edit tools. */
+  readOnly?: boolean;
   /** Project investigators only: replace the investigation-only policy with scoped mutation mode. */
   allowMutations?: boolean;
   /**

@@ -1993,11 +1993,9 @@ describe("Cake Chat project investigators", () => {
           assert.equal(options.ephemeral, undefined);
           assert.equal(options.projectInvestigation, undefined);
           assert.deepEqual(options.tools, ["read", "bash", "message_parent"]);
-          assert.match(options.isolatedSystemPrompt ?? "", /No project resources, MCP/);
-          assert.match(
-            options.isolatedSystemPrompt ?? "",
-            /no guaranteed web\/search|No project resources, MCP or guaranteed web\/search/,
-          );
+          assert.equal(options.readOnly, true);
+          assert.match(options.isolatedSystemPrompt ?? "", /No project resources/);
+          assert.match(options.isolatedSystemPrompt ?? "", /use your search and fetch tools/);
           assert.match(options.isolatedSystemPrompt ?? "", /Investigations only/);
           assert.doesNotMatch(options.isolatedSystemPrompt ?? "", /Mutation mode/);
           assert.equal(receipt.projectPath, undefined);
@@ -2049,6 +2047,7 @@ describe("Cake Chat project investigators", () => {
           assert.ok(projectOptions);
           assert.equal(projectOptions.projectInvestigation, true);
           assert.equal(projectOptions.allowMutations, true);
+          assert.equal(projectOptions.readOnly, undefined);
           assert.equal(projectOptions.tools, undefined);
           assert.match(
             (yield* Ref.get(fixture.childPrompts)).find(
@@ -2073,6 +2072,7 @@ describe("Cake Chat project investigators", () => {
           );
           assert.ok(researchOptions);
           assert.equal(researchOptions.allowMutations, undefined);
+          assert.equal(researchOptions.readOnly, undefined);
           assert.deepEqual(researchOptions.tools, ["read", "bash", "message_parent"]);
           assert.match(researchOptions.isolatedSystemPrompt ?? "", /Mutation mode/);
           assert.match(

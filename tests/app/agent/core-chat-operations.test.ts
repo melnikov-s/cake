@@ -8,6 +8,7 @@ import {
   PROJECT_TODO_CREATION_RULE,
 } from "../../../src/contracts/projects/project-todos";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
+import { createAgentControlOperations } from "../../../src/domain/subagents/cake-subagent-operations";
 import { createMessageOperations } from "../../../src/domain/conversations/cake-message-operations";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
 import { createWidgetAttachmentOperations } from "../../../src/domain/widgets/cake-widget-attachment-operations";
@@ -22,13 +23,31 @@ const unused = async (): Promise<never> => {
   throw new Error("Reference generation must not execute controls");
 };
 const attachWidget = vi.fn(async () => ({ attached: true }));
+const configuration = {
+  provider: "test",
+  modelId: "test",
+  thinkingLevel: "off",
+  fastMode: false,
+} as const;
 const operations = new CakeOperationRegistry([
-  ...createGlobalControlOperations({ tools: cakeChatControlTools(), invoke: unused }, () => ({
-    provider: "test",
-    modelId: "test",
-    thinkingLevel: "off",
-    fastMode: false,
-  })),
+  ...createAgentControlOperations(
+    {
+      run: unused,
+      start: unused,
+      parallel: unused,
+      prompt: unused,
+      wait: unused,
+      abort: unused,
+      close: unused,
+    },
+    () => "cake-chat",
+    () => configuration,
+    true,
+  ),
+  ...createGlobalControlOperations(
+    { tools: cakeChatControlTools(), invoke: unused },
+    () => configuration,
+  ),
   ...createProjectTodoOperations({
     select: unused,
     list: unused,
@@ -86,6 +105,10 @@ describe("core coordinator calling reference", () => {
     expect(line("sessions.fork")).toBe(
       'sessions.fork {workspacePath, name, initialPrompt, worktreeName, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',
     );
+    expect(line("subagents.start")).toBe(
+      'subagents.start {task, projectPath?, continuation?:"none"|"resume", todoId?}',
+    );
+    expect(line("subagents.follow-up")).toBe("subagents.follow-up {handleId, text}");
     expect(line("sessions.send")).toContain('delivery?:"fyi"|"prompt"|"steer"|"queue"');
     expect(line("sessions.send")).toContain("sessionId");
     expect(line("sessions.send")).not.toContain("sessionId?");
@@ -171,7 +194,6 @@ describe("core coordinator calling reference", () => {
     expect(assembled.split(PROJECT_TODO_AUTO_COMPLETION_RULE)).toHaveLength(2);
     expect(prompt.match(/sessions\.create \{/g)).toHaveLength(1);
     for (const specialist of [
-      "subagents.start {",
       "widgets.present {",
       "settings.window.update {",
       "Input schema:",
@@ -196,6 +218,7 @@ describe("core coordinator calling reference", () => {
       for (const command of [
         "sessions.create",
         "sessions.fork",
+        "subagents.start",
         "todos.create",
         "todos.update",
         "sessions.send",

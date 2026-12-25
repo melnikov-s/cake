@@ -387,7 +387,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         emit: rawEmit,
         ...(retain ? { replaceNativeRef } : null),
         ...(runtime.fork ? { fork: true } : null),
-        ...(runtime.fork?.readOnly || runtime.chatSource?.editsFiles === false
+        ...(runtime.readOnly || runtime.fork?.readOnly || runtime.chatSource?.editsFiles === false
           ? { readOnly: true }
           : null),
         ...(runtime.chatSource

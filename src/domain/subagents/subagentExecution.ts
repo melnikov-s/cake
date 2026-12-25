@@ -472,6 +472,10 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
               allowMutations: prepared.input.allowMutations,
             }
           : { tools: [...tools] }),
+        ...(prepared.parent.options.profile._tag === "CakeChatSession" &&
+        !prepared.input.allowMutations
+          ? { readOnly: true }
+          : null),
         messageParent: parentMessage,
         // A fork sends the same request as its parent, so it needs what shaped that request.
         ...(forked

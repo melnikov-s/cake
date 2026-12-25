@@ -1243,6 +1243,61 @@ const betweenAgents = Effect.gen(function* () {
   step("withheld report");
 });
 
+/** A question starts a fresh subagent, and its report starts the answer without the user. */
+const freshSubagents = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const memory = yield* ChatMemoryStorage;
+  const login = "00000000-0000-4000-8000-0000000000b1";
+  const records = memory
+    .subjectRecords({ subjectId: login, limit: 50 })
+    .pipe(Effect.map((found) => found.records));
+  unscripted = "It loads every user first.";
+  for (const [name, configuration] of [
+    ["Pi", first],
+    ["Claude", claude],
+  ] as const) {
+    yield* chat.applyConfiguration(choose(configuration));
+    const task = `Find out why the login page is slow on ${name}.`;
+    const start = {
+      command: "subagents.start",
+      input: { task, projectPath: project, todoId: login, continuation: "resume" },
+    };
+    const before = (yield* records).length;
+    if (configuration === first) script.push({ reply: fixtureCakeCall("research", start) });
+    const text = configuration === first ? "Why is it slow?" : `Call ${JSON.stringify(start)}`;
+    yield* sessionChats.deliver(
+      { sessionId: chatId, text, attachments: [], renderUserMessageAsMarkdown: false },
+      "prompt",
+      "human",
+    );
+    const said = (yield* until(`the answer on ${name}`, records, (all) => {
+      const report = all.findIndex(
+        ({ _tag, message }, index) =>
+          index >= before && _tag === "Agent" && message.direction === "received",
+      );
+      return report >= 0 && all.length > report + 1;
+    })).slice(before);
+    const [asked, answered] = said.flatMap(({ _tag, message }) =>
+      _tag === "Agent" ? [message] : [],
+    );
+    assert.ok(asked && answered);
+    assert.deepEqual([asked.direction, asked.text], ["sent", task]);
+    // The fake Claude repeats what it was asked.
+    assert.ok(answered.text.includes(configuration === first ? unscripted : task));
+    assert.equal(answered.agent, asked.agent);
+    assert.match(answered.agent, /^cake:\/\/subagent\//);
+    yield* messageReferences.read({ ref: answered.ref });
+    const last = said.at(-1);
+    assert.ok(last?._tag !== "Agent" && last?.message.role === "assistant");
+    assert.equal(
+      said.filter((item) => item._tag !== "Agent" && item.message.role === "user").length,
+      1,
+    );
+    yield* idle;
+    step(`fresh subagent on ${name}`);
+  }
+});
+
 const commentOn = (selectedText: string, comment?: string) => ({
   id: crypto.randomUUID(),
   messageId: "answer",
@@ -2232,6 +2287,8 @@ try {
     await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "agents") {
     await backend(betweenAgents);
+  } else if (process.env.CAKE_TEST_PART === "fresh subagents") {
+    await backend(freshSubagents);
   } else if (process.env.CAKE_TEST_PART === "claude-limit") {
     await backend(claudeLimit);
     await backend(claudeLimitRestarted);

@@ -2026,6 +2026,38 @@ it.live.each([{ source: "open" }, { source: "closed" }])(
     }),
 );
 
+it.live("refuses edits in a fresh read-only session, such as a chat's investigator", () =>
+  Effect.gen(function* () {
+    const { root, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const { runtime, ...rest } = options({
+          cwd: root,
+          sessionId: "investigator",
+          sessionDir: join(root, "sessions"),
+          agentDir: join(root, "agent"),
+          newSession: true,
+          initialConfiguration: configuration,
+          readOnly: true,
+        });
+        const session = yield* (yield* CakeSessionRuntimes).acquire({ ...rest, runtime });
+        const settled = yield* session.lifecycle.pipe(
+          Stream.filter((event) => event._tag === "TurnSettled"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* session.prompt("Fix the greeting");
+        yield* Fiber.join(settled);
+        const edit = (yield* session.snapshot()).parts.find(
+          (part) => part.kind === "tool" && part.name === "edit",
+        );
+        expect(edit).toMatchObject({ state: "error" });
+        expect(JSON.stringify(edit)).toContain("This session is read-only");
+      }),
+    );
+  }),
+);
+
 it.live("goes on with a read-only fork from the parent's session, prompt and tools", () =>
   Effect.gen(function* () {
     const { root, fake, cake } = yield* setup();

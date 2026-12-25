@@ -27,8 +27,8 @@ export function researchSystemPrompt(options: CakeChatWorkerPromptOptions): stri
   const cakeTools = options.cakeTools ?? true;
   return renderPromptTemplate(researchPromptTemplate, {
     toolAccess: cakeTools
-      ? "Use read/bash/message_parent; cake reads only explicitly shared attachments/message refs."
-      : "Use only your own tools.",
+      ? "cake reads only explicitly shared attachments/message refs."
+      : "Cake tools are unavailable.",
     mutationPolicy: workerMutationPolicy(options),
     blockerPolicy: cakeTools
       ? "message_parent: blockers/questions only."

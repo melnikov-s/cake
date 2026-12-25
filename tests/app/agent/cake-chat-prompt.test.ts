@@ -20,6 +20,20 @@ describe("compact Cake Chat guidance", () => {
     expect(coordinatorSystemPrompt("", "/docs")).toContain("Project Chat stays read-only");
   });
 
+  it.each([
+    ["Project Chat", prompt],
+    ["global Cake Chat", coordinatorSystemPrompt("", "/docs", "", true)],
+  ])("tells %s to hand research to a fresh subagent without being asked", (_, generated) => {
+    expect(generated).toContain("Subagent, without being asked: web research");
+    expect(generated).toContain("Default: subagents.start, a fresh read-only investigator");
+    expect(generated).toContain(
+      'waiting for the answer is an immediate dependency: continuation "resume"',
+    );
+    expect(generated).toContain("give the user the answer, not a notice");
+    expect(generated).toContain("only when a brief can't carry what is needed");
+    expect(generated).not.toMatch(/explicit request|notification by default/);
+  });
+
   it("links the task guide and carries no summarizer rules", () => {
     expect(prompt).toContain("/cake/docs/index.md");
     expect(prompt).not.toContain("Compaction:");

@@ -16,6 +16,8 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
   };
   if (add("sessions.create", ["worktreeName", "model", "resultDelivery", "todoId"]))
     lines.push(`model: ${integrationModelGuidance}`);
+  add("subagents.start", ["projectPath", "continuation", "todoId"]);
+  add("subagents.follow-up");
   if (add("sessions.fork", ["resultDelivery", "todoId"]))
     lines.push("Fork: include unfinished-exchange specifics in initialPrompt.");
   add("todos.list", ["state", "query", "limit", "offset"]);
