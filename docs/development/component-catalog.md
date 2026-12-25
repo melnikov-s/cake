@@ -18,7 +18,7 @@ See `AGENTS.md` for renderer implementation rules.
 | [Switch](../../src/renderer/components/ui/switch.tsx), [SegmentedControl](../../src/renderer/components/ui/segmented-control.tsx)                                       | Boolean settings and mutually exclusive choices.                                                                      |
 | [Slider](../../src/renderer/components/ui/slider.tsx), [SettingSlider](../../src/renderer/components/ui/setting-slider.tsx)                                             | Range input; SettingSlider aligns value and explanation, stacking controls below text in narrow containers.           |
 | [Chip](../../src/renderer/components/ui/chip.tsx), [DismissibleChip](../../src/renderer/components/ui/dismissible-chip.tsx)                                             | Compact actions; independent primary and removal actions without nested buttons.                                      |
-| [Badge](../../src/renderer/components/ui/badge.tsx), [Callout](../../src/renderer/components/ui/callout.tsx)                                                            | Status and explanatory feedback.                                                                                      |
+| [Badge](../../src/renderer/components/ui/badge.tsx), [Callout](../../src/renderer/components/ui/callout.tsx)                                                            | Status and explanatory feedback. Keep Badge for exceptions.                                                           |
 | [DisclosureTrigger](../../src/renderer/components/ui/disclosure-trigger.tsx)                                                                                            | Expand/collapse actions.                                                                                              |
 | [Dialog](../../src/renderer/components/ui/dialog.tsx), [Popover](../../src/renderer/components/ui/popover.tsx), [Tooltip](../../src/renderer/components/ui/tooltip.tsx) | Shared overlay behavior rather than feature-local substitutes.                                                        |
 | [FatalErrorSurface](../../src/renderer/components/ui/fatal-error-surface.tsx)                                                                                           | Non-dismissible fatal diagnostics in Chromium's modal top layer, above ordinary portals and stacking contexts.        |
@@ -48,6 +48,14 @@ See `AGENTS.md` for renderer implementation rules.
 [`ContextMenu`](../../src/renderer/components/ui/context-menu.tsx) composes `Popover` and `Button` for pointer/keyboard context actions, expandable submenus and in-place interactive panels.
 
 [`Calendar`](../../src/renderer/components/ui/calendar.tsx) wraps React DayPicker with Cake buttons and theme tokens, following shadcn’s calendar approach. [`DateTimePicker`](../../src/renderer/components/ui/date-time-picker.tsx) combines it with separate local date/time inputs; callers own validation and conversion to an instant.
+
+[`HelpTip`](../../src/renderer/components/ui/help-tip.tsx) puts a secondary explanation behind an info button that opens on hover, keyboard focus or click. Never put a warning in it.
+
+[`MetaList`](../../src/renderer/components/ui/meta-list.tsx) lays out short facts separated by space and skips empty items. Join facts with commas in tooltips, native options and accessible names.
+
+[`SettingsSection` and `SettingsGroup`](../../src/renderer/components/settings/settings-section.tsx) own a settings heading and its one bordered surface. [`SettingsRow`](../../src/renderer/components/settings/settings-row.tsx) connects a label, description, help and error to a control, and stacks the control when the row is narrow. `SettingsToggle`, `SettingsTextField`, `SettingsLinesField` and `SettingsPromptField` build on it.
+
+[`artifactKindLabel`](../../src/renderer/lib/artifact-kind.ts) names each artifact kind.
 
 [`SearchInput`](../../src/renderer/components/ui/search-input.tsx) composes `Input` with a search icon, accessible clear action and Escape-to-clear. Callers own the query and filtering, and may pass input attributes such as combobox semantics and a key handler that runs after Escape-to-clear.
 

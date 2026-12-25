@@ -56,7 +56,8 @@ and focus states in both themes.
 
 Use the native macOS font stacks: `font-sans` (`SF Pro Text` / `-apple-system`)
 for interface controls and prose, `font-display` (`SF Pro Display`) for surface
-titles, and `font-mono` (`SF Mono`) for code, paths, and technical metadata.
+titles, and `font-mono` (`SF Mono`) only for literal machine text such as code,
+paths, commands, and identifiers. Counts, times, and labels use `font-sans`.
 Subtle negative letter-spacing on compact controls and `tabular-nums` on
 counters, timestamps, and metrics maintain native desktop poise.
 
@@ -228,9 +229,14 @@ variants. Compose existing primitives before adding a genuinely new pattern.
 focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
   raised `bg-card` active thumb; `Switch` uses an accent-filled active track with
   a crisp white thumb.
-- **Feedback:** Use `Badge`, `Callout`, and `LoadingState` to present compact
-  status pills, hairline-bordered callouts, and pending work without decorative
-  banners.
+- **Settings:** Build pages from `SettingsSection`, `SettingsGroup`, and
+  `SettingsRow`. A group owns the only border; rows inside it use hairline
+  dividers, and an expanded editor uses a muted fill instead of a second border.
+- **Feedback:** Use `Callout` for a message the user must notice and
+  `LoadingState` for pending work. Callouts use a tinted fill and an icon, with no
+  accent bar. Keep `Badge` for an exception such as an error or an override; show
+  ordinary facts as muted text in a `MetaList`. Use `StatusDot` for live state; it
+  pulses only while work is running.
 - **Conversation:** Every chat surface uses the shared
   [Chat](src/renderer/components/chat.tsx). Preserve the distinction between
   user messages, assistant reading surfaces, tool activity, and inspectable
@@ -241,6 +247,20 @@ focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
   translucent overlays (`Dialog`, `Popover`, `Tooltip`, `SidePanel`). Show rich
   content when it helps the task, not to replace a clear conversational answer
   with extra chrome.
+
+## Interface text
+
+Leave out text the user can act without. Use one term for each concept and say what
+a button does. A setting keeps a visible description only when its label is not
+enough; put a secondary explanation in `HelpTip`, which opens by hover, keyboard
+focus, or click. Warnings about cost, privacy, or data loss stay visible.
+
+State each fact once on a page. Separate facts with space in a layout and with
+commas in a tooltip, native option, or accessible name, never with a dot or slash
+between them.
+
+Chat history loads as the user scrolls. Any other long list shows its first items
+and a "Show more" button.
 
 ## Do's and Don'ts
 
@@ -258,6 +278,7 @@ focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
   and the [verification guide](docs/development/agent-verification.md) for behavior.
 - Don't use oversized web-marketing typography, bloated control heights, or
   heavy card-in-card drop shadows for ordinary workspace layout.
+- Don't use colored left borders, sparkle icons, or decorative share bars.
 - Don't hard-code a feature palette, add decorative fonts, or duplicate token
   values here as a second theme source.
 - Don't build feature-local substitutes for shared controls or conversation UI.
