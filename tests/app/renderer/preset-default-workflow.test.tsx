@@ -156,6 +156,9 @@ describe("Default presets in the model picker", () => {
     using test = setup();
     await test.openList();
     await test.user.click(defaultButton("GPT: Use as default"));
+    // The list must not take focus back a frame after it opened.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(screen.getByRole("menu").contains(document.activeElement)).toBe(true);
     await test.user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(defaultButton("GPT: Use as default"));

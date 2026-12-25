@@ -424,13 +424,16 @@ export const ModelPicker = observer(function ModelPicker({
     if (!open || preview || (!focusOnOpen && !viewChanged)) return;
     // The portal is initially hidden while PopoverContent positions it. Focus
     // after that layout commits, including keyboard opens directly into search.
+    const focusTarget = () =>
+      view === "models"
+        ? searchRef.current
+        : view === "configure"
+          ? configureBackRef.current
+          : null;
+    // A control that already took focus must not take it back from what the user opens next.
+    if (document.activeElement === focusTarget()) return;
     const frame = requestAnimationFrame(() => {
-      const target =
-        view === "models"
-          ? searchRef.current
-          : view === "configure"
-            ? configureBackRef.current
-            : null;
+      const target = focusTarget();
       if (target && document.activeElement !== target) target.focus();
     });
     return () => cancelAnimationFrame(frame);
