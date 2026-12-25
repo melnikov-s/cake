@@ -27,6 +27,8 @@ const interrupted = "[Request interrupted by user";
 const finalReasons = ["end_turn", "stop_sequence", "refusal"];
 const continues = ["tool_use", "pause_turn"];
 
+const errorNotice = (uuid: string) => `${uuid}:error`;
+
 /** The same text for the same arguments, whatever order their keys are in. */
 const canonical = (value: Schema.Json | undefined): string =>
   JSON.stringify(value, (_key, item: Schema.Json) => {
@@ -245,6 +247,11 @@ export class Conversation {
   clearNotice(id: string) {
     this.#parts.delete(id);
   }
+  /** Takes back the notice for an error that Claude Code reported in place of a reply. */
+  removeError(uuid: string): readonly string[] {
+    const id = errorNotice(uuid);
+    return this.#parts.delete(id) ? [id] : [];
+  }
 
   /** Takes back a message that Claude Code never received. What followed it stays. */
   withdraw(uuid: string, turnId: string) {
@@ -398,7 +405,7 @@ export class Conversation {
       return [
         this.#put({
           kind: "notice",
-          id: `${uuid}:error`,
+          id: errorNotice(uuid),
           tone: "error",
           title: "Claude couldn’t reply",
           detail,

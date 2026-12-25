@@ -217,7 +217,7 @@ const settingsCatalogOperations = [
     SettingsUpdateOutput,
     [
       "Only when the user asks. Invalid values fail without changes. Prompts accept null to restore the default.",
-      "cakeChat.contextLimitTokens returns effective; in a permanent chat effective.thisChat is its real limit (min of the setting and model window minus output reserve). Pi changes reload sessions when idle.",
+      "cakeChat.contextLimitTokens returns effective; in a permanent chat effective.thisChat is its real limit (the setting, or the model window minus room for one more step if that is less). Pi changes reload sessions when idle.",
     ],
   ),
 ] as const;

@@ -49,7 +49,7 @@ export const UtilityModel = Schema.Struct({
 });
 
 export const CakeChatPreferences = Schema.Struct({
-  /** Absent uses the 300k-token default, capped by the selected model window. */
+  /** Absent uses the 300k-token default, or less if the model window is too small for it. */
   contextLimitTokens: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 2_048, maximum: 2_000_000 })),
   ),

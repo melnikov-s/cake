@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stripChatContext, withChatContext } from "../../../src/contracts/cake-chats/chat-context";
 import type { ChatNote } from "../../../src/contracts/cake-chats/chat-memory";
-import { sessionEnd } from "../../../src/utils/chat-session-end";
+import { activeContextLimit, sessionEnd } from "../../../src/utils/chat-session-end";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import {
   carriedWork,
@@ -67,6 +67,16 @@ describe("when a permanent chat starts a new session", () => {
       "context-limit",
     );
     expect(end({ usage: { context: context(200_000, 200_000) } })).toBe("context-limit");
+  });
+  it("leaves room for one more step below the model's window", () => {
+    expect(activeContextLimit(undefined)).toBe(300_000);
+    expect(activeContextLimit(undefined, 1_000_000)).toBe(300_000);
+    expect(activeContextLimit(1_000_000, 1_000_000)).toBe(950_000);
+    expect(activeContextLimit(undefined, 200_000)).toBe(150_000);
+    expect(activeContextLimit(undefined, 128_000)).toBe(96_000);
+    expect(activeContextLimit(32_000, 128_000)).toBe(32_000);
+    expect(end({ usage: { context: context(149_999, 200_000) } })).toBeUndefined();
+    expect(end({ usage: { context: context(150_000, 200_000) } })).toBe("context-limit");
   });
 });
 

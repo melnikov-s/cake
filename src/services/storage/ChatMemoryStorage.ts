@@ -66,6 +66,8 @@ export class ChatMemoryStorage extends Context.Service<
     readonly sourceSetup: (sessionId: string) => Result<ChatSourceSetup | undefined>;
     /** What a running session has been told since it started, so that a restart remembers it. */
     readonly saveGuidance: (sessionId: string, guidance: ChatGuidance) => Result<void>;
+    /** The reply that a session was started to finish, or undefined if it never got the request. */
+    readonly saveContinues: (sessionId: string, turnId: string | undefined) => Result<void>;
     /** The model chosen for a chat, which its next message uses. */
     readonly chooseConfiguration: (
       scope: ChatScope,
@@ -495,6 +497,16 @@ function makeOperations(db: DatabaseSync) {
         "UPDATE sources SET setup = json_set(setup, '$.guidance', json(?)) WHERE session_id = ?",
       ).run(JSON.stringify(guidance), sessionId);
     },
+    saveContinues(sessionId: string, turnId: string | undefined) {
+      if (turnId === undefined)
+        db.prepare(
+          "UPDATE sources SET setup = json_remove(setup, '$.continues') WHERE session_id = ?",
+        ).run(sessionId);
+      else
+        db.prepare(
+          "UPDATE sources SET setup = json_set(setup, '$.continues', ?) WHERE session_id = ?",
+        ).run(turnId, sessionId);
+    },
     chooseConfiguration(
       { chatId, sideChatId }: ChatScope,
       configuration: SessionChatConfiguration,
@@ -838,6 +850,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         source: effect("source"),
         sourceSetup: effect("sourceSetup"),
         saveGuidance: effect("saveGuidance"),
+        saveContinues: effect("saveContinues"),
         chooseConfiguration: effect("chooseConfiguration"),
         chosenConfiguration: effect("chosenConfiguration"),
         changes: (chatId) =>

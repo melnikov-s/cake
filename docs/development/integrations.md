@@ -75,7 +75,7 @@ The built-in Claude integration (`cake.claude`) runs Project Sessions on the `cl
 
 Cake looks for `claude` on the login shell's `PATH`, then in `~/.local/bin` and `~/.claude/local`. To use one exact program, set `CAKE_CLAUDE_EXECUTABLE` to its path.
 
-A company can install a launcher named `claude` that adds settings of its own, such as a proxy and extra models. Cake therefore passes no settings when it starts Claude Code: the two would clash, or the launcher would drop its own. Cake applies the one setting it needs right after the start, before the first message.
+A company can install a launcher named `claude` that adds settings of its own, such as a proxy and extra models. Cake therefore passes no settings when it starts Claude Code: the two would clash, or the launcher would drop its own. Cake applies what it needs right after the start, before the first message: reading `AGENTS.md`, and in a permanent chat no automatic compaction.
 
 **Who pays.** `ANTHROPIC_API_KEY` outranks a subscription in Claude Code, so Cake never passes on the one in its environment. To use a key on purpose, set it in Claude Code's own settings, for example with `apiKeyHelper`. The account row then says so.
 
@@ -332,6 +332,8 @@ A fork is a copy of a session that goes on by itself, with everything the origin
 **Refuse edits when they run.** `OpenSessionRequest.readOnly` comes with a read-only fork and with every session of a Project Chat. A fork still offers the editing tools, because removing them would change the prompt. Pi blocks `edit` and `write` in a `tool_call` handler. Claude refuses `Edit`, `MultiEdit`, `Write` and `NotebookEdit` in a `PreToolUse` hook. Antigravity answers a request to edit, delete or move a file with its refusal, so it covers only the tools for which `agy` asks permission; it therefore does not declare `capabilities.readOnly`. None of them checks what a shell command does; the prompt or the first message tells the agent not to change files that way.
 
 **Refuse changes for a while.** `OpenSessionRequest.refusal` comes with every session of a permanent chat. It answers with a reason while the agent discusses a to-do that the user opened from Recommended next, until the user says something. Pi and Claude then run only tools that read, and Antigravity refuses shell commands and file changes. Cake refuses its own operations by itself, except `todos.read`, `messages.read` and the ones that read chat memory.
+
+**Let Cake start the context over.** `OpenSessionRequest.continueElsewhere` comes with every session of a permanent chat. Turn off the agent's own compaction for it, and ask after each step of a reply that has more to do. If the answer is true, settle the turn as complete without another request; Cake finishes the reply in a new session. Pi asks in its turn hook. Claude asks in a `PostToolBatch` hook, which runs when the results of a step are saved but not sent yet. Claude also asks with `exceeded` when Claude Code or the model refused a request as too long. Antigravity does not ask.
 
 **When a fork is not possible,** a permanent chat starts the new session from [chat memory](../architecture/cake-storage.md#permanent-chat-memory) instead: another integration or model, no `fork` or `readOnly`, no saved reply yet, or a copy that failed. `forkChat` in `src/domain/cake-chats/chatForks.ts` decides that and logs the reason.
 

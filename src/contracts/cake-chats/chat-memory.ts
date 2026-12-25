@@ -86,7 +86,7 @@ export const ChatSourceSetup = Schema.Struct({
   /** The parts of it that can change while the session lives, by name. */
   guidance: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   configuration: Schema.optionalKey(SessionChatConfiguration),
-  /** Set when it was started to finish a reply. Its first message repeats that turn's request. */
+  /** Set when it finishes a reply. Its first message repeats that turn's request. */
   continues: Schema.optionalKey(identity),
 });
 export interface ChatSourceSetup extends Schema.Schema.Type<typeof ChatSourceSetup> {}

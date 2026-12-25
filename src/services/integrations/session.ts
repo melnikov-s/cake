@@ -379,7 +379,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ...(runtime.fork?.readOnly || runtime.chatSource?.editsFiles === false
           ? { readOnly: true }
           : null),
-        ...(runtime.chatSource ? { refusal: runtime.chatSource.refusal } : null),
+        ...(runtime.chatSource
+          ? {
+              refusal: runtime.chatSource.refusal,
+              continueElsewhere: runtime.chatSource.continueElsewhere,
+            }
+          : null),
       });
       if (retain && capabilities?.queue && !opened.queue) {
         const hosted = withHostQueue(opened, receive, {

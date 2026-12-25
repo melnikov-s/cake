@@ -23,8 +23,8 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <strong className="text-xs font-medium text-foreground">Active context limit</strong>
             <small className="text-xs text-muted-foreground">
-              Reset at this limit or the model window minus output room, whichever is smaller. Both
-              permanent chats use topics and original messages for recall.
+              Start a new context at this limit, or 50,000 tokens below the model window if that is
+              less. Windows under 200,000 tokens keep a quarter free.
             </small>
           </span>
           <Select

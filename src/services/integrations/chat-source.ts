@@ -1,4 +1,5 @@
 import type { ExplicitCakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
+import type { ReplyContext } from "../../integration-sdk";
 
 /** Given to an ordinary session that a permanent chat or one of its side chats runs on. */
 export interface ChatSourceRuntime {
@@ -15,11 +16,11 @@ export interface ChatSourceRuntime {
   /** Why the agent may only read at the moment, or undefined. Asked before a tool runs. */
   readonly refusal: () => Promise<string | undefined>;
   /**
-   * Asked after each step of a reply that has more to do. If it answers true, the reply ends
-   * there and the chat finishes it in a new session. Integrations that manage their own context
-   * during a reply never ask.
+   * Asked after each step of a reply that has more to do. If it answers true, the reply ends there
+   * and the chat finishes it in a new session. Pi and Claude ask, and never compact by themselves.
+   * Claude also asks when a request was refused as too long. Other integrations do not ask.
    */
-  readonly continueElsewhere: (usedTokens: number) => boolean;
+  readonly continueElsewhere: (context: ReplyContext | "exceeded") => boolean;
   /** Chooses the chat's model. The session itself keeps the one it has. */
   readonly setModel: (model: ExplicitCakeModelSelection) => Promise<void>;
 }

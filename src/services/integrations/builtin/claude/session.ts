@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type {
   AccountInfo,
+  HookInput,
+  HookJSONOutput,
   Query,
   SDKMessage,
   SDKResultMessage,
@@ -56,9 +58,9 @@ import {
 } from "./native";
 import {
   accountLabel,
-  agentsFileSettings,
   billedToPlan,
   ClaudeUnavailable,
+  sessionSettings,
   signedOut,
   userChoices,
 } from "./program";
@@ -177,6 +179,12 @@ export class ClaudeSession implements IntegrationSession {
   /** An agent that Claude started in the background is running, with or without a turn. */
   #backgroundAgents = false;
   #stopping = false;
+  /** The chat finishes the running reply in another session. */
+  #leaving = false;
+  /** A steering message was sent that Claude reads after the step it is in. */
+  #steered = false;
+  /** The latest error that Claude Code showed in place of a reply. */
+  #refusal: string | undefined;
   /** Ends the Cake tool calls and questions of the turn that is stopped. */
   #calls = new AbortController();
   #idle: (() => void)[] = [];
@@ -379,7 +387,7 @@ export class ClaudeSession implements IntegrationSession {
 
   /** The running turn, if it can still read a message. It never needs instructions again. */
   #steerable(): Ready | undefined {
-    const live = this.#active.size && !this.#stopping ? this.#live : undefined;
+    const live = this.#active.size && !this.#stopping && !this.#leaving ? this.#live : undefined;
     return live && { live, instructions: "" };
   }
 
@@ -409,6 +417,7 @@ export class ClaudeSession implements IntegrationSession {
       metadata?.markdown === true,
     );
     this.#publish();
+    if (steer) this.#steered = true;
     live.inbox.push(message);
   }
 
@@ -499,9 +508,12 @@ export class ClaudeSession implements IntegrationSession {
       allowDangerouslySkipPermissions: true,
       canUseTool: answerClaude(tools),
       disallowedTools: unavailableTools,
-      ...(this.#request.readOnly || this.#request.refusal
-        ? { hooks: refusals(this.#request) }
-        : null),
+      hooks: {
+        ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
+        ...(this.#request.continueElsewhere
+          ? { PostToolBatch: [{ hooks: [(input) => this.#afterStep(input)] }] }
+          : null),
+      },
       includePartialMessages: true,
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
       systemPrompt: {
@@ -521,7 +533,11 @@ export class ClaudeSession implements IntegrationSession {
     ]);
     const inbox = new Inbox();
     const options = await this.#options(instructions, transcript);
-    const { query, report } = await this.#claude.start(inbox, options, agentsFileSettings);
+    const { query, report } = await this.#claude.start(
+      inbox,
+      options,
+      sessionSettings(this.#request),
+    );
     if (!transcript) {
       const lost = this.#notes.turn !== undefined && !this.#notes.lost;
       if (lost) this.#conversation.notice(deleted);
@@ -554,6 +570,7 @@ export class ClaudeSession implements IntegrationSession {
   #end(live: Live) {
     live.inbox.end();
     live.query.close();
+    this.#leaving = false;
     this.#backgroundAgents = false;
     if (this.#live === live) this.#live = undefined;
   }
@@ -632,7 +649,10 @@ export class ClaudeSession implements IntegrationSession {
             this.#request.emit({ type: "part-removed", partId });
           }
         if (message.error === "authentication_failed") this.#signedOut = true;
-        if (message.error) this.#explained = true;
+        if (message.error) {
+          this.#explained = true;
+          this.#refusal = message.uuid;
+        }
         const used = Option.getOrUndefined(cacheUse(message.message.usage));
         return this.#add({
           uuid: message.uuid,
@@ -718,7 +738,52 @@ export class ClaudeSession implements IntegrationSession {
     this.#note({ turn: { uuid: nativeId(turnId), complete: false } });
   }
 
+  /**
+   * Claude Code calls this when every tool of a step has finished and the results are saved, but
+   * before it sends them. The program stops there if the chat goes on in another session.
+   */
+  async #afterStep(input: HookInput): Promise<HookJSONOutput> {
+    const live = this.#live;
+    // A subagent has a context of its own.
+    if (!live || input.agent_id !== undefined) return {};
+    const context = await within(measureTimeout, contextIn(live.query));
+    // A waiting message would start the next step anyway, so it goes first.
+    const steered = this.#steered;
+    this.#steered = false;
+    if (!context || context.tokens === null || steered) return {};
+    // What Claude does by itself answers no message that another session could go on with.
+    if (this.#stopping || this.#autonomous || !this.#active.size) return {};
+    const { tokens, contextWindow } = context;
+    if (!this.#request.continueElsewhere?.({ tokens, contextWindow })) return {};
+    this.#leaving = true;
+    return { continue: false, stopReason: "Cake continues this reply in a new session." };
+  }
+
+  /**
+   * The window can be exceeded all the same, for example by one very large message. The chat then
+   * goes on in a new session too, unless that would hold no less than this one.
+   */
+  #leavesFull({ terminal_reason: reason }: SDKResultMessage, refusal: string | undefined) {
+    if (reason !== "blocking_limit" && reason !== "prompt_too_long") return false;
+    const hasWork = this.#conversation.parts.some(
+      (part) => part.kind === "tool" || (part.kind === "text" && part.role === "assistant"),
+    );
+    if (!hasWork || !this.#request.continueElsewhere?.("exceeded")) return false;
+    if (refusal !== undefined) {
+      this.#note({ exceeded: refusal });
+      for (const partId of this.#conversation.removeError(refusal)) {
+        this.#changed.delete(partId);
+        this.#request.emit({ type: "part-removed", partId });
+      }
+    }
+    return true;
+  }
+
   #finishTurn(live: Live, message: SDKResultMessage) {
+    this.#leaving = false;
+    this.#steered = false;
+    const refusal = this.#refusal;
+    this.#refusal = undefined;
     this.#count(live, message);
     void this.#readInUse(live);
     const { user_message_uuid: last, user_message_uuids: all, origin } = message;
@@ -735,6 +800,8 @@ export class ClaudeSession implements IntegrationSession {
       return this.#settle(finished, "complete", message.result);
     const stopped = this.#stopping || message.terminal_reason?.startsWith("aborted") === true;
     if (stopped) return this.#settle(finished, "aborted");
+    if (finished.length && this.#leavesFull(message, refusal))
+      return this.#settle(finished, "complete");
     const reason = this.#signedOut
       ? signedOut(this.#claude.env).message
       : message.subtype === "success"
@@ -840,7 +907,11 @@ export class ClaudeSession implements IntegrationSession {
     const instructions = await this.#instructions();
     const usage = live
       ? await detailedContext(live.query, either)
-      : await this.#claude.peek(await this.#options(instructions, transcript), either);
+      : await this.#claude.peek(
+          await this.#options(instructions, transcript),
+          sessionSettings(this.#request),
+          either,
+        );
     // Read last, so that the text is at least as new as the sizes.
     const sent = await readSent(env, this.#nativeRef);
     return contextOutline(usage, sent, {

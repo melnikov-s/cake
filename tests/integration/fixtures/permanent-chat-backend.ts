@@ -1424,6 +1424,200 @@ const importedChat = (start: "first" | "second") =>
     step("failed import");
   });
 
+/** Only Cake starts the context over on Claude, between replies and during one. */
+const claudeLimit = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  const million = 1_000_000;
+  const events = (name: string) => fake.log().filter(({ event }) => event === name);
+  const given = (index = -1) => JSON.stringify(events("user").at(index)?.message.message.content);
+  const heard = (what: string, name: string, count: number) =>
+    until(
+      what,
+      Effect.sync(() => events(name).length),
+      (length) => length >= count,
+    );
+  const sessionStarts = () =>
+    events("start").filter(({ args }) =>
+      args.some((arg: string) => arg.startsWith("--session-id")),
+    );
+  const settlement = (turnId: string) => sessions.turnSettlement(target, turnId);
+  const repliesTo = (turnId: string) =>
+    Effect.map(saved, (all) =>
+      all.filter((message) => message.turnId === turnId).map(({ role, text }) => [role, text]),
+    );
+  /** Sends a long task, and says which session did each step and what came of it. */
+  const work = Effect.fnUntraced(function* (steps: number, tokens: number) {
+    const [stepsBefore, sourcesBefore] = [events("step").length, (yield* sources).length];
+    const text = `Work in ${steps} steps of ${tokens} tokens`;
+    const turnId = yield* send(chat, text);
+    const done = events("step").slice(stepsBefore);
+    assert.deepEqual(
+      done.map(({ step: number }) => number),
+      Array.from({ length: steps }, (_, index) => index + 1),
+    );
+    assert.equal(yield* settlement(turnId), "complete");
+    assert.deepEqual(yield* repliesTo(turnId), [
+      ["user", text],
+      ["assistant", "All steps are done."],
+    ]);
+    const parts = yield* wholeTranscript(chat);
+    assert.equal(words(parts).filter((words) => words === `user: ${text}`).length, 1);
+    assert.doesNotMatch(JSON.stringify(parts), /Prompt is too long/);
+    const started = (yield* sources).slice(sourcesBefore);
+    assert.ok(started.every(({ reason }) => reason === "context-limit"));
+    const inOrder = [...new Set(done.map(({ session }) => session))];
+    return done.map(({ session }) => inOrder.indexOf(session));
+  });
+  const limit = Effect.map(chat.snapshot(), ({ usage }) => usage?.chatContext?.limitTokens);
+  /** Fills the session, so that the next message starts another. */
+  const fill = (tokens: number) => send(chat, `Fill up to ${tokens} tokens`);
+
+  // The configured limit is reached during a reply. The session after it does what is left.
+  fake.set({ window: million });
+  yield* chat.applyConfiguration(choose(claude));
+  yield* send(chat, "Hello");
+  assert.deepEqual(yield* work(4, 100_000), [0, 0, 0, 1]);
+  assert.match(given(), /Step 3 is done[\s\S]*Work in 4 steps of 100000 tokens/);
+  assert.equal(yield* limit, 300_000);
+  step("claude: limit during a reply");
+
+  // An answer without another step ends the reply where it is. The next message moves on.
+  yield* fill(300_000);
+  const full = (yield* sources).length;
+  fake.set({ window: 200_000 });
+  yield* send(chat, "After the limit");
+  assert.equal((yield* sources).length, full + 1);
+  assert.equal((yield* sources).at(-1)?.reason, "context-limit");
+  step("claude: limit between replies");
+
+  // A small window leaves room for one more step, and Claude never gets to refuse or compact.
+  assert.equal(yield* limit, 150_000);
+  assert.deepEqual(yield* work(4, 50_000), [0, 0, 0, 1]);
+  yield* fill(160_000);
+  const small = (yield* sources).length;
+  yield* send(chat, "After the small limit");
+  assert.equal((yield* sources).length, small + 1);
+  // What two sessions did reaches the third.
+  assert.deepEqual(yield* work(7, 50_000), [0, 0, 0, 1, 1, 1, 2]);
+  assert.match(given(), /Step 1 is done[\s\S]*Step 6 is done/);
+  step("claude: small window");
+
+  // Its count was too low, so a step no longer fits. The reply goes on all the same.
+  yield* fill(160_000);
+  fake.set({ window: 200_000, uncounted: 90_000 });
+  assert.deepEqual(yield* work(5, 45_000), [0, 0, 0, 0, 1]);
+  step("claude: a step that does not fit");
+
+  // A message that no session can hold fails once, and the chat goes on after it.
+  fake.set({ window: 200_000 });
+  const sentBefore = events("user").length;
+  const huge = yield* fill(400_000);
+  assert.equal(yield* settlement(huge), "failed");
+  assert.equal(events("user").length, sentBefore + 2);
+  assert.match(JSON.stringify((yield* chat.snapshot()).parts.at(-1)), /Prompt is too long/);
+  yield* send(chat, "Still there?");
+  assert.deepEqual(words((yield* chat.snapshot()).parts).slice(-1), [
+    "assistant: Echo: Still there?",
+  ]);
+  step("claude: a message that never fits");
+
+  // Steering during the last step before the limit joins the reply, and goes along with it.
+  yield* fill(160_000);
+  fake.set({ window: 200_000, waitsAt: 3 });
+  const steeredTurn = yield* chat.prompt("Work in 5 steps of 50000 tokens");
+  yield* heard("the third step", "waiting", 1);
+  const steeredSteps = events("step").length;
+  const steer = yield* chat.steer("Mind the tests");
+  fake.set({ window: 200_000 });
+  fake.signal("step", "go");
+  yield* idle;
+  assert.deepEqual(
+    events("step")
+      .slice(steeredSteps)
+      .map(({ step: number }) => number),
+    [3, 4, 5],
+  );
+  assert.match(given(), /The user added: Mind the tests/);
+  assert.equal(yield* settlement(steeredTurn), "complete");
+  assert.equal(yield* settlement(steer), "complete");
+  assert.equal((yield* saved).filter(({ text }) => text === "Mind the tests").length, 1);
+  step("claude: steering before the limit");
+
+  // While the next session starts, the reply can be steered and other messages can wait.
+  const startsSlowly = { window: 200_000, startsAfter: 1_000 };
+  const leaving = Effect.fnUntraced(function* () {
+    yield* fill(160_000);
+    yield* send(chat, "A new session");
+    fake.set(startsSlowly);
+    const starts = sessionStarts().length;
+    const turnId = yield* chat.prompt("Work in 4 steps of 50000 tokens");
+    yield* until(
+      "the next session starts",
+      Effect.sync(sessionStarts),
+      (all) => all.length > starts,
+    );
+    return turnId;
+  });
+  const moved = yield* leaving();
+  const late = yield* chat.steer("Mind the docs");
+  const waiting = yield* chat.followUp("Then this");
+  yield* until("all answered", settlement(waiting), (outcome) => outcome === "complete");
+  for (const turnId of [moved, late, waiting]) assert.equal(yield* settlement(turnId), "complete");
+  for (const text of ["Mind the docs", "Then this"])
+    assert.equal((yield* saved).filter((message) => message.text === text).length, 1);
+  step("claude: steering and queue during the move");
+
+  // A stop wins while the next session starts, and also before the old one has ended the reply.
+  const stopping = Effect.fnUntraced(function* (turnId: string) {
+    const steps = events("step").length;
+    yield* chat.abort({ by: "user" });
+    yield* until("stopped", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+    yield* idle;
+    assert.equal(yield* settlement(turnId), "aborted");
+    yield* send(chat, "What now?");
+    assert.equal(events("step").length, steps);
+    assert.deepEqual(words((yield* chat.snapshot()).parts).slice(-2), [
+      "user: What now?",
+      "assistant: Echo: What now?",
+    ]);
+  });
+  yield* stopping(yield* leaving());
+  yield* fill(160_000);
+  fake.set({ window: 200_000, leavesAfter: 600 });
+  const steps = events("step").length;
+  const ending = yield* chat.prompt("Work in 4 steps of 50000 tokens");
+  yield* heard("the last step", "step", steps + 3);
+  yield* until(
+    "the last result",
+    chat.snapshot(),
+    ({ parts }) =>
+      parts.filter((part) => JSON.stringify(part).includes("Step 3 is done")).length > 0,
+  );
+  yield* Effect.sleep("200 millis");
+  yield* stopping(ending);
+  step("claude: stop during the move");
+
+  // Every session had the setting, and none compacted.
+  const settings = events("control").filter(
+    ({ request: { subtype, settings } }) =>
+      subtype === "apply_flag_settings" && settings.pluginConfigs,
+  );
+  assert.ok(settings.length > 10);
+  assert.ok(settings.every(({ request: { settings } }) => settings.autoCompactEnabled === false));
+  assert.deepEqual(events("compacted"), []);
+});
+/** What Claude Code said about the full window is not shown after a restart either. */
+const claudeLimitRestarted = Effect.gen(function* () {
+  const rows = yield* wholeTranscript(yield* acquireAvailable(chatId));
+  // The message that never fits is the only one that failed.
+  assert.equal(
+    rows.filter((part) => JSON.stringify(part).includes("Prompt is too long")).length,
+    1,
+  );
+  step("claude: after a restart");
+});
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -1439,6 +1633,7 @@ type Needs = Effect.Services<
   | typeof interrupted
   | typeof resumed
   | typeof spoken
+  | typeof claudeLimit
   | typeof forkedWork
   | ReturnType<typeof importedChat>
 >;
@@ -1533,6 +1728,9 @@ try {
     await backend(instructionsAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "spoken") {
     await backend(spoken);
+  } else if (process.env.CAKE_TEST_PART === "claude-limit") {
+    await backend(claudeLimit);
+    await backend(claudeLimitRestarted);
   } else if (process.env.CAKE_TEST_PART === "interruptions") {
     await backend(interrupted);
     server.release();

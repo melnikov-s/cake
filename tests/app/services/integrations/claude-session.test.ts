@@ -833,6 +833,26 @@ it.live("sends images and Cake's context without changing the message the user s
   }),
 );
 
+it.live("lets Claude compact a long reply of an ordinary session by itself", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    const parts = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Work in 5 steps of 50000 tokens");
+        return (yield* session.handle.snapshot()).parts;
+      }),
+    );
+    const events = (name: string) => fake.log().filter(({ event }) => event === name);
+    expect(events("step").map(({ step }) => step)).toEqual([1, 2, 3, 4, 5]);
+    expect(events("compacted")).toMatchObject([{ trigger: "auto" }]);
+    expect(parts.at(-1)).toMatchObject({ text: "All steps are done." });
+    expect(controls(fake, "apply_flag_settings")).not.toHaveLength(0);
+    expect(JSON.stringify(controls(fake, "apply_flag_settings"))).not.toContain("autoCompact");
+    expect(controls(fake, "initialize").at(-1)?.hooks?.PostToolBatch).toBeUndefined();
+  }),
+);
+
 it.live("suggests Claude's commands, runs them, and keeps history from before a compaction", () =>
   Effect.gen(function* () {
     const { cake } = yield* setup();

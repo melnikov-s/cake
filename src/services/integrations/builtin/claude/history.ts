@@ -91,7 +91,7 @@ export async function loadConversation(
   const lost = notes.lost === true || (!transcript && (existing || notes.turn !== undefined));
   const all = transcript && (await withOriginal(env, dataDir, nativeRef, notes, transcript));
   const conversation = Conversation.from(
-    all?.entries ?? [],
+    all?.entries.filter(({ uuid }) => uuid !== notes.exceeded) ?? [],
     notes.turn?.complete ? notes.turn.uuid : undefined,
     lost ? deleted : undefined,
   );

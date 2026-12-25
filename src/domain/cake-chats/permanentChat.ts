@@ -53,6 +53,7 @@ import {
 import { piSnapshot } from "../../services/pi/integration-projection";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
 import type { ApplicationState } from "../../services/storage/ApplicationState";
+import type { ChatSourceRuntime } from "../../services/integrations/chat-source";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { describeSubjects, rememberReply, rememberUserMessage, todoTarget } from "./chatMemory";
@@ -87,7 +88,7 @@ const carriedMaximum = 60_000;
 /** The ordinary session the chat runs on now. */
 interface Current {
   readonly source: ChatSource;
-  readonly setup: ChatSourceSetup | undefined;
+  setup: ChatSourceSetup | undefined;
   readonly handle: CakeSessionHandle;
   readonly scope: Scope.Closeable;
   /** The guidance it has, from its system prompt or a later message. */
@@ -113,6 +114,8 @@ interface RunningTurn {
   readonly before?: ReadonlySet<string>;
   /** What its command stands for. Only the session that received the command can expand it. */
   readonly expansion?: string;
+  /** What the reply did in older sessions. */
+  readonly work?: readonly UiPart[];
 }
 /** A reply that ended at the context limit, until a new session has taken it over. */
 interface Continuation {
@@ -269,6 +272,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
   const takenBack = new Set<string>();
   let continuing: Continuation | undefined;
+  /** Turns that were stopped on their way to a new session. The old one reports them as complete. */
+  let abandoned: ReadonlySet<string> = new Set();
   let contextWindow: number | undefined;
   const results = new Map<string, PiTurnResult>();
   /** Sessions opened for this chat, including one that is still closing. */
@@ -553,8 +558,15 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     }
   };
 
-  const continueElsewhere = (used: number) => {
-    if (used < activeContextLimit(configuredLimit(), contextWindow)) return false;
+  const continueElsewhere: ChatSourceRuntime["continueElsewhere"] = (used) => {
+    if (running.size === 0) return false;
+    if (used !== "exceeded") {
+      // The first reply of a session has reported no window yet.
+      contextWindow = used.contextWindow || contextWindow;
+      if (used.tokens < activeContextLimit(configuredLimit(), contextWindow)) return false;
+    }
+    // A steering message that was not read in time can still get a turn of its own there.
+    if (continuing?.open.size) return true;
     const turnIds = [...running.keys()];
     continuing = { turnIds, open: new Set(turnIds) };
     return true;
@@ -613,10 +625,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
 
   /** Compaction, and also the first session: a fresh baseline and nothing of the old context. */
-  const start = Effect.fn("PermanentChat.start")(function* (
-    reason: ChatSource["reason"],
-    continues?: string,
-  ) {
+  const start = Effect.fn("PermanentChat.start")(function* (reason: ChatSource["reason"]) {
     const configuration = configurationNow();
     if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
     const told = yield* guidance;
@@ -624,7 +633,6 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       instructions: yield* compose(configuration),
       guidance: told,
       configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
-      ...(continues === undefined ? null : { continues }),
     };
     const sessionId = crypto.randomUUID();
     const opened = yield* acquire(sessionId, true, setup);
@@ -817,6 +825,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           Effect.logWarning("An automatic message was not filed under its to-do", cause),
         ),
       );
+    // The reply left this session just now. The message waits for the one that finishes it.
+    if (steers && continuing) {
+      queue = [{ ...item, delivery: "follow-up" }, ...queue];
+      return yield* publish;
+    }
     running.set(item.turnId, { input: item, steers, ...(before ? { before } : null) });
     yield* Effect.gen(function* () {
       if (human) yield* remember(input, visibleText(item), source.sessionId, picked);
@@ -896,39 +909,60 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* untilIdle;
     const { parts } = yield* current.handle.snapshot();
     const own = parts.slice(parts.findLastIndex((part) => turn.before?.has(rowKey(part))) + 1);
-    const answer = Math.max(0, own.findIndex(isAgentRow));
+    const begun = own.findIndex(isAgentRow);
+    const answer = begun < 0 ? own.findIndex(isUser) + 1 : begun;
     const limit = activeContextLimit(configuredLimit(), contextWindow);
-    const work = carriedWork(own.slice(answer), Math.min(carriedMaximum, limit));
+    const work = [...(turn.work ?? []), ...own.slice(answer)];
     const expansion = isCommand(turn.input)
       ? (turn.expansion ?? expandedCommand(own.slice(0, answer), visibleText(turn.input)))
       : undefined;
-    if (expansion) running.set(turnId, { ...turn, expansion });
-    yield* start("context-limit", turnId);
-    // Stopped meanwhile.
-    if (continuing !== reply || !current) return;
+    running.set(turnId, { ...turn, work, ...(expansion ? { expansion } : null) });
+    yield* start("context-limit");
     const input = yield* originalInput(turn.input);
     const added = isDialogue(input) ? yield* notes() : noNotes;
+    // Stopped meanwhile.
+    if (continuing !== reply || !current) return;
     for (const id of reply.turnIds) {
       const joined = running.get(id);
       if (joined?.steers) running.set(id, { ...joined, with: turnId });
     }
-    continuing = undefined;
     const { internal, ...request_ } = input;
-    yield* current.handle.submit({
-      ...withContext(
-        internal?._tag === "UserWithReminders" ? { ...request_, internal } : request_,
-        [...added.texts, ...(expansion ? [expansion] : []), work],
-        false,
-      ),
-      delivery: "prompt",
-      human: true,
+    const owner = current;
+    // The transcript hides the repeated request, and nothing else if the session never gets it.
+    const continues = Effect.fnUntraced(function* (id: string | undefined) {
+      if (!owner.setup) return;
+      owner.setup = {
+        ...Struct.omit(owner.setup, ["continues"]),
+        ...(id === undefined ? null : { continues: id }),
+      };
+      yield* memory.saveContinues(owner.source.sessionId, id);
     });
+    yield* continues(turnId);
+    yield* owner.handle
+      .submit({
+        ...withContext(
+          internal?._tag === "UserWithReminders" ? { ...request_, internal } : request_,
+          [
+            ...added.texts,
+            ...(expansion ? [expansion] : []),
+            carriedWork(work, Math.min(carriedMaximum, limit)),
+          ],
+          false,
+        ),
+        delivery: "prompt",
+        human: true,
+      })
+      .pipe(Effect.tapError(() => continues(undefined)));
+    // Until here a stop ends the reply itself, because the new session may still be starting.
+    if (continuing === reply) continuing = undefined;
     if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, turnId);
     yield* publish;
   }).pipe(
     Effect.catch((cause) =>
       Effect.gen(function* () {
         yield* Effect.logError("A permanent chat could not go on after its context limit", cause);
+        // Stopped, or already running again.
+        if (continuing === undefined) return;
         continuing = undefined;
         for (const turnId of running.keys()) finish(turnId, "failed", error(cause).message);
         yield* publish;
@@ -1048,7 +1082,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
 
   const settled = Effect.fn("PermanentChat.settled")(function* (event: Settled) {
-    const { turnId, outcome, message } = event;
+    const { turnId, message } = event;
+    const outcome = abandoned.has(turnId) ? "aborted" : event.outcome;
     if (takenBack.delete(turnId)) return;
     const owner = current;
     const turn = running.get(turnId);
@@ -1153,6 +1188,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (queue.length) paused = true;
     const waiting = continuing;
     continuing = undefined;
+    if (waiting) abandoned = waiting.open;
     if (current) yield* current.handle.abort(reason);
     // The reply had already ended in the old session, which therefore has nothing to stop.
     for (const turnId of waiting?.turnIds ?? []) finish(turnId, "aborted");

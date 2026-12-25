@@ -509,7 +509,7 @@ describe("settings catalog through the cake tool", () => {
     expect(h.registry.operationHelp("settings.update")).toContain("cakeChat.contextLimitTokens");
   });
 
-  it("reports a permanent chat's own limit after the model-window minimum", async () => {
+  it("reports a permanent chat's own limit, which its model window lowers", async () => {
     await using h = await fixture();
     const [update] = withChatContextLimit(
       h.registry.definitions().filter((operation) => operation.command === "settings.update"),
@@ -531,7 +531,7 @@ describe("settings catalog through the cake tool", () => {
         effective: {
           configuredLimitTokens: 500_000,
           thisChat: {
-            limitTokens: 200_000,
+            limitTokens: 150_000,
             configuredLimitTokens: 500_000,
             modelLimitTokens: 200_000,
           },

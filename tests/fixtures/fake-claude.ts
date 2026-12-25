@@ -35,6 +35,14 @@ export interface FakeClaudeState {
   cacheLasts?: "5m" | "1h" | "unsaid";
   /** How many tokens it says its context has. */
   contextTokens?: number;
+  /** The model's window. Read again for every turn, like the four below. */
+  window?: number;
+  /** Tokens that its own count of the context misses, as an estimate can. */
+  uncounted?: number;
+  /** The step of a long task at which it waits for the signal `step`. */
+  waitsAt?: number;
+  /** How long it takes to end a turn that a hook stopped, in milliseconds. */
+  leavesAfter?: number;
   /** Save no notes about the system prompt, tools and skills, or save them in another format. */
   requestNotes?: "none" | "unknown";
   /** Never answer when it is given settings. */
@@ -240,6 +248,10 @@ const account =
 // One turn at a time.
 interface Turn {
   readonly uuid: string;
+  /** Everything that came with the message. */
+  readonly given: string;
+  /** Steering messages that a long task reads after its current step. */
+  unread?: Fields[];
   readonly text: string;
   readonly controller: AbortController;
   readonly consumed: string[];
@@ -366,6 +378,117 @@ function result(id: string, content: Json, extra: Fields = {}, failed = false) {
 }
 /** The host's hooks, as the initialize request names them. */
 let preToolUse: { matcher?: string; hookCallbackIds: string[] }[] = [];
+let postToolBatch: typeof preToolUse = [];
+
+// How full the context is, as measured on Claude Code 2.1.358. It compacts 33,000 tokens below
+// the window. If it may not, it refuses a request 23,000 tokens below it, without sending it.
+let limits: FakeClaudeState = state;
+const contextWindow = () => limits.window ?? 200_000;
+let autoCompacts = true;
+/** What a long task has put into the context. */
+let used: number | undefined;
+class HookStopped extends Error {}
+class TooLong extends Error {}
+function beforeRequest() {
+  if (used === undefined) return;
+  if (autoCompacts && used >= contextWindow() - 33_000) {
+    compact("auto", used);
+    used = 5_000;
+  }
+  if (used < contextWindow() - 23_000) return;
+  const reason = "Prompt is too long";
+  assistant(messageId(), text(reason), {
+    error: "invalid_request",
+    saved: { isApiErrorMessage: true, error: "invalid_request" },
+  });
+  throw new TooLong(reason);
+}
+/** All tools of a step have finished. A hook can end the turn before the next request. */
+async function afterStep() {
+  for (const callback_id of postToolBatch.flatMap(({ hookCallbackIds }) => hookCallbackIds)) {
+    const answer = await ask({
+      subtype: "hook_callback",
+      callback_id,
+      input: { hook_event_name: "PostToolBatch", tool_calls: [] },
+    });
+    if (answer.continue !== false) continue;
+    await pause(limits.leavesAfter ?? 0);
+    throw new HookStopped(String(answer.stopReason));
+  }
+  for (const message of turn?.unread?.splice(0) ?? []) fold(message);
+  beforeRequest();
+}
+/** The running turn reads a steering message. */
+function fold(message: Fields) {
+  turn?.consumed.push(message.uuid);
+  save({
+    type: "attachment",
+    attachment: {
+      type: "queued_command",
+      prompt: message.message.content,
+      source_uuid: message.uuid,
+      commandMode: "prompt",
+    },
+  });
+}
+function compact(trigger: "auto" | "manual", preTokens: number) {
+  log({ event: "compacted", trigger, session: sessionId });
+  const before = parent;
+  parent = null;
+  save({
+    type: "system",
+    subtype: "compact_boundary",
+    logicalParentUuid: before,
+    compactMetadata: { trigger, preTokens },
+  });
+  send({
+    type: "system",
+    subtype: "compact_boundary",
+    uuid: parent,
+    session_id: sessionId,
+    compact_metadata: { trigger, pre_tokens: preTokens },
+  });
+  const uuid = randomUUID();
+  const message = {
+    role: "user",
+    content: "This session is being continued. Summary: greeting.",
+  };
+  save({ type: "user", uuid, message, isCompactSummary: true, isVisibleInTranscriptOnly: true });
+  send({
+    type: "user",
+    uuid,
+    message,
+    isSynthetic: true,
+    session_id: sessionId,
+    parent_tool_use_id: null,
+  });
+}
+/**
+ * "Work in 4 steps of 50000 tokens": one tool call per step, whose result fills the context. It
+ * goes on after the last step that the message says is done, as a model would.
+ */
+async function longTask(current: Turn, steps: number, tokens: number) {
+  current.unread = [];
+  used ??= 5_000;
+  const done = [...current.given.matchAll(/Step (\d+) is done/g)].map(([, step]) => Number(step));
+  for (let step = Math.max(0, ...done) + 1; step <= steps; step += 1) {
+    if (limits.waitsAt === step) {
+      log({ event: "waiting", step });
+      await Promise.race([
+        signal("step"),
+        new Promise((_, reject) =>
+          current.controller.signal.addEventListener("abort", () =>
+            reject(new Error("interrupted")),
+          ),
+        ),
+      ]);
+    }
+    log({ event: "step", step, session: sessionId });
+    used += tokens;
+    await tool("Bash", { command: `step ${step}` }, `Step ${step} is done`);
+  }
+  await say(text("All steps are done."));
+}
 /** Why a hook refuses this call, if one does. */
 async function refusal(name: string, input: Fields, id: string) {
   for (const { matcher, hookCallbackIds } of preToolUse) {
@@ -393,6 +516,7 @@ async function tool(name: string, input: Fields, output: Json, report?: Fields) 
   }
   await pause();
   result(id, output, report ? { tool_use_result: report } : {});
+  await afterStep();
   return id;
 }
 /** The same value with the keys of every object the other way round. */
@@ -663,35 +787,7 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     usage = cacheUsage(200);
   },
   async "/compact"() {
-    const before = parent;
-    parent = null;
-    save({
-      type: "system",
-      subtype: "compact_boundary",
-      logicalParentUuid: before,
-      compactMetadata: { trigger: "manual", preTokens: 1200 },
-    });
-    send({
-      type: "system",
-      subtype: "compact_boundary",
-      uuid: parent,
-      session_id: sessionId,
-      compact_metadata: { trigger: "manual", pre_tokens: 1200 },
-    });
-    const uuid = randomUUID();
-    const message = {
-      role: "user",
-      content: "This session is being continued. Summary: greeting.",
-    };
-    save({ type: "user", uuid, message, isCompactSummary: true, isVisibleInTranscriptOnly: true });
-    send({
-      type: "user",
-      uuid,
-      message,
-      isSynthetic: true,
-      session_id: sessionId,
-      parent_tool_use_id: null,
-    });
+    compact("manual", 1200);
   },
 };
 
@@ -889,12 +985,16 @@ async function run(message: Fields) {
   const current: Turn = {
     uuid: message.uuid,
     text: plain(message.message.content),
+    given: JSON.stringify(message.message.content),
     controller: new AbortController(),
     consumed: [message.uuid],
   };
   turn = current;
   startTurn();
+  limits = read(process.env.FAKE_CLAUDE_STATE);
   const script = scripts[current.text];
+  const [, steps, stepTokens] = /^Work in (\d+) steps of (\d+) tokens$/.exec(current.text) ?? [];
+  const [, held] = /^Fill up to (\d+) tokens$/.exec(current.text) ?? [];
   const images = Array.isArray(message.message.content)
     ? message.message.content.filter((block: Fields) => block.type === "image").length
     : 0;
@@ -902,7 +1002,10 @@ async function run(message: Fields) {
   if (current.text !== "Crash") read_(message);
   let failure: Error | undefined;
   try {
+    if (held) used = Number(held);
+    beforeRequest();
     if (script) await script(current);
+    else if (steps) await longTask(current, Number(steps), Number(stepTokens));
     else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
     else if (current.text.startsWith("Call ")) {
       const { command, input } = JSON.parse(current.text.slice("Call ".length));
@@ -914,20 +1017,24 @@ async function run(message: Fields) {
   }
   const stopped = current.controller.signal.aborted;
   if (stopped) save({ type: "user", message: { role: "user", content: [text(interruptedText)] } });
+  if (!stopped) queued.unshift(...(current.unread ?? []));
   turn = undefined;
   endTurn({
-    ...(failure && stopped
-      ? {
-          subtype: "error_during_execution",
-          is_error: true,
-          errors: ["Request was aborted."],
-          terminal_reason: "aborted_tools",
-        }
-      : {
-          is_error: failure !== undefined,
-          result: failure?.message ?? "done",
-          terminal_reason: failure ? "api_error" : "completed",
-        }),
+    ...(failure instanceof HookStopped
+      ? { result: "", terminal_reason: "hook_stopped" }
+      : failure && stopped
+        ? {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: ["Request was aborted."],
+            terminal_reason: "aborted_tools",
+          }
+        : {
+            is_error: failure !== undefined,
+            result: failure?.message ?? "done",
+            terminal_reason:
+              failure instanceof TooLong ? "blocking_limit" : failure ? "api_error" : "completed",
+          }),
     user_message_uuid: current.consumed.at(-1),
     user_message_uuids: current.consumed,
   });
@@ -995,6 +1102,7 @@ function control(request_id: string, request: Fields): Fields | undefined {
   switch (request.subtype) {
     case "initialize":
       preToolUse = request.hooks?.PreToolUse ?? [];
+      postToolBatch = request.hooks?.PostToolBatch ?? [];
       appended = request.appendSystemPrompt ?? "";
       return {
         commands,
@@ -1017,6 +1125,7 @@ function control(request_id: string, request: Fields): Fields | undefined {
       return {};
     case "apply_flag_settings":
       if ("effortLevel" in request.settings) effort = request.settings.effortLevel;
+      autoCompacts = request.settings.autoCompactEnabled ?? autoCompacts;
       return {};
     case "get_settings":
       return {
@@ -1032,11 +1141,14 @@ function control(request_id: string, request: Fields): Fields | undefined {
       return { mcpServers: [{ name: "cake", status: "connected" }] };
     case "get_context_usage": {
       // Before its first reply, Claude Code estimates what it resumed.
-      const totalTokens = state.contextTokens ?? (turns ? 1000 * turns : 10 * context.length);
+      const totalTokens =
+        used === undefined
+          ? (state.contextTokens ?? (turns ? 1000 * turns : 10 * context.length))
+          : Math.max(0, used - (limits.uncounted ?? 0));
       return {
         categories: [],
         maxTokens: 160000,
-        rawMaxTokens: 200000,
+        rawMaxTokens: contextWindow(),
         percentage: turns / 2,
         gridRows: [],
         model,
@@ -1044,7 +1156,7 @@ function control(request_id: string, request: Fields): Fields | undefined {
         memoryFiles: [],
         mcpTools: [],
         agents: [],
-        isAutoCompactEnabled: true,
+        isAutoCompactEnabled: autoCompacts,
         apiUsage: null,
         ...(request.detail === "full" ? contextUsage(totalTokens) : null),
         totalTokens,
@@ -1093,19 +1205,11 @@ input.on("line", (line) => {
     case "user": {
       log({ event: "user", message });
       if (!turn) return void run(message);
+      if (message.priority === "next" && turn.unread) return void turn.unread.push(message);
       if (message.priority !== "next" || !turn.steered) return void queued.push(message);
       const steering = turn;
       if (steering.text === "Crash when steered") return void steering.steered?.("");
-      steering.consumed.push(message.uuid);
-      save({
-        type: "attachment",
-        attachment: {
-          type: "queued_command",
-          prompt: message.message.content,
-          source_uuid: message.uuid,
-          commandMode: "prompt",
-        },
-      });
+      fold(message);
       steering.steered?.(plain(message.message.content));
     }
   }

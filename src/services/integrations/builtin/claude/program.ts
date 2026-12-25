@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
+import type { OpenSessionRequest } from "../../../../integration-sdk";
 
 /** The oldest Claude Code that Cake supports. It must read AGENTS.md by itself. */
 export const minimumVersion = "2.1.327";
@@ -183,8 +184,17 @@ export async function userChoices(env: NodeJS.ProcessEnv) {
   };
 }
 /** Has Claude read AGENTS.md as well as CLAUDE.md. It skips a file that it already loaded. */
-export const agentsFileSettings = {
+const agentsFileSettings = {
   pluginConfigs: {
     "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } },
   },
 };
+
+/** What Cake sets in every session, on top of the user's own settings. */
+export const sessionSettings = ({
+  continueElsewhere,
+}: Pick<OpenSessionRequest, "continueElsewhere">) => ({
+  ...agentsFileSettings,
+  // A permanent chat goes on in a new session instead.
+  ...(continueElsewhere ? { autoCompactEnabled: false } : null),
+});

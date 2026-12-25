@@ -524,8 +524,10 @@ export async function createCakeSessionRuntime(
       // A waiting message would start the next step anyway, so it goes first.
       if (decision || !turn.toolResults.length || agent.hasQueuedMessages())
         return decision ?? undefined;
-      const used = session.getContextUsage()?.tokens;
-      return used != null && chatSource.continueElsewhere(used) ? { action: "end" } : undefined;
+      const { tokens = null, contextWindow = 0 } = session.getContextUsage() ?? {};
+      return tokens !== null && chatSource.continueElsewhere({ tokens, contextWindow })
+        ? { action: "end" }
+        : undefined;
     };
   }
   if (options.messageBoardControl)

@@ -276,7 +276,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "Active context limit",
     description:
-      "Global Cake Chat and Project Chat reset active context at this limit or the model window (minus the output reserve), whichever is smaller. Both chats use topic recall. Applies on the next message.",
+      "Global Cake Chat and Project Chat start a new context at this limit, or 50,000 tokens below the model window if that is less (a quarter below it for windows under 200,000). This also applies during a reply, which then continues in the new context.",
     value: Schema.Literals(CAKE_CHAT_CONTEXT_LIMIT_CHOICES),
   }),
   setting({

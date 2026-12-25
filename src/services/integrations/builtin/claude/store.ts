@@ -42,6 +42,8 @@ const Notes = Schema.Struct({
       spent: Schema.optionalKey(Spent),
     }),
   ),
+  /** The error that ended this session's part of a reply, which another session finished. */
+  exceeded: Schema.optionalKey(Schema.String),
   /** Claude Code deleted an earlier conversation in this session. */
   lost: Schema.optionalKey(Schema.Boolean),
 });

@@ -18,7 +18,6 @@ import type {
 import { readTranscript } from "./native";
 import {
   accountLabel,
-  agentsFileSettings,
   claudeEnvironment,
   ClaudeUnavailable,
   findClaude,
@@ -222,13 +221,17 @@ export class ClaudeCode {
    * Continues a session just long enough to count its context. It is sent nothing, runs none of
    * the user's hooks and saves nothing, so the session stays as it was.
    */
-  async peek(options: Omit<ClaudeOptions, "settings">, signal: AbortSignal): Promise<JsonValue> {
+  async peek(
+    options: Omit<ClaudeOptions, "settings">,
+    settings: Settings,
+    signal: AbortSignal,
+  ): Promise<JsonValue> {
     signal.throwIfAborted();
     const done = new AbortController();
     const { query } = await this.start(
       silence(done.signal),
       { ...options, persistSession: false, managedSettings: { disableAllHooks: true } },
-      agentsFileSettings,
+      settings,
     );
     const end = () => {
       done.abort();

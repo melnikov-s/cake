@@ -23,7 +23,7 @@ const update = (contextStatus: Parameters<typeof withChatContextLimit>[1]) => {
 
 it("adds the chat's real limit where its model window is known", async () => {
   expect(await update(async () => ({ limit: 200_000 }))).toMatchObject({
-    value: { effective: { thisChat: { limitTokens: 200_000, modelLimitTokens: 200_000 } } },
+    value: { effective: { thisChat: { limitTokens: 150_000, modelLimitTokens: 200_000 } } },
   });
 });
 

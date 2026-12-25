@@ -14,9 +14,19 @@ export type SessionEnd = Extract<
 
 type SessionModel = Pick<ChatConfiguration, "integration" | "provider" | "modelId" | "preset">;
 
-/** The configured limit never exceeds what the model can hold. */
+/**
+ * What a chat leaves free below the model's window, so that a step that starts under the limit
+ * still fits. Claude Code refuses a request within 23,000 tokens of the window, and one large tool
+ * result adds up to 25,000. A small window gives up a quarter instead, or little would be left.
+ */
+const roomForOneStep = (contextWindow: number) => Math.min(50_000, Math.ceil(contextWindow / 4));
+
+/** The configured limit, or less if the model holds less. */
 export const activeContextLimit = (configured: number | undefined, contextWindow?: number) =>
-  Math.min(configured ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS, contextWindow || Infinity);
+  Math.min(
+    configured ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
+    contextWindow ? contextWindow - roomForOneStep(contextWindow) : Infinity,
+  );
 
 /** Reasoning and speed do not matter here: they change neither the prompt nor its cache. */
 export const sameModel = (left: SessionModel, right: SessionModel) =>

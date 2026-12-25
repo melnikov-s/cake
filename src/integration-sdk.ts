@@ -279,6 +279,19 @@ export interface OpenSessionRequest extends SessionBinding {
    * with a reason, refuse the call with that text. Cake refuses its own `cake` tool by itself.
    */
   readonly refusal?: () => Promise<string | undefined>;
+  /**
+   * Present for a permanent chat, where Cake alone decides when the context starts over. Turn off
+   * the agent's own compaction. Ask after each step of a reply that has more to do, with what the
+   * context holds by then, and with `exceeded` when the model refused a request as too long. If it
+   * answers true, keep the finished steps, make no further request and settle the turn as
+   * complete. Cake finishes the reply in a new session.
+   */
+  readonly continueElsewhere?: (context: ReplyContext | "exceeded") => boolean;
+}
+/** How full the context is during a reply. */
+export interface ReplyContext {
+  readonly tokens: number;
+  readonly contextWindow: number;
 }
 /** `busy` and `unchanged` changed nothing. */
 export type ToolPruneOutcome = "compacted" | "unchanged" | "busy";

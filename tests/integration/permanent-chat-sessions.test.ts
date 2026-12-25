@@ -11,6 +11,7 @@ it.concurrent.each([
   ["instructions", "tells a running session what the user changed, without a new prompt"],
   ["interruptions", "handles reports, steering, side chats, and a restart during a reply"],
   ["spoken", "saves what the agent says while it works, and files its answers to reports"],
+  ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
   ["import", "opens with its dialogue from Pi Durable, once, also when another import fails"],
   ["forks", "starts side chats and subagent forks from its session"],
 ])(
