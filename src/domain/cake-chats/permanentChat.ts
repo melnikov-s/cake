@@ -80,6 +80,7 @@ import {
   type Timeline,
 } from "./chatTranscript";
 import { chatNotesText } from "./chatForks";
+import { attachmentSummary } from "../../utils/attachment-summary";
 import { activeContextLimit, sameModel, sessionEnd } from "../../utils/chat-session-end";
 
 /** Characters of tool output that a new session gets when it has to finish a reply. */
@@ -169,6 +170,11 @@ function agentMessages(rows: readonly UiPart[]) {
 const error = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
 const isUser = (part: UiPart) => part.kind === "text" && part.role === "user";
 const visibleText = (input: IntegrationInput) => input.displayText ?? input.text;
+/** What memory keeps of a message besides the subject it is filed under. */
+const spoken = ({ turnId, attachments }: RuntimeRecoveryInput, text: string) => {
+  const attached = attachmentSummary(attachments);
+  return { turnId, text, ...(attached ? { attached } : null) };
+};
 /** A message's live row and its saved one share this. */
 const messageKey = (part: UiPart) =>
   (part.kind === "text" || part.kind === "skill") && part.renderKey
@@ -750,9 +756,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     subject: ChatSubjectTarget | undefined,
   ) {
     yield* rememberUserMessage(memoryScope, {
-      turnId: input.turnId,
+      ...spoken(input, shownText),
       sourceSessionId,
-      text: shownText,
       createdAt: yield* now,
       ...(subject ? { subject } : null),
     });
@@ -1009,23 +1014,39 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           : part.responseToTurnIds?.includes(turnId) === true),
     );
     const at = reply ? parts.indexOf(reply) : parts.length;
-    const request = parts
+    const others = new Set(
+      (yield* memory.sourceMessages(sessionId)).flatMap((message) =>
+        message.messageId && message.turnId !== turnId ? [message.messageId] : [],
+      ),
+    );
+    const requests = parts
       .slice(0, at)
-      .findLast(
+      .filter(
         (part) =>
           part.kind === "text" &&
           part.role === "user" &&
           !part.deliveryState &&
           part.entryId !== undefined &&
+          !others.has(part.entryId) &&
           part.text === visibleText(item),
       );
+    // Two messages with only comments have the same empty text. Claude names a row after its turn;
+    // on Pi the rows are in the order in which the messages were sent.
+    const turnIds = [...running.keys()];
+    const later = turnIds.slice(turnIds.indexOf(turnId) + 1).filter((id) => {
+      const turn = running.get(id);
+      return turn && visibleText(turn.input) === visibleText(item);
+    }).length;
+    const request =
+      requests.find((part) => part.kind === "text" && part.entryId === turnId) ??
+      requests.at(-1 - later) ??
+      requests.at(-1);
     if (isDialogue(input)) {
       if (request?.kind === "text" && request.entryId)
         yield* rememberUserMessage(memoryScope, {
-          turnId,
+          ...spoken(input, visibleText(item)),
           sourceSessionId: sessionId,
           messageId: request.entryId,
-          text: visibleText(item),
           createdAt: yield* now,
         });
       // Withdrawn before the agent read it.

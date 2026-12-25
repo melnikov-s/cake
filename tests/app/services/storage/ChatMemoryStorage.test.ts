@@ -149,6 +149,30 @@ describe("ChatMemoryStorage", () => {
     ),
   );
 
+  it.effect("keeps comments apart from the text, and finds both", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const attached = "Comment on “the header”: too tall";
+        yield* memory.save([
+          user("t1", 10, newTopic("one"), { text: "Look here", attached }),
+          user("t2", 11, topic("one"), { text: "", attached: "Attached: plan.pdf" }),
+        ]);
+        yield* memory.save([user("t1", 10, topic("one"), { text: "Look there", attached })]);
+        expect(yield* memory.sourceMessages("s1")).toMatchObject([
+          { text: "Look there", attached },
+          { text: "", attached: "Attached: plan.pdf" },
+        ]);
+        const search = (query: string) =>
+          memory
+            .search({ scope: { chatId }, query, limit: 5 })
+            .pipe(Effect.map((matches) => matches.map(({ excerpt }) => excerpt)));
+        expect(yield* search("tall")).toEqual([`Look there\n${attached}`]);
+        expect(yield* search("there")).toHaveLength(1);
+        expect(yield* search("plan")).toEqual(["Attached: plan.pdf"]);
+      }),
+    ),
+  );
+
   it.effect("moves a whole turn, and files a later reply where its message is by then", () =>
     withMemory((memory) =>
       Effect.gen(function* () {

@@ -9,6 +9,8 @@ import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { untitledHistoryTitle, UNTITLED_TOPIC_TITLE } from "../../utils/topic-title";
 import { isTopicHumanInput } from "../pi/runtime/internal-input-projection";
 import { splitContextReminders } from "../pi/runtime/session-context-reminders";
+import { parseContextAttachmentBlocks } from "../pi/runtime/user-message-transport";
+import { attachmentSummary } from "../../utils/attachment-summary";
 
 /**
  * Reads the dialogue, labels and model of a permanent chat from the Pi Durable database it used to
@@ -21,6 +23,8 @@ interface DurableChatMessage {
   readonly turnEntryId?: string;
   readonly role: "user" | "assistant";
   readonly text: string;
+  /** The user's comments, and the names of what they attached. */
+  readonly attached?: string;
   readonly createdAt: number;
   /** Said before a tool call, or before the reply was stopped. */
   readonly interim?: true;
@@ -198,11 +202,13 @@ const textOf = (content: typeof TextBlocks.Type) =>
     ? content
     : content.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n");
 
-/** The user's own words, or undefined for anything Cake or another agent sent. */
-function humanText(content: typeof TextBlocks.Type): string | undefined {
+/** What the user wrote, or undefined for anything Cake or another agent sent. */
+function humanMessage(
+  content: typeof TextBlocks.Type,
+): Pick<DurableChatMessage, "text" | "attached"> | undefined {
   const raw = textOf(content);
   const match = presentation.exec(raw);
-  if (!match) return raw;
+  if (!match) return { text: raw };
   const input = Schema.decodeUnknownSync(Presentation)(match[1]);
   const start = match[0].length + (input.textOffset ?? 0);
   const text = raw.slice(start, start + input.textLength);
@@ -212,7 +218,11 @@ function humanText(content: typeof TextBlocks.Type): string | undefined {
       ? input.internal.userText
       : splitContextReminders(withoutPassiveNotices(text, input.internal)).text;
   const names = [...input.files.flatMap(({ name }) => name ?? []), ...input.imageNames];
-  return words.trim() ? words : names.length ? `[Attached: ${names.join(", ")}]` : words;
+  // Comments and stored files follow the message as blocks of data.
+  const summary = attachmentSummary(parseContextAttachmentBlocks(raw).attachments);
+  if (!words.trim() && names.length && !summary) return { text: `[Attached: ${names.join(", ")}]` };
+  const attached = [...names.map((name) => `Attached: ${name}`), ...(summary ? [summary] : [])];
+  return { text: words, ...(attached.length ? { attached: attached.join("\n") } : null) };
 }
 /** What the agent said, without its hidden label, which a stopped reply can end in. */
 const replyText = ({ content }: typeof Message.Type) =>
@@ -234,7 +244,7 @@ const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: Database
   let skipped = 0;
   let turnEntryId: string | undefined;
   const add = (message: DurableChatMessage) => {
-    if (message.text.trim()) messages.push(message);
+    if (message.text.trim() || message.attached) messages.push(message);
   };
   // Much faster than parsing every tool result. Quotes inside JSON text are escaped, so only a
   // real key can match.
@@ -280,15 +290,15 @@ const readHistory = Effect.fn("DurableChatHistory.read")(function* (db: Database
         continue;
       }
       try {
-        const text = humanText(message.content);
-        turnEntryId = text === undefined ? undefined : entryId;
-        if (text === undefined) continue;
+        const written = humanMessage(message.content);
+        turnEntryId = written && entryId;
+        if (!written) continue;
         const label = labelOf(labels, entryId, message.timestamp);
         add({
           entryId,
           turnEntryId: entryId,
           role: "user",
-          text,
+          ...written,
           createdAt: message.timestamp,
           ...(label ? { label } : null),
         });

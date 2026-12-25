@@ -4,7 +4,10 @@ import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { UiPart } from "../../../../contracts/conversations/session-contract";
 import type { IntegrationInput } from "../../../../integration-sdk";
 import { partsFromMessage } from "../../../pi/runtime/message-projection";
-import { parseUserMessageEnvelope } from "../../../pi/runtime/user-message-transport";
+import {
+  hasAttachments,
+  parseUserMessageEnvelope,
+} from "../../../pi/runtime/user-message-transport";
 import {
   CAKE_CONTEXT_CLOSE,
   CAKE_CONTEXT_OPEN,
@@ -68,10 +71,13 @@ export const continuation = (text: string): SDKUserMessage => ({
   message: { role: "user", content: [contextBlock(text)] },
 });
 
+/** A message in which the user typed nothing has only a context block too, with attachments. */
 export const isContinuation = (content: string | readonly Block[]) =>
   !Schema.is(Schema.String)(content) &&
   content.length > 0 &&
-  content.every(({ type, text }) => type === "text" && isCakeContextBlock(text ?? ""));
+  content.every(
+    ({ type, text = "" }) => type === "text" && isCakeContextBlock(text) && !hasAttachments(text),
+  );
 
 /** `/review src` is stored as tags around its name and arguments. */
 function typedCommand(text: string) {
@@ -103,7 +109,7 @@ export function userParts(
       ? [{ type: "image" as const, data: source.data, mimeType: source.media_type ?? "image/png" }]
       : [],
   );
-  if (!typed && !images.length) return [];
+  if (!typed && !images.length && !context.some(hasAttachments)) return [];
   const text = (enveloped ? [typed, ...context] : [...context, typed]).filter(Boolean).join("\n\n");
   const parts = partsFromMessage(
     {

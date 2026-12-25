@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import {
   ChatMemoryError,
   isChatTopicId,
+  type ChatMessage,
   type ChatSubject,
   type ChatSubjectTarget,
   type ChatSubjectView,
@@ -150,8 +151,13 @@ export interface DialogueMessage {
   readonly sourceSessionId: string;
   readonly messageId?: string;
   readonly text: string;
+  readonly attached?: string;
   readonly createdAt: number;
 }
+
+/** A whole message, for an agent. */
+export const messageText = ({ text, attached }: Pick<ChatMessage, "text" | "attached">) =>
+  [text, attached].filter(Boolean).join("\n\n");
 
 const currentTarget = Effect.fn("ChatMemory.currentTarget")(function* (scope: ChatScope) {
   const current = yield* (yield* ChatMemoryStorage).currentSubject(scope);

@@ -11,6 +11,8 @@ import {
   decodeContextInspection,
   type ContextInspection,
 } from "../../../src/contracts/conversations/context-inspection";
+import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
+import type { SessionChatPromptInput } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -23,6 +25,9 @@ import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets
 import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
 import { updateCakeChatInstructions } from "../../../src/domain/application/application";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
+import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
+import { source as chatSource } from "../../../src/domain/cake-chats/chatMemorySources";
+import { savedRow } from "../../../src/domain/cake-chats/chatTranscript";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
@@ -1074,6 +1079,201 @@ const spoken = Effect.gen(function* () {
   step("recommended to-do");
 });
 
+const commentOn = (selectedText: string, comment?: string) => ({
+  id: crypto.randomUUID(),
+  messageId: "answer",
+  entryId: "answer-entry",
+  selectedText,
+  startOffset: 4711,
+  endOffset: 4711 + selectedText.length,
+  contextBefore: "words before",
+  contextAfter: "words after",
+  ...(comment ? { comment } : null),
+});
+
+/** What the user adds to a message is part of what they said, also if they typed nothing. */
+const withAttachments = Effect.fn("Test.withAttachments")(function* (configuration: typeof first) {
+  const chat = yield* acquireAvailable(chatId);
+  const memory = yield* ChatMemoryStorage;
+  yield* chat.applyConfiguration(choose(configuration));
+  const context = {
+    scope,
+    executingTurnIds: () => Effect.succeed([]),
+    timeZone: "America/New_York",
+  };
+  const deliver = (
+    text: string,
+    attachments: SessionChatPromptInput["attachments"],
+    delivery: "prompt" | "steer" = "prompt",
+  ) => {
+    const clientId = crypto.randomUUID();
+    return sessionChats
+      .deliver(
+        {
+          sessionId: chatId,
+          text,
+          attachments,
+          renderUserMessageAsMarkdown: false,
+          clientId,
+        },
+        delivery,
+      )
+      .pipe(Effect.as(clientId));
+  };
+  const recalled = Effect.fnUntraced(function* (turnId: string) {
+    const message = (yield* saved).find((item) => item.turnId === turnId && item.role === "user");
+    assert.ok(message, "The message was not saved");
+    const { messages } = yield* recall.read(context, { subjectId: message.subjectId });
+    const read = messages.find((item) => item.turnId === turnId);
+    assert.ok(read?.ref && message.messageId, `Saved without a ref: ${JSON.stringify(message)}`);
+    assert.ok(read.ref.endsWith(message.messageId));
+    // The ref is that of a row in the transcript, which shows only what was typed.
+    const parts = yield* wholeTranscript(chat);
+    const at = parts.findIndex(
+      (part) => part.kind === "text" && part.entryId === message.messageId,
+    );
+    const row = parts[at];
+    assert.equal(row?.kind === "text" && row.text, message.text);
+    return { ...read, next: parts[at + 1] };
+  });
+  const tell = Effect.fnUntraced(function* (...input: Parameters<typeof deliver>) {
+    const turnId = yield* deliver(...input);
+    yield* idle;
+    return yield* recalled(turnId);
+  });
+  const found = Effect.fnUntraced(function* (query: string) {
+    const { matches } = yield* recall.search(context, { query, limit: 50 });
+    return matches.map(({ ref, excerpt }) => ({ ref, excerpt }));
+  });
+
+  const only = yield* tell("", [
+    { kind: "annotation", annotations: [commentOn("anthropic-skills", "can we disable these?")] },
+  ]);
+  assert.equal(only.text, "");
+  assert.equal(only.attached, "Comment on “anthropic-skills”: can we disable these?");
+  assert.equal(only.next?.kind, "annotation");
+  assert.deepEqual(
+    (yield* found("disable")).filter(({ ref }) => ref === only.ref),
+    [{ ref: only.ref, excerpt: only.attached }],
+  );
+  const { items } = yield* chatSource(
+    { ...context, sourceLocation: () => Effect.succeed(target) },
+    { ref: only.ref! },
+  );
+  assert.ok(
+    items.some(({ text }) => text === only.attached),
+    JSON.stringify(items),
+  );
+  step("a comment without text");
+
+  const several = yield* tell("Look at these", [
+    {
+      kind: "annotation",
+      annotations: [
+        commentOn(`Wide\n\nselection ${"x".repeat(5_000)}tail`, "shorten the heading\nplease"),
+        commentOn("only marked"),
+      ],
+    },
+  ]);
+  assert.equal(several.text, "Look at these");
+  assert.match(
+    several.attached ?? "",
+    /^Comment on “Wide selection x{285}…”: shorten the heading\nplease\nSelected “only marked”$/,
+  );
+  assert.ok((yield* found("heading")).some(({ ref }) => ref === several.ref));
+  assert.ok((yield* found("marked")).some(({ ref }) => ref === several.ref));
+
+  const file = join(project, "report.pdf");
+  yield* Effect.promise(() => writeFile(file, "report"));
+  const files = yield* tell("", [
+    { kind: "file", name: "report.pdf", path: file },
+    { kind: "image", name: "shot.png", mimeType: "image/png", data: "aGk=" },
+    { kind: "text", name: "Reply to message", text: "> replying to message: a\n\nquoted words" },
+    {
+      kind: "source",
+      name: "theme.css:3-4",
+      location: { path: "theme.css", range: { start: { line: 3 }, end: { line: 4 } } },
+      selectedText: "color: red",
+      comment: "why red?",
+    },
+    {
+      kind: "browser",
+      name: "button.save",
+      url: "https://example.com",
+      tagName: "button",
+      selector: "button.save",
+      outerHTML: "<button>Save</button>",
+      text: "Save",
+    },
+    {
+      kind: "widget-item",
+      name: "Option B",
+      itemId: "b",
+      data: { secret: 1 },
+      widget: {
+        lineageId: ArtifactLineageId.make("00000000-0000-4000-8000-0000000000f1"),
+        revision: 1,
+      },
+    },
+  ]);
+  const uuid = "[0-9a-f-]{36}";
+  assert.match(
+    files.attached ?? "",
+    new RegExp(
+      `^${["report.pdf", "shot.png", "Reply to message", "theme.css:3-4", "button.save"]
+        .map((name) => `Attached: ${name} \\(attachments.read reference ${uuid}\\)\n`)
+        .join("")}Attached: Option B$`,
+    ),
+  );
+  assert.ok((yield* found("report.pdf")).some(({ ref }) => ref === files.ref));
+  step("comments and attachments");
+
+  // Two comments without text look the same in the transcript, so each has to keep its own ref.
+  if (configuration === first) {
+    yield* holding(chat, "Take your time");
+    const added = [];
+    for (const comment of ["first aside", "second aside"])
+      added.push(
+        yield* deliver(
+          "",
+          [{ kind: "annotation", annotations: [commentOn("Done", comment)] }],
+          "steer",
+        ),
+      );
+    server.release();
+    yield* idle;
+    for (const [index, turnId] of added.entries()) {
+      const { next, attached } = yield* recalled(turnId);
+      const comment = index ? "second aside" : "first aside";
+      assert.equal(attached, `Comment on “Done”: ${comment}`);
+      assert.equal(next?.kind === "annotation" && next.annotations[0]?.comment, comment);
+    }
+    step("steered comments");
+  }
+
+  // Memory holds no JSON, offsets or surrounding text, and the interface shows none of the notes.
+  // The fake Claude repeats its whole prompt, so only the user's messages count.
+  const everything = JSON.stringify((yield* saved).filter(({ role }) => role === "user"));
+  for (const unwanted of ["cake-annotations", "4711", "words before", "words after", "secret"])
+    assert.ok(!everything.includes(unwanted), unwanted);
+  const rows = yield* wholeTranscript(chat);
+  assert.doesNotMatch(
+    words(rows)
+      .filter((row) => row.startsWith("user"))
+      .join(),
+    /Comment on|</,
+  );
+  assert.doesNotMatch(headings(rows).join(), /Comment on|</);
+  const shown = (yield* memory.subjectMessages({
+    subjectId: (yield* saved)[0]!.subjectId,
+    limit: 100,
+  })).messages.map(savedRow);
+  assert.doesNotMatch(
+    JSON.stringify(shown.filter((part) => part.kind === "text" && part.role === "user")),
+    /Comment on|Attached/,
+  );
+});
+
 /** Worker reports, steering, side chats, forks, and a backend that ends during a reply. */
 const interrupted = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
@@ -1723,7 +1923,11 @@ try {
       },
     }),
   );
-  if (process.env.CAKE_TEST_PART === "instructions") {
+  if (process.env.CAKE_TEST_PART === "attachments on Pi") {
+    await backend(withAttachments(first));
+  } else if (process.env.CAKE_TEST_PART === "attachments on Claude") {
+    await backend(withAttachments(claude));
+  } else if (process.env.CAKE_TEST_PART === "instructions") {
     await backend(changedInstructions);
     await backend(instructionsAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "spoken") {

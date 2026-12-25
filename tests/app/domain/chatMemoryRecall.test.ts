@@ -207,6 +207,18 @@ describe("reading a subject", () => {
     ),
   );
 
+  it.effect("shows the user's comments after a text that is too long to show", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const attached = "Comment on “the header”: too tall";
+        yield* ask(chat, "t1", 1, { text: "x".repeat(10_000), attached, subject: topicNamed("a") });
+        const { messages } = yield* recall.read(from(chat), { subjectId: "topic-a" });
+        expect(messages).toMatchObject([{ attached, totalChars: 10_000 + attached.length }]);
+        expect(messages[0]?.text.length).toBeLessThan(10_000);
+      }),
+    ),
+  );
+
   it.effect("shows a side chat's messages only to that side chat", () =>
     withPermanentChats(
       Effect.gen(function* () {

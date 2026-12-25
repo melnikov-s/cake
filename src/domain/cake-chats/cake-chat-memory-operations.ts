@@ -122,6 +122,7 @@ export const createChatMemoryOperations = (
     summary: "Read a to-do's or topic's messages, latest first",
     guidance: [
       "Starts with the latest messages. For older ones, pass the returned before. Within a page, the oldest message comes first.",
+      "attached has the user's comments on text they selected, and the names of what they attached.",
       "Works for the subjects of any project. A page can hold fewer messages than limit (40 by default) if they are long. totalChars marks a message that was cut; memory.source has all of it.",
       evidence,
     ],

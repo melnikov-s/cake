@@ -11,7 +11,7 @@ A to-do's dialogue is shared: the project's chat also sees what global Cake Chat
 
 - `memory.search {query, subjectId?, project?, on? | from?, to?}` finds messages by any of the words, best match first. No match is not proof of absence; try other words.
 - `memory.discussed {on | from, to, project?}` lists the subjects of a day or period. Days are the user's, in their time zone.
-- `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. Page with `before` until it is absent before you claim that something was never said.
+- `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. `attached` has the user's comments on selected text and the names of what they attached; `attachments.read` opens an attachment that has a reference. Page with `before` until it is absent before you claim that something was never said.
 - `memory.source {ref}` reads the session behind a message, with tool calls and reasoning. Continue with `before` or `after`; pass `itemId` and `nextOffset` for the rest of a long item.
 
 Project Chat looks in its own project unless you pass `project`. Global Cake Chat must always name a project, or `cake-chat` for its own history. Reading another project's history does not change where you may send messages or start work.

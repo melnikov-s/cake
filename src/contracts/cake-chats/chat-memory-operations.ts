@@ -120,7 +120,9 @@ const messageFields = {
 export const MemoryMessage = Schema.Struct({
   ...messageFields,
   text: Schema.String,
-  /** Length of the whole message, if `text` is only its beginning. */
+  /** The user's comments on text they selected, and the names of what they attached. */
+  attached: Schema.optionalKey(Schema.String),
+  /** Length of the whole message, if `text` or `attached` is only its beginning. */
   totalChars: Schema.optionalKey(count),
 });
 export interface MemoryMessage extends Schema.Schema.Type<typeof MemoryMessage> {}

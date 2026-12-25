@@ -236,6 +236,18 @@ export function fitting(lengths: readonly number[]) {
 export const shorten = (text: string, maximum: number) =>
   text.length > maximum ? { text: text.slice(0, maximum), totalChars: text.length } : { text };
 
+/** Comments stay readable after a long text, so each has a limit of its own. */
+function shownMessage({ text, attached = "" }: ChatMessage) {
+  const parts = [text, attached].map((part) => shorten(part, MESSAGE_CHARS));
+  return {
+    text: parts[0]?.text ?? "",
+    ...(attached ? { attached: parts[1]?.text ?? "" } : null),
+    ...(parts.some(({ totalChars }) => totalChars !== undefined)
+      ? { totalChars: text.length + attached.length }
+      : null),
+  };
+}
+
 export const read = Effect.fn("ChatMemory.read")(function* (
   context: RecallContext,
   { subjectId, before, limit = MESSAGES }: MemoryRead,
@@ -255,7 +267,12 @@ export const read = Effect.fn("ChatMemory.read")(function* (
     ...(before ? { before } : null),
   };
   const full = yield* memory.subjectMessages({ ...input, limit });
-  const count = fitting(full.messages.map(({ text }) => Math.min(text.length, MESSAGE_CHARS)));
+  const count = fitting(
+    full.messages.map((message) => {
+      const { text, attached = "" } = shownMessage(message);
+      return text.length + attached.length;
+    }),
+  );
   // Read again, so that the cursor continues where this page ends.
   const page =
     count < full.messages.length ? yield* memory.subjectMessages({ ...input, limit: count }) : full;
@@ -265,7 +282,7 @@ export const read = Effect.fn("ChatMemory.read")(function* (
     timeZone: clock.timeZone,
     messages: page.messages.map((message): MemoryMessage => ({
       ...row(message),
-      ...shorten(message.text, MESSAGE_CHARS),
+      ...shownMessage(message),
     })),
     ...(page.before ? { before: page.before } : null),
   };

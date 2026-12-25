@@ -63,6 +63,9 @@ export function parseContextAttachmentBlocks(text: string) {
   return { text: visibleText.trim(), attachments };
 }
 
+export const hasAttachments = (text: string) =>
+  parseContextAttachmentBlocks(text).attachments.length > 0;
+
 export function visibleUserMessageText(text: string) {
   return parseContextAttachmentBlocks(parseUserMessageEnvelope(text).text).text;
 }

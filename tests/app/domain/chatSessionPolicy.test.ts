@@ -9,6 +9,7 @@ import {
   refusedChatCommand,
 } from "../../../src/domain/cake-chats/chatSessionPolicy";
 import { noTimeline, sourceRows, withNotes } from "../../../src/domain/cake-chats/chatTranscript";
+import { orderingAnnotation } from "../../fixtures/user-message-content";
 
 const pi = {
   provider: "openai",
@@ -95,6 +96,15 @@ describe("what an interrupted reply hands over", () => {
     expect(work).toContain("Input: last");
     expect(work).not.toContain("Input: first");
     expect(work).toContain("1 earlier steps are left out");
+  });
+  it("keeps what the user commented on meanwhile", () => {
+    const work = carriedWork(
+      [{ kind: "annotation", id: "a", annotations: [orderingAnnotation] }],
+      200,
+    );
+    expect(work).toContain(
+      "The user added: Comment on “Keep submitted content visibly attributed.”: Put the author before this annotation.",
+    );
   });
   it("shortens one long result instead of dropping it", () => {
     const work = carriedWork([tool("big", `start${"x".repeat(50_000)}end`)], 60_000);

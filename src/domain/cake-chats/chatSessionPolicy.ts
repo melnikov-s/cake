@@ -1,5 +1,6 @@
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { ChatSource } from "../../contracts/cake-chats/chat-memory";
+import { attachedPartSummary } from "../../utils/attachment-summary";
 import type { SessionEnd } from "../../utils/chat-session-end";
 
 const resultMaximum = 12_000;
@@ -30,7 +31,9 @@ export function carriedWork(parts: readonly UiPart[], maximum: number) {
         ? `Tool call ${part.name} (${part.state})\nInput: ${shorten(part.input, resultMaximum)}\nResult: ${shorten(resultText(part), resultMaximum)}`
         : part.kind === "text" && part.text
           ? `${part.role === "user" ? "The user added" : "You wrote"}: ${part.text}`
-          : undefined;
+          : part.kind === "annotation" || part.kind === "attachment"
+            ? `The user added: ${attachedPartSummary(part)}`
+            : undefined;
     if (step === undefined) continue;
     if (omitted || size + step.length > maximum) omitted++;
     else {

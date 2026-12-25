@@ -101,7 +101,10 @@ export const ChatMessage = Schema.Struct({
   /** Set while the message belongs to a side chat that has not been merged. */
   sideChatId: Schema.optionalKey(identity),
   role: Schema.Literals(["user", "assistant"]),
+  /** What the user typed or the agent said. The interface shows only this. */
   text: Schema.String,
+  /** User messages only: comments on selected text, and the names of attachments. For agents. */
+  attached: Schema.optionalKey(Schema.String),
   createdAt: epochMillis,
   turnId: Schema.optionalKey(identity),
   sourceSessionId: identity,

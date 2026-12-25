@@ -50,9 +50,9 @@ interface ChatActivity {
 type Result<A> = Effect.Effect<A, ChatMemoryError>;
 
 /**
- * The only copy of permanent chat dialogue that Cake owns. User and assistant text only: tool
- * calls and reasoning stay in the source sessions. Policy (what to save, when to start a new
- * session, who may read) belongs to the domain.
+ * The only copy of permanent chat dialogue that Cake owns. User and assistant text, and what the
+ * user attached to it: tool calls and reasoning stay in the source sessions. Policy (what to save,
+ * when to start a new session, who may read) belongs to the domain.
  *
  * Reads about a chat cover its own messages, and messages that any permanent chat filed under
  * one of its to-dos. Only a side chat itself can see its dialogue until it is merged.
@@ -276,7 +276,24 @@ const decodeSetup = Schema.decodeUnknownSync(Schema.fromJsonString(ChatSourceSet
 const decodeConfiguration = Schema.decodeUnknownSync(
   Schema.fromJsonString(SessionChatConfiguration),
 );
-const decodeMessage = Schema.decodeUnknownSync(ChatMessage);
+/** Stands between a user message's words and what was attached, in one column with one index. */
+const divider = "\n\u001e\n";
+const savedText = ({ role, text, attached }: Pick<ChatMessage, "role" | "text" | "attached">) =>
+  role === "user"
+    ? `${text.replaceAll(divider, "\n\n")}${attached ? `${divider}${attached}` : ""}`
+    : text;
+const decodeRow = Schema.decodeUnknownSync(ChatMessage);
+function decodeMessage(row: Record<string, SQLOutputValue | boolean>): ChatMessage {
+  const message = decodeRow(row);
+  const at = message.role === "user" ? message.text.indexOf(divider) : -1;
+  return at < 0
+    ? message
+    : {
+        ...message,
+        text: message.text.slice(0, at),
+        attached: message.text.slice(at + divider.length),
+      };
+}
 const decodeNote = Schema.decodeUnknownSync(ChatNote);
 const decodePlacement = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -460,7 +477,7 @@ function makeOperations(db: DatabaseSync) {
           message.messageId ?? null,
           message.turnId ?? null,
           message.interim ? 1 : 0,
-          message.text,
+          savedText(message),
           message.chatId,
           message.key,
         );
@@ -473,7 +490,7 @@ function makeOperations(db: DatabaseSync) {
         message.key,
         ...inScope(message),
         message.role,
-        message.text,
+        savedText(message),
         message.createdAt,
         message.turnId ?? null,
         message.sourceSessionId,
@@ -659,7 +676,10 @@ function makeOperations(db: DatabaseSync) {
         period?.from ?? 0,
         period?.to ?? Number.MAX_SAFE_INTEGER,
         limit,
-      ).map(({ excerpt, ...row }) => ({ message: decodeMessage(row), excerpt: String(excerpt) }));
+      ).map(({ excerpt, ...row }) => ({
+        message: decodeMessage(row),
+        excerpt: String(excerpt).replaceAll(divider, "\n").trim(),
+      }));
     },
     subjectMessages({
       subjectId,

@@ -27,6 +27,8 @@ import {
   ChatMemoryStorage,
   makeChatMemoryStorageLive,
 } from "../../../src/services/storage/ChatMemoryStorage";
+import { promptText } from "../../../src/services/pi/runtime/user-message-transport";
+import { orderingAnnotation } from "../../fixtures/user-message-content";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { assistant, durableModel, user, writeDurableChat } from "../../helpers/durableChatDatabase";
 import { fakePiModels } from "../../helpers/fakes/piModels";
@@ -76,6 +78,25 @@ const withOldChats = <A, E>(
     );
   }).pipe(Effect.scoped);
 
+/** Pi Durable kept a comment as a block after the message. */
+const withComment = ({ kind, model }: ReturnType<typeof user>) => {
+  const annotation = {
+    ...orderingAnnotation,
+    selectedText: "Done",
+    comment: "not yet",
+  };
+  return {
+    kind,
+    model: model.map(({ content, ...message }) => ({
+      ...message,
+      content: content.map((block) => ({
+        ...block,
+        text: promptText(block.text, [{ kind: "annotation", annotations: [annotation] }]),
+      })),
+    })),
+  };
+};
+
 it.effect("files old dialogue under its to-dos and topics, once", () =>
   withOldChats((global) =>
     Effect.gen(function* () {
@@ -103,6 +124,7 @@ it.effect("files old dialogue under its to-dos and topics, once", () =>
             21: user("and volume", day(3)),
             22: user("a deleted to-do", day(3)),
             23: user("", day(3), { imageNames: ["shot.png"] }),
+            26: withComment(user("", day(3))),
             24: "{}",
             25: {
               kind: "cake.side-chat-import/v1",
@@ -148,11 +170,12 @@ it.effect("files old dialogue under its to-dos and topics, once", () =>
           limit: 20,
         })).messages.map((message) => message.text);
       expect(dialogue).toEqual({
-        "Old idea": ["a deleted to-do", "[Attached: shot.png]", "merged words"],
+        "Old idea": ["a deleted to-do", "[Attached: shot.png]", "merged words", ""],
         Sounds: ["about sounds", "and volume"],
         [todo.id]: ["fix it", "looking", "fixed", "the worker agrees"],
         "Conversation on Oct 1, 2026": ["before labels", "an early answer"],
       });
+      expect((yield* memory.message(chatId, "26"))?.attached).toBe("Comment on “Done”: not yet");
       // Links to the old messages keep working, and a turn can still be filed elsewhere.
       const linked = yield* memory.message(chatId, "12");
       expect(linked).toMatchObject({ text: "fixed", createdAt: day(2) });

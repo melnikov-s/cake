@@ -114,7 +114,7 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 
 | Table                   | Holds                                                                                   |
 | ----------------------- | --------------------------------------------------------------------------------------- |
-| `messages`              | User and assistant text only. Never tool calls, reasoning or automatic inputs           |
+| `messages`              | User and assistant text, and user comments. Never tool calls or automatic inputs        |
 | `subjects`              | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
 | `turn_subjects`         | Where a turn was filed before it had messages, and whether the user opened that to-do   |
 | `sources`               | The ordinary sessions each chat or side chat ran on, their integration, and why started |
@@ -127,6 +127,11 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 - A message's `key` makes saving repeatable. A user message is saved when the session accepts it,
   under its turn ID; the ID it gets in the session is added later. A repeated save never undoes a
   move to another subject.
+- A user message also keeps what was attached: every comment with up to 300 characters of the text
+  it was made on, and the names of files, images, quoted replies, widget items and selections from
+  the editor or browser. `ChatMessage.attached` holds it for agents; the interface shows only `text`.
+  Both are in the `text` column, with a divider that `ChatMemoryStorage` adds and removes, so one
+  index finds either. Isolated attachments also name their `attachments.read` reference.
 - A session keeps the system prompt it started with, so that it stays cached. `sources.setup` also
   has the instructions and settings text the session was told. When that text changes, the next
   message carries the new version of the changed part.

@@ -16,6 +16,8 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import { readColdPage } from "../../services/integrations/history";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
+import { attachedPartSummary } from "../../utils/attachment-summary";
+import { messageText } from "./chatMemory";
 import { fitting, shorten, type RecallContext } from "./chatMemoryRecall";
 
 export interface SourceContext extends RecallContext {
@@ -98,17 +100,18 @@ function sourceItem(part: UiPart): readonly Item[] {
       return [{ id, kind: "note", text: [part.title, part.detail].filter(Boolean).join("\n") }];
     case "compaction":
       return [{ id, kind: "note", text: `Compaction\n${part.summary}` }];
+    case "annotation":
     case "attachment":
-      return [{ id, kind: "note", text: `Attachment ${part.name}` }];
+      return [{ id, kind: "note", text: attachedPartSummary(part) }];
     default:
       return [];
   }
 }
 
-const savedItem = ({ key, role, text, messageId }: ChatMessage): Item => ({
+const savedItem = ({ key, role, messageId, ...message }: ChatMessage): Item => ({
   id: key,
   kind: role,
-  text,
+  text: messageText(message),
   ...(messageId ? { messageId } : null),
 });
 
