@@ -864,6 +864,16 @@ export interface IntegrationHistory {
     workingDirectory: string,
   ): Promise<IntegrationSnapshot | undefined>;
   /**
+   * The size of a session's context, which `sessions.list` asks for each row it returns. Read only
+   * a small local record: never start your agent, call a service or load the conversation. It may be
+   * running. Return `undefined` if the size is unknown. Without this method, Cake knows only the
+   * `usage.context` that an open session reported.
+   */
+  contextMetadata?(
+    binding: SessionBinding,
+    workingDirectory: string,
+  ): Promise<IntegrationContextMetadata | undefined>;
+  /**
    * What `inspect` and `page` never return, because your agent does not save it. Cake tells agents
    * that read a session, so that they don't take it for something that never happened. Without
    * `parts`, Cake assumes both.

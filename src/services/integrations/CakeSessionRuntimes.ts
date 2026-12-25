@@ -32,6 +32,7 @@ import type {
   NativePendingMessages,
   CakeSessionRuntimeOptions,
 } from "../pi/runtime/cake-session-runtime";
+import type { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
 import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
 import type { WorkspacePiSessionPreviewOptions } from "../pi/runtime/session-discovery";
 import type { ClaimedInput, FirstTurnEvidence } from "../pi/runtime/first-turn-evidence";
@@ -439,6 +440,12 @@ export class CakeSessionRuntimes extends Context.Service<
       target: SessionRuntimeTarget,
       options?: WorkspacePiSessionPreviewOptions,
     ) => Effect.Effect<PiSessionPreview, SessionRuntimeError>;
+    /** The context size and prompt cache of a session, idle or running, for lists of sessions.
+     * Never starts an integration's program. `undefined` when there is no measurement. */
+    readonly contextMetadata: (
+      target: SessionRuntimeTarget,
+      options?: Pick<WorkspacePiSessionPreviewOptions, "sessionFile">,
+    ) => Effect.Effect<SessionContextMetadata | undefined, SessionRuntimeError>;
     readonly acquire: (
       options: CakeSessionRuntimeAcquireOptions,
     ) => Effect.Effect<CakeSessionHandle, SessionRuntimeError, Scope.Scope>;

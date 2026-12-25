@@ -112,6 +112,9 @@ export function antigravityHistory(
         ...(model ? { model: { provider: "antigravity", modelId: model, name: model } } : null),
       };
     },
+    async contextMetadata({ nativeRef }) {
+      return contextOf((await sessionNotes(dataDir(), nativeRef).read()).usage);
+    },
     async page(binding, _workingDirectory, cursor) {
       return olderPage((await required(binding)).conversation, cursor);
     },

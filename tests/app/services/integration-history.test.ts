@@ -106,6 +106,16 @@ it.effect(
             ),
           ).toMatch(/workspace/);
         }
+        // Only a cheap read may answer a list. `inspect` could load everything or call a service.
+        expect(yield* sessions.contextMetadata(target)).toBeUndefined();
+        const contextMetadata = vi.fn(async () => ({ estimatedTokens: 1200 }));
+        yield* registry.replace({ ...other, history: { ...other.history, contextMetadata } });
+        expect(yield* sessions.contextMetadata(target)).toEqual({ estimatedTokens: 1200 });
+        expect(contextMetadata).toHaveBeenCalledExactlyOnceWith(
+          { sessionId: "cake:7", integrationId: "other", nativeRef: "same:provider/7" },
+          root,
+        );
+        yield* registry.replace(other);
         expect(inspect).not.toHaveBeenCalled();
         const preview = yield* sessions.inspect(target);
         expect(preview).toMatchObject({
@@ -395,6 +405,7 @@ it.effect(
         expect(preview.sessionFile).toBe(file);
         expect(preview.contextMetadata?.estimatedTokens).toBeGreaterThan(0);
         expect((yield* sessions.inspect(target, { includeParts: false })).parts).toEqual([]);
+        expect(yield* sessions.contextMetadata(target)).toEqual(preview.contextMetadata);
         const result = yield* forkOriginal(target, {
           messageId: first,
           title: "Fork",

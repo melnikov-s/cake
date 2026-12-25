@@ -35,6 +35,7 @@ import type {
   IntegrationHost,
   IntegrationInput,
   IntegrationRun,
+  IntegrationContextMetadata,
   IntegrationSnapshot,
   ModelSelection,
   SessionBinding,
@@ -280,7 +281,17 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   cards?.onRecorded((callId) => {
     if (!closed) Queue.offerUnsafe(events, { type: "card-recorded", callId });
   });
+  let contextMetadata: IntegrationContextMetadata | undefined;
+  const noteContext = ({
+    usage,
+    contextMetadata: reported,
+  }: Pick<IntegrationSnapshot, "usage" | "contextMetadata">) => {
+    if (!usage && !reported) return;
+    const tokens = usage?.context?.tokens;
+    contextMetadata = reported ?? (tokens == null ? undefined : { estimatedTokens: tokens });
+  };
   const hydrate = (value: IntegrationSnapshot) => {
+    noteContext(value);
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
     status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
     backgroundWork = value.backgroundWork === true;
@@ -711,6 +722,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           return;
         }
         if (value.type === "part-removed") running.delete(value.partId);
+        if (value.type === "usage-updated") noteContext(value);
         yield* PubSub.publish(updates, { _tag: "Event", event: value });
         return;
       }
@@ -1492,6 +1504,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     assertIdleForResolution,
     withdrawForResolution,
     status: () => status,
+    /** What the integration last reported, if it did. */
+    contextMetadata: () => contextMetadata,
     active,
     working,
     adopt,

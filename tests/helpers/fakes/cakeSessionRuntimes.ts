@@ -19,6 +19,7 @@ const neutralCakeSessionRuntimes = (): Service => ({
   hasTranscript: () => Effect.succeed(false),
   firstTurnEvidence: () => Effect.succeed("unsubmitted"),
   inspect: () => unstubbed("CakeSessionRuntimes.inspect"),
+  contextMetadata: () => Effect.succeed(undefined),
   acquire: () => unstubbed("CakeSessionRuntimes.acquire"),
   acquireCurrent: () => unstubbed("CakeSessionRuntimes.acquireCurrent"),
   acquireSession: () => unstubbed("CakeSessionRuntimes.acquireSession"),

@@ -1151,9 +1151,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                         forwarded,
                         signal,
                       )));
+              const familyState = yield* Effect.cached(families.state());
               return yield* safeCoordinatorProjection(result, (id, title) =>
-                namedByChat(target.sessionId, id, title).pipe(
-                  Effect.provideService(SessionFamilyStorage, families),
+                familyState.pipe(
+                  Effect.map((state) => namedByChat(state, target.sessionId, id, title)),
                   Effect.orElseSucceed(() => false),
                 ),
               );

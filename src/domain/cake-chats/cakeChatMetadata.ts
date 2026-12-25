@@ -108,7 +108,6 @@ export const catalog = Effect.fn("CakeChats.catalog")(function* (
       modifiedAt: item?.modified ?? createdAt,
       messageCount: item?.messageCount ?? 0,
       ...(!item && scope.sessionId === CAKE_CHAT_SESSION_ID ? { unstarted: true } : null),
-      ...(item?.contextMetadata ? { contextMetadata: item.contextMetadata } : null),
       resolved: false,
       unread: state.unreadSessionIds.includes(scope.sessionId),
     });

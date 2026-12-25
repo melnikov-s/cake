@@ -7,9 +7,12 @@ import { messageRefsSchema } from "../../contracts/conversations/message-referen
 import { appendMessageReferences } from "../../contracts/conversations/message-reference-forwarding";
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { SessionMessageDeliveryOptions } from "../../contracts/conversations/session-message-delivery";
+import { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
+import { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
+import { WorkflowRosterRow } from "../../contracts/project-sessions/workflow-roster";
 import { cakeChatSideChatParentId } from "../../contracts/cake-chats/cake-chat-identity";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
-import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import type { SessionFamilyDocument } from "../../contracts/session-families/session-family-document";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { jsonObjectSchema, type JsonValue } from "../../contracts/serialization/json-contract";
 import type { AttachmentUploadError } from "../../contracts/filesystem/attachment-uploads-errors";
@@ -44,6 +47,9 @@ const SafeSessionMetadata = Schema.Struct({
     ]),
   ),
   workspacePath: Schema.optionalKey(Schema.String),
+  projectPath: Schema.optionalKey(Schema.String),
+  purpose: Schema.optionalKey(SessionPurpose),
+  contextMetadata: Schema.optionalKey(SessionContextMetadata),
   resolved: Schema.optionalKey(Schema.Boolean),
   landingHold: Schema.optionalKey(LandingHold),
   deepLink: Schema.optionalKey(Schema.String),
@@ -72,17 +78,20 @@ const SafeSessionMetadata = Schema.Struct({
   transcriptFile: Schema.optionalKey(Schema.String),
 });
 
+/** Stands in for a title that may derive from attachments. */
+export const protectedTitle = "Task session";
+
 /**
  * Whether this chat, or a side chat of it, named the session when it created it. That name comes
  * from the chat's own context, so showing it reveals nothing about the session's inputs. A name
  * from anyone else can, such as one generated from them.
  */
-export const namedByChat = Effect.fn("CakeChats.namedByChat")(function* (
+export function namedByChat(
+  { spawnedSessions, sessionParents }: SessionFamilyDocument,
   chatId: string,
   sessionId: string,
   title: string,
-) {
-  const { spawnedSessions, sessionParents } = yield* (yield* SessionFamilyStorage).state();
+): boolean {
   const given = spawnedSessions.find(
     (spawn) => spawn.sessionId === sessionId && spawn.requester.sessionId === chatId,
   )?.title;
@@ -93,7 +102,7 @@ export const namedByChat = Effect.fn("CakeChats.namedByChat")(function* (
     parent !== undefined &&
     (parent === chatId || cakeChatSideChatParentId(parent) === chatId)
   );
-});
+}
 
 /** The global model sees IDs. Only this trusted boundary can mint recipient grants. */
 export const forwardTaskInputControl = Effect.fn("CakeChats.forwardTaskInputControl")(function* (
@@ -133,7 +142,11 @@ export const forwardTaskInputControl = Effect.fn("CakeChats.forwardTaskInputCont
   return { ...invocation, arguments: argumentsValue };
 });
 
-/** Drop content-bearing projections and generated names before tool results enter Pi. */
+const hidden = (text: string, absent: string) => (text === absent ? absent : "hidden");
+
+/**
+ * Drop content-bearing projections and generated names before tool results reach the chat.
+ */
 export const safeCoordinatorProjection = Effect.fn("CakeChats.safeCoordinatorProjection")(
   function* (
     value: JsonValue,
@@ -173,18 +186,31 @@ export const safeCoordinatorProjection = Effect.fn("CakeChats.safeCoordinatorPro
     const inputs = yield* TaskInputStorage;
     const pointer = Schema.decodeUnknownOption(SessionPointer)(value);
     if (Option.isSome(pointer) && (yield* inputs.isRecipient(pointer.value.sessionId))) {
+      const title =
+        Schema.is(Schema.String)(value.title) &&
+        (yield* keepsTitle(pointer.value.sessionId, value.title))
+          ? value.title
+          : protectedTitle;
+      // Cake writes every other cell itself. These three can quote the session.
+      const workflow = Schema.decodeUnknownOption(WorkflowRosterRow)(value);
+      if (Option.isSome(workflow))
+        return {
+          ...workflow.value,
+          title,
+          reason: hidden(workflow.value.reason, "-"),
+          result: hidden(workflow.value.result, "-"),
+          outcome: hidden(workflow.value.outcome, "unknown"),
+        };
       // Validate each allowed metadata field independently: one content-derived/invalid
       // field must not discard an otherwise valid identity, deep link or lifecycle.
       const metadata = Object.fromEntries(
         Object.entries(SafeSessionMetadata.fields).flatMap(([key, schema]) => {
-          const field = value[key];
-          return field !== undefined && Schema.is(schema)(field) ? [[key, field]] : [];
+          // Decoding also drops fields that the schema of a nested record does not know.
+          const field = Schema.decodeUnknownOption(schema)(value[key]);
+          return Option.isSome(field) && field.value !== undefined ? [[key, field.value]] : [];
         }),
       );
-      const { title } = value;
-      const kept =
-        Schema.is(Schema.String)(title) && (yield* keepsTitle(pointer.value.sessionId, title));
-      return { ...metadata, title: kept ? title : "Task session" };
+      return { ...metadata, title };
     }
     let fields = Object.entries(value);
     const target = Schema.decodeUnknownOption(SessionPointer)(value.target);

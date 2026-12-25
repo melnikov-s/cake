@@ -21,6 +21,8 @@ import {
   projectLocation,
 } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { durableSourceId } from "../../../src/domain/cake-chats/importDurableChats";
+import * as agentControl from "../../../src/domain/application/agentControl";
+import { discoveryResultText } from "../../../src/contracts/agent/discovery-result-text";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
 import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
 import { updateCakeChatInstructions } from "../../../src/domain/application/application";
@@ -192,6 +194,16 @@ const outline = sessionChats
   .pipe(Effect.map(decodeContextInspection));
 const sourceOf = ({ sources: all }: ContextInspection, id: string) =>
   all.find((source) => source.id === id);
+/** The chat's own row, as its agent sees it. */
+const ownRow = agentControl
+  .invoke("sessions.list", {}, { kind: "cake-chat", sessionId: chatId, title: "Project Chat" })
+  .pipe(
+    Effect.map((result) =>
+      (discoveryResultText("sessions.list", result ?? null) ?? "")
+        .split("\n")
+        .find((row) => row.startsWith(chatId)),
+    ),
+  );
 const step = (name: string) => console.log(`ok ${name}`);
 
 const wholeTranscript = Effect.fn("Test.wholeTranscript")(function* (chat: CakeSessionHandle) {
@@ -262,6 +274,7 @@ const firstRun = Effect.gen(function* () {
   assert.match(nothing.unavailable ?? "", /no session yet/);
   assert.deepEqual(yield* sources, []);
   assert.equal(server.assistantRequests.length, 0);
+  assert.match((yield* ownRow) ?? "", / active - \? \? \? \? - \| /);
   step("no context before the first message");
 
   // The first session: baseline, subject note, one saved message and reply.
@@ -288,6 +301,7 @@ const firstRun = Effect.gen(function* () {
   assert.ok(sourceOf(context, "tools")?.children?.some(({ title }) => title === "cake"));
   assert.ok(sourceOf(context, "messages"));
   assert.equal(server.assistantRequests.length, 1);
+  assert.match((yield* ownRow) ?? "", / active - 5K \S+ \d+s \S+ - \| .*Project Chat$/);
   step("context on Pi");
   const [question, answer, ...others] = yield* saved;
   assert.deepEqual(others, []);
@@ -463,6 +477,7 @@ const firstRun = Effect.gen(function* () {
   assert.match(JSON.stringify(sourceOf(claudeContext, "messages")), /Now on Claude/);
   assert.ok(sourceOf(claudeContext, "skills")?.children?.length);
   assert.equal(claudeContext.tokens, onClaude.usage?.context?.tokens);
+  assert.match((yield* ownRow) ?? "", / active - 1K warm \d+s 59m - \| .*Project Chat$/);
   assert.equal(claudeTurns(), turnsBefore);
   step("context on Claude");
   yield* send(chat, "Still on Claude");

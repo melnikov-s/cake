@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Option, Schema } from "effect";
 import { configDirectory } from "./program";
@@ -40,6 +40,12 @@ const CacheUse = Schema.Struct({
 });
 export interface CacheUse extends Schema.Schema.Type<typeof CacheUse> {}
 export const cacheUse = Schema.decodeUnknownOption(CacheUse);
+const RequestUse = Schema.Struct({
+  ...CacheUse.fields,
+  input_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
+  output_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
+});
+const requestUse = Schema.decodeUnknownOption(RequestUse);
 
 const Message = Schema.Struct({
   id: Schema.optional(Schema.String),
@@ -302,6 +308,97 @@ export async function findTranscript(env: NodeJS.ProcessEnv, sessionId: string) 
     }),
   );
   return found.flat().toSorted((left, right) => right.modified - left.modified)[0]?.path;
+}
+
+/** The latest request to the model, as its reply reports it. */
+export interface LatestRequest {
+  /** Everything Claude had in its context, with the reply. 0 in a pruned copy. */
+  readonly tokens: number;
+  readonly cacheUse: CacheUse;
+  /** When the reply began. */
+  readonly at?: number;
+}
+export interface LatestActivity {
+  readonly request?: LatestRequest;
+  /** A compaction came after the latest request, so that one says nothing about the context. */
+  readonly compacted?: true;
+}
+
+/** Follows the conversation back from its end. `undefined` if it began before these lines. */
+function latestIn(lines: readonly string[]): LatestActivity | undefined {
+  let wanted: string | undefined;
+  let found: { readonly messageId?: string; readonly request: LatestRequest } | undefined;
+  for (const text of lines.toReversed()) {
+    if (wanted === undefined ? !text.trim() : !text.includes(wanted)) continue;
+    const fields = Option.getOrUndefined(decodeFields(text));
+    if (!fields) continue;
+    const { type, uuid, parentUuid } = fields;
+    const line = Option.getOrUndefined(
+      Option.orElse(decodeLine(fields), () => decodeLine({ type, uuid, parentUuid })),
+    );
+    if (!line || line.isSidechain) continue;
+    const compacted = line.subtype === "compact_boundary" || line.isCompactSummary === true;
+    const isMessage = line.type === "user" || line.type === "assistant" || line.attachment?.prompt;
+    if (wanted === undefined ? !isMessage && !compacted : line.uuid !== wanted) continue;
+    const { message } = line;
+    // A reply has a line for each of its blocks. The first tells when it began.
+    if (found && (!found.messageId || message?.id !== found.messageId)) break;
+    if (compacted) return { compacted: true };
+    const use =
+      line.type === "assistant" && !line.isApiErrorMessage && message?.model !== "<synthetic>"
+        ? Option.getOrUndefined(requestUse(message?.usage))
+        : undefined;
+    const at = time(line.timestamp);
+    if (found) found = { ...found, request: { ...found.request, ...(at ? { at } : null) } };
+    else if (use)
+      found = {
+        ...(message?.id ? { messageId: message.id } : null),
+        request: {
+          tokens:
+            (use.input_tokens ?? 0) +
+            (use.cache_read_input_tokens ?? 0) +
+            (use.cache_creation_input_tokens ?? 0) +
+            (use.output_tokens ?? 0),
+          cacheUse: use,
+          ...(at ? { at } : null),
+        },
+      };
+    if (!line.parentUuid) return found ? { request: found.request } : {};
+    wanted = line.parentUuid;
+  }
+  return found && { request: found.request };
+}
+
+const tailBytes = 64 * 1024;
+
+/**
+ * Reads only as much of the end of a transcript as it takes, so that a list can ask about many
+ * long sessions.
+ */
+export async function latestActivity(
+  env: NodeJS.ProcessEnv,
+  sessionId: string,
+): Promise<LatestActivity> {
+  const path = await findTranscript(env, sessionId);
+  if (!path) return {};
+  const file = await open(path, "r");
+  try {
+    const { size } = await file.stat();
+    for (let length = tailBytes; ; length *= 4) {
+      const start = Math.max(0, size - length);
+      const { buffer, bytesRead } = await file.read(
+        Buffer.alloc(size - start),
+        0,
+        size - start,
+        start,
+      );
+      const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+      const latest = latestIn(start > 0 ? lines.slice(1) : lines);
+      if (latest || start === 0) return latest ?? {};
+    }
+  } finally {
+    await file.close();
+  }
 }
 
 const savedIds = (lines: readonly Line[]) =>

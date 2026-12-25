@@ -25,7 +25,12 @@ import {
   isCakeChatSessionId,
   isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { projectChatSessionId, projectLocation } from "../cake-chats/cakeChatLocations";
+import {
+  projectChatSessionId,
+  projectLocation,
+  resolve as resolveChat,
+} from "../cake-chats/cakeChatLocations";
+import { namedByChat, protectedTitle } from "../cake-chats/taskInputControls";
 import { launchWorkflowRoster } from "./launchWorkflowRoster";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
@@ -672,7 +677,6 @@ export const invoke: (
                   }
                 : null),
               title: session.title,
-              contextMetadata: undefined,
               projectName: session.projectName,
               projectPath: session.projectPath,
               modifiedAt: session.modifiedAt,
@@ -693,7 +697,6 @@ export const invoke: (
                   projectPath: chat.projectPath,
                   modifiedAt: chat.modifiedAt,
                   status: chat.unread ? ("unread" as const) : ("idle" as const),
-                  contextMetadata: chat.contextMetadata,
                 }))
               : [];
           // Redact before query matching/counting, including text rosters. One request-local
@@ -705,7 +708,13 @@ export const invoke: (
                   .pipe(Effect.withSpan("sessions.list.redaction"))
               : new Set<string>();
           const entries = [...projectEntries, ...chatEntries].map((entry) =>
-            protectedSessions.has(entry.sessionId) ? { ...entry, title: "Task session" } : entry,
+            protectedSessions.has(entry.sessionId) &&
+            !(
+              caller &&
+              namedByChat(discovery.familyState, caller.sessionId, entry.sessionId, entry.title)
+            )
+              ? { ...entry, title: protectedTitle }
+              : entry,
           );
           const selectingAt = yield* Clock.currentTimeMillis;
           const query = input.query?.toLowerCase();
@@ -726,33 +735,31 @@ export const invoke: (
             );
           const { items, ...page } = agentListPage(selected, input);
           const now = yield* Clock.currentTimeMillis;
-          const listed = yield* Effect.forEach(items, (item) =>
-            Effect.gen(function* () {
-              const contextMetadata = isCakeChatSessionId(item.sessionId)
-                ? item.contextMetadata
-                : item.status === "draft"
-                  ? undefined
-                  : listing.contexts.has(item.sessionId)
-                    ? listing.contexts.get(item.sessionId)
-                    : yield* Effect.gen(function* () {
-                        const location = listing.routes.get(item.sessionId);
-                        if (!location || ("integration" in item && item.integration))
-                          return undefined;
-                        return yield* (yield* CakeSessionRuntimes)
-                          .inspect(
-                            { ...location, sessionId: item.sessionId },
-                            {
-                              includeParts: false,
-                              sessionFile: listing.sessionFiles.get(item.sessionId),
-                            },
-                          )
-                          .pipe(Effect.map((preview) => preview.contextMetadata));
-                      }).pipe(
-                        Effect.catch(() => Effect.succeed(undefined)),
-                        Effect.withSpan("sessions.list.context"),
-                      );
-              return { ...item, contextMetadata };
-            }),
+          const runtimes = yield* CakeSessionRuntimes;
+          const listed = yield* Effect.forEach(
+            items,
+            (item) =>
+              Effect.gen(function* () {
+                const { sessionId } = item;
+                if (item.status === "draft") return undefined;
+                if (listing.contexts.has(sessionId)) return listing.contexts.get(sessionId);
+                const location =
+                  isCakeChatSessionId(sessionId) && Option.isSome(chatConfiguration)
+                    ? yield* resolveChat(chatConfiguration.value.location, sessionId)
+                    : listing.routes.get(sessionId);
+                return (
+                  location &&
+                  (yield* runtimes.contextMetadata(
+                    { ...location, sessionId },
+                    { sessionFile: listing.sessionFiles.get(sessionId) },
+                  ))
+                );
+              }).pipe(
+                Effect.catch(() => Effect.succeed(undefined)),
+                Effect.withSpan("sessions.list.context"),
+                Effect.map((contextMetadata) => ({ ...item, contextMetadata })),
+              ),
+            { concurrency: 8 },
           );
           // Numeric, request-local diagnostics only: no paths, titles, queries, or transcript data.
           yield* Effect.logDebug("Session list timings", {
@@ -1019,18 +1026,23 @@ export const invoke: (
               const location = project
                 ? projectLocation(configuration.value.location, project.path)
                 : configuration.value.location;
-              const status = yield* (yield* CakeSessionRuntimes).currentStatus({
-                ...location,
-                sessionId,
-              });
+              const runtimes = yield* CakeSessionRuntimes;
+              const chat = { ...location, sessionId };
+              const status = yield* runtimes.currentStatus(chat);
+              const contextMetadata = yield* runtimes
+                .contextMetadata(chat)
+                .pipe(Effect.orElseSucceed(() => undefined));
               return toJsonValue({
                 ok: true,
                 command,
                 session: {
                   sessionId,
                   kind: "cake-chat",
+                  title: project ? "Project Chat" : "Cake Chat",
                   deepLink: sessionLink(sessionId),
+                  ...(project ? { projectPath: project.path } : null),
                   workspacePath: location.workingDirectory,
+                  ...(contextMetadata ? { contextMetadata } : null),
                   resolved: false,
                   lifecycle: "active",
                   ...currentSession,
@@ -1092,18 +1104,23 @@ export const invoke: (
                 ? (yield* resolutionNamespace(sessionId, metadata.archiveLocation(location))) ===
                   "resolved"
                 : false;
-            const runtime = location
-              ? yield* (yield* CakeSessionRuntimes).currentStatus({ ...location, sessionId })
-              : undefined;
             const spawn = familyState.spawnedSessions.find(
               (spawn) => spawn.sessionId === sessionId,
             );
-            const entry = location
-              ? yield* (yield* CakeSessionRuntimes)
-                  .catalogEntry(location, sessionId)
-                  .pipe(Effect.catch(() => Effect.succeed(undefined)))
-              : undefined;
+            const runtimes = yield* CakeSessionRuntimes;
+            const [runtime, entry, contextMetadata] = location
+              ? yield* Effect.all([
+                  runtimes.currentStatus({ ...location, sessionId }),
+                  runtimes
+                    .catalogEntry(location, sessionId)
+                    .pipe(Effect.orElseSucceed(() => undefined)),
+                  runtimes
+                    .contextMetadata({ ...location, sessionId })
+                    .pipe(Effect.orElseSucceed(() => undefined)),
+                ])
+              : [];
             const title = draft?.title ?? entry?.title ?? spawn?.title;
+            const projectPath = location?.projectPath ?? draft?.projectPath;
             const status = runtime?.streaming ? "running" : "idle";
             const outcome = currentSessionOutcome(
               runtime?.latestTurnOutcome,
@@ -1118,6 +1135,8 @@ export const invoke: (
                 ...(title ? { title } : null),
                 purpose: sessionPurpose(familyState, sessionId),
                 deepLink: sessionLink(sessionId),
+                ...(projectPath ? { projectPath } : null),
+                ...(contextMetadata ? { contextMetadata } : null),
                 ...(location ? yield* sessionOrigin({ ...location, sessionId }) : null),
                 workspacePath: location?.workingDirectory ?? draft?.workingDirectory,
                 resolved,

@@ -23,6 +23,7 @@ type ColdHistory = Pick<
   | "catalog"
   | "catalogEntry"
   | "inspect"
+  | "contextMetadata"
   | "catalogSnapshot"
   | "firstTurnEvidence"
   | "hasTranscript"
@@ -335,6 +336,22 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
     },
     Effect.mapError(historyError("inspect")),
   );
+  const contextMetadata: ColdHistory["contextMetadata"] = Effect.fn(
+    "Integrations.history.contextMetadata",
+  )(
+    function* (target, options) {
+      const binding = yield* historyBinding(storage, target);
+      if (binding.integrationId === "pi") return yield* native.contextMetadata(target, options);
+      const { history } = yield* registry.reader(binding.integrationId);
+      // `inspect` may load a whole conversation or call a service, which a list must not do.
+      const metadata = yield* Effect.tryPromise({
+        try: async () => history?.contextMetadata?.(binding, target.workingDirectory),
+        catch: historyError("contextMetadata"),
+      });
+      return metadata && (yield* Schema.decodeUnknownEffect(SessionContextMetadata)(metadata));
+    },
+    Effect.mapError(historyError("contextMetadata")),
+  );
   const discover = (query: Query, identitiesOnly: boolean) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -414,6 +431,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
       ),
     catalogEntry,
     inspect,
+    contextMetadata,
     hasTranscript: Effect.fn("Integrations.history.hasTranscript")(
       function* (target: HistoryTarget) {
         const row = yield* storage.get(target.sessionId);

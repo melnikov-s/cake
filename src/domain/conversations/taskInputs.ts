@@ -14,6 +14,7 @@ import {
   SessionChatError,
   type SessionChatPromptInput,
 } from "../../contracts/conversations/conversation-data";
+import { protectedTitle } from "../cake-chats/taskInputControls";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
 
 /** Messages/assignments/forks can carry derived content even without original references. */
@@ -47,7 +48,7 @@ export const prepareCoordinatorMessage = Effect.fn("Conversations.prepareCoordin
       attachments: [],
       crossSession: {
         ...input.crossSession,
-        sender: { ...input.crossSession.sender, title: "Task session" },
+        sender: { ...input.crossSession.sender, title: protectedTitle },
       },
     };
   },

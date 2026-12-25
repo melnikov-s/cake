@@ -93,6 +93,8 @@ const claudeTools = [
 ];
 const stopTimeout = 5_000;
 const measureTimeout = 1_000;
+/** Starting Claude Code to measure a pruned session takes longer. */
+const lastMeasureTimeout = 5_000;
 /** Background tasks in which a model works, unlike a shell command or a monitor. */
 const agentTasks = new Set(["local_agent", "remote_agent", "local_workflow"]);
 /** Streaming text is redrawn at most this often. */
@@ -1040,7 +1042,7 @@ export class ClaudeSession implements IntegrationSession {
     this.#autonomous = false;
     this.#show(this.#conversation.add(prunedEntry(from, to)));
     this.#publish();
-    void this.#measurePruned();
+    this.#measuring = this.#measurePruned();
     return "compacted";
   }
 
@@ -1169,6 +1171,8 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   async close() {
+    // Until the next message nothing else measures the context, and lists show its size.
+    await within(lastMeasureTimeout, this.#measuring);
     this.#closed = true;
     this.#closing.abort(new Error("The session was closed"));
     this.#queue.close();

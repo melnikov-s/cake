@@ -2404,13 +2404,13 @@ it.effect("sessionInfoReusesAuthoritativeRoute", () =>
       },
       status: "idle",
     });
-    // One collision-checked route search, then one authoritative namespace check.
+    // One collision-checked route search, then one authoritative namespace check and the size.
     expect(f.listReads.locate - before.locate).toBe(6);
     expect(f.listReads.records - before.records).toBe(1);
     // The title comes from this one session, not from a listing.
     expect(f.listReads.entries.slice(before.entries)).toEqual([target]);
     expect(f.listReads.ids.length - before.ids).toBe(0);
-    expect(f.inspections).toEqual([]);
+    expect(f.inspections).toEqual([target]);
     expect(f.runtimeCreates.length).toBe(before.creates);
   }),
 );
@@ -3693,13 +3693,14 @@ it.effect(
           ok: true,
           session: {
             sessionId,
+            contextMetadata: { estimatedTokens: 1234 },
             deepLink: `cake://session/${encodeURIComponent(sessionId)}`,
             lifecycle: "active",
             resolved: false,
           },
         });
       expect(f.listReads.entries.length).toBe(entries);
-      expect(f.inspections).toEqual([]);
+      expect(new Set(f.inspections)).toEqual(new Set([CAKE_CHAT_SESSION_ID, projectChat]));
       expect(f.runtimeCreates).toEqual([source]);
     }),
 );
@@ -3812,6 +3813,128 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a permanent chat sees the size, project and name of its sessions, but no derived title",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture(true);
+      const now = Date.parse("2026-01-04T00:10:00.000Z");
+      yield* TestClock.setTime(now);
+      const fourth = "00000000-0000-4000-8000-000000000044";
+      const derived = "PRIVATE title from an attachment";
+      const chat = { kind: "cake-chat" as const, sessionId: CAKE_CHAT_SESSION_ID, title: "Cake" };
+      const storage = Context.get(f.context, SessionFamilyStorage);
+      f.sessionsByDirectory.set("/project", [source, target, third, fourth]);
+      const spawn = (sessionId: string, title: string) =>
+        storage.registerSpawn({
+          sessionId,
+          title,
+          projectPath: "/project",
+          workingDirectory: "/project",
+          requester: chat,
+          reportDelivered: true,
+          handoffSettled: true,
+        });
+      // The chat created and named this one.
+      yield* storage.registerParent({
+        sessionId: target,
+        parentSessionId: CAKE_CHAT_SESSION_ID,
+        projectPath: "/project",
+      });
+      yield* spawn(target, "Fix the login page");
+      // This one was only delegated to the chat, under the title that it had by then.
+      yield* spawn(fourth, derived);
+      yield* storage.recordLaunchReport(fourth, {
+        status: "completed",
+        summary: "PRIVATE summary",
+        reportedAt: "2026-01-04",
+      });
+      f.protectedSessions.add(target);
+      f.protectedSessions.add(fourth);
+      const observedAt = new Date(now - 10 * 60_000).toISOString();
+      const claude = new Map<string, SessionContextMetadata>([
+        [
+          target,
+          {
+            estimatedTokens: 145_735,
+            lastModelActivityAt: observedAt,
+            cacheObservation: {
+              provider: "anthropic",
+              observedAt,
+              readTokens: 140_000,
+              writeTokens: 5_000,
+              write1hTokens: 5_000,
+            },
+          },
+        ],
+        [third, { estimatedTokens: 62_000, lastModelActivityAt: observedAt }],
+      ]);
+      // A Pi session, and both permanent chats.
+      for (const [id, estimatedTokens] of [
+        [fourth, 31_400],
+        [CAKE_CHAT_SESSION_ID, 9_000],
+        [projectChatSessionId("/project"), 88_000],
+      ] as const)
+        f.contextBySession.set(id, { estimatedTokens });
+      const original = Context.get(f.context, CakeSessionRuntimes);
+      const context = Context.add(f.context, CakeSessionRuntimes, {
+        ...original,
+        catalog: (query) =>
+          original.catalog(query).pipe(
+            Stream.map((item) => ({
+              ...item,
+              ...(claude.has(item.id) ? { integration: "cake.claude" } : null),
+              ...(item.id === target ? { title: "Fix the login page" } : null),
+              ...(item.id === fourth ? { title: derived } : null),
+            })),
+          ),
+        contextMetadata: (at, options) =>
+          claude.has(at.sessionId)
+            ? Effect.succeed(claude.get(at.sessionId))
+            : original.contextMetadata(at, options),
+      });
+      const invoke = yield* batchRegistry({ ...f, context });
+      const list = yield* invoke("sessions.list", {});
+      expect(list.text.split("\n")).toEqual([
+        "6 sessions",
+        "id status lifecycle outcome tokens cache age ttl purpose | project | title",
+        `${target} idle active - 145.7K warm 10m 50m user | /project | Fix the login page`,
+        `${third} idle active - 62K ? 10m ? user | /project | Same title`,
+        `${fourth} done active completed 31.4K ? ? ? user | /project | Task session`,
+        `${source} idle active - ? ? ? ? user | /project | Source`,
+        `${projectChatSessionId("/project")} idle active - 88K ? ? ? - | /project | Project Chat`,
+        "cake-chat idle active - 9K ? ? ? - | — | Cake Chat",
+      ]);
+      expect((yield* invoke("sessions.info", { sessionId: target })).details).toMatchObject({
+        result: {
+          session: {
+            title: "Fix the login page",
+            projectPath: "/project",
+            contextMetadata: claude.get(target),
+          },
+        },
+      });
+      const workflow = yield* invoke("sessions.list", { projection: "workflow" });
+      expect(workflow.text).toContain(
+        `working\tFix the login page\tcake://session/${target}\topen\tunknown\t-\t-\tunknown\tunknown\tnone\tunknown\tinspect; readiness unknown\t/project\t`,
+      );
+      expect(workflow.text).toContain(
+        `working\tTask session\tcake://session/${fourth}\topen\tcompleted\t-\t-\thidden\t`,
+      );
+      // A query must not tell what a hidden title contains.
+      for (const projection of [{}, { projection: "workflow" }])
+        expect(
+          (yield* invoke("sessions.list", { ...projection, query: "PRIVATE" })).text,
+        ).toMatch(/^0 /);
+      const info = yield* invoke("sessions.info", { sessionId: fourth });
+      expect(info.details).toMatchObject({
+        result: { session: { title: "Task session", contextMetadata: { estimatedTokens: 31_400 } } },
+      });
+      expect(JSON.stringify([list, workflow, info])).not.toContain("PRIVATE");
+      expect(f.runtimeCreates).toEqual([source]);
+    }),
+);
+
 it.effect("keeps task-input metadata redacted in session and report text catalogs", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
@@ -3828,7 +3951,7 @@ it.effect("keeps task-input metadata redacted in session and report text catalog
     expect(f.redactionReads.entries).toBe(0);
     const invoke = yield* batchRegistry(f);
     const expected =
-      "1 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000022 idle active - ? ? ? ? - | — | Task session";
+      "1 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000022 idle active - ? ? ? ? user | /project | Task session";
     expect(yield* invoke("sessions.list", { query: "Task" })).toMatchObject({
       text: expected,
       structuredContent: {
@@ -4552,7 +4675,11 @@ it.effect(
       expect(text).toContain("4 launches");
       expect(text).toContain("Retained launch label");
       expect(text).toContain("Unnamed task (title unknown)");
-      expect(text).toContain("redacted\tTask session");
+      expect(text).toContain(
+        `working\tTask session\tcake://session/${third}\topen\tcompleted\t-\thidden\thidden\tpending`,
+      );
+      expect(text).not.toContain("New session");
+      expect(text).not.toContain("Investigation finished");
       expect(text).not.toContain("Repair launch roster");
       expect(text).not.toContain("Inspect auth routing");
       expect(text).not.toContain(messageReference(third, "result"));
@@ -5420,7 +5547,7 @@ it.effect("Cake Chat keeps report policy and protected-task redaction without a 
         session: { sessionId, title: shown },
       });
     }
-    expect(f.inspections).toEqual([]);
+    expect(f.inspections).toEqual([target, third, source]);
     expect(yield* call("sessions.history", { sessionId: target })).toMatchObject({
       ok: false,
       error: expect.stringContaining("task inputs"),

@@ -418,6 +418,10 @@ export const IntegrationSessionsLive = Layer.effect(
           }),
         };
       }),
+      contextMetadata: (target, options) =>
+        history
+          .contextMetadata(target, options)
+          .pipe(Effect.map((saved) => saved ?? active(target)?.contextMetadata())),
       currentModifiedAt: (target) =>
         storage.get(target.sessionId).pipe(
           Effect.matchEffect({

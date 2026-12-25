@@ -16,40 +16,22 @@ export function workflowRosterText(result: Schema.Schema.Type<typeof WorkflowRos
     );
   for (const row of result.sessions)
     lines.push(
-      ("group" in row
-        ? [
-            row.group,
-            row.title,
-            sessionLink(row.sessionId),
-            row.lifecycle,
-            row.execution,
-            row.reason,
-            row.result,
-            row.outcome,
-            row.decision,
-            row.worktree,
-            row.merge,
-            row.next,
-            row.projectPath,
-            row.purpose,
-          ]
-        : [
-            "redacted",
-            row.title,
-            sessionLink(row.sessionId),
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-          ]
-      )
+      [
+        row.group,
+        row.title,
+        sessionLink(row.sessionId),
+        row.lifecycle,
+        row.execution,
+        row.reason,
+        row.result,
+        row.outcome,
+        row.decision,
+        row.worktree,
+        row.merge,
+        row.next,
+        row.projectPath,
+        row.purpose,
+      ]
         .map(cell)
         .join("\t"),
     );

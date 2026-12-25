@@ -598,6 +598,21 @@ export const PermanentChatsLive = Layer.effect(
           Effect.mapError(chatError("inspect")),
         );
       },
+      // The chat has no context of its own, only that of the session it runs on now.
+      contextMetadata: (target, options) => {
+        const scope = chatScope(target.sessionId);
+        if (!scope) return sessions.contextMetadata(target, options);
+        return Effect.gen(function* () {
+          yield* imported(scope);
+          const source = (yield* memory.sources(scope)).at(-1);
+          const at =
+            source &&
+            (yield* chatSourceLocation(location, source).pipe(
+              Effect.provideService(ApplicationState, application),
+            ));
+          return at && (yield* sessions.contextMetadata({ ...at, sessionId: source.sessionId }));
+        }).pipe(Effect.mapError(chatError("contextMetadata")));
+      },
       liveSessions: () =>
         sessions.liveSessions().pipe(
           Effect.map((items) => {

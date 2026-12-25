@@ -124,9 +124,6 @@ export interface PromptCache {
   readonly messageId: string;
   readonly usedAt: number;
   readonly lifetimeMs: number;
-  readonly readTokens: number;
-  readonly writeTokens: number;
-  readonly write1hTokens: number;
 }
 
 /**
@@ -463,9 +460,6 @@ export class Conversation {
             messageId,
             usedAt,
             lifetimeMs,
-            readTokens,
-            writeTokens,
-            write1hTokens: use.cache_creation?.ephemeral_1h_input_tokens ?? 0,
           };
   }
 

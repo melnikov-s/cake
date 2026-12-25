@@ -654,6 +654,10 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         hasTranscript,
         firstTurnEvidence: readFirstTurnEvidence,
         inspect,
+        contextMetadata: (target, options) =>
+          inspect(target, { ...options, includeParts: false }).pipe(
+            Effect.map((preview) => preview.contextMetadata),
+          ),
         acquire,
         currentOptions: (sessionId, target) =>
           target ? optionsAt({ ...target, sessionId }) : optionsById(sessionId),

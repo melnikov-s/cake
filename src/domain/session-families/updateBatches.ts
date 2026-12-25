@@ -25,7 +25,7 @@ import {
   type UpdateBatch,
 } from "../../contracts/session-families/session-family-document";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
-import * as chatMetadata from "../cake-chats/cakeChatMetadata";
+import { resolve as resolveChat } from "../cake-chats/cakeChatLocations";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
@@ -49,22 +49,15 @@ function pendingUpdateRecipients(document: SessionFamilyDocument): ReadonlySet<s
 
 /** Advisory cache facts, read the same way sessions.list reads them. Failure means unknown. */
 const contextMetadata = Effect.fn("UpdateBatches.contextMetadata")(function* (sessionId: string) {
+  const runtimes = yield* CakeSessionRuntimes;
   if (isCakeChatSessionId(sessionId)) {
     const configuration = yield* Effect.serviceOption(CakeChatConfiguration);
     if (Option.isNone(configuration)) return undefined;
-    return (yield* chatMetadata.catalog(configuration.value.location)).find(
-      (chat) => chat.sessionId === sessionId,
-    )?.contextMetadata;
+    const location = yield* resolveChat(configuration.value.location, sessionId);
+    return yield* runtimes.contextMetadata({ ...location, sessionId });
   }
-  const location = yield* findLocation({ sessionId });
-  return (yield* (yield* CakeSessionRuntimes).inspect(
-    {
-      workingDirectory: location.workingDirectory,
-      sessionDirectory: location.sessionDirectory,
-      sessionId,
-    },
-    { includeParts: false },
-  )).contextMetadata;
+  const { workingDirectory, sessionDirectory } = yield* findLocation({ sessionId });
+  return yield* runtimes.contextMetadata({ workingDirectory, sessionDirectory, sessionId });
 });
 
 const cacheExpiry = (metadata: SessionContextMetadata | undefined, now: number) => {

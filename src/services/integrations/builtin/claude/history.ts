@@ -4,7 +4,13 @@ import { toJsonValue } from "../../../../utils/to-json-value";
 import { listMessages, MessageQuery, readMessage } from "../../history-sources";
 import { Conversation, type Notice } from "./conversation";
 import { nativeId } from "./input";
-import { findTranscript, readTranscript, type NativeEntry, type Transcript } from "./native";
+import {
+  findTranscript,
+  latestActivity,
+  readTranscript,
+  type NativeEntry,
+  type Transcript,
+} from "./native";
 import { contextOf, olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 
@@ -131,7 +137,7 @@ export function claudeHistory(
       const { conversation, notes } = loaded;
       const { model } = conversation;
       const usage = usageOf(conversation, notes.usage);
-      const contextMetadata = contextOf(conversation, notes.usage);
+      const contextMetadata = contextOf(await latestActivity(env, binding.nativeRef), notes);
       return {
         messages: conversation.messages,
         streaming: false,
@@ -140,6 +146,13 @@ export function claudeHistory(
         ...(contextMetadata ? { contextMetadata } : null),
         ...(model ? { model: { provider: "claude", modelId: model, name: model } } : null),
       };
+    },
+    async contextMetadata({ nativeRef }) {
+      const [latest, notes] = await Promise.all([
+        latestActivity(env, nativeRef),
+        sessionNotes(dataDir(), nativeRef).read(),
+      ]);
+      return contextOf(latest, notes);
     },
     async page(binding, _workingDirectory, cursor) {
       return olderPage((await required(binding)).conversation, cursor);

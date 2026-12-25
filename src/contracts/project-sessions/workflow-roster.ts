@@ -8,7 +8,7 @@ export const workflowRosterGroups = [
   "blocked/stopped",
 ] as const;
 const group = Schema.Literals(workflowRosterGroups);
-const row = Schema.Struct({
+export const WorkflowRosterRow = Schema.Struct({
   sessionId: Schema.String,
   purpose: SessionPurpose,
   projectPath: Schema.String,
@@ -31,8 +31,5 @@ export const WorkflowRoster = Schema.Struct({
   offset: Schema.Int,
   nextOffset: Schema.NullOr(Schema.Int),
   counts: Schema.Record(group, Schema.Int),
-  // The coordinator's existing task-input policy may retain only safe identity metadata.
-  sessions: Schema.Array(
-    Schema.Union([row, Schema.Struct({ sessionId: Schema.String, title: Schema.String })]),
-  ),
+  sessions: Schema.Array(WorkflowRosterRow),
 });

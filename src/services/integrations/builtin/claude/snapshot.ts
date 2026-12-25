@@ -5,6 +5,7 @@ import type {
   IntegrationUsage,
 } from "../../../../integration-sdk";
 import type { Conversation } from "./conversation";
+import type { LatestActivity } from "./native";
 import type { Notes } from "./store";
 
 const pageSize = 300;
@@ -31,26 +32,41 @@ export function usageOf(
   return { ...usage, cache: { expiresAt: usedAt + lifetimeMs, lifetimeMs } };
 }
 
-/** What Cake weighs before it wakes an idle session. */
+/**
+ * What Cake weighs before it wakes an idle session. Claude Code measures the context after each
+ * turn. While one runs, its latest request is newer.
+ */
 export function contextOf(
-  { cache }: Conversation,
-  usage: Notes["usage"],
+  { request, compacted }: LatestActivity,
+  { usage, turn }: Notes,
 ): IntegrationContextMetadata | undefined {
-  const estimatedTokens = usage?.context?.tokens;
-  if (estimatedTokens == null) return undefined;
-  if (!cache) return { estimatedTokens };
-  const { readTokens, writeTokens, write1hTokens } = cache;
-  const observedAt = new Date(cache.usedAt).toISOString();
+  const measured = usage?.context?.tokens ?? undefined;
+  const sent = request?.tokens || undefined;
+  const estimatedTokens =
+    turn?.complete === false ? (sent ?? (compacted ? undefined : measured)) : (measured ?? sent);
+  if (estimatedTokens === undefined) return undefined;
+  if (request?.at === undefined) return { estimatedTokens };
+  const { cacheUse } = request;
+  const observedAt = new Date(request.at).toISOString();
+  const readTokens = cacheUse.cache_read_input_tokens ?? 0;
+  const writeTokens = cacheUse.cache_creation_input_tokens ?? 0;
+  const { ephemeral_5m_input_tokens: short = 0, ephemeral_1h_input_tokens: long = 0 } =
+    cacheUse.cache_creation ?? {};
   return {
     estimatedTokens,
     lastModelActivityAt: observedAt,
-    cacheObservation: {
-      provider: "anthropic",
-      observedAt,
-      readTokens,
-      writeTokens,
-      write1hTokens,
-    },
+    ...(readTokens + writeTokens > 0
+      ? {
+          cacheObservation: {
+            provider: "anthropic",
+            observedAt,
+            readTokens,
+            writeTokens,
+            // Without the split nobody knows how long the cache lasts.
+            ...(short + long > 0 ? { write1hTokens: long } : null),
+          },
+        }
+      : null),
   };
 }
 

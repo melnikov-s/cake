@@ -2357,6 +2357,30 @@ it.live("prunes tool activity from Claude's context and keeps the original and e
   }),
 );
 
+it.live("measures a pruned session even if nothing keeps it open", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup({ startsAfter: 300 });
+    yield* cake(
+      Effect.gen(function* () {
+        const { handle, ask } = yield* openSession;
+        yield* ask("Fix the greeting");
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
+      }),
+    );
+    const started = controls(fake, "initialize").length;
+    yield* cake(
+      Effect.gen(function* () {
+        const sessions = yield* CakeSessionRuntimes;
+        const size = yield* sessions.contextMetadata({ sessionId, ...directories(root) });
+        expect(size).toMatchObject({ estimatedTokens: 30 });
+        expect(size).not.toHaveProperty("cacheObservation");
+      }),
+    );
+    // Asking for the size starts nothing.
+    expect(controls(fake, "initialize")).toHaveLength(started);
+  }),
+);
+
 it.live("keeps the context window on screen when Claude can't start after a prune", () =>
   Effect.gen(function* () {
     const { fake, cake } = yield* setup();
