@@ -149,6 +149,25 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 
 **Testing it.** Never run the real `claude` in a test. `installFakeClaude` in `tests/helpers/fakeClaude.ts` installs `tests/fixtures/fake-claude.ts`, which speaks the real SDK's protocol and writes real-looking transcripts. It names itself with `CAKE_CLAUDE_EXECUTABLE`, so an installed `claude` is never found. `tests/setup.ts` and the Electron setup point that variable at a missing file, so a test that forgets the fake can't reach the real program either.
 
+**Trying it against the real `claude`.** Always start it through `scripts/guarded-claude`, by hand as well as from Cake. Commands such as `/advisor opus` save to the user's `~/.claude/settings.json`, and an instruction not to write there doesn't stop them.
+
+```sh
+scripts/guarded-claude -p "/advisor opus" --no-session-persistence
+
+# An isolated Cake whose Claude integration uses it
+CAKE_CLAUDE_EXECUTABLE="$PWD/scripts/guarded-claude" \
+  CAKE_HOME=$(mktemp -d) CAKE_ELECTRON_USER_DATA=$(mktemp -d) pnpm electron:run electron-vite dev
+```
+
+It runs the installed `claude` with the user's sign-in, inside a macOS sandbox that refuses writes to `settings.json`, `CLAUDE.md`, `skills`, `commands`, `agents` and `rules` in `~/.claude`.
+
+- A refused command can still report success: `/advisor opus` answers "Advisor set". Run with `--debug-file <path>` to see the `EPERM`.
+- Everything else is still the user's: transcripts go to `~/.claude/projects`, and `~/.claude.json` and `plugins` stay writable. Pass `--no-session-persistence` when the transcript doesn't matter, and don't run `/logout`, `claude mcp add` or plugin commands.
+- `ps` and Claude Code's own sandbox don't work inside it.
+- Model turns use the user's plan. Keep them to the minimum.
+
+A separate `CLAUDE_CONFIG_DIR` isolates all of these files, but it is signed out: on macOS, Claude Code [ties the sign-in to the directory](https://code.claude.com/docs/en/authentication#credential-management). Use a temporary one for checks that need no account, such as `claude plugin disable`. Don't sign in there or copy credentials into it.
+
 ## Antigravity
 
 The built-in Antigravity integration (`cake.antigravity`) runs Project Sessions on the `agy` CLI the user already installed, speaking Google's official ACP (Agent Client Protocol) over stdio (`agy acp`). The user's own Google sign-in, settings, rules, skills and MCP servers apply.

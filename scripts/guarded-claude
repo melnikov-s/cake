@@ -1,0 +1,15 @@
+#!/bin/sh
+# The real `claude` with the user's sign-in, unable to change what they configured in ~/.claude.
+# See "Trying it against the real `claude`" in docs/development/integrations.md.
+config="$(realpath "$HOME/.claude")" || exit 1
+exec /usr/bin/sandbox-exec -D "CONFIG=$config" -p '
+(version 1)
+(allow default)
+(deny file-write*
+  (literal (string-append (param "CONFIG") "/settings.json"))
+  (literal (string-append (param "CONFIG") "/CLAUDE.md"))
+  (subpath (string-append (param "CONFIG") "/skills"))
+  (subpath (string-append (param "CONFIG") "/commands"))
+  (subpath (string-append (param "CONFIG") "/agents"))
+  (subpath (string-append (param "CONFIG") "/rules")))
+' claude "$@"

@@ -6,10 +6,11 @@ Current explicit user direction overrides Cake workflow defaults, including fami
 
 ## Own the product while dogfooding
 
-When developing Cake with Cake, improving Cake is the objective. Encountered broken tools, UI or workflows are product work, not just obstacles; a workaround unblocks a task but does not resolve a defect.
+When developing Cake with Cake, improving Cake is the objective. Encountered broken tools, UI, workflows or instructions are product work, not just obstacles; a workaround unblocks a task but does not resolve a defect.
 
 - Capture evidence and reuse/create an owned durable issue in Cake, not a repo task file. Project Chat owns tracking and bounded assignment: use fresh scoped Project Sessions to investigate and fix clearly understood in-project Cake defects with recurrence tests. This is standing direction; do not wait for the user to repeat it.
 - Workers fix defects within their assigned scope; surface out-of-scope evidence to the owning Project Chat, without abandoning the task or recursively delegating fixes. Continue original work where possible. Report workaround/task progress separately from defect status; task success is not proof of a product fix.
+- Instructions include Cake's system prompt, project instructions, tool contracts/results, skills and assignments. When an agent, including you, gets something wrong or has to guess, name the missing, unclear or conflicting instruction or safeguard as soon as you notice; fix or route it like any other defect. Don't apologize or present a one-time workaround as the fix. If a clear instruction was not followed, prefer a safeguard or better tool result over more wording.
 - Preserve user priorities, concurrency and validation lanes. Ask for real product tradeoffs, safety/permission boundaries, destructive actions, external costs or substantial ambiguous expansion. This does not authorize unrelated bug sweeps, settings edits, live-app inspection/injection/restarts, access expansion, weakened tests, merge/resolve, or overriding explicit read-only scope.
 
 ## Implement

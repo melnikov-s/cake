@@ -544,6 +544,10 @@ To profile instead:
   instance at the user's live directories. A shared `userData` profile hits the
   single-instance lock and exits instead of starting.
 
+An isolated Cake still runs the user's real `claude`, which can change their
+settings. Start it through `scripts/guarded-claude`; see
+[Claude](integrations.md#claude), "Trying it against the real `claude`".
+
 ### Debugging discipline
 
 - Reproduce a reported UI defect in the smallest real Electron fixture before refactoring shared abstractions.
