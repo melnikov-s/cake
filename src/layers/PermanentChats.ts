@@ -9,6 +9,7 @@ import {
 } from "../contracts/cake-chats/chat-memory-prompt";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
 import { composePresetPrompt } from "../contracts/model-presets/preset-context";
+import { chatSourceLocation } from "../domain/cake-chats/cakeChatLocations";
 import { baselineSubjects } from "../domain/cake-chats/chatMemory";
 import { makeChatMemoryControl } from "../domain/cake-chats/chatMemoryControl";
 import {

@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { claudeHistory } from "../../../../src/services/integrations/builtin/claude/history";
-import { sessionNotes, type Notes } from "../../../../src/services/integrations/builtin/claude/store";
+import {
+  sessionNotes,
+  type Notes,
+} from "../../../../src/services/integrations/builtin/claude/store";
 
 const nativeRef = "20000000-0000-4000-8000-000000000001";
 const binding = { sessionId: "cake-session", integrationId: "cake.claude", nativeRef };

@@ -109,7 +109,7 @@ it.effect(
         // Only a cheap read may answer a list. `inspect` could load everything or call a service.
         expect(yield* sessions.contextMetadata(target)).toBeUndefined();
         const contextMetadata = vi.fn(async () => ({ estimatedTokens: 1200 }));
-        yield* registry.replace({ ...other, history: { ...other.history, contextMetadata } });
+        yield* registry.replace({ ...other, history: { inspect, contextMetadata } });
         expect(yield* sessions.contextMetadata(target)).toEqual({ estimatedTokens: 1200 });
         expect(contextMetadata).toHaveBeenCalledExactlyOnceWith(
           { sessionId: "cake:7", integrationId: "other", nativeRef: "same:provider/7" },

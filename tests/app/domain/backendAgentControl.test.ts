@@ -3888,6 +3888,15 @@ it.effect(
               ...(item.id === fourth ? { title: derived } : null),
             })),
           ),
+        catalogEntry: (query, id) =>
+          original
+            .catalogEntry(query, id)
+            .pipe(
+              Effect.map(
+                (item) =>
+                  item && { ...item, title: id === target ? "Fix the login page" : derived },
+              ),
+            ),
         contextMetadata: (at, options) =>
           claude.has(at.sessionId)
             ? Effect.succeed(claude.get(at.sessionId))
@@ -3922,13 +3931,13 @@ it.effect(
         `working\tTask session\tcake://session/${fourth}\topen\tcompleted\t-\t-\thidden\t`,
       );
       // A query must not tell what a hidden title contains.
-      for (const projection of [{}, { projection: "workflow" }])
-        expect(
-          (yield* invoke("sessions.list", { ...projection, query: "PRIVATE" })).text,
-        ).toMatch(/^0 /);
+      for (const input of [{ query: "PRIVATE" }, { query: "PRIVATE", projection: "workflow" }])
+        expect((yield* invoke("sessions.list", { ...input })).text).toMatch(/^0 /);
       const info = yield* invoke("sessions.info", { sessionId: fourth });
       expect(info.details).toMatchObject({
-        result: { session: { title: "Task session", contextMetadata: { estimatedTokens: 31_400 } } },
+        result: {
+          session: { title: "Task session", contextMetadata: { estimatedTokens: 31_400 } },
+        },
       });
       expect(JSON.stringify([list, workflow, info])).not.toContain("PRIVATE");
       expect(f.runtimeCreates).toEqual([source]);
