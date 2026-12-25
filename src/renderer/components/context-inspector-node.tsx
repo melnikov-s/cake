@@ -72,14 +72,7 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
         trailing={
           <span className="flex items-center gap-2 font-normal tabular-nums">
             {total !== undefined && !loaded && <span className="font-sans">Not loaded</span>}
-            {percent !== undefined && (
-              <span className="h-1 w-20 overflow-hidden rounded-full bg-muted phone:hidden">
-                <span
-                  className="block h-full rounded-full bg-foreground/45"
-                  style={{ width: `${percent}%` }}
-                />
-              </span>
-            )}
+
             {tokens !== undefined && (
               <span className="min-w-12 text-right">{formatTokenCount(tokens)}</span>
             )}
@@ -97,7 +90,7 @@ export const ContextInspectorNode = observer(function ContextInspectorNode({
           title={node.source}
         >
           {node.text && (
-            <pre className="my-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-border/65 bg-card/60 p-3 font-mono text-xs leading-relaxed text-foreground/90">
+            <pre className="my-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground/90">
               {node.text}
             </pre>
           )}

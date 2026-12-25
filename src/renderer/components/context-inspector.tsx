@@ -7,6 +7,7 @@ import { IconButton } from "./ui/icon-button";
 import { CloseIcon, ContextIcon, ReloadIcon } from "./ui/icons";
 import { Callout } from "./ui/callout";
 import { Button } from "./ui/button";
+import { HelpTip } from "./ui/help-tip";
 import { LoadingSpinner } from "./ui/loading-state";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { formatEstimatedContextTokens } from "../lib/context-token-estimate";
@@ -70,18 +71,16 @@ export const ContextInspector = observer(function ContextInspector({
             data-slot="context-inspector"
             data-cake-private-preview="true"
           >
-            <header className="flex items-center justify-between gap-3 border-b border-border/65 bg-sidebar/30 px-4 py-3">
+            <header className="flex items-center justify-between gap-3 px-4 pt-3 pb-1">
               <div className="min-w-0">
                 <DialogTitle className="text-sm font-semibold text-foreground">Context</DialogTitle>
-                {headerTokens !== undefined && (
+                {!status && headerTokens !== undefined && (
                   <p
                     className="mt-0.5 text-xs tabular-nums text-muted-foreground"
                     title={
-                      tokens !== undefined
-                        ? "What the last reply was given, including instructions and tools. Reading earlier messages here adds nothing."
-                        : counted
-                          ? "What the integration reports for this context, including instructions and tools."
-                          : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
+                      counted
+                        ? "What the integration reports for this context, including instructions and tools."
+                        : "Estimated total for current outline text at roughly 4 characters per token. Includes active summaries; excludes earlier detail and model-specific overhead. Serialized content is counted as text, not image token usage."
                     }
                   >
                     {formatEstimatedContextTokens(headerTokens)} in{" "}
@@ -104,37 +103,45 @@ export const ContextInspector = observer(function ContextInspector({
             </header>
             <div ref={setScroller} className="min-h-0 space-y-3 overflow-auto px-4 py-3">
               {status && (
-                <div className="rounded-lg border border-border/75 bg-card/50 p-2">
-                  <table
-                    role="table"
-                    aria-label="Context statistics"
-                    className="block w-full text-xs"
+                <table
+                  role="table"
+                  aria-label="Context statistics"
+                  className="block w-full text-xs"
+                >
+                  <tbody
+                    role="rowgroup"
+                    className="grid grid-cols-2 gap-x-8 gap-y-1.5 px-2.5 phone:grid-cols-1"
                   >
-                    <tbody role="rowgroup" className="grid grid-cols-2 gap-1.5 phone:grid-cols-1">
-                      {statistics.map(([label, value]) => (
-                        <tr
-                          key={label}
-                          role="row"
-                          className="flex items-baseline justify-between gap-2 rounded-md border border-border/50 bg-muted/25 px-2.5 py-1.5"
+                    {statistics.map(([label, value]) => (
+                      <tr
+                        key={label}
+                        role="row"
+                        className="flex items-baseline justify-between gap-3"
+                      >
+                        <th
+                          scope="row"
+                          role="rowheader"
+                          className="flex items-center gap-1 text-left font-normal text-muted-foreground"
                         >
-                          <th
-                            scope="row"
-                            role="rowheader"
-                            className="text-left font-normal text-muted-foreground"
-                          >
-                            {label}
-                          </th>
-                          <td
-                            role="cell"
-                            className="text-right font-medium tabular-nums text-foreground"
-                          >
-                            {value}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                          {label}
+                          {label === "Tokens" && tokens !== undefined && (
+                            <HelpTip
+                              id="context-tokens-help"
+                              subject="Tokens"
+                              text="What the last reply was given, including instructions and tools. Reading earlier messages here adds nothing."
+                            />
+                          )}
+                        </th>
+                        <td
+                          role="cell"
+                          className="text-right font-medium tabular-nums text-foreground"
+                        >
+                          {value}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
               {isPermanentChat && (
                 <SegmentedControlGroup size="sm" aria-label="Context view">
@@ -186,7 +193,7 @@ const ModelContext = observer(function ModelContext({ store }: { store: ContextI
     );
   if (!store.sources.length)
     return (
-      <p className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
+      <p className="px-3 py-6 text-center text-xs text-muted-foreground">
         {store.inspection?.unavailable ?? "No assembled context yet."}
       </p>
     );

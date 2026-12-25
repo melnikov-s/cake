@@ -43,11 +43,11 @@ it("distinguishes loading, failed reads and true emptiness, then refreshes real 
   try {
     await user.click(screen.getByRole("button", { name: "Browse context" }));
     expect(screen.getByRole("status", { name: "Loading context" })).toBeTruthy();
-    expect(screen.queryByText(/tokens, current text/)).toBeNull();
+    expect(screen.queryByText(/tokens in current text/)).toBeNull();
     expect(screen.queryByText("No assembled context yet.")).toBeNull();
     await act(async () => pending.reject(new Error("Pi context read failed")));
     expect((await screen.findByRole("alert")).textContent).toContain("Pi context read failed");
-    expect(screen.queryByText(/tokens, current text/)).toBeNull();
+    expect(screen.queryByText(/tokens in current text/)).toBeNull();
     expect(screen.queryByText("No assembled context yet.")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("No assembled context yet.");
@@ -218,7 +218,7 @@ it("browses sources and nested source detail as literal, read-only detail", asyn
     expect(inspect).toHaveBeenCalledTimes(4);
     expect(screen.getByText("≈27 tokens in current text")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Close context" }));
-    expect(screen.queryByText(/tokens, current text/)).toBeNull();
+    expect(screen.queryByText(/tokens in current text/)).toBeNull();
     expect(store.sources).toEqual([]);
     expect(store.details).toEqual({});
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Browse context" }));
