@@ -14,6 +14,7 @@ export const ProjectSessionCreationContext =
       | "configureDraftActivation"
       | "choice"
       | "candidates"
+      | "holdsGitChecks"
       | "createContinuationWorktree"
     >
   >();

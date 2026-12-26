@@ -86,6 +86,12 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
         if (previousStreaming && !streaming && workspacePath) void this.refresh(workspacePath);
       },
     );
+    this.reaction(
+      () => this.props.workspacePath(),
+      (workspacePath) => {
+        if (workspacePath) this.observeWorkspace(workspacePath);
+      },
+    );
     this.effect(() => {
       const workspacePath = this.props.workspacePath();
       if (this.props.enabled() && workspacePath) void this.refresh(workspacePath);
@@ -206,6 +212,20 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
     return this.props.isStreaming();
   }
 
+  /** Facts about the previous checkout must not outlive it, even before the next one is read. */
+  private observeWorkspace(workspacePath: string) {
+    if (workspacePath === this.observedWorkspacePath) return;
+    this.observedWorkspacePath = workspacePath;
+    this.status = undefined;
+    this.phase = "idle";
+    this.operationId = undefined;
+    this.startedLandingOperationId = undefined;
+    this.startedResolveAfterLanding = false;
+    this.stalled = false;
+    this.error = undefined;
+    this.completedOperationId = undefined;
+  }
+
   async refresh(requestedWorkspacePath?: string) {
     if (this.signal.aborted || !this.shouldRefresh) return;
     const workspacePath = requestedWorkspacePath ?? this.props.workspacePath();
@@ -216,17 +236,7 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
       this.refreshAgainWorkspacePaths.add(workspacePath);
       return;
     }
-    if (workspacePath !== this.observedWorkspacePath) {
-      this.observedWorkspacePath = workspacePath;
-      this.status = undefined;
-      this.phase = "idle";
-      this.operationId = undefined;
-      this.startedLandingOperationId = undefined;
-      this.startedResolveAfterLanding = false;
-      this.stalled = false;
-      this.error = undefined;
-      this.completedOperationId = undefined;
-    }
+    this.observeWorkspace(workspacePath);
     this.refreshingWorkspacePaths.add(workspacePath);
     try {
       const snapshot = await this.managedWorktrees.landing(

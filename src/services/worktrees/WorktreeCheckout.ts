@@ -219,7 +219,17 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
     );
     const contributionRef = `refs/cake/contributions/${crypto.randomUUID()}`;
     return yield* Effect.gen(function* () {
-      const located = yield* materializeCheckout(facts, plan.lifecycle, plan.projectSubpath);
+      // The contribution starts at the base commit, so it need not wait for the files.
+      const [located] = yield* Effect.all(
+        [
+          materializeCheckout(facts, plan.lifecycle, plan.projectSubpath),
+          makeContributionRepository(plan.projectPath, repository.gitService).initialize(
+            contributionRef,
+            plan.baseCommit,
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
       const record: WorktreeRecord = {
         projectPath: plan.projectPath,
         worktreePath: located.worktreePath,
@@ -234,9 +244,6 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
         Object.assign(record, { checkoutPath: located.checkoutPath });
       if (plan.parentWorktreePath)
         Object.assign(record, { parentWorktreePath: plan.parentWorktreePath });
-      const contribution = makeContributionRepository(record.projectPath, repository.gitService);
-      if (record.contributionRef)
-        yield* contribution.initialize(record.contributionRef, plan.baseCommit);
       if (!backgroundSetup) yield* runSetup(record, plan.lifecycle);
       yield* mutateRecords((current) => [...current, record]);
       return record;

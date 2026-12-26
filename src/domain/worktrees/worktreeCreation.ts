@@ -67,49 +67,57 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
       const sourcePath = parent?.worktreePath ?? (projectBase ? normalizedBase : root);
       if (!sourcePath || !(yield* fs.exists(sourcePath)))
         return yield* invalid("The base worktree no longer exists");
-      const baseBranch = parent
-        ? parent.branch
-        : projectBase
-          ? (yield* git.run(sourcePath, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()
-          : yield* defaultBranch(root);
-      if (baseBranch === "HEAD")
-        return yield* invalid("Check out a branch before creating a child worktree.");
-      const baseCommit = (yield* git.run(sourcePath, [
-        "rev-parse",
-        normalizedBase ? "HEAD" : baseBranch,
-      ])).trim();
       const slug = slugify(path.basename(root));
       const requestedName = worktreeName ?? slug;
       if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(requestedName))
         return yield* invalid("Invalid worktree name");
       const directory = path.join(path.dirname(root), `.${slug}-worktrees`);
-      // Tools that pick their own location usually name it after the worktree, so a name must not
-      // already appear in any checkout path of this repository.
-      const usedNames = new Set(
-        (yield* git.run(root, ["worktree", "list", "--porcelain"]))
-          .split("\n")
-          .filter((line) => line.startsWith("worktree "))
-          .flatMap((line) => line.slice("worktree ".length).split("/")),
-      );
-      const prefix = requestedName.slice(0, 56).replace(/-+$/g, "") || "worktree";
-      let name: string | undefined;
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        const candidate = `${prefix}-${crypto.randomUUID().slice(0, 6)}`;
-        if (
-          !usedNames.has(candidate) &&
-          (yield* Effect.result(
-            git.run(root, ["rev-parse", "--verify", "-q", `refs/heads/agent/${candidate}`]),
-          ))._tag !== "Success" &&
-          !(yield* fs.exists(path.join(directory, candidate)))
-        ) {
-          name = candidate;
-          break;
+      const base = Effect.gen(function* () {
+        const baseBranch = parent
+          ? parent.branch
+          : projectBase
+            ? (yield* git.run(sourcePath, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()
+            : yield* defaultBranch(root);
+        if (baseBranch === "HEAD")
+          return yield* invalid("Check out a branch before creating a child worktree.");
+        const baseCommit = (yield* git.run(sourcePath, [
+          "rev-parse",
+          normalizedBase ? "HEAD" : baseBranch,
+        ])).trim();
+        return { baseBranch, baseCommit };
+      });
+      const unusedName = Effect.gen(function* () {
+        // Tools that pick their own location usually name it after the worktree, so a name must not
+        // already appear in any checkout path of this repository.
+        const usedNames = new Set(
+          (yield* git.run(root, ["worktree", "list", "--porcelain"]))
+            .split("\n")
+            .filter((line) => line.startsWith("worktree "))
+            .flatMap((line) => line.slice("worktree ".length).split("/")),
+        );
+        const prefix = requestedName.slice(0, 56).replace(/-+$/g, "") || "worktree";
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          const candidate = `${prefix}-${crypto.randomUUID().slice(0, 6)}`;
+          if (
+            !usedNames.has(candidate) &&
+            (yield* Effect.result(
+              git.run(root, ["rev-parse", "--verify", "-q", `refs/heads/agent/${candidate}`]),
+            ))._tag !== "Success" &&
+            !(yield* fs.exists(path.join(directory, candidate)))
+          ) {
+            return candidate;
+          }
         }
-      }
-      if (!name) return yield* invalid("Cake could not generate a unique worktree name");
-      const projectSubpath = (yield* git.run(registeredProjectPath, ["rev-parse", "--show-prefix"]))
-        .trim()
-        .replace(/\/+$/, "");
+        return yield* invalid("Cake could not generate a unique worktree name");
+      });
+      const subpath = git
+        .run(registeredProjectPath, ["rev-parse", "--show-prefix"])
+        .pipe(Effect.map((value) => value.trim().replace(/\/+$/, "")));
+      // Independent reads: one after another they add a noticeable wait to every new session.
+      const [{ baseBranch, baseCommit }, name, projectSubpath] = yield* Effect.all(
+        [base, unusedName, subpath],
+        { concurrency: "unbounded" },
+      );
       const plan: WorktreeCheckoutPlan = {
         projectPath: registeredProjectPath,
         branch: `agent/${name}`,

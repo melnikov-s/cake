@@ -300,12 +300,17 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     this.conversationSessionStore.composerStore.cancelDraftEdit();
   }
 
+  @computed
+  private get gitChecksEnabled() {
+    return this.props.isActive() && !this.creation.holdsGitChecks(this.sessionId);
+  }
+
   @child
   get changesStore(): SessionChangesStore {
     return createStore(SessionChangesStore, {
       sessionId: () => this.sessionId,
       workspacePath: () => this.workspacePath,
-      enabled: () => this.props.isActive() && !this.isForkPreview,
+      enabled: () => this.gitChecksEnabled && !this.isForkPreview,
       isStreaming: () => this.isStreaming,
       worktreeOperation: this.props.worktreeOperation,
       panel: () => this.conversationSessionStore.sideChatStore,
@@ -317,7 +322,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     return createStore(WorktreeStore, {
       workspacePath: () => this.workspacePath,
       sessionId: () => this.sessionId,
-      enabled: () => this.props.isActive(),
+      enabled: () => this.gitChecksEnabled,
       isStreaming: () => this.isStreaming,
       operation: this.props.worktreeOperation,
       onMergeAndResolveStarted: (operationId) =>

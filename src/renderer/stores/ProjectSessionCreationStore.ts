@@ -20,6 +20,9 @@ function firstSkillCommand(text: string) {
   return /^\s*\/(skill:[^\s]+)/.exec(text)?.[1];
 }
 
+/** A start also waits for the Project's setup command, which can take minutes. */
+const GIT_CHECK_HOLD_LIMIT_MS = 5_000;
+
 export interface CreatePromptedProjectSessionInput {
   purpose?: SessionPurpose;
   todoId?: string;
@@ -75,6 +78,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       operations: this.props.operations,
       catalog: this.props.catalog,
       relocateTemporarySession: (sessionId, workspacePath) => {
+        this.holdGitChecks(sessionId);
         this.pending.relocate(sessionId, workspacePath);
         if (ProjectSessionNavigationContext.consume(this)!.activeSessionId === sessionId)
           ProjectOpenContext.consume(this)!.activate(workspacePath);
@@ -271,36 +275,63 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     if (saved?.status !== "saved") return false;
     if (choice?.kind === "draft") return false;
     if (choice) this.configureDraftActivation(sessionId, choice);
-    if (!(await this.prepare(sessionId, saved.text)) || this.signal.aborted) return false;
-    const prepared = this.request(sessionId);
-    if (!prepared || prepared.needsModelSelection) return false;
-    const skill = firstSkillCommand(saved.text);
-    if (skill) {
-      try {
-        if (!(await this.validateFirstSkill(sessionId, prepared.path, skill))) return false;
-      } catch (error) {
-        this.registry
-          .findSession(sessionId)
-          ?.conversationSessionStore.composerStore.reportError(error);
-        return false;
+    try {
+      if (!(await this.prepare(sessionId, saved.text)) || this.signal.aborted) return false;
+      const prepared = this.request(sessionId);
+      if (!prepared || prepared.needsModelSelection) return false;
+      const skill = firstSkillCommand(saved.text);
+      if (skill) {
+        try {
+          if (!(await this.validateFirstSkill(sessionId, prepared.path, skill))) return false;
+        } catch (error) {
+          this.registry
+            .findSession(sessionId)
+            ?.conversationSessionStore.composerStore.reportError(error);
+          return false;
+        }
       }
+      const activated = await this.client.savedDrafts.activate(
+        {
+          sessionId,
+          expectedRevision: saved.revision,
+          workingDirectory: prepared.path,
+        },
+        { signal: this.signal },
+      );
+      if (this.signal.aborted) return false;
+      this.pending.markActivated(activated.record);
+      return true;
+    } finally {
+      this.releaseGitChecks(sessionId);
     }
-    const activated = await this.client.savedDrafts.activate(
-      {
-        sessionId,
-        expectedRevision: saved.revision,
-        workingDirectory: prepared.path,
-      },
-      { signal: this.signal },
-    );
-    if (this.signal.aborted) return false;
-    this.pending.markActivated(activated.record);
-    return true;
   }
 
   private readonly preparing = observable(new Map<string, Promise<boolean>>());
   /** How many messages are starting each session. */
   private readonly starting = observable(new Map<string, number>());
+  private readonly gitCheckHolds = observable(new Map<string, ReturnType<typeof setTimeout>>());
+
+  /**
+   * Whether a session that moved to its checkout is still starting there. Reading that
+   * checkout's changes and landing status runs dozens of Git processes, which would slow the
+   * start several times over.
+   */
+  holdsGitChecks(sessionId: string) {
+    return this.gitCheckHolds.has(sessionId);
+  }
+
+  private holdGitChecks(sessionId: string) {
+    this.releaseGitChecks(sessionId);
+    this.gitCheckHolds.set(
+      sessionId,
+      setTimeout(() => this.releaseGitChecks(sessionId), GIT_CHECK_HOLD_LIMIT_MS),
+    );
+  }
+
+  private releaseGitChecks(sessionId: string) {
+    clearTimeout(this.gitCheckHolds.get(sessionId));
+    this.gitCheckHolds.delete(sessionId);
+  }
 
   async start(sessionId: string, input: ComposerDeliveryInput) {
     if (this.pending.savedRecord(sessionId)?.status === "activating")
@@ -409,6 +440,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
         this.registry.observationRetention.remove(sessionId);
       throw error;
     } finally {
+      this.releaseGitChecks(sessionId);
       this.starting.set(sessionId, this.starting.get(sessionId)! - 1);
     }
   }

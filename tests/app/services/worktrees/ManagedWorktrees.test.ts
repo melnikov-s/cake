@@ -1943,6 +1943,124 @@ describe("ManagedWorktrees Effect service", () => {
     ).pipe(Effect.provide(BootstrapLive)),
   );
 
+  /** Creates a worktree whose file checkout and contribution record wait for the test. */
+  const creationWithHeldGit = Effect.fnUntraced(function* (
+    hold: (step: "add" | "record") => Effect.Effect<void, GitError>,
+    onRun: (arguments_: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const temporary = yield* fileSystem.makeTempDirectoryScoped();
+    const repository = `${temporary}/repo`;
+    yield* fileSystem.makeDirectory(`${repository}/.git`, { recursive: true });
+    const calls: Array<string> = [];
+    const provenance = contributionGit();
+    const checkouts = new Map<string, string>();
+    const layer = ManagedWorktreesLive.pipe(
+      Layer.provide(
+        makeLayer([], {
+          commonDirectory: () => repository,
+          checkouts,
+          onRun: (_cwd, arguments_) =>
+            Effect.sync(() => calls.push(arguments_.slice(0, 2).join(" "))).pipe(
+              Effect.andThen(onRun(arguments_)),
+            ),
+          provenance: (arguments_) =>
+            arguments_[0] === "update-ref" && arguments_[1] !== "-d"
+              ? undefined
+              : provenance(arguments_),
+          run: (_cwd, arguments_) => {
+            const [command, action, target, branch] = arguments_;
+            if (command === "rev-parse" && action === "--show-toplevel")
+              return Effect.succeed(`${repository}\n`);
+            if (command === "update-ref" && action !== "-d")
+              return hold("record").pipe(Effect.map(() => provenance(arguments_) as string));
+            if (command === "worktree" && action === "add")
+              return hold("add").pipe(
+                Effect.map(() => {
+                  mkdirSync(target!, { recursive: true });
+                  checkouts.set(target!, branch!);
+                  return "";
+                }),
+              );
+            return undefined;
+          },
+        }),
+      ),
+    );
+    const result = yield* Effect.gen(function* () {
+      const created = yield* Effect.result(createCheckout(repository, undefined, "held"));
+      return { created, records: yield* (yield* ManagedWorktrees).records() };
+    }).pipe(Effect.provide(layer));
+    return { ...result, calls, checkouts };
+  });
+
+  it.effect("records the contribution while Git writes the checkout", () =>
+    Effect.gen(function* () {
+      const recorded = yield* Deferred.make<void>();
+      // The checkout ends only once the record exists, so doing them in turn would never finish.
+      const { created, records } = yield* creationWithHeldGit((step) =>
+        step === "record"
+          ? Deferred.succeed(recorded, undefined).pipe(Effect.asVoid)
+          : Deferred.await(recorded),
+      );
+      expect(created._tag).toBe("Success");
+      expect(records).toHaveLength(1);
+      expect(records[0]?.contributionRef).toMatch(/^refs\/cake\/contributions\//);
+    }).pipe(Effect.scoped, Effect.provide(BootstrapLive)),
+  );
+
+  it.effect("finishes the checkout before rolling back a contribution that was not recorded", () =>
+    Effect.gen(function* () {
+      const adding = yield* Deferred.make<void>();
+      const failed = yield* Deferred.make<void>();
+      const { created, records, calls, checkouts } = yield* creationWithHeldGit((step) =>
+        step === "record"
+          ? Deferred.await(adding).pipe(
+              Effect.andThen(Deferred.succeed(failed, undefined)),
+              Effect.andThen(
+                Effect.fail(
+                  new GitError({
+                    operation: "git update-ref",
+                    workingDirectory: "",
+                    message: "The ref is locked",
+                  }),
+                ),
+              ),
+            )
+          : Deferred.succeed(adding, undefined).pipe(
+              Effect.andThen(Deferred.await(failed)),
+              Effect.andThen(Effect.yieldNow),
+            ),
+      );
+      expect(created).toMatchObject({ _tag: "Failure", failure: { message: "The ref is locked" } });
+      expect(records).toEqual([]);
+      expect(checkouts.size).toBe(0);
+      expect(calls.indexOf("worktree remove")).toBeGreaterThan(calls.indexOf("worktree add"));
+      expect(calls).toContain("branch -D");
+      expect(calls).toContain("update-ref -d");
+    }).pipe(Effect.scoped, Effect.provide(BootstrapLive)),
+  );
+
+  it.effect("plans the base, name and Project folder together", () =>
+    Effect.gen(function* () {
+      const starts = ["symbolic-ref -q", "worktree list", "rev-parse --show-prefix"];
+      const seen = new Set<string>();
+      const all = yield* Deferred.make<void>();
+      const { created } = yield* creationWithHeldGit(
+        () => Effect.void,
+        (arguments_) => {
+          const call = arguments_.slice(0, 2).join(" ");
+          if (!starts.includes(call)) return Effect.void;
+          seen.add(call);
+          return seen.size === starts.length
+            ? Deferred.succeed(all, undefined).pipe(Effect.asVoid)
+            : Deferred.await(all);
+        },
+      );
+      expect(created._tag).toBe("Success");
+    }).pipe(Effect.scoped, Effect.provide(BootstrapLive)),
+  );
+
   it.effect("keeps an interrupted landing mutation inside its repository lock", () =>
     Effect.scoped(
       Effect.gen(function* () {
