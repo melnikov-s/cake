@@ -187,6 +187,12 @@ test("remote Electron uses the full shell and only the server owns agent state",
               request.tag === "sessionChats.prompt"
             )
               pending = String(request.id);
+            if (request._tag === "Request" && request.tag === "application.observeEvents")
+              Reflect.set(
+                window,
+                "eventSubscriptions",
+                (Reflect.get(window, "eventSubscriptions") ?? 0) + 1,
+              );
           }
           send.call(this, data);
         };
@@ -278,6 +284,10 @@ test("remote Electron uses the full shell and only the server owns agent state",
       }).toPass({ timeout: 5_000 });
       await toggleTerminal();
       // Drop only the accepted prompt receipt. The server keeps the turn; the client never replays it.
+      const eventSubscriptions = () =>
+        page.evaluate(() => Number(Reflect.get(window, "eventSubscriptions") ?? 0));
+      const subscriptionsBeforeDrop = await eventSubscriptions();
+      expect(subscriptionsBeforeDrop).toBeGreaterThan(0);
       await page.evaluate(() => Reflect.set(window, "dropNextPromptReceipt", true));
       await input.fill("Lost receipt remote prompt");
       await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -314,6 +324,8 @@ test("remote Electron uses the full shell and only the server owns agent state",
       await input.fill("");
       await page.getByRole("button", { name: "Stop", exact: true }).click();
       await expect(readdir(localHome)).resolves.toEqual(["logs"]);
+      // A question asked before the dropped connection's events resume is answered by message instead.
+      await expect.poll(eventSubscriptions).toBeGreaterThan(subscriptionsBeforeDrop);
       // The real Pi tool boundary asks a structured question; its answer stays on the server.
       await input.fill("Ask a remote question");
       await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -340,7 +352,11 @@ test("remote Electron uses the full shell and only the server owns agent state",
       responses[2]!.end(
         `data: ${JSON.stringify({ id: "question", object: "chat.completion.chunk", created: 0, model: "fixture-model", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`,
       );
-      await page.getByLabel("Remote answer", { exact: true }).fill("Server-side answer");
+      // The form moves here from the composer once its tool call is in the transcript.
+      await page
+        .locator(".transcript")
+        .getByLabel("Remote answer", { exact: true })
+        .fill("Server-side answer");
       await page.getByRole("button", { name: "Submit", exact: true }).click();
       await expect.poll(() => responses.length).toBeGreaterThanOrEqual(4);
       responses[3]!.write(

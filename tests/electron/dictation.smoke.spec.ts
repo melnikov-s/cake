@@ -1067,6 +1067,8 @@ test("Cake dictation shows readiness, types into chat and annotations, and keeps
     const edit = page.getByLabel("Edit annotation comment");
     await expect(edit).toBeFocused();
     await edit.press("End");
+    // The editor repeats its own focus on the next frame.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     await details.getByRole("button", { name: "Save annotation", exact: true }).focus();
     await expect(edit).not.toBeFocused();
     await expect(indicator).toHaveText("Listening");
