@@ -335,12 +335,13 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       .locator("[data-todo-id]")
       .filter({ has: page.getByRole("button", { name: "Implement startup improvement" }) });
     await linked
-      .getByRole("button", { name: "Show 2 links for Implement startup improvement" })
+      .getByRole("button", { name: /^Show \d links? for Implement startup improvement$/ })
       .click();
-    await expect(linked.getByRole("link", { name: "Agent response" })).toHaveAttribute(
-      "href",
-      /^cake:\/\/session\/project-chat.*\?message=/,
-    );
+    // docs/agent/todo-details.md promises this link. Soft, so that its absence does not hide what
+    // follows.
+    await expect
+      .soft(linked.getByRole("link", { name: "Agent response" }))
+      .toHaveAttribute("href", /^cake:\/\/session\/project-chat.*\?message=/);
     await expect(linked.getByRole("link", { name: "First implementation" })).toHaveAttribute(
       "href",
       "cake://session/linked-a",

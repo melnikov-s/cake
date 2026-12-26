@@ -221,7 +221,13 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
         (element as HTMLElement & { stopNavigationFrames(): number[] }).stopNavigationFrames(),
       );
       expect(linkedOffsets.length).toBeGreaterThan(0);
-      expect(linkedOffsets.every((offset) => Math.abs(offset - 16) <= 1)).toBe(true);
+      // The chat header lies over the top of the transcript; the message lands just below it.
+      const headerHeight = await page
+        .locator('[data-slot="chat-header"]')
+        .first()
+        .evaluate((element) => element.getBoundingClientRect().height);
+      for (const offset of linkedOffsets)
+        expect(Math.abs(offset - headerHeight - 16)).toBeLessThanOrEqual(1);
       // The reader keeps using the keyboard where the link click left focus; clicking
       // the composer would intentionally clear the selection.
       await page.keyboard.press("ArrowUp");

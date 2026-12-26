@@ -27,12 +27,18 @@ async function expectAlignedTabs(strip: Locator) {
       header: box(header),
       strip: box(element),
       tabs: [...element.querySelectorAll("button")].map(box),
+      icons: ![...element.querySelectorAll("button")].some((tab) => tab.innerText.includes("Chat")),
     };
   });
   // Companion tabs are content-sized pills in a 44px pane header (c7c99e7f), not an
-  // equal-width segmented track: 14px header inset, 6px gaps, vertically centered.
+  // equal-width segmented track: at least 14px header inset, centered both ways (1a5ce08d),
+  // with 6px gaps, or 4px once the tabs collapse to icons (b5c47f9c).
   expect(geometry.header.height).toBe(44);
-  expect(geometry.strip.x).toBe(geometry.header.x + 14);
+  expect(geometry.strip.x).toBeGreaterThanOrEqual(geometry.header.x + 14);
+  expect(geometry.strip.x + geometry.strip.width / 2).toBeCloseTo(
+    geometry.header.x + geometry.header.width / 2,
+    0,
+  );
   expect(geometry.tabs).toHaveLength(4);
   for (const [index, tab] of geometry.tabs.entries()) {
     expect(tab.height).toBe(28);
@@ -42,7 +48,7 @@ async function expectAlignedTabs(strip: Locator) {
     );
     if (index > 0) {
       const previous = geometry.tabs[index - 1]!;
-      expect(tab.x - (previous.x + previous.width)).toBeCloseTo(6, 1);
+      expect(tab.x - (previous.x + previous.width)).toBeCloseTo(geometry.icons ? 4 : 6, 1);
     }
   }
   expect(geometry.tabs.at(-1)!.x + geometry.tabs.at(-1)!.width).toBeLessThanOrEqual(

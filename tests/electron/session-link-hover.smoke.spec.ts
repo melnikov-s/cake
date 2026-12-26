@@ -108,8 +108,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: "Original findings" })).toBeVisible();
 
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
+      // An update names its linked Session by the current title.
       const rowTitle = rows.nth(1).getByRole("link", {
-        name: "Exclude Project Chat from working-session count",
+        name: "Successful report source",
       });
       await rowTitle.focus();
       await expect(rowLinks.nth(1)).toHaveCSS("opacity", "1");

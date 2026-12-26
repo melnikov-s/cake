@@ -80,17 +80,17 @@ for (const theme of ["dark", "light"] as const)
           const disclosure = label.locator('[data-slot="task-section-disclosure"]');
           const disclosureBounds = (await disclosure.boundingBox())!;
           const titleBounds = (await title.boundingBox())!;
-          // Completion is the trailing heading action since 81947630; the disclosure precedes it.
+          // The disclosure is the trailing heading action since f75d5e33a; completion precedes it.
           const completion = label.getByRole("button", { name: `Mark done: ${longTitle}` });
           const completionBounds = (await completion.boundingBox())!;
-          expect(completionBounds.x + completionBounds.width).toBeCloseTo(
+          expect(disclosureBounds.x + disclosureBounds.width).toBeCloseTo(
             labelBounds.x + labelBounds.width,
             0,
           );
-          expect(disclosureBounds.x + disclosureBounds.width).toBeLessThanOrEqual(
-            completionBounds.x,
+          expect(completionBounds.x + completionBounds.width).toBeLessThanOrEqual(
+            disclosureBounds.x,
           );
-          expect(titleBounds.x + titleBounds.width).toBeLessThanOrEqual(disclosureBounds.x);
+          expect(titleBounds.x + titleBounds.width).toBeLessThanOrEqual(completionBounds.x);
           const messageBounds = (await row.locator('[data-slot="message"]').boundingBox())!;
           expect(await row.getAttribute("data-task-todo-id")).toBeTruthy();
           expect(labelBounds.x).toBeGreaterThanOrEqual(paneBounds.x);

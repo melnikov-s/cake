@@ -86,7 +86,9 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
     const workspaceControlBounds = async () => {
       const tools = page.getByRole("group", { name: "Workspace tools", exact: true });
       const titleBarHeight = await tools.evaluate((element) =>
-        Number.parseFloat(getComputedStyle(element.closest("header")!).height),
+        Number.parseFloat(
+          getComputedStyle(element.closest('[data-slot="workspace-native-header"]')!).height,
+        ),
       );
       return Promise.all(
         [
@@ -101,6 +103,15 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
         }),
       );
     };
+    // The options button shows its side-chat count inline, so the tools to its left shift with
+    // the count. Measure them from that button; its own right edge is the fixed anchor.
+    const optionsBounds = async () =>
+      (await page.getByRole("button", { name: /^Conversation options/ }).boundingBox())!;
+    const fromOptions = (
+      box: { x: number; y: number; width: number; height: number } | null | undefined,
+      options: { x: number },
+    ) => ({ ...box!, x: box!.x - options.x });
+    const chatOptions = await optionsBounds();
     const chatControlBounds = await workspaceControlBounds();
     expect(chatControlBounds.every(Boolean)).toBe(true);
     await expect(page.getByRole("button", { name: "Project Canvas", exact: true })).toBeVisible();
@@ -194,8 +205,12 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
     const browserControlBounds = await workspaceControlBounds();
     // Project Chat adds Canvas to the centered switcher. The outer group and terminal
     // retain their anchors; compare the individual mode buttons within the same Session.
-    expect(browserControlBounds[0]).toEqual(chatControlBounds[0]);
-    expect(browserControlBounds.at(-1)).toEqual(chatControlBounds.at(-1));
+    const browserOptions = await optionsBounds();
+    expect(browserOptions.x + browserOptions.width).toBe(chatOptions.x + chatOptions.width);
+    for (const index of [0, -1])
+      expect(fromOptions(browserControlBounds.at(index), browserOptions)).toEqual(
+        fromOptions(chatControlBounds.at(index), chatOptions),
+      );
     const mainMode = page.getByRole("button", { name: "Main", exact: true });
     await mainMode.click();
     await expect(mainMode).toHaveAttribute("aria-pressed", "true");

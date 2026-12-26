@@ -87,7 +87,7 @@ test("Workspace divider releases normal and interrupted drags without leaving re
       await expect(shell).not.toHaveClass(/select-none/);
     };
 
-    for (const tab of ["To-dos", "Sessions"]) {
+    for (const tab of ["To-dos", "(?:Project|All) Sessions"]) {
       await workspace.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
       const initial = await width();
       const { x, y } = await beginDrag();

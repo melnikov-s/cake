@@ -178,12 +178,15 @@ test("resolves and restores a selected session with an idle queued reply", async
       contentType: "image/png",
     });
     await resolvedSession.locator(".session-row").click();
-    await expect(
-      page
-        .locator('[data-slot="composer-leading-accessory"]')
-        .getByRole("img", { name: "Resolved session" }),
-    ).toBeVisible();
-    await page.emulateMedia({ reducedMotion: "reduce" });
+    // Only a resolved session's composer still shows the session face.
+    const accessory = page.locator('[data-slot="composer-leading-accessory"]');
+    await expect(accessory.getByRole("img", { name: "Resolved session" })).toBeVisible();
+    for (const preference of ["no-preference", "reduce"] as const) {
+      await page.emulateMedia({ reducedMotion: preference });
+      await expect
+        .poll(() => accessory.evaluate((element) => getComputedStyle(element).transitionProperty))
+        .toBe(preference === "reduce" ? "none" : "opacity, transform");
+    }
     await expect(page.getByTestId("resolved-session-notice")).toContainText(
       "Send a message to restore this session",
     );

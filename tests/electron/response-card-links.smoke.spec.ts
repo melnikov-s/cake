@@ -114,12 +114,10 @@ test("Project Chat response cards route conversation links, report missing files
     await bootstrap.click();
     // Chat-first navigation (582d0fc7) opens the Project Chat from the rail.
     await openProjectChat(page, "visual-capture-project");
-    const card = page
-      .locator('[data-slot="session-message"]')
-      .filter({ hasText: "Investigation update" });
-    await expect(
-      card.getByRole("button", { name: "Investigation update", exact: true }),
-    ).toBeVisible();
+    // The card names the linked Session by its current title.
+    const sessionTitle = "Make Excalidraw diagram creation fast and discoverable";
+    const card = page.locator('[data-slot="session-message"]').filter({ hasText: sessionTitle });
+    await expect(card.getByRole("button", { name: sessionTitle, exact: true })).toBeVisible();
     await expect(card.getByRole("link", { name: "boards.read", exact: true })).toHaveCount(0);
     await card.getByRole("link", { name: "workgroups.md", exact: true }).click();
     await expect(page.getByText("Could not open file", { exact: true })).toBeVisible();

@@ -33,6 +33,10 @@ test("restores the to-do layout on relaunch and exposes project names to keyboar
     await findVisualCaptureScenario("global-chat-todos")!.seed(paths, "dark");
     app = await launch();
     const page = await app.firstWindow();
+    // Room for every group: regrouping keeps the focused to-do in view, now in the last one.
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1180, 1200),
+    );
     const workspace = await showTodos(page);
     const layout = workspace.getByRole("combobox", { name: "To-do list layout" });
     await expect(layout).toHaveValue("flat");

@@ -78,6 +78,8 @@ app.whenReady().then(async () => {
         for (const message of section.querySelectorAll('[data-slot="message"]')) {
           for (const element of [message, ...message.querySelectorAll("*")]) {
             if (!(element instanceof HTMLElement) || element.offsetParent === null) continue;
+            // Screen-reader text is clipped on purpose.
+            if (element.classList.contains("sr-only")) continue;
             const rect = element.getBoundingClientRect();
             if (rect.right > right + 0.5)
               found.push(`${describe(element)} ends at ${rect.right}, column at ${right}`);

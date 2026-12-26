@@ -34,8 +34,9 @@ for (const theme of ["dark", "light"] as const)
       const page = await app.firstWindow();
       await scenario.prepare(page, "default");
       const transcript = page.locator(".transcript").last();
-      const labels = transcript.locator('[data-slot="task-section-label"]');
-      const disclosures = transcript.locator('[data-slot="task-section-disclosure"]');
+      const sections = transcript.locator('[data-slot="task-section-header"]');
+      const labels = sections.locator('[data-slot="task-section-label"]');
+      const disclosures = sections.locator('[data-slot="task-section-disclosure"]');
       for (const width of [1280, 1800, 900]) {
         await app.evaluate(
           ({ BrowserWindow }, width) =>
@@ -48,9 +49,12 @@ for (const theme of ["dark", "light"] as const)
           // Only a small list gap, not expanded-conversation section padding.
           expect(second.y - first.y - first.height).toBeGreaterThanOrEqual(0);
           expect(second.y - first.y - first.height).toBeLessThanOrEqual(8);
+          // A message outside any to-do starts a topic. That section is open, so it brings its
+          // own space; the collapsed to-do above must not add any.
+          await expect(transcript.locator('[data-slot="topic-section-header"]')).toBeVisible();
           const followingRow = (await transcript
-            .getByText("Thanks. What does ⌘K open?", { exact: true })
-            .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
+            .locator('[data-slot="task-section-space"]')
+            .last()
             .boundingBox())!;
           expect(followingRow.y - second.y - second.height).toBeLessThanOrEqual(8);
           for (const label of await labels.all()) {
@@ -61,14 +65,11 @@ for (const theme of ["dark", "light"] as const)
             expect(row.height - bounds.height).toBeLessThanOrEqual(8);
             for (const button of await label.getByRole("button").all()) {
               const target = (await button.boundingBox())!;
-              // The to-do label picker (81947630) is a standard 24px compact icon control.
-              if ((await button.getAttribute("aria-label"))?.startsWith("Change label for ")) {
-                expect(target).toMatchObject({ width: 24, height: 24 });
-                continue;
-              }
-              // Preserve the existing title target (~27px) and 28px disclosure.
-              expect(target.height).toBeGreaterThanOrEqual(27);
-              expect(target.width).toBeGreaterThanOrEqual(28);
+              // The compact heading (f75d5e33a): one line of title text beside icon controls of at
+              // least 24px.
+              const title = (await button.getAttribute("aria-label"))?.startsWith("Focus to-do: ");
+              expect(target.height).toBeGreaterThanOrEqual(title ? 23 : 24);
+              expect(target.width).toBeGreaterThanOrEqual(24);
             }
           }
           expect(

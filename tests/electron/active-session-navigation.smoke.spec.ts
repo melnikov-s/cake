@@ -123,7 +123,11 @@ async function verifyNavigation(activityOrdering: boolean) {
           id: "user",
           parentId: "model",
           timestamp,
-          message: { role: "user", content: [{ type: "text", text: `Work on ${id}` }], timestamp: 0 },
+          message: {
+            role: "user",
+            content: [{ type: "text", text: `Work on ${id}` }],
+            timestamp: 0,
+          },
         },
       ]
         .map((entry) => JSON.stringify(entry))

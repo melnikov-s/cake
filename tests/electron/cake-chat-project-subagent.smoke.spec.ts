@@ -7,7 +7,10 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { researchMarkdown } from "../fixtures/subagent-report";
-import { expectActivityStripAboveComposer, verifyInlineActivity } from "./fixtures/activity-disclosure";
+import {
+  expectActivityStripAboveComposer,
+  verifyInlineActivity,
+} from "./fixtures/activity-disclosure";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");

@@ -94,19 +94,16 @@ test("uses native session menus and preserves Cake Chat settings context", async
       .toBe(1);
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(page.getByLabel("Session name")).toHaveCount(0);
-    await page
+    // Cake Chat has no Sessions row (05487aebc); its menu opens from the rail.
+    const cakeChat = page
       .getByRole("navigation", { name: "Projects and global utilities" })
-      .getByRole("button", { name: "Open Cake Chat", exact: true })
-      .click();
-    const workspace = await showSessions(page);
-    // The breadcrumb also names Cake Chat; use its Sessions row.
-    const cakeChatRow = workspace.getByRole("button", { name: "Cake Chat", exact: true });
-    await cakeChatRow.click({ button: "right" });
+      .getByRole("button", { name: "Open Cake Chat", exact: true });
+    await cakeChat.click({ button: "right" });
     await expect
       .poll(() => application.evaluate(() => Reflect.get(globalThis, "sidebarMenus").length))
       .toBe(2);
     await expect(page.getByRole("menu")).toHaveCount(0);
-    await cakeChatRow.click();
+    await cakeChat.click();
     const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
     await expect(composer).toBeVisible();
     await expect(

@@ -56,7 +56,8 @@ for (const theme of ["light", "dark"] as const)
         .boundingBox();
       expect(homeBounds).not.toBeNull();
       expect(titleBounds).not.toBeNull();
-      expect(titleBounds!.x).toBeGreaterThanOrEqual(homeBounds!.x + homeBounds!.width);
+      // The way home sits in the title bar (5c126c2a), clear of the widgets below it.
+      expect(titleBounds!.y).toBeGreaterThanOrEqual(homeBounds!.y + homeBounds!.height);
       await page.screenshot({
         scale: "css",
         path: testInfo.outputPath(`widgets-four-slots-${theme}.png`),
