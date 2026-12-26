@@ -216,12 +216,12 @@ describe("WindowStatePersistence", () => {
     expect(h.save).not.toHaveBeenCalled();
     h.draft.requestFocus();
     h.draft.error = "not persisted";
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(h.save).not.toHaveBeenCalled();
 
     h.draft.setText("updated");
     const expected = h.expected();
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(h.save).toHaveBeenCalledExactlyOnceWith(expected);
     const payload = h.save.mock.calls[0]![0];
     expect(payload).not.toHaveProperty("children.appShellStore.state.workspace");
@@ -260,7 +260,7 @@ describe("WindowStatePersistence", () => {
     vi.useFakeTimers();
     const h = await harness();
     h.draft.setText("first");
-    await vi.advanceTimersByTimeAsync(179);
+    await vi.advanceTimersByTimeAsync(1_999);
     expect(h.save).not.toHaveBeenCalled();
     h.root.navigationStore.showEmptyWorkbench();
     h.draft.setText("latest");
@@ -269,7 +269,7 @@ describe("WindowStatePersistence", () => {
       name: "second.txt",
       path: `${workspace}/second.txt`,
     });
-    await vi.advanceTimersByTimeAsync(179);
+    await vi.advanceTimersByTimeAsync(1_999);
     expect(h.save).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(h.save).toHaveBeenCalledExactlyOnceWith(h.expected());
@@ -279,8 +279,85 @@ describe("WindowStatePersistence", () => {
     h.draft.setText("immediate latest");
     await h.persistence.flush();
     expect(h.save).toHaveBeenLastCalledWith(h.expected());
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it("saves nothing for activity that changes no saved state", async () => {
+    vi.useFakeTimers();
+    const h = await harness();
+    h.root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
+    await h.persistence.flush();
+    expect(h.save).toHaveBeenCalledOnce();
+    for (let event = 0; event < 20; event++) {
+      h.root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
+      h.draft.setText(`${h.draft.text} `);
+      h.draft.setText(h.draft.text.trimEnd());
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    await vi.advanceTimersByTimeAsync(10_000);
+    await h.persistence.flush();
+    expect(h.save).toHaveBeenCalledOnce();
+  });
+
+  it("saves within five seconds while changes keep arriving", async () => {
+    vi.useFakeTimers();
+    const h = await harness();
+    for (let typed = 0; typed < 9; typed++) {
+      h.draft.setText(`typing ${typed}`);
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(h.save).not.toHaveBeenCalled();
+    h.draft.setText("typing 9");
+    const expected = h.expected();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.save).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
+  it("saves the same state again when its first save failed", async () => {
+    const h = await harness();
+    h.save.mockRejectedValueOnce(new Error("disk unavailable"));
+    await expect(h.persistence.flush()).rejects.toThrow("disk unavailable");
+    await h.persistence.flush();
+    expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends unsaved changes before the page unloads, and only those", async () => {
+    vi.useFakeTimers();
+    const h = await harness();
+    h.draft.setText("typed just before a reload");
+    const expected = h.expected();
+    h.persistence.saveBeforeUnload();
+    h.persistence[Symbol.dispose]();
+    expect(h.save).toHaveBeenCalledExactlyOnceWith(expected);
+
+    const idle = await harness();
+    idle.persistence.saveBeforeUnload();
+    expect(idle.save).not.toHaveBeenCalled();
+  });
+
+  it("omits visited sessions that have nothing of their own to restore", async () => {
+    const save = vi.fn<Client["windowState"]["save"]>(async () => undefined);
+    using fixture = createRendererStoreFixture({ client: { windowState: { save } } });
+    using persistence = new WindowStatePersistence(fixture.client, vi.fn());
+    persistence.observe(fixture.root);
+    const registry = fixture.root.sessionRegistry;
+    for (const id of ["visited", "drafted", "arranged"]) registry.load(id, workspace);
+    registry
+      .findSession("drafted")!
+      .conversationSessionStore.composerStore.draftStore.setText("unsent");
+    registry.findSession("arranged")!.toggleWorkspaceChatSidebar();
+    await persistence.flush();
+    const saved = save.mock.calls[0]![0] as StoreSnapshot;
+    expect(saved.children?.sessionRegistry).toMatchObject({
+      state: {
+        targets: ["visited", "drafted", "arranged"].map((id) => ({ sessionId: id })),
+      },
+      children: { sessions: [{ key: "drafted" }, { key: "arranged" }] },
+    });
+    using reopened = createRendererStoreFixture({ snapshot: saved });
+    const visited = reopened.root.sessionRegistry.findSession("visited")!;
+    expect(toSnapshot(visited)).toEqual(toSnapshot(registry.findSession("visited")!));
   });
 
   it("captures queued snapshots before earlier saves finish and writes them in order despite a failure", async () => {
@@ -312,7 +389,7 @@ describe("WindowStatePersistence", () => {
       secondPayload,
       thirdPayload,
     ]);
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(h.save).toHaveBeenCalledTimes(3);
   });
 
@@ -333,7 +410,7 @@ describe("WindowStatePersistence", () => {
     h.draft.setText("after disposal");
     firstSave.resolve();
     await Promise.all([firstFlush, queuedFlush, h.persistence.flush()]);
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(h.save).toHaveBeenCalledOnce();
     expect(h.reportError).not.toHaveBeenCalled();
   });
@@ -378,11 +455,12 @@ describe("WindowStatePersistence", () => {
     h.root.sessionLayoutStore.ensureSession(savedId);
     await h.persistence.flush();
     const payload = h.save.mock.calls[0]![0];
-    expect(payload).toEqual(h.expected());
     expect(payload).toMatchObject({
       children: {
         sessionRegistry: {
+          state: { targets: [{ sessionId }, { sessionId: savedId }] },
           children: {
+            sessions: [{ key: sessionId }],
             pendingSessions: {
               state: { lifecycleVersion: 1, sessionsById: { [sessionId]: { phase: "staged" } } },
               children: { conversations: [{ key: sessionId }] },
@@ -462,7 +540,7 @@ describe("WindowStatePersistence", () => {
     expect(restored.root.screenCaptureStore.maxDimension).toBe(1024);
     expect(restoredSettings.hotkeys.bindingFor(action)).toBe("");
     expect(restoredSettings.hotkeys.bindingFor("toggle-dictation-mute")).toBe("AltRight");
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(toSnapshot(restoredSettings)).toEqual(toSnapshot(settings));
     preferences.reset();
     settings.hotkeys.resetAll();

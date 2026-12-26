@@ -248,6 +248,10 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
       this.sessionsById[sessionId] = { phase: "staged" };
   }
 
+  get stagedSessionIds(): readonly string[] {
+    return Object.keys(this.sessionsById).filter((id) => this.isStaged(id));
+  }
+
   isStaged(sessionId: string) {
     return this.sessionsById[sessionId]?.phase === "staged";
   }

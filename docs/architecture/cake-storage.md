@@ -451,6 +451,14 @@ Hydration order is mandatory:
    `onSnapshot` observer that persists future Store commits through
    `Client`.
 
+A save replaces the whole document, so what triggers one and what it holds are both limited:
+
+- changes are saved after two quiet seconds, or five seconds after the first of them. Quitting,
+  closing or reloading the window saves at once;
+- a snapshot equal to the last saved one is not written again;
+- navigation histories keep 200 visits, and a visited Project Session without a draft or changed
+  preference leaves only its target.
+
 Window persistence is not a Store and never applies a storage value to an
 already-mounted Store. Storage-to-Store flow occurs exactly once at mount;
 afterward the flow is only Store snapshots to storage.

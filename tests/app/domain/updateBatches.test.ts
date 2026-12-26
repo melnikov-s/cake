@@ -17,7 +17,10 @@ import {
 } from "../../../src/contracts/conversations/update-batch";
 import type { SessionContextMetadata } from "../../../src/contracts/conversations/session-context-metadata";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
-import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../../src/services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   RuntimeRecoveryStorage,
@@ -70,6 +73,7 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
     familyFiles?: Map<string, string>;
     records?: ReadonlyArray<RuntimeRecoveryRecord>;
     resolved?: boolean;
+    unavailable?: () => boolean;
   } = {},
 ) {
   const family = familyStorageHarness(settings.familyFiles);
@@ -117,8 +121,12 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
             ...(settings.cache ? { contextMetadata: settings.cache } : null),
           }),
         changelog: () => Effect.succeed(""),
-        createRuntime: (setup) =>
-          Effect.succeed({
+        createRuntime: (setup) => {
+          if (settings.unavailable?.())
+            return Effect.fail(
+              new SessionRuntimeError({ operation: "create", message: "Runtime unavailable" }),
+            );
+          return Effect.succeed({
             ...fakeRuntime(setup, () => undefined),
             sessionId: setup.sessionId ?? "parent",
             get streaming() {
@@ -144,7 +152,8 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
               Effect.runSync(Deferred.succeed(started, undefined));
               if (settings.hold) await Effect.runPromise(Deferred.await(release));
             },
-          }),
+          });
+        },
       }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer(settings.records))),
     ),
   );
@@ -212,7 +221,8 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
       }),
     ).pipe(Effect.as(turnId));
   };
-  const pass = () => provide(batches.runPass());
+  const deliver = yield* provide(batches.makePass());
+  const pass = () => provide(deliver());
   const state = () => provide(storage.state());
   const batch = () =>
     state().pipe(
@@ -281,6 +291,9 @@ const fixture = Effect.fn("UpdateBatchTest.fixture")(function* (
     release,
     started,
     familyFiles: family.files,
+    familyWrites: family.writes,
+    setRecord: (record: RuntimeRecoveryRecord) =>
+      provide(Effect.flatMap(RuntimeRecoveryStorage, (recovery) => recovery.update(record))),
     setBusy: (value: boolean) => {
       busy = value;
     },
@@ -759,33 +772,72 @@ describe("timed batch delivery", () => {
     }),
   );
 
-  it.effect("an explicitly stopped conversation is not woken; its batch waits for the user", () =>
+  it.effect("a stopped conversation's batch waits without a write and leaves once it can", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(START);
-      const f = yield* fixture({
-        records: [
-          {
-            sessionId: "parent",
-            workingDirectory: "/project",
-            sessionDirectory: "/cake/sessions",
-            profile: "ProjectSession",
-            transcriptPersisted: true,
-            inputs: [],
-            state: "stopped",
-          },
-        ],
-      });
+      const stopped: RuntimeRecoveryRecord = {
+        sessionId: "parent",
+        workingDirectory: "/project",
+        sessionDirectory: "/cake/sessions",
+        profile: "ProjectSession",
+        transcriptPersisted: true,
+        inputs: [],
+        state: "stopped",
+      };
+      const f = yield* fixture({ records: [stopped] });
       yield* f.notice("FYI");
       yield* f.result("Waiting report");
       yield* f.pass();
+      const opened = yield* f.batch();
+      const writes = f.familyWrites();
+      yield* advance(UPDATE_BATCH_WINDOW_MS);
+      for (let minute = 0; minute < 10; minute++) {
+        yield* f.pass();
+        yield* advance(60_000);
+      }
+      assert.equal(f.admitted.length, 0);
+      assert.deepEqual(yield* f.batch(), opened);
+      assert.equal(f.familyWrites(), writes);
+
+      yield* f.setRecord({ ...stopped, state: "complete" });
+      yield* f.pass();
+      assert.equal(f.admitted.length, 1);
+      assert.match(f.admitted[0]!.text, /Waiting report/);
+      assert.equal(yield* f.batch(), undefined);
+    }),
+  );
+
+  it.effect("retries an unavailable conversation once a minute without a write", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      let attempts = 0;
+      let unavailable = true;
+      const f = yield* fixture({
+        unavailable: () => {
+          if (unavailable) attempts++;
+          return unavailable;
+        },
+      });
+      yield* f.result("Waiting report");
+      yield* f.pass();
+      const writes = f.familyWrites();
       yield* advance(UPDATE_BATCH_WINDOW_MS);
       yield* f.pass();
-      assert.equal(f.admitted.length, 0);
-      // Parked until the user acts: rechecked once a minute, not on every one-second pass.
-      assert.equal(
-        (yield* f.batch())?.dueAt,
-        new Date(START + UPDATE_BATCH_WINDOW_MS + 60_000).toISOString(),
-      );
+      const perDelivery = attempts;
+      assert.ok(perDelivery > 0);
+      yield* advance(59_999);
+      yield* f.pass();
+      assert.equal(attempts, perDelivery);
+      yield* advance(1);
+      yield* f.pass();
+      assert.equal(attempts, 2 * perDelivery);
+      assert.equal(f.familyWrites(), writes);
+
+      unavailable = false;
+      yield* advance(60_000);
+      yield* f.pass();
+      assert.equal(f.admitted.length, 1);
+      assert.equal(yield* f.batch(), undefined);
     }),
   );
 });

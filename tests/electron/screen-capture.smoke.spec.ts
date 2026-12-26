@@ -253,7 +253,7 @@ test("captures and annotates through the hidden native overlay into the existing
     await expect
       .poll(async () => {
         const saved = JSON.parse(await readFile(join(userData, "window-state.json"), "utf8"));
-        return saved.data.children.screenCaptureStore.state.annotationColor;
+        return saved.data.children.screenCaptureStore?.state.annotationColor;
       })
       .toBe("cyan");
     await page.reload();

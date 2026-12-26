@@ -496,15 +496,21 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       // Pending delivery and other workflows share this document. Decode it again
       // only after the file changes; every atomic rewrite replaces the file's identity.
       let decoded:
-        | { readonly version: string; readonly document: SessionFamilyDocument }
+        | {
+            readonly version: string;
+            readonly document: SessionFamilyDocument;
+            readonly text: string;
+          }
         | undefined;
       const loadUnlocked = Effect.fn("SessionFamilyStorage.loadUnlocked")(function* () {
         if (
           !(yield* fileSystem
             .exists(documentPath)
             .pipe(Effect.mapError((e) => storageError("load", e))))
-        )
+        ) {
+          decoded = undefined;
           return { families: [], turns: [], spawnedSessions: [] } satisfies SessionFamilyDocument;
+        }
         const info = yield* fileSystem
           .stat(documentPath)
           .pipe(Effect.mapError((e) => storageError("load", e)));
@@ -518,7 +524,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           .readFileString(documentPath)
           .pipe(Effect.mapError((e) => storageError("load", e)));
         const document = yield* decodeSessionFamilyDocument(text);
-        decoded = { version, document };
+        decoded = { version, document, text };
         return document;
       });
 
@@ -534,14 +540,11 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         const data = yield* Schema.encodeEffect(SessionFamilyDocument)(validated).pipe(
           Effect.mapError((cause) => storageError("save", cause)),
         );
+        const content = `${JSON.stringify({ version: DOCUMENT_VERSION, data })}\n`;
+        // Many updates rebuild the document without changing a record.
+        if (content === decoded?.text) return;
         decoded = undefined;
-        yield* atomicWriteFile(
-          fileSystem,
-          path,
-          documentPath,
-          `${JSON.stringify({ version: DOCUMENT_VERSION, data }, null, 2)}\n`,
-          writeError,
-        );
+        yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError);
         yield* SubscriptionRef.update(revision, (value) => value + 1);
       });
 
@@ -2027,15 +2030,16 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       );
       const saveUpdateBatch = Effect.fn("SessionFamilyStorage.saveUpdateBatch")(
         (batch: UpdateBatch) =>
-          update((document) => ({
-            ...document,
-            updateBatches: [
-              ...(document.updateBatches ?? []).filter(
-                (item) => item.recipientSessionId !== batch.recipientSessionId,
-              ),
-              batch,
-            ],
-          })),
+          update((document) => {
+            const batches = document.updateBatches ?? [];
+            const index = batches.findIndex(
+              (item) => item.recipientSessionId === batch.recipientSessionId,
+            );
+            return {
+              ...document,
+              updateBatches: index < 0 ? [...batches, batch] : batches.with(index, batch),
+            };
+          }),
       );
       const closeUpdateBatch = Effect.fn("SessionFamilyStorage.closeUpdateBatch")(
         (recipientSessionId: string, admittedTurnId?: string) =>

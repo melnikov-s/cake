@@ -1807,8 +1807,7 @@ describe("Dictation writing-field workflow", () => {
       await fixture.user.keyboard("{Escape}");
       expect(mode().getAttribute("aria-checked")).toBe("true");
       await persistence.flush();
-      saved = toSnapshot(fixture.root);
-      expect(save).toHaveBeenLastCalledWith(saved);
+      saved = save.mock.lastCall![0] as StoreSnapshot;
       expect(saved?.children?.dictationStore).toEqual({
         state: {
           enabled: true,

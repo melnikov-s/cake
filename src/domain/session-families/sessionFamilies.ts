@@ -142,6 +142,7 @@ export const runPass = Effect.fn("SessionFamilies.deliverPendingNotices")(functi
  * durable completion retention. The backend scope still owns cancellation. */
 export const runWorker = Effect.gen(function* () {
   const deliverBoards = yield* workboardDeliveries.makePass();
+  const deliverUpdates = yield* updateBatches.makePass();
   const repeat = <A, E, R>(name: string, pass: Effect.Effect<A, E, R>) =>
     pass.pipe(
       Effect.catchCauseIf(
@@ -154,7 +155,7 @@ export const runWorker = Effect.gen(function* () {
     [
       repeat("Session result delivery", runPass()),
       repeat("Workboard delivery", deliverBoards().pipe(Effect.timeout("30 seconds"))),
-      repeat("Batched update delivery", updateBatches.runPass().pipe(Effect.timeout("30 seconds"))),
+      repeat("Batched update delivery", deliverUpdates().pipe(Effect.timeout("30 seconds"))),
       repeat("Queued attention restore", projectTodoAttention.runQueuedPass()),
     ],
     { concurrency: "unbounded", discard: true },

@@ -326,6 +326,7 @@ async function mountDesktop(
     "pagehide",
     () => {
       disposeStaleAssetRecovery();
+      persistence?.saveBeforeUnload();
       persistence?.[Symbol.dispose]();
       stopObservingConnection();
       stopObservingSharing();

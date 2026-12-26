@@ -29,6 +29,33 @@ export function parkProjectSessionSnapshots(snapshot: StoreSnapshot): StoreSnaps
   };
 }
 
+/** Fields a session restores by itself when nothing was saved for it. */
+const untouchedSessionFields = new Map([
+  ["presentationMode", '"normal"'],
+  ["workspaceChatSidebarVisible", "true"],
+  ["localDraft", '""'],
+  ["text", '""'],
+  ["attachments", "[]"],
+  ["annotations", "[]"],
+]);
+
+/** Any field or value not listed above keeps the entry. */
+const isUntouched = (snapshot: StoreSnapshot): boolean =>
+  Object.entries(snapshot.state ?? {}).every(
+    ([field, value]) =>
+      value === undefined || untouchedSessionFields.get(field) === JSON.stringify(value),
+  ) &&
+  Object.values(snapshot.children ?? {}).every((child) =>
+    [child].flat().every((item) => !item || isUntouched(item)),
+  );
+
+/** A visited session without a draft or preference has nothing to restore beyond its target. */
+export function withoutUntouchedProjectSessions(snapshot: StoreSnapshot) {
+  const children = registryOf(snapshot)?.children;
+  if (children && Array.isArray(children.sessions))
+    children.sessions = children.sessions.filter((session) => session && !isUntouched(session));
+}
+
 /** Keep the on-disk shape shared with Saved Draft extraction and fork-preview filtering. */
 export function serializeParkedProjectSessions(snapshot: StoreSnapshot) {
   const registry = registryOf(snapshot);

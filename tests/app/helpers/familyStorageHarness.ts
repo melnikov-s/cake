@@ -12,6 +12,7 @@ export const familyStorageHarness = (
   const revisions = new Map<string, { readonly content: string; readonly revision: number }>();
   let clock = 0;
   let reads = 0;
+  let writes = 0;
   const fileSystem = FileSystem.makeNoop({
     exists: (path) => Effect.succeed(files.has(path)),
     readFileString: (path) => {
@@ -34,7 +35,10 @@ export const familyStorageHarness = (
     writeFileString: (path, content) =>
       options.failWrites?.()
         ? Effect.fail(failure("writeFileString"))
-        : Effect.sync(() => files.set(path, content)),
+        : Effect.sync(() => {
+            writes++;
+            files.set(path, content);
+          }),
     makeDirectory: () => Effect.void,
     chmod: () => Effect.void,
     rename: (source, target) =>
@@ -50,5 +54,5 @@ export const familyStorageHarness = (
     Layer.provide(Layer.succeed(FileSystem.FileSystem)(fileSystem)),
     Layer.provide(Path.layer),
   );
-  return { files, layer, fileSystem, reads: () => reads };
+  return { files, layer, fileSystem, reads: () => reads, writes: () => writes };
 };

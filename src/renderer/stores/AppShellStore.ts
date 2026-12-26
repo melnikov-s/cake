@@ -3,6 +3,7 @@ import {
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { boundNavigationHistory } from "../lib/navigation-history";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 
 export type AppSurface =
@@ -115,7 +116,10 @@ export class AppShellStore extends Store<AppShellStoreProps> {
       !(passive && this.recentVisits.some((visit) => visit.sessionId === target.sessionId))
     )
       this.promoteActiveConversation();
-    if (target.kind !== "automation-session") this.lastInteractedConversation = { ...target };
+    // Every keystroke and scroll reports here; repeating the target is not a change to save.
+    const last = this.lastInteractedConversation;
+    if (target.kind !== "automation-session" && !(last && sameSessionEntry(last, target)))
+      this.lastInteractedConversation = { ...target };
   }
 
   /** The user typed, sent or clicked in the open conversation, so it becomes the most recent. */
@@ -460,6 +464,11 @@ export class AppShellStore extends Store<AppShellStoreProps> {
     if (current && sameSessionEntry(current, entry)) return;
     this.sessionHistory.splice(this.sessionHistoryCursor + 1);
     this.sessionHistory.push(entry);
-    this.sessionHistoryCursor = this.sessionHistory.length - 1;
+    const { entries, cursor } = boundNavigationHistory(
+      this.sessionHistory,
+      this.sessionHistory.length - 1,
+    );
+    this.sessionHistory.splice(0, this.sessionHistory.length - entries.length);
+    this.sessionHistoryCursor = cursor;
   }
 }

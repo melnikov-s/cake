@@ -108,10 +108,10 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
       );
       if (!batch) return;
       // An explicit stop or interrupted work awaiting review is not woken by deferred updates;
-      // they ride along with the user's next message instead. That changes only through a user
-      // action, so the pass rechecks a parked batch once a minute.
+      // they ride along with the user's next message instead. The saved deadline stays as it is,
+      // so the first pass after the conversation is available again delivers the batch.
       const journal = yield* (yield* RuntimeRecoveryStorage).get(recipientSessionId);
-      if (journal?.state === "stopped" || journal?.state === "blocked") return "parked" as const;
+      if (journal?.state === "stopped" || journal?.state === "blocked") return;
       const presence = yield* Effect.serviceOption(CakeChatComposerPresence);
       if (Option.isSome(presence) && (yield* presence.value.holdsInterrupts(recipientSessionId)))
         return;
@@ -191,54 +191,51 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
 });
 
 /**
- * One application-owned pass: open a timer for each conversation whose batch just received its
- * first item, cancel timers whose items were carried by a user message, and deliver due batches.
- * Timer records are durable, so a restart resumes the original deadline.
+ * One application-owned worker. Each pass opens a timer for each conversation whose batch just
+ * received its first item, cancels timers whose items were carried by a user message, and
+ * delivers due batches. Timer records are durable, so a restart resumes the original deadline.
+ * The next retry of a failed delivery stays in memory: saving it rewrites every session record.
  */
-export const runPass = Effect.fn("UpdateBatches.runPass")(function* () {
+export const makePass = Effect.fn("UpdateBatches.makePass")(function* () {
   const storage = yield* SessionFamilyStorage;
-  const state = yield* storage.state();
-  const pending = pendingUpdateRecipients(state);
-  const now = DateTime.toEpochMillis(yield* DateTime.now);
-  for (const batch of state.updateBatches ?? [])
-    if (!pending.has(batch.recipientSessionId))
-      yield* storage.closeUpdateBatch(batch.recipientSessionId);
-  for (const recipientSessionId of pending) {
-    const batch = state.updateBatches?.find(
-      (item) => item.recipientSessionId === recipientSessionId,
-    );
-    if (!batch) {
-      const metadata = yield* contextMetadata(recipientSessionId).pipe(
-        Effect.catch(() => Effect.succeed(undefined)),
-      );
-      yield* storage.saveUpdateBatch({
-        recipientSessionId,
-        openedAt: new Date(now).toISOString(),
-        dueAt: new Date(updateBatchDueAt(now, cacheExpiry(metadata, now), now)).toISOString(),
-      });
-      continue;
-    }
-    if (now < Date.parse(batch.dueAt)) continue;
-    // Unavailable and stopped recipients are checked again each minute rather than every pass.
-    const retryLater = Effect.gen(function* () {
-      const current = (yield* storage.state()).updateBatches?.find(
+  const retryAt = new Map<string, number>();
+
+  return Effect.fn("UpdateBatches.runPass")(function* () {
+    const state = yield* storage.state();
+    const pending = pendingUpdateRecipients(state);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const batch of state.updateBatches ?? [])
+      if (!pending.has(batch.recipientSessionId))
+        yield* storage.closeUpdateBatch(batch.recipientSessionId);
+    for (const recipientSessionId of retryAt.keys())
+      if (!pending.has(recipientSessionId)) retryAt.delete(recipientSessionId);
+    for (const recipientSessionId of pending) {
+      const batch = state.updateBatches?.find(
         (item) => item.recipientSessionId === recipientSessionId,
       );
-      if (current)
+      if (!batch) {
+        const metadata = yield* contextMetadata(recipientSessionId).pipe(
+          Effect.catch(() => Effect.succeed(undefined)),
+        );
         yield* storage.saveUpdateBatch({
-          ...current,
-          dueAt: new Date(now + UPDATE_BATCH_RETRY_MS).toISOString(),
+          recipientSessionId,
+          openedAt: new Date(now).toISOString(),
+          dueAt: new Date(updateBatchDueAt(now, cacheExpiry(metadata, now), now)).toISOString(),
         });
-    });
-    const outcome = yield* Effect.scoped(deliverBatch(recipientSessionId)).pipe(
-      Effect.timeout("10 seconds"),
-      Effect.catch((error) =>
-        Effect.logWarning("Batched update delivery will retry", error).pipe(
-          Effect.andThen(retryLater),
-          Effect.as(undefined),
+        continue;
+      }
+      if (now < Math.max(Date.parse(batch.dueAt), retryAt.get(recipientSessionId) ?? 0)) continue;
+      retryAt.delete(recipientSessionId);
+      yield* Effect.scoped(deliverBatch(recipientSessionId)).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.catch((error) =>
+          Effect.logWarning("Batched update delivery will retry", error).pipe(
+            Effect.andThen(
+              Effect.sync(() => retryAt.set(recipientSessionId, now + UPDATE_BATCH_RETRY_MS)),
+            ),
+          ),
         ),
-      ),
-    );
-    if (outcome === "parked") yield* retryLater;
-  }
+      );
+    }
+  });
 });

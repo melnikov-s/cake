@@ -1,4 +1,5 @@
 import { Store, snapshot } from "r-state-tree";
+import { boundNavigationHistory } from "../lib/navigation-history";
 
 /** Window-owned focused conversation and its navigation history. Conversations own their drafts/read state. */
 export class SessionLayoutStore extends Store {
@@ -45,8 +46,10 @@ export class SessionLayoutStore extends Store {
       return;
     }
     if (this.focusedSessionId === sessionId) return;
-    this.history = [...this.history.slice(0, this.historyCursor + 1), sessionId];
-    this.historyCursor = this.history.length - 1;
+    const visits = [...this.history.slice(0, this.historyCursor + 1), sessionId];
+    const { entries, cursor } = boundNavigationHistory(visits, visits.length - 1);
+    this.history = entries;
+    this.historyCursor = cursor;
   }
 
   replaceSession(from: string, to: string) {

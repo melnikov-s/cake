@@ -97,6 +97,8 @@ import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequ
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
 
+const runUpdatePass = Effect.flatMap(updateBatches.makePass(), (pass) => pass());
+
 const location = {
   projectPath: "/project",
   projectName: "Project",
@@ -560,9 +562,9 @@ it.effect(
             /moved to a User Session by the user\. The result it owed you was dropped/,
           );
           yield* Effect.gen(function* () {
-            yield* updateBatches.runPass();
+            yield* runUpdatePass;
             yield* TestClock.adjust("5 minutes");
-            yield* updateBatches.runPass();
+            yield* runUpdatePass;
             assert.deepEqual(f.recipients, []);
             yield* assembleCoordinator();
             yield* Deferred.succeed(f.consumeQueued, undefined);
@@ -1370,13 +1372,13 @@ describe("automatic spawned-session reporting", () => {
               transcriptDelivery: Schema.Literal("pending"),
             }),
           )(receipt);
-          yield* updateBatches.runPass();
+          yield* runUpdatePass;
           assert.equal(f.inputs.length, 0);
           const restarted = yield* Layer.build(familyStorageHarness(f.harness.files).layer);
           const storage = yield* SessionFamilyStorage.pipe(Effect.provide(restarted));
           assert.equal((yield* storage.state()).updateBatches?.length ?? 0, 0);
           yield* TestClock.adjust("10 minutes");
-          yield* updateBatches.runPass().pipe(Effect.provideService(SessionFamilyStorage, storage));
+          yield* runUpdatePass.pipe(Effect.provideService(SessionFamilyStorage, storage));
           assert.equal(f.inputs.length, 0);
           yield* assembleCoordinator(target);
           yield* Deferred.succeed(f.consumeQueued, undefined);
@@ -1410,7 +1412,7 @@ describe("automatic spawned-session reporting", () => {
               }),
             }),
           )(thread);
-          yield* updateBatches.runPass().pipe(Effect.provideService(SessionFamilyStorage, storage));
+          yield* runUpdatePass.pipe(Effect.provideService(SessionFamilyStorage, storage));
           assert.equal(f.inputs.length, 1);
         }).pipe(
           Effect.provideService(CakeChatConfiguration, {

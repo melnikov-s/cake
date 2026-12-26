@@ -54,8 +54,7 @@ export const makeWindowStateStorageLive = (userDataDirectory: string) =>
           Effect.mapError((cause) => new WindowStateEncodeError({ message: cause.message })),
         );
         const content = yield* Effect.try({
-          try: () =>
-            `${JSON.stringify({ version: WINDOW_STATE_DOCUMENT_VERSION, data }, null, 2)}\n`,
+          try: () => `${JSON.stringify({ version: WINDOW_STATE_DOCUMENT_VERSION, data })}\n`,
           catch: (cause) => new WindowStateEncodeError({ message: messageOf(cause) }),
         });
         yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError);

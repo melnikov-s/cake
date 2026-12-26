@@ -614,6 +614,47 @@ describe("SessionFamilyStorage", () => {
     }).pipe(Effect.provide(testLayer())),
   );
 
+  it.effect("writes nothing for an update that changes no record", () => {
+    const harness = familyStorageHarness();
+    return Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.recordTurn(turn());
+      assert.equal(harness.writes(), 1);
+      // Each of these rebuilds the document with the same records.
+      yield* storage.recordTurn(turn());
+      yield* storage.recordReport("unknown-turn", { outcome: "result", text: "Report" });
+      yield* storage.discardUpdates("someone-else");
+      yield* storage.recordLaunchReport("unknown-session", {
+        status: "completed",
+        summary: "Report",
+        reportedAt: "2026-01-01T00:00:00.000Z",
+      });
+      assert.equal(harness.writes(), 1);
+      yield* storage.recordTurn(turn({ turnId: "second" }));
+      assert.equal(harness.writes(), 2);
+      assert.equal((yield* storage.state()).turns.length, 2);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("loads an indented document and rewrites it compactly on the next change", () => {
+    const path = "state/session-families.json";
+    const indented = JSON.stringify(
+      { version: 12, data: { families: [], turns: [turn()], spawnedSessions: [] } },
+      null,
+      2,
+    );
+    const harness = familyStorageHarness(new Map([[path, indented]]));
+    return Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      assert.equal((yield* storage.state()).turns.length, 1);
+      assert.equal(harness.files.get(path), indented);
+      yield* storage.recordTurn(turn({ turnId: "second" }));
+      const saved = harness.files.get(path)!;
+      assert.equal(saved, `${JSON.stringify(JSON.parse(saved))}\n`);
+      assert.equal((yield* storage.state()).turns.length, 2);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("decodes the stored document again only after the file changes", () => {
     const harness = familyStorageHarness();
     const documentPath = "state/session-families.json";

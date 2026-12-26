@@ -46,6 +46,8 @@ import { makeIntegrationStorageLive } from "../helpers/integrationStorage";
 import { fakeRuntime } from "../helpers/piRuntimeFixture";
 import { makeHeadlessProjectSessionRuntimeMechanismTestLayer } from "./projectSessionRuntimeTestLayer";
 
+const runUpdatePass = Effect.flatMap(updateBatches.makePass(), (pass) => pass());
+
 const sessionId = "00000000-0000-4000-8000-0000000000a1";
 const location = {
   projectPath: "/project",
@@ -592,7 +594,7 @@ describe("the other ways to reach a custom-integration session that has closed",
             openedAt: "2026-01-01T00:00:00.000Z",
             dueAt: "2026-01-01T00:00:00.000Z",
           });
-          yield* updateBatches.runPass();
+          yield* runUpdatePass;
           expect((yield* storage.state()).updateBatches ?? []).toEqual([]);
         }),
       );

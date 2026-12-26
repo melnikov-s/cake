@@ -300,8 +300,8 @@ no timer and only accompany a human message, never another automated input or an
 cross-session message.
 
 - `updateBatches` holds one durable timer record per recipient: `openedAt`, `dueAt` and an
-  optional admission `turnId`. The application delivery worker (`updateBatches.runPass`, run by
-  the existing session-result pass) opens the record when it first sees pending items, so a
+  optional admission `turnId`. The application delivery worker (`updateBatches.makePass`, run
+  beside the session-result pass) opens the record when it first sees pending items, so a
   missing record is re-derived after restart.
 - `dueAt` is the earlier of `openedAt + 5 minutes` and 30 seconds before the recipient's
   estimated prompt-cache expiry (`sessionContextCost`, the sessions.list estimate). An unknown or
@@ -312,6 +312,9 @@ cross-session message.
   meanwhile join the waiting batch. It then admits one follow-up input with `internal: UpdateBatch`,
   the digest/reference reminders and a `Cake batched updates` reminder. There is no
   user text; the transcript shows only Cake context pills.
+- Waiting never moves the saved `dueAt`: every pass checks a waiting recipient again without
+  writing. A delivery that fails is retried after a minute, and that time stays in memory. One
+  waiting batch must not rewrite `session-families.json`, which holds every session's records.
 - The admission `turnId` is recorded before submission. After a restart, an existing Pi input
   receipt settles exactly the notices marked with that turn and the journaled digest receipts;
   otherwise the batch is rebuilt. Items arriving during an in-flight batch open the next batch.

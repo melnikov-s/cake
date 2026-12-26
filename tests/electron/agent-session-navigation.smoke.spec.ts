@@ -224,7 +224,7 @@ for (const { disabled, late } of [
             .poll(
               async () =>
                 JSON.parse(await readFile(join(userData, "window-state.json"), "utf8")).data
-                  .children.settingsStore.children.agentNavigation.state.enabled,
+                  .children.settingsStore?.children?.agentNavigation?.state.enabled,
             )
             .toBe(false);
           await application.close();

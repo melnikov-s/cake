@@ -732,8 +732,7 @@ describe("Agent session navigation workflow", () => {
       const toggle = await openSettings(fixture);
       await fixture.user.click(toggle);
       await persistence.flush();
-      saved = toSnapshot(fixture.root) ?? {};
-      expect(save).toHaveBeenLastCalledWith(JSON.parse(JSON.stringify(saved)));
+      saved = save.mock.lastCall![0] as StoreSnapshot;
       expect(saved).toMatchObject({
         children: {
           settingsStore: { children: { agentNavigation: { state: { enabled: false } } } },

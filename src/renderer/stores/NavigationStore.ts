@@ -297,15 +297,22 @@ export class NavigationStore extends Store<{
   }
 
   restoreStagedSession(projectPath: string) {
-    const sessionId = this.props.layout.focusedSessionHistory.findLast((candidateId) => {
-      if (!this.props.registry.pendingSessions.isStaged(candidateId)) return false;
+    const { pendingSessions } = this.props.registry;
+    // Prefer the last visited draft; one older than the retained history is still unsent work.
+    const candidates = [
+      ...pendingSessions.stagedSessionIds,
+      ...this.props.layout.focusedSessionHistory,
+    ];
+    const sessionId = candidates.findLast((candidateId) => {
+      if (!pendingSessions.isStaged(candidateId)) return false;
       const session = this.props.registry.findTarget(candidateId);
       if (!session) return false;
       const candidateProjectPath = this.props.catalog.projectPathFor(session.workspacePath);
       return candidateProjectPath === projectPath;
     });
     if (!sessionId) return undefined;
-    return this.props.layout.restoreFocusedHistorySession(sessionId) ? sessionId : undefined;
+    this.props.layout.restoreFocusedHistorySession(sessionId);
+    return sessionId;
   }
 
   private commitProjectSelection() {
