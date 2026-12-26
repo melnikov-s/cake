@@ -5,6 +5,7 @@ import { DesktopHost } from "../../../src/services/electron/DesktopHost";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import { Effect, Layer } from "effect";
+import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { ActivityHistory } from "../../../src/services/storage/ActivityHistory";
 import { AgentAvailability } from "../../../src/services/pi/AgentAvailability";
 import { MessageBoardStorage } from "../../../src/services/storage/MessageBoardStorage";
@@ -67,6 +68,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(Dictation, {}),
   Layer.mock(AgentAvailability, {}),
   Layer.mock(ActivityHistory, { record: () => {} }),
+  Layer.mock(DiskWrites, {}),
   fakeRendererRequestCoordinator(),
   Layer.mock(ArtifactStorage, {}),
   Layer.mock(ProjectCanvasStorage, {}),

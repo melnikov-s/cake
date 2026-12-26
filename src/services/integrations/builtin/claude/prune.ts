@@ -1,6 +1,7 @@
 import { rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Option, Schema, Struct } from "effect";
+import { countDiskWrite } from "../../../diagnostics/disk-write-ledger";
 import { isContinuation } from "./input";
 import { readActive, type ActiveMessage, type Block, type Fields } from "./native";
 
@@ -116,6 +117,7 @@ export async function writePruned(
   const path = join(dirname(active.path), `${to}.jsonl`);
   const source = lines.map((line) => `${JSON.stringify(line)}\n`).join("");
   await writeFile(`${path}.new`, source, { mode: 0o600, flush: true });
+  countDiskWrite(path, source);
   await rename(`${path}.new`, path);
   return active.last;
 }

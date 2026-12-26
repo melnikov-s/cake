@@ -28,6 +28,7 @@ import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-
 import { makePiSettingsLayer } from "../../../src/services/pi/PiSettings";
 import { mergePiDocumentSetting } from "../../../src/services/pi/live/PiSettingsLive";
 import { McpSettings } from "../../../src/services/pi/McpSettings";
+import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
@@ -91,6 +92,7 @@ async function fixture() {
       fakeProjectAccess(),
       Layer.mock(McpSettings, {}),
       Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),
+      Layer.mock(DiskWrites, {}),
     ),
   );
   await runtime.runPromise(Effect.flatMap(ApplicationState, (owner) => owner.initialize()));

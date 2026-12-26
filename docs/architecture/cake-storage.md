@@ -26,6 +26,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── worktrees.json
 │   ├── session-metadata/
 │   ├── session-families.json
+│   ├── disk-writes.json           # Counts per file for the last day; no contents
 │   ├── recovery-intents/
 │   ├── session-bindings/          # Which integration owns each custom session, and its title
 │   ├── integration-data/<id>/     # Private to one integration; Cake never reads it

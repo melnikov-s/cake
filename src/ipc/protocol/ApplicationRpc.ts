@@ -5,6 +5,7 @@ import {
   ActivityPage,
   ActivityQuery,
 } from "../../contracts/application/activity-history";
+import { ResourceUse } from "../../contracts/application/resource-use";
 import { WindowControlResponse } from "../../contracts/application/window-control";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -30,6 +31,7 @@ export const ApplicationRpc = RpcGroup.make(
     success: ActivityPage,
     error: ActivityHistoryError,
   }),
+  Rpc.make("application.readResourceUse", { success: ResourceUse }),
   Rpc.make("application.recordActivityNotice", { payload: ActivityNotice, success: Schema.Void }),
   Rpc.make("application.respondWindowControl", {
     payload: { controlRequestId: Schema.String, result: WindowControlResponse },

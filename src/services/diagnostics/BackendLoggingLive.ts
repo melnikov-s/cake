@@ -1,6 +1,7 @@
 import { Cause, Effect, FileSystem, Logger, Path, Semaphore } from "effect";
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { countDiskWrite } from "./disk-write-ledger";
 import type { ShutdownRecord } from "./shutdown-diagnostics";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -44,6 +45,7 @@ export const makeShutdownLogWriter = (
         }
       }
       appendFileSync(file, line, { mode: 0o600 });
+      countDiskWrite(file, line);
     } catch {
       if (!warned) {
         warned = true;
@@ -96,6 +98,7 @@ export const makeBackendLoggingLive = (
           }
           if (bytes + size > maxBytes) yield* rotate();
           yield* fs.writeFileString(file, line, { flag: "a", mode: 0o600 });
+          countDiskWrite(file, line);
           bytes += size;
         }
       },

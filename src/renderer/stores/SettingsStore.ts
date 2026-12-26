@@ -20,6 +20,7 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 import type { ProjectSessionStore } from "./ProjectSessionStore";
 import { McpSettingsStore } from "./McpSettingsStore";
 import { LocalMcpSettingsStore } from "./LocalMcpSettingsStore";
+import { ResourceUseStore } from "./ResourceUseStore";
 import { WidgetPackageSettingsStore } from "./WidgetPackageSettingsStore";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
 import { UtilityModelSettingsStore } from "./UtilityModelSettingsStore";
@@ -82,6 +83,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
           void this.localMcp.load();
           void this.mcp.load();
         } else if (page === "widget-packages") void this.widgetPackages.load();
+        else if (page === "resources") void this.resourceUse.load();
         else if (page === "runtime") void this.providers.loadExtensions();
         else if (page === "voice" && !this.props.browserHost) {
           void this.dictation.refreshDevices();
@@ -115,6 +117,9 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   }
   @child get widgetPackages(): WidgetPackageSettingsStore {
     return createStore(WidgetPackageSettingsStore);
+  }
+  @child get resourceUse(): ResourceUseStore {
+    return createStore(ResourceUseStore);
   }
   @child get desktopSharing(): DesktopSharingSettingsStore {
     return createStore(DesktopSharingSettingsStore);

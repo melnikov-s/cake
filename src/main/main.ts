@@ -7,6 +7,8 @@ import { app, type Event } from "electron";
 import { cakeEventSchema, type CakeEvent } from "../contracts/application/cake-rpc-contract";
 import { BoardAppendInput } from "../contracts/artifacts/message-board";
 import * as messageBoards from "../domain/artifacts/messageBoards";
+import { readResourceUse } from "../domain/application/resourceUse";
+import { DiskWrites } from "../services/diagnostics/DiskWrites";
 import type { JsonValue } from "../contracts/serialization/json-contract";
 import { AgentAvailability } from "../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../services/pi/ProjectSessionRuntimeHost";
@@ -285,6 +287,15 @@ function startMain() {
             yield* messageBoards
               .recordIntake(sessionId, supplied.boardId, [sequence], "readAt")
               .pipe(Effect.provide(services));
+          }),
+        );
+      },
+      cakeSmokeResourceUse() {
+        return mainRuntime.runPromise(
+          Effect.gen(function* () {
+            const writes = yield* Effect.serviceOption(DiskWrites);
+            if (writes._tag === "None") return yield* Effect.die("Local-only smoke hook");
+            return yield* readResourceUse().pipe(Effect.provideService(DiskWrites, writes.value));
           }),
         );
       },

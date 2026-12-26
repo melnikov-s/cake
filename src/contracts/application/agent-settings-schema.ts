@@ -48,6 +48,7 @@ import {
   SettingsUpdateOutput,
 } from "./settings-catalog";
 
+import { ResourceUse } from "./resource-use";
 import { SettingsOpenInput } from "./settings-navigation";
 import { speechInputControls } from "../../utils/speech-input-settings";
 
@@ -284,6 +285,17 @@ export const agentSettingsOperations = [
     [
       `Only when the user asks. icon is one of ${integrationIconNames.join(", ")}, or {path} with an absolute or ~/ path to a local PNG, JPEG, GIF or WebP file of at most 750 KB. Never send image bytes.`,
       "Applies to every entry except Pi, on or off. The choice wins over the integration's own icon and survives restarts, updates and removal. iconChosen marks it.",
+    ],
+  ),
+  setting(
+    "settings.resources.get",
+    empty,
+    "Read what Cake itself uses. diskWrites: bytes written in the last hour and day, top files with write counts, and whether that is too much.",
+    {},
+    ResourceUse,
+    [
+      "diskWrites: bytes is the larger of systemBytes (macOS's count for Cake's main process) and countedBytes (Cake's own files). Databases, Pi transcripts and downloads are only in systemBytes. Commands and builds that agents start are separate processes and in neither.",
+      'File labels show the end of the path, with IDs as *. An excess is also logged once as "Excessive resource use" in desktop.log or server.log.',
     ],
   ),
   setting(

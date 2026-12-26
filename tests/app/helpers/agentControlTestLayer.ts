@@ -4,6 +4,7 @@ import { globalArtifactTestLayer } from "./globalArtifactTestLayer";
 import { unusedAutomationEndpointCapabilities } from "./automationEndpointCapabilities";
 import { PiSettings } from "../../../src/services/pi/PiSettings";
 import { McpSettings } from "../../../src/services/pi/McpSettings";
+import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { coordinationStorageHarness } from "./coordinationStorageHarness";
@@ -21,4 +22,5 @@ export const AgentControlTestLive = Layer.mergeAll(
   Layer.mock(PiSettings, {}),
   Layer.mock(McpSettings, {}),
   Layer.mock(WidgetPackages, { directory: "/test/widgets" }),
+  Layer.mock(DiskWrites, {}),
 );

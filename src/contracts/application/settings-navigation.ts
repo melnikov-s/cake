@@ -18,6 +18,7 @@ export const SettingsPageId = Schema.Literals([
   "hotkeys",
   "voice",
   "screen-capture",
+  "resources",
 ]);
 export type SettingsPageId = typeof SettingsPageId.Type;
 
@@ -38,6 +39,7 @@ export const settingsDestinations = {
   "dictation.vocabulary": { page: "voice", targetId: "setting-dictation-vocabulary" },
   "speechInput.detection": { page: "voice", targetId: "voice-speechStartThreshold" },
   "speechInput.advanced": { page: "voice", targetId: "advanced-voice-title" },
+  "resources.diskWrites": { page: "resources", targetId: "disk-writes-title" },
 } as const satisfies Record<string, { page: SettingsPageId; targetId: string }>;
 
 export const SettingsOpenInput = Schema.Union([

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Clock, Effect, Layer, Schedule, Semaphore } from "effect";
 import type { Attachment } from "../../contracts/conversations/session-contract";
+import { countDiskWrite } from "../diagnostics/disk-write-ledger";
 import { ClientConnections } from "../clients/ClientConnections";
 import { AttachmentUploadError } from "../../contracts/filesystem/attachment-uploads-errors";
 import { AttachmentUploads, uploadId, uploadReference } from "./AttachmentUploads";
@@ -151,6 +152,7 @@ export const makeAttachmentUploadsLive = (cache: string, state: string) =>
                 try: () => appendFile(entry.path, bytes),
                 catch: (cause) => failure("chunk", String(cause)),
               });
+              countDiskWrite(entry.path, bytes);
               entry.offset += bytes.length;
             }),
           ),

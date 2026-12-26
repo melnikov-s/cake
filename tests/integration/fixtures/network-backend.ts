@@ -46,6 +46,7 @@ import { makeTaskInputStorageLive } from "../../../src/services/storage/TaskInpu
 import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { makeActivityHistoryLive } from "../../../src/services/storage/ActivityHistory";
 import { makeSavedDraftStorageLive } from "../../../src/services/storage/SavedDraftStorage";
 import { join } from "node:path";
@@ -307,6 +308,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     application,
     savedDraftStorage,
     activity,
+    Layer.mock(DiskWrites, {}),
     clients,
     coordinator,
     host,

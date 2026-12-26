@@ -107,6 +107,9 @@ import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { importDurableChats } from "../domain/cake-chats/importDurableChats";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
+import { runResourceMonitor } from "../domain/application/resourceUse";
+import { makeDiskWritesLive } from "../services/diagnostics/DiskWrites";
+import { readProcessDiskWrites } from "../services/diagnostics/processDiskWrites";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
 import { makeChatMemoryStorageLive } from "../services/storage/ChatMemoryStorage";
 import { makeAutomationStorageLive } from "../services/storage/AutomationStorage";
@@ -167,6 +170,10 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     BindingsLive,
     applicationStorage,
     makeActivityHistoryLive(paths.state),
+    makeDiskWritesLive({
+      stateDirectory: paths.state,
+      systemBytes: () => readProcessDiskWrites(),
+    }),
     makeChatMemoryStorageLive(paths.state),
     makeProjectCanvasStorageLive(paths.state),
     makeModelPresetPromptsLive(paths.prompts),
@@ -484,6 +491,7 @@ export const makeBackendLive = <HostServices, HostError>(
     Layer.effectDiscard(
       startupDiagnostics.measure("todo-updates-initialize", projectTodoUpdates.initialize()),
     ),
+    Layer.effectDiscard(runResourceMonitor.pipe(Effect.forkScoped)),
     Layer.effectDiscard(modelCatalogChanges.runCatalogWorker().pipe(Effect.forkScoped)),
     Layer.effectDiscard(
       Effect.gen(function* () {

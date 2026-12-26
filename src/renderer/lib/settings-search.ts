@@ -414,6 +414,17 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
           },
         ],
       },
+      {
+        page: "resources",
+        label: "Resource use",
+        settings: [
+          {
+            label: "Disk writes",
+            targetId: "disk-writes-title",
+            keywords: "SSD wear bytes written files diagnostics",
+          },
+        ],
+      },
     ],
   },
 ];

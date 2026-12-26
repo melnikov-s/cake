@@ -60,6 +60,7 @@ import {
   familyMember,
   familyMemberIds,
 } from "../../contracts/session-families/session-family-document";
+import type { DiskWrites } from "../../services/diagnostics/DiskWrites";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { sessionOrigin } from "../../services/integrations/history";
@@ -122,6 +123,7 @@ export const handles = (command: string) =>
 
 export type AgentControlServices =
   | AutomationNotes
+  | DiskWrites
   | ModelPresetPrompts
   | Effect.Services<ReturnType<typeof acquireOptions>>
   | Effect.Services<ReturnType<typeof invokeGlobalArtifactCommand>>

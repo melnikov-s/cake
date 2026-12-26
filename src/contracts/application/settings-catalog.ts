@@ -420,6 +420,7 @@ export const settingsElsewhere = [
     "settings.dictation.get/update",
   ],
   ["Open/highlight Settings (navigation permission)", "settings.open"],
+  ["Cake's own resource use: disk writes (read-only)", "settings.resources.get"],
   ["Reload Pi resources", "settings.pi.reload"],
 ] as const;
 

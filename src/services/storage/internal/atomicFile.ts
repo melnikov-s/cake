@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import type { FileSystem, Path } from "effect";
+import { countDiskWrite } from "../../diagnostics/disk-write-ledger";
 
 export type AtomicFileStage = "write" | "rename";
 
@@ -25,6 +26,7 @@ export const atomicWriteFile = Effect.fn("atomicWriteFile")(function* <E>(
     Effect.succeed(temporary),
     (file) =>
       fileSystem.writeFileString(file, content, { mode: 0o600 }).pipe(
+        Effect.tap(() => Effect.sync(() => countDiskWrite(target, content))),
         Effect.mapError((cause) => onError("write", cause)),
         Effect.flatMap(() => fileSystem.chmod(file, 0o600)),
         Effect.flatMap(() =>

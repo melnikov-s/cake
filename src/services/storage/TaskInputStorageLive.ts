@@ -18,6 +18,7 @@ import {
   messageReplyAttachmentName,
 } from "../../contracts/conversations/task-input";
 import { AttachmentUploadError } from "../../contracts/filesystem/attachment-uploads-errors";
+import { countDiskWrite } from "../diagnostics/disk-write-ledger";
 import { TaskInputStorage } from "./TaskInputStorage";
 
 // Permanent chats and their side chats have non-UUID addresses.
@@ -121,7 +122,9 @@ export const makeTaskInputStorageLive = (state: string) =>
         io("write", async () => {
           const temp = `${path}.${randomUUID()}.tmp`;
           try {
-            await writeFile(temp, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+            const content = JSON.stringify(value);
+            await writeFile(temp, content, { flag: "wx", mode: 0o600 });
+            countDiskWrite(path, content);
             await rename(temp, path);
           } finally {
             await rm(temp, { force: true });
@@ -231,6 +234,7 @@ export const makeTaskInputStorageLive = (state: string) =>
             yield* io("snapshot", async () => {
               await mkdir(directory, { mode: 0o700 });
               await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
+              countDiskWrite(path, bytes);
             });
             original = { kind: "file", name: attachment.name, path };
             byteLength = bytes.length;
@@ -260,12 +264,11 @@ export const makeTaskInputStorageLive = (state: string) =>
               directory,
               `original-image${imageExtension.get(attachment.mimeType) ?? ".bin"}`,
             );
+            const bytes = Buffer.from(attachment.data, "base64");
             yield* io("snapshot", () =>
-              writeFile(originalPath, Buffer.from(attachment.data, "base64"), {
-                flag: "wx",
-                mode: 0o600,
-              }),
+              writeFile(originalPath, bytes, { flag: "wx", mode: 0o600 }),
             );
+            countDiskWrite(originalPath, bytes);
             original = { ...attachment, originalPath };
           }
           yield* atomic(join(directory, "payload.json"), {

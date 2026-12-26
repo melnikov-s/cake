@@ -83,6 +83,7 @@ import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import childSessionFamilyPromptTemplate from "./prompts/child-session-family.md?raw";
 import parentSessionFamilyPromptTemplate from "./prompts/parent-session-family.md?raw";
 import { renderProjectSessionPrompt } from "./projectSessionPromptTemplate";
+import type { DiskWrites } from "../../services/diagnostics/DiskWrites";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import * as projectSessionLifecycle from "./projectSessionLifecycle";
@@ -136,6 +137,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   CakeSessionRuntimeAcquireOptions,
   ProjectSessionRuntimeCompositionError,
   | AutomationNotes
+  | DiskWrites
   | AutomationRecords
   | AutomationConfiguration
   | FileSystem.FileSystem
@@ -186,6 +188,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const worktrees = yield* ManagedWorktrees;
   const context = yield* Effect.context<
     | AutomationNotes
+    | DiskWrites
     | AutomationRecords
     | AutomationConfiguration
     | FileSystem.FileSystem

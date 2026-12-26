@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Option, Schema } from "effect";
+import { countDiskWrite } from "../../../diagnostics/disk-write-ledger";
 
 const Spent = Schema.Struct({
   tokens: Schema.Struct({
@@ -61,7 +62,9 @@ export function sessionNotes(dataDir: string | undefined, sessionId: string) {
     write(notes: Notes) {
       writes = writes.then(async () => {
         await mkdir(directory, { recursive: true, mode: 0o700 });
-        await writeFile(`${file}.new`, Schema.encodeSync(document)(notes), { mode: 0o600 });
+        const content = Schema.encodeSync(document)(notes);
+        await writeFile(`${file}.new`, content, { mode: 0o600 });
+        countDiskWrite(file, content);
         await rename(`${file}.new`, file);
       });
       return writes;

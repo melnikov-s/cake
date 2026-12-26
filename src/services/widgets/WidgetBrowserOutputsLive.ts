@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { Effect, Layer, Schema } from "effect";
 import { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
 import { InlineWidgetError } from "../../contracts/widgets/inline-widgets-errors";
+import { countDiskWrite } from "../diagnostics/disk-write-ledger";
 import { WidgetBrowserOutputs } from "./WidgetBrowserOutputs";
 import type { CompiledInlineWidgetDocument } from "./inline-widget-service";
 
@@ -69,10 +70,12 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
             const temporary = await mkdtemp(join(root, ".build-"));
             try {
               await writeFile(join(temporary, "document.html"), document);
+              countDiskWrite(join(root, "document.html"), document);
               for (const asset of assets) {
                 const target = join(temporary, asset.path);
                 await mkdir(dirname(target), { recursive: true });
                 await writeFile(target, asset.data);
+                countDiskWrite(join(root, "assets"), asset.data);
               }
               await writeFile(join(temporary, "manifest.json"), serialized);
               await rename(temporary, join(root, digest)).catch(async (cause: unknown) => {
