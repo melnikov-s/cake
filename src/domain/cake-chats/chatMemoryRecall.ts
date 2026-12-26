@@ -74,6 +74,10 @@ const memories = Effect.fnUntraced(function* () {
   ];
 });
 
+/** The name of the memory that is searched, or an error that lists the choices. */
+export const searchedMemory = (context: RecallContext, project: string | undefined) =>
+  Effect.map(resolveMemory(context.scope, project), ({ name }) => name);
+
 /** Leaving out the project means a Project Chat's own. Cake Chat belongs to none, so it must say. */
 const resolveMemory = Effect.fn("ChatMemory.resolveMemory")(function* (
   scope: ChatScope,
@@ -210,7 +214,7 @@ const memoryOfSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId
 });
 
 /** The question itself is saved already, and would otherwise be its own best match. */
-const executingTurns = ({ executingTurnIds }: RecallContext) =>
+export const executingTurns = ({ executingTurnIds }: RecallContext) =>
   executingTurnIds().pipe(Effect.catch(() => Effect.succeed<readonly string[]>([])));
 
 export const search = Effect.fn("ChatMemory.search")(function* (
@@ -432,13 +436,11 @@ function shownMessage({ text, attached = "" }: ChatMessage, maximum: number) {
 }
 
 /** All of one message, from Cake's own copy, which outlives the sessions. */
-const readMessage = Effect.fnUntraced(function* (
+export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
   context: RecallContext,
   messageId: string,
-  offset: number,
-  maxChars: number,
 ) {
-  const { scope, timeZone } = context;
+  const { scope } = context;
   const clock = yield* clockOf(context);
   const memory = yield* ChatMemoryStorage;
   const row = Number(messageId.slice(1));
@@ -451,6 +453,7 @@ const readMessage = Effect.fnUntraced(function* (
               message,
               attached: "",
               shown: { ...present.agent(message), ...agentSource(message) },
+              cited: { ...present.agent(message), ref: message.ref },
             },
         ),
       )
@@ -461,13 +464,34 @@ const readMessage = Effect.fnUntraced(function* (
               message,
               attached: message.attached ?? "",
               shown: { ...present.dialogue(message), ...dialogueSource(message, true) },
+              cited: { ...present.dialogue(message), ...dialogueSource(message, false) },
             },
         ),
       );
   const subjectId = found?.message.subjectId ?? "";
   const view = (yield* subjectViews([subjectId], scope)).get(subjectId);
   if (!found || !view) return yield* fail("read", `There is no message ${messageId}`);
-  const { text } = found.message;
+  const { text, turnId, createdAt } = found.message;
+  return {
+    subject: presentSubject(view, clock),
+    shown: found.shown,
+    /** Who said it, when, and the link. */
+    cited: found.cited,
+    text,
+    attached: found.attached,
+    turnId,
+    createdAt,
+  };
+});
+
+const readMessage = Effect.fnUntraced(function* (
+  context: RecallContext,
+  messageId: string,
+  offset: number,
+  maxChars: number,
+) {
+  const found = yield* savedMessage(context, messageId);
+  const { subject, text } = found;
   const total = text.length + found.attached.length;
   const end = offset + maxChars;
   // Paging continues from the text into what was attached to it.
@@ -476,8 +500,8 @@ const readMessage = Effect.fnUntraced(function* (
     Math.max(0, end - text.length),
   );
   return {
-    subject: presentSubject(view, clock),
-    timeZone,
+    subject,
+    timeZone: context.timeZone,
     messages: [
       {
         ...found.shown,

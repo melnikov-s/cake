@@ -163,6 +163,47 @@ export const MemoryQueryResult = Schema.Struct({
 });
 export interface MemoryQueryResult extends Schema.Schema.Type<typeof MemoryQueryResult> {}
 
+const MEMORY_QUOTE_CHARS = 600;
+export const MemoryAsk = Schema.Struct({
+  question: Schema.NonEmptyString.check(Schema.isMaxLength(2_000)),
+  context: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(2_000)).annotate({
+      description: "Why it matters, and what you know already",
+    }),
+  ),
+  project,
+  ...MemoryPeriod.fields,
+});
+export interface MemoryAsk extends Schema.Schema.Type<typeof MemoryAsk> {}
+
+const finding = (maximum: number, description: string) =>
+  Schema.String.check(Schema.isMaxLength(maximum)).annotate({ description });
+/** What the temporary searcher hands in. Cake checks each quote before anyone else sees it. */
+export const MemoryFindings = Schema.Struct({
+  answer: Schema.NonEmptyString.check(Schema.isMaxLength(1_500)).annotate({
+    description: "A few sentences. Begin with what holds now",
+  }),
+  quotes: Schema.Array(
+    Schema.Struct({
+      messageId,
+      quote: Schema.NonEmptyString.check(Schema.isMaxLength(MEMORY_QUOTE_CHARS)).annotate({
+        description: "Copied from that message, without changes or omissions",
+      }),
+    }),
+  )
+    .check(Schema.isMaxLength(8))
+    .annotate({ description: "One for every claim of the answer. Empty if you found nothing" }),
+  changed: finding(
+    600,
+    "What was said or planned before, if that was corrected or decided differently later: from what, to what, when. Empty if nothing changed",
+  ),
+  unsure: finding(
+    600,
+    "What you could not find, or are not sure of. Empty if the messages answer everything",
+  ),
+});
+export interface MemoryFindings extends Schema.Schema.Type<typeof MemoryFindings> {}
+
 /** Dates are text in the user's time zone, because an agent reads them. */
 export const MemorySubject = Schema.Struct({
   id: ChatSubjectId,
@@ -261,6 +302,33 @@ export const MemorySearchResult = Schema.Struct({
 });
 export interface MemorySearchResult extends Schema.Schema.Type<typeof MemorySearchResult> {}
 
+const quote = {
+  subject: Schema.String,
+  /** Exactly as it is in the message. */
+  quote: Schema.String,
+  ref: Schema.optionalKey(Schema.String),
+  sessionId: Schema.optionalKey(Schema.String),
+};
+export const MemoryAskResult = Schema.Struct({
+  searched: Schema.String,
+  timeZone: Schema.String,
+  answer: MemoryFindings.fields.answer,
+  changed: Schema.optionalKey(MemoryFindings.fields.changed),
+  unsure: Schema.optionalKey(MemoryFindings.fields.unsure),
+  /** Oldest first. */
+  quotes: Schema.Array(
+    Schema.Union([
+      Schema.Struct({ ...dialogueFields, ...quote }),
+      Schema.Struct({ ...agentMessageFields, ...quote }),
+    ]),
+  ),
+  /** Quotes that are not in the message they were said to be from, and are left out. */
+  rejected: Schema.optionalKey(count),
+  lookups: count,
+  seconds: count,
+});
+export interface MemoryAskResult extends Schema.Schema.Type<typeof MemoryAskResult> {}
+
 export const MemoryDiscussedResult = Schema.Struct({
   searched: Schema.String,
   timeZone: Schema.String,
@@ -313,6 +381,7 @@ export interface ChatMemoryControl {
   discussed(input: MemoryDiscussed, signal: AbortSignal): Promise<MemoryDiscussedResult>;
   read(input: MemoryRead, signal: AbortSignal): Promise<MemoryReadResult>;
   query(input: MemoryQuery, signal: AbortSignal): Promise<MemoryQueryResult>;
+  ask(input: MemoryAsk, signal: AbortSignal): Promise<MemoryAskResult>;
   /** The to-do a new session belongs to, if the agent named none. */
   todoForSession(workspacePath: string, signal: AbortSignal): Promise<string | undefined>;
   /** The user spoke the current message, so work it starts reports back unless asked otherwise. */

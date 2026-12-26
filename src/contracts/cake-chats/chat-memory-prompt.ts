@@ -117,6 +117,7 @@ Cake keeps what you, the user and other agents said, also when you no longer see
 - memory.search {query, roles?, subjectId?, project?, on? | from?, to?}: one line per message with these words. "exact phrase", +required, -excluded, begin*; roles: ["user"] for the user's words
 - memory.read {messageId}: one message in full, with its ref. {subjectId, before?}: a subject's latest messages, then older ones
 - memory.query {sql, project?}: read-only SQL over the same messages, to count, list or combine conditions. memory.query.help has the tables
+- memory.ask {question, context?, project?, on? | from?, to?}: a temporary agent searches and reads, also for later corrections, and returns a short answer with exact quotes and their refs. For broad questions, such as "what did we decide about voice, and why?". For one fact or a known subject, search yourself. Its quotes are checked, but it can miss a later change: before you say what holds now, run one memory.search with from set to the day of its latest quote
 - memory.discussed {on | from, to, project?}: subjects discussed on a day or in a period, such as on: "yesterday"
 - sessions.read {ref, include: ["messages", "tools", "reasoning"]}: the session behind a message
 ${PROJECT_RULE[chat]}

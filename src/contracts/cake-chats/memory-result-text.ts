@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { row } from "../agent/text-table";
 import type { JsonValue } from "../serialization/json-contract";
 import {
+  MemoryAskResult,
   MemoryQueryResult,
   MemoryReadResult,
   MemorySearchResult,
@@ -107,12 +108,43 @@ function queryText({ searched, timeZone, columns, rows, notice }: MemoryQueryRes
   ].join("\n");
 }
 
+function askText(result: MemoryAskResult) {
+  const { searched, timeZone, answer, changed, unsure, quotes, rejected, lookups, seconds } =
+    result;
+  return [
+    `Answer from ${JSON.stringify(searched)}, times in ${timeZone}; ${lookups} lookups, ${seconds} s`,
+    indented(answer),
+    ...(changed ? ["What changed:", indented(changed)] : []),
+    ...(unsure ? ["Not found or unsure:", indented(unsure)] : []),
+    quotes.length ? "Exact quotes:" : "No quotes support this answer.",
+    ...quotes.flatMap(({ subject, quote, ref, sessionId, ...message }, index) => [
+      // Quotes from one message are next to each other.
+      ...(quotes[index - 1]?.id === message.id
+        ? []
+        : [
+            [
+              senderLine(message),
+              `under ${JSON.stringify(subject)}`,
+              ...(ref ? [`ref ${ref}`] : []),
+              ...(sessionId ? [`session ${sessionId}`] : []),
+            ].join(", "),
+          ]),
+      indented(quote),
+    ]),
+    ...(rejected
+      ? [`Quotes left out because they are not in the message that was named: ${rejected}`]
+      : []),
+  ].join("\n");
+}
+
 export function memoryResultText(command: string, value: JsonValue): string | undefined {
   switch (command) {
     case "memory.search":
       return searchText(Schema.decodeUnknownSync(MemorySearchResult)(value));
     case "memory.read":
       return readText(Schema.decodeUnknownSync(MemoryReadResult)(value));
+    case "memory.ask":
+      return askText(Schema.decodeUnknownSync(MemoryAskResult)(value));
     case "memory.query":
       return queryText(Schema.decodeUnknownSync(MemoryQueryResult)(value));
     default:

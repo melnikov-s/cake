@@ -8,6 +8,7 @@ import {
   chatMemoryInstructions,
 } from "../contracts/cake-chats/chat-memory-prompt";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
+import type { PiModelCatalogError, PiModelResolutionError } from "../contracts/pi/model-data";
 import { composePresetPrompt } from "../contracts/model-presets/preset-context";
 import { chatSourceLocation } from "../domain/cake-chats/cakeChatLocations";
 import { baselineSubjects } from "../domain/cake-chats/chatMemory";
@@ -43,6 +44,7 @@ import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfigurat
 import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { PiAgentResources } from "../services/pi/PiAgentResources";
 import { PiModels } from "../services/pi/PiModels";
+import { temporaryAgentRunner } from "../services/pi/runtime/temporary-agent";
 import { coreChatOperations } from "../services/agent/runtime/core-chat-operations";
 import {
   coordinatorSystemPrompt,
@@ -155,6 +157,19 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
   return composePresetPrompt(instructions, preset);
 });
 
+/** These errors have a reason but no text. */
+const unusableModel = (error: PiModelResolutionError | PiModelCatalogError) => {
+  if (error._tag === "PiModelCatalogError") return error;
+  const reasons = {
+    UnknownPiModelError: "is not in the model list",
+    UnauthenticatedPiModelError: "has no sign-in or API key",
+    UnavailablePiModelError: "is not available",
+    UnsupportedThinkingLevelError: "does not support the chosen thinking level",
+    UnsupportedFastModeError: "has no fast mode",
+  };
+  return new Error(`the utility model ${error.provider}/${error.modelId} ${reasons[error._tag]}`);
+};
+
 const refuse = (command: string) =>
   Effect.fail(runtimeError(command, new Error(refusedChatCommandMessage(command))));
 const unavailable = () => Promise.reject(new Error("Unavailable outside a turn"));
@@ -214,6 +229,13 @@ export const PermanentChatsLive = Layer.effect(
           voiceTurn: () => running?.voice() === true,
           ...makeChatMemoryControl({
             scope,
+            runAgent: async (task) => {
+              await Effect.runPromiseWith(context)(
+                models.resolve(task.selection).pipe(Effect.mapError(unusableModel)),
+                { signal: task.signal },
+              );
+              return temporaryAgentRunner(runtime)(task);
+            },
             executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
             run: (effect, { signal }) =>
               Effect.runPromiseWith(context)(provided(effect), { signal }),

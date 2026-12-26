@@ -99,7 +99,7 @@ export interface IsolatedSessionOptions {
   includeSkills?: boolean;
   /** Loads project instruction files such as AGENTS.md into the session context. */
   includeContextFiles?: boolean;
-  /** Runs against an in-memory session and does not require a persisted session file. */
+  /** Runs against an in-memory session, with `systemPrompt` as its only instructions. */
   ephemeral?: boolean;
   bindExtensions?: boolean;
   capturePromptError?: boolean;
@@ -196,7 +196,7 @@ export async function runIsolatedSession(
     noThemes: true,
     noContextFiles: !options.includeContextFiles,
     systemPrompt: inheritedSystem ? undefined : options.systemPrompt,
-    appendSystemPromptOverride: inheritedSystem ? () => [] : undefined,
+    appendSystemPromptOverride: inheritedSystem || options.ephemeral ? () => [] : undefined,
     extensionFactories: [
       emptyToolErrorExtension,
       ...(promptCacheLineage ? [promptCacheLineage.extension] : []),

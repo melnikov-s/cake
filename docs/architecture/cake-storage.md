@@ -235,6 +235,21 @@ result ends at 200 rows or `maxChars`, and says so. Cake kills the process after
 the call is cancelled; if Cake is gone, the process ends itself. Two queries run at once. A query
 needs Node 24.10 or later for the authorizer, and is refused on an older one.
 
+`memory.ask` (`memoryAsk.ts`) runs a temporary agent on the utility model from Settings:
+
+- `temporary-agent.ts` runs it in memory through `runIsolatedSession`, with only the tools and
+  instructions it is given. It creates no session, to-do or memory entry. The question and the
+  answer are saved where every tool call is, in the session of the chat that asked.
+- Its tools are the four read operations above, on the `chatMemory` control of the chat that asks.
+  So it sees what that chat can see.
+- After each search, Cake adds up to 5 matches that are newer than all those listed, because the best
+  matches are often old and decisions change.
+- Its fifth tool, `answer`, ends the work. Cake looks for each quote in the message it names, ignoring
+  spacing, emphasis and typographic marks, and returns the passage as the message has it. Wrong
+  quotes go back to the agent twice, then they are left out and counted.
+- After 16 lookups, 150,000 characters or 60 seconds, the tools only say to answer now. After 120
+  seconds the call fails. Cancelling the call stops the agent.
+
 - `sessions.read` with a message ref reads the session behind it through its integration, with tool
   calls and reasoning on request. If that session is gone or was imported, it returns the saved
   dialogue and says so. `sessionTranscripts.ts` serves it for every session, not only for chats.

@@ -5,6 +5,7 @@ import type { CakeOperationOptions } from "../../../src/contracts/agent/cake-ope
 import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import type { ProjectTodoControl } from "../../../src/contracts/projects/project-todos";
 import type { JsonObject, JsonValue } from "../../../src/contracts/serialization/json-contract";
+import { setUtilityModel } from "../../../src/domain/application/application";
 import { makeChatMemoryControl } from "../../../src/domain/cake-chats/chatMemoryControl";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { coordinatorCakeOperations } from "../../../src/layers/AgentOperations";
@@ -130,6 +131,11 @@ const withAgent = <A, E>(
             scope: chat,
             executingTurnIds: () => Effect.succeed(["t1"]),
             timeZone: () => "America/New_York",
+            runAgent: async ({ tools }) => {
+              const findings = { answer: "Yes.", quotes: [], changed: "", unsure: "" };
+              await tools.find(({ name }) => name === "answer")?.execute(findings, signal);
+              return { tokens: 0, costUsd: 0 };
+            },
             run,
           }),
           voiceTurn: () => spoken,
@@ -220,6 +226,11 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
         });
         expect(yield* invoke("memory.read", { subjectId: "topic-old" })).toMatchObject({
           messages: [{ text: "toolbar history" }],
+        });
+        yield* setUtilityModel({ provider: "p", modelId: "m", thinkingLevel: "off" });
+        expect(yield* invoke("memory.ask", { question: "Did we discuss icons?" })).toMatchObject({
+          answer: "Yes.",
+          quotes: [],
         });
         expect(
           yield* invoke("memory.rename-topic", { topicId: "topic-old", title: "History" }),
