@@ -383,6 +383,11 @@ describe("Cake RPC endpoint", () => {
               expected: { postProcessPromptsOnSend: true },
             },
             {
+              tag: "set-keep-awake-while-agents-work",
+              payload: { enabled: false },
+              expected: { keepAwakeWhileAgentsWork: false },
+            },
+            {
               tag: "set-cake-chat-preferences",
               payload: { preferences },
               expected: { cakeChatPreferences: preferences },
@@ -433,7 +438,7 @@ describe("Cake RPC endpoint", () => {
               ],
             },
           });
-          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 7 });
+          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 8 });
         }),
     );
 
@@ -481,6 +486,11 @@ describe("Cake RPC endpoint", () => {
             tag: "set-post-process-prompts-on-send",
             operation: "setPostProcessPromptsOnSend",
             payload: { enabled: true },
+          },
+          {
+            tag: "set-keep-awake-while-agents-work",
+            operation: "setKeepAwakeWhileAgentsWork",
+            payload: { enabled: false },
           },
           {
             tag: "set-cake-chat-preferences",

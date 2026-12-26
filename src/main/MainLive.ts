@@ -7,8 +7,9 @@ import { makeSpeechOutputDiagnosticsLive } from "../services/speech/SpeechOutput
 import { makeSpeechOutputStorageLive } from "../services/speech/SpeechOutputStorageLive";
 import { speechKeyEncryption } from "./speech-key-encryption";
 import { BootstrapLive } from "./BootstrapLive";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
 import type { CakePaths } from "../config/CakePaths";
+import * as keepAwake from "../domain/desktop/keepAwake";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { makeCakeRpcServerLive } from "../ipc/server/CakeRpcServer";
 import { CakeRpc } from "../ipc/protocol/CakeRpc";
@@ -16,6 +17,7 @@ import { makeElectronRpcServerProtocolLive } from "../ipc/transport/ElectronRpcS
 import { BrowserLive } from "../services/browser/BrowserLive";
 import { makeDictationLive } from "../services/dictation/DictationLive";
 import { makeElectronLive } from "../services/electron/ElectronLive";
+import { makeSleepBlockerLive } from "../services/electron/SleepBlockerLive";
 import { makeDesktopHostLive } from "../services/electron/DesktopHostLive";
 import { makeDesktopSharingLive } from "../layers/DesktopSharingLive";
 import { NativeAttachmentsLive } from "../services/filesystem/NativeAttachmentsLive";
@@ -103,10 +105,14 @@ export const makeMainLive = (options: MainLiveOptions) => {
       makeDesktopHostLive(options.application, options.userData, { kind: "local" }),
     ),
   );
+  const SleepPreventionLive = Layer.effectDiscard(keepAwake.run().pipe(Effect.forkScoped)).pipe(
+    Layer.provide(makeSleepBlockerLive(options.application)),
+    Layer.provide(BackendLive),
+  );
   const ProtocolLive = makeElectronRpcServerProtocolLive(CakeRpc).pipe(Layer.provide(BackendLive));
   const RpcLive = makeCakeRpcServerLive(homeDirectory, cakeChat).pipe(
     Layer.provide(ProtocolLive),
     Layer.provide(HostLive),
   );
-  return Layer.merge(HostLive, RpcLive);
+  return Layer.mergeAll(HostLive, RpcLive, SleepPreventionLive);
 };

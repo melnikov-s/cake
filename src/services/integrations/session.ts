@@ -205,16 +205,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   /** Every live report enters here, before it waits in the event queue. */
   const receive = (event: IntegrationObservation) => {
     if (closed) return;
+    lastEventAt = clock.currentTimeMillisUnsafe();
+    if (event.type === "progress") return;
     runningTurns.observe(event);
     currentRun.observe(event);
     noteWork();
     Queue.offerUnsafe(events, event);
   };
+  const clock = yield* Clock.Clock;
+  let lastEventAt = clock.currentTimeMillisUnsafe();
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
   let closed = false;
   const active = () => Array.from(turns.keys());
   let executingIds: readonly string[] = [];
   let backgroundWork = false;
+  let backgroundCommand = false;
   /** Held for work outside Cake's turns, which each hold their own. */
   let workLease: Scope.Closeable | undefined;
   /** Doing something now. A turn that only waits for its report to be delivered is over. */
@@ -223,10 +228,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     backgroundWork ||
     workLease !== undefined ||
     runningTurns.current().length > 0;
-  let announced = false;
+  const work = () => ({ working: working(), backgroundCommand, lastEventAt });
+  let announced = { working: false, backgroundCommand: false };
   const noteWork = () => {
-    if (working() === announced) return;
-    announced = !announced;
+    const now = work();
+    if (now.working === announced.working && now.backgroundCommand === announced.backgroundCommand)
+      return;
+    announced = now;
     onWorkChanged?.();
   };
   const worksOutsideTurns = () => backgroundWork || (status.streaming && turns.size === 0);
@@ -321,6 +329,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
     status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
     backgroundWork = value.backgroundWork === true;
+    backgroundCommand = value.backgroundCommand === true;
     noteWork();
     return value;
   };
@@ -735,7 +744,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         });
         if (value.type === "streaming" && value.streaming) liveActivity = true;
         if (value.type === "streaming" && status.streaming !== value.streaming) {
-          hydrate({ messages: [], streaming: value.streaming, backgroundWork });
+          hydrate({
+            messages: [],
+            streaming: value.streaming,
+            backgroundWork,
+            backgroundCommand,
+          });
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
             sessionId,
@@ -1109,7 +1123,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             Effect.logError("Could not persist accepted turn metadata", error),
           ),
         );
-        status = { ...status, workingStartedAt: yield* Clock.currentTimeMillis, pending: true };
+        lastEventAt = yield* Clock.currentTimeMillis;
+        status = { ...status, workingStartedAt: lastEventAt, pending: true };
         yield* PubSub.publish(updates, {
           _tag: "Event",
           event: { type: "turn-accepted", sessionId, turnId, delivery },
@@ -1623,7 +1638,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     /** What the integration last reported, if it did. */
     contextMetadata: () => contextMetadata,
     active,
-    working,
+    work,
     adopt,
     executing: () => executingIds,
     settlement: (id: string) =>

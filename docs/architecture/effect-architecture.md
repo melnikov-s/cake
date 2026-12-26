@@ -700,6 +700,41 @@ commands for the same Managed Worktree, and queueing distinct Managed Worktree
 landings in FIFO order per Repository while their source preparation runs independently.
 A loading flag is presentation state, not a concurrency policy.
 
+### Keeping the Mac awake
+
+`keepAwake.run` (`src/domain/desktop/keepAwake.ts`) runs in the desktop host for as long as the
+backend does. It holds one `SleepBlocker`, which is Electron's
+`powerSaveBlocker.start("prevent-app-suspension")`. `pmset -g assertions` shows it as
+`NoIdleSleepAssertion`. The display can still turn off.
+
+`runningWork` in `src/domain/projects/projectActivity.ts` decides what work is. It also drives the
+projects' working dots, so a new kind of session counts without being named here. Two things differ
+for sleep:
+
+- **A command left in the background counts**, although it gives a project no working dot. An
+  integration reports it as `backgroundCommand`. Cake cannot see a process that a shell command
+  detached by itself.
+- **An hour without any event ends it.** `LiveSession.lastEventAt` is the time of a session's latest
+  event. The latest one among the sessions with work must be less than an hour old. That covers a
+  stuck turn, a session that waits for one, and a development server, which looks the same as a test
+  run. A command reports nothing while it runs, so it counts for an hour after its session's last
+  event.
+
+A session that waits for the user is not running work, and neither are queued or paused messages.
+After the last work ends, the hold stays for 30 seconds: reports, merges and queued messages often
+start the next work, and an idle Mac can sleep within seconds of being allowed to. Turning the
+setting off or quitting lets go at once.
+
+The setting is `keepAwakeWhileAgentsWork` in the application state, on by default. Battery power
+changes nothing: work that stalls when the Mac is unplugged is the problem this solves, and macOS
+still sleeps when the battery is nearly empty. No such assertion stops a MacBook from sleeping when
+its lid closes; Apple's `IOPMLib.h` says so for `kIOPMAssertPreventUserIdleSystemSleep`. With power
+and an external display, macOS itself stays awake with the lid closed.
+
+A standalone server and a desktop connected to a remote backend never hold anything.
+
+`tests/electron/keep-awake.smoke.spec.ts` checks all of this against `pmset`.
+
 ### Transcript image caches
 
 - **Vault-backed transcript images:** one cache per renderer window, up to **8 MiB
@@ -1037,6 +1072,7 @@ src/
 │   ├── artifacts/            # Artifact workflows and lifecycle policy
 │   ├── cake-chats/           # Cake Chat metadata, locations, runtime, lifecycle, and operations
 │   ├── conversations/        # Conversation operations and cross-session delivery policy
+│   ├── desktop/              # When agents' work keeps the computer awake
 │   ├── discussion-sessions/  # Side Chat operations
 │   ├── model-presets/        # Model Preset operations and Cake model-selection policy
 │   ├── project-sessions/     # Project Session metadata, locations, runtime, lifecycle, and operations

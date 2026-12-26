@@ -784,7 +784,7 @@ it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
       emit({ type: "snapshot", snapshot: busy });
       yield* Deferred.await(held);
       expect(open.active()).toEqual([]);
-      expect(open.working()).toBe(true);
+      expect(open.work().working).toBe(true);
       state = idle;
       if (ending === "resolve") yield* open.withdrawForResolution();
       else {
@@ -798,11 +798,11 @@ it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
         // A turn that reads the agent's report may follow.
         yield* TestClock.adjust("1 second");
         expect(yield* Deferred.isDone(released)).toBe(false);
-        expect(open.working()).toBe(true);
+        expect(open.work().working).toBe(true);
         while (!(yield* Deferred.isDone(released))) yield* TestClock.adjust("1 second");
       }
       yield* Deferred.await(released);
-      if (ending !== "resolve") expect(open.working()).toBe(false);
+      if (ending !== "resolve") expect(open.work().working).toBe(false);
     }).pipe(Effect.provide(metadata)),
 );
 

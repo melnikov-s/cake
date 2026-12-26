@@ -483,7 +483,7 @@ export const IntegrationSessionsLive = Layer.effect(
               ...(options.ownerSessionId === undefined
                 ? null
                 : { ownerSessionId: options.ownerSessionId }),
-              working: session.working(),
+              ...session.work(),
             })),
           ]),
         ),

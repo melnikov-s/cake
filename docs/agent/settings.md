@@ -10,6 +10,7 @@ Left toolbar preferences are shared across windows: `appearance.leftToolbar.auto
 `appearance.leftToolbar.layout` in settings.list/get/update (Appearance). Full/Slim/Dynamic
 are layouts, not OS fullscreen. Dynamic requires Auto-hide off; enabling Auto-hide remembers
 it and reveals Full. Disabling Auto-hide restores the prior layout. Hover/focus is never saved.
+`execution.keepAwakeWhileAgentsWork` (Execution & resources): no idle sleep while agents work, on battery too. Never promise work with a closed lid. Only the desktop app does this, not a standalone server.
 settings.open: navigate, not change; user-owned navigation permission applies. No window means explain the limit, not bypass it.
 [Voice and dictation](settings-voice.md): voice-submit matching, discard filters, recognition tuning and navigation identities.
 [Theme workflows](settings-themes.md): palette import, apply now versus when-active, System mode and visible/effective receipts.

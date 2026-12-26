@@ -19,6 +19,12 @@ interface RunningWork {
   readonly projectPaths: ReadonlyArray<string>;
   /** Sessions that work, and the sessions whose subagents or side chats do. */
   readonly sessionIds: ReadonlyArray<string>;
+  /**
+   * The latest event of those sessions, and of sessions whose agent left a command running. A
+   * server can run for weeks, so such a command makes neither the session nor its project work.
+   * Not observed: it changes with every token.
+   */
+  readonly lastEventAt?: number;
 }
 
 /** A conversation, the directory it runs in, and the conversation it works for. */
@@ -37,7 +43,7 @@ const workerActive = ({ status }: SubagentHandleState) =>
  * counts without being named here. Work belongs to the project it runs in and to the projects of
  * the conversations it works for: a Project Chat's web researcher runs in no project at all.
  */
-const runningWork = Effect.fn("Projects.runningWork")(function* () {
+export const runningWork = Effect.fn("Projects.runningWork")(function* () {
   const { projects } = (yield* ApplicationState).snapshot();
   const { handles } = yield* SubscriptionRef.get((yield* SubagentCoordinator).state);
   const live = yield* (yield* CakeSessionRuntimes).liveSessions();
@@ -86,14 +92,18 @@ const runningWork = Effect.fn("Projects.runningWork")(function* () {
         conversations.get(sessionId)?.ownerSessionId ?? cakeChatSideChatParentId(sessionId);
     }
   }
+  const events = live.flatMap(({ sessionId, backgroundCommand, lastEventAt }) =>
+    sessionIds.has(sessionId) || backgroundCommand ? [lastEventAt] : [],
+  );
   return {
     projectPaths: [...projectPaths].sort(),
     sessionIds: [...sessionIds].sort(),
+    ...(events.length ? { lastEventAt: Math.max(...events) } : null),
   } satisfies RunningWork;
 });
 
-/** Current first, then on every change. Reads only open sessions, never saved ones. */
-export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(function* () {
+/** Emits once subscribed, then whenever `runningWork` may differ in more than `lastEventAt`. */
+export const runningWorkChanges = Effect.fn("Projects.runningWorkChanges")(function* () {
   const application = yield* ApplicationState;
   const workers = yield* SubagentCoordinator;
   return Stream.mergeAll(
@@ -115,8 +125,12 @@ export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(funct
       ),
     ],
     { concurrency: "unbounded" },
-  ).pipe(
-    Stream.buffer({ capacity: 1, strategy: "sliding" }),
+  ).pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }));
+});
+
+/** Current first, then on every change. Reads only open sessions, never saved ones. */
+export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(function* () {
+  return (yield* runningWorkChanges()).pipe(
     Stream.mapEffect(runningWork),
     Stream.changesWith(
       (left, right) =>

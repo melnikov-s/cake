@@ -547,6 +547,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               workingDirectory: shared.workingDirectory,
               ...(ownerSessionId === undefined ? null : { ownerSessionId }),
               working: yield* isWorking(shared, queued),
+              lastEventAt: shared.activityTiming.lastEventAt,
             };
           }),
         ),

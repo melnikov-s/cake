@@ -395,6 +395,10 @@ export interface LiveSession {
   readonly ownerSessionId?: string;
   /** Running, or about to run an accepted message. Paused and queued messages are not work. */
   readonly working: boolean;
+  /** Its agent left a command running, such as a test run or a server. That alone is not `working`. */
+  readonly backgroundCommand?: boolean;
+  /** When the session last reported anything or accepted a message, in epoch milliseconds. */
+  readonly lastEventAt: number;
 }
 
 export class CakeSessionRuntimes extends Context.Service<

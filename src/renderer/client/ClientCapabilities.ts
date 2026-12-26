@@ -229,6 +229,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["set-post-process-prompts-on-send"]({ enabled }),
           options,
         ).then((response) => response.state),
+      setKeepAwakeWhileAgentsWork: (enabled, options) =>
+        execute(
+          "workspaces.set-keep-awake-while-agents-work",
+          (client) => client.workspaces["set-keep-awake-while-agents-work"]({ enabled }),
+          options,
+        ).then((response) => response.state),
       generateSessionTitle: (firstUserMessage, options) =>
         execute(
           "workspaces.generate-session-title",

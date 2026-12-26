@@ -5,6 +5,7 @@ import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Effect, Fiber, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  ApplicationState as ApplicationStateSchema,
   defaultApplicationState,
   type ApplicationState as ApplicationValue,
 } from "../../../src/contracts/application/application-data";
@@ -13,6 +14,7 @@ import {
   settingsCatalog,
   settingsCategories,
 } from "../../../src/contracts/application/settings-catalog";
+import { keepAwakeText } from "../../../src/contracts/application/keep-awake";
 import type { CakeEvent } from "../../../src/contracts/application/cake-rpc-contract";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
 import * as application from "../../../src/domain/application/application";
@@ -100,6 +102,8 @@ async function fixture() {
           runtime.runPromise(application.setTodoListLayout(layout), options),
         setPostProcessPromptsOnSend: (enabled, options) =>
           runtime.runPromise(application.setPostProcessPromptsOnSend(enabled), options),
+        setKeepAwakeWhileAgentsWork: (enabled, options) =>
+          runtime.runPromise(application.setKeepAwakeWhileAgentsWork(enabled), options),
         setDictationCleanupMinimumCharacters: (minimum, options) =>
           runtime.runPromise(application.setDictationCleanupMinimumCharacters(minimum), options),
         setCakeChatPreferences: (preferences, options) =>
@@ -220,6 +224,33 @@ describe("settings catalog through the cake tool", () => {
     await user.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
     expect(await h.call("settings.get", { key })).toMatchObject({ value: false, default: false });
+  });
+
+  it("keeps the Mac awake by default, and shares the switch between tools and Settings", async () => {
+    await using h = await fixture();
+    const key = "execution.keepAwakeWhileAgentsWork";
+    const { keepAwakeWhileAgentsWork: _, ...older } = defaultApplicationState();
+    expect(Schema.decodeUnknownSync(ApplicationStateSchema)(older).keepAwakeWhileAgentsWork).toBe(
+      true,
+    );
+    expect(await h.call("settings.get", { key })).toMatchObject({
+      value: true,
+      default: true,
+      description: expect.stringContaining("Closing the lid still puts a MacBook to sleep"),
+    });
+    render(<SettingsPage settings={h.settings} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "battery");
+    await user.click(screen.getByRole("button", { name: keepAwakeText.label }));
+    const toggle = screen.getByRole("switch", { name: keepAwakeText.label });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await h.call("settings.update", { key, value: false });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(h.saved().keepAwakeWhileAgentsWork).toBe(false);
+    await user.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: true });
+    await expect(h.call("settings.update", { key, value: "off" })).rejects.toThrow();
   });
 
   it("shares the cleanup minimum between tools, UI and persistence without changing the prompt", async () => {

@@ -201,6 +201,8 @@ export class ClaudeSession implements IntegrationSession {
   #autonomous = false;
   /** An agent that Claude started in the background is running, with or without a turn. */
   #backgroundAgents = false;
+  /** So is anything else in the background, such as a shell command. */
+  #backgroundCommands = false;
   #stopping = false;
   /** The chat finishes the running reply in another session. */
   #leaving = false;
@@ -329,6 +331,7 @@ export class ClaudeSession implements IntegrationSession {
       streaming: running,
       activeTurnIds: [...this.#active.values()].flatMap(({ turnIds }) => turnIds),
       backgroundWork: this.#backgroundAgents,
+      backgroundCommand: this.#backgroundCommands,
       queuePaused: this.#queue.paused,
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
@@ -605,6 +608,7 @@ export class ClaudeSession implements IntegrationSession {
     live.query.close();
     this.#leaving = false;
     this.#backgroundAgents = false;
+    this.#backgroundCommands = false;
     if (this.#live === live) this.#live = undefined;
   }
 
@@ -737,13 +741,17 @@ export class ClaudeSession implements IntegrationSession {
         return this.#publish();
       case "background_tasks_changed": {
         // Always the complete list. A command can run for as long as the session does.
-        const running = message.tasks.some(
-          ({ task_type, ambient }) => !ambient && agentTasks.has(task_type),
-        );
-        if (running === this.#backgroundAgents) return;
-        this.#backgroundAgents = running;
+        const tasks = message.tasks.filter(({ ambient }) => !ambient);
+        const agents = tasks.some(({ task_type }) => agentTasks.has(task_type));
+        const commands = tasks.some(({ task_type }) => !agentTasks.has(task_type));
+        if (agents === this.#backgroundAgents && commands === this.#backgroundCommands) return;
+        this.#backgroundAgents = agents;
+        this.#backgroundCommands = commands;
         return this.#publish();
       }
+      case "task_progress":
+        // The steps of an agent in the background reach Cake in no other way.
+        return this.#request.emit({ type: "progress" });
       case "local_command_output":
         return this.#show(this.#conversation.addOutput(message.uuid, message.content));
       case "status":

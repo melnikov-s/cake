@@ -348,14 +348,18 @@ describe("CakeSessionRuntimes", () => {
         Effect.forkScoped,
       );
       assert.equal(yield* Queue.take(updates), false);
-      assert.deepEqual(yield* sessions.liveSessions(), [
-        {
-          sessionId: "session-1",
-          workingDirectory: "/project",
-          ownerSessionId: "owner",
-          working: false,
-        },
-      ]);
+      assert.deepEqual(
+        (yield* sessions.liveSessions()).map((live) => ({ ...live, lastEventAt: 0 })),
+        [
+          {
+            sessionId: "session-1",
+            workingDirectory: "/project",
+            ownerSessionId: "owner",
+            working: false,
+            lastEventAt: 0,
+          },
+        ],
+      );
       yield* handle.compactIfIdle().pipe(Effect.forkScoped);
       assert.equal(yield* Queue.take(updates), true);
       yield* Deferred.succeed(release, undefined);

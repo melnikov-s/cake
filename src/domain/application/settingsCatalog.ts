@@ -98,6 +98,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       ([name]) => name === prompt,
     )?.[1];
   switch (key) {
+    case "execution.keepAwakeWhileAgentsWork":
+      return state.keepAwakeWhileAgentsWork;
     case "appearance.todoListLayout":
       return state.todoListLayout ?? DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
@@ -144,6 +146,8 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
       ([name]) => name === key.slice("prompts.".length),
     )?.[1];
   switch (key) {
+    case "execution.keepAwakeWhileAgentsWork":
+      return true;
     case "appearance.todoListLayout":
       return DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
@@ -290,6 +294,9 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     return;
   }
   switch (key) {
+    case "execution.keepAwakeWhileAgentsWork":
+      yield* application.setKeepAwakeWhileAgentsWork(yield* typed(Schema.Boolean, key, value));
+      return;
     case "appearance.todoListLayout":
       yield* application.setTodoListLayout(yield* typed(TodoListLayout, key, value));
       return;

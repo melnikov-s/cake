@@ -300,6 +300,9 @@ const RendererApplicationFields = {
   postProcessPromptsOnSend: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
   ),
+  keepAwakeWhileAgentsWork: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(true)),
+  ),
   dictationCleanupMinimumCharacters: DictationCleanupMinimumCharacters.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS)),
   ),
@@ -397,6 +400,7 @@ export const defaultApplicationState = (): ApplicationState => ({
   modelPresets: [],
   cakePrompts: {},
   postProcessPromptsOnSend: false,
+  keepAwakeWhileAgentsWork: true,
   dictationCleanupMinimumCharacters: DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS,
   globalCustomInstructions: "",
   widgetAttachments: [],

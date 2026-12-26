@@ -631,7 +631,7 @@ export const PermanentChatsLive = Layer.effect(
                 ...(options.ownerSessionId === undefined
                   ? null
                   : { ownerSessionId: options.ownerSessionId }),
-                working: opened.working(),
+                ...opened.work(),
               })),
             ];
           }),

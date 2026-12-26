@@ -11,6 +11,7 @@ import {
   TodoListLayout,
   RecentConversationCount,
 } from "./application-data";
+import { keepAwakeText } from "./keep-awake";
 import { CAKE_CHAT_CONTEXT_LIMIT_CHOICES } from "../cake-chats/cake-chat-preferences";
 
 /**
@@ -240,6 +241,13 @@ const piDefinitions = piSettingUpdateSchema.members.flatMap((member) => {
 });
 
 export const settingsCatalog: readonly SettingDefinition[] = [
+  setting({
+    key: "execution.keepAwakeWhileAgentsWork",
+    category: "Execution & resources",
+    label: keepAwakeText.label,
+    description: `${keepAwakeText.description} ${keepAwakeText.limits}`,
+    value: Schema.Boolean,
+  }),
   setting({
     key: "appearance.todoListLayout",
     category: "Appearance",

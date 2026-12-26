@@ -54,6 +54,7 @@ import { SettingsProvidersSection } from "./settings-providers-section";
 import type { SettingsStore } from "../stores/SettingsStore";
 import { LabelSettings } from "./label-settings";
 import { SettingsNonChatModelsSection } from "./settings-non-chat-models-section";
+import { SettingsKeepAwakeSection } from "./settings-keep-awake-section";
 import { SettingsNativeToolsSection } from "./settings-native-tools-section";
 import { SettingsAgentNavigationSection } from "./settings-agent-navigation-section";
 
@@ -546,6 +547,7 @@ export const SettingsPage = observer(function SettingsPage({
 
           {activePage === "runtime" && (
             <div className="grid gap-5">
+              <SettingsKeepAwakeSection settings={settings.keepAwake} />
               <SettingsSection titleId="execution-title" title="Execution">
                 {pi ? (
                   <SettingsGroup>

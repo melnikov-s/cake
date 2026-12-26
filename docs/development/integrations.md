@@ -95,6 +95,8 @@ A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can c
 4. If Claude calls `mcp__cake__cake`, Cake runs that tool in its own process and puts any card on the call's row.
 5. Claude Code reports the result. Cake settles the turn, then sends the next queued message.
 
+**Work in the background.** Claude Code lists its background tasks after every change. An agent among them is `backgroundWork`: the session stays open and counts as working. Any other task, such as a shell command or a monitor, is a `backgroundCommand`, which only [keeps the Mac awake](../architecture/effect-architecture.md#keeping-the-mac-awake). The agent's steps arrive as `task_progress` and become `progress` events.
+
 Cake holds the queue itself and sends one message at a time, because Claude Code merges waiting messages and can't give one back for editing. Steering goes straight to the running turn.
 
 **What Claude starts with.** Everything here is in the context of every chat, so Cake leaves out what it doesn't need. In a new Project Chat this saves about 16,000 tokens.

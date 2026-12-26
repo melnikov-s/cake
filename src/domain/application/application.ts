@@ -452,6 +452,12 @@ export const setPostProcessPromptsOnSend = Effect.fn("Application.setPostProcess
   },
 );
 
+export const setKeepAwakeWhileAgentsWork = Effect.fn("Application.setKeepAwakeWhileAgentsWork")(
+  function* (keepAwakeWhileAgentsWork: boolean) {
+    return yield* update((current) => ({ ...current, keepAwakeWhileAgentsWork }));
+  },
+);
+
 export const setCakePrompts = Effect.fn("Application.setCakePrompts")(function* (
   cakePrompts: CakePromptOverrides,
 ) {

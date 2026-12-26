@@ -791,6 +791,31 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     backgroundTasks("local_bash");
     await say(text("Ended."));
   },
+  async "End the background command"() {
+    backgroundTasks();
+    await say(text("Ended."));
+  },
+  /** The turn ends while a test run goes on. */
+  async "Leave a command"() {
+    backgroundTasks("local_bash");
+    await say(text("Left."));
+  },
+  /** Its only sign of life after the turn is the step it takes at the signal `step`. */
+  async "Leave an agent that takes a step"() {
+    backgroundTasks("local_agent");
+    void signal("step").then(() =>
+      send({
+        type: "system",
+        subtype: "task_progress",
+        uuid: randomUUID(),
+        session_id: sessionId,
+        task_id: "local_agent",
+        description: "Reading",
+        usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1 },
+      }),
+    );
+    await say(text("Left."));
+  },
   async "Leave an agent"() {
     void backgroundAgent("agent");
     await say(text("Left."));

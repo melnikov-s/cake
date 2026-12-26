@@ -281,6 +281,9 @@ desktop window snapshot. Native menus, notifications, file picking
 and external HTTP(S) links operate on the viewing device; project paths and terminals
 refer to the backend.
 
+**Keep the Mac awake while agents work** has no effect here: a standalone server never
+holds its computer awake, and the viewing desktop does not run the agents.
+
 Interactive provider setup keeps credentials on the backend and presents supported
 manual/device-code flows on the initiating device. Extension-defined providers may
 lack a suitable remote fallback. This is provider authentication, not Cake access control.

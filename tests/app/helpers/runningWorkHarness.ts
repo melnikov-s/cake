@@ -49,6 +49,8 @@ export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] =
   const reportsOnly = new Set<string>();
   /** Sessions that accept a message and do not start on it. */
   const held = new Set<string>();
+  /** Lets a running session report progress. */
+  const progress = new Map<string, () => void>();
   const layer = Layer.mergeAll(
     Layer.mock(IntegrationRegistry, {}),
     fakeTaskInputStorage(),
@@ -97,6 +99,7 @@ export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] =
           streaming = value;
           setup.onEvent({ type: "streaming", sessionId, streaming });
         };
+        progress.set(sessionId, () => stream(streaming));
         return Effect.succeed({
           ...fakeRuntime(setup, () => undefined),
           sessionId,
@@ -129,7 +132,7 @@ export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] =
       },
     }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
   );
-  return { layer, turns, reportsOnly, held };
+  return { layer, turns, reportsOnly, held, progress };
 };
 
 const chatControl = { tools: [], invoke: async () => ({}) };

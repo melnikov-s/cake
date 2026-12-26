@@ -272,8 +272,8 @@ function fixture(
       activeWorkingDirectories: () => Effect.sync(() => active),
       liveSessions: () =>
         Effect.sync(() => [
-          { sessionId: "owner", workingDirectory: "/tree", working: background },
-          { sessionId: "elsewhere", workingDirectory: "/elsewhere", working: true },
+          { sessionId: "owner", workingDirectory: "/tree", working: background, lastEventAt: 0 },
+          { sessionId: "elsewhere", workingDirectory: "/elsewhere", working: true, lastEventAt: 0 },
         ]),
     }),
     fakeApplicationState({

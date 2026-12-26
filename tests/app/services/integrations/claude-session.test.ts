@@ -1230,6 +1230,60 @@ it.live("counts as working while Claude's background agent goes on, but not for 
   }),
 );
 
+it.live("reports a command left in the background, which is not work of the session", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const sessions = yield* CakeSessionRuntimes;
+        const updates = yield* Queue.unbounded<string>();
+        yield* sessions.liveSessionChanges().pipe(
+          Stream.mapEffect(() => sessions.liveSessions()),
+          Stream.map(([live]) =>
+            live?.working ? "working" : live?.backgroundCommand ? "command" : "idle",
+          ),
+          Stream.changes,
+          Stream.runForEach((state) => Queue.offer(updates, state)),
+          Effect.forkScoped,
+        );
+        const becomes = Effect.fn("Test.becomes")(function* (state: string) {
+          while ((yield* Queue.take(updates).pipe(Effect.timeout("4 seconds"))) !== state);
+        });
+        yield* becomes("idle");
+        yield* session.ask("Leave a command");
+        yield* becomes("working");
+        yield* becomes("command");
+        yield* session.ask("End the background command");
+        yield* becomes("working");
+        yield* becomes("idle");
+      }),
+    );
+  }),
+);
+
+it.live("counts the steps of Claude's background agent as signs of life", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        yield* session.ask("Leave an agent that takes a step");
+        const lastEventAt = Effect.map(
+          (yield* CakeSessionRuntimes).liveSessions(),
+          ([live]) => live!.lastEventAt,
+        );
+        yield* Effect.sleep("300 millis");
+        const before = yield* lastEventAt;
+        yield* Effect.sleep("100 millis");
+        expect(yield* lastEventAt).toBe(before);
+        fake.signal("step", "now");
+        yield* until(lastEventAt, (at) => at > before);
+      }),
+    );
+  }),
+);
+
 it.live.each(["completed", "stopped", "exited"])(
   "stays open without a window until Claude's background agent has %s",
   (ending) =>

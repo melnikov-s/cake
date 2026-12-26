@@ -320,6 +320,10 @@ interface WorkspaceCommands {
     enabled: boolean,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
+  setKeepAwakeWhileAgentsWork(
+    enabled: boolean,
+    options?: ClientCommandOptions,
+  ): Promise<ApplicationState>;
   generateSessionTitle(
     firstUserMessage: string,
     options?: ClientCommandOptions,

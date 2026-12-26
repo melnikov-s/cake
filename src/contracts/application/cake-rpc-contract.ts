@@ -542,6 +542,7 @@ export const cakeRpcPayloadSchemas = {
   }),
   "post-process-prompt": Schema.Struct({ text: bounded(1, 262_144) }),
   "set-post-process-prompts-on-send": Schema.Struct({ enabled: Schema.Boolean }),
+  "set-keep-awake-while-agents-work": Schema.Struct({ enabled: Schema.Boolean }),
   "generate-session-title": Schema.Struct({
     firstUserMessage: bounded(1, 262_144),
   }),
@@ -1027,6 +1028,7 @@ export const cakeRpcSuccessSchemas = {
   "post-process-dictation": Schema.Struct({ text: bounded(0, 32_000) }),
   "post-process-prompt": Schema.Struct({ text: bounded(1, 262_144) }),
   "set-post-process-prompts-on-send": cakeRpcResultSchemas["application-state-updated"],
+  "set-keep-awake-while-agents-work": cakeRpcResultSchemas["application-state-updated"],
   "generate-session-title": cakeRpcResultSchemas["session-title-generated"],
   "set-utility-model": cakeRpcResultSchemas["application-state-updated"],
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],

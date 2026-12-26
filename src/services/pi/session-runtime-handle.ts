@@ -561,6 +561,7 @@ export function createSessionRuntimeHandle(input: {
           },
           paused,
         ).pipe(sessionError(delivery));
+        retained.activityTiming.lastEventAt = clock.currentTimeMillisUnsafe();
         if (delivery !== "follow-up") {
           const alreadyWorking =
             retained.runtime.streaming ||

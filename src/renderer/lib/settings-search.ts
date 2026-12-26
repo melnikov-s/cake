@@ -1,3 +1,4 @@
+import { keepAwakeText } from "../../contracts/application/keep-awake";
 import type { SettingsPageId } from "../../contracts/application/settings-navigation";
 
 export type SettingsSearchItem = {
@@ -164,6 +165,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         label: "Execution & resources",
         introduction: sharedWithTerminal,
         settings: [
+          {
+            label: keepAwakeText.label,
+            targetId: "setting-keep-awake",
+            keywords: "sleep caffeinate power battery lid idle display",
+          },
           { label: "Codemode", targetId: "setting-codemode", keywords: "image classifier scripts" },
           { label: "Tool search", targetId: "setting-tool-search" },
           {

@@ -53,7 +53,7 @@ export interface SharedRuntime {
   readonly lifecycleEvents: PubSub.PubSub<SessionRuntimeLifecycleEvent>;
   readonly initialTranscriptPersisted: Deferred.Deferred<void>;
   readonly activeTurns: Ref.Ref<ReadonlyMap<string, "prompt" | "steer" | "follow-up">>;
-  readonly activityTiming: { startedAt: number | undefined };
+  readonly activityTiming: { startedAt: number | undefined; lastEventAt: number };
   readonly settledInputIds: Set<string>;
   readonly turnResults: Map<string, PiTurnResult>;
   /** Recent outcomes, recorded only after settlement hooks finish. */
@@ -222,7 +222,10 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               ReadonlyMap<string, "prompt" | "steer" | "follow-up">
             >(new Map());
             const settledInputIds = new Set<string>();
-            const activityTiming: SharedRuntime["activityTiming"] = { startedAt: undefined };
+            const activityTiming: SharedRuntime["activityTiming"] = {
+              startedAt: undefined,
+              lastEventAt: clock.currentTimeMillisUnsafe(),
+            };
             const turnResults = new Map<string, PiTurnResult>();
             const initialTranscriptPersisted = yield* Deferred.make<void>();
             if (
@@ -250,6 +253,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
                   turnResults.set(turnId, result);
                 },
                 onEvent(event) {
+                  activityTiming.lastEventAt = clock.currentTimeMillisUnsafe();
                   if (event.type === "streaming") {
                     if (event.streaming)
                       activityTiming.startedAt ??= clock.currentTimeMillisUnsafe();
