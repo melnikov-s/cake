@@ -68,7 +68,7 @@ test("ranks typed model queries across providers and applies the top Codex hit",
       const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
       await configuration.click();
       const dialog = page.getByRole("dialog", { name: "Model configuration", exact: true });
-      const search = dialog.getByRole("textbox", { name: "Search presets and models" });
+      const search = dialog.getByLabel("Search presets and models");
       const change = dialog.getByRole("button", { name: "Change model" });
       await expect(search.or(change)).toBeVisible();
       if (await change.isVisible()) await change.click();

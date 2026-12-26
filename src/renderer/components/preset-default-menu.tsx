@@ -13,21 +13,25 @@ import type { ModelPresetSettingsStore } from "../stores/ModelPresetSettingsStor
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { DateTimePicker } from "./ui/date-time-picker";
-import { ChevronDownIcon } from "./ui/icons";
+import { IconButton } from "./ui/icon-button";
+import { ChevronDownIcon, MoreIcon } from "./ui/icons";
 import { calculatePopoverPosition } from "./ui/popover";
 
 const FIVE_HOURS = 5 * 60 * 60_000;
 
-/** Says where a preset stands among the defaults, and opens the menu that changes it. */
+/** Says where a preset stands among the defaults, and opens the menu that changes it. `compact`
+ * leaves room for the preset by showing words only when it has a place among them. */
 export const PresetDefaultButton = observer(function PresetDefaultButton({
   preset,
   defaults,
   open,
+  compact = false,
   onOpen,
 }: {
   preset: ModelPreset;
   defaults: ModelPresetSettingsStore;
   open: boolean;
+  compact?: boolean;
   onOpen(anchor: HTMLElement): void;
 }) {
   const status = defaults.defaultStatus(preset.id);
@@ -36,6 +40,20 @@ export const PresetDefaultButton = observer(function PresetDefaultButton({
   // With nothing to fall back to, the go-to is already what every choice would lead to.
   if (current && status.goTo)
     return <span className="shrink-0 px-1.5 text-xs text-muted-foreground">{label}</span>;
+  if (compact && !status)
+    return (
+      <IconButton
+        tooltip={label}
+        ariaLabel={`${preset.name}: ${label}`}
+        iconSize="inline"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={cn("size-6", open && "bg-muted")}
+        onClick={(event) => onOpen(event.currentTarget)}
+      >
+        <MoreIcon />
+      </IconButton>
+    );
   return (
     <Button
       variant="ghost"

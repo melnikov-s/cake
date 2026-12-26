@@ -133,8 +133,7 @@ async function showIntegration(
   await user.click(integrationSelector(picker));
   await user.click(picker.getByRole("option", { name }));
 }
-const search = (picker: Picker) =>
-  picker.getByRole("textbox", { name: "Search presets and models" });
+const search = (picker: Picker) => picker.getByLabelText("Search presets and models");
 const referencesIn = (text: string) =>
   splitModelReferences(text).flatMap((part) => (part.model ? [part.model] : []));
 afterEach(cleanup);

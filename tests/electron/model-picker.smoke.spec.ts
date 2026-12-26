@@ -217,7 +217,7 @@ test("shared model and session reference pickers preserve composer input and foc
       animations: "disabled",
     });
     await page.keyboard.press("Tab");
-    const shortcutSearch = page.getByRole("textbox", { name: "Search presets and models" });
+    const shortcutSearch = page.getByLabel("Search presets and models");
     await expect(shortcutSearch).toBeFocused();
     await expect(composer).toHaveValue("Keep # and selection");
     await page.keyboard.press("Escape");

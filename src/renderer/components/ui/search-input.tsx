@@ -1,10 +1,11 @@
-import { useRef } from "react";
+import { useRef, type RefObject } from "react";
 import { CloseIcon, SearchIcon } from "./icons";
 import { IconButton } from "./icon-button";
 import { Input, type InputProps } from "./input";
 import { cn } from "@/lib/utils";
 
-/** Callers may add combobox semantics and key handling; Escape clears a non-empty query first. */
+/** Callers may add combobox semantics and key handling; Escape clears a non-empty query first,
+ * unless `clearable` is off. */
 export function SearchInput({
   label,
   value,
@@ -13,6 +14,8 @@ export function SearchInput({
   inputClassName,
   onKeyDown,
   placeholder = "Search…",
+  clearable = true,
+  inputRef,
   ...inputProps
 }: Omit<InputProps, "value" | "onChange" | "type" | "size" | "variant"> & {
   label: string;
@@ -20,8 +23,11 @@ export function SearchInput({
   onValueChange(value: string): void;
   className?: string;
   inputClassName?: string;
+  clearable?: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
+  const ownRef = useRef<HTMLInputElement>(null);
+  const ref = inputRef ?? ownRef;
   const clear = () => {
     onValueChange("");
     ref.current?.focus();
@@ -41,7 +47,7 @@ export function SearchInput({
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && value) {
+          if (clearable && event.key === "Escape" && value) {
             event.preventDefault();
             event.stopPropagation();
             clear();
@@ -54,7 +60,7 @@ export function SearchInput({
           inputClassName,
         )}
       />
-      {value && (
+      {clearable && value && (
         <IconButton
           iconSize="inline"
           tooltip={`Clear ${label.toLowerCase()}`}

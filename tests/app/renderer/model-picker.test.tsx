@@ -141,10 +141,7 @@ it("refreshes matches and row labels with an unchanged search query and provider
   await fixture.user.click(screen.getByRole("button", { name: "Model configuration" }));
   const dialog = within(screen.getByRole("dialog", { name: "Model configuration" }));
   await fixture.user.click(dialog.getByRole("button", { name: "Change model" }));
-  await fixture.user.type(
-    dialog.getByRole("textbox", { name: "Search presets and models" }),
-    "nova",
-  );
+  await fixture.user.type(dialog.getByLabelText("Search presets and models"), "nova");
   const connected = configuration.connectedModelsByProvider;
   expect(dialog.getByText("No matching models")).toBeDefined();
 

@@ -17,10 +17,11 @@ import type {
 } from "../../contracts/conversations/session-contract";
 import type { ModelOption as RuntimeModelOption } from "../models/ModelOption";
 import { FastModeToggle } from "./fast-mode-toggle";
-import { ChevronDownIcon, SearchIcon } from "./ui/icons";
+import { ArrowLeftIcon, ChevronDownIcon, ChevronIcon } from "./ui/icons";
+import { HelpTip } from "./ui/help-tip";
 import { IntegrationIcon } from "./ui/integration-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { Input } from "./ui/input";
+import { SearchInput } from "./ui/search-input";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { IconSizeProvider } from "./ui/icon-size";
@@ -475,12 +476,13 @@ export const ModelPicker = observer(function ModelPicker({
       });
   };
 
-  const defaultButton = (entry: PresetEntry) =>
+  const defaultButton = (entry: PresetEntry, compact = false) =>
     presetDefaults &&
     entry.preset && (
       <PresetDefaultButton
         preset={entry.preset}
         defaults={presetDefaults}
+        compact={compact}
         open={defaultMenu?.entry.key === entry.key}
         onOpen={(anchor) =>
           setDefaultMenu((menu) => (menu?.entry.key === entry.key ? undefined : { entry, anchor }))
@@ -671,21 +673,14 @@ export const ModelPicker = observer(function ModelPicker({
                   className="h-auto p-0 text-xs text-accent hover:underline hover:bg-transparent flex items-center gap-0.5"
                 >
                   <span>Change model</span>
-                  <span aria-hidden="true">›</span>
+                  <ChevronIcon className="-rotate-90" />
                 </Button>
               </header>
               {!currentPlugin &&
                 selectedModel &&
                 (selectedModel.availableThinkingLevels?.length ?? 0) > 0 && (
                   <section className="mt-3 grid gap-1.5" aria-label="Reasoning effort">
-                    <span>
-                      <strong className="block text-xs font-medium text-foreground">
-                        Reasoning
-                      </strong>
-                      <small className="block text-xs text-muted-foreground">
-                        Choose how much time this model spends thinking.
-                      </small>
-                    </span>
+                    <strong className="text-xs font-medium text-foreground">Reasoning</strong>
                     <SegmentedControlGroup
                       size="sm"
                       className="w-full flex"
@@ -723,11 +718,9 @@ export const ModelPicker = observer(function ModelPicker({
                   className="mt-3 flex items-center justify-between gap-2"
                   aria-label="Fast mode setting"
                 >
-                  <span>
-                    <strong className="block text-xs font-medium text-foreground">Fast mode</strong>
-                    <small className="block text-xs text-muted-foreground">
-                      Use priority processing for this model.
-                    </small>
+                  <span className="flex items-center gap-1">
+                    <strong className="text-xs font-medium text-foreground">Fast mode</strong>
+                    <HelpTip subject="fast mode" text="Uses priority processing for this model." />
                   </span>
                   <FastModeToggle
                     enabled={Boolean(configuration?.fastMode)}
@@ -818,26 +811,21 @@ export const ModelPicker = observer(function ModelPicker({
 
           {view === "models" && (
             <>
-              <header className="flex items-center justify-between px-0.5">
-                <strong className="text-xs font-semibold text-foreground">Choose model</strong>
-                {preview && (
-                  <span className="text-xs text-muted-foreground">Press Tab to search</span>
-                )}
-              </header>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-                  <SearchIcon size={13} />
-                </span>
-                <Input
-                  ref={searchRef}
+              <IconSizeProvider size="inline">
+                <SearchInput
+                  inputRef={searchRef}
+                  clearable={false}
                   autoFocus={!preview && focusOnOpen}
-                  className="h-8 pl-8 pr-3 text-xs bg-muted/40 border-border focus:border-accent/60"
-                  aria-label="Search presets and models"
-                  placeholder="Search presets and models…"
+                  label="Search presets and models"
+                  placeholder={
+                    preview
+                      ? "Press Tab to search presets and models…"
+                      : "Search presets and models…"
+                  }
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onValueChange={setQuery}
                 />
-              </div>
+              </IconSizeProvider>
               <div className="max-h-60 space-y-3 overflow-y-auto pr-1 text-xs">
                 {filteredPresets.length > 0 && (
                   <section aria-label="Model presets" className="space-y-1">
@@ -873,7 +861,7 @@ export const ModelPicker = observer(function ModelPicker({
                           selectPreset(entry);
                         }}
                         trailing={
-                          defaultButton(entry) ??
+                          defaultButton(entry, true) ??
                           (!presetDefaults && !runsOnPlugin(entry) && (
                             <MetaList
                               className="shrink-0 gap-x-2 text-xs text-muted-foreground"
@@ -919,8 +907,8 @@ export const ModelPicker = observer(function ModelPicker({
                           }
                           onClick={() => configureModel(model)}
                           trailing={
-                            <span aria-hidden="true" className="text-muted-foreground">
-                              ›
+                            <span className="text-muted-foreground">
+                              <ChevronIcon className="-rotate-90" />
                             </span>
                           }
                         />
@@ -944,17 +932,15 @@ export const ModelPicker = observer(function ModelPicker({
               {openPresetSettings && (
                 <div className="pt-2 border-t border-border">
                   <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-auto w-full justify-between text-xs text-accent hover:underline hover:bg-transparent px-1 py-1"
-                    type="button"
+                    variant="link"
+                    size="inline"
+                    className="px-2"
                     onClick={() => {
                       close();
                       openPresetSettings();
                     }}
                   >
-                    <span>Manage model presets in Settings</span>
-                    <span aria-hidden="true">→</span>
+                    Manage model presets
                   </Button>
                 </div>
               )}
@@ -984,7 +970,7 @@ export const ModelPicker = observer(function ModelPicker({
                   className="size-6"
                   onClick={showModels}
                 >
-                  <span aria-hidden="true">‹</span>
+                  <ArrowLeftIcon />
                 </IconButton>
                 <span className="min-w-0 flex-1">
                   <strong className="block truncate text-xs font-semibold text-foreground">
@@ -1007,12 +993,7 @@ export const ModelPicker = observer(function ModelPicker({
               </header>
               {!!draftLevels?.length && (
                 <section className="mt-3 grid gap-1.5" aria-label="Reasoning level">
-                  <span>
-                    <strong className="block text-xs font-medium text-foreground">Reasoning</strong>
-                    <small className="block text-xs text-muted-foreground">
-                      Available levels are provided by this model.
-                    </small>
-                  </span>
+                  <strong className="text-xs font-medium text-foreground">Reasoning</strong>
                   <SegmentedControlGroup size="sm" className="w-full flex">
                     {draftLevels.map((level) => (
                       <SegmentedControlButton
@@ -1034,11 +1015,9 @@ export const ModelPicker = observer(function ModelPicker({
                   className="mt-3 flex items-center justify-between gap-2"
                   aria-label="Fast mode setting"
                 >
-                  <span>
-                    <strong className="block text-xs font-medium text-foreground">Fast mode</strong>
-                    <small className="block text-xs text-muted-foreground">
-                      Use priority processing for this model.
-                    </small>
+                  <span className="flex items-center gap-1">
+                    <strong className="text-xs font-medium text-foreground">Fast mode</strong>
+                    <HelpTip subject="fast mode" text="Uses priority processing for this model." />
                   </span>
                   <FastModeToggle enabled={draftFastMode} onToggle={setDraftFastMode} />
                 </section>

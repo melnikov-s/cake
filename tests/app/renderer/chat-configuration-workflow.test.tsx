@@ -344,10 +344,7 @@ describe("Chat configuration workflow", () => {
     expect(entries.deepReview.getAttribute("aria-current")).toBe("page");
     expect(entries.utility.getAttribute("aria-current")).toBeNull();
 
-    await fixture.user.type(
-      screen.getByRole("textbox", { name: "Search presets and models" }),
-      "med utlity",
-    );
+    await fixture.user.type(screen.getByLabelText("Search presets and models"), "med utlity");
     expect(
       screen.queryByRole("button", { name: "Deep review Max, Fast, anthropic/claude-opus" }),
     ).toBeNull();
