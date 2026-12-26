@@ -17,6 +17,8 @@ export class ActivityHistoryStore extends Store<{
   entries: readonly ActivityEntry[] = [];
   next: ActivityCursor | undefined;
   busy = false;
+  /** The current or failed read adds to what is shown. */
+  readingMore = false;
   error: string | undefined;
   private request: AbortController | undefined;
 
@@ -62,6 +64,7 @@ export class ActivityHistoryStore extends Store<{
     const request = new AbortController();
     this.request = request;
     this.busy = true;
+    this.readingMore = before !== undefined;
     this.error = undefined;
     try {
       const query: ActivityQuery = {};

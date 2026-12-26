@@ -1,6 +1,6 @@
 # Activity history
 
-Open **Activity history** in the project rail, or **History** in the conversation's live Activity disclosure. The latter starts with the owning project selected. The history opens on the newest available events, with project and event-type filters, **Load older events**, and **Refresh**. Live Activity and toast delivery are unchanged; opening the history never replays a toast.
+Open **Activity history** in the project rail, or **History** in the conversation's live Activity disclosure. The latter starts with the owning project selected. The history opens on the newest available events, with project and event-type filters and **Refresh**. Older events load as the reader scrolls. Live Activity and toast delivery are unchanged; opening the history never replays a toast.
 
 ## Producer coverage
 

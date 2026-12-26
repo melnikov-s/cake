@@ -8,10 +8,12 @@ import {
   type ActivityEntry,
   type ActivityKind,
 } from "../../contracts/application/activity-history";
+import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
 import { DialogBackdrop, DialogContent, DialogTitle } from "./ui/dialog";
-import { CloseIcon } from "./ui/icons";
+import { CloseIcon, ReloadIcon } from "./ui/icons";
+import { HistoryEdge } from "./history-edge";
 
 const kindLabels = {
   notification: "Notifications",
@@ -49,6 +51,7 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
   const close = useRef<HTMLButtonElement>(null);
   const navigating = useRef(false);
   const [linkError, setLinkError] = useState<string>();
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const previous = document.activeElement;
     const trap = (event: FocusEvent) => {
@@ -130,15 +133,14 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
               ))}
             </Select>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
+          <IconButton
+            tooltip="Refresh"
             className="ml-auto"
             disabled={store.busy}
             onClick={() => void store.refresh()}
           >
-            Refresh
-          </Button>
+            <ReloadIcon />
+          </IconButton>
         </div>
         {linkError && (
           <p role="alert" className="text-xs text-destructive">
@@ -146,6 +148,7 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
           </p>
         )}
         <div
+          ref={setScroller}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-y border-border/65 pr-2 [scrollbar-gutter:stable]"
           aria-busy={store.busy}
         >
@@ -156,7 +159,7 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
               ))}
             </ol>
           )}
-          {store.error && (
+          {store.error && !store.readingMore && (
             <p role="alert" className="py-4 text-sm text-destructive">
               {store.error}
             </p>
@@ -166,17 +169,16 @@ const ActivityHistoryPanel = observer(function ActivityHistoryPanel() {
               {store.busy ? "Loading activity…" : "No matching activity."}
             </p>
           )}
-          {store.next && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="my-2"
-              disabled={store.busy}
-              onClick={() => void store.loadOlder()}
-            >
-              {store.busy ? "Loading…" : "Load older events"}
-            </Button>
-          )}
+          <HistoryEdge
+            side="earlier"
+            scroller={scroller}
+            what="older events"
+            page={store.next}
+            loading={store.busy && store.readingMore}
+            paused={store.busy}
+            error={store.readingMore ? store.error : undefined}
+            onLoad={() => void store.loadOlder()}
+          />
         </div>
       </DialogContent>
     </DialogBackdrop>
@@ -206,6 +208,8 @@ const ActivityRow = observer(function ActivityRow({
   const date = new Date(entry.at);
   const dateLabel = Number.isNaN(date.valueOf()) ? entry.at : dateFormat.format(date);
   const sessionTitle = sessionId ? root.sessionCatalogStore.find(sessionId)?.title : undefined;
+  const toneLabel =
+    entry.tone === "error" ? "Error" : entry.tone === "warning" ? "Warning" : undefined;
   return (
     <li className="grid min-w-0 gap-1 py-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
@@ -216,9 +220,17 @@ const ActivityRow = observer(function ActivityRow({
       </div>
       <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
         <span className="font-medium">{entry.title}</span>
-        {entry.outcome && <span className="text-xs text-muted-foreground">{entry.outcome}</span>}
-        {entry.tone === "error" && <span className="text-xs text-destructive">Error</span>}
-        {entry.tone === "warning" && <span className="text-xs text-warning">Warning</span>}
+        {(entry.outcome || toneLabel) && (
+          <span
+            className={cn(
+              "text-xs text-muted-foreground",
+              entry.tone === "error" && "text-destructive",
+              entry.tone === "warning" && "text-warning",
+            )}
+          >
+            {entry.outcome ?? toneLabel}
+          </span>
+        )}
       </div>
       {entry.detail && (
         <p className="whitespace-pre-wrap text-xs text-muted-foreground">{entry.detail}</p>
@@ -250,7 +262,7 @@ const ActivityRow = observer(function ActivityRow({
               size="inline"
               onClick={() => void visit(() => root.navigationStore.editAutomation(automationId))}
             >
-              Open rule
+              Open automation
             </Button>
           )}
           {artifactLineageId && (

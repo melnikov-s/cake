@@ -127,7 +127,7 @@ test("Activity reopens durable records and filters, with links into the project 
     await activity.click();
     await dialog.getByLabel("Project", { exact: true }).selectOption(paths.project);
     await dialog.getByLabel("Event type").selectOption("automation");
-    await rows.first().getByRole("button", { name: "Open rule", exact: true }).click();
+    await rows.first().getByRole("button", { name: "Open automation", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(
       page.getByRole("heading", { name: "Review child replies", exact: true }),
