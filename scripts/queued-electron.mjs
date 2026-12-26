@@ -5,6 +5,7 @@ import process from "node:process";
 
 const executablePath = fileURLToPath(new URL("./electron-queue-executable.sh", import.meta.url));
 const shim = fileURLToPath(new URL("./electron-queue-executable.mjs", import.meta.url));
+const background = fileURLToPath(new URL("./electron-background-preload.mjs", import.meta.url));
 
 // The executable handshake, not app code after startup, registers detached
 // Electron groups with the supervisor before any real application is started.
@@ -13,18 +14,30 @@ export const _electron = {
    * Launches are serialized within one admitted run: close the current application first.
    * `alongsideCurrentApplication` starts a second desktop client while the current one stays
    * open, for tests of several desktops sharing one backend.
+   *
+   * Every launch stays in the background: it cannot show or focus a window. `foreground` lifts
+   * that for a test of native focus, and only when the user allowed it for this run.
    */
-  async launch({ alongsideCurrentApplication = false, ...options } = {}) {
+  async launch({ alongsideCurrentApplication = false, foreground = false, ...options } = {}) {
+    if (foreground && process.env.CAKE_ELECTRON_FOREGROUND_TESTS !== "1")
+      throw new Error(
+        "A foreground launch puts a window on the user's screen. Ask the user first, then set CAKE_ELECTRON_FOREGROUND_TESTS=1.",
+      );
     const socketPath = process.env.CAKE_ELECTRON_QUEUE_SOCKET;
     if (!socketPath)
       throw new Error(
         "Use the repository Playwright config or `pnpm electron:run node <script>` to launch Electron.",
       );
+    // A packaged app ignores `-r`; its own entry installs the same guard.
+    const preload = foreground || options.executablePath ? [] : ["-r", background];
     return playwrightElectron.launch({
       ...options,
+      args: [...preload, ...(options.args ?? [])],
       executablePath,
       env: {
         ...(options.env ?? process.env),
+        CAKE_ELECTRON_SMOKE: "1",
+        CAKE_ELECTRON_FOREGROUND_TESTS: foreground ? "1" : "",
         CAKE_ELECTRON_QUEUE_SOCKET: socketPath,
         CAKE_QUEUED_ELECTRON_NODE: process.execPath,
         CAKE_QUEUED_ELECTRON_SHIM: shim,

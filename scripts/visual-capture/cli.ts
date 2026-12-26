@@ -19,7 +19,7 @@ Options:
   --height <pixels>            Renderer viewport height, 320-3840 (default: 900)
   --capture <region|window|native>
                                Electron scenario region, full app content, or the macOS window as
-                               drawn on screen (traffic lights included; shown without focus);
+                               macOS draws it (traffic lights included). The window stays hidden;
                                browser always captures full page
   --engine <chromium|webkit>   Browser scenarios only (default: chromium)
   --no-touch                   Browser scenarios only: a phone-sized window without touch emulation

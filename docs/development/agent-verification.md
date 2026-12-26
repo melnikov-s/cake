@@ -240,7 +240,7 @@ features). Leave full-suite runs to an explicitly requested verification pass.
 - Cake is an Electron application. Do not use a localhost browser page to verify Cake UI unless the task explicitly targets a separately identified web surface.
 - Renderer behavior that depends on focus, text selection, portals, keyboard input, or native DOM events must be verified through an isolated Playwright Electron test.
 - Electron smoke tests run the compiled `out/` application. Run `pnpm build:slim` before interpreting smoke-test results when source changes invalidate the compiled output; reuse valid build evidence for unchanged code. Use the full `pnpm build` only when native speech verification requires it.
-- Ordinary Electron tests must keep windows hidden and must not steal OS focus. DOM input focus and fake-device microphone tests do not require showing/focusing a native window. Keep native OS focus/blur checks separate and opt-in (`CAKE_ELECTRON_FOREGROUND_TESTS=1`, `@foreground`); ask the user before running them on their active desktop. Never show/focus windows in shared test setup. See `docs/development/electron-testing.md`.
+- Automated launches keep windows hidden and cannot take OS focus; the launcher enforces it. DOM input focus and fake-device microphone tests do not require showing/focusing a native window. Keep native OS focus/blur checks separate and opt-in (`CAKE_ELECTRON_FOREGROUND_TESTS=1`, `@foreground`); ask the user before running them on their active desktop. Never show/focus windows in shared test setup. See `docs/development/electron-testing.md`.
 - Do not treat jsdom or a browser-only render as proof of focus, controlled-input, text-selection, or portal behavior.
 - A chat-composer test must verify focus, actual typing, retained value, and enabled submission, not merely that a textarea rendered.
 - Markdown selection tests must cover fenced code as well as prose. Wait for asynchronous syntax highlighting to settle before measuring text coordinates or simulating a drag.
@@ -543,7 +543,7 @@ To profile instead:
     pnpm electron:run electron-vite dev --inspect 9230
   ```
 
-  `--remoteDebuggingPort <port>` adds renderer DevTools. If you need realistic
+  This instance stays hidden. `--remoteDebuggingPort <port>` adds renderer DevTools. If you need realistic
   data, copy `~/.cake` into the temporary `CAKE_HOME` (and `~/.pi/agent` into a
   temporary `PI_CODING_AGENT_DIR` if sessions are involved); never point a debug
   instance at the user's live directories. A shared `userData` profile hits the

@@ -209,6 +209,24 @@ export async function queueElectronEntrypoint(options = {}) {
 }
 
 /**
+ * `pnpm electron:run <command>` keeps Cake's windows hidden. Only the commands a person uses to
+ * see the app (`pnpm dev`, `start:direct`) pass `--interactive`, which also drops the deadline.
+ */
+export function electronCommandLine(argv, env) {
+  const interactive = argv[0] === "--interactive";
+  const [command, ...args] = interactive ? argv.slice(1) : argv;
+  if (!command || command.startsWith("--"))
+    throw new Error(
+      "Usage: node scripts/electron-run-queue.mjs [--interactive] <command> [args...]",
+    );
+  return {
+    command,
+    args,
+    options: interactive ? { timeoutMs: Infinity } : { env: { ...env, CAKE_ELECTRON_SMOKE: "1" } },
+  };
+}
+
+/**
  * Run one complete validation workflow. The supervisor survives caller death.
  * Interactive apps (dev, start) pass `timeoutMs: Infinity` so they are never
  * killed by the validation deadline.
@@ -601,18 +619,7 @@ if (process.argv[1] === modulePath) {
   if (mode === "supervise") await supervise();
   else if (mode === "job") await bootstrap();
   else {
-    let argv = process.argv.slice(2);
-    const noTimeout = argv[0] === "--no-timeout";
-    if (noTimeout) argv = argv.slice(1);
-    const [command, ...args] = argv;
-    if (!command)
-      throw new Error(
-        "Usage: node scripts/electron-run-queue.mjs [--no-timeout] <command> [args...]",
-      );
-    process.exitCode = await runElectronCommand(
-      command,
-      args,
-      noTimeout ? { timeoutMs: Infinity } : {},
-    );
+    const { command, args, options } = electronCommandLine(process.argv.slice(2), process.env);
+    process.exitCode = await runElectronCommand(command, args, options);
   }
 }

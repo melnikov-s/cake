@@ -68,6 +68,9 @@ endpoint at `http://127.0.0.1:9222`; Playwright can attach with
 `chromium.connectOverCDP("http://127.0.0.1:9222")`. Do not expose that port in a
 packaged build.
 
+These commands open a window. Agents working on their own keep it hidden by
+putting `CAKE_ELECTRON_SMOKE=1` in front.
+
 Run `pnpm dev:manual` to disable renderer HMR. Renderer edits become visible only
 after choosing **Developer → Reload Cake** or pressing `CommandOrControl+R`.
 Changes to main or preload still restart Electron automatically.

@@ -40,6 +40,7 @@ test("@foreground screenshot capture preserves macOS foreground process mode", a
     }),
   );
   const application = await electron.launch({
+    foreground: true,
     args: [repositoryRoot],
     cwd: repositoryRoot,
     env: {

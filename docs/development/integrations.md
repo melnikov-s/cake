@@ -166,7 +166,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 ```sh
 scripts/guarded-claude -p "/advisor opus" --no-session-persistence
 
-# An isolated Cake whose Claude integration uses it
+# An isolated Cake whose Claude integration uses it. It stays hidden; use `pnpm dev` to see it.
 CAKE_CLAUDE_EXECUTABLE="$PWD/scripts/guarded-claude" \
   CAKE_HOME=$(mktemp -d) CAKE_ELECTRON_USER_DATA=$(mktemp -d) pnpm electron:run electron-vite dev
 ```

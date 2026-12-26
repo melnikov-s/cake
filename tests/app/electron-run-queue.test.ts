@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fork, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import setup from "../../scripts/electron-playwright-setup";
 import type { FullConfig } from "@playwright/test";
-import { electronQueueState, setElectronQueueCapacity } from "../../scripts/electron-run-queue.mjs";
+import {
+  electronCommandLine,
+  electronQueueState,
+  setElectronQueueCapacity,
+} from "../../scripts/electron-run-queue.mjs";
+import { _electron as electron } from "../../scripts/queued-electron.mjs";
 
 const clientPath = fileURLToPath(new URL("../fixtures/electron-queue-client.mjs", import.meta.url));
 const jobPath = fileURLToPath(new URL("../fixtures/electron-queue-job.mjs", import.meta.url));
@@ -39,6 +44,7 @@ beforeEach(async () => {
   setElectronQueueCapacity(1, queuePath);
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const client of clients) if (client.process.connected) client.process.send({ cancel: true });
   await Promise.all(clients.map((client) => client.exit));
   await rm(root, { recursive: true, force: true });
@@ -516,7 +522,7 @@ it("routes maintained Playwright imports and package launch commands through the
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
   for (const name of ["dev", "dev:agent", "dev:manual", "start:direct"])
     // Interactive apps must never hit the validation deadline (exit 124).
-    expect(scripts[name]).toContain("scripts/electron-run-queue.mjs --no-timeout ");
+    expect(scripts[name]).toContain("scripts/electron-run-queue.mjs --interactive ");
   expect(readFileSync("scripts/start-snapshot.mjs", "utf8")).toContain(
     "await queueElectronEntrypoint({ timeoutMs: Infinity })",
   );
@@ -524,6 +530,38 @@ it("routes maintained Playwright imports and package launch commands through the
     expect(readFileSync(path, "utf8")).toContain("await queueElectronEntrypoint()");
   // The main suite may pass a whole-suite deadline but must still enter the gate.
   expect(readFileSync("playwright.config.ts", "utf8")).toMatch(/await queueElectronEntrypoint\(/);
+});
+
+it("keeps windows hidden for every command except the ones a person uses to see the app", () => {
+  expect(
+    electronCommandLine(["electron-vite", "dev", "--inspect", "9230"], { HOME: "/h" }),
+  ).toEqual({
+    command: "electron-vite",
+    args: ["dev", "--inspect", "9230"],
+    options: { env: { HOME: "/h", CAKE_ELECTRON_SMOKE: "1" } },
+  });
+  expect(electronCommandLine(["--interactive", "electron-vite", "dev"], {}).options).toEqual({
+    timeoutMs: Infinity,
+  });
+  expect(() => electronCommandLine(["--no-timeout", "electron-vite"], {})).toThrow("Usage");
+});
+
+it("refuses a foreground launch that the user has not allowed", async () => {
+  vi.stubEnv("CAKE_ELECTRON_FOREGROUND_TESTS", "");
+  await expect(electron.launch({ foreground: true })).rejects.toThrow("Ask the user first");
+});
+
+it("starts the Electron binary directly only where the guard still applies", () => {
+  const direct = globSync(["tests/{electron,integration}/**/*.ts", "scripts/**/*.{ts,mjs}"]).filter(
+    (path) => /^import \w+ from "electron";$/m.test(readFileSync(path, "utf8")),
+  );
+  expect(direct.sort()).toEqual([
+    "scripts/queued-electron.mjs",
+    // `pnpm start`: a person opens the app.
+    "scripts/start-snapshot.mjs",
+    // A second Cake process, whose own entry installs the guard.
+    "tests/electron/single-instance.smoke.spec.ts",
+  ]);
 });
 
 it("rejects Playwright worker fan-out before tests start", () => {

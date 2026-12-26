@@ -120,8 +120,8 @@ export async function captureVisual(
     const target = options.capture === "window" ? page : scenario.region(page, options.state);
     await mkdir(dirname(outputPath), { recursive: true });
     // A hidden window keeps its last painted frame, which can predate the prepared state. A page
-    // screenshot makes Chromium paint the current one for the native capture below.
-    if (options.capture === "window") await page.screenshot({ animations: "disabled" });
+    // screenshot makes Chromium paint the current one for the captures below.
+    if (options.capture !== "region") await page.screenshot({ animations: "disabled" });
     const png =
       options.capture === "native"
         ? await captureNativeWindow(application, temporaryRoot)
@@ -210,16 +210,14 @@ export async function captureVisual(
 
 /**
  * Captures the window as macOS composites it, including native traffic lights that
- * Chromium's page capture omits. The window is shown without activation so the
- * user's focused application keeps OS focus; the output is at the display's scale.
+ * Chromium's page capture omits. The window server keeps a surface for a window that was
+ * never shown, so nothing appears on screen. The output is at the display's scale.
  */
 async function captureNativeWindow(application: ElectronApplication, temporaryRoot: string) {
   if (process.platform !== "darwin") throw new Error("--capture native requires macOS");
-  const windowId = await application.evaluate(async ({ BrowserWindow }) => {
+  const windowId = await application.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (!window) throw new Error("Cake capture window is missing");
-    window.showInactive();
-    await new Promise((done) => setTimeout(done, 750));
     return window.getMediaSourceId().split(":")[1];
   });
   if (!windowId) throw new Error("Cake capture window has no native window id");

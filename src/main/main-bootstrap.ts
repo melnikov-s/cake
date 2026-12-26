@@ -1,8 +1,10 @@
 import { bootstrapTiming } from "../services/diagnostics/bootstrap-timing";
 import { installStdioErrorHandlers } from "./stdio-errors";
 import { leaveLaunchingRun } from "./electron-run-boundary";
+import { keepElectronInBackground, runsInBackground } from "./background-electron";
 
 leaveLaunchingRun(process.env);
+if (runsInBackground(process.env)) keepElectronInBackground();
 
 installStdioErrorHandlers(process.stdout, process.stderr);
 bootstrapTiming.mark("entryMs");

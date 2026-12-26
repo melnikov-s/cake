@@ -278,6 +278,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         .join("\n") + "\n",
     );
   const application = await electron.launch({
+    foreground,
     args: [
       repositoryRoot,
       "--use-fake-ui-for-media-stream",

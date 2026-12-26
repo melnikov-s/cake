@@ -24,19 +24,35 @@ Streamdown first renders a fallback code tree and then replaces it with highligh
 
 ## Background execution and native focus
 
-Ordinary Electron tests keep Cake windows hidden (`CAKE_ELECTRON_SMOKE=1`) and must not
-steal desktop focus. DOM input focus and real fake-device microphone capture work in hidden
-Electron windows; shared fixture setup must not call `BrowserWindow.show()` or `focus()`.
-The conversation and single-instance fixtures check that ordinary tests remain hidden and
-natively unfocused, including windows recreated after a second launch. Smoke-mode
-second-instance handling creates missing windows without restoring or focusing existing ones.
+Every automated launch stays off the user's screen: tests, visual captures, performance runs and
+`pnpm electron:run`. The launch code enforces this, so a test needs no setup for it.
+
+- `_electron.launch` from `scripts/queued-electron.mjs` always sets `CAKE_ELECTRON_SMOKE=1` and
+  loads `src/main/background-electron.ts` before the launched entry, even one that isn't Cake.
+  Cake's own entry installs the same guard whenever `CAKE_ELECTRON_SMOKE=1`, which covers packaged
+  apps and `pnpm electron:run`.
+- New windows are created with `show: false`. Calls that would show a window, open DevTools in a
+  window of their own, or activate the app throw an error that names the call.
+- Native menus, dialogs, notifications and external links answer as if the user dismissed them, and
+  log `[cake:background] suppressed`. A native menu would otherwise bring its hidden window on
+  screen. Replace the native call to choose an item, as `tests/electron/fixtures/native-menu.ts` does.
+- On macOS the process gives up its Dock icon before Electron is ready. The system still lists it as
+  a regular app for the first few hundredths of a second.
+
+DOM input focus and real fake-device microphone capture work in hidden windows.
+`tests/electron/background-windows.smoke.spec.ts` covers the guard.
+
+`pnpm dev`, `dev:agent`, `dev:manual`, `start` and `start:direct` are for a person who wants to see
+the app, and open a normal window. An agent that needs a running app uses
+`pnpm electron:run electron-vite dev`, or puts `CAKE_ELECTRON_SMOKE=1` before one of those commands.
 
 A test specifically verifying **native OS window focus/blur** is different from focusing a DOM
 input. Keep it separate, tagged `@foreground`, and skipped unless
 `CAKE_ELECTRON_FOREGROUND_TESTS=1` is explicitly supplied. The default `playwright.config.ts`
 excludes this tag even when the environment flag is inherited. Foreground tests require
-both the separate `playwright.foreground.config.ts` and the environment flag. Ask the user
-before running them on their active desktop, or run them on a dedicated CI/test desktop:
+the separate `playwright.foreground.config.ts`, the environment flag, and `foreground: true` in the
+test's `electron.launch` call, which fails without the flag. Agents must not set the flag without the
+user's permission, unless they run on a dedicated CI/test desktop:
 
 ```sh
 CAKE_ELECTRON_FOREGROUND_TESTS=1 pnpm test:electron:run --config playwright.foreground.config.ts
@@ -102,7 +118,7 @@ The whole-suite `pnpm test:electron` and `test:electron:full` scripts raise it t
 through `CAKE_ELECTRON_RUN_TIMEOUT_MINUTES`, because the serial suite outlasts 30 minutes;
 targeted `pnpm test:electron:run` reruns keep the default.
 Interactive apps opt out: `pnpm dev`, `dev:agent`, `dev:manual`, `start` and `start:direct`
-pass `--no-timeout` (CLI) or `timeoutMs: Infinity`, so they are never killed with exit 124.
+pass `--interactive` (CLI) or `timeoutMs: Infinity`, so they are never killed with exit 124.
 
 A detached supervisor outlives the invoking shell/agent process, terminates only its owned
 job/process groups on cancellation, and releases admission after cleanup. Bootstrap and

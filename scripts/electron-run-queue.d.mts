@@ -17,6 +17,14 @@ export function setElectronQueueCapacity(
 ): ElectronQueueState;
 export function isElectronRun(): boolean;
 export function queueElectronEntrypoint(options?: { timeoutMs?: number }): Promise<void>;
+export function electronCommandLine(
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+): {
+  command: string;
+  args: string[];
+  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv };
+};
 export interface ElectronQueueEvent {
   type: "queued" | "running" | "result";
   id?: number;

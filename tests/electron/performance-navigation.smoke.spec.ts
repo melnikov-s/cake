@@ -19,6 +19,7 @@ for (const visible of [false, true]) {
     test.setTimeout(120_000);
     const f = await createPerformanceFixture("http://127.0.0.1:1", 3);
     const app = await electron.launch({
+      foreground: visible,
       args: [root],
       cwd: root,
       env: {
