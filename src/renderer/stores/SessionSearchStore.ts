@@ -3,6 +3,8 @@ import { createSessionSearchIndex, searchSessions } from "../lib/session-search"
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import { meaningfulSessionTitle, SESSION_NAME_UNAVAILABLE } from "../lib/session-source-label";
 
+export type SessionSearchCatalogDemand = "active" | "all";
+
 /** Sidebar-owned, ephemeral session picker. Searches the shared catalog rather
  * than visible rows, so collapsed families remain findable. */
 export class SessionSearchStore extends Store<{
@@ -13,6 +15,12 @@ export class SessionSearchStore extends Store<{
 
   get open() {
     return this.mode !== "closed";
+  }
+
+  /** The Sessions the open picker searches, wherever the Sessions list stands. */
+  get catalogDemand(): SessionSearchCatalogDemand | undefined {
+    if (!this.open) return undefined;
+    return this.includeResolved ? "all" : "active";
   }
 
   @computed

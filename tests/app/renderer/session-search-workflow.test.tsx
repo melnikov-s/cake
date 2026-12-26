@@ -97,7 +97,20 @@ describe("Session search workflow", () => {
     );
     await fixture.user.click(dialog().getByRole("switch", { name: "Include resolved" }));
     expect(dialog().getByRole("img", { name: "Resolved session" })).toBeDefined();
+    // Resolved Sessions load on demand, so the search asks for every Project's archive itself.
+    const resolvedQueries = () =>
+      fixture.root.sidebarStore.sessionListStore.projectSessionCatalogQueries.filter(
+        ({ resolved, limit }) => resolved && limit !== 0,
+      );
+    expect(resolvedQueries()).toEqual(
+      projects.map(({ path }) => ({
+        projectPath: path,
+        resolved: true,
+        limit: Number.MAX_SAFE_INTEGER,
+      })),
+    );
     await fixture.user.click(dialog().getByRole("switch", { name: "Include resolved" }));
+    expect(resolvedQueries()).toEqual([]);
     expect(dialog().getByRole("status").textContent).toBe("No matching sessions.");
     await fixture.user.clear(dialog().getByRole("combobox"));
     await fixture.user.type(dialog().getByRole("combobox"), "srch dlg");

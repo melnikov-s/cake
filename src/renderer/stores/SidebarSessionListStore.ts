@@ -27,6 +27,7 @@ import {
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
+import type { SessionSearchCatalogDemand } from "./SessionSearchStore";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 
@@ -41,7 +42,7 @@ interface ProjectSessionRoots {
 export class SidebarSessionListStore extends Store<{
   catalog: SessionCatalogStore;
   cakeChat(): CakeChatCollectionStore;
-  additionalCatalogDemand?(): boolean;
+  searchCatalogDemand?(): SessionSearchCatalogDemand | undefined;
   selectedConversation?(): { kind: "project-session" | "cake-chat"; sessionId: string } | undefined;
 }> {
   private get projects() {
@@ -458,7 +459,7 @@ export class SidebarSessionListStore extends Store<{
 
   get projectSessionCatalogQueries(): ReadonlyArray<ProjectSessionCatalogQuery> {
     const navigator = WorkspaceNavigatorContext.consume(this);
-    const searchDemand = this.props.additionalCatalogDemand?.() ?? false;
+    const searchDemand = this.props.searchCatalogDemand?.();
     const mode = navigator ? navigator.sessionListMode : "sessions";
     if (!searchDemand && !mode) return [];
     const scopedProject = mode === "sessions" ? navigator?.projectPath : undefined;
@@ -468,15 +469,19 @@ export class SidebarSessionListStore extends Store<{
         : this.projects.orderedProjectPaths;
     return paths.flatMap((projectPath) => [
       { projectPath, resolved: false },
-      ...(mode === "sessions" && (scopedProject === undefined || projectPath === scopedProject)
-        ? [
-            {
-              projectPath,
-              resolved: true,
-              limit: this.isArchiveExpanded(projectPath) ? this.sessionLimit(projectPath, true) : 0,
-            },
-          ]
-        : []),
+      ...(searchDemand === "all"
+        ? [{ projectPath, resolved: true, limit: Number.MAX_SAFE_INTEGER }]
+        : mode === "sessions" && (scopedProject === undefined || projectPath === scopedProject)
+          ? [
+              {
+                projectPath,
+                resolved: true,
+                limit: this.isArchiveExpanded(projectPath)
+                  ? this.sessionLimit(projectPath, true)
+                  : 0,
+              },
+            ]
+          : []),
     ]);
   }
 

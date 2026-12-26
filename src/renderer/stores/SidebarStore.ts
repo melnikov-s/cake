@@ -52,7 +52,7 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     return createStore(SidebarSessionListStore, {
       catalog: this.props.catalog,
       cakeChat: this.props.cakeChat,
-      additionalCatalogDemand: () => this.sessionSearchStore.open,
+      searchCatalogDemand: () => this.sessionSearchStore.catalogDemand,
       selectedConversation: this.props.selectedConversation,
     });
   }
