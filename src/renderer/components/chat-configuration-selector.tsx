@@ -1,11 +1,11 @@
-import { Schema } from "effect";
 import { useEffect } from "react";
 import { observer } from "r-state-tree/react";
 import type {
   ChatConfiguration,
   ModelOption,
 } from "../../contracts/conversations/session-contract";
-import { isEffortOption, isSecretOption } from "../../contracts/models/model-options";
+import { isSecretOption } from "../../contracts/models/model-options";
+import { effortSummary, optionText } from "../lib/model-settings";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
 import { ModelIntegrationFilter } from "./model-integration-filter";
 import { ModelPicker, modelChipClassName } from "./model-picker";
@@ -29,14 +29,6 @@ function integrationOptionFields(
   return model?.options?.length ? model.options : info?.options;
 }
 
-type OptionValue = Schema.Schema.Type<typeof Schema.Json>;
-
-function optionText(value: OptionValue) {
-  if (value === true) return "On";
-  if (value === false) return "Off";
-  return Schema.is(Schema.String)(value) ? value : JSON.stringify(value);
-}
-
 /** Bound options in field order, labelled when the catalog describes them. */
 function boundOptions(options: ChatConfiguration["options"], fields: OptionFields) {
   if (!options) return [];
@@ -57,25 +49,16 @@ function boundOptions(options: ChatConfiguration["options"], fields: OptionField
   });
 }
 
-/** How hard an integration's model thinks: what the agent reports, otherwise what the user chose.
- * If neither says, it is the default, and Cake does not guess which level that is. */
 function effortOf(
   configuration: ChatConfigurationStore,
   options: ChatConfiguration["options"],
   identity?: { provider: string; modelId: string },
 ) {
-  const reported = configuration.deferred ? undefined : configuration.session?.effectiveOptions;
-  const fields = integrationOptionFields(configuration, identity);
-  const field = fields?.find(({ id }) => isEffortOption(id));
-  const id = field?.id ?? Object.keys({ ...options, ...reported }).find(isEffortOption);
-  if (id === undefined) return undefined;
-  const label = field?.label ?? "Effort";
-  const value = reported?.[id] ?? options?.[id] ?? field?.default;
-  if (value == null) return { id, label, text: `Default ${label.toLowerCase()}` };
-  const text = optionText(value);
-  return Schema.is(Schema.String)(value)
-    ? { id, label, text: `${text.charAt(0).toUpperCase()}${text.slice(1)}` }
-    : { id, label, text: `${label} ${text.toLowerCase()}` };
+  return effortSummary(
+    integrationOptionFields(configuration, identity),
+    options,
+    configuration.deferred ? undefined : configuration.session?.effectiveOptions,
+  );
 }
 
 const inlineOptionLimit = 2;
@@ -214,7 +197,6 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
     <ModelPicker
       className={className}
       integrationOptions={plugin}
-      configureOptions={plugin}
       catalogOptions={plugin ? () => integrationOptionFields(configuration) : undefined}
       ownerLabel={agent}
       effort={effort?.text}

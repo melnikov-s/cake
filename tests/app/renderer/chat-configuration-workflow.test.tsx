@@ -14,6 +14,7 @@ import { applyConversationLifecycle } from "../../../src/renderer/reducers/Conve
 import {
   configurationModel,
   configurationSnapshot,
+  effortLevels,
   renderChatConfiguration,
 } from "./chat-configuration-workflow-fixture";
 
@@ -102,7 +103,7 @@ describe("Chat configuration workflow", () => {
     await fixture.user.click(picker());
     await fixture.user.click(screen.getByRole("button", { name: "Change model" }));
     await fixture.user.click(screen.getByRole("button", { name: "Claude Opus claude-opus" }));
-    await fixture.user.click(screen.getByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(screen.getByLabelText("Effort"), "high");
     await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(applyConfiguration).toHaveBeenCalledTimes(3));
     expect(applyConfiguration.mock.calls.at(-1)?.[0].configuration.preset).toBeUndefined();
@@ -135,14 +136,12 @@ describe("Chat configuration workflow", () => {
     expect(screen.getByRole("button", { name: "GPT-5 gpt-5" })).toBeDefined();
     expect(screen.queryByRole("button", { name: /Disconnected model/ })).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Claude Opus claude-opus" }));
-    expect(screen.getByRole("button", { name: "Max" })).toBeDefined();
+    expect(effortLevels()).toContain("Max");
     expect(screen.getByRole("switch", { name: "Fast mode" })).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Cancel" }));
 
     await fixture.user.click(secondPicker);
-    expect(screen.getByRole("button", { name: "Low" })).toBeDefined();
-    expect(screen.getByRole("button", { name: "High" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    expect(effortLevels()).toEqual(["Low", "High"]);
     expect(screen.queryByRole("switch", { name: "Fast mode" })).toBeNull();
     await fixture.user.click(secondPicker);
 
@@ -158,8 +157,7 @@ describe("Chat configuration workflow", () => {
     expect(firstPicker.textContent).toContain("Refreshed current model");
     expect(screen.getByRole("button", { name: "Newly connected model locked" })).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Claude Opus claude-opus" }));
-    expect(screen.getByRole("button", { name: "High" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    expect(effortLevels()).toEqual(["Low", "High"]);
     expect(screen.queryByRole("switch", { name: "Fast mode" })).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Cancel" }));
     await fixture.user.click(firstPicker);
@@ -217,7 +215,8 @@ describe("Chat configuration workflow", () => {
     expect(picker().textContent).toContain("Medium");
 
     await fixture.user.click(picker());
-    await fixture.user.click(screen.getByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(screen.getByLabelText("Effort"), "high");
+    await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(setThinkingLevel).toHaveBeenCalledOnce());
     expect(setThinkingLevel).toHaveBeenCalledWith(
       { sessionId: "first", level: "high" },
@@ -229,8 +228,8 @@ describe("Chat configuration workflow", () => {
     await fixture.user.click(picker());
     await fixture.user.click(screen.getByRole("button", { name: "Change model" }));
     await fixture.user.click(screen.getByRole("button", { name: "Claude Opus claude-opus" }));
-    expect(screen.queryByRole("button", { name: "Medium" })).toBeNull();
-    await fixture.user.click(screen.getByRole("button", { name: "Xhigh" }));
+    expect(effortLevels()).not.toContain("Medium");
+    await fixture.user.selectOptions(screen.getByLabelText("Effort"), "Xhigh");
     await fixture.user.click(screen.getByRole("switch", { name: "Fast mode" }));
     expect(applyConfiguration).not.toHaveBeenCalled();
     expect(picker().textContent).toContain("GPT-5");
@@ -373,7 +372,8 @@ describe("Chat configuration workflow", () => {
 
     // Same model at another reasoning level no longer matches the utility configuration.
     await fixture.user.click(picker());
-    await fixture.user.click(screen.getByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(screen.getByLabelText("Effort"), "high");
+    await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(setThinkingLevel).toHaveBeenCalledOnce());
     entries = await presetEntries();
     expect(entries.utility.getAttribute("aria-current")).toBeNull();
@@ -430,14 +430,18 @@ describe("Chat configuration workflow", () => {
     expect(picker().textContent).toContain("Fast");
     expect(list).toHaveBeenCalledOnce();
     await fixture.user.click(picker());
-    await fixture.user.click(await screen.findByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(await screen.findByLabelText("Effort"), "high");
+    await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     expect(list).toHaveBeenCalledOnce();
     await fixture.user.click(picker());
     await fixture.user.click(screen.getByRole("switch", { name: "Fast mode" }));
     expect(screen.getByRole("switch", { name: "Fast mode" }).getAttribute("aria-checked")).toBe(
       "false",
     );
-    await fixture.user.click(picker());
+    // Nothing changes until it is applied.
+    expect(picker().textContent).toContain("Fast");
+    await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(picker().textContent).not.toContain("Fast");
     expect(list).toHaveBeenCalledOnce();
     await submit(fixture.user, "/model openai/gpt-5");
     expect(picker().textContent).toContain("GPT-5");

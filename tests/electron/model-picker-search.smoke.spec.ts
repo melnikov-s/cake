@@ -109,7 +109,7 @@ test("ranks typed model queries across providers and applies the top Codex hit",
       ).toHaveCount(0);
       await dialog.screenshot({ path: info.outputPath("ranked-model-picker.png") });
       await results.first().click();
-      await expect(dialog.getByText("gpt-6.3-astra", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("openai-codex/gpt-6.3-astra", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Apply", exact: true }).click();
       await expect(dialog).toBeHidden();
       await expect(configuration).toContainText("GPT-6.3 Astra");

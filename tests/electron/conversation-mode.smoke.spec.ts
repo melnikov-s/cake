@@ -1576,7 +1576,8 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
     // A configuration operation refreshes the authoritative snapshot while Pi
     // still generates the old reply, replacing its live user ID with an entry ID.
     await f.page.getByRole("button", { name: "Model configuration", exact: true }).click();
-    await f.page.getByRole("button", { name: "Low", exact: true }).click();
+    await f.page.getByLabel("Effort", { exact: true }).selectOption("low");
+    await f.page.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(
       f.page.getByRole("button", { name: "Model configuration", exact: true }),
     ).toContainText("Low");

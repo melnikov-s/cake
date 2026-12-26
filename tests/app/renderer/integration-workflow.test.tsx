@@ -858,7 +858,7 @@ describe("Integration settings and project sessions", () => {
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
     expect(await within(screen.getByRole("dialog")).findByText(plugin.name)).toBeTruthy();
-    expect(screen.queryByLabelText("Reasoning effort")).toBeNull();
+    expect(screen.queryByLabelText("Effort")).toBeNull();
     await user.click(screen.getByText("Change model"));
     expect(screen.queryByLabelText("Integration")).toBeNull();
     await user.click(await screen.findByRole("button", { name: /Scripted model.*gpt-5/ }));
@@ -1105,7 +1105,9 @@ describe("Integration settings and project sessions", () => {
     await user.click(screen.getByRole("button", { name: "New preset" }));
     await user.type(screen.getByLabelText("Name"), "Custom");
     await user.selectOptions(screen.getByLabelText("Integration"), plugin.id);
+    await user.click(screen.getByRole("button", { name: "Preset model" }));
     await user.selectOptions(screen.getByLabelText("Tone"), "brief");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
     await user.type(screen.getByLabelText(/^Prompt/), "Respond briefly.");
     await user.click(screen.getByRole("button", { name: "Save preset" }));
     await waitFor(() =>

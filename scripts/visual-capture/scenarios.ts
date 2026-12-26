@@ -11,6 +11,7 @@ import { sideChatTabsScenario } from "./side-chat-tabs";
 import { wrappedWorkerReport } from "../../tests/fixtures/wrapped-worker-report";
 import { createChatFirstNavigationScenario } from "./chat-first-navigation.ts";
 import { createSessionHeaderTitleScenario } from "./session-header-title.ts";
+import { createModelPickerSettingsScenario } from "./model-picker-settings";
 import { createIntegrationIconsScenario } from "./integration-icons.ts";
 import { createRemoteWorkspaceSessionScenario } from "./remote-workspace-session.ts";
 import { createConversationIdentityScenario } from "./conversation-identity.ts";
@@ -10714,6 +10715,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   existingWorktreePickerScenario,
   conversationEntryScenario,
   modelPickerScenario,
+  createModelPickerSettingsScenario(modelPickerScenario),
   conversationCountdownScenario,
   speechOutputSettingsScenario,
   speechCleanupSettingsScenario,

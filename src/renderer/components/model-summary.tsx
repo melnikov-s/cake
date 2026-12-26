@@ -1,7 +1,8 @@
 import { cn } from "@/lib/utils";
 import type { ThinkingLevel } from "../../contracts/conversations/session-contract";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
-import { modelChipClassName, reasoningLabel } from "./model-picker";
+import { effortLabel } from "../lib/model-settings";
+import { modelChipClassName } from "./model-picker";
 
 /**
  * The model picker's chip, read-only, for an agent whose configuration this surface
@@ -22,7 +23,7 @@ export function ModelSummary({
   className?: string;
 }) {
   const { anchor, hide, show } = useTooltip();
-  const thinking = thinkingLevel === "off" ? undefined : reasoningLabel(thinkingLevel);
+  const thinking = thinkingLevel === "off" ? undefined : effortLabel(thinkingLevel);
   const description = [
     `${provider}/${modelId}`,
     thinking && `${thinking} reasoning`,

@@ -59,7 +59,8 @@ describe("inline model reference workflow", () => {
     );
     await fixture.user.click(screen.getByRole("button", { name: /Edit model reference: Sol/ }));
     const edit = await screen.findByRole("dialog", { name: "Model reference" });
-    await fixture.user.click(within(edit).getByRole("button", { name: "Medium" }));
+    await fixture.user.selectOptions(within(edit).getByLabelText("Effort"), "medium");
+    await fixture.user.click(within(edit).getByRole("button", { name: "Apply" }));
     const selection = splitModelReferences(fixture.chatStore.draft).find(
       (part) => part.model,
     )?.model;
@@ -104,13 +105,14 @@ describe("inline model reference workflow", () => {
     fireEvent.contextMenu(input(), { clientX: 10, clientY: 20 });
     const dialog = await screen.findByRole("dialog", { name: "Model reference" });
     await fixture.user.click(within(dialog).getByRole("button", { name: "GPT-5 gpt-5" }));
-    await fixture.user.click(within(dialog).getByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(within(dialog).getByLabelText("Effort"), "high");
     await fixture.user.click(within(dialog).getByRole("switch", { name: "Fast mode" }));
     await fixture.user.click(within(dialog).getByRole("button", { name: "Apply" }));
     expect(splitModelReferences(fixture.chatStore.draft)[0]?.model).toEqual(model);
     await fixture.user.click(screen.getByRole("button", { name: /Edit model reference/ }));
     const edit = await screen.findByRole("dialog", { name: "Model reference" });
     await fixture.user.click(within(edit).getByRole("switch", { name: "Fast mode" }));
+    await fixture.user.click(within(edit).getByRole("button", { name: "Apply" }));
     expect(splitModelReferences(fixture.chatStore.draft)[0]?.model).toEqual({
       ...model,
       fastMode: false,

@@ -187,7 +187,7 @@ describe("references to integration models", () => {
 
     // The option holding a credential is not offered: this text goes to a model.
     expect(picker.queryByLabelText("Gateway phrase")).toBeNull();
-    expect(picker.queryByRole("region", { name: "Reasoning level" })).toBeNull();
+    expect(picker.getAllByLabelText("Effort")).toHaveLength(1);
     await fixture.user.selectOptions(picker.getByLabelText("Region"), "south");
     await fixture.user.selectOptions(picker.getByLabelText("Effort"), "high");
     await fixture.user.click(picker.getByRole("button", { name: "Apply" }));
@@ -200,7 +200,7 @@ describe("references to integration models", () => {
     // Editing changes only what the user touches.
     await fixture.user.click(chip);
     const edit = within(await screen.findByRole("dialog", { name: "Model reference" }));
-    expect(edit.getByText("Harbor: openai/deep")).toBeTruthy();
+    expect(edit.getByText("openai/deep").parentElement!.textContent).toBe("Harbor: openai/deep");
     expect(integrationSelector(edit).textContent).toBe("Harbor");
     await fixture.user.selectOptions(edit.getByLabelText("Effort"), "low");
     await fixture.user.click(edit.getByRole("button", { name: "Apply" }));

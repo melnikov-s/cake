@@ -15,7 +15,11 @@ import { ModelPresetSettings } from "../../../src/renderer/components/model-pres
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import { observeApplicationEvents } from "../../../src/renderer/observers/application-events";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
-import { configurationModel, configurationSnapshot } from "./chat-configuration-workflow-fixture";
+import {
+  configurationModel,
+  configurationSnapshot,
+  effortLevels,
+} from "./chat-configuration-workflow-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { observerClient, observerRuntime } from "./observers/observer-test-runtime";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -351,14 +355,12 @@ describe("Window model catalog workflows", () => {
       ),
     );
     await fixture.user.click(picker("Runtime picker"));
-    expect(screen.getByRole("button", { name: "High" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    expect(effortLevels()).toEqual(["Off", "High"]);
     expect(screen.queryByRole("switch", { name: "Fast mode" })).toBeNull();
     await fixture.user.click(picker("Runtime picker"));
     await fixture.user.click(picker("Deferred picker 1"));
     await fixture.user.click(screen.getByRole("button", { name: "GPT-5 gpt-5" }));
-    expect(screen.getByRole("button", { name: "Max" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "High" })).toBeNull();
+    expect(effortLevels()).toEqual(["Off", "Max"]);
     expect(screen.getByRole("switch", { name: "Fast mode" })).toBeDefined();
   });
 

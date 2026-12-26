@@ -83,6 +83,8 @@ A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can c
 
 **Model button.** It reads "Claude Code · Opus · High": what the session runs on, its model and its reasoning effort. Pi sessions show no first part, so no name means Pi. Claude Code reports the effort it really uses, after the user's own settings and company limits, and Cake shows that instead of the choice. Before Claude Code has answered, or in a draft, an untouched setting reads "Default effort": Cake never guesses the level. The report comes with all of the user's Claude settings, so `inUse` in `claude.ts` keeps only the model and effort.
 
+**Model dialog.** It looks and works the same for every model. Integrations and Pi only supply data: Pi a list of levels and whether Fast mode exists, an integration its options. `describeModelSettings` in `src/renderer/lib/model-settings.ts` turns either into the same list of rows, with effort first. An integration's effort option always reads "Effort", with its levels capitalized; its other options keep their own labels and values. An option left alone reads "Default", with the level only if the catalog declares one. Nothing changes until **Apply**.
+
 **Permissions.** Sessions run with full access and no approval prompts. When Claude Code asks its host about a call anyway, for example because of an `ask` rule in the user's settings, Cake allows it. `deny` rules in those settings still apply.
 
 **One message, step by step.** For example, "Fix the greeting" in a reopened session:

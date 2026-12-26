@@ -171,7 +171,6 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
               }}
               // Browsing an empty catalog does not apply the integration's default.
               integrationOptions={pluginGroups.length > 0}
-              configureOptions={plugin}
               ownerLabel={showIntegration ? integrationName(catalog, owner) : undefined}
               integrationChoice={(showModels) =>
                 showIntegration && (

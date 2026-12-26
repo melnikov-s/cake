@@ -74,17 +74,25 @@ export class ModelBrowserStore extends Store<ModelBrowserStoreProps> {
 
   /** Its name here also tells apart two integrations that share one. The identity, for
    * IntegrationIcon, stays undefined until the integrations are listed. */
-  readonly ownerOf = (integration: string): IntegrationOwner => ({
-    name: this.nameOf(integration),
-    identity: this.catalog.integrations.identity(integration),
-  });
+  private describe(integration: string): IntegrationOwner {
+    return {
+      name: this.nameOf(integration),
+      identity: this.catalog.integrations.identity(integration),
+    };
+  }
+
+  /** What a listed model runs on. Pi is only worth naming beside something else. */
+  readonly ownerOf = (integration: string): IntegrationOwner | undefined => {
+    if (integration !== "pi") return this.describe(integration);
+    return this.integrations.length ? { name: "Pi" } : undefined;
+  };
 
   /** What the selector offers. An empty ID lists everything. */
   get choices(): readonly (IntegrationOwner & { readonly id: string })[] {
     return [
       { id: "", name: "All" },
       { id: "pi", name: "Pi" },
-      ...this.integrations.map(({ id }) => ({ id, ...this.ownerOf(id) })),
+      ...this.integrations.map(({ id }) => ({ id, ...this.describe(id) })),
     ];
   }
 
@@ -96,7 +104,7 @@ export class ModelBrowserStore extends Store<ModelBrowserStoreProps> {
     if (known) return this.integrations.length ? known : undefined;
     // A reference in the message can name one that is off or gone.
     if (!loaded && !error) return undefined;
-    const owner = this.ownerOf(integration);
+    const owner = this.describe(integration);
     return { ...owner, id: integration, name: `${owner.name} (unavailable)` };
   }
 
@@ -112,7 +120,7 @@ export class ModelBrowserStore extends Store<ModelBrowserStoreProps> {
     const group = {
       id: JSON.stringify([integration]),
       integration,
-      ...this.ownerOf(integration),
+      ...this.describe(integration),
     };
     const problem = this.catalog.problem(integration);
     if (problem) return { ...group, problem, models: [] };

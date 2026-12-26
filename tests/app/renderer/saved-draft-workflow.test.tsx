@@ -257,7 +257,7 @@ describe("Saved Draft workflows", () => {
     const picker = () => screen.getByRole("button", { name: "Model configuration" });
     await fixture.user.click(picker());
     await fixture.user.click(await screen.findByRole("button", { name: "GPT-5 gpt-5" }));
-    await fixture.user.click(screen.getByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(screen.getByLabelText("Effort"), "high");
     await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
     expect(drafts.records.get(sessionId)).toEqual({ ...original, configuration, revision: 2 });

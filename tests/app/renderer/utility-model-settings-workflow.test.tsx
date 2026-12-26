@@ -91,7 +91,8 @@ describe("Utility model settings workflow", () => {
     await choose(fixture.user, "Careful");
     expect(selection().textContent).toContain("Careful");
     await fixture.user.click(selection());
-    await fixture.user.click(screen.getByRole("button", { name: "High" }));
+    await fixture.user.selectOptions(screen.getByLabelText("Effort"), "high");
+    await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
     expect(selection().textContent).toContain("High");
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenNthCalledWith(

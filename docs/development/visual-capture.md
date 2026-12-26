@@ -30,6 +30,9 @@ lists: long titles, every state, failures and a second page. Use them to compare
 
 `model-picker` covers the default for new sessions in `default-menu`, `temporary-default` and
 `stacked-defaults`. Capture `default-menu` with `--capture window`, because the menu extends past the picker.
+`model-picker-settings` compares the dialog for a Pi model, a Claude Code model and a custom integration's
+model: `pi-selected`, `claude-selected` and `harbor-selected` show the current model, `*-configure` a newly
+picked one, and `*-untouched` its settings before any change.
 
 Named scenarios define their own fixture, readiness checks, allowed states, interactions, and capture region. Add scenarios under `scripts/visual-capture/`; do not add an arbitrary selector/action command language. The `inline-links` scenario covers artifact, workspace, website, session, and exact
 message/attachment links in prose. Its `default`/`hover` states show link presentation;

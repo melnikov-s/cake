@@ -8,8 +8,8 @@ import { modelPresetDragType } from "../lib/model-preset-drag";
 import { cn } from "../lib/utils";
 import { integrationName } from "./settings-model-eligibility";
 import { IntegrationChoice } from "./integration-choice";
-import { IntegrationOptions } from "./integration-options";
-import { ModelPicker, reasoningLabel } from "./model-picker";
+import { effortLabel, effortSummary } from "../lib/model-settings";
+import { ModelPicker } from "./model-picker";
 import { presetDefaultLabel } from "../lib/preset-default-label";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -234,7 +234,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                       {preset.modelId
                         ? preset.integration && preset.integration !== "pi"
                           ? `${preset.provider}/${preset.modelId}`
-                          : `${preset.provider}/${preset.modelId}, ${reasoningLabel(preset.thinkingLevel)}`
+                          : `${preset.provider}/${preset.modelId}, ${effortLabel(preset.thinkingLevel)}`
                         : "Integration default"}
                       {preset.fastMode ? ", Fast" : ""}
                     </small>
@@ -339,15 +339,14 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
               )}
             </div>
           )}
-          {(!plugin || (integrations.available(integration) && models.length > 0)) && (
+          {(!plugin ||
+            (integrations.available(integration) && (models.length > 0 || fields?.length))) && (
             <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-sm">
-              <span className="text-xs font-medium text-foreground">
-                {plugin ? "Model" : "Model & thinking"}
-              </span>
+              <span className="text-xs font-medium text-foreground">Model & effort</span>
               <ModelPicker
                 key={integration}
                 ariaLabel="Preset model"
-                placeholder={plugin ? "Integration default" : "Choose model & thinking"}
+                placeholder={plugin ? "Integration default" : "Choose model & effort"}
                 allowClear={plugin}
                 onClear={() => {
                   const { options: _options, ...rest } = draft;
@@ -367,39 +366,31 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
                     ?.models.find((model) => model.id === draft.modelId)?.name
                 }
                 integrationOptions={plugin}
-                showFastMode
+                catalogOptions={plugin ? () => fields : undefined}
+                effort={plugin ? effortSummary(fields, draft.options)?.text : undefined}
                 value={
-                  draft.provider && draft.modelId
+                  // Without settings of its own, a default has nothing to show but the list.
+                  (plugin && fields?.length) || (draft.provider && draft.modelId)
                     ? {
                         provider: draft.provider,
                         modelId: draft.modelId,
+                        options: draft.options,
                         thinkingLevel: draft.thinkingLevel,
                         fastMode: draft.fastMode,
                       }
                     : undefined
                 }
-                onSelect={({ provider, modelId, thinkingLevel, fastMode }) => {
-                  const { options, ...rest } = draft;
+                onSelect={({ provider, modelId, options, thinkingLevel, fastMode }) => {
+                  const { options: _options, ...rest } = draft;
                   setDraft({
                     ...rest,
-                    ...(options && draft.provider === provider && draft.modelId === modelId
-                      ? { options }
-                      : null),
+                    ...(options ? { options } : null),
                     provider,
                     modelId,
                     thinkingLevel,
                     fastMode,
                   });
                 }}
-              />
-            </div>
-          )}
-          {plugin && integrations.available(integration) && Boolean(fields?.length) && (
-            <div className="grid gap-2 px-3.5 py-2.5">
-              <IntegrationOptions
-                fields={fields}
-                options={draft.options}
-                onChange={(options) => setDraft({ ...draft, options })}
               />
             </div>
           )}

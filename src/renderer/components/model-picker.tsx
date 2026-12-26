@@ -1,5 +1,4 @@
 import { MetaList } from "./ui/meta-list";
-import { IntegrationOptions } from "./integration-options";
 import { isRetiredModel, retiredModelName } from "../../contracts/model-presets/retired-model";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
@@ -8,6 +7,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
 import { modelSearchTerms, rankModelMatches } from "@/lib/model-picker-search";
+import {
+  describeModelSettings,
+  effortLabel,
+  effortSummary,
+  type ModelCapabilities,
+  type ModelSettingValues,
+} from "@/lib/model-settings";
 import type {
   ChatConfiguration,
   ModelOption,
@@ -16,9 +22,8 @@ import type {
   UtilityModel,
 } from "../../contracts/conversations/session-contract";
 import type { ModelOption as RuntimeModelOption } from "../models/ModelOption";
-import { FastModeToggle } from "./fast-mode-toggle";
+import { ModelSettings } from "./model-settings";
 import { ArrowLeftIcon, ChevronDownIcon, ChevronIcon } from "./ui/icons";
-import { HelpTip } from "./ui/help-tip";
 import { IntegrationIcon } from "./ui/integration-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { SearchInput } from "./ui/search-input";
@@ -29,7 +34,6 @@ import { NavItem } from "./ui/nav-item";
 import { PresetDefaultButton, PresetDefaultMenu } from "./preset-default-menu";
 import type { ModelPresetSettingsStore } from "../stores/ModelPresetSettingsStore";
 import { Callout } from "./ui/callout";
-import { SegmentedControlGroup, SegmentedControlButton } from "./ui/segmented-control";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
 
 type PickerCatalogModel = Pick<
@@ -85,14 +89,16 @@ export interface ModelPickerProps {
   presetDefaults?: ModelPresetSettingsStore;
   /** Listed as "Utility" after the presets; selecting it applies this configuration via onSelect. */
   utilityModel?: UtilityModel;
-  /** An integration's name, and what IntegrationIcon shows for it once that is known. Pass it
-   * when the groups belong to several, so that each model's own integration decides its settings
-   * and is part of the choice. */
-  owner?(integration: string): { readonly name: string; readonly identity?: IntegrationIdentity };
+  /** What a model runs on: its name, and what IntegrationIcon shows for it once that is known.
+   * Undefined for Pi while there is nothing else. Pass it when the groups belong to several, so
+   * that each model's own integration decides its settings and is part of the choice. */
+  owner?(
+    integration: string,
+  ): { readonly name: string; readonly identity?: IntegrationIdentity } | undefined;
   /** More groups are on their way. */
   loading?: boolean;
+  /** Every model belongs to one integration, which `owner` would otherwise tell. */
   integrationOptions?: boolean;
-  configureOptions?: boolean;
   /** Integration-level option fields, edited while the integration's default model is selected. */
   catalogOptions?(): ModelOption["options"];
   onSelect(value: {
@@ -131,6 +137,7 @@ interface PresetEntry {
   integration?: string;
   provider: string;
   modelId: string;
+  options?: ChatConfiguration["options"];
   thinkingLevel: ThinkingLevel;
   fastMode: boolean;
   active: boolean;
@@ -140,11 +147,6 @@ interface PresetEntry {
 /** The model chip frame, shared by the picker trigger and the read-only ModelSummary. */
 export const modelChipClassName =
   "inline-flex h-7 max-w-[320px] min-w-0 items-center gap-1.5 rounded-[7px] border border-transparent bg-transparent px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06]";
-
-export function reasoningLabel(level?: ThinkingLevel) {
-  if (!level || level === "off") return "Off";
-  return `${level.charAt(0).toUpperCase()}${level.slice(1)}`;
-}
 
 function modelKey(provider: string, modelId: string) {
   return `${provider}/${modelId}`;
@@ -208,7 +210,6 @@ export const ModelPicker = observer(function ModelPicker({
   owner: ownerInfo,
   loading = false,
   integrationOptions,
-  configureOptions: configurePickerOptions,
   catalogOptions,
 }: ModelPickerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -220,11 +221,8 @@ export const ModelPicker = observer(function ModelPicker({
   const [requestedView, setView] = useState<ConfigurationView>(value ? "current" : "models");
   const [query, setQuery] = useState("");
   const [draftIdentity, setDraftIdentity] = useState<ModelIdentity>();
-  const [draftThinkingLevel, setDraftThinkingLevel] = useState<ThinkingLevel>();
-  const [draftFastMode, setDraftFastMode] = useState(false);
-  const [draftOptions, setDraftOptions] = useState<ChatConfiguration["options"]>();
-  // Unapplied option edits in the current view; undefined until the user changes one.
-  const [editedOptions, setEditedOptions] = useState<ChatConfiguration["options"]>();
+  /** Settings that wait for Apply; undefined until the user changes one or picks a model. */
+  const [edited, setEdited] = useState<ModelSettingValues>();
   const [defaultMenu, setDefaultMenu] = useState<{ entry: PresetEntry; anchor: HTMLElement }>();
   const searchRef = useRef<HTMLInputElement>(null);
   const configureBackRef = useRef<HTMLButtonElement>(null);
@@ -239,11 +237,15 @@ export const ModelPicker = observer(function ModelPicker({
     return integration ? { integration } : null;
   };
   /** One line that tells models with the same name apart. */
-  const describe = (value: ModelIdentity, detail?: string) => {
-    const owner = ownerOf(value);
+  const describe = (value: ModelIdentity, detail?: string, idClassName?: string) => {
     const text =
-      detail ?? (value.modelId ? modelKey(value.provider, value.modelId) : "Integration default");
-    const info = owner && ownerInfo?.(owner);
+      detail ??
+      (value.modelId ? (
+        <span className={idClassName}>{modelKey(value.provider, value.modelId)}</span>
+      ) : (
+        "Integration default"
+      ));
+    const info = ownerInfo?.(ownerOf(value) ?? "pi");
     if (!info) return text;
     return (
       <>
@@ -254,11 +256,20 @@ export const ModelPicker = observer(function ModelPicker({
             className="mr-1 size-3.5 align-text-bottom"
           />
         )}
-        {`${info.name}: ${text}`}
+        {info.name}: {text}
       </>
     );
   };
-  const configureOptions = configurePickerOptions || Boolean(ownerInfo);
+  const capabilitiesOf = (
+    value: { readonly integration?: string } | undefined,
+    model: PickerModel | undefined,
+  ): ModelCapabilities =>
+    runsOnPlugin(value)
+      ? { options: model && "options" in model ? model.options : undefined }
+      : {
+          thinkingLevels: model?.availableThinkingLevels,
+          fastMode: showFastMode && model?.fastMode,
+        };
 
   const visibleGroups = open ? groups() : emptyGroups;
   const configuration: ModelConfigurationValue | undefined =
@@ -272,42 +283,41 @@ export const ModelPicker = observer(function ModelPicker({
         }
       : undefined);
   const selectedModel = findPickerModel(visibleGroups, configuration, ownerOf(configuration));
-  const currentPlugin = runsOnPlugin(configuration);
   // Resolve against the live list instead of holding a model that could be removed.
   const draftModel =
     requestedView === "configure"
       ? findPickerModel(visibleGroups, draftIdentity, ownerOf(draftIdentity))
       : undefined;
-  const draftPlugin = runsOnPlugin(draftIdentity);
   const hasValue = Boolean(configuration?.provider && configuration.modelId);
   // An empty identity delegates the model to the integration; its options remain editable.
   const integrationDefault = Boolean(
-    configureOptions &&
     (catalogOptions || ownerOf(configuration)) &&
     configuration &&
     !configuration.provider &&
     !configuration.modelId,
   );
   const hasCurrent = hasValue || integrationDefault;
+  const clearable = allowClear && Boolean(onClear) && hasValue;
   const view =
     (requestedView === "configure" && !draftModel) || (requestedView === "current" && !hasCurrent)
       ? "models"
       : requestedView;
-  const currentFields =
-    open && configureOptions && view === "current"
-      ? integrationDefault && catalogOptions
-        ? catalogOptions()
-        : selectedModel && "options" in selectedModel
-          ? selectedModel.options
-          : undefined
-      : undefined;
-  const draftLevels = draftPlugin ? undefined : draftModel?.availableThinkingLevels;
-  const draftLevel =
-    draftThinkingLevel &&
-    (draftThinkingLevel === "off" || draftLevels?.includes(draftThinkingLevel))
-      ? draftThinkingLevel
-      : undefined;
-  const draftNeedsThinkingLevel = Boolean(draftLevels?.length && !draftLevel);
+  const configuring = view === "configure";
+  const capabilities: ModelCapabilities =
+    view === "current" && integrationDefault && catalogOptions
+      ? { options: open ? catalogOptions() : undefined }
+      : capabilitiesOf(
+          configuring ? draftIdentity : configuration,
+          configuring ? draftModel : selectedModel,
+        );
+  const values: ModelSettingValues = edited ?? {
+    thinkingLevel: configuration?.thinkingLevel ?? "off",
+    fastMode: Boolean(configuration?.fastMode),
+    ...(configuration?.options ? { options: configuration.options } : null),
+  };
+  const { effort: effortSetting, settings } = describeModelSettings(capabilities, values);
+  // The levels can change while the dialog is open.
+  const needsEffort = Boolean(edited && effortSetting?.unavailable);
 
   // Utility matches by settings because applying it leaves the chat without a preset identity.
   const utilityActive = Boolean(
@@ -327,6 +337,7 @@ export const ModelPicker = observer(function ModelPicker({
     ...(preset.integration ? { integration: preset.integration } : null),
     provider: preset.provider,
     modelId: preset.modelId,
+    options: preset.options,
     thinkingLevel: preset.thinkingLevel,
     fastMode: preset.fastMode,
     active: activePreset?.id === preset.id,
@@ -360,7 +371,7 @@ export const ModelPicker = observer(function ModelPicker({
             entry.provider,
             entry.thinkingLevel,
             ...(ownerInfo && entry.integration
-              ? [entry.integration, ownerInfo(entry.integration).name]
+              ? [entry.integration, ownerInfo(entry.integration)?.name ?? ""]
               : []),
           ],
         }))
@@ -411,7 +422,7 @@ export const ModelPicker = observer(function ModelPicker({
   const displayFast = !integrationOptions && Boolean(configuration?.fastMode);
   const thinkingText =
     hasValue && displayThinking && displayThinking !== "off"
-      ? reasoningLabel(displayThinking)
+      ? effortLabel(displayThinking)
       : undefined;
 
   const { anchor: factsAnchor, hide: hideFacts, show: showFacts } = useTooltip(Boolean(facts));
@@ -443,11 +454,9 @@ export const ModelPicker = observer(function ModelPicker({
   const reset = () => {
     setDefaultMenu(undefined);
     setView(hasCurrent ? "current" : "models");
-    setEditedOptions(undefined);
+    setEdited(undefined);
     setQuery("");
     setDraftIdentity(undefined);
-    setDraftThinkingLevel(undefined);
-    setDraftFastMode(false);
   };
 
   const close = () => {
@@ -493,6 +502,7 @@ export const ModelPicker = observer(function ModelPicker({
   const showModels = () => {
     setDefaultMenu(undefined);
     setView("models");
+    setEdited(undefined);
     setQuery("");
   };
 
@@ -504,17 +514,90 @@ export const ModelPicker = observer(function ModelPicker({
       configuration?.provider === provider &&
       configuration.modelId === modelId &&
       ownerOf(configuration) === ownerOf(identity);
-    const levels = runsOnPlugin(identity) ? undefined : model.availableThinkingLevels;
-    const supportedCurrentLevel =
-      isCurrent && configuration?.thinkingLevel && levels?.includes(configuration.thinkingLevel)
-        ? configuration.thinkingLevel
-        : undefined;
+    const { thinkingLevels = [], fastMode } = capabilitiesOf(identity, model);
+    const chosen = isCurrent ? configuration : undefined;
     setDraftIdentity({ ...ownerPart(identity), provider, modelId });
-    setDraftOptions(isCurrent ? configuration.options : undefined);
-    setDraftThinkingLevel(supportedCurrentLevel ?? (levels?.length === 1 ? levels[0] : "off"));
-    setDraftFastMode(Boolean(isCurrent && model.fastMode && configuration?.fastMode));
+    setEdited({
+      thinkingLevel:
+        [chosen?.thinkingLevel, "off" as const].find(
+          (level) => level !== undefined && thinkingLevels.includes(level),
+        ) ??
+        // Pi raises a level that a model lacks to the lowest one it has.
+        thinkingLevels[0] ??
+        "off",
+      fastMode: Boolean(fastMode && chosen?.fastMode),
+      ...(chosen?.options ? { options: chosen.options } : null),
+    });
     setView("configure");
   };
+
+  const apply = () => {
+    const identity = configuring ? draftIdentity : configuration;
+    if (!identity) return;
+    const { thinkingLevels, fastMode } = capabilities;
+    close();
+    onSelect({
+      ...ownerPart(identity),
+      ...(values.options ? { options: values.options } : null),
+      provider: identity.provider,
+      modelId: identity.modelId,
+      ...(!configuring && configuration?.preset ? { preset: configuration.preset } : null),
+      // A newly picked model can lose a setting before it is applied.
+      thinkingLevel:
+        configuring && !thinkingLevels?.includes(values.thinkingLevel)
+          ? "off"
+          : values.thinkingLevel,
+      fastMode: values.fastMode && (!configuring || Boolean(fastMode)),
+    });
+  };
+
+  /** What a preset sets, in the words of the settings themselves. */
+  const presetFacts = (entry: PresetEntry) => {
+    const effort = runsOnPlugin(entry)
+      ? effortSummary(undefined, entry.options)?.text
+      : effortLabel(entry.thinkingLevel);
+    return [...(effort ? [effort] : []), ...(entry.fastMode ? ["Fast"] : [])];
+  };
+
+  const header = (
+    name: string,
+    identity: ModelIdentity,
+    model: PickerModel | undefined,
+    { leading, trailing }: { leading?: ReactNode; trailing?: ReactNode },
+  ) => (
+    <header className="flex items-center gap-2">
+      {leading}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center justify-between gap-2">
+          <strong className="min-w-0 truncate text-sm font-semibold text-foreground">{name}</strong>
+          {trailing}
+        </span>
+        <small className="block truncate text-xs text-muted-foreground">
+          {describe(identity, model && "detail" in model ? model.detail : undefined, "font-mono")}
+        </small>
+      </span>
+    </header>
+  );
+  const settingRows = (
+    <>
+      <ModelSettings settings={settings} onChange={setEdited} />
+      {needsEffort && (
+        <Callout variant="warning" className="p-2">
+          Choose an effort level to continue.
+        </Callout>
+      )}
+    </>
+  );
+  const applyButtons = (
+    <>
+      <Button variant="ghost" size="sm" onClick={close}>
+        Cancel
+      </Button>
+      <Button size="sm" disabled={!edited || needsEffort} onClick={apply}>
+        Apply
+      </Button>
+    </>
+  );
 
   return (
     <Popover
@@ -651,92 +734,27 @@ export const ModelPicker = observer(function ModelPicker({
           {view !== "configure" && integrationChoice?.(showModels)}
           {view === "current" && hasCurrent && configuration && (
             <>
-              <header className="mb-3 flex items-start justify-between gap-2">
-                <span className="min-w-0 flex-1">
-                  <strong className="block truncate text-sm font-semibold text-foreground">
-                    {selectedModel?.name ?? currentModelName ?? activeName}
-                  </strong>
-                  <small
-                    className={cn(
-                      "block truncate text-xs text-muted-foreground",
-                      hasValue && "font-mono",
-                    )}
-                  >
-                    {describe(configuration)}
-                  </small>
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  type="button"
-                  onClick={showModels}
-                  className="h-auto p-0 text-xs text-accent hover:underline hover:bg-transparent flex items-center gap-0.5"
-                >
-                  <span>Change model</span>
-                  <ChevronIcon className="-rotate-90" />
-                </Button>
-              </header>
-              {!currentPlugin &&
-                selectedModel &&
-                (selectedModel.availableThinkingLevels?.length ?? 0) > 0 && (
-                  <section className="mt-3 grid gap-1.5" aria-label="Reasoning effort">
-                    <strong className="text-xs font-medium text-foreground">Reasoning</strong>
-                    <SegmentedControlGroup
+              {header(
+                selectedModel?.name ??
+                  (integrationDefault ? "Default model" : (currentModelName ?? activeName)),
+                configuration,
+                selectedModel,
+                {
+                  trailing: (
+                    <Button
+                      variant="ghost"
                       size="sm"
-                      className="w-full flex"
-                      aria-label="Reasoning level"
+                      type="button"
+                      onClick={showModels}
+                      className="h-auto shrink-0 p-0 text-xs text-accent hover:underline hover:bg-transparent flex items-center gap-0.5"
                     >
-                      {selectedModel.availableThinkingLevels?.map((level) => (
-                        <SegmentedControlButton
-                          type="button"
-                          size="sm"
-                          className="flex-1"
-                          active={(configuration?.thinkingLevel ?? "off") === level}
-                          key={level}
-                          onClick={() => {
-                            close();
-                            onSelect({
-                              ...(configuration?.options
-                                ? { options: configuration.options }
-                                : null),
-                              provider: configuration!.provider,
-                              modelId: configuration!.modelId,
-                              ...(configuration?.preset ? { preset: configuration.preset } : null),
-                              thinkingLevel: level,
-                              fastMode: Boolean(configuration?.fastMode),
-                            });
-                          }}
-                        >
-                          {reasoningLabel(level)}
-                        </SegmentedControlButton>
-                      ))}
-                    </SegmentedControlGroup>
-                  </section>
-                )}
-              {!currentPlugin && showFastMode && selectedModel?.fastMode && (
-                <section
-                  className="mt-3 flex items-center justify-between gap-2"
-                  aria-label="Fast mode setting"
-                >
-                  <span className="flex items-center gap-1">
-                    <strong className="text-xs font-medium text-foreground">Fast mode</strong>
-                    <HelpTip subject="fast mode" text="Uses priority processing for this model." />
-                  </span>
-                  <FastModeToggle
-                    enabled={Boolean(configuration?.fastMode)}
-                    onToggle={(enabled) => {
-                      onSelect({
-                        ...(configuration?.options ? { options: configuration.options } : null),
-                        provider: configuration!.provider,
-                        modelId: configuration!.modelId,
-                        thinkingLevel: configuration?.thinkingLevel ?? "off",
-                        fastMode: enabled,
-                        ...(configuration?.preset ? { preset: configuration.preset } : null),
-                      });
-                    }}
-                  />
-                </section>
+                      <span>Change model</span>
+                      <ChevronIcon className="-rotate-90" />
+                    </Button>
+                  ),
+                },
               )}
+              {settingRows}
               {currentEntry && presetDefaults && (
                 <section
                   className="mt-3 flex items-center justify-between gap-2"
@@ -753,57 +771,25 @@ export const ModelPicker = observer(function ModelPicker({
                   {defaultButton(currentEntry)}
                 </section>
               )}
-              {Boolean(currentFields?.length) && (
-                <>
-                  <section
-                    className="mt-3 grid max-h-48 gap-2 overflow-auto"
-                    aria-label="Integration options"
-                  >
-                    <IntegrationOptions
-                      fields={currentFields}
-                      options={editedOptions ?? configuration.options}
-                      onChange={setEditedOptions}
-                    />
-                  </section>
-                  <footer className="mt-3 flex justify-end gap-2 border-t border-border pt-2.5">
-                    <Button variant="ghost" size="sm" onClick={close}>
-                      Cancel
-                    </Button>
+              {(settings.length > 0 || clearable) && (
+                <footer className="flex items-center justify-end gap-2 border-t border-border pt-2.5">
+                  {clearable && (
                     <Button
+                      variant="ghost"
                       size="sm"
-                      disabled={!editedOptions}
+                      className={cn(
+                        "text-xs text-muted-foreground hover:text-foreground",
+                        settings.length > 0 && "mr-auto",
+                      )}
                       onClick={() => {
-                        const options = editedOptions;
                         close();
-                        onSelect({
-                          ...ownerPart(configuration),
-                          ...(options ? { options } : null),
-                          provider: configuration.provider,
-                          modelId: configuration.modelId,
-                          ...(configuration.preset ? { preset: configuration.preset } : null),
-                          thinkingLevel: configuration.thinkingLevel ?? "off",
-                          fastMode: Boolean(configuration.fastMode),
-                        });
+                        onClear?.();
                       }}
                     >
-                      Apply
+                      Clear selection
                     </Button>
-                  </footer>
-                </>
-              )}
-              {allowClear && onClear && (
-                <footer className="mt-3 flex justify-end border-t border-border pt-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-xs text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      close();
-                      onClear();
-                    }}
-                  >
-                    Clear selection
-                  </Button>
+                  )}
+                  {settings.length > 0 && applyButtons}
                 </footer>
               )}
             </>
@@ -848,8 +834,7 @@ export const ModelPicker = observer(function ModelPicker({
                         description={
                           presetDefaults ? (
                             <span className="block truncate">
-                              {!runsOnPlugin(entry) &&
-                                `${reasoningLabel(entry.thinkingLevel)}${entry.fastMode ? ", Fast" : ""}, `}
+                              {presetFacts(entry).map((fact) => `${fact}, `)}
                               {describe(entry)}
                             </span>
                           ) : (
@@ -862,13 +847,10 @@ export const ModelPicker = observer(function ModelPicker({
                         }}
                         trailing={
                           defaultButton(entry, true) ??
-                          (!presetDefaults && !runsOnPlugin(entry) && (
+                          (!presetDefaults && (
                             <MetaList
                               className="shrink-0 gap-x-2 text-xs text-muted-foreground"
-                              items={[
-                                reasoningLabel(entry.thinkingLevel),
-                                entry.fastMode && "Fast",
-                              ]}
+                              items={presetFacts(entry)}
                             />
                           ))
                         }
@@ -963,100 +945,21 @@ export const ModelPicker = observer(function ModelPicker({
 
           {view === "configure" && draftModel && draftIdentity && (
             <>
-              <header className="mb-2.5 flex items-center gap-2">
-                <IconButton
-                  ref={configureBackRef}
-                  tooltip="Back to models"
-                  className="size-6"
-                  onClick={showModels}
-                >
-                  <ArrowLeftIcon />
-                </IconButton>
-                <span className="min-w-0 flex-1">
-                  <strong className="block truncate text-xs font-semibold text-foreground">
-                    {draftModel.name}
-                  </strong>
-                  <small
-                    className={cn(
-                      "block truncate text-xs text-muted-foreground",
-                      draftIdentity.modelId && "font-mono",
-                    )}
+              {header(draftModel.name, draftIdentity, draftModel, {
+                leading: (
+                  <IconButton
+                    ref={configureBackRef}
+                    tooltip="Back to models"
+                    className="size-6"
+                    onClick={showModels}
                   >
-                    {ownerOf(draftIdentity)
-                      ? describe(
-                          draftIdentity,
-                          "detail" in draftModel ? draftModel.detail : undefined,
-                        )
-                      : draftIdentity.modelId}
-                  </small>
-                </span>
-              </header>
-              {!!draftLevels?.length && (
-                <section className="mt-3 grid gap-1.5" aria-label="Reasoning level">
-                  <strong className="text-xs font-medium text-foreground">Reasoning</strong>
-                  <SegmentedControlGroup size="sm" className="w-full flex">
-                    {draftLevels.map((level) => (
-                      <SegmentedControlButton
-                        type="button"
-                        size="sm"
-                        className="flex-1"
-                        active={draftLevel === level}
-                        key={level}
-                        onClick={() => setDraftThinkingLevel(level)}
-                      >
-                        {reasoningLabel(level)}
-                      </SegmentedControlButton>
-                    ))}
-                  </SegmentedControlGroup>
-                </section>
-              )}
-              {!draftPlugin && showFastMode && draftModel.fastMode && (
-                <section
-                  className="mt-3 flex items-center justify-between gap-2"
-                  aria-label="Fast mode setting"
-                >
-                  <span className="flex items-center gap-1">
-                    <strong className="text-xs font-medium text-foreground">Fast mode</strong>
-                    <HelpTip subject="fast mode" text="Uses priority processing for this model." />
-                  </span>
-                  <FastModeToggle enabled={draftFastMode} onToggle={setDraftFastMode} />
-                </section>
-              )}
-              {configureOptions &&
-                "options" in draftModel &&
-                Boolean(draftModel.options?.length) && (
-                  <div className="grid max-h-48 gap-2 overflow-auto">
-                    <IntegrationOptions
-                      fields={draftModel.options}
-                      options={draftOptions}
-                      onChange={setDraftOptions}
-                    />
-                  </div>
-                )}
-              {draftNeedsThinkingLevel && (
-                <Callout variant="warning" className="mt-2 p-2">
-                  Choose a reasoning level to continue.
-                </Callout>
-              )}
-              <footer className="mt-3 flex justify-end gap-2 border-t border-border pt-2.5">
-                <Button variant="ghost" size="sm" onClick={close}>
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={draftNeedsThinkingLevel}
-                  onClick={() => {
-                    close();
-                    onSelect({
-                      ...draftIdentity,
-                      ...(configureOptions && draftOptions ? { options: draftOptions } : null),
-                      thinkingLevel: draftLevel ?? "off",
-                      fastMode: draftModel.fastMode ? draftFastMode : false,
-                    });
-                  }}
-                >
-                  Apply
-                </Button>
+                    <ArrowLeftIcon />
+                  </IconButton>
+                ),
+              })}
+              {settingRows}
+              <footer className="flex justify-end gap-2 border-t border-border pt-2.5">
+                {applyButtons}
               </footer>
             </>
           )}

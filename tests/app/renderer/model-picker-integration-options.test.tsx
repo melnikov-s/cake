@@ -74,7 +74,7 @@ describe("Model picker integration options", () => {
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByText("Change model")).toBeTruthy();
-    expect(dialog.queryByLabelText("Reasoning effort")).toBeNull();
+    expect(dialog.queryByLabelText("Effort")).toBeNull();
     const select = await dialog.findByLabelText("Tone");
     expect(select).toHaveProperty("value", "long");
     expect(dialog.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
@@ -131,6 +131,7 @@ describe("Model picker integration options", () => {
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     await user.click(screen.getByRole("button", { name: "Model configuration" }));
     const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("Default model")).toBeTruthy();
     expect(dialog.getByText("Scripted: Integration default")).toBeTruthy();
     expect(dialog.getByText("Change model")).toBeTruthy();
     // Catalog-level fields, not the first model's own fields.
@@ -344,25 +345,42 @@ describe("Model picker integration options", () => {
     });
   });
 
-  it("keeps preset option fields outside the preset model picker", async () => {
+  it("sets a preset's options in the preset model picker, like Pi's", async () => {
     const user = userEvent.setup();
+    const create = vi.fn<Client["modelPresets"]["create"]>(async (input) => ({
+      presets: [{ ...input, id: "brief" }],
+    }));
     using f = createRendererStoreFixture({
-      client: { integrationPlugins: { list }, models: { list: async () => [base, model] } },
+      client: {
+        integrationPlugins: { list },
+        models: { list: async () => [base, model] },
+        modelPresets: { create },
+      },
     });
     const { root } = f;
     await root.modelCatalogStore.ensureLoaded();
     using _view = unmountOnDispose(render(<SettingsPage settings={root.settingsStore} />));
     await user.click(screen.getByRole("button", { name: "New preset" }));
+    await user.type(screen.getByLabelText("Name"), "Brief");
     await user.selectOptions(screen.getByLabelText("Integration"), plugin.id);
-    await user.click(screen.getByRole("button", { name: "Preset model" }));
+    const picker = screen.getByRole("button", { name: "Preset model" });
+    await user.click(picker);
     await user.click(screen.getByRole("button", { name: /Scripted model.*gpt-5/ }));
+    await user.selectOptions(screen.getByLabelText("Tone"), "brief");
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    expect(screen.getAllByLabelText("Tone")).toHaveLength(1);
+    expect(screen.queryByLabelText("Tone")).toBeNull();
+    expect(picker.textContent).toBe("Scripted model");
 
-    await user.click(screen.getByRole("button", { name: "Preset model" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Preset model" }));
-    expect(dialog.getByText("Change model")).toBeTruthy();
-    expect(dialog.queryByLabelText("Tone")).toBeNull();
-    expect(screen.getAllByLabelText("Tone")).toHaveLength(1);
+    await user.click(picker);
+    expect(screen.getByLabelText("Tone")).toHaveProperty("value", "brief");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await waitFor(() =>
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        integration: plugin.id,
+        modelId: model.id,
+        options: { tone: "brief" },
+      }),
+    );
   });
 });

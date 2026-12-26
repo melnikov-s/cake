@@ -1,5 +1,5 @@
 import { toSnapshot, type StoreSnapshot } from "r-state-tree";
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
@@ -29,6 +29,10 @@ export function configurationModel(overrides: Partial<ModelOption> = {}): ModelO
     ...overrides,
   };
 }
+
+/** The levels that the open model dialog offers, as they read. */
+export const effortLevels = () =>
+  [...screen.getByLabelText<HTMLSelectElement>("Effort").options].map(({ text }) => text);
 
 export function configurationSnapshot(
   sessionId: string,

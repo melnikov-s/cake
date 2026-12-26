@@ -38,7 +38,7 @@ export async function plainSettings(page: Page, phase: "before" | "removed") {
   await capture(page, `${phase}-models`);
   await row.getByRole("button", { name: "Edit", exact: true }).click();
   const form = presets.locator("form");
-  await expect(form.getByText("Model & thinking", { exact: true })).toBeVisible();
+  await expect(form.getByText("Model & effort", { exact: true })).toBeVisible();
   await expect(form.getByRole("combobox", { name: "Integration" })).toHaveCount(0);
   await expect(form).not.toContainText(/permanent chat|sessions only|Durable|integration/i);
   await form.getByRole("button", { name: "Cancel" }).click();
@@ -182,7 +182,7 @@ export async function modelChoice(
     await expect(change.or(picker.getByLabel("Search presets and models"))).toBeVisible();
     if (await change.isVisible()) await change.click();
     await expect(picker.getByRole("button", { name: /Fixture model/ })).toBeVisible();
-    await expect(picker.getByText("Choose model", { exact: true })).toBeVisible();
+    await expect(picker.getByLabel("Search presets and models")).toBeVisible();
     await expect(picker.getByText(pi.name, { exact: true })).toBeVisible();
     if (plain) {
       await expect(picker.getByText("Pi", { exact: true })).toHaveCount(0);

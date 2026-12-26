@@ -27,6 +27,12 @@ export interface FakeClaudeState {
   startsAfter?: number;
   /** How long it takes to count its context, in milliseconds. */
   countsAfter?: number;
+  /** Models that it offers besides its usual ones. */
+  offers?: readonly {
+    readonly value: string;
+    readonly displayName: string;
+    readonly supportedEffortLevels?: readonly string[];
+  }[];
   /** A model that it no longer offers. */
   withdrawn?: string;
   /** The only effort that is allowed, as an organization can decide. */
@@ -254,6 +260,11 @@ const models = [
     supportedEffortLevels: ["low", "medium", "high"],
   },
   { value: "haiku", displayName: "Haiku 4.5", description: "Fast" },
+  ...(state.offers ?? []).map((offered) => ({
+    description: "",
+    supportsEffort: Boolean(offered.supportedEffortLevels),
+    ...offered,
+  })),
   // A company can offer its own models through the settings its launcher adds.
   ...(given.modelPicker?.options ?? []).map((offered: Fields) => ({
     value: offered.model,

@@ -307,7 +307,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await search.click();
     await search.pressSequentially("Fixture model");
     await dialog.getByRole("button", { name: fixtureSearchHit, exact: true }).click();
-    await dialog.getByRole("button", { name: "High", exact: true }).click();
+    await dialog.getByLabel("Effort", { exact: true }).selectOption("high");
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(configuration).toContainText("Fixture model");
@@ -321,10 +321,7 @@ test("shared model and session reference pickers preserve composer input and foc
     await expect(configuration).toBeFocused();
     await page.keyboard.press("Space");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "High", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(dialog.getByLabel("Effort", { exact: true })).toHaveValue("high");
     await change.click();
     await search.pressSequentially("Fixture preset");
     await expect(search).toHaveValue("Fixture preset");
@@ -492,7 +489,8 @@ test("shared model and session reference pickers preserve composer input and foc
     await expect(chip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(reference).toBeVisible();
-    await reference.getByRole("button", { name: "High", exact: true }).click();
+    await reference.getByLabel("Effort", { exact: true }).selectOption("high");
+    await reference.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(chip).toContainText("high");
     // This edits only the reference, not the active configuration.
     await expect(configuration).not.toContainText("High");
@@ -525,7 +523,7 @@ test("shared model and session reference pickers preserve composer input and foc
       reference.getByRole("button", { name: fixtureSearchHit, exact: true }),
     ).toBeFocused();
     await page.keyboard.press("Enter");
-    await reference.getByRole("button", { name: "High", exact: true }).click();
+    await reference.getByLabel("Effort", { exact: true }).selectOption("high");
     await reference.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(richInput.getByRole("button", { name: /Edit model reference/ })).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();

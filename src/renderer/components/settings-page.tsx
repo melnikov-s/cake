@@ -355,7 +355,7 @@ export const SettingsPage = observer(function SettingsPage({
               <SettingsSection titleId="utility-model-title" title="Utility model">
                 <SettingsGroup>
                   <SettingsRow
-                    label="Model & reasoning"
+                    label="Model & effort"
                     description={
                       hasCustom
                         ? "Uses Pi for background tasks such as naming sessions."

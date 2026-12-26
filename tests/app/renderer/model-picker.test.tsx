@@ -7,6 +7,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import {
   configurationModel,
   configurationSnapshot,
+  effortLevels,
   renderChatConfiguration,
 } from "./chat-configuration-workflow-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -56,7 +57,7 @@ it("updates current and draft capabilities without recomputing provider groups",
   const dialog = within(screen.getByRole("dialog", { name: "Model configuration" }));
   const connected = configuration.connectedModelsByProvider;
   const all = configuration.modelsByProvider;
-  expect(dialog.getByRole("button", { name: "High" })).toBeDefined();
+  expect(effortLevels()).toEqual(["Off", "Medium", "High"]);
   expect(dialog.queryByRole("switch", { name: "Fast mode" })).toBeNull();
 
   const changed = configurationModel({
@@ -69,21 +70,22 @@ it("updates current and draft capabilities without recomputing provider groups",
   // Each evaluation of groupModels returns a fresh array, so reuse proves no recompute.
   expect(configuration.connectedModelsByProvider).toBe(connected);
   expect(configuration.modelsByProvider).toBe(all);
-  expect(dialog.queryByRole("button", { name: "High" })).toBeNull();
-  expect(dialog.getByRole("button", { name: "Max" })).toBeDefined();
+  // The session's level is gone from the model, so it is still shown but cannot be chosen again.
+  expect(effortLevels()).toEqual(["High (unavailable)", "Off", "Max"]);
   expect(dialog.getByRole("switch", { name: "Fast mode" })).toBeDefined();
 
   await fixture.user.click(dialog.getByRole("button", { name: "Change model" }));
   await fixture.user.click(dialog.getByRole("button", { name: "GPT-5 gpt-5" }));
-  await fixture.user.click(dialog.getByRole("button", { name: "Max" }));
+  await fixture.user.selectOptions(dialog.getByLabelText("Effort"), "max");
   expect(dialog.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", false);
   fixture.publish(configurationSnapshot("first", [model]));
   expect(configuration.connectedModelsByProvider).toBe(connected);
   expect(configuration.modelsByProvider).toBe(all);
-  expect(dialog.queryByRole("button", { name: "Max" })).toBeNull();
+  expect(effortLevels()).toEqual(["Max (unavailable)", "Off", "Medium", "High"]);
+  expect(dialog.getByText("Choose an effort level to continue.")).toBeDefined();
   expect(dialog.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
   expect(dialog.queryByRole("switch", { name: "Fast mode" })).toBeNull();
-  await fixture.user.click(dialog.getByRole("button", { name: "High" }));
+  await fixture.user.selectOptions(dialog.getByLabelText("Effort"), "high");
   expect(dialog.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", false);
 });
 
