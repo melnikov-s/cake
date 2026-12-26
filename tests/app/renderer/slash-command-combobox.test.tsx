@@ -58,6 +58,26 @@ describe("SlashCommandCombobox", () => {
     vi.useRealTimers();
   });
 
+  it("highlights a command when the pointer moves over it, not when the menu opens beneath it", () => {
+    act(() =>
+      root.render(
+        <SlashCommandCombobox
+          aria-label="Message"
+          commands={[command("help"), command("models")]}
+          value="/"
+          onValueChange={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      ),
+    );
+    const [first, second] = container.querySelectorAll('[role="option"]');
+    // React derives mouseenter from mouseover.
+    act(() => second!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    expect(first!.getAttribute("aria-selected")).toBe("true");
+    act(() => second!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
+    expect(second!.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("moves through commands with arrow keys and selects the active command with Enter", () => {
     const onValueChange = vi.fn();
     const onSubmit = vi.fn();

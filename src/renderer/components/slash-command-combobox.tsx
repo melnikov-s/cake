@@ -497,7 +497,8 @@ export function SlashCommandCombobox({
                   active={index === selectedIndex}
                   role="option"
                   aria-selected={index === selectedIndex}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  // Not enter: a menu opening under a resting pointer must keep its first choice.
+                  onMouseMove={() => setActiveIndex(index)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseFile(item)}
                   icon={
@@ -516,7 +517,7 @@ export function SlashCommandCombobox({
                   active={index === selectedIndex}
                   role="option"
                   aria-selected={index === selectedIndex}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  onMouseMove={() => setActiveIndex(index)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseCommand(command)}
                   icon={
