@@ -537,7 +537,9 @@ test("failed remote connection can retry and deliberately relaunch local, then s
     page = await application.firstWindow();
     await openSettings(page);
     await page.getByRole("button", { name: "Network & privacy", exact: true }).click();
-    await expect(page.getByText("Current host: This computer", { exact: true })).toBeVisible();
+    const backend = page.getByRole("region", { name: "Cake backend", exact: true });
+    await expect(backend.getByText("This computer", { exact: true })).toBeVisible();
+    await expect(backend.getByText("Running on this Mac", { exact: true })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Enable browser sharing" })).toBeVisible();
     await page.getByLabel("Cake server URL").fill(url.replace("ws:", "http:"));
     await application.evaluate(({ app, dialog }) => {

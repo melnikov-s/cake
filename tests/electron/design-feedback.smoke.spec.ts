@@ -39,6 +39,7 @@ async function renderFeedback(root: string) {
     platform: "node",
     format: "cjs",
     jsx: "automatic",
+    loader: { ".svg": "text" },
     outfile,
   });
   return (await promisify(execFile)(process.execPath, [outfile])).stdout;
@@ -166,14 +167,9 @@ for (const theme of ["light", "dark"] as const) {
         probe.remove();
         return color;
       });
-      expect(await warning.evaluate((element) => getComputedStyle(element).borderLeftColor)).toBe(
-        warningColor,
-      );
-      expect(
-        await fixture
-          .getByTestId("info")
-          .evaluate((element) => getComputedStyle(element).borderLeftColor),
-      ).not.toBe(warningColor);
+      // Warnings carry a coloured icon; information has the tint alone (5107159c).
+      await expect(warning.locator("svg")).toHaveCSS("color", warningColor);
+      await expect(fixture.getByTestId("info").locator("svg")).toHaveCount(0);
 
       // The actual shared Chat gauge must retain readable text on rest and hover.
       // Sessions with a context estimate use the shared context-usage control (001e44fe), whose
