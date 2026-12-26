@@ -12,7 +12,7 @@ Sources and subagents are supporting evidence, not required Project Sessions. Su
 
 Latest update is the single reader-facing snapshot beneath the title. Use the existing `description` field. Leave it empty if there is nothing useful to say yet. Replace the snapshot rather than appending when meaningful progress or evidence, a blocker or decision, or the next step changes.
 
-Ask what happened so far that matters now, what is happening or just changed, and what still needs to happen. These are prompts, not headings or required fields. Use plain language: ideally one or two sentences, no more than three. Omit anything that doesn’t orient the reader. Don’t repeat the title, narrate when the item will close, hedge with administrative filler, or paste history, raw task/session IDs, commit hashes or test inventories. Keep details in linked sessions or reports with meaningful link titles.
+Cover what still matters from earlier work, what is happening or just changed, and what remains, as plain statements without questions or headings. None of these is required. Use plain language: ideally one or two sentences, no more than three. Omit anything that doesn’t orient the reader. Don’t repeat the title, narrate when the item will close, hedge with administrative filler, or paste history, raw task/session IDs, commit hashes or test inventories. Keep details in linked sessions or reports with meaningful link titles.
 
 Example: “The report-card fix passed review. We just need to verify that the cards show the right source names.”
 
