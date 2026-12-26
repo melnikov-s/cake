@@ -16,31 +16,22 @@ export interface ScrollNavigatorMark {
 
 // Subscribe after the sibling list attaches. These signals only change when a
 // sticky heading or a scrollport edge is crossed, not on every scroll frame.
-function useNavigatorViewport(listRef: RefObject<LegendListRef | null>, lastStickyIndex: number) {
-  const [viewport, setViewport] = useState({ row: -1, atStart: true });
+function useActiveRow(listRef: RefObject<LegendListRef | null>, lastStickyIndex: number) {
+  const [activeRow, setActiveRow] = useState(-1);
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const update = () => {
-      const { activeStickyIndex, isAtStart, isAtEnd } = list.getState();
+      const { activeStickyIndex, isAtEnd } = list.getState();
       // A short final passage may never reach the sticky origin.
-      const row = isAtEnd ? lastStickyIndex : activeStickyIndex;
-      setViewport((previous) =>
-        previous.row === row && previous.atStart === isAtStart
-          ? previous
-          : { row, atStart: isAtStart },
-      );
+      setActiveRow(isAtEnd ? lastStickyIndex : activeStickyIndex);
     };
     const { listen } = list.getState();
-    const unsubscribe = [
-      listen("activeStickyIndex", update),
-      listen("isAtStart", update),
-      listen("isAtEnd", update),
-    ];
+    const unsubscribe = [listen("activeStickyIndex", update), listen("isAtEnd", update)];
     update();
     return () => unsubscribe.forEach((stop) => stop());
   }, [listRef, lastStickyIndex]);
-  return viewport;
+  return activeRow;
 }
 
 function rowContentBottom(row: HTMLElement) {
@@ -61,7 +52,8 @@ function rowContentBottom(row: HTMLElement) {
   return row.getBoundingClientRect().bottom - parseFloat(getComputedStyle(row).paddingBottom);
 }
 
-function useContentBelowFold(scroller: HTMLElement | null, lastItemKey: string) {
+function useContentBeyondView(scroller: HTMLElement | null, lastItemKey: string) {
+  const [above, setAbove] = useState(false);
   const [below, setBelow] = useState(false);
   useLayoutEffect(() => {
     const content = scroller?.querySelector(".transcript-content");
@@ -84,6 +76,8 @@ function useContentBelowFold(scroller: HTMLElement | null, lastItemKey: string) 
         const lastRow = scroller.querySelector<HTMLElement>(lastItem);
         if (lastRow) tail = rowContentBottom(lastRow);
       }
+      // The list's own offset counts rows added above even when nothing can scroll.
+      setAbove(scroller.scrollTop > 0.5);
       // Ignore subpixel layout rounding at the fold.
       setBelow(tail - fold > 0.5);
     };
@@ -106,7 +100,7 @@ function useContentBelowFold(scroller: HTMLElement | null, lastItemKey: string) 
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [lastItemKey, scroller]);
-  return below;
+  return { above, below };
 }
 
 function ScrollNavigatorEdge({ side, more }: { side: "top" | "bottom"; more: boolean }) {
@@ -159,12 +153,12 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   const stops = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
   const [capacity, setCapacity] = useState(0);
-  const { row, atStart } = useNavigatorViewport(listRef, lastStickyIndex);
-  const contentBelowFold = useContentBelowFold(scroller, lastItemKey);
+  const row = useActiveRow(listRef, lastStickyIndex);
+  const { above, below } = useContentBeyondView(scroller, lastItemKey);
   // Reaching a loaded edge is not reaching the conversation boundary when there
   // are messages beyond it. Browsing stops does not move the transcript at all.
-  const moreAbove = hasEarlier || !atStart;
-  const moreBelow = hasNewer || contentBelowFold;
+  const moreAbove = hasEarlier || above;
+  const moreBelow = hasNewer || below;
   useLayoutEffect(() => {
     if (!stops.current || !measure.current) return;
     const space = stops.current;
