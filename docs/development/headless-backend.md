@@ -97,6 +97,8 @@ close its active WebSockets immediately. Turning sharing off or restarting Cake 
 all sessions; accepted agent work is not cancelled. Access administration is available
 only through host desktop controls, not network RPC. Approved accounts nevertheless have
 full agent execution authority, so they must be trusted with the host itself.
+A second cookie, which the page can read, identifies the account by a hash of its email. It grants
+nothing. The page uses it to never send a waiting message that another account wrote.
 
 The authentication boundary runs before all application assets, resource routes and RPC
 upgrades. Only the Google login page, the callback, its failure pages, the web app manifest and
@@ -195,8 +197,9 @@ this setup, check on your actual iOS Safari or Android Chrome device:
   quitting Cake disconnects it. Test proxy-auth expiry/sign-in and denied access separately.
 
 When the page returns to the foreground it checks its connection and replaces one that does not
-answer within 5 seconds. Drafts and waiting messages belong to the tab: they survive a reload,
-but closing the tab or clearing site data discards them. This is not offline editing.
+answer within 5 seconds. Drafts belong to the tab: they survive a reload, but not closing it.
+Waiting messages belong to the browser and survive that too. Clearing site data discards both.
+This is not offline editing.
 
 ## Standalone build and launch
 
@@ -402,7 +405,10 @@ Browser serving allows exact same-origin WebSocket access by default. An explici
 browser features outside loopback.
 
 Each browser tab keeps its own navigation and unsent drafts in `sessionStorage` across
-refreshes; closing the tab ends that state. Explicitly saved Draft records are shared
+refreshes; closing the tab, or an app opened from the Home Screen, ends that state. Messages that
+Cake does not have yet are kept in `localStorage`, and their files in IndexedDB. An open page sends
+its own; when it closes, the page the person looks at next continues with them. On plain HTTP they
+are lost with the page. Explicitly saved Draft records are shared
 backend data. Native-only capabilities such as embedded Browser/CDP remain desktop-only.
 
 ### Browser VS Code behind HTTPS
@@ -492,12 +498,18 @@ paths do not. The editor listener serves only active editor leases, not app asse
   again under that ID, and the backend recognises one it already has, also after a restart.
   This covers prompts, queued messages, steering, edits and the first message of a new session
   or side chat. **Take back** returns a waiting message to the composer unless it arrived.
+- The browser keeps a message from the moment the composer clears. If the page closes while a
+  message is still cleaned up or its session loads, the next page sends it as it was written. The
+  first message of a new session comes back instead if its session was not requested yet.
+- A refused message returns to its composer, below newer text. While its chat is closed or gone, a
+  notice shows its text to copy or discard.
 - Other changes, such as deleting or merging, wait up to 15 seconds for a connection and are
   never repeated. One whose answer was lost says so where it was started. Nothing else is blocked.
 - An uncertain saved-Draft activation requires transcript inspection and explicit recovery, not
   an automatic second activation.
 - One notice reports the connection: reconnecting, offline or signed out. It appears after
-  4 seconds. An expired sign-in keeps waiting messages and offers **Sign in**.
+  4 seconds. An expired sign-in keeps waiting messages for the same Google account and offers
+  **Sign in**. **Sign out of Cake** deletes them, and asks first.
 - A page keeps the pieces of large chats it received and names them when it reconnects, so the
   backend sends only what changed. A restart of the page starts without them.
 - The backend logs **Browser connected** and **Browser disconnected** with the close code, cause,

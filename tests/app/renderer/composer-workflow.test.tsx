@@ -223,7 +223,7 @@ describe("Chat composer workflow", () => {
     );
   });
 
-  it("does not replace the next draft or editor context when an in-flight send fails", async () => {
+  it("keeps the next draft and editor context, and adds the text of an in-flight send that fails", async () => {
     let reject!: (error: Error) => void;
     const pending = new Promise<TurnId>((_resolve, fail) => {
       reject = fail;
@@ -243,13 +243,13 @@ describe("Chat composer workflow", () => {
       await pending.catch(() => undefined);
     });
     expect(await screen.findByText("Send failed")).toBeDefined();
-    expect(input().value).toBe("Next message");
+    expect(input().value).toBe("Next message\n\nFirst message");
     expect(screen.getAllByRole("button", { name: /^Remove Pasted text/ })).toHaveLength(2);
     expect(screen.getByRole("button", { name: /Remove.*next.ts/ })).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
     expect(prompt.mock.calls[1]?.[0]).toMatchObject({
-      text: "Next message",
+      text: "Next message\n\nFirst message",
       attachments: expect.arrayContaining([
         textAttachment("next"),
         textAttachment("sent"),

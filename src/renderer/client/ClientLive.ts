@@ -361,6 +361,27 @@ export function makeClient(
   const commands = <Group extends keyof CakeIpcClientService>(group: Group) =>
     makeCommandGroup(group, execute);
   const senders = makeMessageSenders(withClient, withAttachments);
+  /** Runs a request of the outbox, which repeats it itself when it was not answered. */
+  const repeatable = <Success, Failure>(
+    operation: CakeOperation,
+    effect: Effect.Effect<Success, Failure, CakeIpcClient>,
+  ) =>
+    recorded(operation, effect, (traced) =>
+      runtime
+        .execute(
+          traced.pipe(
+            // The server stopped before it answered, for example to restart.
+            Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
+              Effect.fail(new ConnectionLostError(operation, "Interrupted by the server")),
+            ),
+          ),
+        )
+        .catch((error: unknown) => {
+          throw isConnectionLoss(error)
+            ? new ConnectionLostError(operation, error)
+            : clientError(operation, error);
+        }),
+    );
   const outbox =
     host &&
     mount(
@@ -372,28 +393,17 @@ export function makeClient(
           const send = senders[operation] as (
             input: OutgoingMessage["input"],
           ) => Effect.Effect<MessageAnswer, unknown, CakeIpcClient>;
-          return runtime
-            .execute(
-              send({ ...input, clientId: id }).pipe(
-                // The server stopped before it answered, for example to restart.
-                Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
-                  Effect.fail(new ConnectionLostError(operation, "Interrupted by the server")),
-                ),
-              ),
-            )
-            .catch((error: unknown) => {
-              throw isConnectionLoss(error)
-                ? new ConnectionLostError(operation, error)
-                : clientError(operation, error);
-            });
+          return repeatable(operation, send({ ...input, clientId: id }));
         },
         check: (sessionId, messageId) =>
-          execute("sessionChats.checkMessage", (client) =>
-            client.sessionChats.checkMessage({ sessionId, messageId }),
+          repeatable(
+            "sessionChats.checkMessage",
+            withClient((client) => client.sessionChats.checkMessage({ sessionId, messageId })),
           ),
         withdraw: (sessionId, messageId) =>
-          execute("sessionChats.withdrawMessage", (client) =>
-            client.sessionChats.withdrawMessage({ sessionId, messageId }),
+          repeatable(
+            "sessionChats.withdrawMessage",
+            withClient((client) => client.sessionChats.withdrawMessage({ sessionId, messageId })),
           ),
         connectionLost: isConnectionLoss,
       }),

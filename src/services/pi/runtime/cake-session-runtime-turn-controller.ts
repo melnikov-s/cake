@@ -70,14 +70,8 @@ export interface CakeSessionRuntimeTurnController {
     internal?: InternalInput,
     resumeQueue?: boolean,
   ) => Promise<void>;
-  readonly editMessage: (
-    entryId: string,
-    text: string,
-    attachments: Attachment[],
-    renderUserMessageAsMarkdown: boolean,
-    presentationMode?: ProjectSessionPresentationMode,
-    responseMode?: ConversationResponseMode,
-  ) => Promise<void>;
+  /** Rewinds to before the last user message, so a new prompt replaces it. */
+  readonly beginEdit: (entryId: string, attachments: Attachment[]) => Promise<void>;
   readonly compact: (instructions?: string) => Promise<void>;
   readonly compactIfIdle: (instructions?: string) => Promise<IdleCompactionResult>;
   readonly toolPruneIfIdle: (compact: () => Promise<void>) => Promise<IdleCompactionResult>;
@@ -274,18 +268,6 @@ export function createCakeSessionRuntimeTurnController(input: {
     source: "interactive",
     expandPromptTemplates: input.allowInputCommands,
   } as const;
-  const deliverPrompt = (
-    content: string,
-    images: ReturnType<typeof imageContent>,
-    renderUserMessageAsMarkdown: boolean,
-    generation: number,
-  ) =>
-    input.deliverTrackedUserMessage(content, renderUserMessageAsMarkdown, () =>
-      input.withResponseRetries(() => {
-        assertNotAborted(generation);
-        return session.prompt(content, { ...promptOptions, images });
-      }),
-    );
 
   // Delivers messages that were submitted while compaction held the session.
   // Pi's prompt operation atomically starts an idle session or applies the
@@ -580,14 +562,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     }
   };
 
-  const editMessage = async (
-    entryId: string,
-    text: string,
-    attachments: Attachment[],
-    renderUserMessageAsMarkdown: boolean,
-    presentationMode?: ProjectSessionPresentationMode,
-    responseMode?: ConversationResponseMode,
-  ) => {
+  const beginEdit = async (entryId: string, attachments: Attachment[]) => {
     assertActive();
     assertImageSupport(attachments);
     if (abortCleanup || session.isStreaming || isCompacting())
@@ -604,12 +579,6 @@ export function createCakeSessionRuntimeTurnController(input: {
     assertNotAborted(generation);
     await input.emitSnapshot();
     assertNotAborted(generation);
-    await deliverPrompt(
-      contentForPresentation(text, attachments, "prompt", presentationMode, responseMode),
-      imageContent(attachments),
-      renderUserMessageAsMarkdown,
-      generation,
-    );
   };
 
   const reconcileContents = (
@@ -1050,10 +1019,10 @@ export function createCakeSessionRuntimeTurnController(input: {
         admitted();
       }
     },
-    async editMessage(...args) {
+    async beginEdit(...args) {
       promptOperations++;
       try {
-        await editMessage(...args);
+        await beginEdit(...args);
       } finally {
         promptOperations--;
       }

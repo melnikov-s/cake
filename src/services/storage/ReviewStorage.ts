@@ -55,6 +55,7 @@ export interface ReviewStorageService {
     workingDirectory: string,
     sessionId: string,
     anchor: ReviewAnchor,
+    id?: string,
   ) => Effect.Effect<ReviewThreadRecord, ReviewStorageError>;
   /** Atomically returns the existing thread for an anchor path or creates it. */
   readonly ensureDiscussion: (

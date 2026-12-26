@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import type { Attachment } from "../../contracts/conversations/session-contract";
 
 export const MessageOperation = Schema.Literals([
@@ -24,18 +24,40 @@ const SavedMessage = Schema.Struct({
   recalled: Schema.Boolean,
   /** Cake refused it, and the person has not seen that yet. */
   refusal: Schema.optionalKey(Schema.String),
-  /** The request without its files, which are too large for the tab's storage. */
+  /** Its chat was still preparing it. */
+  held: Schema.optionalKey(Schema.Literals(["send", "return"])),
+  /** The request without its files, which are too large for this storage. */
   input: Schema.Record(Schema.String, Schema.Unknown),
   files: Schema.Boolean,
 });
 export interface SavedMessage extends Schema.Schema.Type<typeof SavedMessage> {}
 
+const StoredMessage = Schema.fromJsonString(
+  Schema.Struct({
+    ...SavedMessage.fields,
+    /** The page that sends it. */
+    owner: Schema.String,
+    /** Who wrote it. Nobody else may send it. */
+    account: Schema.String,
+  }),
+);
+type StoredMessage = Schema.Schema.Type<typeof StoredMessage>;
+
 /** The content of one attachment: an image's data, or a file chosen in this browser. */
 type StoredFile = { readonly data: string } | { readonly path: string; readonly file: Blob };
 
 export interface OutboxStorage {
-  load(): SavedMessage[];
-  save(messages: readonly SavedMessage[]): void;
+  /**
+   * `take` receives the messages of pages that are gone, now and whenever another page goes away.
+   * `drop` names a message that another page took or that a sign-out removed.
+   */
+  connect(page: { take(messages: readonly SavedMessage[]): void; drop(id: string): void }): void;
+  put(message: SavedMessage): void;
+  remove(id: string): void;
+  /** Removes every message of this account, also those of other open pages. */
+  clear(): Promise<void>;
+  /** How many messages of this account Cake does not have yet, in all open pages. */
+  waiting(): number;
   putFiles(id: string, attachments: readonly Attachment[]): Promise<void>;
   /** The attachments with their content, or undefined if any of it is gone. */
   restoreFiles(
@@ -45,11 +67,9 @@ export interface OutboxStorage {
   removeFiles(id: string): Promise<void>;
 }
 
-const KEY = "cake.browser.outbox.v1";
+const KEY = "cake.browser.message.";
 const DATABASE = "cake-outbox";
 const FILES = "files";
-/** A closed tab cannot clean up after itself. */
-const FILES_EXPIRE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const isBrowserFile = (attachment: Attachment) =>
   attachment.kind === "file" && attachment.path.startsWith("browser-file:");
@@ -72,44 +92,116 @@ const open = () => {
   return request(opening);
 };
 
+/** Held by an open page for as long as it sends its messages. */
+const lockOf = (owner: string) => `cake.outbox.${owner}`;
+
+const stored = () => {
+  try {
+    return Object.keys(localStorage).flatMap((key) => {
+      if (!key.startsWith(KEY)) return [];
+      const message = Schema.decodeUnknownOption(StoredMessage)(localStorage.getItem(key));
+      return Option.toArray(message);
+    });
+  } catch {
+    // The browser blocks site data. Messages still go out from this page.
+    return [];
+  }
+};
+const forget = (id: string) => {
+  try {
+    localStorage.removeItem(KEY + id);
+  } catch {
+    // Nothing could be stored either.
+  }
+};
+
 /**
- * Keeps unsent messages of this tab across a reload. Their text is saved before the send returns:
- * iOS can discard a page at any moment without telling it. Files follow in IndexedDB.
+ * Keeps unsent messages of this browser while its pages come and go. iOS can discard a page at any
+ * moment, and empties sessionStorage when it closes an app opened from the Home Screen, so the text
+ * is in localStorage before the send returns. Files follow in IndexedDB.
+ *
+ * Each message belongs to one page. A page holds a lock while it is open; the page the person looks
+ * at waits for the locks of the others and takes over what they leave behind.
  */
-export function browserOutboxStorage(files: {
-  get(path: string): Blob;
-  restore(path: string, file: Blob, name: string): void;
-}): OutboxStorage {
+export function browserOutboxStorage(
+  files: {
+    get(path: string): Blob;
+    restore(path: string, file: Blob, name: string): void;
+  },
+  account: string,
+): OutboxStorage {
+  const owner = crypto.randomUUID();
+  const mine = () => stored().filter((message) => message.account === account);
+  const write = (message: StoredMessage) => {
+    try {
+      localStorage.setItem(KEY + message.id, Schema.encodeSync(StoredMessage)(message));
+    } catch {
+      // The storage is full or blocked. The message still goes out from this page.
+    }
+  };
   const database = open().then(async (db) => {
     const store = db.transaction(FILES, "readwrite").objectStore(FILES);
-    const expired = (await request(store.getAllKeys())).filter(
-      (key) => Number(String(key).split(" ")[0]) < Date.now() - FILES_EXPIRE_MS,
-    );
-    for (const key of expired) store.delete(key);
+    const keys = await request(store.getAllKeys());
+    for (const key of keys) if (localStorage.getItem(KEY + String(key)) === null) store.delete(key);
     return db;
   });
   database.catch(() => undefined);
-  const keyFor = async (store: IDBObjectStore, id: string) =>
-    (await request(store.getAllKeys())).find((key) => String(key).endsWith(` ${id}`));
+  const filesStore = async (mode: IDBTransactionMode) =>
+    (await database).transaction(FILES, mode).objectStore(FILES);
   return {
-    load: () => {
-      try {
-        const saved = sessionStorage.getItem(KEY);
-        return saved
-          ? [...Schema.decodeUnknownSync(Schema.Array(SavedMessage))(JSON.parse(saved))]
-          : [];
-      } catch {
-        return [];
-      }
+    connect: ({ take, drop }) => {
+      const { locks } = navigator;
+      let closePage = () => {};
+      const openPage = () =>
+        void locks.request(lockOf(owner), () => new Promise<void>((done) => (closePage = done)));
+      const awaited = new Set<string>();
+      let hidden = new AbortController();
+      const takeOver = () => {
+        if (document.visibilityState !== "visible") return;
+        const left = mine().sort((one, other) => one.at - other.at);
+        for (const { owner: other } of left) {
+          if (other === owner || awaited.has(other)) continue;
+          awaited.add(other);
+          void locks
+            .request(lockOf(other), { signal: hidden.signal }, () => {
+              const messages = mine()
+                .filter((message) => message.owner === other)
+                .sort((one, next) => one.at - next.at);
+              for (const message of messages) write({ ...message, owner });
+              take(messages.map(({ owner: _owner, account: _account, ...message }) => message));
+            })
+            .catch(() => undefined)
+            .finally(() => awaited.delete(other));
+        }
+      };
+      openPage();
+      takeOver();
+      window.addEventListener("pagehide", () => closePage());
+      window.addEventListener("pageshow", ({ persisted }) => {
+        if (!persisted) return;
+        openPage();
+        // Another page may have continued with these messages while this one was away.
+        for (const message of stored()) if (message.owner !== owner) drop(message.id);
+      });
+      window.addEventListener("storage", ({ key, newValue }) => {
+        if (key?.startsWith(KEY) && newValue === null) drop(key.slice(KEY.length));
+        takeOver();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") return takeOver();
+        hidden.abort();
+        hidden = new AbortController();
+      });
     },
-    save: (messages) => {
-      try {
-        if (messages.length) sessionStorage.setItem(KEY, JSON.stringify(messages));
-        else sessionStorage.removeItem(KEY);
-      } catch {
-        // The tab's storage is full. The message still goes out from this page.
-      }
+    put: (message) => write({ ...message, owner, account }),
+    remove: forget,
+    clear: async () => {
+      const ids = mine().map(({ id }) => id);
+      for (const id of ids) forget(id);
+      const store = await filesStore("readwrite");
+      for (const id of ids) store.delete(id);
     },
+    waiting: () => mine().length,
     putFiles: async (id, attachments) => {
       const content = attachments.map((attachment): StoredFile | undefined =>
         attachment.kind === "image"
@@ -118,36 +210,26 @@ export function browserOutboxStorage(files: {
             ? { path: attachment.path, file: files.get(attachment.path) }
             : undefined,
       );
-      const db = await database;
-      await request(
-        db.transaction(FILES, "readwrite").objectStore(FILES).put(content, `${Date.now()} ${id}`),
-      );
+      await request((await filesStore("readwrite")).put(content, id));
     },
     restoreFiles: async (id, attachments) => {
-      const store = (await database).transaction(FILES).objectStore(FILES);
-      const key = await keyFor(store, id);
       // SAFETY: only putFiles writes to this store, in this shape.
-      const content =
-        key === undefined
-          ? undefined
-          : ((await request(store.get(key))) as (StoredFile | undefined)[] | undefined);
+      const content = (await request((await filesStore("readonly")).get(id))) as
+        | (StoredFile | undefined)[]
+        | undefined;
       const restored: Attachment[] = [];
       for (const [index, attachment] of attachments.entries()) {
-        const stored = content?.[index];
+        const kept = content?.[index];
         if (!hasContent(attachment)) restored.push(attachment);
-        else if (attachment.kind === "image" && stored && "data" in stored)
-          restored.push({ ...attachment, data: stored.data });
-        else if (attachment.kind === "file" && stored && "file" in stored) {
-          files.restore(stored.path, stored.file, attachment.name);
+        else if (attachment.kind === "image" && kept && "data" in kept)
+          restored.push({ ...attachment, data: kept.data });
+        else if (attachment.kind === "file" && kept && "file" in kept) {
+          files.restore(kept.path, kept.file, attachment.name);
           restored.push(attachment);
         } else return undefined;
       }
       return restored;
     },
-    removeFiles: async (id) => {
-      const store = (await database).transaction(FILES, "readwrite").objectStore(FILES);
-      const key = await keyFor(store, id);
-      if (key !== undefined) store.delete(key);
-    },
+    removeFiles: async (id) => void (await filesStore("readwrite")).delete(id),
   };
 }

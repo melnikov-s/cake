@@ -260,8 +260,10 @@ it("retries an edited Project Session prompt", async () => {
   const editMessage = vi
     .fn<Client["sessionChats"]["editMessage"]>()
     .mockRejectedValueOnce(new Error("Edit unavailable"))
-    .mockImplementationOnce(async ({ text }) => {
-      fixture.publish({ parts: [{ ...originalUserPart, text }, stoppedAssistant] });
+    .mockImplementationOnce(async ({ text, clientId }) => {
+      const turnId = TurnId.make(clientId!);
+      fixture.publish({ parts: [{ ...originalUserPart, text, turnId }, stoppedAssistant] });
+      return turnId;
     });
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>();
   const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");

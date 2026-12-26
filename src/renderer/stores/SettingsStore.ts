@@ -21,6 +21,7 @@ import type { ProjectSessionStore } from "./ProjectSessionStore";
 import { McpSettingsStore } from "./McpSettingsStore";
 import { LocalMcpSettingsStore } from "./LocalMcpSettingsStore";
 import { ResourceUseStore } from "./ResourceUseStore";
+import { SignOutStore } from "./SignOutStore";
 import { WidgetPackageSettingsStore } from "./WidgetPackageSettingsStore";
 import type { CakeChatSessionStore } from "./CakeChatSessionStore";
 import { UtilityModelSettingsStore } from "./UtilityModelSettingsStore";
@@ -114,6 +115,9 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     return createStore(McpSettingsStore, {
       projectSession: () => this.props.mcpProjectSession(),
     });
+  }
+  @child get signOut(): SignOutStore {
+    return createStore(SignOutStore);
   }
   @child get localMcp(): LocalMcpSettingsStore {
     return createStore(LocalMcpSettingsStore);

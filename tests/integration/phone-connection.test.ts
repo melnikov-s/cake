@@ -5,7 +5,6 @@ import { devices, expect as browserExpect, webkit, type Page } from "@playwright
 import { Effect } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
-import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
 import { sessionChatHandlers } from "../../src/ipc/server/SessionChatHandlers";
 import { browserRail, openBrowserSession } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
@@ -45,7 +44,7 @@ const onPhone = (use: (setup: Setup) => Promise<void>) => () =>
         await answered(page, "first");
         await use({ ...cake, network, page }).catch(async (error: unknown) => {
           // Shows what the person would have seen.
-          await page.screenshot({ path: `${shots}/failure.png` });
+          await page.screenshot({ path: `${shots}/failure.png` }).catch(() => undefined);
           throw error;
         });
       });
@@ -160,7 +159,157 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
   );
 
   it(
-    "delivers once across a backend restart",
+    "sends waiting messages after the app was closed and opened again",
+    onPhone(async (setup) => {
+      const { network, page, model, openAgain } = setup;
+      network.conditions.silentDown = true;
+      await send(page, "arrived");
+      await browserExpect.poll(() => model.questions.includes("arrived")).toBe(true);
+      network.conditions.offline = true;
+      network.cut();
+      network.conditions.silentDown = false;
+      await send(page, "waited");
+      await browserExpect(page.getByText("Waiting to send").first()).toBeVisible();
+      await page.close();
+      const reopened = await openAgain(page);
+      await browserExpect(reopened.getByText("Waiting to send").first()).toBeVisible();
+      network.conditions.offline = false;
+      await answered(reopened, "waited");
+      await expectOnce({ ...setup, page: reopened }, ["arrived", "waited"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "sends the messages of two tabs once, also when one of them is closed",
+    onPhone(async (setup) => {
+      const { network, page, model, openAgain, transcript } = setup;
+      const other = await openAgain(page);
+      await browserExpect(other.getByText("Done first.")).toBeVisible();
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "one");
+      await send(other, "two");
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(1);
+      await browserExpect(other.getByText("Waiting to send")).toHaveCount(1);
+      await other.close();
+      // The tab that is left shows and sends what the closed one kept.
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(2);
+      network.conditions.offline = false;
+      await answered(page, "one");
+      await answered(page, "two");
+      const sent = (await transcript(CAKE_CHAT_SESSION_ID)).filter(({ role }) => role === "user");
+      expect(sent.map(({ text }) => text).toSorted()).toEqual([
+        "Question first",
+        "Question one",
+        "Question two",
+      ]);
+      expect(model.questions.filter((item) => item === "one" || item === "two")).toHaveLength(2);
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+      await browserExpect(composerOf(page)).toHaveValue("");
+    }),
+    90_000,
+  );
+
+  it(
+    "keeps waiting messages of an expired sign-in for the same account only",
+    onPhone(async (setup) => {
+      const { network, page, stop, transcript } = setup;
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "private");
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      await (
+        await stop()
+      )();
+      network.conditions.offline = false;
+      const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+      await signIn.click();
+      await page.getByRole("button", { name: "Use another account" }).click();
+      await browserExpect(composerOf(page)).toBeVisible();
+      await send(page, "guest");
+      await answered(page, "guest");
+      const sent = async () => JSON.stringify(await transcript(CAKE_CHAT_SESSION_ID));
+      expect(await sent()).not.toContain("Question private");
+      await browserExpect(page.getByText("Question private")).toHaveCount(0);
+
+      await page.goto(new URL("/auth/login", page.url()).href);
+      await page.getByRole("button", { name: "Sign in with Google" }).click();
+      await answered(page, "private");
+      expect(await sent()).toContain("Question private");
+    }),
+    90_000,
+  );
+
+  it(
+    "deletes waiting messages on sign-out, after a warning",
+    onPhone(async (setup) => {
+      const { network, page, transcript } = setup;
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "deleted");
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      const rail = await browserRail(page);
+      await rail.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("combobox", { name: "Settings section" }).selectOption("network");
+      const signOut = page.getByRole("button", { name: "Sign out of Cake" });
+      await signOut.click();
+      const warning = page.getByRole("alertdialog", { name: "Delete 1 unsent message?" });
+      await browserExpect(warning).toBeVisible();
+      await pause(400);
+      await page.screenshot({ path: `${shots}/sign-out.png` });
+      await warning.getByRole("button", { name: "Cancel" }).click();
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).toContain("Question deleted");
+      await signOut.click();
+      await warning.getByRole("button", { name: "Delete and sign out" }).click();
+      await browserExpect(page.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+        "Question deleted",
+      );
+      network.conditions.offline = false;
+      await page.getByRole("button", { name: "Sign in with Google" }).click();
+      await send(page, "after");
+      await answered(page, "after");
+      expect(JSON.stringify(await transcript(CAKE_CHAT_SESSION_ID))).not.toContain("deleted");
+    }),
+    90_000,
+  );
+
+  it(
+    "shows a message that cannot go to its chat anymore, to copy or discard",
+    onPhone(async (setup) => {
+      const { network, page } = setup;
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "orphaned");
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      // As if its session had been deleted on the computer in the meantime.
+      await page.evaluate((sessionId) => {
+        const key = Object.keys(localStorage).find((item) => item.includes("message"))!;
+        const saved = JSON.parse(localStorage.getItem(key)!);
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...saved, sessionId, input: { ...saved.input, sessionId } }),
+        );
+      }, randomUUID());
+      await page.reload();
+      network.conditions.offline = false;
+      const notice = page.getByRole("status").filter({ hasText: "A message was not sent" });
+      await browserExpect(notice).toContainText("Question orphaned", { timeout: 15_000 });
+      await page.screenshot({ path: `${shots}/not-sent.png` });
+      await page.reload();
+      await browserExpect(notice).toContainText("Question orphaned");
+      await notice.getByRole("button", { name: "Discard" }).click();
+      await browserExpect(notice).toHaveCount(0);
+      await page.reload();
+      await browserExpect(composerOf(page)).toBeVisible();
+      await browserExpect(notice).toHaveCount(0);
+    }),
+    90_000,
+  );
+
+  it(
+    "sends what waited through a backend restart and a new sign-in",
     onPhone(async (setup) => {
       const { network, page, model, stop } = setup;
       network.conditions.silentDown = true;
@@ -276,36 +425,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
   );
 
   it(
-    "recognises a repeated message although its record is missing",
-    onPhone(async (setup) => {
-      const { request, transcript, forgetDeliveries, cakeChats, project, projectChatId } = setup;
-      const message = (question: string, sessionId: string = randomUUID()) => ({
-        sessionId,
-        text: `Question ${question}`,
-        attachments: [],
-        renderUserMessageAsMarkdown: false,
-        clientId: randomUUID(),
-      });
-      const prompt = message("prompted", CAKE_CHAT_SESSION_ID);
-      const chat = { ...message("chat", projectChatId), newSession: {} };
-      const session = { ...message("session"), workingDirectory: project };
-      const sends = [
-        [prompt, () => request(sessionChatHandlers["sessionChats.prompt"](prompt))],
-        [chat, () => request(cakeChats["cakeChats.start"](chat))],
-        [session, () => request(projectSessionHandlers["projectSessions.start"](session))],
-      ] as const;
-      for (const [{ sessionId, clientId, text }, deliver] of sends) {
-        expect(await deliver()).toBe(clientId);
-        forgetDeliveries();
-        expect(await deliver()).toBe(clientId);
-        const copies = (await transcript(sessionId)).filter((item) => item.text === text);
-        expect(copies).toHaveLength(1);
-      }
-    }),
-    90_000,
-  );
-
-  it(
     "takes a waiting message back, but only if Cake does not have it",
     onPhone(async (setup) => {
       const { network, page, model } = setup;
@@ -332,6 +451,17 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await answered(page, "had");
       await expectOnce(setup, ["had"]);
       expect(model.questions).not.toContain("unsent");
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "one");
+      await send(page, "two");
+      await composerOf(page).fill("Newer text");
+      const takeBack = page.getByRole("button", { name: "Take back" });
+      await takeBack.first().click();
+      await takeBack.first().click();
+      await browserExpect(composerOf(page)).toHaveValue(
+        "Newer text\n\nQuestion one\n\nQuestion two",
+      );
     }),
     90_000,
   );
@@ -355,7 +485,7 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
           .getByRole("dialog", { name: "New session", exact: true })
           .getByRole("option", { name: /^project(?: |$)/i })
           .click();
-        await browserExpect(page.getByText("Answering")).toHaveCount(0);
+        await browserExpect(page.getByText("What should we build in")).toBeVisible();
         breakNetwork();
         await pause(500);
         await send(page, question);
@@ -384,6 +514,22 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await openBrowserSession(page, unstarted);
       await answered(page, "unstarted");
       await expectOneTurn(unstarted, "unstarted");
+      for (const reload of [false, true]) {
+        const [one, two] = reload ? ["three", "four"] : ["one", "two"];
+        const both = await start(one!, () => {
+          network.conditions.offline = true;
+          network.cut();
+        });
+        await send(page, two!);
+        await browserExpect(page.getByText("Waiting to send")).toHaveCount(2);
+        if (reload) await page.reload();
+        network.conditions.offline = false;
+        if (reload) await openBrowserSession(page, both);
+        await answered(page, two!);
+        const sent = (await transcript(both)).filter(({ role }) => role === "user");
+        expect(sent.map(({ text }) => text)).toEqual([`Question ${one}`, `Question ${two}`]);
+        await browserExpect(composerOf(page)).toHaveValue("");
+      }
       await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
       await browserExpect(page.getByRole("alert")).toHaveCount(0);
     }),

@@ -291,6 +291,7 @@ export const editMessage = Effect.fn("Conversations.editMessage")(function* <E, 
   renderUserMessageAsMarkdown: boolean,
   presentationMode?: ProjectSessionPresentationMode,
   responseMode?: ConversationResponseMode,
+  turnId?: string,
 ) {
   yield* use(acquisition, (handle) =>
     handle.editMessage(
@@ -300,6 +301,7 @@ export const editMessage = Effect.fn("Conversations.editMessage")(function* <E, 
       renderUserMessageAsMarkdown,
       presentationMode,
       responseMode,
+      turnId,
     ),
   );
 });

@@ -785,6 +785,7 @@ export const editMessage = Effect.fn("SessionChats.editMessage")(function* (
   input: SessionChatPromptInput & { readonly entryId: string },
 ) {
   const handle = yield* acquire(input.sessionId);
+  const turnId = TurnId.make(input.clientId ?? crypto.randomUUID());
   yield* editConversationMessage(
     Effect.succeed(handle),
     input.entryId,
@@ -799,8 +800,10 @@ export const editMessage = Effect.fn("SessionChats.editMessage")(function* (
     input.renderUserMessageAsMarkdown,
     input.presentationMode,
     input.responseMode,
+    turnId,
   ).pipe(asError("editMessage"));
   yield* handle.publishSessionChanged().pipe(asError("editMessage"));
+  return turnId;
 });
 
 export const setUserMessageMarkdown = Effect.fn("SessionChats.setUserMessageMarkdown")(function* (

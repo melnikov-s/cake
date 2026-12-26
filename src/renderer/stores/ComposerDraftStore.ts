@@ -201,9 +201,10 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
   }
 
   restoreAfterFailure(text: string, attachments: readonly Attachment[]) {
-    if (!this.text.trim()) {
+    // Several messages can come back, also to a composer the person already types in.
+    if (text) {
       this.inputHistoryRevision += 1;
-      this.text = text;
+      this.text = this.text.trim() ? `${this.text.trimEnd()}\n\n${text}` : text;
     }
     for (const attachment of attachments) {
       if (attachment.kind === "annotation") this.annotationDraft.append(attachment.annotations);

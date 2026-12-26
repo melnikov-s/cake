@@ -365,6 +365,13 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
     input.configuration ??
     integrationDefault(cakeModelCatalog((yield* ApplicationState).snapshot()));
   const integration = yield* validateCreation(input.sessionId, location, configuration);
+  // A window sends every message this way until it knows that the session has started. Creating it
+  // again would leave two transcripts under one ID.
+  const started =
+    (yield* (yield* SessionArchiveStorage)
+      .locate(input.sessionId, archiveLocation(location))
+      .pipe(asError("start"))) !== undefined;
+  if (started) yield* restoreIfResolved({ sessionId: input.sessionId });
   // Validate every selected input before creating/naming a session.
   const attachments = yield* prepareTaskInputs(input.sessionId, false, input.attachments).pipe(
     asError("start"),
@@ -409,16 +416,23 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
           ),
         }
       : undefined;
-    const handle = yield* acquireTarget(location, input.sessionId, true, configuration, creation);
+    // A bound integration session can exist without a message. Its binding decides how it opens.
+    const handle = yield* started && integration === "pi"
+      ? acquireTarget(location, input.sessionId, false)
+      : acquireTarget(location, input.sessionId, true, configuration, creation);
+    const current = started ? yield* handle.snapshot().pipe(asError("start")) : undefined;
+    // An earlier start can also have failed before its message was accepted.
+    const continued = Boolean(current?.parts.length);
     if (input.labelIds?.length)
       yield* setProjectSessionLabels(location.projectPath, input.sessionId, input.labelIds).pipe(
         asError("start"),
       );
     // Named integrations receive the initial selection at create/open.
     // A later change requires the optional configure capability.
-    if (integration === "pi" && configuration)
+    if (integration === "pi" && configuration && !continued)
       yield* handle.applyConfiguration(configuration).pipe(asError("start"));
-    if (input.name?.trim()) yield* handle.rename(input.name.trim()).pipe(asError("start"));
+    if (input.name?.trim() && !continued)
+      yield* handle.rename(input.name.trim()).pipe(asError("start"));
     const turnId = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const acceptedTurn = yield* restore(
@@ -432,7 +446,7 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
               )
             : handle.submit({
                 turnId: input.clientId,
-                delivery: "prompt",
+                delivery: current?.streaming ? "follow-up" : "prompt",
                 text: input.text,
                 attachments: projectAttachments(attachments),
                 markdown: input.renderUserMessageAsMarkdown,

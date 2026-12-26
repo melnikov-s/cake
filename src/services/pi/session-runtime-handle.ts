@@ -1128,20 +1128,27 @@ export function createSessionRuntimeHandle(input: {
       renderUserMessageAsMarkdown,
       presentationMode,
       responseMode,
+      turnId,
     ) =>
-      shared.runtime.editMessage
-        ? execute(
-            "editMessage",
-            (runtime) =>
-              runtime.editMessage?.(
-                entryId,
-                text,
-                [...attachments],
-                renderUserMessageAsMarkdown,
-                presentationMode,
-                responseMode,
-              ) ?? Promise.resolve(),
-          )
+      shared.runtime.beginEdit
+        ? Effect.gen(function* () {
+            yield* checkExecution;
+            yield* call("editMessage", async (runtime) =>
+              runtime.beginEdit?.(entryId, [...attachments]),
+            );
+            yield* startTurn(
+              "prompt",
+              text,
+              attachments,
+              renderUserMessageAsMarkdown,
+              presentationMode,
+              undefined,
+              responseMode,
+              undefined,
+              false,
+              turnId,
+            );
+          }).pipe(shared.queueEdits.withPermit)
         : Effect.fail(
             new SessionRuntimeError({
               operation: "editMessage",

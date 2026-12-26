@@ -4,43 +4,38 @@ import {
   TurnId,
   type MessageDelivery,
 } from "../../../../src/contracts/conversations/conversation-data";
-import type {
-  OutboxStorage,
-  SavedMessage,
-} from "../../../../src/renderer/persistence/outbox-storage";
 import {
+  MessageDropped,
   MessageOutboxStore,
   MessageTakenBack,
   type MessageAnswer,
   type OutgoingMessage,
 } from "../../../../src/renderer/stores/MessageOutboxStore";
+import { browserStorage } from "../../../helpers/browserStorage";
 import { hostConnection } from "../../../helpers/hostConnection";
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
 const C = "00000000-0000-4000-8000-00000000000c";
 
+const image = { kind: "image", name: "a.png", mimeType: "image/png", data: "AAAA" } as const;
+
+/** A chat that stays open. */
+const open = new AbortController();
+
 class Lost extends Error {}
 
-/** What the tab keeps when its page is loaded again. */
-function tabStorage() {
-  let saved = "[]";
-  const files = new Map<string, OutgoingMessage["input"]["attachments"]>();
-  const storage: OutboxStorage = {
-    load: () => JSON.parse(saved),
-    save: (messages) => (saved = JSON.stringify(messages)),
-    putFiles: async (id, attachments) => void files.set(id, attachments),
-    restoreFiles: async (id) => files.get(id),
-    removeFiles: async (id) => void files.delete(id),
-  };
-  return { storage, saved: (): SavedMessage[] => JSON.parse(saved) };
-}
-
 /** A server that recognises an ID it already has, and a phone whose answers can get lost. */
-function setup(options: { connected?: boolean; tab?: ReturnType<typeof tabStorage> } = {}) {
+function setup(
+  options: {
+    connected?: boolean;
+    tab?: ReturnType<typeof browserStorage>;
+    received?: string[];
+  } = {},
+) {
   const connection = hostConnection(options.connected ?? true);
-  const tab = options.tab ?? tabStorage();
-  const received: string[] = [];
+  const tab = options.tab ?? browserStorage();
+  const received = options.received ?? [];
   const attempts: string[] = [];
   const network = { loseAnswer: false, loseRequest: false };
   const lose = () => {
@@ -71,7 +66,7 @@ function setup(options: { connected?: boolean; tab?: ReturnType<typeof tabStorag
       connectionLost: (error) => error instanceof Lost,
     }),
   );
-  return { connection, tab, received, attempts, network, check, withdraw, outbox };
+  return { connection, tab, received, attempts, network, send, check, withdraw, outbox };
 }
 
 const message = (id: string, text = "Hello", sessionId = "chat"): OutgoingMessage => ({
@@ -145,7 +140,7 @@ it.each([
 });
 
 it("sends what waited after the page was loaded again, and says that it did", async () => {
-  const tab = tabStorage();
+  const tab = browserStorage();
   const before = setup({ tab });
   before.network.loseAnswer = true;
   void before.outbox.deliver(message(A)).catch(() => undefined);
@@ -157,27 +152,26 @@ it("sends what waited after the page was loaded again, and says that it did", as
   after.received.push(A);
   expect(after.outbox.restoredFor("chat").map(({ id }) => id)).toEqual([A, B]);
   after.connection.connectionChanged(true);
-  await vi.waitFor(() => expect(after.outbox.sentAfterReload).toHaveLength(2));
+  await vi.waitFor(() => expect(after.outbox.sentUnattended).toHaveLength(2));
   expect(after.received).toEqual([A, B]);
   expect(tab.saved()).toEqual([]);
 });
 
 it("keeps a refusal from after a reload until its chat is opened", async () => {
-  const tab = tabStorage();
+  const tab = browserStorage();
   const before = setup({ tab, connected: false });
   void before.outbox.deliver(message(A, "refused")).catch(() => undefined);
   before.outbox[Symbol.dispose]();
   const { outbox, attempts } = setup({ tab });
   await vi.waitFor(() => expect(tab.saved()[0]?.refusal).toBe("Model unavailable"));
   expect(attempts).toEqual([A]);
-  await expect(outbox.adopt(A)).rejects.toThrow("Model unavailable");
+  await expect(outbox.adopt(A, open.signal)).rejects.toThrow("Model unavailable");
   expect(tab.saved()).toEqual([]);
 });
 
 it("does not upload an attachment again when Cake already has the message", async () => {
   const { connection, network, outbox, attempts, check } = setup();
   network.loseAnswer = true;
-  const image = { kind: "image", name: "a.png", mimeType: "image/png", data: "AAAA" } as const;
   const withImage = message(A);
   const sent = outbox.deliver({
     ...withImage,
@@ -191,10 +185,9 @@ it("does not upload an attachment again when Cake already has the message", asyn
   expect(check).toHaveBeenCalledExactlyOnceWith("chat", A);
 });
 
-it("asks for a new side chat's own answer, which names the chat", async () => {
-  const { connection, network, outbox, attempts, check } = setup();
+it("asks for a new side chat's own answer, which names the chat, without its files", async () => {
+  const { connection, network, outbox, attempts, send } = setup();
   network.loseAnswer = true;
-  const image = { kind: "image", name: "a.png", mimeType: "image/png", data: "AAAA" } as const;
   const sent = outbox.deliver({
     operation: "discussionSessions.start",
     sessionId: "chat",
@@ -205,5 +198,118 @@ it("asks for a new side chat's own answer, which names the chat", async () => {
   connection.connectionChanged(true);
   await expect(sent).resolves.toBe(A);
   expect(attempts).toEqual([A, A]);
-  expect(check).not.toHaveBeenCalled();
+  expect(send.mock.lastCall?.[1].input).toEqual({ clientId: A, text: "Hello" });
+});
+
+it.each([
+  ["does not ask for a missing file again when Cake has the message", true],
+  ["asks for a missing file when Cake does not have the message", false],
+] as const)("%s", async (_name, arrived) => {
+  const tab = browserStorage();
+  const before = setup({ tab });
+  before.network[arrived ? "loseAnswer" : "loseRequest"] = true;
+  const withFile = message(A);
+  void before.outbox
+    .deliver({ ...withFile, input: { ...withFile.input, attachments: [image] } })
+    .catch(() => undefined);
+  await vi.waitFor(() => expect(before.connection.connected).toBe(false));
+  before.outbox[Symbol.dispose]();
+  tab.files.clear();
+
+  const { outbox, received, attempts } = setup({ tab, received: before.received });
+  if (arrived) await vi.waitFor(() => expect(outbox.sentUnattended).toHaveLength(1));
+  else await vi.waitFor(() => expect(outbox.returned[0]?.refusal).toMatch(/Add it again/));
+  expect(attempts).toEqual([]);
+  expect(received).toEqual(arrived ? [A] : []);
+});
+
+it("continues with a message that could not be taken back", async () => {
+  const { connection, network, outbox, received, withdraw } = setup();
+  network.loseRequest = true;
+  const sent = outbox.deliver(message(A));
+  await vi.waitFor(() => expect(connection.connected).toBe(false));
+  withdraw.mockRejectedValueOnce(new Error("Unavailable"));
+  const back = outbox.takeBack(A);
+  network.loseRequest = false;
+  connection.connectionChanged(true);
+  await expect(back).rejects.toThrow("Unavailable");
+  await expect(sent).resolves.toBe(A);
+  expect(received).toEqual([A]);
+});
+
+it("keeps a message while its chat prepares it, and then sends it once", async () => {
+  const { outbox, attempts, send, tab } = setup();
+  outbox.hold(A, message(A, "raw"), "send");
+  expect(tab.saved()).toMatchObject([{ id: A, held: "send", input: { text: "raw" } }]);
+  await expect(outbox.deliver(message(A, "clean"))).resolves.toBe(A);
+  expect(attempts).toEqual([A]);
+  expect(send.mock.lastCall?.[1].input.text).toBe("clean");
+  outbox.hold(B, message(B), "send");
+  outbox.release(B);
+  expect(tab.saved()).toEqual([]);
+});
+
+it.each(["page", "chat"])("does not lose a message when the %s closes first", async (closed) => {
+  const tab = browserStorage();
+  let { outbox, received } = setup({ tab });
+  outbox.hold(A, message(A, "raw"), "send");
+  outbox.hold(B, message(B, "first of a new session", "new"), "return");
+  if (closed === "page") {
+    outbox[Symbol.dispose]();
+    outbox.abandon(A);
+    outbox.release(B);
+    ({ outbox, received } = setup({ tab }));
+  } else {
+    outbox.abandon(A);
+    outbox.abandon(B);
+  }
+  await vi.waitFor(() => expect(received).toEqual([A]));
+  expect(outbox.returned).toMatchObject([{ id: B, text: "first of a new session" }]);
+  await expect(outbox.adopt(B, open.signal)).rejects.toThrow("The page was closed");
+  await vi.waitFor(() => expect(tab.saved()).toEqual([]));
+});
+
+it("shows a message again when its chat was closed before Cake refused it", async () => {
+  const { connection, outbox } = setup({ connected: false });
+  const chat = new AbortController();
+  const sent = outbox.deliver(message(A, "refused"), chat.signal);
+  chat.abort();
+  await expect(sent).rejects.toBeDefined();
+  connection.connectionChanged(true);
+  await vi.waitFor(() => expect(outbox.returned).toHaveLength(1));
+  outbox.discard(A);
+  expect(outbox.returned).toEqual([]);
+
+  // The same for a chat that had taken over a message from an earlier page.
+  connection.connectionChanged(false);
+  void outbox.deliver(message(B, "refused"), AbortSignal.timeout(0)).catch(() => undefined);
+  await vi.waitFor(() => expect(outbox.restoredFor("chat")).toHaveLength(1));
+  const reopened = new AbortController();
+  const adopted = outbox.adopt(B, reopened.signal);
+  reopened.abort();
+  await expect(adopted).rejects.toBeDefined();
+  connection.connectionChanged(true);
+  await vi.waitFor(() => expect(outbox.returned).toHaveLength(1));
+});
+
+it("forgets a message that another page sends, without returning it", async () => {
+  const { connection, outbox, attempts, tab } = setup({ connected: false });
+  const sent = outbox.deliver(message(A));
+  tab.takenElsewhere(A);
+  await expect(sent).rejects.toBeInstanceOf(MessageDropped);
+  connection.connectionChanged(true);
+  await outbox.deliver(message(B));
+  expect(attempts).toEqual([B]);
+});
+
+it("forgets every waiting message on sign-out", async () => {
+  const { connection, outbox, attempts, tab } = setup({ connected: false });
+  const sent = outbox.deliver(message(A));
+  expect(outbox.waiting).toBe(1);
+  await outbox.clear();
+  await expect(sent).rejects.toBeInstanceOf(MessageDropped);
+  expect(tab.saved()).toEqual([]);
+  connection.connectionChanged(true);
+  await outbox.deliver(message(B));
+  expect(attempts).toEqual([B]);
 });

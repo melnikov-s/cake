@@ -124,7 +124,7 @@ import {
   CakeSessionRuntimes,
   SessionRuntimeError,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
-import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
+import { ConnectedClientsLive } from "../../helpers/connectedClients";
 import { ClientEvents } from "../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../src/services/clients/ClientEventsLive";
 import {
@@ -288,7 +288,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
         }),
     }),
   );
-  const clients = Layer.merge(ClientConnectionsLive, ClientEventsLive);
+  const clients = Layer.merge(ConnectedClientsLive, ClientEventsLive);
   const renderers = RendererRequestCoordinatorLive.pipe(Layer.provideMerge(clients));
   const runtimes = makeCakeSessionRuntimesLayer({
     sessionIds: (query) => {

@@ -51,7 +51,7 @@ export function piActions(handle: CakeSessionHandle) {
     cancelSteering: handle.cancelSteering,
     steerQueuedMessage: ([id]) => handle.steerQueuedMessage(string(id)),
     sendQueuedMessageNow: ([id]) => handle.sendQueuedMessageNow(optional(string, id)),
-    editMessage: ([id, text, files, markdown, presentation, response]) =>
+    editMessage: ([id, text, files, markdown, presentation, response, turnId]) =>
       handle.editMessage(
         string(id),
         string(text),
@@ -59,6 +59,7 @@ export function piActions(handle: CakeSessionHandle) {
         boolean(markdown),
         optional(Schema.decodeUnknownSync(ProjectSessionPresentationMode), presentation),
         optional(Schema.decodeUnknownSync(ConversationResponseMode), response),
+        optional(string, turnId),
       ),
     setUserMessageMarkdown: ([id, markdown]) =>
       handle.setUserMessageMarkdown(string(id), boolean(markdown)),

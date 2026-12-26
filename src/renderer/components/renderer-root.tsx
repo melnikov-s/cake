@@ -1,4 +1,5 @@
 import { ConnectionStatus } from "./connection-status";
+import { ReturnedMessages } from "./returned-messages";
 import type { ConnectionStore } from "../stores/ConnectionStore";
 import { StrictMode, useMemo, type ComponentProps } from "react";
 import { observer, StoreProvider } from "r-state-tree/react";
@@ -122,6 +123,9 @@ export const RendererRoot = observer(function RendererRoot({
                           />
                         )}
                         {connection && <ConnectionStatus connection={connection} signIn={signIn} />}
+                        {rootStore.client.outbox && (
+                          <ReturnedMessages outbox={rootStore.client.outbox} />
+                        )}
                         {variant === "cake-chat-overlay" && <ArtifactMenuSurface />}
                         <div className="min-h-0 flex-1">
                           {variant === "cake-chat-overlay" ? (

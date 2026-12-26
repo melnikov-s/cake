@@ -14,8 +14,8 @@ import type { HostConnection } from "./context/HostConnectionContext";
 const RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
 
-/** What Cake answers once it has a message. An edit has no turn to name. */
-export type MessageAnswer = TurnId | typeof DiscussionSessionAcceptedTurn.Type | void;
+/** What Cake answers once it has a message. */
+export type MessageAnswer = TurnId | typeof DiscussionSessionAcceptedTurn.Type;
 
 export interface OutgoingMessage {
   readonly operation: MessageOperation;
@@ -36,15 +36,31 @@ export class MessageTakenBack extends Error {
   }
 }
 
+/** This page no longer keeps the message: the person signed out, or another page sends it. */
+export class MessageDropped extends Error {
+  constructor() {
+    super("The message is no longer kept by this page.");
+    this.name = "MessageDropped";
+  }
+}
+
 interface Entry {
   readonly id: string;
-  readonly message: OutgoingMessage;
+  message: OutgoingMessage;
   readonly at: number;
   left: boolean;
   recalled: boolean;
   refusal?: string;
-  /** Restored from storage, so nothing on this page waits for the answer yet. */
-  restored: boolean;
+  /**
+   * The chat is still preparing it. If the page or the chat goes away first, "send" sends it as it
+   * is and "return" gives it back to the person.
+   */
+  held?: "send" | "return";
+  /** No chat waits for the answer: it came from storage, or its chat was closed. */
+  unattended: boolean;
+  /** Its files are being read from storage. */
+  loading?: Promise<void>;
+  filesMissing?: boolean;
   readonly answer: Promise<MessageAnswer>;
   resolve(value: MessageAnswer): void;
   reject(error: unknown): void;
@@ -70,28 +86,81 @@ export interface MessageOutboxStoreProps {
  */
 export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private readonly entries: Entry[] = observable([]);
-  /** Messages from before this page was loaded that Cake has now. What sent them is gone. */
-  readonly sentAfterReload: OutgoingMessage[] = observable([]);
+  /** Messages Cake has now that no chat was waiting for. What sent them is gone. */
+  readonly sentUnattended: OutgoingMessage[] = observable([]);
   private readonly lanes = observable(new Map<string, Promise<void>>());
 
   constructor(props: MessageOutboxStore["props"]) {
     super(props);
-    for (const saved of props.storage?.load() ?? []) this.restore(saved);
+    props.storage?.connect({
+      take: (messages) => messages.forEach((saved) => this.restore(saved)),
+      drop: (id) => {
+        const entry = this.find(id);
+        if (entry) this.drop(entry);
+      },
+    });
   }
 
-  /** Messages from before this page was loaded that no chat shows yet. */
+  /** Messages that no chat shows yet, from before this page was loaded or from a closed chat. */
   restoredFor(sessionId: string) {
     return this.entries
-      .filter((entry) => entry.restored && entry.message.sessionId === sessionId)
-      .map(({ id, message }) => ({ id, ...message }));
+      .filter(
+        (entry) => entry.unattended && !entry.loading && entry.message.sessionId === sessionId,
+      )
+      .map(({ id, message, filesMissing }) => ({
+        id,
+        ...message,
+        input: filesMissing
+          ? {
+              ...message.input,
+              attachments: message.input.attachments?.filter((item) => !hasContent(item)),
+            }
+          : message.input,
+      }));
+  }
+
+  /** How many messages this browser keeps because Cake does not have them yet. */
+  get waiting() {
+    return Math.max(this.props.storage?.waiting() ?? 0, this.entries.length);
+  }
+
+  /** Messages Cake refused that no open chat has taken back, for example because it is gone. */
+  get returned() {
+    return this.entries.flatMap(({ id, message, unattended, refusal }) =>
+      unattended && refusal !== undefined ? [{ id, text: message.input.text, refusal }] : [],
+    );
   }
 
   /** How a message that Cake has not confirmed is doing. */
   state(id: string): "sending" | "waiting" | "taking-back" | undefined {
     const entry = this.find(id);
-    if (!entry || entry.refusal !== undefined) return undefined;
+    if (!entry || entry.held || entry.refusal !== undefined) return undefined;
     if (entry.recalled) return "taking-back";
     return this.props.connection.connected ? "sending" : "waiting";
+  }
+
+  /**
+   * Keeps a message from the moment it leaves the composer, while its chat still prepares it.
+   * `deliver` with the same ID sends it. Until then `release` forgets it.
+   */
+  hold(id: string, message: OutgoingMessage, held: "send" | "return") {
+    this.save(this.add({ id, message, left: false, recalled: false, held }));
+    this.keepFiles(id, message);
+  }
+
+  /** The chat did not send a message it held, and has it back or has discarded it. */
+  release(id: string) {
+    const entry = this.find(id);
+    if (entry?.held && !this.signal.aborted)
+      this.settle(entry, () => entry.reject(new MessageTakenBack()));
+  }
+
+  /** The chat was closed while it still prepared a message. */
+  abandon(id: string) {
+    const entry = this.find(id);
+    // The page itself is closing. The next page continues from storage.
+    if (!entry?.held || this.signal.aborted) return;
+    this.continueUnattended(entry);
   }
 
   /**
@@ -99,28 +168,43 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
    * only stops waiting for the answer; `takeBack` stops the message.
    */
   deliver(message: OutgoingMessage, signal?: AbortSignal): Promise<MessageAnswer> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     const id = message.input.clientId ?? crypto.randomUUID();
-    const entry = this.add({ id, message, at: Date.now(), left: false, recalled: false });
-    this.save();
-    if (message.input.attachments?.some(hasContent))
-      void this.props.storage
-        ?.putFiles(id, message.input.attachments)
-        // The message still goes out from this page; only a reload would lose the files.
-        .catch(() => undefined);
+    let entry = this.find(id);
+    if (entry?.held) {
+      entry.message = message;
+      delete entry.held;
+    } else {
+      entry = this.add({ id, message, left: false, recalled: false });
+      this.keepFiles(id, message);
+    }
+    this.save(entry);
     this.start(entry);
-    return untilAborted(entry.answer, signal);
+    return signal ? this.whileOpen(entry, signal) : entry.answer;
   }
 
   /** Lets a chat show a restored message and learn how it ends. */
-  adopt(id: string): Promise<MessageAnswer> {
+  adopt(id: string, signal: AbortSignal): Promise<MessageAnswer> {
     const entry = this.find(id);
-    if (!entry) return Promise.reject(new MessageTakenBack());
-    entry.restored = false;
+    if (!entry) return Promise.reject(new MessageDropped());
+    entry.unattended = false;
     if (entry.refusal !== undefined) {
       this.remove(entry);
       return Promise.reject(new Error(entry.refusal));
     }
-    return entry.answer;
+    return this.whileOpen(entry, signal);
+  }
+
+  /** The person has read a returned message and does not need it anymore. */
+  discard(id: string) {
+    const entry = this.find(id);
+    if (entry?.refusal !== undefined) this.remove(entry);
+  }
+
+  /** Forgets every waiting message of this browser, for a person who signs out. */
+  async clear() {
+    for (const entry of this.entries.slice()) this.drop(entry);
+    await this.props.storage?.clear();
   }
 
   /** Stops a message unless Cake already has it. */
@@ -128,15 +212,23 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     const entry = this.find(id);
     if (!entry) return "delivered";
     if (entry.left) {
-      entry.recalled = true;
-      this.save();
-      const status = await this.withConnection(() =>
-        this.props.withdraw(entry.message.sessionId, id),
-      );
-      if (status === "delivered") {
-        entry.recalled = false;
-        this.save();
-        return status;
+      const recall = (recalled: boolean) => {
+        entry.recalled = recalled;
+        this.save(entry);
+      };
+      recall(true);
+      try {
+        const status = await this.withConnection(() =>
+          this.props.withdraw(entry.message.sessionId, id),
+        );
+        if (status === "delivered") {
+          recall(false);
+          return status;
+        }
+      } catch (error) {
+        // It could not be taken back, so it continues. After a closed page it is taken back later.
+        if (!this.signal.aborted) recall(false);
+        throw error;
       }
     }
     this.settle(entry, () => entry.reject(new MessageTakenBack()));
@@ -147,7 +239,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     return this.entries.find((entry) => entry.id === id);
   }
 
-  private add(values: Omit<Entry, "answer" | "resolve" | "reject" | "restored">, restored = false) {
+  private add(
+    values: Omit<Entry, "answer" | "resolve" | "reject" | "unattended" | "at"> & { at?: number },
+  ) {
     let resolve: Entry["resolve"] = () => {};
     let reject: Entry["reject"] = () => {};
     const answer = new Promise<MessageAnswer>((onResolve, onReject) => {
@@ -155,9 +249,19 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       reject = onReject;
     });
     answer.catch(() => undefined);
-    const entry: Entry = observable({ ...values, restored, answer, resolve, reject });
+    // The time also orders the messages of a chat, so no two may share it.
+    const at = values.at ?? Math.max(Date.now(), (this.entries.at(-1)?.at ?? 0) + 1);
+    const entry: Entry = observable({ ...values, at, unattended: false, answer, resolve, reject });
     this.entries.push(entry);
     return entry;
+  }
+
+  private keepFiles(id: string, { input }: OutgoingMessage) {
+    if (!input.attachments?.some(hasContent)) return;
+    void this.props.storage
+      ?.putFiles(id, input.attachments)
+      // The message still goes out from this page; only a reload would lose the files.
+      .catch(() => undefined);
   }
 
   private restore({ files, input, sessionId, operation, ...saved }: SavedMessage) {
@@ -167,77 +271,107 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       sessionId,
       input: input as OutgoingMessage["input"],
     };
-    const entry = this.add({ ...saved, message }, true);
-    if (saved.refusal !== undefined) return;
-    void entry.answer.then(
-      () => this.sentAfterReload.push(message),
-      () => undefined,
-    );
-    this.start(
-      entry,
-      files
-        ? this.props.storage
-            ?.restoreFiles(entry.id, message.input.attachments ?? [])
-            .catch(() => undefined)
-            .then((attachments) => {
-              if (!attachments)
-                throw new Error(
-                  "The page was reloaded before the attachment was saved. Add it again.",
-                );
-              return { ...message, input: { ...message.input, attachments } };
-            })
-        : undefined,
-    );
+    const entry = this.add({ ...saved, message });
+    if (files)
+      entry.loading = this.props
+        .storage!.restoreFiles(entry.id, message.input.attachments ?? [])
+        .catch(() => undefined)
+        .then((attachments) => {
+          if (attachments) entry.message = { ...message, input: { ...message.input, attachments } };
+          else entry.filesMissing = true;
+          delete entry.loading;
+        });
+    this.continueUnattended(entry);
     if (saved.recalled) void this.takeBack(entry.id).catch(() => undefined);
   }
 
-  private start(entry: Entry, loading?: Promise<OutgoingMessage>) {
+  private continueUnattended(entry: Entry) {
+    entry.unattended = true;
+    if (entry.held === "return")
+      entry.refusal = "The page was closed before this message could be sent.";
+    delete entry.held;
+    this.save(entry);
+    if (entry.refusal !== undefined) return;
+    this.reportSent(entry);
+    this.start(entry);
+  }
+
+  private reportSent(entry: Entry) {
+    void entry.answer.then(
+      () => this.sentUnattended.push(entry.message),
+      () => undefined,
+    );
+  }
+
+  /** Settles with the answer while the chat is open. A closed chat may show the message again. */
+  private whileOpen(entry: Entry, signal: AbortSignal) {
+    return new Promise<MessageAnswer>((resolve, reject) => {
+      const close = () => {
+        if (this.find(entry.id)) {
+          entry.unattended = true;
+          this.reportSent(entry);
+        }
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", close, { once: true });
+      void entry.answer
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", close));
+    });
+  }
+
+  private start(entry: Entry) {
     const { operation, sessionId } = entry.message;
     // A new side chat does not wait for messages of the chat it branches from.
     const lane = startsSideChat(operation) ? entry.id : sessionId;
     const work = (this.lanes.get(lane) ?? Promise.resolve())
-      .then(() => this.transmit(entry, loading))
-      .catch(() => undefined)
+      .then(() => this.transmit(entry))
       .finally(() => {
         if (this.lanes.get(lane) === work) this.lanes.delete(lane);
       });
     this.lanes.set(lane, work);
   }
 
-  private async transmit(entry: Entry, loading?: Promise<OutgoingMessage>) {
+  private async transmit(entry: Entry) {
     try {
-      const message = (await loading) ?? entry.message;
-      const result = await this.withConnection(async () => {
-        if (!this.find(entry.id)) return undefined;
-        // `takeBack` asks the server first. It then settles this message, or clears the flag.
-        if (entry.recalled) throw new WaitForTakeBack();
-        const { sessionId, input } = message;
-        // Ask before uploading its files a second time. Only a new side chat's own answer names it.
-        if (
-          entry.left &&
-          !startsSideChat(message.operation) &&
-          input.attachments?.some(hasContent) &&
-          (await this.props.check(sessionId, entry.id)) === "delivered"
-        )
-          return TurnId.make(entry.id);
-        if (!entry.left) {
-          entry.left = true;
-          this.save();
-        }
-        return await this.props.send(entry.id, message).catch((error: unknown) => {
-          // Taking it back also ends a delivery that is still running.
-          throw entry.recalled ? new WaitForTakeBack() : error;
-        });
-      });
-      this.settle(entry, () => entry.resolve(result));
+      const answer = await this.withConnection(() => this.attempt(entry));
+      if (answer) this.settle(entry, () => entry.resolve(answer));
     } catch (error) {
-      if (this.signal.aborted) return;
-      if (!entry.restored) return this.settle(entry, () => entry.reject(error));
-      // Nobody is looking at this chat yet. Keep the message until it opens.
+      if (this.signal.aborted || !this.find(entry.id)) return;
+      if (!entry.unattended) return this.settle(entry, () => entry.reject(error));
+      // Nobody is looking at this chat. Keep the message until it opens.
       entry.refusal = error instanceof Error ? error.message : String(error);
-      this.save();
+      this.save(entry);
       entry.reject(error);
     }
+  }
+
+  /** Sends a message once. Undefined if it was taken back or dropped in the meantime. */
+  private async attempt(entry: Entry): Promise<MessageAnswer | undefined> {
+    await entry.loading;
+    if (!this.find(entry.id)) return undefined;
+    // `takeBack` asks the server first. It then settles this message, or clears the flag.
+    if (entry.recalled) throw new WaitForTakeBack();
+    let { message } = entry;
+    if (entry.left && message.input.attachments?.some(hasContent)) {
+      // Ask before its files are needed: Cake may have the message, and they may be gone here.
+      if ((await this.props.check(message.sessionId, entry.id)) === "delivered") {
+        if (!startsSideChat(message.operation)) return TurnId.make(entry.id);
+        // Only the recorded answer names the new side chat. Cake does not read the request again.
+        const { attachments: _files, ...input } = message.input;
+        message = { ...message, input };
+      } else if (!this.find(entry.id)) return undefined;
+    }
+    if (entry.filesMissing && message.input.attachments?.some(hasContent))
+      throw new Error("The page was reloaded before the attachment was saved. Add it again.");
+    if (!entry.left) {
+      entry.left = true;
+      this.save(entry);
+    }
+    return await this.props.send(entry.id, message).catch((error: unknown) => {
+      // Taking it back also ends a delivery that is still running.
+      throw entry.recalled ? new WaitForTakeBack() : error;
+    });
   }
 
   /** Repeats a request that is safe to repeat until an answer arrives. */
@@ -264,31 +398,35 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
 
   private remove(entry: Entry) {
     this.entries.splice(this.entries.indexOf(entry), 1);
-    this.save();
+    this.props.storage?.remove(entry.id);
     if (entry.message.input.attachments?.some(hasContent))
       void this.props.storage?.removeFiles(entry.id).catch(() => undefined);
   }
 
-  private save() {
-    this.props.storage?.save(
-      this.entries.map(({ id, at, left, recalled, refusal, message }) => {
-        const { attachments } = message.input;
-        return {
-          id,
-          at,
-          left,
-          recalled,
-          operation: message.operation,
-          sessionId: message.sessionId,
-          files: attachments?.some(hasContent) ?? false,
-          input: {
-            ...message.input,
-            ...(attachments ? { attachments: attachments.map(withoutContent) } : null),
-          },
-          ...(refusal === undefined ? null : { refusal }),
-        };
-      }),
-    );
+  /** Forgets a message here, but leaves its storage to whoever has it now. */
+  private drop(entry: Entry) {
+    this.entries.splice(this.entries.indexOf(entry), 1);
+    entry.reject(new MessageDropped());
+  }
+
+  private save({ id, at, left, recalled, refusal, held, message }: Entry) {
+    if (!this.find(id)) return;
+    const { attachments } = message.input;
+    this.props.storage?.put({
+      id,
+      at,
+      left,
+      recalled,
+      operation: message.operation,
+      sessionId: message.sessionId,
+      files: attachments?.some(hasContent) ?? false,
+      input: {
+        ...message.input,
+        ...(attachments ? { attachments: attachments.map(withoutContent) } : null),
+      },
+      ...(refusal === undefined ? null : { refusal }),
+      ...(held === undefined ? null : { held }),
+    });
   }
 }
 
@@ -296,13 +434,3 @@ const startsSideChat = (operation: MessageOperation) =>
   operation === "discussionSessions.start" || operation === "cakeChats.startSideChat";
 
 class WaitForTakeBack extends Error {}
-
-const untilAborted = <Value>(answer: Promise<Value>, signal: AbortSignal | undefined) =>
-  signal
-    ? new Promise<Value>((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        if (signal.aborted) return abort();
-        signal.addEventListener("abort", abort, { once: true });
-        void answer.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-      })
-    : answer;

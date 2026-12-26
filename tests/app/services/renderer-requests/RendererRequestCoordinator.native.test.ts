@@ -4,18 +4,18 @@ import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
 import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-contract";
-import { ClientConnectionsLive } from "../../../../src/services/clients/ClientConnections";
 import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
 import {
   RendererRequestCoordinator,
   RendererRequestCoordinatorLive,
 } from "../../../../src/services/renderer-requests/RendererRequestCoordinator";
+import { ConnectedClientsLive } from "../../../helpers/connectedClients";
 
 const fixture = Effect.gen(function* () {
   const context = yield* Layer.build(
     RendererRequestCoordinatorLive.pipe(
-      Layer.provideMerge(Layer.merge(ClientConnectionsLive, ClientEventsLive)),
+      Layer.provideMerge(Layer.merge(ConnectedClientsLive, ClientEventsLive)),
     ),
   );
   const events = yield* Queue.unbounded<CakeEvent>();
@@ -39,7 +39,7 @@ describe("native request correlation and deadlines", () => {
       Effect.gen(function* () {
         const context = yield* Layer.build(
           RendererRequestCoordinatorLive.pipe(
-            Layer.provideMerge(Layer.merge(ClientConnectionsLive, ClientEventsLive)),
+            Layer.provideMerge(Layer.merge(ConnectedClientsLive, ClientEventsLive)),
           ),
         );
         const coordinator = Context.get(context, RendererRequestCoordinator);

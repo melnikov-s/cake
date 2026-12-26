@@ -290,6 +290,8 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       (target: SessionTarget, connectionId: number) =>
         runTransition(
           Effect.sync(() => {
+            // A message is still delivered after its sender's connection ended.
+            if (connections.kind(connectionId) === undefined) return;
             const current = bindings.get(targetKey(target));
             // Passive browser opens cannot steal a connected controller, whether desktop
             // or browser. A browser takes control after that recipient disconnects.

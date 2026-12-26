@@ -14,7 +14,7 @@ import { defaultApplicationState } from "../../../src/contracts/application/appl
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import * as cakeChatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
-import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
 import { openNetworkListener } from "../../../src/server/NetworkListener";
 import { makeGoogleRemoteAccess } from "../../../src/services/remote-access/GoogleRemoteAccess";
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
@@ -210,7 +210,7 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
       makeGoogleRemoteAccess({
         clientId: "test.apps.googleusercontent.com",
         origin: proxy.origin,
-        allowedEmails: ["owner@example.com"],
+        allowedEmails: ["owner@example.com", "guest@example.com"],
         verifyIdentity: async (credential) => JSON.parse(credential),
         bindAccount: async () => {},
       }),
@@ -242,22 +242,23 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     prepare?: (page: Page) => Promise<void>,
   ) => {
     const profile = await browser.newContext({ ...device, ignoreHTTPSErrors: true });
+    profile.setDefaultTimeout(20_000);
     const page = await profile.newPage();
-    page.setDefaultTimeout(20_000);
-    await page.route("https://accounts.google.com/gsi/client", (route) =>
+    await profile.route("https://accounts.google.com/gsi/client", (route) =>
       route.fulfill({
         contentType: "text/javascript",
         body: `
           const { client_id, login_uri, nonce } = document.querySelector("#g_id_onload").dataset;
+          const signIn = (label, email) => {
           const button = document.createElement("button");
-          button.textContent = "Sign in with Google";
+          button.textContent = label;
           button.onclick = () => {
             document.cookie = "g_csrf_token=csrf; path=/; secure; samesite=none";
             const form = document.createElement("form");
             form.method = "post";
             form.action = login_uri;
             const credential = JSON.stringify({
-              sub: "subject", email: "owner@example.com", email_verified: true, nonce,
+              sub: email, email, email_verified: true, nonce,
             });
             for (const [name, value] of Object.entries({ credential, g_csrf_token: "csrf" })) {
               const input = document.createElement("input");
@@ -267,7 +268,10 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
             document.body.append(form);
             form.submit();
           };
-          document.querySelector(".g_id_signin").append(button);`,
+          document.querySelector(".g_id_signin").append(button);
+          };
+          signIn("Sign in with Google", "owner@example.com");
+          signIn("Use another account", "guest@example.com");`,
       }),
     );
     await prepare?.(page);
@@ -275,10 +279,17 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     await page.getByRole("button", { name: "Sign in with Google" }).click();
     return page;
   };
+  /** Another tab, or an app that was closed and is opened again: it has no sessionStorage. */
+  const openAgain = async (page: Page) => {
+    const next = await page.context().newPage();
+    await next.goto(proxy.origin);
+    return next;
+  };
   type Backend = typeof backend.context extends Context.Context<infer Services> ? Services : never;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
   return {
     open,
+    openAgain,
     model,
     project,
     projectChatId: projectChatId(project),
@@ -286,17 +297,29 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     transcript: (sessionId: string) =>
       run(
         Effect.gen(function* () {
-          const handle = yield* (yield* CakeSessionRuntimes).acquireSession(sessionId);
+          const handle = yield* openRecipient(sessionId);
           const { parts } = yield* handle.snapshot();
           return parts.flatMap((part) =>
             part.kind === "text" ? [{ role: part.role, text: part.text.trim() }] : [],
           );
         }).pipe(Effect.scoped, Effect.provideContext(backend.context)),
       ),
+    /** The entry of the last user message, which an edit names. */
+    lastUserEntry: (sessionId: string) =>
+      run(
+        Effect.gen(function* () {
+          const handle = yield* openRecipient(sessionId);
+          const { parts } = yield* handle.snapshot();
+          const last = parts.findLast((part) => part.kind === "text" && part.role === "user");
+          assert.ok(last?.kind === "text" && last.entryId);
+          return last.entryId;
+        }).pipe(Effect.scoped, Effect.provideContext(backend.context)),
+      ),
     /** Runs a request as its handler does for a connected window. */
-    request: <A, E>(effect: Effect.Effect<A, E, Backend | RendererConnection>) =>
+    request: <A, E>(effect: Effect.Effect<A, E, Backend | RendererConnection | Scope.Scope>) =>
       run(
         effect.pipe(
+          Effect.scoped,
           Effect.provideContext(
             Context.add(backend.context, RendererConnection, {
               connectionId: 1,

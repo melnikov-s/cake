@@ -69,11 +69,13 @@ export const makeDiscussionSessionEnvironmentLive = (
           },
         ),
         create: Effect.fn("DiscussionSessionEnvironment.create")(
-          function* (workingDirectory, parentSessionId, anchor) {
-            return yield* storage.createDiscussion(workingDirectory, parentSessionId, anchor).pipe(
-              Effect.map(projectRecord),
-              Effect.mapError((cause) => environmentError("create", cause)),
-            );
+          function* (workingDirectory, parentSessionId, anchor, id) {
+            return yield* storage
+              .createDiscussion(workingDirectory, parentSessionId, anchor, id)
+              .pipe(
+                Effect.map(projectRecord),
+                Effect.mapError((cause) => environmentError("create", cause)),
+              );
           },
         ),
         ensure: Effect.fn("DiscussionSessionEnvironment.ensure")(

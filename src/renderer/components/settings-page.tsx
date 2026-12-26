@@ -59,6 +59,7 @@ import { SettingsNonChatModelsSection } from "./settings-non-chat-models-section
 import { SettingsKeepAwakeSection } from "./settings-keep-awake-section";
 import { SettingsNativeToolsSection } from "./settings-native-tools-section";
 import { SettingsAgentNavigationSection } from "./settings-agent-navigation-section";
+import { SettingsSignOut } from "./settings-sign-out";
 
 export const SettingsPage = observer(function SettingsPage({
   settings,
@@ -651,13 +652,7 @@ export const SettingsPage = observer(function SettingsPage({
                   <Callout variant="info">
                     Remote access and allowed accounts are managed on the host desktop.
                   </Callout>
-                  {googleSignIn && (
-                    <form method="post" action="/auth/logout">
-                      <Button type="submit" variant="outline" size="sm">
-                        Sign out of Cake
-                      </Button>
-                    </form>
-                  )}
+                  {googleSignIn && <SettingsSignOut store={settings.signOut} />}
                 </>
               ) : !settings.desktopConnection?.remote ? (
                 <SettingsDesktopSharingSection sharing={settings.desktopSharing} />

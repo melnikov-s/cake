@@ -265,6 +265,7 @@ export interface CakeSessionHandle {
     partId?: string,
     confirmSharedRun?: string,
   ) => Effect.Effect<PiQueuedMessages, SessionRuntimeError>;
+  /** Replaces the last user message with a new turn, and returns once that turn is accepted. */
   readonly editMessage: (
     entryId: string,
     text: string,
@@ -272,6 +273,7 @@ export interface CakeSessionHandle {
     renderUserMessageAsMarkdown: boolean,
     presentationMode?: ProjectSessionPresentationMode,
     responseMode?: ConversationResponseMode,
+    turnId?: string,
   ) => Effect.Effect<void, SessionRuntimeError>;
   readonly setUserMessageMarkdown: (
     entryId: string,

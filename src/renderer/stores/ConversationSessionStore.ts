@@ -46,6 +46,7 @@ type ComposerCapabilities = Omit<
   | "editMessage"
   | "compact"
   | "ownsCommand"
+  | "outgoing"
   | "supportsToolPrune"
 >;
 
@@ -204,11 +205,26 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       ...this.props.composer,
       sessionId: () => this.sessionId,
       deliver: (input) => this.deliver(input),
+      outgoing: (input) => {
+        const { operation, input: message } = this.outgoing({
+          ...input,
+          attachments: outgoingAttachments(input.attachments),
+        });
+        return {
+          message: {
+            operation: `sessionChats.${operation}` as const,
+            sessionId: this.sessionId,
+            input: message,
+          },
+          // Only this page knows where its first message was going to start the session.
+          held: this.startsOnSend ? "return" : "send",
+        };
+      },
       captureReviewContext: this.props.composerContext,
       editMessage: (input) =>
-        this.withActiveSession(async () => {
-          await this.client.sessionChats.editMessage(input, { signal: this.signal });
-        }),
+        this.withActiveSession(() =>
+          this.client.sessionChats.editMessage(input, { signal: this.signal }),
+        ),
       compact: (sessionId, instructions) =>
         this.withActiveSession(async () => {
           await this.client.sessionChats.compact(
@@ -508,18 +524,24 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       if (!active) return false;
       if (this.startsOnSend) return start();
     }
+    const { operation, input: message } = this.outgoing({ ...input, attachments });
+    const turnId = await this.client.sessionChats[operation](message, {
+      signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal,
+    });
+    return { turnId };
+  }
+
+  /** How a message for a session that already exists is sent. */
+  private outgoing(input: ComposerDeliveryInput) {
     const delivery = this.admissionDelivery(input);
-    const command =
-      delivery === "steer"
-        ? this.client.sessionChats.steer
-        : delivery === "follow-up"
-          ? this.client.sessionChats.followUp
-          : this.client.sessionChats.prompt;
-    const turnId = await command(
-      {
+    const operation: "prompt" | "steer" | "followUp" =
+      delivery === "follow-up" ? "followUp" : delivery;
+    return {
+      operation,
+      input: {
         sessionId: input.sessionId,
         text: input.text,
-        attachments,
+        attachments: input.attachments,
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
         responseMode: input.responseMode ?? "text",
         ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),
@@ -533,9 +555,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           ? null
           : { presentationMode: input.presentationMode }),
       },
-      { signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal },
-    );
-    return { turnId };
+    };
   }
 
   /**
@@ -570,9 +590,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       });
   }
 
-  private async withActiveSession(command: () => Promise<void>) {
+  private async withActiveSession<Value>(command: () => Promise<Value>) {
     if (!(await this.prepareForCommand())) throw new Error("That conversation is unavailable");
-    await command();
+    return await command();
   }
 
   /** Restores the session if needed; commands do not acquire a transcript reader. */

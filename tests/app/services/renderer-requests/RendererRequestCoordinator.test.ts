@@ -1,7 +1,4 @@
-import {
-  ClientConnections,
-  ClientConnectionsLive,
-} from "../../../../src/services/clients/ClientConnections";
+import { ClientConnections } from "../../../../src/services/clients/ClientConnections";
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
 import { Context, Effect, Exit, Fiber, Layer, Queue, References, Schema, Stream } from "effect";
@@ -18,15 +15,17 @@ import {
 } from "../../../../src/services/renderer-requests/RendererRequestCoordinator";
 import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
+import { ConnectedClientsLive } from "../../../helpers/connectedClients";
 
 const makeFixture = Effect.gen(function* () {
   const events = yield* Queue.unbounded<CakeEvent>();
   const context = yield* Layer.build(
     RendererRequestCoordinatorLive.pipe(
-      Layer.provideMerge(Layer.merge(ClientConnectionsLive, ClientEventsLive)),
+      Layer.provideMerge(Layer.merge(ConnectedClientsLive, ClientEventsLive)),
     ),
   );
   const clientEvents = Context.get(context, ClientEvents);
+  const clients = Context.get(context, ClientConnections);
   const ready = yield* Queue.unbounded<void>();
   for (const connectionId of [11, 22, 31, 32, 35, 37, 41, 42]) {
     for (const stream of [
@@ -46,7 +45,7 @@ const makeFixture = Effect.gen(function* () {
   }
   return {
     coordinator: Context.get(context, RendererRequestCoordinator),
-    clients: Context.get(context, ClientConnections),
+    clients,
     clientEvents,
     events,
   };
@@ -712,7 +711,7 @@ describe("RendererRequestCoordinator", () => {
     Effect.gen(function* () {
       const context = yield* Layer.build(
         RendererRequestCoordinatorLive.pipe(
-          Layer.provideMerge(Layer.merge(ClientConnectionsLive, ClientEventsLive)),
+          Layer.provideMerge(Layer.merge(ConnectedClientsLive, ClientEventsLive)),
         ),
       );
       const coordinator = Context.get(context, RendererRequestCoordinator);
@@ -791,6 +790,33 @@ describe("RendererRequestCoordinator", () => {
           error: "The Project Session request was cancelled.",
         });
       }),
+  );
+
+  it.effect("a message that outlives its connection does not bind its chat to it", () =>
+    Effect.gen(function* () {
+      const { coordinator, clients, events } = yield* makeFixture;
+      const target = { _tag: "ProjectSession", sessionId: "project-1" } as const;
+      yield* coordinator.registerProjectSession("project-1", "/projects/cake");
+      yield* coordinator.bind(target, 42);
+      yield* coordinator.releaseConnection(41);
+      clients.release(41);
+      yield* coordinator.bind(target, 41);
+      yield* coordinator
+        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .pipe(Effect.forkChild);
+      expect(yield* Queue.take(events)).toMatchObject({
+        type: "project-session-control-requested",
+      });
+
+      // Nor does it leave the chat bound to a connection that nobody ever releases.
+      yield* coordinator.releaseConnection(42);
+      clients.release(42);
+      yield* coordinator.bind(target, 41);
+      const unbound = yield* coordinator
+        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(unbound)).toBe(true);
+    }),
   );
 
   it.effect("cleans pending requests and bindings on connection and session release", () =>

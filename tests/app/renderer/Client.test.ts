@@ -322,6 +322,44 @@ describe("Client transport and device integration", () => {
     expect(transport.requests()).toMatchObject([{ tag: "sessionChats.prompt", payload: input }]);
   });
 
+  it("asks again when the server stops while it takes a message back", async () => {
+    const requests: string[] = [];
+    let stopping = true;
+    await using transport = commandClientFinishTransport(({ tag }) => {
+      requests.push(tag);
+      if (tag === "sessionChats.withdrawMessage" && !stopping)
+        return { _tag: "Success", value: "delivered" };
+      connection.connectionChanged(false);
+      return { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] };
+    });
+    using devices = browserDevices();
+    const connection = hostConnection();
+    const { outbox } = makeClient(transport.runtime, {
+      kind: "browser",
+      connection,
+      openExternalUrl: async () => undefined,
+      ...devices,
+    });
+    const id = "00000000-0000-4000-8000-000000000001";
+    const input = {
+      sessionId: "session",
+      text: "Hello",
+      attachments: [],
+      clientId: id,
+      renderUserMessageAsMarkdown: false,
+    };
+    outbox!
+      .deliver({ operation: "sessionChats.prompt", sessionId: "session", input })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(requests).toEqual(["sessionChats.prompt"]));
+    const back = outbox!.takeBack(id);
+    connection.connectionChanged(true);
+    await vi.waitFor(() => expect(requests).toContain("sessionChats.withdrawMessage"));
+    stopping = false;
+    connection.connectionChanged(true);
+    await expect(back).resolves.toBe("delivered");
+  });
+
   it("keeps native-only capabilities local to the browser and opens links on the viewing device", async () => {
     await using transport = commandClientFinishTransport(() => {
       throw new Error("Unexpected network command");

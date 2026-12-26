@@ -317,6 +317,31 @@ it.live(
     }),
 );
 
+it.live("names the account for the page without its address, until it signs out", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    f.auth.setAllowedEmails(["owner@gmail.com", "guest@gmail.com"]);
+    const accountOf = Effect.fn("GoogleRemoteAccessTest.accountOf")(function* (email: string) {
+      const { cookies } = yield* f.complete(yield* f.begin(), {
+        email,
+        sub: email.toLowerCase(),
+      });
+      const account = cookies.find((value) => value.startsWith("__Host-cake-account="));
+      assert.ok(account);
+      expect(account).not.toContain("HttpOnly");
+      expect(account).not.toContain(email.split("@")[0]);
+      return account;
+    });
+    const owner = yield* accountOf("owner@gmail.com");
+    expect(yield* accountOf("Owner@gmail.com")).toBe(owner);
+    expect(yield* accountOf("guest@gmail.com")).not.toBe(owner);
+    // It proves nothing: only the session cookie opens Cake.
+    expect((yield* f.send("/assets/app.js", { cookie: owner.split(";")[0]! })).status).toBe(401);
+    const { cookies } = yield* f.send("/auth/logout", { method: "POST", origin });
+    expect(cookies).toContain("__Host-cake-account=; Path=/; Secure; SameSite=Lax; Max-Age=0");
+  }),
+);
+
 it.live("admits new sign-ins at the pending-flow limit by evicting only the oldest flow", () =>
   Effect.gen(function* () {
     const f = yield* setup();

@@ -270,7 +270,7 @@ const fakeRuntime = (
     await prompt();
     options.onEvent({ type: "streaming", sessionId: snapshot.sessionId, streaming: false });
   },
-  editMessage: async () => onOperation?.("edit"),
+  beginEdit: async () => onOperation?.("edit"),
   setUserMessageMarkdown: async () => undefined,
   queueCommand: async () => {
     throw new Error("Unexpected queueCommand");
@@ -7364,6 +7364,7 @@ describe("Project Sessions domain", () => {
     }).pipe(
       Effect.provide(
         makeLayer(undefined, {
+          sessionExists: false,
           applicationLayer: projectTodoLayer(),
           runtime: (options) => ({
             ...fakeRuntime(options, async () => {
@@ -7407,6 +7408,7 @@ describe("Project Sessions domain", () => {
       }).pipe(
         Effect.provide(
           makeLayer(undefined, {
+            sessionExists: false,
             applicationLayer: projectTodoLayer(),
             runtime: (options) => ({
               ...fakeRuntime(options),
@@ -9604,6 +9606,7 @@ describe("Project Sessions domain", () => {
         assert.deepEqual(operations, [
           "compact",
           "edit",
+          "prompt",
           "configuration",
           "model",
           "thinking",

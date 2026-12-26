@@ -52,7 +52,12 @@ connection.setOnline(navigator.onLine);
 const authenticationAbort = new AbortController();
 const googleSignIn = document.querySelector('meta[name="cake-google-sign-in"]') !== null;
 let started = false;
+/** Whose messages this page may send. Another tab can sign in as somebody else. */
+const signedInAccount = () =>
+  (googleSignIn && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
+const account = signedInAccount();
 const runtime = makeNetworkRuntime(url.href, (value) => {
+  if (value && signedInAccount() !== account) return window.location.reload();
   const reconnected = value && connection.everConnected && !connection.connected;
   connection.connectionChanged(value);
   if (reconnected) rootStore.inlineWidgetStore.backendReconnected();
@@ -120,7 +125,8 @@ const client = makeClient(runtime, {
     new Notification(title, { body });
   },
   connection,
-  outboxStorage: browserOutboxStorage(files),
+  // Plain HTTP has no locks, and pages could then not share these messages safely.
+  ...("locks" in navigator ? { outboxStorage: browserOutboxStorage(files, account) } : null),
   openExternalUrl: async (value) => {
     const external = new URL(value);
     if (!["https:", "http:", "mailto:"].includes(external.protocol))

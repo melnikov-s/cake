@@ -77,20 +77,14 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
         { operation: "projectSessions.start", ...input },
         { result: TurnId, withdrawn: startError },
         Effect.gen(function* () {
+          const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
+          if (received) return received;
           const admitted = yield* admitTurnAttachments(input).pipe(
             Effect.mapError((error) => startError(error.message)),
           );
           yield* activateWorkingDirectory(connectionId, input.workingDirectory);
           yield* bindRenderer(connectionId, input.sessionId);
-          return yield* projectSessionOperations.start(admitted).pipe(
-            // Creating a session twice is refused, also when only the record of the first is missing.
-            Effect.catch((error) =>
-              Effect.flatMap(
-                messageDelivery.receivedTurn(input.sessionId, input.clientId),
-                (received) => (received ? Effect.succeed(received) : Effect.fail(error)),
-              ),
-            ),
-          );
+          return yield* projectSessionOperations.start(admitted);
         }),
       ),
     ),

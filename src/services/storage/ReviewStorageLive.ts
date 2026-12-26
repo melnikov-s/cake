@@ -227,10 +227,15 @@ export const makeReviewStorageLive = (
       });
 
       const createDiscussionInternal = Effect.fn("ReviewStorage.createDiscussionInternal")(
-        function* (workspacePath: string, sessionId: string, anchor: ReviewAnchor) {
+        function* (
+          workspacePath: string,
+          sessionId: string,
+          anchor: ReviewAnchor,
+          id: string = randomUUID(),
+        ) {
           const now = DateTime.formatIso(yield* DateTime.now);
           const record = yield* Schema.decodeUnknownEffect(reviewThreadRecordSchema)({
-            id: randomUUID(),
+            id,
             workspacePath,
             sessionId,
             anchor,
@@ -356,7 +361,7 @@ export const makeReviewStorageLive = (
           ),
         ),
         createDiscussion: Effect.fn("ReviewStorage.createDiscussion")(
-          (workspacePath, sessionId, anchor) =>
+          (workspacePath, sessionId, anchor, id) =>
             withSessionLock(
               workspacePath,
               sessionId,
@@ -365,7 +370,7 @@ export const makeReviewStorageLive = (
                 sessionId,
                 boundary(
                   "createDiscussion",
-                  createDiscussionInternal(workspacePath, sessionId, anchor),
+                  createDiscussionInternal(workspacePath, sessionId, anchor, id),
                 ),
               ),
             ),

@@ -127,7 +127,7 @@ describe("CakeSessionRuntime turn controller", () => {
       content: "Original",
       timestamp: 0,
     });
-    const editing = controller.editMessage(id, "Changed", [], false);
+    const editing = controller.beginEdit(id, []);
     await started.promise;
     expect(controller.writing()).toBe(true);
     await controller.abort();

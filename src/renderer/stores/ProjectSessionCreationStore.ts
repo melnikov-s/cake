@@ -1,5 +1,5 @@
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
-import { Store, child, createStore, effect as reactiveEffect } from "r-state-tree";
+import { Store, child, createStore, effect as reactiveEffect, observable } from "r-state-tree";
 import type { ProjectSessionStartInput } from "../../contracts/project-sessions/project-session-data";
 import type { Attachment, ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
@@ -298,6 +298,8 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     return true;
   }
 
+  private readonly preparing = observable(new Map<string, Promise<boolean>>());
+
   async start(sessionId: string, input: ComposerDeliveryInput) {
     if (this.pending.savedRecord(sessionId)?.status === "activating")
       throw new Error("This saved Draft is already starting; check the transcript before retrying");
@@ -326,7 +328,10 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
             .catch(() => undefined)
         : undefined;
     try {
-      const ready = await this.prepare(sessionId, input.text);
+      // A second message waits for the checkout that the first one is creating.
+      const preparing = this.preparing.get(sessionId) ?? this.prepare(sessionId, input.text);
+      this.preparing.set(sessionId, preparing);
+      const ready = await preparing.finally(() => this.preparing.delete(sessionId));
       if (this.signal.aborted) {
         namingController.abort();
         return false;
@@ -391,7 +396,9 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
         return false;
       }
       const latestName = this.pending.conversation(sessionId)?.name;
-      this.pending.materialize(sessionId, prepared.path, prepared.configuration);
+      // Another message that waited with this one may have started the session already.
+      if (this.pending.isTemporary(sessionId))
+        this.pending.materialize(sessionId, prepared.path, prepared.configuration);
       void (async () => {
         // A manual name entered while start was in flight must reach Pi before the utility result.
         if (latestName && latestName !== startInput.name)

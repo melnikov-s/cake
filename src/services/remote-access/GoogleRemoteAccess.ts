@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { OAuth2Client } from "google-auth-library";
@@ -7,6 +7,8 @@ import { failurePage, loginPage, type SignInFailure } from "./signInPages";
 
 const loginCookie = "__Host-cake-login";
 const sessionCookie = "__Host-cake-session";
+/** Names the signed-in account for the page, which must not send another account's messages. */
+const accountCookie = "__Host-cake-account";
 const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
 const flowLifetime = 10 * 60 * 1000;
 const token = () => randomBytes(32).toString("base64url");
@@ -54,6 +56,9 @@ const equal = (a: string | undefined, b: string | undefined) =>
   timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const setCookie = (name: string, value: string, seconds: number, sameSite: "Lax" | "None") =>
   `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${seconds}`;
+/** Readable by the page, and never evidence of who the request comes from. */
+const setAccountCookie = (value: string, seconds: number) =>
+  `${accountCookie}=${value}; Path=/; Secure; SameSite=Lax; Max-Age=${seconds}`;
 const securityHeaders = (response: ServerResponse) => {
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
@@ -222,6 +227,11 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
           response.setHeader("Set-Cookie", [
             setCookie(loginCookie, "", 0, "None"),
             setCookie(sessionCookie, id, sessionLifetime / 1000, "Lax"),
+            // The same after a restart, but not the address itself.
+            setAccountCookie(
+              createHmac("sha256", options.clientId).update(email).digest("base64url"),
+              sessionLifetime / 1000,
+            ),
           ]);
           redirect(response, "/");
         } catch {
@@ -237,7 +247,10 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
         }
         const id = cookie(request, sessionCookie);
         if (id) revoke(id);
-        response.setHeader("Set-Cookie", setCookie(sessionCookie, "", 0, "Lax"));
+        response.setHeader("Set-Cookie", [
+          setCookie(sessionCookie, "", 0, "Lax"),
+          setAccountCookie("", 0),
+        ]);
         redirect(response, "/auth/login");
         return true;
       }

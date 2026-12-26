@@ -329,14 +329,8 @@ export interface CakeSessionRuntime {
     queued: { steering: string[]; followUp: string[] };
     abortedTurnIds: string[];
   }>;
-  editMessage?(
-    entryId: string,
-    text: string,
-    attachments: Attachment[],
-    renderUserMessageAsMarkdown: boolean,
-    presentationMode?: ProjectSessionPresentationMode,
-    responseMode?: ConversationResponseMode,
-  ): Promise<void>;
+  /** Rewinds to before the last user message, so a new prompt replaces it. */
+  beginEdit?(entryId: string, attachments: Attachment[]): Promise<void>;
   setUserMessageMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
   compact(instructions?: string): Promise<void>;
   /** "Fix all" for Cake-caused summary failures: preview, start or cancel. */
@@ -1118,7 +1112,7 @@ export async function createCakeSessionRuntime(
       session.sessionManager.appendCustomEntry(userMessagePresentationEntryType, presentation);
       await emitSnapshot();
     },
-    editMessage: native(turnController.editMessage),
+    beginEdit: native(turnController.beginEdit),
     async abort(stop) {
       pendingStop = stop;
       await shutdownDiagnostics.promise("pi.turn.abort", shutdownResource(cakeSessionId), () =>

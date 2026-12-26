@@ -39,10 +39,12 @@ export interface DiscussionSessionEnvironmentService {
     parentSessionId: string,
     threadId: string,
   ) => Effect.Effect<DiscussionSessionRecord, DiscussionSessionEnvironmentError>;
+  /** `id` names the thread, so a start that is sent again finds the thread of the first. */
   readonly create: (
     workingDirectory: string,
     parentSessionId: string,
     anchor: DiscussionAnchor,
+    id?: string,
   ) => Effect.Effect<DiscussionSessionRecord, DiscussionSessionEnvironmentError>;
   readonly ensure: (
     workingDirectory: string,

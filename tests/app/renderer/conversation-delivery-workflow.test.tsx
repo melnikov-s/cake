@@ -224,7 +224,7 @@ describe("Conversation delivery workflow", () => {
   it.each(["Edited text", "Original text"])(
     "projects an edit in place and reconciles the replacement entry (%s)",
     async (text) => {
-      const editing = deliveryGate<void>();
+      const editing = deliveryGate<TurnId>();
       const editMessage = vi.fn<Client["sessionChats"]["editMessage"]>(() => editing.promise);
       using fixture = renderConversationDelivery(
         { sessionChats: { editMessage } },
@@ -269,7 +269,7 @@ describe("Conversation delivery workflow", () => {
       await waitFor(() => expect(conversation.queryByText("You, sending")).toBeNull());
       expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
       await act(async () => {
-        editing.resolve();
+        editing.resolve(turnId);
         await editing.promise;
       });
       expect(conversation.getAllByText(text, inMessage)).toHaveLength(1);
@@ -277,11 +277,11 @@ describe("Conversation delivery workflow", () => {
   );
 
   it("restores a failed transcript edit for retry without replacing the original exchange", async () => {
-    const firstEdit = deliveryGate<void>();
+    const firstEdit = deliveryGate<TurnId>();
     const editMessage = vi
       .fn<Client["sessionChats"]["editMessage"]>()
       .mockReturnValueOnce(firstEdit.promise)
-      .mockResolvedValue(undefined);
+      .mockResolvedValue(turnId);
     using fixture = renderConversationDelivery({ sessionChats: { editMessage } }, originalExchange);
     await fixture.user.click(screen.getByRole("button", { name: "Edit latest prompt" }));
     await fixture.user.clear(input());

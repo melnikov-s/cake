@@ -808,6 +808,31 @@ export const sendReviewFeedback = Effect.fn("DiscussionSessions.sendReviewFeedba
     .pipe(asError("sendReviewFeedback"));
 });
 
+/** The thread that an earlier attempt at this start created. It carries the sender's ID. */
+const earlierThread = Effect.fn("DiscussionSessions.earlierThread")(function* (
+  workingDirectory: string,
+  parentSessionId: string,
+  clientId: string | undefined,
+) {
+  if (clientId === undefined) return undefined;
+  const records = yield* (yield* DiscussionSessionEnvironment)
+    .list(workingDirectory, parentSessionId)
+    .pipe(asError("start"));
+  return records.find(({ id }) => id === clientId);
+});
+
+/** The answer to a start whose first message this thread already has. */
+const receivedStart = Effect.fn("DiscussionSessions.receivedStart")(function* (
+  record: DiscussionSessionRecord | undefined,
+) {
+  if (!record?.sidecarSessionId) return undefined;
+  const { handle, record: opened } = yield* prepare(record);
+  const receipt = yield* (handle.inputReceipt?.(record.id) ?? Effect.succeed(undefined)).pipe(
+    asError("start"),
+  );
+  return receipt && { turnId: TurnId.make(record.id), thread: projectThread(opened) };
+});
+
 /** Creates a Discussion Session and delivers its first prompt to a new sidecar. */
 export const start = Effect.fn("DiscussionSessions.start")(function* (
   input: DiscussionSessionStartInput,
@@ -815,15 +840,24 @@ export const start = Effect.fn("DiscussionSessions.start")(function* (
 ) {
   yield* requirePrompt(input);
   const environment = yield* DiscussionSessionEnvironment;
+  const earlier = yield* earlierThread(
+    input.workingDirectory,
+    input.parentSessionId,
+    input.clientId,
+  );
+  const received = yield* receivedStart(earlier);
+  if (received) return received;
   // Check for a usable local Pi model before storing a thread for a non-Pi parent.
   const integration = yield* discussionParentContext.parentIntegration(input.parentSessionId);
   const localModel =
     integration === "pi"
       ? undefined
       : yield* discussionParentContext.localSideChatModel(integration);
-  const record = yield* environment
-    .create(input.workingDirectory, input.parentSessionId, input.anchor)
-    .pipe(asError("start"));
+  const record =
+    earlier ??
+    (yield* environment
+      .create(input.workingDirectory, input.parentSessionId, input.anchor, input.clientId)
+      .pipe(asError("start")));
   return yield* deliverFirstPrompt(record, input, connectionId, localModel);
 });
 
@@ -838,9 +872,10 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
   readonly sourceSessionId: string;
   readonly entryId?: string;
   readonly queuedPart?: QueuedInput;
+  readonly earlier: DiscussionSessionRecord | undefined;
 }) {
   const { input, workingDirectory, connectionId, parentSessionId, sourceSessionId } = request;
-  const { entryId, queuedPart } = request;
+  const { entryId, queuedPart, earlier } = request;
   const sessions = yield* CakeSessionRuntimes;
   const environment = yield* DiscussionSessionEnvironment;
   const settings = yield* Effect.serviceOption(CakeChatConfiguration);
@@ -863,19 +898,26 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
   const place = yield* cakeChatLocations
     .resolve(settings.value.location, parentSessionId)
     .pipe(asError("start"));
-  const { sideChatId } = yield* startSideChat({
-    chatId: parentSessionId,
-    place,
-    configuration,
-    title: "Side chat",
-    ...(entryId ? { messageId: entryId } : null),
+  const branch = Effect.gen(function* () {
+    const { sideChatId } = yield* startSideChat({
+      chatId: parentSessionId,
+      place,
+      configuration,
+      title: "Side chat",
+      ...(entryId ? { messageId: entryId } : null),
+    });
+    const record =
+      earlier ??
+      (yield* environment.create(workingDirectory, parentSessionId, input.anchor, input.clientId));
+    return yield* environment.linkSidecar(record, { sessionId: sideChatId });
   }).pipe(asError("start"));
-  const record = yield* environment
-    .create(workingDirectory, parentSessionId, input.anchor)
-    .pipe(asError("start"));
-  const linked = yield* environment
-    .linkSidecar(record, { sessionId: sideChatId })
-    .pipe(asError("start"));
+  const linked = earlier?.sidecarSessionId ? earlier : yield* branch;
+  const sideChatId = linked.sidecarSessionId;
+  if (!sideChatId)
+    return yield* new DiscussionSessionError({
+      operation: "start",
+      message: "The side chat could not be linked to its conversation",
+    });
   yield* inheritTaskInputProtection(sourceSessionId, sideChatId).pipe(asError("start"));
   if (!queuedPart || !input.queuedPartId)
     return yield* deliverFirstPrompt(linked, input, connectionId, configuration);
@@ -894,7 +936,18 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
   // Removed first: a message must never be answered in both chats.
   yield* source.removeQueuedMessage(queuedPart.turnId ?? input.queuedPartId).pipe(asError("start"));
   const turnId = TurnId.make(
-    yield* prepared.handle.prompt(queuedPart.text, attachments).pipe(
+    yield* (
+      input.clientId === undefined
+        ? prepared.handle.prompt(queuedPart.text, attachments)
+        : prepared.handle.submit({
+            turnId: input.clientId,
+            delivery: "prompt",
+            text: queuedPart.text,
+            attachments,
+            markdown: false,
+            human: true,
+          })
+    ).pipe(
       Effect.tapError(() => source.followUp(queuedPart.text, attachments).pipe(Effect.ignore)),
       asError("start"),
     ),
@@ -916,6 +969,9 @@ export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChat
     const sourceSessionId = input.parentSessionId ?? CAKE_CHAT_SESSION_ID;
     const parentSessionId = cakeChatSideChatParentId(sourceSessionId) ?? sourceSessionId;
     if (!input.queuedPartId) yield* requirePrompt(input);
+    const earlier = yield* earlierThread(workingDirectory, parentSessionId, input.clientId);
+    const received = yield* receivedStart(earlier);
+    if (received) return received;
     const queuedPart = input.queuedPartId
       ? yield* Effect.scoped(
           Effect.gen(function* () {
@@ -962,6 +1018,7 @@ export const startCakeChatSideChat = Effect.fn("DiscussionSessions.startCakeChat
       connectionId,
       parentSessionId,
       sourceSessionId,
+      earlier,
       ...(latest ? null : { entryId }),
       ...(queuedPart ? { queuedPart } : null),
     }).pipe(Effect.provide(yield* chatStorage(parentSessionId).pipe(asError("start"))));

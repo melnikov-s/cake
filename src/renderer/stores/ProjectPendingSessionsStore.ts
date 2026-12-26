@@ -527,7 +527,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
       (sessionIds) => this.forgetListedStartedSessions(sessionIds),
     );
     this.effect(() => {
-      const sent = ClientContext.consume(this)?.outbox?.sentAfterReload ?? [];
+      const sent = ClientContext.consume(this)?.outbox?.sentUnattended ?? [];
       const started = sent.flatMap(({ operation, sessionId, input }) =>
         operation === "projectSessions.start" && "workingDirectory" in input
           ? [{ sessionId, workingDirectory: String(input.workingDirectory) }]
@@ -535,7 +535,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
       );
       untracked(() => {
         for (const { sessionId, workingDirectory } of started)
-          if (this.conversation(sessionId)) this.materialize(sessionId, workingDirectory);
+          if (this.isTemporary(sessionId)) this.materialize(sessionId, workingDirectory);
       });
     });
   }

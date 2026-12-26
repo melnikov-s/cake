@@ -23,7 +23,7 @@ export type ComposerDeliveryInput = ConversationDeliveryInput;
 
 export interface ConversationComposerStoreProps extends Pick<
   ConversationDeliveryStoreProps,
-  "captureReviewContext" | "ownsCommand"
+  "captureReviewContext" | "ownsCommand" | "deliver" | "outgoing" | "editMessage"
 > {
   projectPath?(): string | undefined;
   sessionId(): string | undefined;
@@ -39,10 +39,6 @@ export interface ConversationComposerStoreProps extends Pick<
   renameSession?(name: string): Promise<boolean | void>;
   supportsToolPrune(): boolean;
   toolPruneSession?(entryId: string): Promise<boolean>;
-  deliver(input: ConversationDeliveryInput): Promise<boolean | void | { turnId: string }>;
-  editMessage(
-    input: Omit<ConversationDeliveryInput, "delivery"> & { entryId: string },
-  ): Promise<void>;
   compact(sessionId: string, instructions?: string): Promise<void>;
   scheduleMessage?(sessionId: string, args: string): Promise<boolean>;
   operations: SessionOperationCoordinatorStore;
@@ -90,6 +86,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       hasQueuedOrActiveInput: this.props.hasQueuedOrActiveInput,
       queuePaused: this.props.queuePaused,
       deliver: this.props.deliver,
+      outgoing: this.props.outgoing,
       editMessage: this.props.editMessage,
       compact: this.props.compact,
       ownsCommand: this.props.ownsCommand,
@@ -97,6 +94,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       operationOwner: this.props.operationOwner,
       restoreDraft: (text, attachments) => this.draftStore.restoreAfterFailure(text, attachments),
       replaceDraft: (text, attachments) => this.draftStore.restore(text, attachments),
+      hasDraft: () => this.draftStore.hasContent,
       requestFocus: () => this.draftStore.requestFocus(),
       editorText: this.props.editorText,
       presentationMode: this.props.presentationMode,
@@ -309,8 +307,21 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       // Capture and consume one complete input before navigation. The text-only
       // tool-prune API must not deliver the continuation without its attachments.
       const attachments = this.draftStore.submissionAttachments;
+      const outbox = ClientContext.consume(this)?.outbox;
+      const heldId = crypto.randomUUID();
+      const sessionId = this.props.sessionId();
       this.draftStore.clearForSubmit();
-      const pruned = await this.props.toolPruneSession?.(entryId);
+      if (sessionId)
+        outbox?.hold(
+          heldId,
+          { operation: "sessionChats.prompt", sessionId, input: { text, attachments } },
+          "return",
+        );
+      const pruned = await this.props.toolPruneSession?.(entryId).finally(() => {
+        // The transcript the text continues from may be gone, so it is not sent unseen.
+        if (this.signal.aborted) outbox?.abandon(heldId);
+        else outbox?.release(heldId);
+      });
       if (!pruned) {
         if (!this.signal.aborted) this.draftStore.restoreAfterFailure(text, attachments);
         return { handled: true, result: false };

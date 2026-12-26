@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import * as sessionChats from "../../domain/conversations/sessionChats";
 import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
@@ -20,12 +20,9 @@ const deliverFromRenderer = (
       { operation: delivery, ...input },
       { result: TurnId, withdrawn: deliverError },
       Effect.gen(function* () {
-        const recipient = yield* messageDelivery.openRecipient(input.sessionId);
-        if (
-          input.clientId !== undefined &&
-          (yield* messageDelivery.isReceived(recipient, input.sessionId, input.clientId))
-        )
-          return TurnId.make(input.clientId);
+        const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
+        if (received) return received;
+        yield* messageDelivery.openRecipient(input.sessionId);
         yield* sessionChats.bindRenderer(input.sessionId, connectionId);
         const admitted = yield* admitTurnAttachments(input).pipe(asDeliverError);
         return yield* sessionChats.deliver(
@@ -70,11 +67,13 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.editMessage": (input) =>
     messageDelivery.deliverOnce(
       { operation: "edit", ...input },
-      { result: Schema.Void, withdrawn: deliverError },
+      { result: TurnId, withdrawn: deliverError },
       Effect.gen(function* () {
+        const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
+        if (received) return received;
         const admitted = yield* admitTurnAttachments(input).pipe(asDeliverError);
         yield* messageDelivery.openRecipient(input.sessionId);
-        yield* sessionChats.editMessage(admitted);
+        return yield* sessionChats.editMessage(admitted);
       }),
     ),
   "sessionChats.setUserMessageMarkdown": ({ entryId, renderAsMarkdown, ...target }) =>

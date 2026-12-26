@@ -169,6 +169,7 @@ export const SessionChatRpc = RpcGroup.make(
   }),
   Rpc.make("sessionChats.editMessage", {
     payload: { ...SessionChatPromptInput.fields, entryId: Schema.String },
+    success: TurnId,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.setUserMessageMarkdown", {

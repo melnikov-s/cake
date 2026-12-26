@@ -17,7 +17,11 @@ import {
   acquireBySessionId,
   projectSideChatParent,
 } from "../discussion-sessions/discussionSessions";
-import { prepareAgentCommand } from "../project-sessions/projectSessionOperations";
+import { findLocation } from "../project-sessions/projectSessionMetadata";
+import {
+  acquireMaintenanceTarget,
+  prepareAgentCommand,
+} from "../project-sessions/projectSessionOperations";
 
 const deliverError = (cause: { readonly message: string }) =>
   new SessionChatError({ operation: "deliver", message: cause.message });
@@ -49,11 +53,17 @@ export const deliverOnce = Effect.fn("MessageDelivery.deliverOnce")(function* <A
 
 /**
  * Opens the chat a message is for. After a reconnect or a backend restart a waiting message can
- * arrive before any view has opened its chat.
+ * arrive before any view has opened its chat. Sending to a resolved session restores it.
  */
 export const openRecipient = Effect.fn("MessageDelivery.openRecipient")(function* (
   sessionId: string,
 ) {
+  const current = yield* openUnresolved(sessionId);
+  return current ?? (yield* prepareAgentCommand({ sessionId }).pipe(Effect.mapError(deliverError)));
+});
+
+/** Undefined for a Project Session that is not open here: its archive decides what may happen. */
+const openUnresolved = Effect.fn("MessageDelivery.openUnresolved")(function* (sessionId: string) {
   if (isCakeChatSessionId(sessionId))
     return yield* cakeChatTargets.acquireAvailable(sessionId).pipe(Effect.mapError(deliverError));
   if (
@@ -64,16 +74,21 @@ export const openRecipient = Effect.fn("MessageDelivery.openRecipient")(function
   // Subagents and other private sessions have no location, so they stay closed.
   return yield* (yield* CakeSessionRuntimes)
     .acquireSession(sessionId)
-    .pipe(
-      Effect.catch(() => prepareAgentCommand({ sessionId }).pipe(Effect.mapError(deliverError))),
-    );
+    .pipe(Effect.catch(() => Effect.succeed(undefined)));
 });
+
+/** Opens a chat only to look at it. A resolved session keeps its archive and has no checkout. */
+const openToRead = Effect.fn("MessageDelivery.openToRead")(function* (sessionId: string) {
+  const current = yield* openUnresolved(sessionId);
+  if (current) return current;
+  return yield* acquireMaintenanceTarget(yield* findLocation({ sessionId }), sessionId);
+}, Effect.mapError(deliverError));
 
 /**
  * Whether the agent already has this input. The record of delivered messages is written just after
  * the agent accepts one, so Cake can stop in between.
  */
-export const isReceived = Effect.fn("MessageDelivery.isReceived")(function* (
+const isReceived = Effect.fn("MessageDelivery.isReceived")(function* (
   handle: CakeSessionHandle,
   sessionId: string,
   messageId: string,
@@ -97,7 +112,7 @@ export const receivedTurn = Effect.fn("MessageDelivery.receivedTurn")(function* 
   messageId: string | undefined,
 ) {
   if (messageId === undefined) return undefined;
-  const received = yield* openRecipient(sessionId).pipe(
+  const received = yield* openToRead(sessionId).pipe(
     Effect.flatMap((handle) => isReceived(handle, sessionId, messageId)),
     Effect.option,
   );

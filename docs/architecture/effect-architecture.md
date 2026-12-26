@@ -274,7 +274,9 @@ connection. `command-delivery-policy.ts` classifies each command: `MessageOutbox
 message until the backend confirms its ID and sends it again under that ID, reads are repeated,
 and every other command is sent at most once. The backend's `DeliveredMessages` records each
 message ID with its result, so a repeat gets the first answer. To let another action join the
-outbox, record its ID and result there first. The browser Client rejects
+outbox, record its ID and result there first. The outbox holds a message from the moment its
+composer clears, and `outbox-storage.ts` keeps it for the browser's other pages; a Web Lock per page
+tells which messages were left behind. The browser Client rejects
 unsupported native/window/auth operations before dispatch and routes external links
 to its local host. Browser bootstrap never attaches WindowStatePersistence.
 
