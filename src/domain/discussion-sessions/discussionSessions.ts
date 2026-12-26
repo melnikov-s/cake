@@ -16,6 +16,7 @@ import * as discussionSessionReferences from "./discussionSessionReferences";
 import * as discussionParentContext from "./discussionParentContext";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
+import { cakeModelCatalog } from "../model-presets/cake-model-selection";
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";
 import { completeLinked } from "../projects/projectTodoResolution";
@@ -306,8 +307,11 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
     const location = yield* (yield* DiscussionSessionEnvironment)
       .location(record)
       .pipe(asError("acquire"));
+    const application = yield* ApplicationState;
     return {
       runtime: {
+        // The reviewed session may not be open, so its model is not always known here.
+        modelPresets: () => cakeModelCatalog(application.snapshot()),
         cwd: record.workingDirectory,
         agentDir: location.agentDirectory,
         sessionDir: location.sessionDirectory,
