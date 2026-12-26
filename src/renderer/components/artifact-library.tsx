@@ -1,7 +1,7 @@
 import { artifactKindLabel, artifactKindLabels } from "../lib/artifact-kind";
 import { Callout } from "@/components/ui/callout";
 import { MetaList } from "@/components/ui/meta-list";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 import { observer } from "r-state-tree/react";
 import { AnnotationIcon, ArtifactIcon } from "@/components/ui/icons";
@@ -15,6 +15,7 @@ import type { ArtifactReferencePreviewStore } from "../stores/ArtifactReferenceP
 import type { SessionCatalogStore } from "../stores/SessionCatalogStore";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import { ArtifactLineageDetail } from "./artifact-lineage-detail";
+import { HistoryEdge } from "./history-edge";
 
 const displayDate = (value: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
@@ -34,6 +35,7 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
   onOpenSourceLocation?(location: SourceLocation): void;
   wrapArtifact?(artifactId: string, children: ReactNode): ReactNode;
 }) {
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   return (
     <div className="grid h-full min-h-0 grid-cols-[17.5rem_minmax(0,1fr)] max-[720px]:grid-cols-1">
       <aside className="flex min-h-0 flex-col border-r border-border/65 bg-sidebar max-[720px]:max-h-72 max-[720px]:border-b max-[720px]:border-r-0">
@@ -73,19 +75,21 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
                   </option>
                 ))}
             </Select>
-            <span className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">
-              {store.total} {store.total === 1 ? "artifact" : "artifacts"}
-            </span>
+            {store.count !== undefined && (
+              <span className="shrink-0 px-1 text-xs tabular-nums text-muted-foreground">
+                {store.count} {store.count === 1 ? "artifact" : "artifacts"}
+              </span>
+            )}
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div ref={setScroller} className="min-h-0 flex-1 overflow-y-auto p-2">
           {store.loading && store.lineages.length === 0 ? (
             <LoadingState label="Loading artifact library" />
-          ) : store.error ? (
+          ) : store.error && !store.readingMore ? (
             <Callout variant="error" role="alert">
               {store.error}
             </Callout>
-          ) : store.lineages.length === 0 ? (
+          ) : store.lineages.length === 0 && !store.hasMore ? (
             <div className="p-6 text-center text-xs text-muted-foreground">
               No artifacts match this view.
             </div>
@@ -103,19 +107,21 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
                   }
                   label={lineage.title ?? lineage.id}
                   description={
-                    lineage.latest?.kind === "message-board"
-                      ? (store.boardPreviews[lineage.id] ?? "Shared family coordination")
-                      : (lineage.description ??
-                        `Updated ${displayDate(lineage.latest?.publishedAt ?? lineage.createdAt)}, r${lineage.latestRevision}`)
-                  }
-                  trailing={
-                    <MetaList
-                      className="justify-end gap-x-2 text-muted-foreground"
-                      items={[
-                        lineage.global && "Global",
-                        lineage.latest && artifactKindLabel(lineage.latest.kind),
-                      ]}
-                    />
+                    <span className="flex min-w-0 gap-x-2">
+                      <MetaList
+                        className="shrink-0 gap-x-2"
+                        items={[
+                          lineage.latest && artifactKindLabel(lineage.latest.kind),
+                          lineage.global && "Global",
+                        ]}
+                      />
+                      <span className="min-w-0 truncate">
+                        {lineage.latest?.kind === "message-board"
+                          ? (store.boardPreviews[lineage.id] ?? "Shared family coordination")
+                          : (lineage.description ??
+                            `Updated ${displayDate(lineage.latest?.publishedAt ?? lineage.createdAt)}, r${lineage.latestRevision}`)}
+                      </span>
+                    </span>
                   }
                   active={store.detailStore.selectedLineageId === lineage.id}
                   aria-current={
@@ -126,6 +132,16 @@ export const ArtifactLibrary = observer(function ArtifactLibrary({
               ))}
             </nav>
           )}
+          <HistoryEdge
+            side="newer"
+            scroller={scroller}
+            what="more artifacts"
+            page={store.hasMore ? store.loadedCount : undefined}
+            loading={store.loading && store.readingMore}
+            paused={store.loading}
+            error={store.readingMore ? store.error : undefined}
+            onLoad={() => void store.loadMore()}
+          />
         </div>
       </aside>
       <section className="min-h-0 overflow-hidden bg-background">

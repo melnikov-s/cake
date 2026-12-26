@@ -1,11 +1,14 @@
-import { Store, child, createStore, untracked } from "r-state-tree";
+import { Store, batch, child, createStore, untracked } from "r-state-tree";
 import {
   decodeArtifactLineageId,
   type ArtifactLineageId,
+  type ArtifactLineagePage,
 } from "../../contracts/artifacts/artifact-lineage";
 import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import { ArtifactDetailStore } from "./ArtifactDetailStore";
 import { ClientContext } from "./context/ClientContext";
+
+const pageSize = 50;
 
 export class ArtifactLibraryStore extends Store<{
   model: ArtifactCatalog;
@@ -15,10 +18,11 @@ export class ArtifactLibraryStore extends Store<{
   search = "";
   kind = "all";
   globalOnly = false;
-  offset = 0;
-  limit = 50;
   total = 0;
+  hasMore = false;
   loading = false;
+  /** The current or failed read adds to what is shown. */
+  readingMore = false;
   error: string | undefined;
   activeSessionId: string | undefined;
   boardPreviews: Record<string, string> = {};
@@ -32,7 +36,7 @@ export class ArtifactLibraryStore extends Store<{
     this.effect(() => {
       void this.props.model.invalidationVersion;
       untracked(() => {
-        void this.load();
+        void this.load({ keepLength: true });
       });
       return () => this.controller?.abort();
     });
@@ -51,6 +55,16 @@ export class ArtifactLibraryStore extends Store<{
     });
   }
 
+  get loadedCount() {
+    return this.visibleLineageIds.length;
+  }
+
+  /** Only the server can count, and it does not know the kind filter. */
+  get count() {
+    if (this.kind === "all") return this.total;
+    return this.hasMore ? undefined : this.lineages.length;
+  }
+
   get lineages() {
     return this.visibleLineageIds
       .map((lineageId) => this.props.model.find(lineageId))
@@ -65,7 +79,6 @@ export class ArtifactLibraryStore extends Store<{
 
   setSearch(search: string) {
     this.search = search;
-    this.offset = 0;
   }
 
   setKind(kind: string) {
@@ -74,7 +87,6 @@ export class ArtifactLibraryStore extends Store<{
 
   setGlobalOnly(globalOnly: boolean) {
     this.globalOnly = globalOnly;
-    this.offset = 0;
     void this.load();
   }
 
@@ -114,7 +126,7 @@ export class ArtifactLibraryStore extends Store<{
       this.boardPreviews = {
         ...this.boardPreviews,
         [lineageId]:
-          preview.entries.map((entry) => `#${entry.sequence} · ${entry.description}`).join(" · ") ||
+          preview.entries.map((entry) => `#${entry.sequence} ${entry.description}`).join(", ") ||
           "No coordination entries yet",
       };
     } catch {
@@ -122,32 +134,50 @@ export class ArtifactLibraryStore extends Store<{
     }
   }
 
-  async load() {
+  /** Reads the list from the start. An update keeps as many artifacts as were shown. */
+  load({ keepLength = false } = {}) {
+    return this.read(0, keepLength ? this.loadedCount : 0);
+  }
+
+  loadMore() {
+    return this.read(this.loadedCount, 0);
+  }
+
+  private async read(from: number, atLeast: number) {
     const request = ++this.request;
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;
+    const signal = AbortSignal.any([this.signal, controller.signal]);
     this.loading = true;
+    this.readingMore = from > 0;
     this.error = undefined;
     try {
-      const query = {
-        search: this.search,
-        offset: this.offset,
-        limit: this.limit,
-      };
-      const scopeQuery = this.globalOnly ? { ...query, global: true } : query;
-      const page = await this.client.artifacts.catalog(scopeQuery, {
-        signal: AbortSignal.any([this.signal, controller.signal]),
+      const items: ArtifactLineagePage["items"][number][] = [];
+      let page: ArtifactLineagePage;
+      do {
+        page = await this.client.artifacts.catalog(
+          {
+            search: this.search,
+            offset: from + items.length,
+            limit: pageSize,
+            ...(this.globalOnly ? { global: true } : null),
+          },
+          { signal },
+        );
+        if (request !== this.request || this.signal.aborted) return;
+        items.push(...page.items);
+      } while (page.hasMore && page.items.length && items.length < atLeast);
+      batch(() => {
+        for (const item of items) this.props.model.upsertSummary(item);
+        const kept = from ? this.visibleLineageIds : [];
+        // An artifact published since the last page shifts the ones after it.
+        this.visibleLineageIds = [...new Set([...kept, ...items.map((item) => item.id)])];
+        this.total = page.total;
+        this.hasMore = page.hasMore;
       });
-      if (request !== this.request || this.signal.aborted) return;
-      for (const item of page.items) this.props.model.upsertSummary(item);
-      this.visibleLineageIds = page.items.map((item) => item.id);
-      this.total = page.total;
-      this.offset = page.offset;
-      this.limit = page.limit;
-      for (const item of page.items.filter((item) => item.latest.kind === "message-board")) {
+      for (const item of items.filter((item) => item.latest.kind === "message-board"))
         void this.loadBoardPreview(item.id, request, controller.signal);
-      }
     } catch (error) {
       if (request !== this.request || controller.signal.aborted || this.signal.aborted) return;
       this.error = error instanceof Error ? error.message : String(error);

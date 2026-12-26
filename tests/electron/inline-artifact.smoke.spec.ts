@@ -77,7 +77,7 @@ for (const theme of ["light", "dark"] as const) {
       await pane.getByRole("button", { name: "Close Inline visualization" }).click();
       await page.getByRole("button", { name: "1 artifacts" }).click();
       await page.getByRole("button", { name: "Browse all artifacts" }).click();
-      await expect(page.getByRole("button", { name: /Historical widget widget/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Historical widget Widget/ })).toBeVisible();
       await page.getByRole("button", { name: "Close all artifacts", exact: true }).click();
       const inline = disclosures.first();
       await expect(

@@ -23,6 +23,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import type { Client } from "../../../src/renderer/client/Client";
 import { ArtifactLibrary } from "../../../src/renderer/components/artifact-library";
 import { sessionSummary } from "./fixtures/catalog-fixtures";
+import { installHistoryEdges } from "./history-edges";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { artifactObserverWorkflowEvents } from "./artifact-observer-workflow-events";
 
@@ -405,6 +406,37 @@ describe("Artifact library workflow", () => {
       { search: "quarterly", offset: 0, limit: 50 },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it("reads more artifacts near the end of the list, retries a failed page and keeps them on update", async () => {
+    const edges = installHistoryEdges();
+    const more = (items: ArtifactLineageSummary[], offset: number, hasMore: boolean) => ({
+      ...page(items),
+      offset,
+      total: 2,
+      hasMore,
+    });
+    const catalog = vi
+      .fn<Client["artifacts"]["catalog"]>()
+      .mockResolvedValueOnce(more([summary()], 0, true))
+      .mockRejectedValueOnce(new Error("Catalog temporarily unavailable"))
+      .mockResolvedValueOnce(more([summary(appendixId)], 1, false));
+    await using fixture = renderLibrary({ catalog });
+    await screen.findByRole("button", { name: /Quarterly report/ });
+    expect(screen.getByText("2 artifacts")).toBeDefined();
+    await edges.reach("newer");
+    expect(screen.getByRole("alert").textContent).toBe("Catalog temporarily unavailable");
+    expect(screen.getByRole("button", { name: /Quarterly report/ })).toBeDefined();
+    await fixture.user.click(screen.getByRole("button", { name: "Retry loading more artifacts" }));
+    expect(await screen.findByRole("button", { name: /Appendix/ })).toBeDefined();
+    expect(catalog.mock.calls.map(([input]) => input?.offset)).toEqual([0, 1, 1]);
+
+    catalog
+      .mockResolvedValueOnce(more([summary()], 0, true))
+      .mockResolvedValueOnce(more([{ ...summary(appendixId), title: "New appendix" }], 1, false));
+    await act(() => fixture.emit({ type: "renderer-events-ready", channel: "artifacts" }));
+    expect(await screen.findByRole("button", { name: /New appendix/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Quarterly report/ })).toBeDefined();
   });
 
   it("keeps the latest search results when an earlier catalog response arrives late", async () => {

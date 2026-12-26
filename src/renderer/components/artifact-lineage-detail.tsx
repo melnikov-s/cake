@@ -126,7 +126,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
         )}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_14rem]">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground">
                 {lineage.title ?? lineage.id}
@@ -329,7 +329,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
             )}
             <div className="mt-5 border-t border-border/65 pt-4">
               <h2 className="text-xs font-semibold text-foreground">Linked sessions</h2>
-              <div className="mt-2 grid gap-1.5 text-xs">
+              <div className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-1.5 text-xs">
                 {store.selectedLinks.length === 0 && (
                   <p className="text-muted-foreground">Not linked to a session.</p>
                 )}
