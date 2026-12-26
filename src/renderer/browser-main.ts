@@ -131,7 +131,7 @@ const rootStore = mountRootStore(
   async () => persist(),
   projection,
   undefined,
-  () => connection.connected && !connection.uncertainOperation,
+  connection,
   true,
 );
 // Phone page entry starts at Cake Chat with the overlaying Workspace accessory collapsed.
@@ -185,11 +185,13 @@ async function initialize(rootStore: ReturnType<typeof mountRootStore>) {
   try {
     await rootStore.sessionRegistry.pendingSessions.refreshSavedDrafts();
   } catch (error) {
-    rootStore.toastStore.show({
-      tone: "warning",
-      title: "Saved Drafts could not be loaded",
-      message: error instanceof Error ? error.message : String(error),
-    });
+    // The Saved Draft observer delivers them after reconnecting.
+    if (connection.connected)
+      rootStore.toastStore.show({
+        tone: "warning",
+        title: "Saved Drafts could not be loaded",
+        message: error instanceof Error ? error.message : String(error),
+      });
   }
   try {
     await rootStore.initialize();

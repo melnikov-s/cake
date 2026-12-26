@@ -8,6 +8,7 @@ import { workLogChangeChunks } from "../../utils/turn-diff";
 import { workLogGroupKeys } from "../../utils/work-log-groups";
 import { ClientContext } from "./context/ClientContext";
 import { ChatPresentationContext } from "./context/ChatPresentationContext";
+import { HostConnectionContext } from "./context/HostConnectionContext";
 
 export interface WorkLogPresentationCapabilities {
   viewMode?(): WorkLogViewMode | undefined;
@@ -70,7 +71,8 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
     );
     this.effect(() => () => this.stopTick());
     this.effect(() => {
-      void this.loadHomeDirectory();
+      if (HostConnectionContext.consume(this)?.connected === false) return;
+      if (untracked(() => this.homeDirectory) === undefined) void this.loadHomeDirectory();
     });
   }
 

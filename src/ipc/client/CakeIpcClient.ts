@@ -7,6 +7,7 @@ import { bindRpcAdapters } from "./rpc-adapters";
 
 export const CakeClientRpc = CakeRpc.merge(NativePreviewTunnelRpc);
 type Rpcs = RpcGroup.Rpcs<typeof CakeClientRpc>;
+export type CakeOperation = Rpcs["_tag"];
 type Generated = GroupedRpcClient<Rpcs>;
 type Payload<Tag extends Rpcs["_tag"]> = Rpc.Payload<Extract<Rpcs, { readonly _tag: Tag }>>;
 

@@ -26,6 +26,7 @@ import { parseSubagentLink } from "../../contracts/subagents/subagent-reference"
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { ClientContext } from "./context/ClientContext";
+import { HostConnectionContext } from "./context/HostConnectionContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { ToastContext } from "./context/ToastContext";
 import { TodoArchiveStore } from "./TodoArchiveStore";
@@ -737,7 +738,9 @@ export class ProjectTodosStore extends Store<{
         ),
       );
     } catch (error) {
-      if (!this.signal.aborted) this.error = describeError(error).message;
+      // Cake asked for this repair by itself, and the next access repeats it.
+      const connected = HostConnectionContext.consume(this)?.connected !== false;
+      if (!this.signal.aborted && connected) this.error = describeError(error).message;
     } finally {
       if (!this.signal.aborted) this.reconciling = false;
     }

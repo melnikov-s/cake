@@ -5,6 +5,7 @@ import type { Conversation } from "../models/Conversation";
 import { describeError } from "../lib/error-details";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { ClientContext } from "./context/ClientContext";
+import { HostConnectionContext } from "./context/HostConnectionContext";
 
 interface HistoryWindow {
   readonly parts: readonly UiPart[];
@@ -51,7 +52,9 @@ export class ProjectChatScrollNavigatorStore extends Store<{
   error: string | undefined;
   /** Each end fails and retries on its own; loading one must not retry the other. */
   edgeErrors: Partial<Record<Edge, string>> = {};
+  /** Why the index is missing or old. It stays until the index loads. */
   indexError: string | undefined;
+  private indexErrorDismissed = false;
   private readers = 0;
   private indexRequest: AbortController | undefined;
   private windowRequest: AbortController | undefined;
@@ -65,6 +68,7 @@ export class ProjectChatScrollNavigatorStore extends Store<{
           props.model.observedSnapshotRevision,
           props.model.transcriptSnapshotRevision,
           props.model.historyCursor,
+          this.connected,
         ] as const,
       () => this.refreshIndex(),
     );
@@ -72,6 +76,28 @@ export class ProjectChatScrollNavigatorStore extends Store<{
       this.indexRequest?.abort();
       this.windowRequest?.abort();
     });
+  }
+
+  private get connected() {
+    return HostConnectionContext.consume(this)?.connected !== false;
+  }
+
+  get notice() {
+    if (this.error) return this.error;
+    if (this.indexErrorDismissed || !this.indexError) return undefined;
+    return `Section index did not load: ${this.indexError}`;
+  }
+
+  /** A dismissed index error stays hidden while Cake keeps retrying by itself. */
+  dismissNotice() {
+    this.error = undefined;
+    this.indexErrorDismissed = this.indexError !== undefined;
+  }
+
+  retryIndex() {
+    this.indexError = undefined;
+    this.indexErrorDismissed = false;
+    this.refreshIndex();
   }
 
   retain() {
@@ -91,12 +117,12 @@ export class ProjectChatScrollNavigatorStore extends Store<{
       !this.readers ||
       this.indexRequest ||
       this.signal.aborted ||
+      !this.connected ||
       !this.props.model.historyCursor
     )
       return;
     const request = new AbortController();
     this.indexRequest = request;
-    this.indexError = undefined;
     const client = ClientContext.consume(this)!;
     const target = { sessionId: this.props.model.sessionId };
     void (async () => {
@@ -110,7 +136,9 @@ export class ProjectChatScrollNavigatorStore extends Store<{
       }
     })()
       .catch((error: unknown) => {
-        if (!request.signal.aborted) this.indexError = describeError(error).message;
+        // A lost connection has its own status, and reconnecting loads the index again.
+        if (!request.signal.aborted && this.connected)
+          this.indexError = describeError(error).message;
       })
       .finally(() => {
         if (this.indexRequest === request) this.indexRequest = undefined;
@@ -139,6 +167,9 @@ export class ProjectChatScrollNavigatorStore extends Store<{
     const window = this.window;
     batch(() => {
       this.messages = messages;
+      this.error = undefined;
+      this.indexError = undefined;
+      this.indexErrorDismissed = false;
       earlier.forEach((part, i) => {
         const corrected = correct(part);
         if (corrected !== part) earlier[i] = corrected;

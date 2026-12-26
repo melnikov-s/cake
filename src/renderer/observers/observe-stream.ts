@@ -27,10 +27,12 @@ export const observeStream = <Value>(
   options: StreamOptions,
 ) => {
   const controller = new AbortController();
-  let failureReported = false;
+  let reported: string | undefined;
+  // A retry can fail for another reason, such as a refusal after a lost connection.
   const reportOnce = (error: unknown) => {
-    if (failureReported) return;
-    failureReported = true;
+    const failure = String(error);
+    if (reported === failure) return;
+    reported = failure;
     options.reportFailure(error);
   };
   const schedule = retrySchedule.pipe(
@@ -45,7 +47,7 @@ export const observeStream = <Value>(
           Effect.sync(() => {
             receivedValue = true;
             consume(value);
-            failureReported = false;
+            reported = undefined;
           }),
         ),
       ),

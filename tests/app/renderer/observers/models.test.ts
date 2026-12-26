@@ -770,6 +770,38 @@ describe("Project Session composition observer", () => {
     }
   });
 
+  it("keeps a lost connection out of the chat's own errors, and shows a later refusal", async () => {
+    let connected = false;
+    const observe = vi.fn(() =>
+      Stream.fail(
+        new SessionChatError({
+          operation: "observe",
+          message: connected ? "Chat storage is damaged" : "SocketCloseError: 0",
+        }),
+      ),
+    );
+    const projection = RootProjection.create();
+    const input = baseInput(projection);
+    const { conversation } = input.projectSessions[0]!;
+    const observer = createModelObserver(
+      runtimeFor(baseClient({ conversations: { observe, observeLifecycle: observe } })),
+      undefined,
+      () => !connected,
+    );
+    try {
+      observer.sync(input);
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
+      expect(conversation.observationError).toBeUndefined();
+      expect(conversation.lifecycleError).toBeUndefined();
+      connected = true;
+      await vi.waitFor(() => expect(conversation.observationError).toBe("Chat storage is damaged"));
+      expect(conversation.lifecycleError).toBe("Chat storage is damaged");
+    } finally {
+      observer.stop();
+      projection[Symbol.dispose]();
+    }
+  });
+
   it("clears every evicted parent's subagent state in one notification", async () => {
     const client = baseClient({
       subagents: {

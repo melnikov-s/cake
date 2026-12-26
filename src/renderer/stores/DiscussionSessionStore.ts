@@ -95,7 +95,6 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
       sessionId: this.sessionId,
       model: this.model,
       operations: this.props.operations,
-      canSubmit: () => true,
       ensureSessionActive: () => true,
       composer: {
         renameSession: async () => {

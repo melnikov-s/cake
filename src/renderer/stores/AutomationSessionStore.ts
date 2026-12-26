@@ -6,6 +6,7 @@ import { ConversationSessionStore } from "./ConversationSessionStore";
 import { ConversationHistoryStore } from "./ConversationHistoryStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import { ClientContext } from "./context/ClientContext";
+import type { SubmitProblem } from "./SubmitProblem";
 
 /** Automation policy binds the existing Conversation/Chat machinery, never a Project shadow. */
 export class AutomationSessionStore extends Store<{
@@ -62,7 +63,7 @@ export class AutomationSessionStore extends Store<{
       sessionId: this.sessionId,
       model: this.model,
       operations: this.props.operations,
-      canSubmit: () => this.ready,
+      submitProblem: () => this.submitProblem,
       ensureSessionActive: () => !this.resolved,
       composer: {
         projectPath: () =>
@@ -87,8 +88,11 @@ export class AutomationSessionStore extends Store<{
     });
   }
 
-  private get ready() {
-    return !this.resolved && this.model.readyForCommands && !this.model.observationError;
+  private get submitProblem(): SubmitProblem | undefined {
+    if (this.resolved) return { message: "Unresolve this run to continue it." };
+    if (this.model.observationError)
+      return { message: `This run could not be loaded: ${this.model.observationError}` };
+    return this.model.readyForCommands ? undefined : { message: "This run is still loading." };
   }
 
   /** Visibility only: restoring never triggers the automation or replays its task. */

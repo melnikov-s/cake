@@ -186,7 +186,11 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
           assert.ok(sendBox);
           expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(844);
           expect(controlled.stats.turns).toBe(1);
-          await page.getByRole("button", { name: "I checked the server state" }).click();
+          const dock = page.locator('[data-slot="composer-dock"]');
+          await browserExpect(
+            dock.getByText("The connection was lost during sessionChats.prompt", { exact: false }),
+          ).toBeVisible();
+          await dock.getByRole("button", { name: "Continue" }).click();
           await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toHaveCount(
             0,
           );

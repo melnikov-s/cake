@@ -13,6 +13,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
+import type { BrowserConnectionStore } from "../../../src/renderer/stores/BrowserConnectionStore";
 
 function snapshot(sessionId: string): ConversationSnapshot {
   return {
@@ -43,6 +44,7 @@ export function renderAppShellNavigation(
     names?: readonly string[];
     /** Binds every session to this installed integration. */
     integration?: string;
+    connection?: BrowserConnectionStore;
   } = {},
 ) {
   let sessions = (options.names ?? ["alpha", "beta", "gamma"]).map((name) => ({
@@ -56,6 +58,7 @@ export function renderAppShellNavigation(
   }));
   const fixture = createRendererStoreFixture({
     snapshot: options.snapshot,
+    connection: options.connection,
     projects: sessions.map((session) => projectRecord({ path: session.projectPath })),
     sessions,
     client: {

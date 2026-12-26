@@ -81,6 +81,15 @@ describe("generated renderer command adaptation", () => {
       "composing presence",
       (client: Client) => client.cakeChats.setComposing({ sessionId: "session", composing: true }),
     ],
+    [
+      "section index",
+      (client: Client) => client.sessionChats.chatSections({ sessionId: "session" }),
+    ],
+    [
+      "to-do lookup",
+      (client: Client) => client.projectTodos.lookup({ scope: "/a", ids: [presetId] }),
+    ],
+    ["to-do reconciliation", (client: Client) => client.projectTodos.reconcile({ scope: "/a" })],
     ["read marker", (client: Client) => client.workspaces.setSessionUnread("session", false)],
   ] as const)("does not lock future sends or replay a failed routine %s", async (_name, invoke) => {
     let uncertain: string | undefined;
@@ -110,6 +119,41 @@ describe("generated renderer command adaptation", () => {
       });
       expect(requests(test.messages)).toHaveLength(2);
       expect(requests(test.messages)[1]?.tag).toBe("sessionChats.prompt");
+    } finally {
+      await test.runtime.dispose();
+    }
+  });
+
+  it("sends after a section index request was cancelled", async () => {
+    let uncertain: string | undefined;
+    const test = harness((message, respond) => {
+      if (message.tag === "sessionChats.chatSections") return;
+      respond({ _tag: "Exit", requestId: message.id, exit: { _tag: "Success", value: presetId } });
+    });
+    const client = makeClient(test.runtime, {
+      kind: "remote",
+      connected: () => true,
+      blocked: () => Boolean(uncertain),
+      uncertain: (operation) => {
+        uncertain = operation;
+      },
+    });
+    try {
+      const reader = new AbortController();
+      const index = client.sessionChats.chatSections(
+        { sessionId: "session" },
+        { signal: reader.signal },
+      );
+      reader.abort();
+      await expect(index).rejects.toMatchObject({ kind: "interrupted" });
+      expect(uncertain).toBeUndefined();
+      await client.sessionChats.prompt({
+        sessionId: "session",
+        text: "Next",
+        attachments: [],
+        renderUserMessageAsMarkdown: false,
+      });
+      expect(requests(test.messages).map(({ tag }) => tag)).toContain("sessionChats.prompt");
     } finally {
       await test.runtime.dispose();
     }
@@ -157,6 +201,8 @@ describe("generated renderer command adaptation", () => {
 
   it("discards persisted false-positive routine locks but retains genuinely uncertain mutations", () => {
     for (const operation of [
+      "sessionChats.chatSections",
+      "projectTodos.reconcile",
       "artifacts.stateRead",
       "artifacts.boardBody",
       "piSettings.extensions",

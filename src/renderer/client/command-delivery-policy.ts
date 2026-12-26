@@ -1,46 +1,287 @@
+import type { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
+import type { BackendRpc } from "../../ipc/protocol/BackendRpc";
+
+type Unary<Request> = Request extends Rpc.Any & { readonly successSchema: infer Success }
+  ? Success extends RpcSchema.Stream<infer _Item, infer _Error>
+    ? never
+    : Request["_tag"]
+  : never;
+type BackendOperation = Unary<RpcGroup.Rpcs<typeof BackendRpc>>;
+
+/** What a lost or cancelled request leaves for the user to check on the server.
+ * - `read`: nothing. It only returns information.
+ * - `routine`: nothing. Cake sends it by itself for this window's views, leases, markers and
+ *   replies, or it only opens, stops or cancels something whose state the user can see.
+ * - `action`: a change the user or a widget asked for, which may or may not have happened. */
+type Delivery = "read" | "routine" | "action";
+
+/** Every backend request is listed, so a new one does not compile until it is classified. */
+const deliveries = {
+  "application.attachWidget": "action",
+  "application.detachWidget": "action",
+  "application.getHomeDirectory": "read",
+  "application.getState": "read",
+  "application.listActivity": "read",
+  "application.recordActivityNotice": "routine",
+  "application.respondWindowControl": "routine",
+  "application.setWidgetAttachmentHidden": "action",
+  "artifacts.boardBody": "read",
+  "artifacts.boardEntries": "read",
+  "artifacts.boardReceipts": "read",
+  "artifacts.cakeCall": "action",
+  "artifacts.callTool": "action",
+  "artifacts.catalog": "read",
+  "artifacts.compareText": "read",
+  "artifacts.delete": "action",
+  "artifacts.detail": "read",
+  "artifacts.effective": "read",
+  "artifacts.export-artifacts": "action",
+  "artifacts.history": "read",
+  "artifacts.link": "action",
+  "artifacts.materialize": "read",
+  "artifacts.readExact": "read",
+  "artifacts.referenceMetadata": "read",
+  "artifacts.reportViewing": "routine",
+  "artifacts.respond-ui": "action",
+  "artifacts.restore": "action",
+  "artifacts.runtimePause": "action",
+  "artifacts.runtimeRestart": "action",
+  "artifacts.runtimeResume": "action",
+  "artifacts.runtimeStart": "action",
+  "artifacts.runtimeStatus": "read",
+  "artifacts.setGlobal": "action",
+  "artifacts.setSelection": "action",
+  "artifacts.stateRead": "read",
+  "artifacts.stateReplace": "action",
+  "artifacts.stateUpdate": "action",
+  "artifacts.unlink": "action",
+  "attachmentUploads.chunk": "routine",
+  "attachmentUploads.discard": "routine",
+  "attachmentUploads.finish": "routine",
+  "attachmentUploads.open": "routine",
+  "automations.activate": "action",
+  "automations.archive": "action",
+  "automations.cancelQueued": "routine",
+  "automations.cancelRun": "routine",
+  "automations.create": "action",
+  "automations.history": "read",
+  "automations.inspect": "read",
+  "automations.list": "read",
+  "automations.notes": "read",
+  "automations.pause": "action",
+  "automations.previewWebhook": "read",
+  "automations.readNote": "read",
+  "automations.rotateWebhookSecret": "action",
+  "automations.trigger": "action",
+  "automations.update": "action",
+  "automations.webhookStatus": "read",
+  "backendConnection.connect": "routine",
+  "browser.acquire-browser-preview": "routine",
+  "browser.respond-browser-native": "routine",
+  "cakeChats.callCakeOperation": "action",
+  "cakeChats.inspect": "read",
+  "cakeChats.lookup": "read",
+  "cakeChats.open": "routine",
+  "cakeChats.respondControl": "routine",
+  "cakeChats.setComposing": "routine",
+  "cakeChats.setUnread": "routine",
+  "cakeChats.start": "action",
+  "cakeChats.startSideChat": "action",
+  "discussionSessions.list": "read",
+  "discussionSessions.lookup": "read",
+  "discussionSessions.merge": "action",
+  "discussionSessions.sendReviewFeedback": "action",
+  "discussionSessions.setResolved": "action",
+  "discussionSessions.start": "action",
+  "filesystem.prepare-file-location": "read",
+  "filesystem.read-workspace-file": "read",
+  "filesystem.read-workspace-image": "read",
+  "filesystem.suggest-files": "read",
+  "foundation.activeRequests": "read",
+  "foundation.delay": "action",
+  "foundation.typedFailure": "action",
+  "integrationPlugins.install": "action",
+  "integrationPlugins.list": "read",
+  "integrationPlugins.remove": "action",
+  "integrationPlugins.setEnabled": "action",
+  "integrationPlugins.setIcon": "action",
+  "integrationPlugins.update": "action",
+  "interviews.respond": "action",
+  "managedWorktrees.cancel-worktree-landing": "routine",
+  "managedWorktrees.confirmAgentPrompt": "action",
+  "managedWorktrees.create-worktree": "action",
+  "managedWorktrees.discard-worktree": "action",
+  "managedWorktrees.discardResolvedForProject": "action",
+  "managedWorktrees.get-worktree-landing": "read",
+  "managedWorktrees.inspectChanges": "read",
+  "managedWorktrees.inspectResolvedForProject": "read",
+  "managedWorktrees.resolveBranchReview": "read",
+  "managedWorktrees.retry-worktree-landing": "action",
+  "managedWorktrees.semanticReview": "read",
+  "managedWorktrees.setAutoMerge": "action",
+  "managedWorktrees.start-worktree-landing": "action",
+  "managedWorktrees.start-worktree-rebase": "action",
+  "mcpSettings.get": "read",
+  "mcpSettings.mutate": "action",
+  "mcpSettings.serverConfigure": "action",
+  "mcpSettings.serverGet": "read",
+  "mcpSettings.serverRotateToken": "action",
+  "modelPresets.create": "action",
+  "modelPresets.list": "read",
+  "modelPresets.readPrompt": "read",
+  "modelPresets.remove": "action",
+  "modelPresets.reorder": "action",
+  "modelPresets.resolve": "read",
+  "modelPresets.setDefault": "action",
+  "modelPresets.setTemporaryDefaults": "action",
+  "modelPresets.update": "action",
+  "models.coordinatorList": "read",
+  "models.list": "read",
+  "models.login": "action",
+  "models.logout": "action",
+  "models.refresh": "routine",
+  "nonChatModels.list": "read",
+  "nonChatModels.updatePreference": "action",
+  "piSettings.extensions": "read",
+  "piSettings.get": "read",
+  "piSettings.reload": "action",
+  "piSettings.setExtensionEnabled": "action",
+  "piSettings.update": "action",
+  "projectCanvas.pin": "action",
+  "projectCanvas.preview": "read",
+  "projectSessions.attach": "action",
+  "projectSessions.callCakeOperation": "action",
+  "projectSessions.dispatchExtensionCompanionAction": "action",
+  "projectSessions.fork": "action",
+  "projectSessions.getChangelog": "read",
+  "projectSessions.inspect": "read",
+  "projectSessions.lookup": "read",
+  "projectSessions.navigate": "action",
+  "projectSessions.open": "routine",
+  "projectSessions.rename": "action",
+  "projectSessions.resolve": "action",
+  "projectSessions.resolveWorkingDirectory": "action",
+  "projectSessions.respondControl": "routine",
+  "projectSessions.restore": "action",
+  "projectSessions.setPurpose": "action",
+  "projectSessions.start": "action",
+  "projectSessions.toolPrune": "action",
+  "projectTodos.activateAttention": "action",
+  "projectTodos.archive": "read",
+  "projectTodos.convertTopic": "action",
+  "projectTodos.discussRecommendation": "action",
+  "projectTodos.focus": "read",
+  "projectTodos.focusSource": "read",
+  "projectTodos.globalProjectPaths": "read",
+  "projectTodos.lookup": "read",
+  "projectTodos.mutateUser": "action",
+  "projectTodos.reconcile": "routine",
+  "projectTodos.related": "read",
+  "projectWorkflow.describeSession": "routine",
+  "projectWorkflow.mutate": "action",
+  "projectWorkflow.mutateGlobal": "action",
+  "projectWorkflow.setSessionLabels": "action",
+  "savedDrafts.activate": "action",
+  "savedDrafts.create": "action",
+  "savedDrafts.list": "read",
+  "savedDrafts.recoverUncertain": "action",
+  "savedDrafts.remove": "action",
+  "savedDrafts.update": "action",
+  "scheduledMessages.cancel": "routine",
+  "scheduledMessages.list": "read",
+  "scheduledMessages.schedule": "action",
+  "sessionChats.abort": "routine",
+  "sessionChats.applyConfiguration": "action",
+  "sessionChats.cancelSteering": "routine",
+  "sessionChats.chatSections": "read",
+  "sessionChats.chatSubjects": "read",
+  "sessionChats.clearQueue": "action",
+  "sessionChats.compact": "action",
+  "sessionChats.editMessage": "action",
+  "sessionChats.followUp": "action",
+  "sessionChats.history": "read",
+  "sessionChats.inspect": "read",
+  "sessionChats.listQueuedMessages": "read",
+  "sessionChats.login": "action",
+  "sessionChats.logout": "action",
+  "sessionChats.prompt": "action",
+  "sessionChats.queueCommand": "action",
+  "sessionChats.readAttachment": "read",
+  "sessionChats.removeQueuedMessage": "action",
+  "sessionChats.reorderQueuedMessage": "action",
+  "sessionChats.sendQueuedMessageNow": "action",
+  "sessionChats.setFastMode": "action",
+  "sessionChats.setModel": "action",
+  "sessionChats.setQueuePaused": "action",
+  "sessionChats.setThinkingLevel": "action",
+  "sessionChats.setUserMessageMarkdown": "action",
+  "sessionChats.steer": "action",
+  "sessionChats.steerQueuedMessage": "action",
+  "sessionChats.subjectMessages": "read",
+  "sessionChats.updateQueuedMessage": "action",
+  "subagents.abort": "routine",
+  "subagents.close": "action",
+  "subagents.editQueued": "action",
+  "subagents.prompt": "action",
+  "subagents.readAttachment": "read",
+  "subagents.setUserMessageMarkdown": "action",
+  "subagents.steer": "action",
+  "subagents.submit": "action",
+  "terminals.close-terminal": "action",
+  "terminals.close-working-directory-terminals": "action",
+  "terminals.get-terminal-status": "read",
+  "terminals.open-terminal": "action",
+  "terminals.resize-terminal": "routine",
+  "terminals.write-terminal": "action",
+  "vscode.acquire": "routine",
+  "vscode.get-embedded-editor-state": "read",
+  "vscode.install-embedded-editor": "action",
+  "vscode.open-embedded-editor-source-control": "routine",
+  "vscode.perform-embedded-editor-action": "action",
+  "vscode.release": "routine",
+  "vscode.reveal-in-embedded-editor": "routine",
+  "vscode.set-vscode-server-path": "action",
+  "vscode.setTheme": "routine",
+  "vscode.setVisible": "routine",
+  "vscode.update-embedded-editor-annotations": "routine",
+  "vscode.update-embedded-editor-selection-highlights": "routine",
+  "widgetPackages.install": "action",
+  "widgetPackages.list": "read",
+  "widgetPackages.remove": "action",
+  "widgets.compile-inline-widget": "routine",
+  "widgets.open-widget-browser": "routine",
+  "widgets.release": "routine",
+  "widgets.respond-widget-capture": "routine",
+  "workspaces.delete-session": "action",
+  "workspaces.generate-project-icon": "action",
+  "workspaces.generate-session-title": "read",
+  "workspaces.inspect-workspace": "read",
+  "workspaces.load-staged-slash-commands": "read",
+  "workspaces.post-process-dictation": "read",
+  "workspaces.post-process-prompt": "read",
+  "workspaces.register-project": "action",
+  "workspaces.remove-project": "action",
+  "workspaces.rename-project": "action",
+  "workspaces.restart-pi": "action",
+  "workspaces.set-cake-chat-preferences": "action",
+  "workspaces.set-cake-prompts": "action",
+  "workspaces.set-dictation-cleanup-minimum-characters": "action",
+  "workspaces.set-global-custom-instructions": "action",
+  "workspaces.set-left-toolbar-preferences": "action",
+  "workspaces.set-post-process-prompts-on-send": "action",
+  "workspaces.set-project-settings": "action",
+  "workspaces.set-session-instructions": "action",
+  "workspaces.set-session-unread": "routine",
+  "workspaces.set-todo-list-layout": "action",
+  "workspaces.set-utility-model": "action",
+} satisfies Record<BackendOperation, Delivery>;
+
+const deliveryByOperation = new Map<string, Delivery>(Object.entries(deliveries));
+
 /** Whether a lost receipt needs user review before another mutation. This is NOT
  * a replay policy: no command, including these safe operations, is retried here. */
 export function requiresDeliveryReview(operation: string): boolean {
-  if (
-    /\.(get|list|read|inspect|catalog|effective|detail|history|compare|reference|load|suggest)/i.test(
-      operation,
-    ) ||
-    /\.(abort|cancel)/i.test(operation)
-  )
-    return false;
-  switch (operation) {
-    case "automations.notes":
-    case "backendConnection.connect":
-    case "projectSessions.open":
-    case "projectSessions.lookup":
-    case "cakeChats.lookup":
-    case "cakeChats.open":
-    case "modelPresets.resolve":
-    case "piSettings.extensions":
-    case "models.refresh":
-    case "artifacts.stateRead":
-    case "artifacts.boardEntries":
-    case "artifacts.boardBody":
-    case "artifacts.boardReceipts":
-    case "terminals.get-terminal-status":
-    case "workspaces.post-process-prompt":
-    case "workspaces.post-process-dictation":
-      return false;
-    // Disposable presentation resources and advisory read/composing markers have
-    // no uncertain user action to approve. Their owners refresh from authority or
-    // reacquire resources; a lost receipt must not lock all conversation controls.
-    case "widgets.compile-inline-widget":
-    case "widgets.open-widget-browser":
-    case "widgets.release":
-    case "vscode.release":
-    case "vscode.set-theme":
-    case "workspaces.set-session-unread":
-    case "cakeChats.setUnread":
-    case "cakeChats.setComposing":
-      return false;
-    default:
-      return true;
-  }
+  return (deliveryByOperation.get(operation) ?? "action") === "action";
 }
 
 /** Old false-positive read/resource receipts must not survive as a tab-wide lock. */

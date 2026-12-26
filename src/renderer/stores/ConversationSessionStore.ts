@@ -27,7 +27,8 @@ import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteraction
 import { ClientContext } from "./context/ClientContext";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import { imageInputUnsupportedMessage } from "../../contracts/models/model-input";
-import { DeliveryAvailabilityContext } from "./context/DeliveryAvailabilityContext";
+import { HostConnectionContext } from "./context/HostConnectionContext";
+import type { SubmitProblem } from "./SubmitProblem";
 
 type ComposerCapabilities = Omit<
   ConversationComposerStoreProps,
@@ -89,7 +90,8 @@ export interface ConversationSessionStoreProps {
   sessionId: string;
   model: Conversation;
   operations: SessionOperationCoordinatorStore;
-  canSubmit(): boolean;
+  /** Kind-specific reason that this conversation cannot send. */
+  submitProblem?(): SubmitProblem | undefined;
   /** Creates the kind-specific runtime profile for a not-yet-materialized session. */
   startSession?(input: ComposerDeliveryInput): Promise<boolean>;
   /** Restores and assembles an existing runtime before a shared conversation command. */
@@ -151,21 +153,44 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return `session-chat-configuration:${this.sessionId}`;
   }
 
+  /** The only thing besides an empty composer that stops a send. */
+  get submitProblem(): SubmitProblem | undefined {
+    const connection = HostConnectionContext.consume(this);
+    if (connection?.connected === false)
+      return { message: "Disconnected. You can send when Cake reconnects." };
+    if (connection?.uncertainOperation)
+      return {
+        message: `The connection was lost during ${connection.uncertainOperation}, so check whether it went through.`,
+        resolve: () => connection.acknowledgeUncertainty(),
+      };
+    const problem = this.props.submitProblem?.();
+    if (problem) return problem;
+    const configuration = this.configurationStore;
+    if (configuration.needsModelSelection)
+      return {
+        message: configuration.modelProblem ?? "Choose a model before sending.",
+        shown: configuration.modelProblem !== undefined,
+      };
+    if (configuration.integrationStatus)
+      return { message: configuration.pickerError ?? "Checking the session integration." };
+    if (
+      !configuration.supportsQueue &&
+      !(this.streaming && configuration.supportsSteering) &&
+      (this.streaming ||
+        this.model.activeTurnIds.length ||
+        this.composerStore.deliveryStore.activeOperations.length)
+    )
+      return { message: "This integration cannot queue messages. Wait for the current answer." };
+    if (
+      !configuration.supportsAttachments &&
+      this.composerStore.draftStore.submissionAttachments.length
+    )
+      return { message: "This integration does not support attachments. Remove them to send." };
+    return undefined;
+  }
+
   get canSubmit() {
-    return (
-      (DeliveryAvailabilityContext.consume(this)?.() ?? true) &&
-      !this.configurationStore.integrationStatus &&
-      !this.configurationStore.needsModelSelection &&
-      (this.configurationStore.supportsQueue ||
-        (this.streaming && this.configurationStore.supportsSteering) ||
-        (!this.streaming &&
-          !this.model.activeTurnIds.length &&
-          !this.composerStore.deliveryStore.activeOperations.length)) &&
-      (this.configurationStore.supportsAttachments ||
-        !this.composerStore.draftStore.submissionAttachments.length) &&
-      this.props.canSubmit() &&
-      this.composerStore.draftStore.hasContent
-    );
+    return !this.submitProblem && this.composerStore.draftStore.hasContent;
   }
 
   @child
@@ -314,6 +339,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       selectedTodoId: capabilities.selectedTodoId,
       inputLabel: capabilities.inputLabel,
       canSubmit: () => this.canSubmit,
+      submitProblem: () => this.submitProblem,
       submit: (_draft, options) =>
         this.composerStore.submit(
           options?.steer ? "steer" : undefined,

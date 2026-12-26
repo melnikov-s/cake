@@ -8,6 +8,7 @@ import { RootProjection } from "../../../src/renderer/models/RootProjection";
 import type { SessionSummaryFixture } from "./fixtures/catalog-fixtures";
 import { createTestClient, type TestClientOverrides } from "./test-client";
 import type { DesktopConnectionStore } from "../../../src/renderer/stores/DesktopConnectionStore";
+import type { BrowserConnectionStore } from "../../../src/renderer/stores/BrowserConnectionStore";
 
 export interface RendererStoreFixtureOptions {
   readonly client?: TestClientOverrides;
@@ -16,6 +17,7 @@ export interface RendererStoreFixtureOptions {
   readonly flushWindowState?: () => Promise<void>;
   readonly snapshot?: StoreSnapshot;
   readonly desktopConnection?: DesktopConnectionStore;
+  readonly connection?: BrowserConnectionStore;
   readonly microphone?: Microphone;
   readonly speechPlayback?: SpeechPlayback;
 }
@@ -79,6 +81,7 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     options.flushWindowState ?? (async () => undefined),
     models,
     options.desktopConnection,
+    options.connection,
   );
 
   updateStore(root, { microphone: options.microphone, speechPlayback: options.speechPlayback });

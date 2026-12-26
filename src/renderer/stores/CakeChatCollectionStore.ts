@@ -26,6 +26,7 @@ import {
 } from "./CakeChatPendingSessionsStore";
 import { CakeChatRegistryStore } from "./CakeChatRegistryStore";
 import { ClientContext } from "./context/ClientContext";
+import { HostConnectionContext } from "./context/HostConnectionContext";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
 import { SessionLayoutStore } from "./SessionLayoutStore";
 import { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
@@ -207,7 +208,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
       try {
         await this.client.cakeChats.setUnread({ unread, sessionId }, { signal: this.signal });
       } catch (error) {
-        if (!this.signal.aborted) this.reportError(error, "Chat could not update read status");
+        if (!this.signal.aborted) this.reportLoadError(error, "Chat could not update read status");
       }
     });
     return this.unreadUpdates;
@@ -241,6 +242,11 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     }
   }
 
+  /** The first load failed because the connection was lost. Reconnecting starts it again. */
+  private get awaitingReconnect() {
+    return !this.hydrated && HostConnectionContext.consume(this)?.connected === false;
+  }
+
   /** Startup owns one exact lookup; passive catalog hydration never gates the selected chat. */
   initialize() {
     this.initialization ??= this.performInitialization();
@@ -272,9 +278,10 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
       else await this.open(sessionId);
     } catch (error) {
       if (!this.signal.aborted && revision === this.selectionRevision)
-        this.reportError(error, "Cake Chat could not load the selected chat");
+        this.reportLoadError(error, "Cake Chat could not load the selected chat");
     } finally {
-      if (!this.signal.aborted) this.hydrated = true;
+      if (this.awaitingReconnect) this.initialization = undefined;
+      else if (!this.signal.aborted) this.hydrated = true;
     }
   }
 
@@ -306,7 +313,7 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     try {
       await this.client.cakeChats.open(this.registry.target(sessionId), { signal: this.signal });
     } catch (error) {
-      if (!this.signal.aborted && revision === this.selectionRevision) this.reportError(error);
+      if (!this.signal.aborted && revision === this.selectionRevision) this.reportLoadError(error);
     }
   }
 
@@ -334,6 +341,10 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     const session = this.registry.find(CAKE_CHAT_SESSION_ID) ?? this.prepareNewSession();
     this.selectSession(session.sessionId);
     if (prompt?.trim()) await session.conversationSessionStore.chatStore.submit(prompt);
+  }
+
+  private reportLoadError(error: unknown, context?: string) {
+    if (!this.awaitingReconnect) this.reportError(error, context);
   }
 
   reportError(error: unknown, context?: string) {

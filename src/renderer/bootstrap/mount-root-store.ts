@@ -1,6 +1,7 @@
 import { startupSnapshot } from "./startup-snapshot";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
+import type { HostConnection } from "../stores/context/HostConnectionContext";
 import { createStore, mount, type StoreSnapshot } from "r-state-tree";
 import type { Client } from "../client/Client";
 import { RootStore } from "../stores/RootStore";
@@ -14,14 +15,14 @@ export function mountRootStore(
   flushWindowState: () => Promise<void>,
   projection: RootProjection,
   desktopConnection?: DesktopConnectionStore,
-  canDeliver?: () => boolean,
+  connection?: HostConnection,
   browserHost = false,
 ) {
   const root = mount(
     createStore(RootStore, {
       client: client,
       desktopConnection,
-      canDeliver,
+      connection,
       browserHost,
       projection,
       flushWindowState,

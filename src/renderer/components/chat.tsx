@@ -25,6 +25,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-controls";
 import { QueuedPrompts } from "@/components/queued-prompts";
+import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
 import { SharedRunDialog } from "@/components/shared-run-dialog";
 import { SourceAttachment } from "@/components/source-attachment";
@@ -430,6 +431,9 @@ export const Chat = observer(function Chat({
                 Cancel
               </Button>
             </div>
+          )}
+          {!activatingDraft && store.submitProblem && (
+            <SubmitProblemNotice problem={store.submitProblem} />
           )}
           {!activatingDraft && composerContent}
           {(composerAnnotations.length > 0 ||

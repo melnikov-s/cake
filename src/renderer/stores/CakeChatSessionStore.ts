@@ -472,7 +472,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       sessionId: this.sessionId,
       model: this.model,
       operations: this.props.operations,
-      canSubmit: () => true,
       sideChatTabs: {
         entries: () =>
           this.sideChatThreads

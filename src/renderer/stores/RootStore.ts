@@ -45,7 +45,7 @@ import { ProjectRailStore } from "./ProjectRailStore";
 import { RecentNavigationStore } from "./RecentNavigationStore";
 import { ProjectRailInsetContext } from "./context/ProjectRailInsetContext";
 import { TerminalTopInsetContext } from "./context/TerminalTopInsetContext";
-import { DeliveryAvailabilityContext } from "./context/DeliveryAvailabilityContext";
+import { HostConnectionContext, type HostConnection } from "./context/HostConnectionContext";
 import { ActiveProjectSessionContext } from "./context/ActiveProjectSessionContext";
 import { SessionRegistryStore } from "./SessionRegistryStore";
 import { ProjectWorkbenchStore } from "./ProjectWorkbenchStore";
@@ -118,7 +118,7 @@ export class RootStore extends Store<{
   desktopConnection?: DesktopConnectionStore;
   projection: RootProjection;
   flushWindowState(): Promise<void>;
-  canDeliver?(): boolean;
+  connection?: HostConnection;
   browserHost: boolean;
   microphone?: Microphone;
   speechPlayback?: SpeechPlayback;
@@ -229,6 +229,10 @@ export class RootStore extends Store<{
       navigation: () => this.navigationStore,
       routing: () => this.screenCaptureStore.destinations,
     });
+  }
+
+  get connection() {
+    return this.props.connection;
   }
 
   get desktopConnection() {
@@ -385,8 +389,8 @@ export class RootStore extends Store<{
     return this.terminalStore.editorTopInset;
   }
 
-  [DeliveryAvailabilityContext.provide]() {
-    return () => this.props.canDeliver?.() ?? true;
+  [HostConnectionContext.provide]() {
+    return this.props.connection;
   }
 
   [ActiveProjectSessionContext.provide]() {
@@ -1464,6 +1468,7 @@ export class RootStore extends Store<{
   constructor(props: RootStore["props"]) {
     super(props);
     this.effect(() => {
+      if (this.props.connection?.connected === false) return;
       untracked(() => void this.cakeChatCollectionStore.initialize());
     });
   }

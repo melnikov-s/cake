@@ -14,6 +14,7 @@ import {
   type SessionSwitchPhase,
 } from "../lib/session-switch-performance";
 import { ClientContext } from "./context/ClientContext";
+import type { SubmitProblem } from "./SubmitProblem";
 import { CommandPaneStore } from "./CommandPaneStore";
 import { SessionManagementContext } from "./context/SessionManagementContext";
 import { SessionRegistryContext } from "./context/SessionRegistryContext";
@@ -237,20 +238,36 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     );
   }
 
-  canSubmitSession(sessionId: string) {
-    if (this.integrationUnavailable(sessionId)) return false;
-    if (!this.isActiveSession(sessionId) || this.sessionRegistry.isForkPreview(sessionId))
-      return false;
+  submitProblem(sessionId: string): SubmitProblem | undefined {
+    if (this.integrationUnavailable(sessionId))
+      return {
+        message: "This session's integration is unavailable.",
+        shown: this.readOnlyIntegration(sessionId) !== undefined,
+      };
+    if (!this.isActiveSession(sessionId))
+      // Using this pane selects it, so the message would only flash.
+      return { message: "Select this session to send.", shown: true };
+    if (this.sessionRegistry.isForkPreview(sessionId))
+      return { message: "This fork is still being created.", shown: true };
     const session = this.sessionRegistry.findSession(sessionId);
-    if (!session) return false;
+    if (!session) return { message: "This session is still loading." };
     if (this.sessionRegistry.pendingSessions.savedRecord(sessionId)?.status === "activating")
-      return false;
-    if (this.sessionRegistry.pendingSessions.isTemporary(sessionId)) return true;
+      return { message: "This draft is still being started." };
+    if (this.sessionRegistry.pendingSessions.isTemporary(sessionId)) return undefined;
     const command = session.conversationSessionStore.composerStore.draftStore.text
       .trim()
       .toLocaleLowerCase();
     const local = command === "/tree" || command === "/resources" || command === "/changelog";
-    return local || this.agentAvailability === "available";
+    if (local || this.agentAvailability === "available") return undefined;
+    return {
+      message:
+        this.agentAvailabilityReason ??
+        (this.agentAvailability === "reloading"
+          ? "The coding agent is restarting."
+          : "The coding agent is unavailable."),
+      // AgentAvailabilityNotice shows it with a way to restart the agent.
+      shown: this.agentAvailability === "unavailable",
+    };
   }
 
   /**

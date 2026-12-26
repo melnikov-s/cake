@@ -12,7 +12,7 @@ export const ProjectSessionNavigationContext =
       | "showLoadedSession"
       | "startNewSession"
       | "sessionContext"
-      | "canSubmitSession"
+      | "submitProblem"
       | "dismissSecondarySurfaces"
       | "requestComposerFocus"
       | "resolveWorktreeWorkspace"

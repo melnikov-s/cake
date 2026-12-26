@@ -169,14 +169,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
     return this.props.isForkPreview?.() ?? false;
   }
 
-  private canSubmit() {
-    return (
-      !this.isForkPreview &&
-      !this.signal.aborted &&
-      this.navigation.canSubmitSession(this.sessionId)
-    );
-  }
-
   showPresentation(mode: ProjectSessionPresentationMode) {
     this.presentationMode = mode;
   }
@@ -537,7 +529,9 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         this.conversationSessionStore.chatStore.queuedPrompts.length > 0,
       composer: () => this.conversationSessionStore.chatStore,
       canEnter: () =>
-        this.props.isActive() && this.canSubmit() && !this.pending.isTemporary(this.sessionId),
+        this.props.isActive() &&
+        !this.navigation.submitProblem(this.sessionId) &&
+        !this.pending.isTemporary(this.sessionId),
     });
   }
 
@@ -562,7 +556,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       sessionId: this.sessionId,
       model: this.model,
       operations: this.props.operations,
-      canSubmit: () => this.canSubmit(),
+      submitProblem: () => this.navigation.submitProblem(this.sessionId),
       sideChatTabs: {
         entries: () =>
           this.sideChatThreads

@@ -1,10 +1,10 @@
 import { Effect } from "effect";
 import { currentEditorTheme } from "../lib/resolved-color-theme";
-import type { CakeIpcClientService } from "../../ipc/client/CakeIpcClient";
+import type { CakeIpcClientService, CakeOperation } from "../../ipc/client/CakeIpcClient";
 import type { Client, ClientCommandOptions } from "./Client";
 
 type Execute = <Success, Failure>(
-  operation: string,
+  operation: CakeOperation,
   command: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,
   options?: ClientCommandOptions,
 ) => Promise<Success>;
@@ -25,7 +25,7 @@ export type ClientCapabilities = Pick<
 
 export function makeClientCapabilities(execute: Execute): ClientCapabilities {
   const accepted = async (
-    operation: string,
+    operation: CakeOperation,
     command: (
       client: CakeIpcClientService,
     ) => Effect.Effect<{ readonly requestId: string }, unknown>,
@@ -640,7 +640,7 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
       release: (leaseId, options) =>
         execute("vscode.release", (client) => client.vscode.release(leaseId), options),
       setTheme: (theme, options) =>
-        execute("vscode.set-theme", (client) => client.vscode.setTheme(theme), options),
+        execute("vscode.setTheme", (client) => client.vscode.setTheme(theme), options),
       getState: (options) =>
         execute(
           "vscode.get-embedded-editor-state",
@@ -668,7 +668,7 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
       open: (workingDirectory, options) => {
         const requestId = crypto.randomUUID();
         return accepted(
-          "vscode.open-embedded-editor",
+          "vscode.acquire",
           (client) =>
             Effect.gen(function* () {
               const theme = currentEditorTheme();
@@ -689,7 +689,7 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
       updateBounds: (input, options) => {
         const requestId = crypto.randomUUID();
         return accepted(
-          "vscode.update-embedded-editor-bounds",
+          "vscode.setVisible",
           (client) =>
             Effect.gen(function* () {
               yield* client.vscodeViews.updateBounds({ requestId, ...input });

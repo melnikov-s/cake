@@ -4,6 +4,7 @@ import {
   CakeClientRpc,
   cakeIpcAdapters,
   type CakeIpcClientService,
+  type CakeOperation,
 } from "../../ipc/client/CakeIpcClient";
 import type { ClientCommandOptions } from "./Client";
 
@@ -20,7 +21,7 @@ export type CommandGroup<Group> = {
 };
 
 type Execute = <Success, Failure>(
-  operation: string,
+  operation: CakeOperation,
   command: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,
   options?: ClientCommandOptions,
 ) => Promise<Success>;

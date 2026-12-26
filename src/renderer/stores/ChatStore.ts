@@ -8,6 +8,7 @@ import { SentMessageContext } from "./context/SentMessageContext";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
 import { splitComposerReferences } from "../lib/composer-references";
 import { ClientContext } from "./context/ClientContext";
+import type { SubmitProblem } from "./SubmitProblem";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { child, computed, createStore, snapshot, Store } from "r-state-tree";
 import { ChatPresentationContext } from "./context/ChatPresentationContext";
@@ -129,6 +130,7 @@ export interface ChatStoreProps {
   draft?(): string;
   setDraft?(value: string): void;
   canSubmit(draft: string): boolean;
+  submitProblem?(): SubmitProblem | undefined;
   selectedTodoId?(): string | undefined;
   submit(
     draft: string,
@@ -480,6 +482,11 @@ export class ChatStore extends Store<ChatStoreProps> {
   }
   get canSubmit() {
     return this.canSubmitValue();
+  }
+  /** Why the written message cannot be sent, unless the window already shows it. */
+  get submitProblem() {
+    const problem = this.props.submitProblem?.();
+    return problem?.shown || this.composerIsEmpty() ? undefined : problem;
   }
   canSubmitValue(value = this.draft) {
     return !this.submittingLocally && this.pendingImagePastes === 0 && this.props.canSubmit(value);

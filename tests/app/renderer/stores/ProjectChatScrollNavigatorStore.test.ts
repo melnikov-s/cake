@@ -1,6 +1,8 @@
+import { createStore, mount } from "r-state-tree";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../../src/renderer/client/Client";
+import { BrowserConnectionStore } from "../../../../src/renderer/stores/BrowserConnectionStore";
 import { applyPartUpdate } from "../../../../src/renderer/reducers/SessionPartReducer";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 
@@ -125,4 +127,44 @@ it("cannot join a window that the reader has left", async () => {
   await Promise.resolve();
   expect(f.shown()).toEqual(range(60, 80));
   expect(f.pager.nextCursor).toBe("live-older");
+});
+
+it("hides a dismissed index error until the index loads, and loads it again on reconnect", async () => {
+  const chatSections = vi.fn<Client["sessionChats"]["chatSections"]>(async () => {
+    throw new Error("Index unavailable");
+  });
+  const connection = mount(createStore(BrowserConnectionStore, {}));
+  connection.connectionChanged(true);
+  const fixture = createRendererStoreFixture({
+    client: { sessionChats: { chatSections } },
+    connection,
+  });
+  onTestFinished(() => fixture[Symbol.dispose]());
+  const { model, projectChatScrollNavigator: navigator } =
+    fixture.root.cakeChatCollectionStore.registry.load(chatId);
+  model.historyCursor = "older";
+  const calls = (count: number) =>
+    vi.waitFor(() => expect(chatSections).toHaveBeenCalledTimes(count));
+  onTestFinished(navigator.retain());
+  await vi.waitFor(() => expect(navigator.notice).toContain("Index unavailable"));
+
+  navigator.dismissNotice();
+  expect(navigator.notice).toBeUndefined();
+  navigator.refreshIndex();
+  await calls(2);
+  await new Promise((done) => setTimeout(done));
+  expect(navigator.notice).toBeUndefined();
+
+  navigator.retryIndex();
+  await vi.waitFor(() => expect(navigator.notice).toContain("Index unavailable"));
+  expect(chatSections).toHaveBeenCalledTimes(3);
+
+  connection.connectionChanged(false);
+  navigator.refreshIndex();
+  expect(chatSections).toHaveBeenCalledTimes(3);
+  chatSections.mockImplementation(async () => ({ messages: [] }));
+  connection.connectionChanged(true);
+  await calls(4);
+  await vi.waitFor(() => expect(navigator.notice).toBeUndefined());
+  expect(navigator.messages).toEqual([]);
 });

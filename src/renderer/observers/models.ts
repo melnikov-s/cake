@@ -178,7 +178,13 @@ type ModelInput = {
 export const createModelObserver = (
   runtime: Runtime,
   onStopped?: (key: string, error: unknown, retry: () => void) => void,
+  connectionLost?: () => boolean,
 ) => {
+  /** Losing the connection says nothing about the model. It is observed again on reconnect. */
+  const failureMessage = (error: unknown) => {
+    if (connectionLost?.()) return undefined;
+    return error instanceof Error ? error.message : String(error);
+  };
   const observations = new Map<string, ModelObservation>();
   // Materialized parents preserve worker Store identities/drafts across eviction.
   // Cold Sessions-only catalogs can drop their summaries when the navigator closes.
@@ -289,7 +295,7 @@ export const createModelObserver = (
         },
         {
           failed: (error) => {
-            model.observationError = error instanceof Error ? error.message : String(error);
+            model.observationError = failureMessage(error);
           },
         },
       );
@@ -312,7 +318,7 @@ export const createModelObserver = (
               }),
             ),
           failed: (error) => {
-            model.observationError = error instanceof Error ? error.message : String(error);
+            model.observationError = failureMessage(error);
           },
         },
       );
@@ -337,7 +343,7 @@ export const createModelObserver = (
           failed: (error) =>
             batch(() => {
               clear();
-              model.lifecycleError = error instanceof Error ? error.message : String(error);
+              model.lifecycleError = failureMessage(error);
             }),
         },
       );
@@ -350,7 +356,7 @@ export const createModelObserver = (
         model.observationError = undefined;
       },
       failed: (error) => {
-        model.observationError = error instanceof Error ? error.message : String(error);
+        model.observationError = failureMessage(error);
       },
     });
 
@@ -403,7 +409,7 @@ export const createModelObserver = (
         (update: AutomationCatalogUpdate) => applyAutomationCatalogUpdate(automations, update),
         {
           failed: (error) => {
-            automations.observationError = error instanceof Error ? error.message : String(error);
+            automations.observationError = failureMessage(error);
           },
         },
       );
@@ -863,16 +869,20 @@ const observationFailureDetails = (key: string, error: unknown) => {
 
 /** Observes the Models demanded by one renderer window's Store tree. */
 export const observeModels = (runtime: Runtime, projection: RootProjection, root: RootStore) => {
-  const observer = createModelObserver(runtime, (key, error, retry) => {
-    root.toastStore.show({
-      tone: "error",
-      title: "Updates stopped",
-      message: error instanceof Error ? error.message : String(error),
-      details: observationFailureDetails(key, error),
-      coalesceKey: `observation:${key}`,
-      action: { label: "Retry", run: retry },
-    });
-  });
+  const observer = createModelObserver(
+    runtime,
+    (key, error, retry) => {
+      root.toastStore.show({
+        tone: "error",
+        title: "Updates stopped",
+        message: error instanceof Error ? error.message : String(error),
+        details: observationFailureDetails(key, error),
+        coalesceKey: `observation:${key}`,
+        action: { label: "Retry", run: retry },
+      });
+    },
+    () => root.connection?.connected === false,
+  );
   observer.observe({
     projection,
     observeSessionSignals: true,

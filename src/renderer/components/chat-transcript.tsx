@@ -28,6 +28,7 @@ import { MarginRail } from "./ui/margin-rail";
 import { ChatIcon, PlusIcon, TodoIcon } from "./ui/icons";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { SectionIndexNotice } from "./section-index-notice";
 import { LoadingState } from "@/components/ui/loading-state";
 import { SideChatContext } from "@/components/side-chat-context";
 import type { ChatStore, TranscriptScrollPosition } from "../stores/ChatStore";
@@ -1122,18 +1123,11 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       {selectionOverlays}
       {showsList ? (
         <div className="relative h-full min-h-0 min-w-0" onCopy={copyModelReferences}>
-          {!focused && (navigatorStore?.indexError || navigatorStore?.error) && (
+          {!focused && navigatorStore && (
             <div
               className={cn("absolute start-10 z-20 max-w-sm", belowHeader ? "top-12" : "top-2")}
             >
-              <Callout variant="error" role="alert">
-                {navigatorStore.error ?? navigatorStore.indexError}
-                {navigatorStore.indexError && (
-                  <Button size="sm" variant="ghost" onClick={() => navigatorStore.refreshIndex()}>
-                    Retry section index
-                  </Button>
-                )}
-              </Callout>
+              <SectionIndexNotice navigator={navigatorStore} />
             </div>
           )}
           {indexedCount + localMarks.length > 0 && behavior.todos && (

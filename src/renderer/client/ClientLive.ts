@@ -1,6 +1,10 @@
 import { Effect, Predicate, Schema, Stream } from "effect";
 import { ProjectSessionResolutionDomainFailure } from "../../contracts/project-sessions/project-session-resolution";
-import { CakeIpcClient, type CakeIpcClientService } from "../../ipc/client/CakeIpcClient";
+import {
+  CakeIpcClient,
+  type CakeIpcClientService,
+  type CakeOperation,
+} from "../../ipc/client/CakeIpcClient";
 import { makeClientCapabilities } from "./ClientCapabilities";
 import { makeCommandGroup } from "./command-group";
 import { requiresDeliveryReview } from "./command-delivery-policy";
@@ -250,7 +254,7 @@ export function makeClient(
   ): Effect.Effect<Success, Failure, CakeIpcClient> => Effect.flatMap(CakeIpcClient, operation);
 
   const run = <Success, Failure>(
-    operation: string,
+    operation: CakeOperation,
     effect: Effect.Effect<Success, Failure, CakeIpcClient>,
     options?: ClientCommandOptions,
   ): Promise<Success> => {
@@ -331,7 +335,7 @@ export function makeClient(
     });
   };
   const execute = <Success, Failure>(
-    operation: string,
+    operation: CakeOperation,
     command: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,
     options?: ClientCommandOptions,
   ) => run(operation, withClient(command), options);
