@@ -25,7 +25,7 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
     <>
       {store.queuePaused && store.canChangeQueuePause && !activatingDraft && (
         <IconButton
-          className="size-8 rounded-full"
+          className="size-7 rounded-full"
           tooltip="Resume queue"
           onClick={() => void store.setQueuePaused(false)}
         >
@@ -94,7 +94,7 @@ const StopAction = observer(function StopAction({ store }: { store: ChatStore })
     <Popover open={open && canPause} onOpenChange={setOpen}>
       <IconButton
         ref={stopRef}
-        className="size-8 rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
+        className="size-7 rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
         tooltip={canPause ? "Stop (hold or ↑ for options)" : "Stop"}
         ariaLabel="Stop"
         aria-haspopup={canPause ? "dialog" : undefined}
