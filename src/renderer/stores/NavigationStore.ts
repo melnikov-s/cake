@@ -181,6 +181,7 @@ export class NavigationStore extends Store<{
   /** Sessions-row activation reveals Chat, including when reselecting the current row. */
   async openSessionFromNavigator(target: ConversationNavigationTarget) {
     const navigator = WorkspaceNavigatorContext.consume(this)!;
+    const focusedAtChoice = document.activeElement;
     navigator.showChat();
     // A narrow window's accessory covers the conversation; reveal the chosen one.
     if (workspaceAccessoryOverlays()) navigator.close();
@@ -209,6 +210,9 @@ export class NavigationStore extends Store<{
       return;
     // Opening can outlive a subsequent tab choice; do not take it back from the user.
     if (navigator.companionTab !== "chat" || navigator.showingWidget) return;
+    // Nor from someone already writing: with dictation on, this request moves focus out of the input.
+    const focused = document.activeElement;
+    if (focused !== focusedAtChoice && focused instanceof HTMLTextAreaElement) return;
     const draft = primary
       ? conversation.composerStore.draftStore
       : secondary?.chatStore?.props.composerDraft?.();

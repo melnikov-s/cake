@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { StoreProvider } from "r-state-tree/react";
 import { applySnapshot } from "r-state-tree";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
@@ -259,6 +259,47 @@ describe("Sessions navigator workflow", () => {
       await opening;
     });
     expect(root.workspaceNavigatorStore.companionTab).toBe("sessions");
+    expect(draft.focusRequestRevision).toBe(revision);
+  });
+
+  it("leaves focus with someone who starts writing while the selected session finishes opening", async () => {
+    using fixture = renderNavigator();
+    const root = fixture.root;
+    await act(async () => {
+      await root.navigationStore.openSession("layout");
+    });
+    let finishOpen!: () => void;
+    vi.spyOn(fixture.client.projectSessions, "open").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishOpen = resolve;
+        }),
+    );
+    const draft =
+      root.sessionRegistry.findSession("keyboard")!.conversationSessionStore.composerStore
+        .draftStore;
+    let opening!: Promise<void>;
+    act(() => {
+      root.workspaceNavigatorStore.show("sessions");
+      opening = root.navigationStore.openSessionFromNavigator({
+        kind: "project-session",
+        sessionId: "keyboard",
+      });
+    });
+    await waitFor(() => {
+      expect(root.appShellStore.activeConversation?.sessionId).toBe("keyboard");
+      expect(finishOpen).toBeTypeOf("function");
+    });
+    const writing = document.body.appendChild(document.createElement("textarea"));
+    onTestFinished(() => writing.remove());
+    writing.focus();
+    const revision = draft.focusRequestRevision;
+    await act(async () => {
+      finishOpen();
+      await opening;
+    });
+    expect(root.workspaceNavigatorStore.companionTab).toBe("chat");
+    expect(document.activeElement).toBe(writing);
     expect(draft.focusRequestRevision).toBe(revision);
   });
 
