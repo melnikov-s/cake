@@ -146,18 +146,22 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                             </span>
                             <span
                               className={
-                                entry.processing
+                                entry.processing || entry.unsent
                                   ? undefined
                                   : "sr-only @min-[30rem]/queue:not-sr-only"
                               }
                             >
                               {entry.processing
                                 ? "Processing…"
-                                : entry.pending
-                                  ? entry.state === "queued"
-                                    ? "Queueing…"
-                                    : "Sending…"
-                                  : "Waiting for agent"}
+                                : entry.unsent
+                                  ? entry.unsent === "waiting"
+                                    ? "Waiting to send"
+                                    : "Taking back…"
+                                  : entry.pending
+                                    ? entry.state === "queued"
+                                      ? "Queueing…"
+                                      : "Sending…"
+                                    : "Waiting for agent"}
                             </span>
                           </span>
                         )}
@@ -255,8 +259,10 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
                           {store.canRemoveQueuedPrompt && (
                             <IconButton
                               iconSize="inline"
-                              disabled={entry.pending && !entry.processing}
-                              tooltip="Cancel message"
+                              disabled={
+                                entry.pending && !entry.processing && entry.unsent !== "waiting"
+                              }
+                              tooltip={entry.unsent ? "Take back" : "Cancel message"}
                               ariaLabel={`Cancel ${entry.state === "steering" ? "steering" : "queued message"}: ${label}`}
                               onClick={() => {
                                 if (entry.processing && openedPrompt?.id === promptKey)

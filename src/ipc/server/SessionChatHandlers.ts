@@ -1,44 +1,39 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import * as sessionChats from "../../domain/conversations/sessionChats";
-import * as cakeChatTargets from "../../domain/cake-chats/cakeChatTargets";
-import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
+import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { SessionChatRpc } from "../protocol/SessionChatRpc";
-import { SessionChatError } from "../../contracts/conversations/conversation-data";
+import { SessionChatError, TurnId } from "../../contracts/conversations/conversation-data";
 import { admitTurnAttachments } from "./AttachmentUploadHandlers";
+
+const deliverError = (message: string) => new SessionChatError({ operation: "deliver", message });
+const asDeliverError = Effect.mapError((error: { readonly message: string }) =>
+  deliverError(error.message),
+);
 
 const deliverFromRenderer = (
   input: Parameters<typeof sessionChats.deliver>[0],
-  delivery: Parameters<typeof sessionChats.deliver>[1],
+  delivery: "prompt" | "steer" | "follow-up",
 ) =>
   Effect.flatMap(RendererConnection, ({ connectionId }) =>
-    // A saved Project Chat preview can accept input while its observer is still
-    // assembling the runtime. Join that ordinary shared profile before binding it.
-    (isProjectChatSessionId(input.sessionId)
-      ? cakeChatTargets
-          .acquireAvailable(input.sessionId)
-          .pipe(
-            Effect.mapError(
-              (error) => new SessionChatError({ operation: "deliver", message: error.message }),
-            ),
-          )
-      : Effect.void
-    ).pipe(
-      Effect.andThen(
-        Effect.gen(function* () {
-          yield* sessionChats.bindRenderer(input.sessionId, connectionId);
-          const admitted = yield* admitTurnAttachments(input).pipe(
-            Effect.mapError(
-              (error) => new SessionChatError({ operation: "deliver", message: error.message }),
-            ),
-          );
-          return yield* sessionChats.deliver(
-            admitted,
-            delivery,
-            input.applicationGenerated ? "application" : "human",
-          );
-        }),
-      ),
+    messageDelivery.deliverOnce(
+      { operation: delivery, ...input },
+      { result: TurnId, withdrawn: deliverError },
+      Effect.gen(function* () {
+        const recipient = yield* messageDelivery.openRecipient(input.sessionId);
+        if (
+          input.clientId !== undefined &&
+          (yield* messageDelivery.isReceived(recipient, input.sessionId, input.clientId))
+        )
+          return TurnId.make(input.clientId);
+        yield* sessionChats.bindRenderer(input.sessionId, connectionId);
+        const admitted = yield* admitTurnAttachments(input).pipe(asDeliverError);
+        return yield* sessionChats.deliver(
+          admitted,
+          delivery,
+          input.applicationGenerated ? "application" : "human",
+        );
+      }),
     ),
   );
 
@@ -46,6 +41,8 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.prompt": (input) => deliverFromRenderer(input, "prompt"),
   "sessionChats.steer": (input) => deliverFromRenderer(input, "steer"),
   "sessionChats.followUp": (input) => deliverFromRenderer(input, "follow-up"),
+  "sessionChats.checkMessage": messageDelivery.checkMessage,
+  "sessionChats.withdrawMessage": messageDelivery.withdrawMessage,
   "sessionChats.abort": sessionChats.abort,
   "sessionChats.history": sessionChats.history,
   "sessionChats.chatSections": sessionChats.chatSections,
@@ -71,11 +68,14 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.compact": ({ instructions, ...target }) =>
     sessionChats.compact(target, instructions),
   "sessionChats.editMessage": (input) =>
-    admitTurnAttachments(input).pipe(
-      Effect.mapError(
-        (error) => new SessionChatError({ operation: "editMessage", message: error.message }),
-      ),
-      Effect.flatMap(sessionChats.editMessage),
+    messageDelivery.deliverOnce(
+      { operation: "edit", ...input },
+      { result: Schema.Void, withdrawn: deliverError },
+      Effect.gen(function* () {
+        const admitted = yield* admitTurnAttachments(input).pipe(asDeliverError);
+        yield* messageDelivery.openRecipient(input.sessionId);
+        yield* sessionChats.editMessage(admitted);
+      }),
     ),
   "sessionChats.setUserMessageMarkdown": ({ entryId, renderAsMarkdown, ...target }) =>
     sessionChats.setUserMessageMarkdown(target, entryId, renderAsMarkdown),

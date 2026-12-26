@@ -1,0 +1,108 @@
+import type { Duplex } from "node:stream";
+
+/** One WebSocket as the phone's network carried it. */
+export interface PhoneConnection {
+  readonly openedAt: number;
+  closedAt?: number;
+  bytesDown: number;
+  bytesUp: number;
+  cut(): void;
+}
+
+/**
+ * The network between a phone and Cake, below WebSocket messages: it carries bytes, so one large
+ * message arrives slowly instead of late. Playwright's own routing only sees whole messages.
+ */
+export function phoneNetwork() {
+  const connections: PhoneConnection[] = [];
+  const conditions = {
+    /** Undefined means unlimited. */
+    downBytesPerSecond: undefined as number | undefined,
+    upBytesPerSecond: undefined as number | undefined,
+    delayMs: 0,
+    /** Nothing arrives in this direction any more, but no side learns that. */
+    silentDown: false,
+    silentUp: false,
+    /** New connections are refused. */
+    offline: false,
+  };
+
+  const carry = (
+    from: Duplex,
+    to: Duplex,
+    rate: () => number | undefined,
+    silent: () => boolean,
+    count: (bytes: number) => void,
+  ) => {
+    const waiting: { data: Buffer; at: number }[] = [];
+    let running = false;
+    const run = async () => {
+      if (running) return;
+      running = true;
+      while (waiting.length && !to.destroyed) {
+        const next = waiting[0]!;
+        const early = next.at - Date.now();
+        if (early > 0) await new Promise((done) => setTimeout(done, early));
+        if (silent()) {
+          await new Promise((done) => setTimeout(done, 20));
+          continue;
+        }
+        const limit = rate();
+        const size = limit ? Math.max(1, Math.ceil(limit / 20)) : next.data.length;
+        const piece = next.data.subarray(0, size);
+        next.data = next.data.subarray(size);
+        if (!next.data.length) waiting.shift();
+        count(piece.length);
+        to.write(piece);
+        if (limit) await new Promise((done) => setTimeout(done, 50));
+      }
+      running = false;
+      if (!waiting.length) from.resume();
+    };
+    from.on("data", (data: Buffer) => {
+      waiting.push({ data, at: Date.now() + conditions.delayMs });
+      // A real network holds little, so the sender notices that it is slow.
+      if (waiting.reduce((sum, item) => sum + item.data.length, 0) > 64 * 1024) from.pause();
+      void run();
+    });
+  };
+
+  return {
+    conditions,
+    connections,
+    current: () => connections.findLast((connection) => connection.closedAt === undefined),
+    /** Ends every open connection without a closing handshake, as a lost signal does. */
+    cut: () => {
+      for (const connection of connections) if (connection.closedAt === undefined) connection.cut();
+    },
+    tunnel: (phone: Duplex, cake: Duplex) => {
+      const connection: PhoneConnection = {
+        openedAt: Date.now(),
+        bytesDown: 0,
+        bytesUp: 0,
+        cut: () => {
+          connection.closedAt ??= Date.now();
+          phone.destroy();
+          cake.destroy();
+        },
+      };
+      connections.push(connection);
+      phone.on("close", () => (connection.closedAt ??= Date.now()));
+      carry(
+        phone,
+        cake,
+        () => conditions.upBytesPerSecond,
+        () => conditions.silentUp,
+        (bytes) => (connection.bytesUp += bytes),
+      );
+      carry(
+        cake,
+        phone,
+        () => conditions.downBytesPerSecond,
+        () => conditions.silentDown,
+        (bytes) => (connection.bytesDown += bytes),
+      );
+    },
+  };
+}
+export type PhoneNetwork = ReturnType<typeof phoneNetwork>;

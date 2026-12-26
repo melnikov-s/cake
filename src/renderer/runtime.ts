@@ -1,13 +1,4 @@
-import {
-  Context,
-  Effect,
-  Layer,
-  ManagedRuntime,
-  Predicate,
-  Schedule,
-  Semaphore,
-  Stream,
-} from "effect";
+import { Context, Effect, Latch, Layer, ManagedRuntime, Schedule, Stream } from "effect";
 import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import {
@@ -15,6 +6,8 @@ import {
   CakeIpcClientLive,
   type CakeIpcClientService,
 } from "../ipc/client/CakeIpcClient";
+import { isConnectionLoss } from "./client/command-connection";
+import { makeNetworkSocket } from "./client/networkSocket";
 import { cakeBuildId } from "../ipc/protocol/BackendConnectionRpc";
 import { BrowserError } from "../contracts/browser/browser-errors";
 import { makeElectronRpcClientProtocol } from "../ipc/transport/ElectronRpcClientProtocol";
@@ -74,17 +67,22 @@ export const makeRuntime = (transport: ElectronRpcTransport) => {
 
 export type Runtime = ReturnType<typeof makeRuntime>;
 
-/** Tab-owned socket protocol. Only observations retry; commands are never replayed. */
+/** Tab-owned socket protocol. Requests of a lost connection fail here; what is safe to repeat is
+ * decided by the Client, and observations subscribe again. */
 const makeNetworkLayer = (
-  url: string,
+  network: ReturnType<typeof makeNetworkSocket>,
   onConnection: (connected: boolean) => void,
   disconnected: Effect.Effect<void> = Effect.void,
-  webSocketConstructor = Socket.layerWebSocketConstructorGlobal,
 ) => {
-  const protocol = RpcClient.layerProtocolSocket({ retryTransientErrors: false }).pipe(
+  const protocol = RpcClient.layerProtocolSocket({
+    retryTransientErrors: false,
+    // The socket paces its own attempts, checks itself and only ends when nothing arrives.
+    retryPolicy: Schedule.forever,
+    pingInterval: "1 day",
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Socket.layerWebSocket(url).pipe(Layer.provide(webSocketConstructor)),
+        Layer.effect(Socket.Socket, network.socket),
         RpcSerialization.layerJson,
         Layer.succeed(RpcClient.ConnectionHooks, {
           onConnect: Effect.sync(() => onConnection(true)),
@@ -96,49 +94,47 @@ const makeNetworkLayer = (
   return CakeIpcClientLive.pipe(Layer.provide(protocol));
 };
 
+/**
+ * How every live view recovers: it subscribes again as soon as the connection is back, and starts
+ * from the current state. The connection itself is reported in one place, not by each view.
+ */
+const observeOverNetwork =
+  (
+    execute: ExecuteRendererEffect,
+    connected: Effect.Effect<unknown> = Effect.void,
+  ): Runtime["observe"] =>
+  (source, consume, options) =>
+    observeStream(
+      execute,
+      (client) => Stream.unwrap(Effect.as(connected, source(client))),
+      consume,
+      {
+        ...options,
+        reportFailure: (error) => {
+          if (!isConnectionLoss(error)) options.reportFailure(error);
+        },
+      },
+    );
+
 export const makeNetworkRuntime = (
   url: string,
   onConnection: (connected: boolean) => void,
 ): Runtime & { reconnect(): void } => {
-  let socket: WebSocket | undefined;
-  const constructor = Layer.succeed(Socket.WebSocketConstructor, (address, protocols) => {
-    if (protocols !== undefined && !Predicate.isString(protocols) && !Array.isArray(protocols))
-      throw new TypeError("Browser WebSocket constructors do not support client options");
-    socket = new WebSocket(address, protocols);
-    return socket;
-  });
+  const network = makeNetworkSocket(url);
+  const connected = Latch.makeUnsafe();
   const runtime = ManagedRuntime.make(
-    makeNetworkLayer(url, onConnection, Effect.void, constructor),
+    makeNetworkLayer(network, (value) => {
+      if (value) connected.openUnsafe();
+      else connected.closeUnsafe();
+      onConnection(value);
+    }),
   );
   const execute: ExecuteRendererEffect = (effect, signal) =>
     runtime.runPromise(effect, signal ? { signal } : undefined);
-  const probe = Semaphore.makeUnsafe(1);
-  const checkConnection = Effect.fn("Renderer.checkBrowserConnection")(function* () {
-    const current = socket;
-    // The protocol already retries closed/connecting sockets with capped backoff.
-    if (!current || current.readyState !== WebSocket.OPEN) return;
-    yield* Effect.flatMap(CakeIpcClient, (client) => client.application.getState()).pipe(
-      Effect.timeout("5 seconds"),
-      Effect.catch(() =>
-        Effect.sync(() => {
-          // A suspended tab may retain a half-open socket. Only replace that socket,
-          // never a newer connection that recovered while this probe was pending.
-          if (socket === current && current.readyState === WebSocket.OPEN) {
-            onConnection(false);
-            current.close(4000, "Browser connection unresponsive");
-          }
-        }),
-      ),
-    );
-  });
   return {
     execute,
-    observe: (source, consume, options) => observeStream(execute, source, consume, options),
-    // Foreground/online/pageshow can arrive together. Probe once, without tearing
-    // down healthy streams or turning an in-flight send into an uncertain receipt.
-    reconnect: () => {
-      void execute(probe.withPermitsIfAvailable(1)(checkConnection())).catch(() => undefined);
-    },
+    observe: observeOverNetwork(execute, connected.await),
+    reconnect: network.wake,
     dispose: () => runtime.dispose(),
   };
 };
@@ -159,7 +155,11 @@ export const makeRemoteRuntime = (
       const remote = Context.get(
         yield* Layer.build(
           Layer.fresh(
-            makeNetworkLayer(url, onConnection, local.vscodeViews.close().pipe(Effect.ignore)),
+            makeNetworkLayer(
+              makeNetworkSocket(url),
+              onConnection,
+              local.vscodeViews.close().pipe(Effect.ignore),
+            ),
           ),
         ),
         CakeIpcClient,
@@ -299,7 +299,7 @@ export const makeRemoteRuntime = (
     runtime.runPromise(effect, signal ? { signal } : undefined);
   return {
     execute,
-    observe: (source, consume, options) => observeStream(execute, source, consume, options),
+    observe: observeOverNetwork(execute),
     dispose: () => runtime.dispose(),
   };
 };

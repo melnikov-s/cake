@@ -5,7 +5,6 @@ import { Effect, Layer, Stream, SubscriptionRef } from "effect";
 import { describe } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import * as chatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import { open } from "../../../src/domain/cake-chats/cakeChatOperations";
@@ -216,7 +215,7 @@ describe("private worker restart recovery", () => {
         }
         const recoveredParents = constructions.filter((item) => item.sessionId === sessionId);
         assert.equal(recoveredParents.length, 1);
-        yield* open({ sessionId, tools: cakeChatControlTools() }, configuration);
+        yield* open({ sessionId }, configuration);
         const handle = yield* (yield* CakeSessionRuntimes).acquireSession(sessionId);
         assert.equal((yield* handle.snapshot()).sessionId, sessionId);
         yield* deliver(

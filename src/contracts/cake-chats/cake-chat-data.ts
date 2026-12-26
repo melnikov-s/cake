@@ -77,13 +77,11 @@ export type CakeChatControlUpdate = Schema.Schema.Type<typeof CakeChatControlUpd
 
 export const CakeChatTarget = Schema.Struct({
   sessionId: boundedId,
-  tools: Schema.Array(CakeControlTool),
 });
 export interface CakeChatTarget extends Schema.Schema.Type<typeof CakeChatTarget> {}
 
 export const CakeChatStartInput = Schema.Struct({
   ...SessionChatPromptInput.fields,
-  tools: Schema.Array(CakeControlTool),
   newSession: Schema.Struct({
     configuration: Schema.optionalKey(SessionChatConfiguration),
   }),

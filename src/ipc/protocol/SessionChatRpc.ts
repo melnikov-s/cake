@@ -20,6 +20,7 @@ import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
 import {
   ConversationHistoryPage,
+  MessageDelivery,
   QueuedConversationMessages,
   SessionChatConfiguration,
   SessionChatError,
@@ -43,6 +44,22 @@ export const SessionChatRpc = RpcGroup.make(
   Rpc.make("sessionChats.followUp", {
     payload: SessionChatPromptInput,
     success: TurnId,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.checkMessage", {
+    payload: {
+      ...SessionChatTarget.fields,
+      messageId: Schema.String.check(Schema.isUUID(4)),
+    },
+    success: MessageDelivery,
+    error: SessionChatError,
+  }),
+  Rpc.make("sessionChats.withdrawMessage", {
+    payload: {
+      ...SessionChatTarget.fields,
+      messageId: Schema.String.check(Schema.isUUID(4)),
+    },
+    success: MessageDelivery,
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.abort", {

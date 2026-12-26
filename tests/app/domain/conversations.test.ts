@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Schema, Stream } from "effect";
-import { ConversationUpdate } from "../../../src/contracts/conversations/conversation-data";
+import {
+  ConversationUpdate,
+  TurnId,
+  type ConversationEvent,
+} from "../../../src/contracts/conversations/conversation-data";
 import { describe, expect } from "vitest";
 import {
   deliver,
@@ -10,6 +14,7 @@ import {
   projectAttachments,
   projectQueuedMessages,
   projectPreviewSnapshot,
+  withoutSuperseded,
 } from "../../../src/domain/conversations/conversations";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { type CakeSessionHandle } from "../../../src/services/integrations/CakeSessionRuntimes";
@@ -370,5 +375,50 @@ describe("conversation domain", () => {
         ),
       ),
     );
+  });
+});
+
+describe("updates that queued up for a slow client", () => {
+  const sessionId = "session-1";
+  const event = (value: ConversationEvent): ConversationUpdate => ({
+    _tag: "Event",
+    revision: 0,
+    event: value,
+  });
+  const part = (id: string, text: string) =>
+    event({ _tag: "PartUpdated", sessionId, part: { id, kind: "text", text } });
+  const removed = (partId: string) => event({ _tag: "PartRemoved", sessionId, partId });
+  const updated = event({
+    _tag: "SnapshotUpdated",
+    snapshot: projectPreviewSnapshot({ sessionId, sessionFile: "", parts: [] }),
+  });
+  const settled = event({
+    _tag: "TurnSettled",
+    sessionId,
+    turnId: TurnId.make("5aad16e2-3d0a-46fb-81d9-860a0c11aa78"),
+    outcome: "complete",
+  });
+  const first: ConversationUpdate = {
+    _tag: "Snapshot",
+    revision: 0,
+    snapshot: projectPreviewSnapshot({ sessionId, sessionFile: "", parts: [] }),
+  };
+
+  it("keeps the last version of each part, in the order the parts appeared", () => {
+    expect(withoutSuperseded([part("a", "1"), part("b", "1"), part("a", "2")])).toEqual([
+      part("a", "2"),
+      part("b", "1"),
+    ]);
+  });
+
+  it("does not merge a part with one that was removed in between", () => {
+    const updates = [part("a", "1"), removed("a"), part("a", "2")] as const;
+    expect(withoutSuperseded(updates)).toEqual(updates);
+  });
+
+  it("keeps the first and the last snapshot, and every turn outcome", () => {
+    expect(
+      withoutSuperseded([first, updated, part("a", "1"), settled, updated, part("a", "2")]),
+    ).toEqual([first, settled, updated, part("a", "2")]);
   });
 });

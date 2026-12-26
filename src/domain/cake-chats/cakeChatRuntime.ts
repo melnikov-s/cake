@@ -952,12 +952,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           ),
       },
       globalControl: {
-        // Native forks execute here, not in the renderer's application-control registry.
-        // Always register their canonical contract, including for UI-opened chats.
-        tools: [
-          ...cakeChatControlTools().filter((tool) => tool.command === "sessions.fork"),
-          ...target.tools.filter((tool) => tool.command !== "sessions.fork"),
-        ]
+        tools: cakeChatControlTools()
           .filter(
             (tool) =>
               !project || !SHARED_VSCODE_OPERATIONS.some((command) => command === tool.command),

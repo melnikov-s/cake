@@ -1,7 +1,6 @@
-import { Button } from "@/components/ui/button";
 import type { SubmitProblem } from "../stores/SubmitProblem";
 
-/** Says why the composer cannot send, and offers the way to continue when there is one. */
+/** Says why the composer cannot send. */
 export function SubmitProblemNotice({ problem }: { problem: SubmitProblem }) {
   return (
     <div
@@ -9,11 +8,6 @@ export function SubmitProblemNotice({ problem }: { problem: SubmitProblem }) {
       role="status"
     >
       <span className="min-w-0 [overflow-wrap:anywhere]">{problem.message}</span>
-      {problem.resolve && (
-        <Button type="button" variant="outline" size="sm" onClick={problem.resolve}>
-          Continue
-        </Button>
-      )}
     </div>
   );
 }

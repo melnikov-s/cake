@@ -9,6 +9,7 @@ import {
 import { createServer as createHttpsServer } from "node:https";
 import { connect } from "node:net";
 import { join } from "node:path";
+import type { PhoneNetwork } from "./phone-network";
 
 /** A local HTTPS server with the self-signed test certificate. */
 export async function httpsServer(listener: RequestListener) {
@@ -35,6 +36,8 @@ export async function httpsProxy(
   options: {
     onRequest?: (request: IncomingMessage) => void;
     rewriteResponse?: (request: IncomingMessage, headers: IncomingHttpHeaders) => void;
+    /** Carries WebSocket bytes instead of the direct pipe. */
+    network?: PhoneNetwork;
   } = {},
 ) {
   let port = 0;
@@ -60,6 +63,10 @@ export async function httpsProxy(
   });
   const tunnels = new Set<ReturnType<typeof connect>>();
   server.on("upgrade", (incoming, socket, head) => {
+    if (options.network?.conditions.offline) {
+      socket.destroy();
+      return;
+    }
     const upstream = connect(port, "127.0.0.1");
     tunnels.add(upstream);
     upstream.once("connect", () => {
@@ -67,7 +74,8 @@ export async function httpsProxy(
         `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}\r\n`,
       );
       if (head.length) upstream.write(head);
-      socket.pipe(upstream).pipe(socket);
+      if (options.network) options.network.tunnel(socket, upstream);
+      else socket.pipe(upstream).pipe(socket);
     });
     socket.on("error", () => upstream.destroy());
     upstream.on("error", () => socket.destroy());

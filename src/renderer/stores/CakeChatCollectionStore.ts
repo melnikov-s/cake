@@ -22,7 +22,6 @@ import type { DiscussionCatalog } from "../models/DiscussionCatalog";
 import {
   CakeChatPendingSessionsStore,
   type CakeChatSummaryProjection,
-  type CakeControlTool,
 } from "./CakeChatPendingSessionsStore";
 import { CakeChatRegistryStore } from "./CakeChatRegistryStore";
 import { ClientContext } from "./context/ClientContext";
@@ -47,7 +46,6 @@ export interface CakeChatCollectionStoreProps {
     workingDirectory: string,
     parentSessionId: string,
   ): Conversation;
-  tools(): ReadonlyArray<CakeControlTool>;
   modelPresets?(): readonly ModelPreset[];
   defaultConfiguration?(): ChatConfiguration | undefined;
   openModelPresetSettings?(): void;
@@ -107,7 +105,6 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
       scheduledMessageCatalog: this.props.scheduledMessageCatalog,
       discussionCatalog: this.props.discussionCatalog,
       discussionSessionModel: this.props.discussionSessionModel,
-      tools: this.props.tools,
       pendingSessions: () => this.pendingSessions,
       operations: this.operations,
       isVisible: (sessionId) => this.layoutFor(sessionId).focusedSessionId === sessionId,

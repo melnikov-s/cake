@@ -356,7 +356,7 @@ export const uiPartSchema = Schema.Union([
     status: Schema.Literals(["streaming", "complete", "error"]),
     renderAs: Schema.optional(Schema.Literal("markdown")),
     deliveryState: Schema.optional(
-      Schema.Literals(["processing", "sending", "queued", "steering"]),
+      Schema.Literals(["processing", "sending", "waiting", "taking-back", "queued", "steering"]),
     ),
     draft: Schema.optional(Schema.Boolean),
     crossSession: Schema.optional(CrossSessionMessageMetadata),

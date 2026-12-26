@@ -89,6 +89,7 @@ import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
+import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
 /** A mechanism fixture, NOT proof of production graph acquisition. Real RPC/domain policy,
@@ -301,6 +302,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
   ).pipe(Layer.provide(coordinator));
   const layer = Layer.mergeAll(
     modelPresetPromptsTestLayer,
+    inMemoryDeliveredMessages,
     unusedAutomationEndpointCapabilities,
     AgentControlTestLive,
     Layer.mock(VsCodeServer, {

@@ -66,6 +66,10 @@ export const SessionChatPromptInput = Schema.Struct({
 });
 export interface SessionChatPromptInput extends Schema.Schema.Type<typeof SessionChatPromptInput> {}
 
+/** What Cake knows about a message under its sender's ID. */
+export const MessageDelivery = Schema.Literals(["delivered", "withdrawn", "unknown"]);
+export type MessageDelivery = Schema.Schema.Type<typeof MessageDelivery>;
+
 /** Cake projection of the transient messages waiting in a conversation runtime. */
 export const QueuedConversationMessages = Schema.Struct({
   steering: Schema.Array(boundedText),

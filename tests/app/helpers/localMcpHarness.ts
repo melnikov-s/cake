@@ -11,7 +11,6 @@ import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLoc
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { CakeOperationInvocation } from "../../../src/contracts/agent/cake-operation";
 import { acquireOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
-import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { coordinatorCakeOperations } from "../../../src/layers/AgentOperations";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectTodoLayer } from "./projectTodoHarness";
@@ -146,7 +145,7 @@ export const localMcpFixture = Effect.fn("LocalMcpTest.fixture")(function* (
         location: { workingDirectory: "/project", sessionDirectory: "/cake/global" },
         agentDirectory: "/cake",
       },
-      target: { sessionId, tools: cakeChatControlTools() },
+      target: { sessionId },
       newSession: false,
     }).pipe(Effect.provide(context));
     yield* Context.get(context, CakeSessionRuntimes).acquire(chat);

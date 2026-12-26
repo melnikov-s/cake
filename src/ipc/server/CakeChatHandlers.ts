@@ -1,5 +1,8 @@
 import { Effect, Stream } from "effect";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { TurnId } from "../../contracts/conversations/conversation-data";
+import { DiscussionSessionAcceptedTurn } from "../../contracts/discussion-sessions/discussion-session-data";
+import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import * as locations from "../../domain/cake-chats/cakeChatLocations";
 import * as cakeChatMetadata from "../../domain/cake-chats/cakeChatMetadata";
 import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations";
@@ -24,6 +27,8 @@ const bindRenderer = (connectionId: number, sessionId: string) =>
     ),
   );
 
+const startError = (message: string) => new CakeChatError({ operation: "start", message });
+
 export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration) =>
   CakeChatRpc.of({
     "cakeChats.observeCatalog": (query) =>
@@ -47,15 +52,16 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
       ),
     "cakeChats.start": (input) =>
       withConnection((connectionId) =>
-        bindRenderer(connectionId, input.sessionId).pipe(
-          Effect.andThen(
-            admitTurnAttachments(input).pipe(
-              Effect.mapError(
-                (error) => new CakeChatError({ operation: "start", message: error.message }),
-              ),
-              Effect.flatMap((admitted) => cakeChatOperations.start(admitted, configuration)),
-            ),
-          ),
+        messageDelivery.deliverOnce(
+          { operation: "cakeChats.start", ...input },
+          { result: TurnId, withdrawn: startError },
+          Effect.gen(function* () {
+            const admitted = yield* admitTurnAttachments(input).pipe(
+              Effect.mapError((error) => startError(error.message)),
+            );
+            yield* bindRenderer(connectionId, input.sessionId);
+            return yield* cakeChatOperations.start(admitted, configuration);
+          }),
         ),
       ),
     "cakeChats.observeSideChatMetadata": ({ sessionId = CAKE_CHAT_SESSION_ID }) =>
@@ -74,7 +80,19 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
       withConnection((connectionId) =>
         Effect.flatMap(
           locations.resolve(configuration.location, input.parentSessionId ?? CAKE_CHAT_SESSION_ID),
-          (location) => cakeChatSideChats.start(input, location, connectionId),
+          (location) =>
+            messageDelivery.deliverOnce(
+              {
+                operation: "cakeChats.startSideChat",
+                sessionId: input.parentSessionId ?? CAKE_CHAT_SESSION_ID,
+                clientId: input.clientId,
+              },
+              {
+                result: DiscussionSessionAcceptedTurn,
+                withdrawn: (message) => new CakeChatError({ operation: "startSideChat", message }),
+              },
+              cakeChatSideChats.start(input, location, connectionId),
+            ),
         ),
       ),
     "cakeChats.setUnread": ({ unread, sessionId = CAKE_CHAT_SESSION_ID }) =>

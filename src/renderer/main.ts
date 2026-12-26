@@ -143,9 +143,7 @@ async function bootstrap(bridge: NonNullable<typeof window.cake>, overlay: boole
     });
     client = makeClient(runtime, {
       kind: "remote",
-      connected: () => connection.connected,
-      blocked: () => Boolean(connection.uncertainOperation),
-      uncertain: (operation) => connection.deliveryUncertain(operation),
+      connection,
     });
     root.render(createElement(DesktopConnectionScreen, { connection }));
     void connection.retry();
@@ -206,6 +204,7 @@ async function mountDesktop(
     () => persistenceRef.current?.flush() ?? Promise.resolve(),
     projection,
     connection,
+    connection.remote ? connection : undefined,
   );
   // A failed window read cannot establish a legacy grant to everyone.
   // A valid encrypted policy, if present, supersedes this blocked fallback.

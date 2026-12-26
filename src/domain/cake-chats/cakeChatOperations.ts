@@ -1,7 +1,6 @@
 import { Effect, Stream, type Schema } from "effect";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
-import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { deliver } from "../conversations/sessionChats";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
@@ -46,7 +45,7 @@ export const callCakeOperation = Effect.fn("CakeChats.callCakeOperation")(functi
   configuration: CakeChatRuntimeConfiguration,
 ) {
   const handle = yield* acquireTarget(
-    { sessionId, tools: cakeChatControlTools() },
+    { sessionId },
     false,
     configuration,
   );
@@ -121,7 +120,7 @@ export const start = Effect.fn("CakeChats.start")(function* (
   input: CakeChatStartInput,
   configuration: CakeChatRuntimeConfiguration,
 ) {
-  const target: CakeChatTarget = { sessionId: input.sessionId, tools: input.tools };
+  const target: CakeChatTarget = { sessionId: input.sessionId };
   const exists = yield* sessionNamespace(
     target.sessionId,
     yield* cakeChatLocations.resolve(configuration.location, target.sessionId),

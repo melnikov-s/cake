@@ -580,7 +580,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     await this.client.cakeChats.start(
       {
         sessionId: input.sessionId,
-        tools: this.props.target().tools,
         text: input.text,
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
         attachments: input.attachments,

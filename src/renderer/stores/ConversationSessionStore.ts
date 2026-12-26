@@ -168,14 +168,6 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   /** The only thing besides an empty composer that stops a send. */
   get submitProblem(): SubmitProblem | undefined {
-    const connection = HostConnectionContext.consume(this);
-    if (connection?.connected === false)
-      return { message: "Disconnected. You can send when Cake reconnects." };
-    if (connection?.uncertainOperation)
-      return {
-        message: `The connection was lost during ${connection.uncertainOperation}, so check whether it went through.`,
-        resolve: () => connection.acknowledgeUncertainty(),
-      };
     const problem = this.props.submitProblem?.();
     if (problem) return problem;
     const configuration = this.configurationStore;
@@ -342,9 +334,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       draft: () => this.composerStore.draftStore.text,
       setDraft: (value) => this.composerStore.draftStore.setText(value),
       submitting: () =>
-        this.composerStore.deliveryStore.activeOperations.length > 0 ||
-        this.model.activeTurnIds.length > 0,
-      sendStalled: () => this.composerStore.deliveryStore.stalledOperationId !== undefined,
+        this.composerStore.deliveryStore.sendingNow || this.model.activeTurnIds.length > 0,
+      sendStalled: () => this.composerStore.deliveryStore.sendStalled,
+      takeBackMessage: (id) => void this.composerStore.deliveryStore.takeBack(id),
       cancelStalledSend: () => this.composerStore.deliveryStore.cancelStalledSend(),
       configuration: () => this.configurationStore,
       commands: capabilities.commands,
@@ -430,8 +422,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       reorderQueuedPrompt: (id, position) => this.reorderQueuedPrompt(id, position),
       editQueuedPrompt: (id, text) => this.editQueuedPrompt(id, text),
       removeQueuedPrompt: (id) => {
-        if (!this.composerStore.deliveryStore.cancelProcessingQueueEntry(id))
-          void this.editRuntimeQueuedPrompt(id, "remove");
+        const { deliveryStore } = this.composerStore;
+        if (deliveryStore.cancelProcessingQueueEntry(id)) return;
+        if (deliveryStore.optimisticUserMessages.queuedMessages.some((entry) => entry.id === id))
+          void deliveryStore.takeBack(id);
+        else void this.editRuntimeQueuedPrompt(id, "remove");
       },
       withdrawQueuedPrompt: async (partId) => {
         await this.client.sessionChats.removeQueuedMessage(
@@ -508,9 +503,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     const attachments = outgoingAttachments(input.attachments);
     const start = () => this.props.startSession!({ ...input, attachments });
     if (this.startsOnSend) return start();
-    const active = await this.prepareForCommand({ orUnstarted: true });
-    if (!active) return false;
-    if (this.startsOnSend) return start();
+    if (!this.outboxTakesIt) {
+      const active = await this.prepareForCommand({ orUnstarted: true });
+      if (!active) return false;
+      if (this.startsOnSend) return start();
+    }
     const delivery = this.admissionDelivery(input);
     const command =
       delivery === "steer"
@@ -582,6 +579,20 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   async prepareForCommand(options?: { orUnstarted: boolean }) {
     if (!(await this.props.ensureSessionActive())) return false;
     return this.waitForRuntime(options?.orUnstarted);
+  }
+
+  /**
+   * The outbox keeps a message across a reload and the server opens its chat, so the message must
+   * not wait on this page for the chat to load. Only a session that may never have been started
+   * still has to load first, because its first message starts it.
+   */
+  private get outboxTakesIt() {
+    return Boolean(
+      this.client.outbox &&
+      (this.model.lifecycleObserved ||
+        isPermanentChatId(this.sessionId) ||
+        HostConnectionContext.consume(this)?.connected === false),
+    );
   }
 
   /** Its first message starts this session, so no runtime exists before that. */

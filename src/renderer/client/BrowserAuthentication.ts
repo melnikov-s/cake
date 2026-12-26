@@ -1,11 +1,8 @@
-/** A WebSocket failure alone cannot distinguish offline from revoked authentication.
- * Check only on disconnect, never poll, and leave ordinary network recovery alone.
- * Browser presentation/drafts already persist in sessionStorage across this navigation.
- */
+/** A lost connection alone cannot tell an unreachable Cake from an expired sign-in. */
 export async function checkBrowserAuthentication(
   signal: AbortSignal,
+  expired: () => void,
   request: typeof fetch = fetch,
-  signIn: () => void = () => window.location.assign("/auth/login"),
 ) {
   try {
     const response = await request("/auth/session", {
@@ -14,8 +11,8 @@ export async function checkBrowserAuthentication(
       redirect: "error",
       signal,
     });
-    if (!signal.aborted && response.status === 401) signIn();
+    if (!signal.aborted && response.status === 401) expired();
   } catch {
-    // An unreachable host is not evidence of logout. Keep drafts and normal reconnect UI.
+    // An unreachable host says nothing about the sign-in.
   }
 }

@@ -460,7 +460,7 @@ it.live("passive Cake Chat control observation does not designate another deskto
       return yield* Queue.take(backend.metadata);
     })).connectionId;
     const requests = Context.get(backend.context, RendererRequestCoordinator);
-    const target = { sessionId: "00000000-0000-4000-8000-000000000019", tools: [] };
+    const target = { sessionId: "00000000-0000-4000-8000-000000000019" };
     yield* requests.bind({ _tag: "CakeChatSession", sessionId: target.sessionId }, localId);
     const seen = yield* Queue.unbounded<{ connection: "local" | "remote"; requestId: string }>();
     const ready = yield* Queue.unbounded<"local" | "remote">();

@@ -3,24 +3,28 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium, type Page } from "@playwright/test";
-import { Effect, Layer } from "effect";
+import { chromium, webkit, type Page } from "@playwright/test";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { vi } from "vitest";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import * as cakeChatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
+import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
+import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { openNetworkListener } from "../../../src/server/NetworkListener";
 import { makeGoogleRemoteAccess } from "../../../src/services/remote-access/GoogleRemoteAccess";
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
 import { httpsProxy } from "./https-proxy";
+import type { PhoneNetwork } from "./phone-network";
 
 const todoId = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 
 /** An OpenAI-compatible provider: each prompt streams its first words, and ends when released. */
 async function scriptedModel() {
   const held = new Set<() => void>();
+  const questions: string[] = [];
   let holding = false;
   const server = createServer((request, response) => {
     let body = "";
@@ -31,7 +35,22 @@ async function scriptedModel() {
         `data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", model: "test", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       response.writeHead(200, { "content-type": "text/event-stream" });
       const question = /Question (\w+)(?![\s\S]*Question \w+)/.exec(body)?.[1] ?? "none";
+      questions.push(question);
       response.write(chunk({ role: "assistant", content: `Answering ${question}` }));
+      // "long3" answers with numbered words over three seconds.
+      const seconds = Number(/^long(\d+)/.exec(question)?.[1] ?? 0);
+      if (seconds) {
+        let word = 0;
+        const timer = setInterval(() => {
+          if (word === seconds * 40) {
+            clearInterval(timer);
+            response.end(
+              `${chunk({ content: ` Done ${question}.` })}${chunk({}, "stop")}data: [DONE]\n\n`,
+            );
+          } else response.write(chunk({ content: ` ${question}w${word++}` }));
+        }, 25);
+        return;
+      }
       const finish = () =>
         response.end(
           `${chunk({ content: `. Done ${question}.` })}${chunk({}, "stop")}data: [DONE]\n\n`,
@@ -45,6 +64,8 @@ async function scriptedModel() {
   assert.ok(address && typeof address !== "string");
   return {
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    /** What each request asked last. */
+    questions,
     hold: () => {
       holding = true;
     },
@@ -68,7 +89,13 @@ const acquire = <A>(open: () => Promise<A>, close: (value: A) => Promise<unknown
  * The production backend with a long Project Chat, behind an HTTPS proxy that requires Google
  * sign-in. Only the model and Google are scripted.
  */
-export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* () {
+export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
+  setup: {
+    readonly network?: PhoneNetwork;
+    readonly engine?: "chromium" | "webkit";
+    readonly earlierAnswer?: (turn: number) => string;
+  } = {},
+) {
   const home = yield* acquire(
     () => mkdtemp(join(tmpdir(), "cake-remote-browser-")),
     (path) => rm(path, { recursive: true, force: true }),
@@ -155,41 +182,55 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* () {
           turn * 2 + 1,
           turn % 2 ? { todoId: todoId(turn % 40) } : { topic: `Topic ${turn}` },
         ),
-        replied(`Earlier answer ${turn}`, turn * 2 + 2),
+        replied(setup.earlierAnswer?.(turn) ?? `Earlier answer ${turn}`, turn * 2 + 2),
       ]),
       { project },
     );
   });
 
-  const proxy = yield* acquire(httpsProxy, (value) => value.close());
+  const proxy = yield* acquire(
+    () => httpsProxy(setup.network ? { network: setup.network } : {}),
+    (value) => value.close(),
+  );
   const options = { paths, homeDirectory: home };
-  const context = yield* Layer.build(makeBackendLive(options, () => Layer.empty));
-  const listener = yield* openNetworkListener(
-    {
-      port: 0,
-      bind: "127.0.0.1",
-      browserAssetsDirectory: resolve("out/browser"),
-      allowedHosts: [new URL(proxy.origin).host],
-      allowedOrigins: [proxy.origin],
-    },
-    { homeDirectory: home, cakeChat: cakeChatLocations.configuration(options) },
-    undefined,
-    makeGoogleRemoteAccess({
-      clientId: "test.apps.googleusercontent.com",
-      origin: proxy.origin,
-      allowedEmails: ["owner@example.com"],
-      verifyIdentity: async (credential) => JSON.parse(credential),
-      bindAccount: async () => {},
-    }),
-  ).pipe(Effect.provideContext(context));
-  assert.equal(listener.address._tag, "InetAddressV4");
-  proxy.route(listener.address.port);
+  const start = Effect.fnUntraced(function* () {
+    const context = yield* Layer.build(makeBackendLive(options, () => Layer.empty));
+    const listener = yield* openNetworkListener(
+      {
+        port: 0,
+        bind: "127.0.0.1",
+        browserAssetsDirectory: resolve("out/browser"),
+        allowedHosts: [new URL(proxy.origin).host],
+        allowedOrigins: [proxy.origin],
+      },
+      { homeDirectory: home, cakeChat: cakeChatLocations.configuration(options) },
+      undefined,
+      makeGoogleRemoteAccess({
+        clientId: "test.apps.googleusercontent.com",
+        origin: proxy.origin,
+        allowedEmails: ["owner@example.com"],
+        verifyIdentity: async (credential) => JSON.parse(credential),
+        bindAccount: async () => {},
+      }),
+    ).pipe(Effect.provideContext(context));
+    assert.equal(listener.address._tag, "InetAddressV4");
+    proxy.route(listener.address.port);
+    return context;
+  });
+  const lifetime = yield* Effect.scope;
+  const boot = Effect.gen(function* () {
+    const scope = yield* Scope.fork(lifetime);
+    return { scope, context: yield* start().pipe(Scope.provide(scope)) };
+  });
+  let backend = yield* boot;
   const browser = yield* acquire(
     () =>
-      chromium.launch({
-        channel: "chromium-headless-shell",
-        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
-      }),
+      setup.engine === "webkit"
+        ? webkit.launch()
+        : chromium.launch({
+            channel: "chromium-headless-shell",
+            args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+          }),
     (value) => value.close(),
   );
 
@@ -232,5 +273,42 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* () {
     await page.getByRole("button", { name: "Sign in with Google" }).click();
     return page;
   };
-  return { open, model, project, projectChatId: projectChatId(project) };
+  type Backend = typeof backend.context extends Context.Context<infer Services> ? Services : never;
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  return {
+    open,
+    model,
+    project,
+    projectChatId: projectChatId(project),
+    /** What the server has of a chat, as its views receive it. */
+    transcript: (sessionId: string) =>
+      run(
+        Effect.gen(function* () {
+          const handle = yield* (yield* CakeSessionRuntimes).acquireSession(sessionId);
+          const { parts } = yield* handle.snapshot();
+          return parts.flatMap((part) =>
+            part.kind === "text" ? [{ role: part.role, text: part.text.trim() }] : [],
+          );
+        }).pipe(Effect.scoped, Effect.provideContext(backend.context)),
+      ),
+    /** Runs a request as its handler does for a connected window. */
+    request: <A, E>(effect: Effect.Effect<A, E, Backend | RendererConnection>) =>
+      run(
+        effect.pipe(
+          Effect.provideContext(
+            Context.add(backend.context, RendererConnection, {
+              connectionId: 1,
+              correlationId: "test",
+            }),
+          ),
+        ),
+      ),
+    /** Stops the backend. The returned function starts it again on the same data. */
+    stop: async () => {
+      await run(Scope.close(backend.scope, Exit.void));
+      return async () => {
+        backend = await run(boot);
+      };
+    },
+  };
 });

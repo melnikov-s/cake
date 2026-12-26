@@ -1,21 +1,9 @@
 import { Store, child, createStore, observable, snapshot } from "r-state-tree";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { CakeChatSummary } from "../../contracts/cake-chats/cake-chat-data";
-import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { PendingConversationStore } from "./PendingConversationStore";
 
 export type CakeChatSummaryProjection = CakeChatSummary & { draft?: boolean };
-
-export interface CakeControlTool {
-  command: string;
-  topic: string;
-  summary: string;
-  guidance?: readonly string[];
-  parameters: JsonObject;
-  examples?: readonly { input?: JsonObject; description?: string }[];
-  result?: string;
-  limitations?: readonly string[];
-}
 
 interface NewCakeChatSessionRequest {
   configuration?: ChatConfiguration;

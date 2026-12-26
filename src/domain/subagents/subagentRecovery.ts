@@ -13,7 +13,6 @@ import {
   type RuntimeRecoveryRecord,
 } from "../../services/storage/RuntimeRecoveryStorage";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
-import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { locations } from "../project-sessions/projectSessionLocations";
 import { acquireOptions as projectOptions } from "../project-sessions/projectSessionRuntime";
 import { acquireOptions as chatOptions } from "../cake-chats/cakeChatRuntime";
@@ -231,7 +230,7 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
                 );
                 return yield* chatOptions({
                   configuration: { ...configuration, location },
-                  target: { sessionId: record.parentSessionId, tools: cakeChatControlTools() },
+                  target: { sessionId: record.parentSessionId },
                   newSession: false,
                 });
               })

@@ -159,7 +159,6 @@ it.each(["complete", "failed", "aborted"] as const)(
       // Observation remains pinned even when the coordinator isn't the selected surface.
       expect(fixture.root.cakeChatCollectionStore.registry.observationTargets).toContainEqual({
         sessionId: CAKE_CHAT_SESSION_ID,
-        tools: fixture.root.applicationControlStore.tools(),
       });
       act(() =>
         applyConversationUpdate(model, {

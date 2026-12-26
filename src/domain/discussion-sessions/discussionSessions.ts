@@ -12,10 +12,10 @@ import { projectAttachments } from "../conversations/conversations";
 import * as cakeChatRuntime from "../cake-chats/cakeChatRuntime";
 import * as cakeChatLocations from "../cake-chats/cakeChatLocations";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
+import { findLocation } from "../project-sessions/projectSessionMetadata";
 import * as discussionSessionReferences from "./discussionSessionReferences";
 import * as discussionParentContext from "./discussionParentContext";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
-import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { cakeModelCatalog } from "../model-presets/cake-model-selection";
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../contracts/projects/project-todos";
@@ -344,7 +344,7 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
       .pipe(asError("acquire"));
     const options = yield* cakeChatRuntime.acquireOptions({
       configuration: { ...configuration, location },
-      target: { sessionId: record.parentSessionId, tools: cakeChatControlTools() },
+      target: { sessionId: record.parentSessionId },
       newSession: false,
       sideChatSessionId: record.sidecarSessionId,
     });
@@ -450,18 +450,50 @@ export const acquireBySessionId = Effect.fn("DiscussionSessions.acquireBySession
       });
     return current;
   }
-  const { record } = yield* discussionSessionReferences.lookup(sessionId);
-  yield* cakeChatTargets.acquireAvailable(record.parentSessionId).pipe(asError("acquire"));
   const environment = yield* Effect.serviceOption(DiscussionSessionEnvironment);
   if (Option.isNone(environment))
     return yield* new DiscussionSessionError({
       operation: "acquire",
       message: "Side Chat metadata is unavailable in this runtime",
     });
-  return (yield* prepare(record).pipe(
-    Effect.provideService(DiscussionSessionEnvironment, environment.value),
-  )).handle;
+  const open = (record: DiscussionSessionRecord) =>
+    prepare(record).pipe(
+      Effect.provideService(DiscussionSessionEnvironment, environment.value),
+      Effect.map(({ handle }) => handle),
+    );
+  if (isCakeChatSideChatId(sessionId)) {
+    const { record } = yield* discussionSessionReferences.lookup(sessionId);
+    yield* cakeChatTargets.acquireAvailable(record.parentSessionId).pipe(asError("acquire"));
+    return yield* open(record);
+  }
+  const parentSessionId = yield* projectSideChatParent(sessionId);
+  const location =
+    parentSessionId &&
+    (yield* findLocation({ sessionId: parentSessionId }).pipe(asError("acquire")));
+  const record =
+    location &&
+    (yield* environment.value
+      .list(location.workingDirectory, parentSessionId)
+      .pipe(asError("acquire"))).find((item) => item.sidecarSessionId === sessionId);
+  if (!record)
+    return yield* new DiscussionSessionError({
+      operation: "acquire",
+      message: `Cake could not find Side Chat ${sessionId}`,
+    });
+  return yield* open(record);
 });
+
+/** The Project Session whose side chat this is. */
+export const projectSideChatParent = Effect.fn("DiscussionSessions.projectSideChatParent")(
+  function* (sessionId: string) {
+    const { sessionParents } = yield* (yield* SessionFamilyStorage)
+      .state()
+      .pipe(asError("acquire"));
+    return sessionParents?.find(
+      (item) => item.sessionId === sessionId && item.kind === "side-chat",
+    )?.parentSessionId;
+  },
+);
 
 export const list = Effect.fn("DiscussionSessions.list")(function* (input: {
   readonly workingDirectory: string;

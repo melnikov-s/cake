@@ -1,6 +1,6 @@
 import { NodeSocketServer } from "@effect/platform-node-shared";
 import { exactHost, exactOrigin, exactHttpsOrigin } from "../contracts/desktop/network-access";
-import { Effect, Exit, Layer, Option, Predicate, Result, Schema, Scope } from "effect";
+import { Array as Arr, Effect, Exit, Layer, Option, Predicate, Result, Schema, Scope } from "effect";
 import { RpcSerialization } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -16,6 +16,8 @@ import { previewProxyTarget, proxyPreviewHttp, proxyPreviewSocket } from "./prev
 import type { CakeChatRuntimeConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import { makeBackendRpcServerLive } from "../ipc/server/BackendRpcServer";
 import { StandaloneSocketProtocolLive } from "../ipc/transport/StandaloneSocketProtocol";
+import { PIECES_PROTOCOL } from "../ipc/transport/socketPieces";
+import { pieceSplitter } from "../ipc/transport/pieceSplitter";
 import { parseRendererRpcMessage } from "../ipc/transport/ElectronRpcTransport";
 import { cakeRpcPayloadSchemas } from "../contracts/application/cake-rpc-contract";
 import { RendererRequestCoordinator } from "../services/renderer-requests/RendererRequestCoordinator";
@@ -339,6 +341,10 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           server.closeAllConnections();
         }),
     );
+    // Only Cake's own messages are compressed. Editors and previews keep their streams as they are.
+    http.on("upgrade", (request: IncomingMessage) => {
+      if (request.url !== path) delete request.headers["sec-websocket-extensions"];
+    });
     const [socketServer] = yield* Effect.all(
       [
         NodeSocketServer.makeWebSocket({
@@ -346,7 +352,8 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           // The editor's extension-host initialization exceeds the RPC message cap.
           // RPC keeps its own stricter bound before decoding below.
           maxPayload: 16 * 1024 * 1024,
-          perMessageDeflate: false,
+          // Chats are long, repetitive text. Compressed they cost a phone a fraction of the data.
+          perMessageDeflate: { threshold: 1024 },
           // ws validates Upgrade/method/version; these checks precede its upgrade acceptance.
           verifyClient: (info, done) => {
             if (authentication && info.req.url !== path)
@@ -426,13 +433,34 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
               if (!target) return;
               return yield* proxyEditorSocket(target);
             }
+            const activity = yield* recordConnection(request.value);
+            const inPieces = request.value.headers["sec-websocket-protocol"]
+              ?.split(",")
+              .some((protocol) => protocol.trim() === PIECES_PROTOCOL);
+            const pieces = inPieces ? pieceSplitter() : undefined;
             const bounded = Socket.make({
-              writer: socket.writer,
+              writer: Effect.map(socket.writer, (writer) => ({
+                ...writer,
+                write: (data) => {
+                  if (!pieces || !Predicate.isString(data)) {
+                    activity.sent(data);
+                    return writer.write(data);
+                  }
+                  const frames = pieces.split(data);
+                  frames.forEach(activity.sent);
+                  return writer.writeAll(frames);
+                },
+              })),
               reader: Effect.gen(function* () {
                 const reader = yield* socket.reader;
                 const writer = yield* socket.writer;
-                const pull = Effect.gen(function* () {
-                  const batch = yield* reader.pull;
+                const pull: Socket.Reader["pull"] = Effect.gen(function* () {
+                  const frames = yield* reader.pull;
+                  activity.received(frames);
+                  const batch = frames.filter(
+                    (frame) => !(pieces && Predicate.isString(frame) && pieces.accept(frame)),
+                  );
+                  if (!Arr.isReadonlyArrayNonEmpty(batch)) return yield* pull;
                   yield* Effect.forEach(
                     batch,
                     Effect.fn("NetworkListener.checkFrame")(function* (data: string | Uint8Array) {
@@ -558,6 +586,59 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
     path,
     editorPort: address.editorPort,
     close: () => Scope.close(scope, Exit.void),
+  };
+});
+
+const closeCauses = new Map([
+  [1000, "closed by the page"],
+  [1001, "page left"],
+  [1006, "lost"],
+  [1009, "message too large"],
+  [4000, "page got no answer"],
+]);
+let connectionCount = 0;
+
+/** Logs when a browser connects and how its connection ended, never what it sent or who it is. */
+const recordConnection = Effect.fn("NetworkListener.recordConnection")(function* (
+  request: IncomingMessage,
+) {
+  const connection = ++connectionCount;
+  const opened = Date.now();
+  let lastReceived = opened;
+  let bytesReceived = 0;
+  let bytesSent = 0;
+  let code: number | undefined;
+  const ws = yield* Effect.serviceOption(Socket.WebSocket);
+  if (Option.isSome(ws))
+    ws.value.addEventListener("close", (event) => {
+      code = event.code;
+    });
+  const phone = /iPhone|iPad|Android/.test(request.headers["user-agent"] ?? "");
+  yield* Effect.logInfo("Browser connected", { connection, phone });
+  yield* Effect.addFinalizer(() => {
+    const now = Date.now();
+    return Effect.logInfo("Browser disconnected", {
+      connection,
+      phone,
+      ...(code === undefined
+        ? { cause: "closed by Cake" }
+        : { code, cause: closeCauses.get(code) ?? "other" }),
+      seconds: Math.round((now - opened) / 1_000),
+      idleSeconds: Math.round((now - lastReceived) / 1_000),
+      bytesReceived,
+      bytesSent,
+    });
+  });
+  const size = (data: unknown) =>
+    Predicate.isString(data) || data instanceof Uint8Array ? data.length : 0;
+  return {
+    received: (batch: readonly unknown[]) => {
+      lastReceived = Date.now();
+      for (const data of batch) bytesReceived += size(data);
+    },
+    sent: (data: unknown) => {
+      bytesSent += size(data);
+    },
   };
 });
 

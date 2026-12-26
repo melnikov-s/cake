@@ -55,7 +55,7 @@ describe("Session model policy composition", () => {
             ? acquireOptions({ location, sessionId: "session", newSession: true })
             : acquireCakeChatOptions({
                 configuration: { location, agentDirectory: "/cake" },
-                target: { sessionId: "session", tools: [] },
+                target: { sessionId: "session" },
                 newSession: true,
               });
           const resolve = options.runtime.resolveModelSelection;

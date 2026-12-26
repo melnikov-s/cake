@@ -1,4 +1,5 @@
-import { Effect, identity, Predicate, Schema, Stream, Tracer } from "effect";
+import { createStore, mount } from "r-state-tree";
+import { Cause, Effect, identity, Predicate, Schema, Stream, Tracer } from "effect";
 import { RpcClient } from "effect/rpc";
 import { ProjectSessionResolutionDomainFailure } from "../../contracts/project-sessions/project-session-resolution";
 import {
@@ -11,7 +12,13 @@ import { problemReports } from "../diagnostics/problem-reports";
 import { newSpanId, resumeAction, startRequest } from "../diagnostics/user-actions";
 import { makeClientCapabilities } from "./ClientCapabilities";
 import { makeCommandGroup } from "./command-group";
-import { requiresDeliveryReview } from "./command-delivery-policy";
+import { isConnectionLoss, overConnection, ConnectionLostError } from "./command-connection";
+import { deliveryOf } from "./command-delivery-policy";
+import { makeMessageSenders, type MessageInputs, type MessageResults } from "./message-senders";
+import type { MessageOperation, OutboxStorage } from "../persistence/outbox-storage";
+import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { MessageOutboxStore, type OutgoingMessage } from "../stores/MessageOutboxStore";
+import type { HostConnection } from "../stores/context/HostConnectionContext";
 import type { Runtime } from "../runtime";
 import { ClientError, type Client, type ClientCommandOptions } from "./Client";
 import { DictationError } from "../../contracts/dictation/dictation-data";
@@ -21,7 +28,6 @@ import type { BrowserFiles } from "./BrowserFiles";
 import { browserFileChunk } from "./BrowserFiles";
 import type { BrowserMenuStore } from "../stores/BrowserMenuStore";
 import { browserMenus } from "./BrowserMenus";
-import { observeStream } from "../observers/observe-stream";
 import { currentEditorTheme } from "../lib/resolved-color-theme";
 import type { CatalogModel } from "../../contracts/models/catalog";
 
@@ -137,13 +143,12 @@ const clientError = (operation: string, error: unknown, signal?: AbortSignal): C
 
 /** Builds the Promise command adapter over the window's single renderer runtime. */
 export function makeClient(
-  runtime: Pick<Runtime, "execute">,
+  runtime: Pick<Runtime, "execute" | "observe">,
   host?:
     | {
         kind: "browser";
-        connected(): boolean;
-        blocked(): boolean;
-        uncertain(operation: string): void;
+        connection: HostConnection;
+        outboxStorage?: OutboxStorage;
         openExternalUrl(url: string): Promise<void>;
         files: BrowserFiles;
         menus: BrowserMenuStore;
@@ -154,9 +159,7 @@ export function makeClient(
       }
     | {
         kind: "remote";
-        connected(): boolean;
-        uncertain(operation: string): void;
-        blocked(): boolean;
+        connection: HostConnection;
       },
 ): Client {
   const withAttachments = <Success, Failure>(
@@ -245,8 +248,7 @@ export function makeClient(
           ),
         ),
       );
-      // Never replay a turn on unknown receipt. A failure before send leaves the
-      // original draft intact; disconnected or rejected unadmitted uploads expire.
+      // Uploads of a connection that ends before the turn is admitted expire on the server.
       return yield* send(prepared);
     });
 
@@ -254,92 +256,57 @@ export function makeClient(
     operation: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,
   ): Effect.Effect<Success, Failure, CakeIpcClient> => Effect.flatMap(CakeIpcClient, operation);
 
-  const attempt = <Success, Failure>(
+  const request = <Success, Failure>(
     operation: CakeOperation,
     effect: Effect.Effect<Success, Failure, CakeIpcClient>,
     options?: ClientCommandOptions,
   ): Promise<Success> => {
-    const needsReview = requiresDeliveryReview(operation);
-    if (host?.kind === "browser") {
-      if (
-        /^(speechOutput|dictation|desktopHost|backendConnection|desktopSharing|electron|windowState|browser)\./.test(
-          operation,
-        ) ||
-        operation === "filesystem.choose-attachments" ||
-        operation === "filesystem.read-selected-file" ||
-        operation === "widgets.capture-native-widget" ||
-        /^(models|sessionChats)\.(login|logout)$/.test(operation)
-      )
-        return Promise.reject(
-          new ClientError(
-            "unsupported",
-            operation,
-            "This operation is unavailable in this browser",
-            operation,
-          ),
-        );
-      if (!host.connected())
-        return Promise.reject(
-          new ClientError("transport", operation, "Disconnected. No command was sent.", operation),
-        );
-      if (host.blocked() && needsReview)
-        return Promise.reject(
-          new ClientError(
-            "rejected",
-            operation,
-            "A command's delivery is uncertain. Check refreshed state and acknowledge before sending more commands.",
-            operation,
-          ),
-        );
-    }
     const native =
       /^(speechOutput|dictation|desktopHost|windowState|electron)\./.test(operation) ||
       operation === "filesystem.choose-attachments" ||
       (operation.startsWith("browser.") && operation !== "browser.acquire-browser-preview");
-    if (host?.kind === "remote" && !native) {
-      if (operation.startsWith("desktopSharing."))
-        return Promise.reject(
-          new ClientError(
-            "unsupported",
-            operation,
-            "This integration is not available with a remote backend yet",
-            operation,
-          ),
-        );
-      if (
-        operation !== "backendConnection.connect" &&
-        (!host.connected() || (host.blocked() && needsReview))
-      )
-        return Promise.reject(
-          new ClientError(
-            "rejected",
-            operation,
-            host.blocked()
-              ? "A command's delivery is uncertain. Check refreshed state and acknowledge before sending more commands."
-              : "Disconnected. No command was sent.",
-            operation,
-          ),
-        );
-    }
-    return runtime.execute(effect, options?.signal).catch((error: unknown) => {
-      const failure = clientError(operation, error, options?.signal);
-      if (
-        (host?.kind === "remote" || host?.kind === "browser") &&
-        !native &&
-        needsReview &&
-        (failure.kind === "transport" ||
-          failure.kind === "unexpected" ||
-          failure.kind === "interrupted")
-      )
-        host.uncertain(operation);
-      throw failure;
-    });
+    if (
+      host?.kind === "browser" &&
+      (/^(speechOutput|dictation|desktopHost|backendConnection|desktopSharing|electron|windowState|browser)\./.test(
+        operation,
+      ) ||
+        operation === "filesystem.choose-attachments" ||
+        operation === "filesystem.read-selected-file" ||
+        operation === "widgets.capture-native-widget" ||
+        /^(models|sessionChats)\.(login|logout)$/.test(operation))
+    )
+      return Promise.reject(
+        new ClientError(
+          "unsupported",
+          operation,
+          "This operation is unavailable in this browser",
+          operation,
+        ),
+      );
+    if (host?.kind === "remote" && operation.startsWith("desktopSharing."))
+      return Promise.reject(
+        new ClientError(
+          "unsupported",
+          operation,
+          "This integration is not available with a remote backend yet",
+          operation,
+        ),
+      );
+    const attempt = () =>
+      runtime.execute(effect, options?.signal).catch((error: unknown) => {
+        throw isConnectionLoss(error)
+          ? new ConnectionLostError(operation, error)
+          : clientError(operation, error, options?.signal);
+      });
+    // `backendConnection.connect` is what makes a remote window connected.
+    if (!host || native || operation === "backendConnection.connect") return attempt();
+    return overConnection(host.connection, operation, attempt, options?.signal);
   };
   /** Every request carries the user action it belongs to, and says so when it fails. */
-  const run = <Success, Failure>(
+  const recorded = <Success, Failure>(
     operation: CakeOperation,
     effect: Effect.Effect<Success, Failure, CakeIpcClient>,
-    options?: ClientCommandOptions,
+    execute: (effect: Effect.Effect<Success, Failure, CakeIpcClient>) => Promise<Success>,
   ): Promise<Success> => {
     const action = startRequest(operation);
     const traced = effect.pipe(
@@ -348,14 +315,17 @@ export function makeClient(
       ),
       action.label ? RpcClient.withHeaders({ [userActionHeader]: action.label }) : identity,
     );
-    return attempt(operation, traced, options).then(
+    return execute(traced).then(
       (success) => {
         resumeAction(action);
         return success;
       },
       (failure: ClientError) => {
         resumeAction(action);
-        if (failure.kind !== "interrupted" && failure.kind !== "unsupported")
+        // Everything but an action is repeated after a lost connection, so nothing failed yet.
+        const repeated =
+          failure instanceof ConnectionLostError && deliveryOf(operation) !== "action";
+        if (failure.kind !== "interrupted" && failure.kind !== "unsupported" && !repeated)
           problemReports.report(
             failure,
             { kind: "request", request: operation, failure: failure.kind },
@@ -365,8 +335,14 @@ export function makeClient(
       },
     );
   };
+  const run = <Success, Failure>(
+    operation: CakeOperation,
+    effect: Effect.Effect<Success, Failure, CakeIpcClient>,
+    options?: ClientCommandOptions,
+  ): Promise<Success> =>
+    recorded(operation, effect, (traced) => request(operation, traced, options));
   problemReports.connect((report) => {
-    if (host && !host.connected()) return Promise.resolve(false);
+    if (host && !host.connection.connected) return Promise.resolve(false);
     return runtime.execute(withClient((client) => client.application.reportProblem(report))).then(
       () => true,
       // Only a lost connection is worth another try.
@@ -380,6 +356,59 @@ export function makeClient(
   ) => run(operation, withClient(command), options);
   const commands = <Group extends keyof CakeIpcClientService>(group: Group) =>
     makeCommandGroup(group, execute);
+  const senders = makeMessageSenders(withClient, withAttachments);
+  const outbox =
+    host &&
+    mount(
+      createStore(MessageOutboxStore, {
+        connection: host.connection,
+        ...(host.kind === "browser" && host.outboxStorage ? { storage: host.outboxStorage } : null),
+        send: (id, { operation, input }) => {
+          // SAFETY: `sender` below pairs each operation with its own input.
+          const send = senders[operation] as (
+            input: OutgoingMessage["input"],
+          ) => Effect.Effect<unknown, unknown, CakeIpcClient>;
+          return runtime
+            .execute(
+              send({ ...input, clientId: id }).pipe(
+                // The server stopped before it answered, for example to restart.
+                Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
+                  Effect.fail(new ConnectionLostError(operation, "Interrupted by the server")),
+                ),
+              ),
+            )
+            .catch((error: unknown) => {
+              throw isConnectionLoss(error)
+                ? new ConnectionLostError(operation, error)
+                : clientError(operation, error);
+            });
+        },
+        check: (sessionId, messageId) =>
+          execute("sessionChats.checkMessage", (client) =>
+            client.sessionChats.checkMessage({ sessionId, messageId }),
+          ),
+        withdraw: (sessionId, messageId) =>
+          execute("sessionChats.withdrawMessage", (client) =>
+            client.sessionChats.withdrawMessage({ sessionId, messageId }),
+          ),
+        connectionLost: isConnectionLoss,
+      }),
+    );
+  /** One sender for every way a person's message can reach a chat. */
+  const sender =
+    <Operation extends MessageOperation>(operation: Operation) =>
+    (
+      input: MessageInputs[Operation],
+      options?: ClientCommandOptions,
+    ): Promise<MessageResults[Operation]> => {
+      if (!outbox) return run(operation, senders[operation](input), options);
+      const target: { readonly sessionId?: string; readonly parentSessionId?: string } = input;
+      const sessionId = target.sessionId ?? target.parentSessionId ?? CAKE_CHAT_SESSION_ID;
+      // SAFETY: the outbox returns what this operation's own sender answered.
+      return outbox.deliver({ operation, sessionId, input }, options?.signal) as Promise<
+        MessageResults[Operation]
+      >;
+    };
   const capabilities = makeClientCapabilities(execute);
   if (host?.kind === "browser") {
     // Only a validated path on the separately bound editor port may become a frame URL.
@@ -449,6 +478,7 @@ export function makeClient(
       );
   }
   return {
+    outbox,
     speechOutput: {
       ...commands("speechOutput"),
       synthesize: (request, consume, options) =>
@@ -473,19 +503,13 @@ export function makeClient(
     application: commands("application"),
     widgetUpdates: {
       events: (input, consume, failure) =>
-        observeStream(
-          runtime.execute,
-          (client) => client.artifacts.observeWidgetEvents(input),
-          consume,
-          { reportFailure: failure },
-        ),
+        runtime.observe((client) => client.artifacts.observeWidgetEvents(input), consume, {
+          reportFailure: failure,
+        }),
       poll: (input, consume, failure) =>
-        observeStream(
-          runtime.execute,
-          (client) => client.artifacts.observeWidgetPoll(input),
-          consume,
-          { reportFailure: failure },
-        ),
+        runtime.observe((client) => client.artifacts.observeWidgetPoll(input), consume, {
+          reportFailure: failure,
+        }),
     },
     windowState: commands("windowState"),
     integrationPlugins: commands("integrationPlugins"),
@@ -562,84 +586,30 @@ export function makeClient(
     projectCanvas: {
       ...commands("projectCanvas"),
       observe: (projectChatId, consume, failure) =>
-        observeStream(
-          runtime.execute,
-          (client) => client.projectCanvas.observe({ projectChatId }),
-          consume,
-          { reportFailure: failure },
-        ),
+        runtime.observe((client) => client.projectCanvas.observe({ projectChatId }), consume, {
+          reportFailure: failure,
+        }),
     },
     projectSessions: {
       ...commands("projectSessions"),
-      start: (input, options) =>
-        run(
-          "projectSessions.start",
-          withClient((client) =>
-            withAttachments(client, input.attachments, (attachments) =>
-              client.projectSessions.start({ ...input, attachments }),
-            ),
-          ),
-          options,
-        ),
+      start: sender("projectSessions.start"),
     },
     sessionChats: {
       ...commands("sessionChats"),
-      prompt: (input, options) =>
-        run(
-          "sessionChats.prompt",
-          withClient((client) =>
-            withAttachments(client, input.attachments, (attachments) =>
-              client.sessionChats.prompt({ ...input, attachments }),
-            ),
-          ),
-          options,
-        ),
-      steer: (input, options) =>
-        run(
-          "sessionChats.steer",
-          withClient((client) =>
-            withAttachments(client, input.attachments, (attachments) =>
-              client.sessionChats.steer({ ...input, attachments }),
-            ),
-          ),
-          options,
-        ),
-      followUp: (input, options) =>
-        run(
-          "sessionChats.followUp",
-          withClient((client) =>
-            withAttachments(client, input.attachments, (attachments) =>
-              client.sessionChats.followUp({ ...input, attachments }),
-            ),
-          ),
-          options,
-        ),
-
-      editMessage: (input, options) =>
-        run(
-          "sessionChats.editMessage",
-          withClient((client) =>
-            withAttachments(client, input.attachments, (attachments) =>
-              client.sessionChats.editMessage({ ...input, attachments }),
-            ),
-          ),
-          options,
-        ),
+      prompt: sender("sessionChats.prompt"),
+      steer: sender("sessionChats.steer"),
+      followUp: sender("sessionChats.followUp"),
+      editMessage: sender("sessionChats.editMessage"),
     },
     cakeChats: {
       ...commands("cakeChats"),
-      start: (input, options) =>
-        run(
-          "cakeChats.start",
-          withClient((client) =>
-            withAttachments(client, input.attachments, (attachments) =>
-              client.cakeChats.start({ ...input, attachments }),
-            ),
-          ),
-          options,
-        ),
+      start: sender("cakeChats.start"),
+      startSideChat: sender("cakeChats.startSideChat"),
     },
-    discussionSessions: commands("discussionSessions"),
+    discussionSessions: {
+      ...commands("discussionSessions"),
+      start: sender("discussionSessions.start"),
+    },
     subagents: commands("subagents"),
     ...capabilities,
     foundation: commands("foundation"),

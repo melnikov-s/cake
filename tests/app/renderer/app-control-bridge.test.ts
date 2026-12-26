@@ -2,9 +2,8 @@ import { toDraft07JsonSchema } from "../../../src/contracts/serialization/json-c
 import { Effect, Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { cakeChatSideChatSessionId } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { CakeChatTarget } from "../../../src/contracts/cake-chats/cake-chat-data";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
+import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import type { AppControlResult } from "../../../src/renderer/app-control/app-control-data";
 import { AppControlRegistry } from "../../../src/renderer/app-control/app-control-registry";
 import {
@@ -130,10 +129,10 @@ describe("AppControlRegistry", () => {
   });
 
   it("reuses immutable discovery schemas across repeated queries", () => {
-    const global = listAppControlTools();
+    const global = cakeChatControlTools();
     expect(global.length).toBeGreaterThan(0);
     for (let query = 0; query < 10; query += 1) {
-      expect(listAppControlTools()).toBe(global);
+      expect(cakeChatControlTools()).toBe(global);
     }
   });
   it("derives help from the input schema and decodes defaults before calling the typed handler", async () => {
@@ -259,16 +258,11 @@ describe("AppControlRegistry", () => {
 });
 
 describe("Application controls over the real Root host", () => {
-  it("constructs a Cake Chat RPC target without explicit undefined optional fields", () => {
-    const target = {
-      sessionId: "9f0de1b1-4baa-4706-9a41-1b9e3c90b404",
-      tools: listAppControlTools(),
-    };
-
-    expect(() => Schema.decodeUnknownSync(CakeChatTarget)(target)).not.toThrow();
-    expect(target.tools.some((tool) => tool.command === "app.home")).toBe(true);
-    expect(target.tools.some((tool) => tool.command === "sessions.create-draft")).toBe(true);
-    expect(target.tools.some((tool) => tool.command === "notifications.send")).toBe(true);
+  it("offers permanent chats Cake's global controls", () => {
+    const tools = cakeChatControlTools();
+    expect(tools.some((tool) => tool.command === "app.home")).toBe(true);
+    expect(tools.some((tool) => tool.command === "sessions.create-draft")).toBe(true);
+    expect(tools.some((tool) => tool.command === "notifications.send")).toBe(true);
     for (const command of [
       "settings.list",
       "settings.get",
@@ -276,17 +270,17 @@ describe("Application controls over the real Root host", () => {
       "settings.window.get",
       "settings.window.update",
     ])
-      expect(target.tools.filter((tool) => tool.command === command)).toHaveLength(1);
+      expect(tools.filter((tool) => tool.command === command)).toHaveLength(1);
     // Cake Chat registers its own strictly typed Project settings operations.
-    expect(target.tools.some((tool) => tool.command === "projects.settings.get")).toBe(false);
-    expect(target.tools.some((tool) => tool.command === "projects.settings.update")).toBe(false);
-    expect(target.tools.some((tool) => tool.command === "project.settings.get")).toBe(false);
-    expect(target.tools.some((tool) => tool.command === "sessions.rename")).toBe(true);
-    expect(target.tools.some((tool) => tool.command === "sessions.set-labels")).toBe(true);
-    expect(target.tools.some((tool) => tool.command === "session-labels.add")).toBe(true);
-    expect(target.tools.some((tool) => tool.command === "session-labels.update")).toBe(true);
-    expect(target.tools.some((tool) => tool.command === "session-labels.remove")).toBe(true);
-    const create = target.tools.find((tool) => tool.command === "sessions.create");
+    expect(tools.some((tool) => tool.command === "projects.settings.get")).toBe(false);
+    expect(tools.some((tool) => tool.command === "projects.settings.update")).toBe(false);
+    expect(tools.some((tool) => tool.command === "project.settings.get")).toBe(false);
+    expect(tools.some((tool) => tool.command === "sessions.rename")).toBe(true);
+    expect(tools.some((tool) => tool.command === "sessions.set-labels")).toBe(true);
+    expect(tools.some((tool) => tool.command === "session-labels.add")).toBe(true);
+    expect(tools.some((tool) => tool.command === "session-labels.update")).toBe(true);
+    expect(tools.some((tool) => tool.command === "session-labels.remove")).toBe(true);
+    const create = tools.find((tool) => tool.command === "sessions.create");
     expect(create && "guidance" in create ? create.guidance : undefined).toContainEqual(
       expect.stringContaining("Omit model unless requested"),
     );
@@ -351,7 +345,7 @@ describe("Application controls over the real Root host", () => {
       { operationId: expect.any(String), workspacePath: "/other", keepBranch: false },
       { signal: expect.any(AbortSignal) },
     );
-    expect(listAppControlTools().map(({ command }) => command)).not.toContain("worktrees.merge");
+    expect(cakeChatControlTools().map(({ command }) => command)).not.toContain("worktrees.merge");
   });
 
   it("creates a managed-worktree session through the real creation owner and rejects invalid names before dispatch", async () => {
@@ -435,7 +429,7 @@ describe("Application controls over the real Root host", () => {
     const open = vi.spyOn(host.sessions, "open").mockResolvedValue(true);
     vi.spyOn(host.sessions, "navigationEnabled").mockReturnValue(true);
     const input = { workspacePath: "/project", integration: "example", nativeRef: "thread_1" };
-    expect(listAppControlTools().map(({ command }) => command)).toContain("sessions.attach");
+    expect(cakeChatControlTools().map(({ command }) => command)).toContain("sessions.attach");
     expect(await fixture.invoke("sessions.attach", input)).toEqual({
       ok: true,
       command: "sessions.attach",
@@ -498,7 +492,7 @@ describe("Application controls over the real Root host", () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith("/other", true, {
       signal: expect.any(AbortSignal),
     });
-    expect(listAppControlTools().map(({ command }) => command)).not.toContain("projects.remove");
+    expect(cakeChatControlTools().map(({ command }) => command)).not.toContain("projects.remove");
   });
 
   it("keeps the chosen integration, options and default model on an agent's saved draft", async () => {

@@ -49,7 +49,7 @@ import { createCakeSettingsOperations } from "../../../src/domain/application/ca
 import { createCakeWidgetPackageOperations } from "../../../src/domain/application/cake-widget-package-operations";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
 import { createCakeNonChatModelOperations } from "../../../src/domain/model-preferences/cake-non-chat-model-operations";
-import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
+import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import {
   AgentSettingsInvocation,
   SpeechInputPreferencesView,
@@ -653,7 +653,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
       const cakeChat = new CakeOperationRegistry(
         createGlobalControlOperations(
           {
-            tools: listAppControlTools(),
+            tools: cakeChatControlTools(),
             invoke: (invocation, signal) =>
               h.dispatch(
                 invocation.name,
@@ -681,7 +681,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
       expect(h.registry.operationHelp("settings.mcp.update")).toContain("callbackPort");
       expect(h.registry.operationHelp("settings.providers.login")).toContain("user interaction");
       expect(
-        listAppControlTools().filter((tool) =>
+        cakeChatControlTools().filter((tool) =>
           agentSettingsOperations.some((op) => op.command === tool.command),
         ),
       ).toHaveLength(agentSettingsOperations.length);
@@ -1086,7 +1086,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
     const call = (name: string, args: JsonObject = {}) =>
       origin.root.applicationControlStore.invoke({ name, arguments: args });
     expect(
-      listAppControlTools().some((tool) => tool.command === "settings.dictation.vocabulary.change"),
+      cakeChatControlTools().some((tool) => tool.command === "settings.dictation.vocabulary.change"),
     ).toBe(true);
     expect(await call("settings.dictation.vocabulary.list", { limit: 1 })).toMatchObject({
       value: { revision: 0, entries: [], nextOffset: null },

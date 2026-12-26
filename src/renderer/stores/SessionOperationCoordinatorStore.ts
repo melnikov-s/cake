@@ -4,8 +4,7 @@ import { Store, observable } from "r-state-tree";
 export class SessionOperationCoordinatorStore extends Store<Record<string, never>> {
   private readonly operations: Array<{ id: string; owner: string }> = observable([]);
 
-  start(owner = "shared") {
-    const operationId = crypto.randomUUID();
+  start(owner = "shared", operationId: string = crypto.randomUUID()) {
     this.operations.push({ id: operationId, owner });
     return operationId;
   }

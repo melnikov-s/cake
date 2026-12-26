@@ -2,7 +2,6 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import { Effect } from "effect";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
-import { cakeChatControlTools } from "../../contracts/application/window-control-definitions";
 import { acquireTarget } from "./cakeChatOperations";
 
 /** Reuse an assembled runtime, or reconstruct its ordinary shared configuration after restart. */
@@ -30,7 +29,7 @@ const acquireConfigured = Effect.fn("CakeChats.acquireConfigured")(function* (se
       message: "Permanent chat configuration is unavailable",
     });
   return yield* acquireTarget(
-    { sessionId, tools: cakeChatControlTools() },
+    { sessionId },
     false,
     configuration.value,
   );

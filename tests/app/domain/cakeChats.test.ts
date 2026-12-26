@@ -1,3 +1,4 @@
+import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import { makeArtifactProjectionLive } from "../../../src/services/artifacts/Arti
 import { ProjectSessionRuntimeHost } from "../../../src/services/pi/ProjectSessionRuntimeHost";
 import * as artifactWorkflows from "../../../src/domain/artifacts/artifactWorkflows";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
-import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
@@ -95,6 +95,7 @@ function fixture(runtimeOverrides: Partial<CakeSessionRuntimes["Service"]> = {})
     firstMessage: "Hello",
   });
   const layer = Layer.mergeAll(
+    inMemoryDeliveredMessages,
     AgentControlTestLive,
     makeHeadlessProjectSessionRuntimeMechanismTestLayer(),
     fakeManagedWorktrees(),
@@ -227,7 +228,7 @@ describe("permanent Cake Chat", () => {
           const warming =
             phase !== "cold"
               ? yield* acquireTarget(
-                  { sessionId, tools: cakeChatControlTools() },
+                  { sessionId },
                   false,
                   configuration,
                 ).pipe(Effect.forkScoped)
@@ -325,17 +326,15 @@ describe("permanent Cake Chat", () => {
   );
 
   it.effect.each([
-    { kind: "global Cake Chat", sessionId: CAKE_CHAT_SESSION_ID },
     { kind: "Project Session", sessionId: "project-session" },
     { kind: "Subagent Session", sessionId: "private-worker" },
-    { kind: "Discussion Session", sessionId: cakeChatSideChatSessionId(2) },
     { kind: "malformed Project Chat", sessionId: "project-chat:not-a-hash" },
-  ])("does not reconstruct a cold $kind through Project Chat submission", ({ sessionId }) => {
+  ])("does not construct a runtime for an unknown $kind", ({ sessionId }) => {
     const message = `Pi Session ${sessionId} has not been assembled`;
     const f = fixture({
       acquireSession: () =>
         Effect.fail(new SessionRuntimeError({ operation: "acquireSession", message })),
-      acquire: () => Effect.die("Other profiles must not be reconstructed"),
+      acquire: () => Effect.die("An unknown session must not be constructed"),
     });
     return sessionChatHandlers["sessionChats.prompt"]({
       sessionId,
@@ -346,7 +345,11 @@ describe("permanent Cake Chat", () => {
       Effect.flip,
       Effect.tap((error) =>
         Effect.sync(() => {
-          expect(error).toMatchObject({ _tag: "SessionChatError", operation: "acquire", message });
+          expect(error).toMatchObject({
+            _tag: "SessionChatError",
+            operation: "deliver",
+            message: expect.stringContaining("could not find"),
+          });
         }),
       ),
       Effect.provide(
@@ -445,7 +448,7 @@ describe("permanent Cake Chat", () => {
       return Effect.gen(function* () {
         for (const path of ["/alpha", "/beta"]) {
           const sessionId = chatLocations.projectChatSessionId(path);
-          const updates = yield* observeConversation({ sessionId, tools: [] }, configuration);
+          const updates = yield* observeConversation({ sessionId }, configuration);
           const first = yield* updates.pipe(Stream.take(1), Stream.runCollect);
           expect(first).toMatchObject([
             {
@@ -484,7 +487,7 @@ describe("permanent Cake Chat", () => {
       });
       return Effect.gen(function* () {
         const stream = yield* observeConversation(
-          { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
+          { sessionId: CAKE_CHAT_SESSION_ID },
           configuration,
         );
         const error = yield* stream.pipe(Stream.runDrain, Effect.flip);
@@ -526,7 +529,7 @@ describe("permanent Cake Chat", () => {
             ...configuration,
             location: chatLocations.projectLocation(location, "/project"),
           },
-          target: { sessionId, tools: cakeChatControlTools() },
+          target: { sessionId },
           newSession: false,
         });
         const configured = configureCakeSessionRuntime({
@@ -670,7 +673,7 @@ describe("permanent Cake Chat", () => {
           ...configuration,
           location: yield* chatLocations.resolve(location, sessionId),
         },
-        target: { sessionId, tools: cakeChatControlTools() },
+        target: { sessionId },
         newSession: false,
         ...(sideChat ? { sideChatSessionId: cakeChatSideChatSessionId(1) } : null),
       });
@@ -724,7 +727,7 @@ describe("permanent Cake Chat", () => {
             ...configuration,
             location: yield* chatLocations.resolve(location, sessionId),
           },
-          target: { sessionId, tools: cakeChatControlTools() },
+          target: { sessionId },
           newSession: false,
         });
         // A fixed list would leave out the MCP servers that the user configured.
@@ -849,7 +852,7 @@ describe("permanent Cake Chat", () => {
             ...configuration,
             location: yield* chatLocations.resolve(location, sessionId),
           },
-          target: { sessionId, tools: cakeChatControlTools() },
+          target: { sessionId },
           newSession: false,
           sideChatSessionId: cakeChatSideChatSessionId(1),
         });
@@ -887,7 +890,7 @@ describe("permanent Cake Chat", () => {
         expect(f.state().projects[1]?.settings?.projectChatInstructions).toBe("/other chat only.");
         const global = yield* acquireOptions({
           configuration,
-          target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
+          target: { sessionId: CAKE_CHAT_SESSION_ID },
           newSession: false,
         });
         // Global Cake Chat keeps its own to-do list, separate from every Project's list.
@@ -1021,7 +1024,7 @@ describe("permanent Cake Chat", () => {
               ...configuration,
               location: { workingDirectory, sessionDirectory: join(root, "chat") },
             },
-            target: { sessionId, tools: cakeChatControlTools() },
+            target: { sessionId },
             newSession: false,
           });
           const configured = configureCakeSessionRuntime({
@@ -1181,7 +1184,7 @@ describe("permanent Cake Chat", () => {
       };
       const options = yield* acquireOptions({
         configuration: projectConfiguration,
-        target: { sessionId, tools: [] },
+        target: { sessionId },
         newSession: false,
       });
       expect(options.runtime.cwd).toBe(project.path);
@@ -1243,7 +1246,7 @@ describe("permanent Cake Chat", () => {
     return Effect.gen(function* () {
       const options = yield* acquireOptions({
         configuration,
-        target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
+        target: { sessionId: CAKE_CHAT_SESSION_ID },
         newSession: true,
       });
       expect(options.runtime.tools).toBeUndefined();
@@ -1301,7 +1304,7 @@ describe("permanent Cake Chat", () => {
             ...configuration,
             location: yield* chatLocations.resolve(location, sessionId),
           },
-          target: { sessionId, tools: [] },
+          target: { sessionId },
           newSession: false,
         });
         const guidance = yield* Effect.promise(() => options.runtime.personalInstructions!());
@@ -1324,7 +1327,7 @@ describe("permanent Cake Chat", () => {
       return Effect.gen(function* () {
         const options = yield* acquireOptions({
           configuration,
-          target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
+          target: { sessionId: CAKE_CHAT_SESSION_ID },
           newSession: true,
         });
         const control = options.runtime.cakeChatInstructions;

@@ -1,3 +1,4 @@
+import type { MessageOutboxStore } from "../stores/MessageOutboxStore";
 import type {
   WidgetEvent,
   WidgetEventSubscription,
@@ -752,6 +753,8 @@ interface InlineWidgetCommands {
 
 /** Permanent renderer-facing Promise API grouped by semantic Cake capability. */
 export interface Client {
+  /** Holds messages until Cake confirms them. Absent in a window on Cake's own computer. */
+  readonly outbox?: MessageOutboxStore | undefined;
   readonly dictation: CommandGroup<CakeIpcClientService["dictation"]>;
   readonly speechOutput: SpeechOutputCommands;
   readonly desktopHost: CommandGroup<CakeIpcClientService["desktopHost"]>;

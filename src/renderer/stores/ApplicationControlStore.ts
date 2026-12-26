@@ -7,7 +7,6 @@ import type { AgentActionNotice } from "../../contracts/application/agent-action
 import { observable, Store, child, createStore, untracked } from "r-state-tree";
 import type {
   CakeChatControlRequest,
-  CakeControlTool,
 } from "../../contracts/cake-chats/cake-chat-data";
 import type {
   ProjectSessionControlRequest,
@@ -77,10 +76,6 @@ export class ApplicationControlStore extends Store<{
 
   presentAgentAction(notice: AgentActionNotice) {
     this.props.host.presentation.showAgentAction(notice);
-  }
-
-  tools(): ReadonlyArray<CakeControlTool> {
-    return this.bridge.listTools();
   }
 
   invoke(invocation: JsonValue, source?: AgentControlSource): Promise<JsonValue> {

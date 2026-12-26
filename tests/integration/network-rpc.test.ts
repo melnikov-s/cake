@@ -639,7 +639,7 @@ it.live(
         reject(client["sessionChats.steer"](turn)),
         reject(client["sessionChats.followUp"](turn)),
         reject(client["sessionChats.editMessage"]({ ...turn, entryId: "user-entry" })),
-        reject(client["cakeChats.start"]({ ...turn, tools: [], newSession: {} })),
+        reject(client["cakeChats.start"]({ ...turn, newSession: {} })),
       ];
       for (const command of commands) {
         const response = yield* Effect.result(command);

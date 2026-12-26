@@ -84,6 +84,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
       <ChatTextMessage
         part={part}
         senderLabel={part.sender && behavior.store.senderLabel(part.sender)}
+        onTakeBack={() => behavior.store.takeBackMessage(part.id)}
         plainText
         messageActions={
           part.text.trim() ? <CopyButton getText={async () => part.text} /> : undefined
@@ -166,6 +167,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
           renderAs: userMessageDisplaysAsMarkdown ? "markdown" : undefined,
         }}
         senderLabel={part.sender && behavior.store.senderLabel(part.sender)}
+        onTakeBack={() => behavior.store.takeBackMessage(part.id)}
         onReply={behavior.onReplyToMessage}
         onOpenSourceLocation={behavior.openSourceLocation}
         beforeContent={

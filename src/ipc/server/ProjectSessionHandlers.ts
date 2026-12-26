@@ -1,8 +1,10 @@
 import { Effect, Option, Stream } from "effect";
+import { TurnId } from "../../contracts/conversations/conversation-data";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import * as automationRuns from "../../domain/automations/automationRuns";
 import type { ProjectSessionTarget } from "../../contracts/project-sessions/project-session-data";
 import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
+import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import * as projects from "../../domain/projects/projects";
 import { observeSignals } from "../../domain/project-sessions/projectSessionSignals";
 import * as projectSessionMetadata from "../../domain/project-sessions/projectSessionMetadata";
@@ -38,6 +40,8 @@ const bindRenderer = (connectionId: number, sessionId: string) =>
     ),
   );
 
+const startError = (message: string) => new ProjectSessionError({ operation: "start", message });
+
 const setResolved = Effect.fn("SessionLifecycle.setResolved")(function* (
   target: ProjectSessionTarget,
   resolved: boolean,
@@ -69,16 +73,17 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
   "projectSessions.inspect": (target) => projectSessionMetadata.inspect(target),
   "projectSessions.start": (input) =>
     withConnection((connectionId) =>
-      activateWorkingDirectory(connectionId, input.workingDirectory).pipe(
-        Effect.andThen(bindRenderer(connectionId, input.sessionId)),
-        Effect.andThen(
-          admitTurnAttachments(input).pipe(
-            Effect.mapError(
-              (error) => new ProjectSessionError({ operation: "start", message: error.message }),
-            ),
-            Effect.flatMap(projectSessionOperations.start),
-          ),
-        ),
+      messageDelivery.deliverOnce(
+        { operation: "projectSessions.start", ...input },
+        { result: TurnId, withdrawn: startError },
+        Effect.gen(function* () {
+          const admitted = yield* admitTurnAttachments(input).pipe(
+            Effect.mapError((error) => startError(error.message)),
+          );
+          yield* activateWorkingDirectory(connectionId, input.workingDirectory);
+          yield* bindRenderer(connectionId, input.sessionId);
+          return yield* projectSessionOperations.start(admitted);
+        }),
       ),
     ),
   "projectSessions.attach": (input) => projectSessionOperations.attach(input),

@@ -8,12 +8,14 @@ type Unary<Request> = Request extends Rpc.Any & { readonly successSchema: infer 
   : never;
 type BackendOperation = Unary<RpcGroup.Rpcs<typeof BackendRpc>>;
 
-/** What a lost or cancelled request leaves for the user to check on the server.
- * - `read`: nothing. It only returns information.
+/** What Cake does when the connection ends before a request is answered.
+ * - `message`: the outbox sends it again under its own ID, which the server recognises.
+ * - `read`: Cake asks again. It only returns information.
  * - `routine`: nothing. Cake sends it by itself for this window's views, leases, markers and
  *   replies, or it only opens, stops or cancels something whose state the user can see.
- * - `action`: a change the user or a widget asked for, which may or may not have happened. */
-type Delivery = "read" | "routine" | "action";
+ * - `action`: it fails where it was asked for. It may or may not have happened, so Cake never
+ *   repeats it. To make one a `message`, the server has to remember its ID and result. */
+type Delivery = "message" | "read" | "routine" | "action";
 
 /** Every backend request is listed, so a new one does not compile until it is classified. */
 const deliveries = {
@@ -88,14 +90,14 @@ const deliveries = {
   "cakeChats.respondControl": "routine",
   "cakeChats.setComposing": "routine",
   "cakeChats.setUnread": "routine",
-  "cakeChats.start": "action",
-  "cakeChats.startSideChat": "action",
+  "cakeChats.start": "message",
+  "cakeChats.startSideChat": "message",
   "discussionSessions.list": "read",
   "discussionSessions.lookup": "read",
   "discussionSessions.merge": "action",
   "discussionSessions.sendReviewFeedback": "action",
   "discussionSessions.setResolved": "action",
-  "discussionSessions.start": "action",
+  "discussionSessions.start": "message",
   "filesystem.prepare-file-location": "read",
   "filesystem.read-workspace-file": "read",
   "filesystem.read-workspace-image": "read",
@@ -167,7 +169,7 @@ const deliveries = {
   "projectSessions.respondControl": "routine",
   "projectSessions.restore": "action",
   "projectSessions.setPurpose": "action",
-  "projectSessions.start": "action",
+  "projectSessions.start": "message",
   "projectSessions.toolPrune": "action",
   "projectTodos.activateAttention": "action",
   "projectTodos.archive": "read",
@@ -197,17 +199,18 @@ const deliveries = {
   "sessionChats.applyConfiguration": "action",
   "sessionChats.cancelSteering": "routine",
   "sessionChats.chatSections": "read",
+  "sessionChats.checkMessage": "read",
   "sessionChats.chatSubjects": "read",
   "sessionChats.clearQueue": "action",
   "sessionChats.compact": "action",
-  "sessionChats.editMessage": "action",
-  "sessionChats.followUp": "action",
+  "sessionChats.editMessage": "message",
+  "sessionChats.followUp": "message",
   "sessionChats.history": "read",
   "sessionChats.inspect": "read",
   "sessionChats.listQueuedMessages": "read",
   "sessionChats.login": "action",
   "sessionChats.logout": "action",
-  "sessionChats.prompt": "action",
+  "sessionChats.prompt": "message",
   "sessionChats.queueCommand": "action",
   "sessionChats.readAttachment": "read",
   "sessionChats.removeQueuedMessage": "action",
@@ -218,10 +221,11 @@ const deliveries = {
   "sessionChats.setQueuePaused": "action",
   "sessionChats.setThinkingLevel": "action",
   "sessionChats.setUserMessageMarkdown": "action",
-  "sessionChats.steer": "action",
+  "sessionChats.steer": "message",
   "sessionChats.steerQueuedMessage": "action",
   "sessionChats.subjectMessages": "read",
   "sessionChats.updateQueuedMessage": "action",
+  "sessionChats.withdrawMessage": "routine",
   "subagents.abort": "routine",
   "subagents.close": "action",
   "subagents.editQueued": "action",
@@ -284,13 +288,5 @@ const deliveries = {
 
 const deliveryByOperation = new Map<string, Delivery>(Object.entries(deliveries));
 
-/** Whether a lost receipt needs user review before another mutation. This is NOT
- * a replay policy: no command, including these safe operations, is retried here. */
-export function requiresDeliveryReview(operation: string): boolean {
-  return (deliveryByOperation.get(operation) ?? "action") === "action";
-}
-
-/** Old false-positive read/resource receipts must not survive as a tab-wide lock. */
-export function retainedDeliveryUncertainty(operation: string | null): string | undefined {
-  return operation && requiresDeliveryReview(operation) ? operation : undefined;
-}
+export const deliveryOf = (operation: string): Delivery =>
+  deliveryByOperation.get(operation) ?? "action";

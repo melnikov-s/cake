@@ -410,7 +410,7 @@ const assembleCoordinator = Effect.fn("SpawnedReportingTest.assembleCoordinator"
       },
       agentDirectory: "/cake",
     },
-    target: { sessionId, tools: [] },
+    target: { sessionId },
     newSession: false,
   });
   yield* sessions.acquire(options);
@@ -1259,7 +1259,7 @@ describe("to-do view focus on admission", () => {
           const text = "Explain this";
           yield* test.path === "start"
             ? cakeChatOperations.start(
-                { ...input(test.sessionId, text), tools: [], newSession: {} },
+                { ...input(test.sessionId, text), newSession: {} },
                 {
                   location: { workingDirectory: "/home", sessionDirectory: "/chat" },
                   agentDirectory: "/cake",

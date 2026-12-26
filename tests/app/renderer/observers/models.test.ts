@@ -567,7 +567,7 @@ describe("Project Session composition observer", () => {
       loadedCakeChatIds: () => loaded,
       projectSessionCatalogQueries: () => [],
       projectSessionTargets: () => [],
-      cakeChatTargets: () => [{ sessionId: selected.id, tools: [] }],
+      cakeChatTargets: () => [{ sessionId: selected.id }],
     });
     try {
       await vi.waitFor(() =>
@@ -1462,7 +1462,7 @@ describe("Cake Chat composition observer", () => {
       projectSessions: [],
       cakeChats: [
         {
-          target: { sessionId: "cake-chat-1", tools: [] },
+          target: { sessionId: "cake-chat-1" },
           conversation: projection.cakeChatConversation("cake-chat-1"),
           controls: projection.controlsForCakeChat("cake-chat-1"),
           subagents: projection.subagentCatalog("cake-chat-1"),
@@ -1504,7 +1504,7 @@ describe("Cake Chat composition observer", () => {
       projectSessions: [],
       cakeChats: [
         {
-          target: { sessionId: "cake-chat-1", tools: [] },
+          target: { sessionId: "cake-chat-1" },
           conversation: projection.cakeChatConversation("cake-chat-1"),
           controls: controlModel,
           subagents: projection.subagentCatalog("cake-chat-1"),
@@ -1542,7 +1542,7 @@ describe("Cake Chat composition observer", () => {
       projectSessions: [],
       cakeChats: [
         {
-          target: { sessionId: "cake-chat-1", tools: [] },
+          target: { sessionId: "cake-chat-1" },
           conversation: projection.cakeChatConversation("cake-chat-1"),
           controls: controlModel,
           subagents: projection.subagentCatalog("cake-chat-1"),
@@ -1572,7 +1572,7 @@ describe("Cake Chat composition observer", () => {
       projectSessions: [],
       cakeChats: [
         {
-          target: { sessionId: "cake-chat-1", tools: [] },
+          target: { sessionId: "cake-chat-1" },
           conversation: projection.cakeChatConversation("cake-chat-1"),
           controls: controlModel,
           subagents: projection.subagentCatalog("cake-chat-1"),

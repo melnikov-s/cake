@@ -1,6 +1,5 @@
-import { DesktopConnectionStatus } from "./desktop-connection-status";
-import { BrowserConnectionStatus } from "./browser-connection-status";
-import type { BrowserConnectionStore } from "../stores/BrowserConnectionStore";
+import { ConnectionStatus } from "./connection-status";
+import type { ConnectionStore } from "../stores/ConnectionStore";
 import { StrictMode, useMemo, type ComponentProps } from "react";
 import { observer, StoreProvider } from "r-state-tree/react";
 import type { RootStore } from "../stores/RootStore";
@@ -24,7 +23,9 @@ interface RendererRootProps {
   rootStore: RootStore;
   /** The drop-down overlay renders only the shared Cake Chat surface. */
   variant?: "app" | "cake-chat-overlay";
-  browserConnection?: BrowserConnectionStore;
+  /** Set in a browser. A desktop window has its own in the Root Store. */
+  connection?: ConnectionStore;
+  signIn?(): void;
   openExternalUrl(url: string): void;
   openSession(sessionId: string, messageId?: string, attachmentId?: string): void;
   openSubagent(parentSessionId: string, handleId: string, messageId?: string): void;
@@ -34,7 +35,8 @@ interface RendererRootProps {
 export const RendererRoot = observer(function RendererRoot({
   rootStore,
   variant = "app",
-  browserConnection,
+  connection,
+  signIn,
   openExternalUrl,
   openSession,
   openSubagent,
@@ -113,19 +115,20 @@ export const RendererRoot = observer(function RendererRoot({
                       bindingFor={(id) => rootStore.settingsStore.hotkeys.bindingFor(id)}
                     >
                       <div className="flex h-full min-h-0 flex-col">
-                        {rootStore.desktopConnection && (
-                          <DesktopConnectionStatus connection={rootStore.desktopConnection} />
+                        {rootStore.desktopConnection?.remote && (
+                          <ConnectionStatus
+                            connection={rootStore.desktopConnection}
+                            desktop={rootStore.desktopConnection}
+                          />
                         )}
-                        {browserConnection && (
-                          <BrowserConnectionStatus connection={browserConnection} />
-                        )}
+                        {connection && <ConnectionStatus connection={connection} signIn={signIn} />}
                         {variant === "cake-chat-overlay" && <ArtifactMenuSurface />}
                         <div className="min-h-0 flex-1">
                           {variant === "cake-chat-overlay" ? (
                             <CakeChatOverlayApp />
                           ) : (
                             <>
-                              <App browserMode={Boolean(browserConnection)} />
+                              <App browserMode={Boolean(connection)} />
                               <NewSessionDialog store={rootStore.newSessionStore} />
                             </>
                           )}

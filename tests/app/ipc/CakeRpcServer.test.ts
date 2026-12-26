@@ -1,3 +1,4 @@
+import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import {
   BackendRecovery,
@@ -103,6 +104,7 @@ const makeBackend = Effect.fn("RpcEndpoint.test.makeBackend")(function* (
   const context = yield* Layer.buildWithScope(
     Layer.mergeAll(
       modelPresetPromptsTestLayer,
+      inMemoryDeliveredMessages,
       AgentControlTestLive,
       ApplicationState.layer.pipe(Layer.provide(storage)),
       observedClientEvents,

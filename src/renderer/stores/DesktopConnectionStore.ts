@@ -1,25 +1,23 @@
-import { Store } from "r-state-tree";
+import { ConnectionStore } from "./ConnectionStore";
 import type { DesktopHostSelection } from "../../contracts/desktop/desktop-host-data";
 import { normalizeServerUrl } from "../../contracts/desktop/desktop-host-data";
 import type { Client } from "../client/Client";
 
 /** Window-lifetime host workflow; saved selection is native-owned, connection facts are projected.
  * Commands are single-flight. No connection/delivery state is in a window snapshot. */
-export class DesktopConnectionStore extends Store<{
+export class DesktopConnectionStore extends ConnectionStore<{
   host: DesktopHostSelection;
   client(): Client;
   connect(): Promise<void>;
 }> {
   url = "";
-  connected = false;
   connecting = false;
   selecting = false;
   error: string | undefined;
-  uncertainOperation: string | undefined;
   constructor(props: DesktopConnectionStore["props"]) {
     super(props);
     this.url = props.host.kind === "remote" ? props.host.url : "http://127.0.0.1:4317";
-    this.connected = props.host.kind === "local";
+    if (props.host.kind === "local") this.connectionChanged(true);
   }
   get remote() {
     return this.props.host.kind === "remote";
@@ -30,15 +28,9 @@ export class DesktopConnectionStore extends Store<{
   setUrl(value: string) {
     this.url = value;
   }
-  connectionChanged(connected: boolean) {
-    this.connected = connected;
+  override connectionChanged(connected: boolean) {
+    super.connectionChanged(connected);
     if (connected) this.error = undefined;
-  }
-  deliveryUncertain(operation: string) {
-    this.uncertainOperation = operation;
-  }
-  acknowledgeUncertainty() {
-    if (this.connected) this.uncertainOperation = undefined;
   }
   async retry() {
     if (this.connecting) return;

@@ -1,4 +1,4 @@
-import { Store, batch, child, computed, createStore, observable, snapshot } from "r-state-tree";
+import { Store, batch, child, computed, createStore, observable, snapshot, untracked } from "r-state-tree";
 import {
   SESSION_TITLE_MAX_LENGTH,
   type Attachment,
@@ -517,5 +517,17 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
       () => this.props.catalog?.listedSessionIds ?? [],
       (sessionIds) => this.forgetListedStartedSessions(sessionIds),
     );
+    this.effect(() => {
+      const sent = ClientContext.consume(this)?.outbox?.sentAfterReload ?? [];
+      const started = sent.flatMap(({ operation, sessionId, input }) =>
+        operation === "projectSessions.start" && "workingDirectory" in input
+          ? [{ sessionId, workingDirectory: String(input.workingDirectory) }]
+          : [],
+      );
+      untracked(() => {
+        for (const { sessionId, workingDirectory } of started)
+          if (this.conversation(sessionId)) this.materialize(sessionId, workingDirectory);
+      });
+    });
   }
 }

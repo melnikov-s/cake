@@ -1,0 +1,113 @@
+import { Store, effect as reactiveEffect } from "r-state-tree";
+
+/** A short interruption repairs itself, so it is not worth a notice. */
+export const NOTICE_AFTER_MS = 4_000;
+/** After this long the person probably has to do something. */
+export const UNREACHABLE_AFTER_MS = 60_000;
+
+export type ConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "signed-out";
+
+export interface ConnectionNotice {
+  readonly message: string;
+  readonly signIn?: boolean;
+}
+
+/**
+ * The one place that knows whether this window reaches Cake, and says so. Views and the composer
+ * read it instead of reporting a lost connection themselves.
+ */
+export class ConnectionStore<Props extends object = object> extends Store<Props> {
+  connected = false;
+  everConnected = false;
+  online = true;
+  signedOut = false;
+  private elapsed: "short" | "noticeable" | "long" = "short";
+  private timers: ReturnType<typeof setTimeout>[] = [];
+
+  constructor(props: Store<Props>["props"]) {
+    super(props);
+    this.waitQuietly();
+    this.effect(() => () => this.timers.forEach(clearTimeout));
+  }
+
+  get status(): ConnectionStatus {
+    if (this.connected) return "connected";
+    if (this.signedOut) return "signed-out";
+    if (!this.online) return "offline";
+    return this.everConnected ? "reconnecting" : "connecting";
+  }
+
+  get notice(): ConnectionNotice | undefined {
+    const { status } = this;
+    if (status === "connected") return undefined;
+    if (status === "signed-out")
+      return { message: "You're signed out. Sign in to continue.", signIn: true };
+    if (this.elapsed === "short") return undefined;
+    if (status === "offline")
+      return { message: "You're offline. Cake reconnects when your connection is back." };
+    if (this.elapsed === "long")
+      return {
+        message:
+          "Can't reach Cake. Check your connection, and that Cake is running on your computer.",
+      };
+    return { message: status === "connecting" ? "Connecting…" : "Reconnecting…" };
+  }
+
+  connectionChanged(connected: boolean) {
+    const changed = connected !== this.connected;
+    this.connected = connected;
+    if (connected) {
+      this.everConnected = true;
+      this.signedOut = false;
+      this.online = true;
+    }
+    if (changed) this.waitQuietly();
+  }
+
+  setOnline(online: boolean) {
+    this.online = online;
+  }
+
+  signInExpired() {
+    if (!this.connected) this.signedOut = true;
+  }
+
+  /** The page was in the background, where nobody waited. */
+  resumed() {
+    if (!this.connected) this.waitQuietly();
+  }
+
+  /** Settles on the next connection, or rejects when the caller stops waiting. */
+  whenConnected(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (this.connected) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const abort = () => finish(() => reject(signal?.reason));
+      const finish = (settle: () => void) => {
+        signal?.removeEventListener("abort", abort);
+        queueMicrotask(dispose);
+        settle();
+      };
+      const dispose = reactiveEffect(() => {
+        if (this.connected) finish(resolve);
+      });
+      signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
+
+  private waitQuietly() {
+    this.timers.forEach(clearTimeout);
+    this.elapsed = "short";
+    this.timers = this.connected
+      ? []
+      : [
+          setTimeout(() => (this.elapsed = "noticeable"), NOTICE_AFTER_MS),
+          setTimeout(() => (this.elapsed = "long"), UNREACHABLE_AFTER_MS),
+        ];
+  }
+}

@@ -459,7 +459,7 @@ describe("RendererRequestCoordinator", () => {
         )
         .pipe(Effect.forkChild({ startImmediately: true }));
       const observe = () =>
-        observeControls({ sessionId: "chat-1", tools: [] }, 21).pipe(
+        observeControls({ sessionId: "chat-1" }, 21).pipe(
           Effect.provideService(RendererRequestCoordinator, coordinator),
         );
       const firstStream = yield* observe();

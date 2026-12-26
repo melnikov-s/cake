@@ -417,7 +417,7 @@ it.effect.each(
               location: { workingDirectory: "/home", sessionDirectory: "/chat" },
               agentDirectory: "/cake",
             },
-            target: { sessionId: targetId, tools: [] },
+            target: { sessionId: targetId },
             newSession: false,
           }),
         );

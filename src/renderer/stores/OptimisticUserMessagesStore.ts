@@ -23,6 +23,7 @@ export interface OptimisticQueuedUserMessage {
   id: string;
   turnId: string;
   processing?: boolean;
+  unsent?: UnsentState;
   resumeQueue?: boolean;
   text: string;
   attachments: Attachment[];
@@ -30,7 +31,11 @@ export interface OptimisticQueuedUserMessage {
   state: "queued" | "steering";
 }
 
+/** Why a sent message is still on this device. */
+export type UnsentState = "waiting" | "taking-back";
+
 export interface OptimisticUserMessagesStoreProps {
+  unsentState?(id: string): UnsentState | undefined;
   canonicalParts(): UiPart[];
   /** The agent is done with this input, whether or not the transcript shows it. */
   isTurnSettled(turnId: string): boolean;
@@ -71,7 +76,18 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     const parts = [...canonical];
     let offset = 0;
     let position = 0;
-    for (const message of this.pending) {
+    for (const pending of this.pending) {
+      const unsent = this.props.unsentState?.(pending.id);
+      const message = unsent
+        ? {
+            ...pending,
+            parts: pending.parts.map((part) =>
+              part.kind === "text" && part.deliveryState === "sending"
+                ? { ...part, deliveryState: unsent }
+                : part,
+            ),
+          }
+        : pending;
       // Queue cards own the whole pending submission, not just its text. Emitting
       // its attachments here would put them in the transcript before Pi consumes it.
       if (
@@ -120,6 +136,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
           id: message.id,
           turnId: message.id,
           processing: message.preparation === "processing",
+          unsent: this.props.unsentState?.(message.id),
           resumeQueue: message.resumeQueue,
           text: message.text,
           attachments: message.attachments.map((attachment) => ({ ...attachment })),

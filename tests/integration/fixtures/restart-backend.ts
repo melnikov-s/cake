@@ -26,7 +26,6 @@ import { makeSubagentParent } from "../../../src/domain/subagents/subagentContro
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
-import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";
 import { SubagentStorage } from "../../../src/services/storage/SubagentStorage";
@@ -325,7 +324,7 @@ try {
             const options = globalChat
               ? yield* chatOptions({
                   configuration: yield* CakeChatConfiguration,
-                  target: { sessionId, tools: cakeChatControlTools() },
+                  target: { sessionId },
                   newSession: false,
                 })
               : yield* projectOptions({ location, sessionId, newSession: false });

@@ -1,12 +1,23 @@
 import { widgetItemFromPart } from "../../utils/widget-item-parts";
 import { ArtifactPresentationContext } from "./context/ArtifactPresentationContext";
 import type { ArtifactPresentationContext as ViewContext } from "../../contracts/artifacts/artifact-presentation-context";
-import { Store, child, createStore, observable } from "r-state-tree";
+import {
+  Store,
+  child,
+  createStore,
+  observable,
+  untracked,
+  effect as reactiveEffect,
+} from "r-state-tree";
+import type { MessageDelivery } from "../../contracts/conversations/conversation-data";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
 import { OptimisticUserMessagesStore } from "./OptimisticUserMessagesStore";
+import { HostConnectionContext } from "./context/HostConnectionContext";
+import { ClientContext } from "./context/ClientContext";
+import { MessageTakenBack, type OutgoingMessage } from "./MessageOutboxStore";
 import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
@@ -70,7 +81,9 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   errorDetails: string | undefined;
   /** The send that has waited past DELIVERY_STALL_MS; the composer offers Cancel for it. */
   stalledOperationId: string | undefined;
-  private stalledController: AbortController | undefined;
+  private readonly sending = new Map<string, AbortController>();
+  /** Without an outbox, a send that fails while it is taken back waits for the server's word. */
+  private readonly takingBack = new Map<string, Promise<MessageDelivery>>();
   /** Composer admissions behind prompt post-processing cannot overtake it. */
   private preparingAdmission: Promise<unknown> | undefined;
   private readonly preparingControllers = observable(new Map<string, AbortController>());
@@ -80,12 +93,95 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     return createStore(OptimisticUserMessagesStore, {
       canonicalParts: this.props.canonicalParts,
       isTurnSettled: this.props.isTurnSettled,
+      unsentState: (id) => this.unsentState(id),
     });
   }
 
   @child
   get attachmentImages(): TranscriptAttachmentImagesStore {
     return createStore(TranscriptAttachmentImagesStore, { sessionId: this.props.sessionId });
+  }
+
+  constructor(props: ConversationDeliveryStore["props"]) {
+    super(props);
+    this.effect(() => {
+      const sessionId = this.props.sessionId();
+      const waiting = sessionId ? this.outbox?.restoredFor(sessionId) : undefined;
+      if (waiting?.length) untracked(() => waiting.forEach((message) => void this.adopt(message)));
+    });
+  }
+
+  /** Something is on its way to the agent. A message that waits for a connection is not. */
+  get sendingNow() {
+    return this.activeOperations.some((id) => !this.unsentState(id));
+  }
+
+  /** Set while a message is still on this device because the connection is gone. */
+  private unsentState(id: string) {
+    const state = this.outbox?.state(id);
+    return state === "sending" ? undefined : state;
+  }
+
+  private get outbox() {
+    return ClientContext.consume(this)?.outbox;
+  }
+
+  /** Shows a message that was still waiting when the page was loaded again. */
+  private async adopt({ id, operation, input }: OutgoingMessage & { readonly id: string }) {
+    const answer = this.outbox!.adopt(id);
+    const attachments = [...(input.attachments ?? [])];
+    const entryId = "entryId" in input ? String(input.entryId) : undefined;
+    // A side chat has its own transcript, which does not exist yet.
+    const shown =
+      operation !== "discussionSessions.start" && operation !== "cakeChats.startSideChat";
+    this.props.operations.start(this.props.operationOwner, id);
+    if (shown)
+      this.addPending(
+        id,
+        input.text,
+        attachments,
+        operation === "sessionChats.steer"
+          ? "steer"
+          : operation === "sessionChats.followUp"
+            ? "follow-up"
+            : "prompt",
+        "renderUserMessageAsMarkdown" in input && input.renderUserMessageAsMarkdown === true,
+        entryId,
+      );
+    try {
+      await answer;
+      if (entryId) this.optimisticUserMessages.remove(id);
+    } catch (error) {
+      if (this.signal.aborted) return;
+      this.optimisticUserMessages.remove(id);
+      if (!(error instanceof MessageTakenBack)) this.reportError(error);
+      if (entryId) {
+        this.props.replaceDraft(input.text, attachments);
+        this.editingEntryId = entryId;
+      } else this.props.restoreDraft(input.text, attachments);
+    } finally {
+      this.finish(id);
+    }
+  }
+
+  /**
+   * Returns a message that Cake has not confirmed to the composer. If Cake already has it, it stays
+   * sent.
+   */
+  async takeBack(id: string) {
+    const sessionId = this.props.sessionId();
+    const client = ClientContext.consume(this);
+    if (!sessionId || !client || !this.activeOperations.includes(id)) return;
+    try {
+      if (client.outbox) return void (await client.outbox.takeBack(id));
+      const answer = client.sessionChats.withdrawMessage({ sessionId, messageId: id });
+      this.takingBack.set(id, answer);
+      if ((await answer) === "withdrawn") this.sending.get(id)?.abort();
+    } catch (error) {
+      if (!this.signal.aborted) this.reportError(error);
+    } finally {
+      this.takingBack.delete(id);
+    }
   }
 
   get activeOperations() {
@@ -159,7 +255,12 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       ...(resumeOnAdmission ? { resumeQueue: true } : null),
       presentationMode: this.props.presentationMode?.(),
     };
-    if (!preparing) return this.admit(operationId, input, controller, restoreOnError);
+    // The outbox has the message now, so the composer is free for the next one.
+    const handedOver = this.outbox && !text.startsWith("/") ? { turnId: operationId } : undefined;
+    if (!preparing) {
+      const admitted = this.admit(operationId, input, controller, restoreOnError);
+      return handedOver ?? admitted;
+    }
     this.preparingControllers.set(operationId, controller);
     const pending = this.admit(
       operationId,
@@ -175,7 +276,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     this.preparingAdmission = pending;
     // The preview and its reserved admission ID already exist. The agent will only
     // receive the finalized input, after all earlier composer admissions settle.
-    return postProcessPrompt ? { turnId: operationId } : pending;
+    return postProcessPrompt ? { turnId: operationId } : (handedOver ?? pending);
   }
 
   private async admit(
@@ -195,23 +296,40 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       const signal = AbortSignal.any([this.signal, controller.signal]);
       if (signal.aborted) return false;
       if (postProcessPrompt) {
+        // Without a connection the raw text goes straight to the outbox, which survives a reload.
+        const online = new AbortController();
+        const connection = HostConnectionContext.consume(this);
+        const stopWatching = reactiveEffect(() => {
+          if (connection?.connected === false) online.abort();
+        });
+        const cleaning = AbortSignal.any([signal, online.signal]);
         try {
-          const cleaned = (await untilAborted(postProcessPrompt(signal), signal)).trim();
+          const cleaned = (await untilAborted(postProcessPrompt(cleaning), cleaning)).trim();
           // Cleanup cannot turn a message into a command or erase a text-only send.
           if ((cleaned || attachments.length) && !/^[!/]/.test(cleaned)) text = cleaned;
         } catch {
           // Use the accepted raw draft if optional cleanup failed.
+        } finally {
+          stopWatching();
         }
       }
       if (signal.aborted) return false;
       if (previewState) this.optimisticUserMessages.finalize(operationId, text, previewState);
       this.preparingControllers.delete(operationId);
-      stallTimer = setTimeout(() => {
-        this.stalledOperationId = operationId;
-        this.stalledController = controller;
-      }, DELIVERY_STALL_MS);
+      this.sending.set(operationId, controller);
+      const watch = () => {
+        stallTimer = setTimeout(() => {
+          // Without a connection the message itself says that it is waiting.
+          if (this.unsentState(operationId)) watch();
+          else this.stalledOperationId = operationId;
+        }, DELIVERY_STALL_MS);
+      };
+      watch();
       const delivered = await untilAborted(
-        this.props.deliver({ ...input, text }),
+        this.props.deliver({ ...input, text }).catch(async (error: unknown) => {
+          if ((await this.takingBack.get(operationId)) === "delivered") return true;
+          throw error;
+        }),
         controller.signal,
       );
       if (delivered === false) {
@@ -232,17 +350,16 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       }
       this.optimisticUserMessages.remove(operationId);
       // A send the person canceled is not a failure; its text simply returns to the composer.
-      if (!controller.signal.aborted) this.reportError(error);
+      if (!controller.signal.aborted && !(error instanceof MessageTakenBack))
+        this.reportError(error);
       this.finish(operationId);
       if (restoreOnError) this.props.restoreDraft(text, attachments);
       return false;
     } finally {
       if (this.preparingControllers.delete(operationId)) this.finish(operationId);
       clearTimeout(stallTimer);
-      if (this.stalledOperationId === operationId) {
-        this.stalledOperationId = undefined;
-        this.stalledController = undefined;
-      }
+      this.sending.delete(operationId);
+      if (this.stalledOperationId === operationId) this.stalledOperationId = undefined;
     }
   }
 
@@ -263,9 +380,13 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     return true;
   }
 
-  /** Stops waiting for the stalled send and returns its text to the composer. */
+  get sendStalled() {
+    const id = this.stalledOperationId;
+    return id !== undefined && !this.unsentState(id);
+  }
+
   cancelStalledSend() {
-    this.stalledController?.abort();
+    if (this.stalledOperationId) void this.takeBack(this.stalledOperationId);
   }
 
   async sendEdit(
@@ -284,6 +405,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       await this.props.editMessage({
         sessionId,
         entryId,
+        clientId: operationId,
         text,
         attachments,
         renderUserMessageAsMarkdown,
@@ -300,7 +422,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         return false;
       }
       this.optimisticUserMessages.remove(operationId);
-      this.reportError(error);
+      if (!(error instanceof MessageTakenBack)) this.reportError(error);
       this.finish(operationId);
       this.props.replaceDraft(text, attachments);
       this.editingEntryId = entryId;

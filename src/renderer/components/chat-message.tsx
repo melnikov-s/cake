@@ -19,6 +19,7 @@ import { cakeHotkeyEventName } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
 import { rangeAtOffsets, useMessageHighlights } from "@/lib/message-highlights";
 import { Message, MessageContent, MessageLabel } from "@/components/ai-elements/message";
+import { Button } from "@/components/ui/button";
 import { FullscreenMessage } from "@/components/fullscreen-message";
 import { SessionMessage } from "@/components/session-message";
 import { ReportMessageBody } from "./report-message-body";
@@ -103,6 +104,8 @@ export const ChatTextMessage = forwardRef<
     omitArtifactEmbeds?: readonly string[];
     /** What to call the sender, when it is someone other than the user. */
     senderLabel?: string;
+    /** Returns a message that is still on this device to the composer. */
+    onTakeBack?(): void;
     /** Exact originals that carry the content of an incoming receipt. */
     sources?: readonly MessageReferencePreviewStore[];
     reportSource?: { href?: string };
@@ -126,6 +129,7 @@ export const ChatTextMessage = forwardRef<
     omitArtifactEmbeds,
     plainText,
     senderLabel,
+    onTakeBack,
     sources = [],
     reportSource,
     workerTask,
@@ -184,9 +188,13 @@ export const ChatTextMessage = forwardRef<
       ? "You, processing"
       : part.deliveryState === "sending"
         ? "You, sending"
-        : part.draft
-          ? "You, draft"
-          : "You";
+        : part.deliveryState === "waiting"
+          ? "Waiting to send"
+          : part.deliveryState === "taking-back"
+            ? "Taking back, unless it already arrived"
+            : part.draft
+              ? "You, draft"
+              : "You";
   if (!agentMessage && !text.trim() && !beforeContent) return null;
   const BodyMarkdown = report || part.crossSession || agentSource ? ReportMessageBody : Markdown;
   const content = (agentMessage ? text : text.trim()) ? (
@@ -276,8 +284,23 @@ export const ChatTextMessage = forwardRef<
             <span>{userLabel}</span>
           </MessageLabel>
         ) : (
-          <MessageLabel className={cn("text-right", userLabel === "You" && "sr-only")}>
-            {userLabel}
+          <MessageLabel
+            className={cn(
+              userLabel === "You" ? "sr-only" : "flex items-center justify-end gap-1 text-right",
+            )}
+          >
+            {part.deliveryState === "waiting" && <ClockIcon />}
+            <span>{userLabel}</span>
+            {part.deliveryState === "waiting" && onTakeBack && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 font-normal"
+                onClick={onTakeBack}
+              >
+                Take back
+              </Button>
+            )}
           </MessageLabel>
         ))}
       {beforeContent}

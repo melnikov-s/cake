@@ -77,7 +77,6 @@ import { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-w
 import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
 import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { backendAgentTools } from "../../../src/contracts/application/backend-agent-tools";
-import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
   coordinatorCakeOperations,
@@ -838,7 +837,7 @@ it.effect("Project Chat and Project Session stops record only trusted attributio
           location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
           agentDirectory: "/cake",
         },
-        target: { sessionId: chatId, tools: backendAgentTools() },
+        target: { sessionId: chatId },
         newSession: false,
       })
       .pipe(Effect.provide(f.context));
@@ -2857,7 +2856,7 @@ const cakeControl = Effect.fn("BackendAgentControlTest.cakeControl")(function* (
         location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
         agentDirectory: "/cake",
       },
-      target: { sessionId: CAKE_CHAT_SESSION_ID, tools: backendAgentTools() },
+      target: { sessionId: CAKE_CHAT_SESSION_ID },
       newSession: false,
     })
     .pipe(Effect.provide(f.context));
@@ -2903,7 +2902,7 @@ it.effect(
               location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
               agentDirectory: "/cake",
             },
-            target: { sessionId, tools: backendAgentTools() },
+            target: { sessionId },
             newSession: false,
           })
           .pipe(Effect.provide(context));
@@ -2990,7 +2989,7 @@ it.effect("permanent Project Chat and global Cake Chat discover and execute tool
             location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
             agentDirectory: "/cake",
           },
-          target: { sessionId, tools: backendAgentTools() },
+          target: { sessionId },
           newSession: false,
         })
         .pipe(Effect.provide(f.context));
@@ -3075,7 +3074,7 @@ const projectChatSettings = (f: Effect.Success<ReturnType<typeof fixture>>, sess
         location: { workingDirectory: "/project", sessionDirectory: "/cake/project" },
         agentDirectory: "/cake",
       },
-      target: { sessionId, tools: backendAgentTools() },
+      target: { sessionId },
       newSession: false,
     })
     .pipe(
@@ -3368,7 +3367,7 @@ it.effect(
                     },
                     agentDirectory: "/cake",
                   },
-                  target: { sessionId: parent, tools: backendAgentTools() },
+                  target: { sessionId: parent },
                   newSession: false,
                   sideChatSessionId,
                 })
@@ -5537,7 +5536,7 @@ it.effect("Cake Chat keeps report policy and protected-task redaction without a 
           location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
           agentDirectory: "/cake",
         },
-        target: { sessionId: CAKE_CHAT_SESSION_ID, tools: [] },
+        target: { sessionId: CAKE_CHAT_SESSION_ID },
         newSession: false,
       })
       .pipe(Effect.provide(f.context));
@@ -6024,7 +6023,7 @@ it.effect(
             location: { workingDirectory: "/project", sessionDirectory: "/chats/project" },
             agentDirectory: "/agent",
           },
-          target: { sessionId: projectChat, tools: [] },
+          target: { sessionId: projectChat },
           newSession: false,
         })
         .pipe(Effect.provide(f.context));
@@ -6182,7 +6181,7 @@ for (const windowDirectory of ["/chat", "/home"])
         Effect.gen(function* () {
           const f = yield* fixture(true);
           const openWindow = cakeChatOperations
-            .open({ sessionId: CAKE_CHAT_SESSION_ID, tools: [] }, windowChat(windowDirectory))
+            .open({ sessionId: CAKE_CHAT_SESSION_ID }, windowChat(windowDirectory))
             .pipe(Effect.provide(f.context));
           const send = f.direct(
             "sessions.send",
@@ -6203,7 +6202,7 @@ it.effect("restart recovery resumes Cake Chat through the runtime the window ope
   Effect.gen(function* () {
     const f = yield* fixture(true);
     yield* cakeChatOperations
-      .open({ sessionId: CAKE_CHAT_SESSION_ID, tools: [] }, windowChat("/home"))
+      .open({ sessionId: CAKE_CHAT_SESSION_ID }, windowChat("/home"))
       .pipe(Effect.provide(f.context));
     const record: RuntimeRecoveryRecord = {
       sessionId: CAKE_CHAT_SESSION_ID,
@@ -6442,7 +6441,7 @@ const chatControl = (f: Effect.Success<ReturnType<typeof fixture>>, sessionId: s
         location: { workingDirectory: "/project", sessionDirectory: "/cake/project" },
         agentDirectory: "/cake",
       },
-      target: { sessionId, tools: cakeChatControlTools() },
+      target: { sessionId },
       newSession: false,
     })
     .pipe(

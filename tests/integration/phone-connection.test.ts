@@ -1,0 +1,461 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { devices, expect as browserExpect, webkit, type Page } from "@playwright/test";
+import { Effect } from "effect";
+import { beforeAll, describe, expect, it } from "vitest";
+import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { sessionChatHandlers } from "../../src/ipc/server/SessionChatHandlers";
+import { browserRail, openBrowserSession } from "./fixtures/browser-navigation";
+import { phoneNetwork } from "./fixtures/phone-network";
+import { remoteBrowser } from "./fixtures/remote-browser";
+
+const phone = devices["iPhone 15"];
+// Playwright's WebKit is the closest engine to iOS Safari. It is a separate download.
+const engine = existsSync(webkit.executablePath()) ? "webkit" : "chromium";
+const shots = ".visual-captures/phone-connection";
+const pixel =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+const composerOf = (page: Page) => page.locator('[data-slot="composer-dock"] textarea').first();
+const send = async (page: Page, question: string) => {
+  await composerOf(page).fill(`Question ${question}`);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+};
+const answered = (page: Page, question: string) =>
+  browserExpect(page.getByText(`Done ${question}.`).last()).toBeVisible({ timeout: 30_000 });
+
+type Setup = Effect.Success<ReturnType<typeof remoteBrowser>> & {
+  readonly network: ReturnType<typeof phoneNetwork>;
+  readonly page: Page;
+};
+
+/** A phone with a connected Cake Chat that already had one answer. */
+const onPhone = (use: (setup: Setup) => Promise<void>) => () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const network = phoneNetwork();
+      const cake = yield* remoteBrowser({ network, engine });
+      yield* Effect.promise(async () => {
+        const page = await cake.open(phone);
+        await browserExpect(composerOf(page)).toBeVisible();
+        await send(page, "first");
+        await answered(page, "first");
+        await use({ ...cake, network, page }).catch(async (error: unknown) => {
+          // Shows what the person would have seen.
+          await page.screenshot({ path: `${shots}/failure.png` });
+          throw error;
+        });
+      });
+    }).pipe(Effect.scoped),
+  );
+
+/** The user's questions in the page, in order, and the same from the server. */
+const asked = async ({ page, transcript }: Setup, chat = CAKE_CHAT_SESSION_ID) => {
+  const server = (await transcript(chat))
+    .filter(({ role, text }) => role === "user" && text.startsWith("Question "))
+    .map(({ text }) => text.slice("Question ".length));
+  const body = await page.locator('[data-slot="message"]').allInnerTexts();
+  const shown = body.flatMap(
+    (text) => /^(?:You\n+)?Question (\w+)\s*$/.exec(text.trim())?.[1] ?? [],
+  );
+  return { server, shown };
+};
+
+/** Every message arrived once and in order, and nobody had to do anything about it. */
+const expectOnce = async (setup: Setup, questions: readonly string[]) => {
+  const { page, model } = setup;
+  await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+  await browserExpect.poll(async () => (await asked(setup)).shown).toEqual(["first", ...questions]);
+  expect((await asked(setup)).server).toEqual(["first", ...questions]);
+  expect(model.questions.filter((item) => questions.includes(item))).toEqual(questions);
+  await browserExpect(composerOf(page)).toHaveValue("");
+  await browserExpect(page.getByRole("alert")).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: /server state|continue/i })).toHaveCount(0);
+};
+
+describe(`Cake on a phone with a bad connection (${engine})`, () => {
+  beforeAll(() => mkdir(shots, { recursive: true }));
+
+  it(
+    "sends a message once when the server got it but the answer was lost",
+    onPhone(async (setup) => {
+      const { network, page, model } = setup;
+      network.conditions.silentDown = true;
+      await send(page, "once");
+      await browserExpect.poll(() => model.questions.includes("once")).toBe(true);
+      network.cut();
+      network.conditions.silentDown = false;
+      await answered(page, "once");
+      await expectOnce(setup, ["once"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "keeps a message in place while disconnected and sends it after several drops",
+    onPhone(async (setup) => {
+      const { network, page } = setup;
+      // Lost on the way: the phone sent it, the server never saw it.
+      network.conditions.silentUp = true;
+      await send(page, "lost");
+      await pause(300);
+      network.conditions.offline = true;
+      network.cut();
+      network.conditions.silentUp = false;
+      await send(page, "later");
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(2);
+      await browserExpect(page.getByText("Reconnecting…")).toHaveCount(0);
+      await page.screenshot({ path: `${shots}/waiting.png` });
+      await browserExpect(page.getByText("Reconnecting…")).toBeVisible();
+      await page.screenshot({ path: `${shots}/reconnecting.png` });
+      network.conditions.offline = false;
+      await browserExpect.poll(() => network.current(), { timeout: 15_000 }).toBeTruthy();
+      network.cut();
+      await browserExpect.poll(() => network.current(), { timeout: 15_000 }).toBeTruthy();
+      await answered(page, "later");
+      await expectOnce(setup, ["lost", "later"]);
+      await browserExpect(page.getByText("Reconnecting…")).toHaveCount(0);
+      await page.screenshot({ path: `${shots}/recovered.png` });
+    }),
+    120_000,
+  );
+
+  it(
+    "keeps the same text sent twice as two messages",
+    onPhone(async (setup) => {
+      const { network, page } = setup;
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "same");
+      await send(page, "same");
+      network.conditions.offline = false;
+      await browserExpect(page.getByText("Done same.")).toHaveCount(2, { timeout: 30_000 });
+      await expectOnce(setup, ["same", "same"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "sends messages that waited while the page was reloaded",
+    onPhone(async (setup) => {
+      const { network, page, model } = setup;
+      network.conditions.silentDown = true;
+      await send(page, "arrived");
+      await browserExpect.poll(() => model.questions.includes("arrived")).toBe(true);
+      network.conditions.offline = true;
+      network.cut();
+      network.conditions.silentDown = false;
+      await send(page, "waited");
+      await browserExpect(page.getByText("Waiting to send").first()).toBeVisible();
+      await page.reload();
+      await browserExpect(page.getByText("Waiting to send").first()).toBeVisible();
+      network.conditions.offline = false;
+      await answered(page, "waited");
+      await expectOnce(setup, ["arrived", "waited"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "delivers once across a backend restart",
+    onPhone(async (setup) => {
+      const { network, page, model, stop } = setup;
+      network.conditions.silentDown = true;
+      await send(page, "accepted");
+      await browserExpect.poll(() => model.questions.includes("accepted")).toBe(true);
+      const start = await stop();
+      network.cut();
+      network.conditions.silentDown = false;
+      await send(page, "during");
+      await start();
+      // Cake forgets its sign-ins when it restarts.
+      await browserExpect(page.getByText("You're signed out. Sign in to continue.")).toBeVisible({
+        timeout: 15_000,
+      });
+      await browserExpect(page.getByText("Waiting to send").first()).toBeVisible();
+      await page.screenshot({ path: `${shots}/signed-out.png` });
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.getByRole("button", { name: "Sign in with Google" }).click();
+      await answered(page, "during");
+      const { server } = await asked(setup);
+      expect(server).toEqual(["first", "accepted", "during"]);
+      await browserExpect.poll(async () => (await asked(setup)).shown).toEqual(server);
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+    }),
+    120_000,
+  );
+
+  it(
+    "sends an attachment once, also after a reload",
+    onPhone(async (setup) => {
+      const { network, page, model } = setup;
+      const attach = async (name: string) => {
+        await composerOf(page).evaluate(
+          (input, file) => {
+            const bytes = Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0));
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([bytes], file.name, { type: "image/png" }));
+            input.dispatchEvent(
+              new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+            );
+          },
+          { name, data: pixel },
+        );
+        await browserExpect(page.locator('[data-slot="composer-dock"] img').first()).toBeVisible();
+      };
+      await attach("one.png");
+      network.conditions.silentDown = true;
+      await send(page, "attached");
+      await pause(500);
+      network.cut();
+      network.conditions.silentDown = false;
+      await answered(page, "attached");
+      await attach("two.png");
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "reattached");
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      await pause(300);
+      await page.reload();
+      network.conditions.offline = false;
+      await answered(page, "reattached");
+      expect(model.questions.filter((item) => item.endsWith("ttached"))).toEqual([
+        "attached",
+        "reattached",
+      ]);
+      await browserExpect(page.getByRole("alert")).toHaveCount(0);
+    }),
+    120_000,
+  );
+
+  it(
+    "treats a repeated steering message, prompt and follow-up as the same message",
+    onPhone(async (setup) => {
+      const { page, model, request, transcript } = setup;
+      model.hold();
+      await send(page, "running");
+      await browserExpect(page.getByText("Answering running")).toBeVisible();
+      const message = (question: string) => ({
+        sessionId: CAKE_CHAT_SESSION_ID,
+        text: `Question ${question}`,
+        attachments: [],
+        renderUserMessageAsMarkdown: false,
+        clientId: randomUUID(),
+      });
+      const steer = message("steered");
+      const followUp = message("followed");
+      const prompt = message("prompted");
+      const twice = async (operation: "steer" | "followUp" | "prompt", input: typeof steer) => {
+        const name = `sessionChats.${operation}` as const;
+        // The first connection is lost while the server still works on the message.
+        const lost = request(
+          sessionChatHandlers[name](input).pipe(Effect.timeoutOption("1 millis")),
+        );
+        const answers = await Promise.all(
+          [1, 2].map(() => request(sessionChatHandlers[name](input))),
+        );
+        await lost;
+        expect(answers).toEqual([input.clientId, input.clientId]);
+      };
+      await twice("steer", steer);
+      await twice("followUp", followUp);
+      await twice("prompt", prompt);
+      model.release();
+      await answered(page, "prompted");
+      await twice("steer", steer);
+      const count = async (question: string) =>
+        (await transcript(CAKE_CHAT_SESSION_ID)).filter(
+          ({ role, text }) => role === "user" && text === `Question ${question}`,
+        ).length;
+      expect(await Promise.all(["steered", "followed", "prompted"].map(count))).toEqual([1, 1, 1]);
+    }),
+    90_000,
+  );
+
+  it(
+    "takes a waiting message back, but only if Cake does not have it",
+    onPhone(async (setup) => {
+      const { network, page, model } = setup;
+      network.conditions.offline = true;
+      network.cut();
+      // Before the page notices, the message already left for the dead connection.
+      await pause(500);
+      await send(page, "unsent");
+      await page.getByRole("button", { name: "Take back" }).click();
+      await browserExpect(composerOf(page)).toHaveValue("Question unsent");
+      await composerOf(page).fill("");
+      network.conditions.offline = false;
+      await browserExpect.poll(() => network.current(), { timeout: 15_000 }).toBeTruthy();
+      await pause(500);
+      network.conditions.silentDown = true;
+      await send(page, "had");
+      await browserExpect.poll(() => model.questions.includes("had")).toBe(true);
+      network.conditions.offline = true;
+      network.cut();
+      network.conditions.silentDown = false;
+      await page.getByRole("button", { name: "Take back" }).click();
+      await browserExpect(page.getByText("Taking back, unless it already arrived")).toBeVisible();
+      network.conditions.offline = false;
+      await answered(page, "had");
+      await expectOnce(setup, ["had"]);
+      expect(model.questions).not.toContain("unsent");
+    }),
+    90_000,
+  );
+
+  it(
+    "starts a new session with a message that waited across a reload",
+    onPhone(async (setup) => {
+      const { network, page, model, transcript } = setup;
+      // The model is also asked for a title, so only the transcript tells what was sent.
+      const expectOneTurn = async (sessionId: string, question: string) => {
+        const messages = await transcript(sessionId);
+        expect(messages.filter(({ role }) => role === "user")).toEqual([
+          { role: "user", text: `Question ${question}` },
+        ]);
+        expect(messages.filter(({ role }) => role === "assistant")).toHaveLength(1);
+      };
+      const start = async (question: string, breakNetwork: () => void) => {
+        const rail = await browserRail(page);
+        await rail.getByRole("button", { name: "New session" }).first().click();
+        await page
+          .getByRole("dialog", { name: "New session", exact: true })
+          .getByRole("option", { name: /^project(?: |$)/i })
+          .click();
+        await browserExpect(page.getByText("Answering")).toHaveCount(0);
+        breakNetwork();
+        await pause(500);
+        await send(page, question);
+        const workspace = page.locator('[data-slot="workspace"]');
+        return (await workspace.getAttribute("data-session-id")) ?? "";
+      };
+      const started = await start("started", () => {
+        network.conditions.silentDown = true;
+      });
+      await browserExpect.poll(() => model.questions.includes("started")).toBe(true);
+      network.conditions.offline = true;
+      network.cut();
+      network.conditions.silentDown = false;
+      await page.reload();
+      network.conditions.offline = false;
+      await openBrowserSession(page, started);
+      await answered(page, "started");
+      await expectOneTurn(started, "started");
+      const unstarted = await start("unstarted", () => {
+        network.conditions.offline = true;
+        network.cut();
+      });
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      await page.reload();
+      network.conditions.offline = false;
+      await openBrowserSession(page, unstarted);
+      await answered(page, "unstarted");
+      await expectOneTurn(unstarted, "unstarted");
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+      await browserExpect(page.getByRole("alert")).toHaveCount(0);
+    }),
+    120_000,
+  );
+
+  it(
+    "resumes a long chat on a slow connection without sending it again",
+    onPhone(async (setup) => {
+      const { network, page } = setup;
+      Object.assign(network.conditions, { downBytesPerSecond: 20_000, upBytesPerSecond: 20_000 });
+      const rail = await browserRail(page);
+      await rail.getByRole("button", { name: "Open Project Chat for Project" }).first().click();
+      await browserExpect(page.getByText("Earlier answer 299")).toBeVisible({ timeout: 60_000 });
+      await pause(2_000);
+      const loading = network.current();
+      expect(loading?.closedAt).toBeUndefined();
+      const transcript = page.locator(".transcript").first();
+      await transcript.evaluate((element) => element.scrollBy(0, -3_000));
+      await pause(1_000);
+      /** The first message on the screen, and where it is. */
+      const reading = () =>
+        transcript.evaluate((element) => {
+          const { top } = element.getBoundingClientRect();
+          const items = [...element.querySelectorAll('[data-slot="message"]')];
+          const first = items.find((item) => item.getBoundingClientRect().top > top + 80);
+          return first && [first.textContent, Math.round(first.getBoundingClientRect().top)];
+        });
+      const before = await reading();
+      expect(before?.[0]).toMatch(/Earlier/);
+      network.cut();
+      await browserExpect
+        .poll(() => network.current() !== undefined, { timeout: 15_000 })
+        .toBe(true);
+      await pause(8_000);
+      const resumed = network.current();
+      expect(await reading()).toEqual(before);
+      expect(resumed?.bytesDown).toBeLessThan(loading!.bytesDown / 3);
+      await page.locator("[data-chat-scroll-to-bottom]").click();
+      await send(page, "resumed");
+      await answered(page, "resumed");
+    }),
+    150_000,
+  );
+
+  it(
+    "finishes a long answer through throttling, delay, random drops and a suspended page",
+    onPhone(async (setup) => {
+      const { network, page, projectChatId, transcript } = setup;
+      const rail = await browserRail(page);
+      await rail.getByRole("button", { name: "Open Project Chat for Project" }).first().click();
+      await browserExpect(page.getByText("Earlier answer 299")).toBeVisible();
+      Object.assign(network.conditions, {
+        downBytesPerSecond: 60_000,
+        upBytesPerSecond: 60_000,
+        delayMs: 80,
+      });
+      const questions = ["a1", "a2", "long12", "a3", "a4"];
+      let seed = 7;
+      const random = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+      let running = true;
+      const drops = (async () => {
+        while (running) {
+          await pause(800 + random() * 2_500);
+          network.cut();
+        }
+      })();
+      for (const question of questions) {
+        await send(page, question);
+        await pause(random() * 1_500);
+      }
+      // A suspended page neither receives nor learns that its connection ended.
+      network.conditions.silentDown = true;
+      network.conditions.silentUp = true;
+      await pause(3_000);
+      network.conditions.silentDown = false;
+      network.conditions.silentUp = false;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await pause(12_000);
+      running = false;
+      await drops;
+      await answered(page, "a4").finally(() => {
+        network.cut();
+        console.log(network.connections.map((c) => [Math.round(((c.closedAt ?? Date.now()) - c.openedAt) / 100) / 10, c.bytesDown, c.bytesUp].join("/")).join(" "));
+      });
+      await pause(1000);
+      const server = await transcript(projectChatId);
+      const sent = server
+        .filter(({ role, text }) => role === "user" && text.startsWith("Question "))
+        .map(({ text }) => text.slice(9));
+      expect(sent).toEqual(questions);
+      // The page shows what the server has, word for word.
+      const words = (text: string) => [...text.matchAll(/long12w(\d+)/g)].map(([, word]) => word);
+      const answer = server.find(({ text }) => text.includes("Done long12"))?.text ?? "";
+      expect(words(answer)).toHaveLength(480);
+      const shown = page.locator('[data-slot="message"]').filter({ hasText: "long12w0" });
+      await browserExpect.poll(async () => words(await shown.innerText())).toEqual(words(answer));
+      await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+      await browserExpect(page.getByRole("alert")).toHaveCount(0);
+      await browserExpect(composerOf(page)).toHaveValue("");
+      await page.screenshot({ path: `${shots}/after-bad-network.png` });
+
+    }),
+    180_000,
+  );
+});

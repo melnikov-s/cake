@@ -72,6 +72,11 @@ export class BrowserFiles {
     });
   }
 
+  /** Brings back a file of a message that was still waiting when the page was reloaded. */
+  restore(path: string, file: Blob, name: string) {
+    this.files.set(path, new File([file], name, { type: file.type }));
+  }
+
   get(path: string): File {
     const file = this.files.get(path);
     if (!file)

@@ -68,7 +68,6 @@ import { parseCrossSessionMessage } from "../../../src/contracts/conversations/c
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { acquireOptions as acquireChatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
-import { listAppControlTools } from "../../../src/renderer/app-control/AppControlBridge";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
@@ -1120,7 +1119,7 @@ describe("permanent chat subagent forks", () => {
             location: { workingDirectory: "/home", sessionDirectory: "/cake/chat" },
             agentDirectory: "/cake",
           },
-          target: { sessionId: CAKE_CHAT_SESSION_ID, tools: listAppControlTools() },
+          target: { sessionId: CAKE_CHAT_SESSION_ID },
           newSession: false,
         });
         const receipt = yield* forkAgentContext(
@@ -1205,7 +1204,7 @@ describe("agent-owned context-fork tool boundary", () => {
               },
               agentDirectory: "/cake",
             },
-            target: { sessionId, tools: listAppControlTools() },
+            target: { sessionId },
             newSession: false,
           });
           const registry = new CakeOperationRegistry(
@@ -1307,7 +1306,7 @@ describe("agent-owned context-fork tool boundary", () => {
             },
             agentDirectory: "/cake",
           },
-          target: { sessionId, tools: listAppControlTools() },
+          target: { sessionId },
           newSession: false,
         });
         const control = options.runtime.globalControl!;

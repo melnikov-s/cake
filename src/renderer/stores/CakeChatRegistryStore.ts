@@ -9,7 +9,7 @@ import type { DiscussionCatalog } from "../models/DiscussionCatalog";
 import type { CakeChatControls } from "../models/CakeChatControls";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
-import type { CakeChatPendingSessionsStore, CakeControlTool } from "./CakeChatPendingSessionsStore";
+import type { CakeChatPendingSessionsStore } from "./CakeChatPendingSessionsStore";
 import { CakeChatSessionStore } from "./CakeChatSessionStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 
@@ -28,7 +28,6 @@ export interface CakeChatRegistryStoreProps {
     workingDirectory: string,
     parentSessionId: string,
   ): Conversation;
-  tools(): ReadonlyArray<CakeControlTool>;
   pendingSessions(): CakeChatPendingSessionsStore;
   operations: SessionOperationCoordinatorStore;
   isVisible(sessionId: string): boolean;
@@ -112,10 +111,7 @@ export class CakeChatRegistryStore extends Store<CakeChatRegistryStoreProps> {
   }
 
   target(sessionId: string): CakeChatTarget {
-    return {
-      sessionId,
-      tools: this.props.tools(),
-    };
+    return { sessionId };
   }
 }
 

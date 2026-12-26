@@ -116,6 +116,7 @@ import { makeProcessMeterLive, ProcessMeter } from "../services/diagnostics/Proc
 import { makeProcessUseLive, type ProcessLimits } from "../services/diagnostics/ProcessUse";
 import { makeResourceIncidentsLive } from "../services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
+import { makeDeliveredMessagesLive } from "../services/storage/DeliveredMessages";
 import { makeChatMemoryStorageLive } from "../services/storage/ChatMemoryStorage";
 import { makeAutomationStorageLive } from "../services/storage/AutomationStorage";
 import { AutomationRecords } from "../services/automations/AutomationRecords";
@@ -179,6 +180,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     BindingsLive,
     applicationStorage,
     makeActivityHistoryLive(paths.state),
+    makeDeliveredMessagesLive(paths.state),
     Layer.mergeAll(
       makeDiskWritesLive({
         stateDirectory: paths.state,

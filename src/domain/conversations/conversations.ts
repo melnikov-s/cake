@@ -1,4 +1,4 @@
-import { Effect, Option, Sink, Stream } from "effect";
+import { Array as Arr, Effect, Option, Predicate, Sink, Stream } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { pendingIncomingParts } from "./pendingIncoming";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -421,6 +421,50 @@ export const inactiveLifecycle = (sessionId: string): ConversationLifecycle => (
 });
 
 export const observe = (handle: CakeSessionHandle) =>
+  observeAll(handle).pipe(Stream.mapArray(withoutSuperseded));
+
+/**
+ * What a client still needs of the updates that queued up while it was slow. A later snapshot, or
+ * a later version of the same part, already holds the earlier ones.
+ */
+export const withoutSuperseded = (
+  updates: Arr.NonEmptyReadonlyArray<ConversationUpdate>,
+): Arr.NonEmptyReadonlyArray<ConversationUpdate> => {
+  const kept: (ConversationUpdate | undefined)[] = [];
+  const parts = new Map<string, number>();
+  for (const update of updates) {
+    const event = update._tag === "Event" ? update.event : undefined;
+    if (!event) parts.clear();
+    else if (event._tag === "SnapshotUpdated") {
+      for (const [index, earlier] of kept.entries())
+        if (earlier?._tag === "Event" && isTranscriptState(earlier.event)) kept[index] = undefined;
+      parts.clear();
+    } else if (event._tag === "PartRemoved") parts.delete(event.partId);
+    else if (event._tag === "PartUpdated") {
+      const id = partId(event.part);
+      const earlier = id === undefined ? undefined : parts.get(id);
+      if (earlier !== undefined) {
+        kept[earlier] = update;
+        continue;
+      }
+      if (id !== undefined) parts.set(id, kept.length);
+    }
+    kept.push(update);
+  }
+  const rest = kept.filter((update) => update !== undefined);
+  return Arr.isReadonlyArrayNonEmpty(rest) ? rest : updates;
+};
+
+const isTranscriptState = ({ _tag }: ConversationEvent) =>
+  _tag === "SnapshotUpdated" ||
+  _tag === "PartUpdated" ||
+  _tag === "PartRemoved" ||
+  _tag === "UsageUpdated";
+
+const partId = (part: unknown) =>
+  Predicate.hasProperty(part, "id") && Predicate.isString(part.id) ? part.id : undefined;
+
+const observeAll = (handle: CakeSessionHandle) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const storage = yield* Effect.serviceOption(SessionFamilyStorage);

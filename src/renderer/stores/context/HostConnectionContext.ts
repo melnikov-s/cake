@@ -1,10 +1,7 @@
 import { createContext } from "r-state-tree";
-import type { BrowserConnectionStore } from "../BrowserConnectionStore";
+import type { ConnectionStore } from "../ConnectionStore";
 
-export type HostConnection = Pick<
-  BrowserConnectionStore,
-  "connected" | "uncertainOperation" | "acknowledgeUncertainty"
->;
+export type HostConnection = Pick<ConnectionStore, "connected" | "whenConnected">;
 
 /** The connection commands are sent over. Absent when the host is always connected. */
 export const HostConnectionContext = createContext<HostConnection | undefined>();

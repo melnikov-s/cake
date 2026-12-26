@@ -1382,7 +1382,6 @@ export class RootStore extends Store<{
       discussionCatalog: (sessionId) => this.props.projection.discussionCatalog(sessionId),
       discussionSessionModel: (sessionId, workingDirectory, parentSessionId) =>
         this.props.projection.discussionConversation(sessionId, workingDirectory, parentSessionId),
-      tools: () => this.applicationControlStore.tools(),
       modelPresets: () => this.settingsStore.modelPresets.presets,
       defaultConfiguration: () => this.settingsStore.modelPresets.defaultConfiguration,
       openModelPresetSettings: () => this.navigationStore.showModelPresetSettings(),

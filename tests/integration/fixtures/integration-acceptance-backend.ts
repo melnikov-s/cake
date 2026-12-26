@@ -16,7 +16,6 @@ import {
   CAKE_CHAT_TODO_SCOPE,
   type ProjectTodoDetail,
 } from "../../../src/contracts/projects/project-todos";
-import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import {
   projectChatSessionId,
@@ -148,7 +147,7 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
   const config = yield* CakeChatConfiguration;
   const { runtime } = yield* chatOptions({
     configuration: { ...config, location: projectLocation(config.location, project) },
-    target: { sessionId: projectChatSessionId(project), tools: cakeChatControlTools() },
+    target: { sessionId: projectChatSessionId(project) },
     newSession: false,
   });
   const control = runtime.projectTodos;

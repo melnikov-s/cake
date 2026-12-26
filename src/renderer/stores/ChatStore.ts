@@ -65,6 +65,8 @@ export interface QueuedPrompt {
   pending?: boolean;
   /** Waiting for optional cleanup; can still be canceled locally. */
   processing?: boolean;
+  /** Still on this device, because the connection is gone. */
+  unsent?: "waiting" | "taking-back";
   state: "queued" | "steering";
   source?: Extract<UiPart, { kind: "text" }>["crossSession"];
   /** Typed authorship for the read-only queue indicator; never inferred from text/editability. */
@@ -122,6 +124,8 @@ export interface ChatStoreProps {
   /** A send has waited long enough that the person may want to cancel it. */
   sendStalled?(): boolean;
   cancelStalledSend?(): void;
+  /** Returns a message to the composer, unless Cake already has it. */
+  takeBackMessage?(id: string): void;
   stoppable?(): boolean;
   configuration(): ChatConfigurationStore | undefined;
   commands(): ConversationSnapshot["commands"];
@@ -460,6 +464,10 @@ export class ChatStore extends Store<ChatStoreProps> {
   get sendStalled() {
     return this.props.sendStalled?.() ?? false;
   }
+  takeBackMessage(partId: string) {
+    this.props.takeBackMessage?.(partId.replace(/^optimistic-user-/, ""));
+  }
+
   cancelStalledSend() {
     this.props.cancelStalledSend?.();
   }

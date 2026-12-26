@@ -2,11 +2,11 @@ import { createElement, Fragment } from "react";
 import { observeBrowserPageLifecycle } from "./lib/browser-page-lifecycle";
 import { createRoot } from "react-dom/client";
 import { createStore, effect, mount, onSnapshot, toSnapshot } from "r-state-tree";
-import { BrowserConnectionStore } from "./stores/BrowserConnectionStore";
+import { ConnectionStore } from "./stores/ConnectionStore";
 import { Schema } from "effect";
 import { makeNetworkRuntime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
-import { retainedDeliveryUncertainty } from "./client/command-delivery-policy";
+import { browserOutboxStorage } from "./persistence/outbox-storage";
 import { BrowserFiles } from "./client/BrowserFiles";
 import { checkBrowserAuthentication } from "./client/BrowserAuthentication";
 import { BrowserMenuStore } from "./stores/BrowserMenuStore";
@@ -36,7 +36,6 @@ if (!rootElement) throw new Error("Browser entry root is missing");
 const root = createRoot(rootElement);
 const projection = RootProjection.create();
 const snapshotKey = "cake.browser.presentation.v1";
-const uncertaintyKey = "cake.browser.delivery-uncertain.v1";
 const snapshot = (() => {
   try {
     const saved = sessionStorage.getItem(snapshotKey);
@@ -48,17 +47,8 @@ const snapshot = (() => {
 })();
 const url = new URL("/rpc", window.location.href);
 url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-const connection = mount(
-  createStore(BrowserConnectionStore, {
-    initialUncertainOperation: retainedDeliveryUncertainty(sessionStorage.getItem(uncertaintyKey)),
-  }),
-);
-const stopConnectionPersistence = effect(() => {
-  // A refresh must not turn a retained, potentially accepted prompt back into a safe retry.
-  if (connection.uncertainOperation)
-    sessionStorage.setItem(uncertaintyKey, connection.uncertainOperation);
-  else sessionStorage.removeItem(uncertaintyKey);
-});
+const connection = mount(createStore(ConnectionStore));
+connection.setOnline(navigator.onLine);
 const authenticationAbort = new AbortController();
 const googleSignIn = document.querySelector('meta[name="cake-google-sign-in"]') !== null;
 let started = false;
@@ -71,10 +61,19 @@ const runtime = makeNetworkRuntime(url.href, (value) => {
     void initialize(rootStore);
   }
   if (!value) {
-    if (googleSignIn) void checkBrowserAuthentication(authenticationAbort.signal);
     rootStore.terminalStore.disconnected();
     rootStore.projectWorkbenchStore.presentationStore.embeddedEditorStore.disconnected();
   }
+});
+/** A refused socket looks like a lost one, so ask while disconnected whether the sign-in expired. */
+const SIGN_IN_CHECK_MS = 5_000;
+const stopCheckingSignIn = effect(() => {
+  if (!googleSignIn || connection.connected || connection.signedOut) return;
+  const check = () =>
+    void checkBrowserAuthentication(authenticationAbort.signal, () => connection.signInExpired());
+  if (connection.everConnected) check();
+  const timer = setInterval(check, SIGN_IN_CHECK_MS);
+  return () => clearInterval(timer);
 });
 const files = new BrowserFiles();
 const fullscreenSurfaces = new Set<string>();
@@ -120,9 +119,8 @@ const client = makeClient(runtime, {
       throw new Error("Enable browser notifications for Cake in site settings");
     new Notification(title, { body });
   },
-  connected: () => connection.connected,
-  blocked: () => Boolean(connection.uncertainOperation),
-  uncertain: (operation) => connection.deliveryUncertain(operation),
+  connection,
+  outboxStorage: browserOutboxStorage(files),
   openExternalUrl: async (value) => {
     const external = new URL(value);
     if (!["https:", "http:", "mailto:"].includes(external.protocol))
@@ -177,8 +175,6 @@ const stopSavedDrafts = observeSavedDrafts(
   runtime,
   (records) => rootStore.sessionRegistry.pendingSessions.applySavedDraftSnapshot(records),
   (error) => {
-    // The connection banner already covers an expected socket loss/resume.
-    if (!connection.connected) return;
     rootStore.toastStore.show({
       tone: "warning",
       title: "Saved Draft updates disconnected",
@@ -220,7 +216,8 @@ root.render(
     null,
     createElement(RendererRoot, {
       rootStore,
-      browserConnection: connection,
+      connection,
+      signIn: () => window.location.assign("/auth/login"),
       openExternalUrl: (value) => void rootStore.openExternalUrl(value).catch(reportLinkError),
       openSubagent: (parentSessionId, handleId, messageId) =>
         void rootStore.navigationStore
@@ -239,13 +236,18 @@ root.render(
 const stopThemeColor = observeBrowserThemeColor();
 const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
   persist,
-  reconnect: () => runtime.reconnect(),
+  reconnect: () => {
+    connection.setOnline(navigator.onLine);
+    connection.resumed();
+    runtime.reconnect();
+  },
   dispose: () => {
     authenticationAbort.abort();
     stopPageLifecycle();
     stopThemeColor();
     stopPersistence();
-    stopConnectionPersistence();
+    stopCheckingSignIn();
+    client.outbox?.[Symbol.dispose]();
     stopModels();
     stopApplicationState();
     stopAgentAvailability();

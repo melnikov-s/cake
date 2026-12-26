@@ -431,8 +431,11 @@ export const windowControlDefinitions = {
   },
 } as const;
 
-export function cakeChatControlTools(): CakeControlTool[] {
-  return [
+// The definitions never change while Cake runs. Compile their schemas once.
+let controlTools: readonly CakeControlTool[] | undefined;
+
+export function cakeChatControlTools(): readonly CakeControlTool[] {
+  return (controlTools ??= [
     ...backendAgentTools(),
     ...backendAgentSettingsTools(),
     // Device settings run in the Cake window showing the calling permanent chat.
@@ -450,5 +453,5 @@ export function cakeChatControlTools(): CakeControlTool[] {
         ),
       }),
     ),
-  ];
+  ]);
 }
