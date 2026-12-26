@@ -62,14 +62,13 @@ Run `pnpm dev` for the normal Electron development loop. Renderer changes use
 Vite hot module replacement; changes to main or preload rebuild and restart the
 Electron process automatically.
 
-Run `pnpm dev:agent` when an automation agent also needs to inspect or navigate
-the Electron renderer. It exposes the development-only Chrome DevTools Protocol
-endpoint at `http://127.0.0.1:9222`; Playwright can attach with
-`chromium.connectOverCDP("http://127.0.0.1:9222")`. Do not expose that port in a
-packaged build.
-
-These commands open a window. Agents working on their own keep it hidden by
-putting `CAKE_ELECTRON_SMOKE=1` in front.
+Automation agents run `pnpm dev:agent` to inspect or navigate the Electron
+renderer. It is the same loop with its window kept hidden, and it exposes the
+development-only Chrome DevTools Protocol endpoint at `http://127.0.0.1:9222`;
+Playwright can attach with `chromium.connectOverCDP("http://127.0.0.1:9222")`.
+Do not expose that port in a packaged build. See
+[background execution](docs/development/electron-testing.md#background-execution-and-native-focus)
+for the temporary state it needs.
 
 Run `pnpm dev:manual` to disable renderer HMR. Renderer edits become visible only
 after choosing **Developer → Reload Cake** or pressing `CommandOrControl+R`.

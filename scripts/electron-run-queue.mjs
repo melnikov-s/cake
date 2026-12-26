@@ -209,8 +209,9 @@ export async function queueElectronEntrypoint(options = {}) {
 }
 
 /**
- * `pnpm electron:run <command>` keeps Cake's windows hidden. Only the commands a person uses to
- * see the app (`pnpm dev`, `start:direct`) pass `--interactive`, which also drops the deadline.
+ * `pnpm electron:run <command>` keeps Cake's windows hidden and has a deadline. `--interactive`
+ * drops the deadline and leaves visibility to the caller's environment: `pnpm dev` and
+ * `start:direct` open a window, and `dev:agent` sets `CAKE_ELECTRON_SMOKE=1` to stay hidden.
  */
 export function electronCommandLine(argv, env) {
   const interactive = argv[0] === "--interactive";

@@ -4,7 +4,7 @@ Cake pins the published `r-state-tree@0.14.0`. Its Vite plugin requires Vite 8 (
 
 ## Development launches
 
-`pnpm dev`, `pnpm dev:agent`, and `pnpm dev:manual` automatically start the inspector relay through the renderer Vite plugin. Browser development (`pnpm exec vite --config vite.browser.config.ts`) has a separate relay. Both bind to loopback only; do not expose the dev server through a tunnel/proxy. Browser production sharing is unchanged and has no inspector.
+`pnpm dev`, `pnpm dev:agent`, and `pnpm dev:manual` automatically start the inspector relay through the renderer Vite plugin. `dev:agent` is the one for agents: its window stays hidden, and it skips the DevTools extensions. Browser development (`pnpm exec vite --config vite.browser.config.ts`) has a separate relay. Both bind to loopback only; do not expose the dev server through a tunnel/proxy. Browser production sharing is unchanged and has no inspector.
 
 The desktop record is `<checkout>/.r-state-tree-inspector.json`; browser development uses `<checkout>/.r-state-tree-browser-inspector.json`. Each managed worktree gets independent files. These owner-only (0600), gitignored records contain ephemeral credentials, not application state. Never print, copy into instructions, or commit their contents. Vite replaces the record on restart and removes it on orderly shutdown. Do not run two desktop dev servers in the same checkout simultaneously.
 

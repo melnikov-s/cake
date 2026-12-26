@@ -22,7 +22,7 @@
     "build:browser": "node scripts/validation-run.mjs build:browser",
     "start:server": "node out/server/main.mjs",
     "dev": "node scripts/electron-run-queue.mjs --interactive electron-vite dev --watch",
-    "dev:agent": "node scripts/electron-run-queue.mjs --interactive electron-vite dev --watch --remoteDebuggingPort 9222",
+    "dev:agent": "CAKE_ELECTRON_SMOKE=1 node scripts/electron-run-queue.mjs --interactive electron-vite dev --watch --remoteDebuggingPort 9222",
     "dev:manual": "CAKE_MANUAL_RELOAD=1 node scripts/electron-run-queue.mjs --interactive electron-vite dev --watch",
     "format": "node scripts/validation-run.mjs format",
     "format:check": "node scripts/validation-run.mjs format:check",

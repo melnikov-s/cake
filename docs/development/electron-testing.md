@@ -42,9 +42,19 @@ Every automated launch stays off the user's screen: tests, visual captures, perf
 DOM input focus and real fake-device microphone capture work in hidden windows.
 `tests/electron/background-windows.smoke.spec.ts` covers the guard.
 
-`pnpm dev`, `dev:agent`, `dev:manual`, `start` and `start:direct` are for a person who wants to see
-the app, and open a normal window. An agent that needs a running app uses
-`pnpm electron:run electron-vite dev`, or puts `CAKE_ELECTRON_SMOKE=1` before one of those commands.
+`pnpm dev`, `dev:manual`, `start` and `start:direct` are for a person who wants to see the app, and
+open a normal window. An agent that needs a running app uses `pnpm dev:agent`, which sets
+`CAKE_ELECTRON_SMOKE=1` and serves the renderer's DevTools Protocol on `http://127.0.0.1:9222`.
+Give it its own state:
+
+```sh
+CAKE_HOME=$(mktemp -d) CAKE_ELECTRON_USER_DATA=$(mktemp -d) PI_CODING_AGENT_DIR=$(mktemp -d) \
+  pnpm dev:agent
+```
+
+With the default profile it exits when the user's Cake is running, and brings that window forward.
+If port 9222 is taken, run `pnpm electron:run electron-vite dev --watch --remoteDebuggingPort <port>`
+with the same variables; that command stops after 30 minutes.
 
 A test specifically verifying **native OS window focus/blur** is different from focusing a DOM
 input. Keep it separate, tagged `@foreground`, and skipped unless
@@ -117,8 +127,10 @@ and positive `timeoutMs`; the default running deadline is 30 minutes, excluding 
 The whole-suite `pnpm test:electron` and `test:electron:full` scripts raise it to 180 minutes
 through `CAKE_ELECTRON_RUN_TIMEOUT_MINUTES`, because the serial suite outlasts 30 minutes;
 targeted `pnpm test:electron:run` reruns keep the default.
-Interactive apps opt out: `pnpm dev`, `dev:agent`, `dev:manual`, `start` and `start:direct`
+Long-running apps opt out: `pnpm dev`, `dev:agent`, `dev:manual`, `start` and `start:direct`
 pass `--interactive` (CLI) or `timeoutMs: Infinity`, so they are never killed with exit 124.
+Each holds one of the shared slots until it exits. `dev:agent` has no window to remind anyone of
+it, so stop it when you finish.
 
 A detached supervisor outlives the invoking shell/agent process, terminates only its owned
 job/process groups on cancellation, and releases admission after cleanup. Bootstrap and

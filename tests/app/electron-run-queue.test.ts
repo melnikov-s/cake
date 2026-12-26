@@ -546,6 +546,24 @@ it("keeps windows hidden for every command except the ones a person uses to see 
   expect(() => electronCommandLine(["--no-timeout", "electron-vite"], {})).toThrow("Usage");
 });
 
+it("hides the dev command for agents and shows the ones for people", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  const launch = (name: string) => {
+    const words: string[] = scripts[name].split(" ");
+    const node = words.indexOf("node");
+    const env = Object.fromEntries(words.slice(0, node).map((word) => word.split("=")));
+    const { args, options } = electronCommandLine(words.slice(node + 2), env);
+    return { args, options, hidden: (options.env ?? env).CAKE_ELECTRON_SMOKE === "1" };
+  };
+  const agent = launch("dev:agent");
+  expect(agent).toMatchObject({ hidden: true, options: { timeoutMs: Infinity } });
+  expect(agent.args.join(" ")).toContain("--remoteDebuggingPort 9222");
+  for (const name of ["dev", "dev:manual", "start:direct"])
+    expect({ name, hidden: launch(name).hidden }).toEqual({ name, hidden: false });
+  expect(scripts.start).toBe("node scripts/start-snapshot.mjs");
+  expect(readFileSync("scripts/start-snapshot.mjs", "utf8")).not.toContain("CAKE_ELECTRON_SMOKE");
+});
+
 it("refuses a foreground launch that the user has not allowed", async () => {
   vi.stubEnv("CAKE_ELECTRON_FOREGROUND_TESTS", "");
   await expect(electron.launch({ foreground: true })).rejects.toThrow("Ask the user first");
