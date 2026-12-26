@@ -1585,6 +1585,7 @@ describe("Project Sessions domain", () => {
           outcome: "complete",
           result: {
             stopReason: "stop",
+            entryId: "report-entry",
             text: "Located the startup bottleneck; verification is pending.",
           },
         });
@@ -1593,6 +1594,7 @@ describe("Project Sessions domain", () => {
           {
             projectPath: "/project",
             sessionId: "session-1",
+            entryId: "report-entry",
             text: "Located the startup bottleneck; verification is pending.",
           },
         ]);

@@ -197,18 +197,23 @@ export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
   yield* checkpoint(handleId);
   yield* Deferred.succeed(handle.completion, result);
   // A failed worker's last text is mid-task narration; its error is the report.
-  const report =
-    result.status === "error"
-      ? result.error || subagentFinalAnswerPart(result)?.text
-      : subagentFinalAnswerPart(result)?.text;
-  const updates = (result.earlierAnswers ?? []).map(({ text }) => text);
+  const answer = subagentFinalAnswerPart(result);
+  const error = result.status === "error" ? result.error : undefined;
+  const report = error || answer?.text;
+  const updates: { text: string; entryId?: string | undefined }[] = [
+    ...(result.earlierAnswers ?? []),
+  ];
   if (result.status !== "aborted" && report)
-    updates.push(result.status === "complete" ? report : `Worker ${result.status}: ${report}`);
-  for (const text of updates)
+    updates.push({
+      text: result.status === "complete" ? report : `Worker ${result.status}: ${report}`,
+      entryId: error ? undefined : answer?.entryId,
+    });
+  for (const { text, entryId } of updates)
     yield* projectTodoUpdates.offer({
       sessionId: handle.parentSessionId,
       ...(handle.projectPath ? { projectPath: handle.projectPath } : null),
       subagent: { parentSessionId: handle.parentSessionId, handleId },
+      ...(entryId ? { entryId } : null),
       text,
     });
   if (notify) yield* deliverCompletion(handleId, handle.recovery.completionId);

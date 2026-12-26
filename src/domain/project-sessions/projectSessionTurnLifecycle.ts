@@ -233,6 +233,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           yield* todoReports.value.offer({
             projectPath: location.projectPath,
             sessionId,
+            ...(event.result?.entryId ? { entryId: event.result.entryId } : null),
             text: todoReport,
           });
         const failed = event.outcome === "failed" || event.result?.stopReason === "error";

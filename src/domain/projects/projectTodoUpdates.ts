@@ -11,7 +11,8 @@ import {
   projectTodoSessionIds,
 } from "../../contracts/projects/project-todos";
 import type { ApplicationState as State } from "../../contracts/application/application-data";
-import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
+import { sessionLink } from "../../contracts/conversations/message-reference";
+import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
 import {
   summarizeTodoReport,
   summarizeInitialTodoDescription,
@@ -26,6 +27,24 @@ const lists = (state: State) => [
   })),
   { scope: CAKE_CHAT_TODO_SCOPE, value: state.cakeChatTodos ?? emptyProjectTodos() },
 ];
+
+const reportLink = ({ sessionId, subagent, entryId }: ProjectTodoReport) =>
+  subagent
+    ? subagentLink(subagent.parentSessionId, subagent.handleId, entryId)
+    : sessionLink(sessionId, entryId);
+
+/** The newest reports that fit one model call, oldest first, each with its own link. */
+function boundedReports(reports: readonly ProjectTodoReport[]) {
+  let remaining = 16_000;
+  return reports
+    .toReversed()
+    .flatMap((report) => {
+      const text = report.text.slice(0, Math.min(4_000, remaining));
+      remaining -= text.length;
+      return text ? [{ link: reportLink(report), text }] : [];
+    })
+    .reverse();
+}
 
 /** Optional only for isolated runtime compositions; production always installs the queue. */
 export const offer = Effect.fn("ProjectTodoUpdates.offer")(function* (report: ProjectTodoReport) {
@@ -64,10 +83,7 @@ export const processReports = Effect.fn("ProjectTodoUpdates.processReports")(fun
           selection: utilityModelSelection(model),
           title: item.title,
           description: item.description,
-          report: matching
-            .map(({ text }) => text.slice(0, 4_000))
-            .join("\n\n")
-            .slice(-16_000),
+          reports: boundedReports(matching),
         });
         if (description !== item.description)
           yield* todos.applyReportDescription(scope, item, description);

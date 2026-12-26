@@ -12,6 +12,8 @@ export interface ProjectTodoReport {
   readonly projectPath?: string;
   readonly sessionId: string;
   readonly subagent?: { readonly parentSessionId: string; readonly handleId: string };
+  /** The message that holds the report. Without it, links open the conversation. */
+  readonly entryId?: string;
   readonly text: string;
 }
 

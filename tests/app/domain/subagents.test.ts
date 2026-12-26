@@ -4475,7 +4475,20 @@ describe("answers of a run with queued follow-ups", () => {
           );
           assert.equal(message.includes("The last follow-up:\n\nOverloaded"), end === "failed");
           assert.equal(message.split("Main finding.").length, 2);
-        }).pipe(Effect.provide(fixture.layer));
+          const reports = yield* (yield* ProjectTodoReports)
+            .reports()
+            .pipe(Stream.take(1), Stream.runCollect);
+          // A failure is not the text of any message, so it has no message to link.
+          assert.deepEqual(
+            reports.flat().map(({ text, entryId }) => [text.includes("Main finding."), entryId]),
+            end === "failed"
+              ? [
+                  [true, "first"],
+                  [false, undefined],
+                ]
+              : [[true, "first"]],
+          );
+        }).pipe(Effect.provide(Layer.merge(fixture.layer, ProjectTodoReports.layer)));
       }),
   );
 

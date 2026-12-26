@@ -134,10 +134,10 @@ export const PROJECT_TODO_CLOSING_RULE =
 
 /** User-facing focus shared by agent guidance and automatic report summaries. */
 export const PROJECT_TODO_SUMMARY_GUIDANCE =
-  "Use plain language: one or two sentences, at most three. What matters from earlier work? What’s happening or just changed? What remains? Prompts, not headings. Omit what doesn’t orient. No title restatements, closure forecasts, filler, history, raw task/session IDs, commit hashes or test inventories. Link details in sessions or reports with meaningful titles.";
+  "Use plain language: one or two sentences, at most three. What matters from earlier work? What’s happening or just changed? What remains? Prompts, not headings. Omit what doesn’t orient. No title restatements, closure forecasts, filler, history, raw task/session IDs, commit hashes or test inventories.";
 
 /** Latest-update writing policy, shared by both chat baselines, mutation help and chat-todos.md. */
-export const PROJECT_TODO_DESCRIPTION_GUIDANCE = `Title names the task (max 80 characters). Latest update (description), not status, is the snapshot. Leave it empty if there’s nothing useful. Replace it, don’t append, when progress/evidence, a blocker/decision or the next step meaningfully changes. ${PROJECT_TODO_SUMMARY_GUIDANCE} No status polling/wakes.`;
+export const PROJECT_TODO_DESCRIPTION_GUIDANCE = `Title names the task (max 80 characters). Latest update (description), not status, is the snapshot. Leave it empty if there’s nothing useful. Replace it, don’t append, when progress/evidence, a blocker/decision or the next step meaningfully changes. ${PROJECT_TODO_SUMMARY_GUIDANCE} Link details in sessions or reports with meaningful titles. No status polling/wakes.`;
 
 /** Canonical detailed link policy, disclosed by to-do mutation help and chat-todos.md. */
 export const PROJECT_TODO_LINK_GUIDANCE =

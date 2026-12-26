@@ -128,6 +128,7 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       yield* projectTodoUpdates.offer({
         sessionId,
         projectPath: location.projectPath,
+        ...(sourceEntryId ? { entryId: sourceEntryId } : null),
         text: input.text,
       });
       // Explicit input forwarding is delivered below rather than silently discarded.
@@ -244,6 +245,7 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       yield* projectTodoUpdates.offer({
         sessionId,
         projectPath: location.projectPath,
+        ...(sourceEntryId ? { entryId: sourceEntryId } : null),
         text: input.text,
       });
       return toJsonValue({

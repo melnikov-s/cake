@@ -27,8 +27,10 @@ const model = { provider: "test", modelId: "utility", thinkingLevel: "minimal" a
 const report = {
   sessionId: "session-one",
   projectPath: "/project",
+  entryId: "report-entry",
   text: "Retry fix committed; focused tests pass. Not merged.",
 };
+const reportLink = "cake://session/session-one?message=report-entry";
 const work = [{ kind: "session" as const, sessionId: report.sessionId, title: "Investigation" }];
 
 function fixture(complete: PiModels["Service"]["complete"]) {
@@ -109,7 +111,7 @@ it.effect(
       expect(JSON.parse(inputs[0]!.context)).toEqual({
         title: item.title,
         currentDescription: item.description,
-        newReport: report.text,
+        newReports: [{ link: reportLink, text: report.text }],
       });
       expect(inputs[0]!.selection).toEqual({ ...model, fastMode: false });
       expect(inputs[0]!.timeoutMs).toBe(10_000);
@@ -176,6 +178,102 @@ it.effect(
     }).pipe(Effect.provide(f.layer));
   },
 );
+
+it.effect.each<[output: string, expected: string]>([
+  [
+    "The [memory tools report](sessions/) lists three gaps.",
+    "The memory tools report lists three gaps.",
+  ],
+  ["The [rebase check report] found no conflicts.", "The rebase check report found no conflicts."],
+  [
+    "Two fixes remain; see the [latest report](sessions/latest-report).",
+    "Two fixes remain; see the latest report.",
+  ],
+  [
+    "The [Home Screen report](https://medium.com/@writer/widgets-1a2b) recommends widgets.",
+    "The Home Screen report recommends widgets.",
+  ],
+  ["See the [retry report](cake://session/session-one?message=invented).", "See the retry report."],
+  [
+    `Choose a fix from the [retry report](${reportLink}).`,
+    `Choose a fix from the [retry report](${reportLink}).`,
+  ],
+  [
+    "Retries are fixed; production traffic is unchecked.",
+    "Retries are fixed; production traffic is unchecked.",
+  ],
+])("writes only links that Cake supplied: %s", ([output, expected]) => {
+  const f = fixture(() => Effect.succeed(output));
+  return Effect.gen(function* () {
+    const item = yield* setup();
+    yield* updates.processReports([
+      { ...report, text: "Widgets fit best. Source: https://medium.com/@writer/widgets-1a2b" },
+    ]);
+    expect((yield* todos.read("/project", item.id)).description).toBe(expected);
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect("keeps a valid link from the current update only with the same target", () => {
+  const plan = "cake://session/planner?message=plan";
+  const outputs = [
+    `Follow the [retry plan](${plan}) and [design](https://example.com/design); [notes](sessions/) remain.`,
+    `Follow the [retry plan](cake://session/planner?message=other) next.`,
+  ];
+  const f = fixture(() => Effect.sync(() => outputs.shift() ?? ""));
+  return Effect.gen(function* () {
+    const { id } = yield* setup();
+    yield* todos.update("/project", {
+      id,
+      expectedRevision: 0,
+      description: `[Plan](${plan}), [design](https://example.com/design), [notes](sessions/).`,
+    });
+    yield* updates.processReports([report]);
+    expect((yield* todos.read("/project", id)).description).toBe(
+      `Follow the [retry plan](${plan}) and [design](https://example.com/design); notes remain.`,
+    );
+    yield* updates.processReports([report]);
+    expect((yield* todos.read("/project", id)).description).toBe("Follow the retry plan next.");
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect("gives each report its own link, newest reports first when space runs out", () => {
+  const inputs: BoundedCompletionInput[] = [];
+  const f = fixture((input) =>
+    Effect.sync(() => {
+      inputs.push(input);
+      return "Retries are fixed.";
+    }),
+  );
+  const worker = {
+    parentSessionId: report.sessionId,
+    handleId: "10000000-0000-4000-8000-000000000001",
+  };
+  return Effect.gen(function* () {
+    yield* upsertProject("/project", "Project");
+    yield* (yield* ApplicationState).transact((state) =>
+      Effect.succeed({ ...state, utilityModel: model }),
+    );
+    yield* todos.create("/project", {
+      title: "Fix duplicate writes",
+      description: "",
+      associations: [...work, { kind: "subagent", ...worker, title: "Research worker" }],
+    });
+    yield* updates.processReports([
+      { ...report, entryId: "dropped" },
+      ...["a", "b"].map((entryId) => ({ ...report, entryId, text: "x".repeat(5_000) })),
+      { sessionId: report.sessionId, text: "y".repeat(5_000) },
+      { ...report, entryId: "answer", subagent: worker, text: "z".repeat(5_000) },
+    ]);
+    const { newReports } = JSON.parse(inputs[0]!.context);
+    expect(newReports.map(({ link }: { link: string }) => link)).toEqual([
+      "cake://session/session-one?message=a",
+      "cake://session/session-one?message=b",
+      "cake://session/session-one",
+      `cake://subagent/session-one/${worker.handleId}?message=answer`,
+    ]);
+    expect(newReports.every(({ text }: { text: string }) => text.length === 4_000)).toBe(true);
+  }).pipe(Effect.provide(f.layer));
+});
 
 it.effect("a user edit made during summarization wins over the older model result", () =>
   Effect.gen(function* () {

@@ -272,7 +272,7 @@ for (const destination of ["family", "coordinator"] as const) {
     `${destination} retains terminal reporting with %s`,
     (resultDelivery) => {
       const f = fixture();
-      const offers: string[] = [];
+      const offers: (string | undefined)[][] = [];
       return Effect.gen(function* () {
         yield* setupPendingReport(destination);
         const input = {
@@ -283,8 +283,19 @@ for (const destination of ["family", "coordinator"] as const) {
         };
         const receipt =
           destination === "family"
-            ? yield* route({ sessionId: "child", location }, "sessions.reply", input)
-            : yield* routeCoordinatorMessage("child", "sessions.reply", input, location);
+            ? yield* route(
+                { sessionId: "child", location, sourceEntryId: "entry" },
+                "sessions.reply",
+                input,
+              )
+            : yield* routeCoordinatorMessage(
+                "child",
+                "sessions.reply",
+                input,
+                location,
+                undefined,
+                "entry",
+              );
         const [turn] = (yield* (yield* SessionFamilyStorage).state()).turns;
         assert.deepEqual(receipt, {
           ok: true,
@@ -299,15 +310,19 @@ for (const destination of ["family", "coordinator"] as const) {
             : null),
           expectsResponse: false,
         });
-        assert.deepEqual(turn?.report, { outcome: "completed", text });
+        assert.deepEqual(turn?.report, {
+          resultMessageRef: "cake://session/child?message=entry",
+          outcome: "completed",
+          text,
+        });
         assert.equal(turn?.reported, false);
-        assert.deepEqual(offers, [text]);
+        assert.deepEqual(offers, [[text, "entry"]]);
         assert.deepEqual(f.mutations, []);
       }).pipe(
         Effect.provideService(ProjectTodoReports, {
           offer: (report) =>
             Effect.sync(() => {
-              offers.push(report.text);
+              offers.push([report.text, report.entryId]);
             }),
           reports: () => Stream.empty,
           offerInitial: () => Effect.void,

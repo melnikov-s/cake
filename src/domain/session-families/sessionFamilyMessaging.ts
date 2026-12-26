@@ -157,6 +157,7 @@ export const route: (
     yield* projectTodoUpdates.offer({
       sessionId,
       projectPath: location.projectPath,
+      ...(sourceEntryId ? { entryId: sourceEntryId } : null),
       text: input.text,
     });
     // Explicit attachments still need authorization and destination admission below.
@@ -293,6 +294,7 @@ export const route: (
       yield* projectTodoUpdates.offer({
         sessionId,
         projectPath: location.projectPath,
+        ...(sourceEntryId ? { entryId: sourceEntryId } : null),
         text: input.text,
       });
     for (const request of preparedRequests)

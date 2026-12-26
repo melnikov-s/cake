@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { shouldRenderMarkdown } from "../../../src/utils/markdown";
+import {
+  markdownLinkTargets,
+  removeMarkdownLinks,
+  shouldRenderMarkdown,
+} from "../../../src/utils/markdown";
 
 describe("shouldRenderMarkdown", () => {
   it.each([
@@ -27,5 +31,37 @@ describe("shouldRenderMarkdown", () => {
     "<div>HTML is not rendered by Cake</div>",
   ])("leaves plain text unchanged in %j", (source) => {
     expect(shouldRenderMarkdown(source)).toBe(false);
+  });
+});
+
+describe("removeMarkdownLinks", () => {
+  const known = "cake://session/one?message=two";
+  const remove = (source: string) => removeMarkdownLinks(source, (target) => target === known);
+
+  it.each([
+    ["[**bold** label](sessions/)", "**bold** label"],
+    ["[label]()", "label"],
+    ["[label](sessions/latest report)", "label"],
+    ["[label][ref]\n\n[ref]: https://example.com", "label\n\n"],
+    ["![chart](chart.png)", "chart"],
+    ["[[label](sessions/)](https://example.com)", "label"],
+    ["See https://example.com/a.", "See example.com/a."],
+    ["See <https://example.com/a>.", "See example.com/a."],
+    ["See www.example.com.", "See example.com."],
+    ["See cake://artifact/plan.", "See artifact/plan."],
+    ["`stray https://example.com/a", "`stray example.com/a"],
+  ])("replaces a rejected link in %j", (source, expected) => {
+    expect(remove(source)).toBe(expected);
+    expect(markdownLinkTargets(remove(source))).toEqual([]);
+  });
+
+  it.each([
+    `Read the [retry report](${known}).`,
+    `Read <${known}>.`,
+    "Use `[label](sessions/)` and items[0].",
+    "Ask dev@example.com.",
+    "No links here.",
+  ])("leaves %j unchanged", (source) => {
+    expect(remove(source)).toBe(source);
   });
 });

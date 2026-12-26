@@ -169,6 +169,23 @@ it.effect("background summaries use the configured utility model without blockin
   }),
 );
 
+it.effect("the initial update never contains a link", () => {
+  const f = fixture(() =>
+    Effect.succeed(
+      "Start from the [memory tools report](sessions/), [rebase check report], [latest report](sessions/latest-report) and [Home Screen report](https://medium.com/@writer/widgets).",
+    ),
+  );
+  return Effect.gen(function* () {
+    yield* setup();
+    yield* todos.ensureAdmittedSession("/project", "one", "Startup", "Find the bottleneck.");
+    const request = f.requests[0]!;
+    yield* updates.processInitialDescription(request);
+    expect((yield* todos.read(request.scope, request.id)).description).toBe(
+      "Start from the memory tools report, rebase check report, latest report and Home Screen report.",
+    );
+  }).pipe(Effect.provide(f.layer));
+});
+
 it.effect("does not commit a placeholder when the brief adds nothing to the title", () => {
   const f = fixture(() => Effect.succeed(" "));
   return Effect.gen(function* () {
