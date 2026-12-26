@@ -13,6 +13,9 @@ export function installHistoryEdges(
 ) {
   let measure = screensAway;
   const screen = 1000;
+  // Tailwind's classes have no rules in jsdom, and a list finds its scroller by computed style.
+  const styles = document.head.appendChild(document.createElement("style"));
+  styles.textContent = ".overflow-auto, .overflow-y-auto { overflow-y: auto }";
   const observers = new Set<{ notify(): void }>();
   const scrollerOf = (node: Element) =>
     node.closest<HTMLElement>(".transcript, .overflow-auto, .overflow-y-auto")!;
@@ -70,6 +73,7 @@ export function installHistoryEdges(
   });
   onTestFinished(() => {
     vi.unstubAllGlobals();
+    styles.remove();
     HTMLDivElement.prototype.getBoundingClientRect = rect;
     Object.defineProperty(HTMLElement.prototype, "clientHeight", height);
   });

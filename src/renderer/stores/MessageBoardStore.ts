@@ -18,6 +18,8 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
   hasMore = false;
   after = 0;
   error: string | undefined;
+  /** The current or failed read is for the next page. */
+  readingMore = false;
   private request = 0;
   private pending = false;
   private controller: AbortController | undefined;
@@ -42,6 +44,7 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
         this.after = 0;
         this.hasMore = false;
         this.error = undefined;
+        this.readingMore = false;
         if (boardId) void this.loadMore();
         return () => controller.abort();
       });
@@ -71,6 +74,7 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
     const signal = this.operationSignal;
     this.loading = true;
     this.error = undefined;
+    this.readingMore = !catchUp && this.after > 0;
     try {
       do {
         this.pending = false;
@@ -119,6 +123,7 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
     } catch (error) {
       if (this.isCurrent(request, boardId)) {
         this.error = error instanceof Error ? error.message : String(error);
+        this.readingMore = false;
         this.expanded = this.expanded.filter((value) => value !== sequence);
       }
     }
@@ -145,8 +150,10 @@ export class MessageBoardStore extends Store<{ boardId?: ArtifactLineageId }> {
       if (this.isCurrent(request, boardId) && this.receiptRequests[sequence] === receiptRequest)
         this.receipts = { ...this.receipts, [sequence]: receipts };
     } catch (error) {
-      if (this.isCurrent(request, boardId) && this.receiptRequests[sequence] === receiptRequest)
+      if (this.isCurrent(request, boardId) && this.receiptRequests[sequence] === receiptRequest) {
         this.error = error instanceof Error ? error.message : String(error);
+        this.readingMore = false;
+      }
     }
   }
 }

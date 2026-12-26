@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { leaveRail, openSession } from "./fixtures/workspace-navigation";
-import { expect, test, type ElectronApplication } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator } from "@playwright/test";
 import {
   seedMessageBoardFixture,
   MESSAGE_BOARD_FIXTURE_ID,
@@ -12,6 +12,9 @@ import {
 } from "../fixtures/message-board";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
+/** Entries past the first page load as the reader nears the end. */
+const scrollToEnd = (board: Locator) =>
+  board.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
 const appendLiveEntries = (
   application: ElectronApplication,
   start: number,
@@ -176,7 +179,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
     await lineages.getByRole("button", { name: /Editor isolation/ }).click();
     await expect(finding).toBeVisible();
     await expect(finding).toHaveAttribute("aria-expanded", "false");
-    await board.getByRole("button", { name: "Load more entries", exact: true }).click();
+    await scrollToEnd(board);
     await expect(board.getByRole("button", { name: "Live finding 30", exact: true })).toHaveCount(
       1,
     );
@@ -201,7 +204,7 @@ test("Workboards update live, preserve reading state, and reconcile after board 
       .getByRole("button", { name: /Editor isolation/ })
       .click();
     await expect(finding).toBeVisible();
-    await board.getByRole("button", { name: "Load more entries", exact: true }).click();
+    await scrollToEnd(board);
     await expect(board.getByRole("button", { name: "Live finding 31", exact: true })).toHaveCount(
       1,
     );

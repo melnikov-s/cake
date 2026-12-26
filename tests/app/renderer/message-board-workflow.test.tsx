@@ -10,6 +10,7 @@ import { ArtifactLibrary } from "../../../src/renderer/components/artifact-libra
 import { messageBoardDirectoryLayer } from "../helpers/messageBoardHarness";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { sessionSummary } from "./fixtures/catalog-fixtures";
+import { installHistoryEdges } from "./history-edges";
 import { messageBoardEvents } from "./message-board-event-fixture";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
@@ -97,6 +98,7 @@ describe("message-board artifact workflow", () => {
         );
         try {
           const user = userEvent.setup();
+          const edges = installHistoryEdges();
           await user.selectOptions(
             screen.getByRole("combobox", { name: "Filter artifacts by kind" }),
             "message-board",
@@ -134,7 +136,7 @@ describe("message-board artifact workflow", () => {
           await user.click(screen.getByRole("button", { name: "Agent receipts for #1" }));
           await screen.findByText(/^Read: Not recorded/);
           expect(screen.queryByRole("button", { name: /^Finding 21$/ })).toBeNull();
-          await user.click(screen.getByRole("button", { name: "Load more entries" }));
+          await edges.reach("newer");
           await screen.findByRole("button", { name: /^Finding 21$/ });
           expect(
             await backend.runPromise(
