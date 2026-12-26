@@ -5,6 +5,7 @@ import { Effect, ManagedRuntime } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { McpSettings, makeMcpSettingsLayer } from "../../../src/services/pi/McpSettings";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
+import { mcpSessionActions } from "../../../src/renderer/lib/mcp-config-draft";
 import { defaultLocalMcpConfiguration } from "../../../src/contracts/mcp/local-mcp";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord } from "./fixtures/catalog-fixtures";
@@ -226,6 +227,27 @@ describe("Native MCP Settings with real config storage and controlled service bo
       mcpServers: {},
     });
     expect(fixture.reloads).toEqual(["/project"]);
+  });
+  it("offers sign-in only to servers that can use it, and nothing without an idle session", async () => {
+    const url = "https://docs.example.com/mcp";
+    const all = ["login", "logout", "reconnect"];
+    expect(mcpSessionActions({ url })).toEqual(all);
+    expect(mcpSessionActions({ url, headers: { "X-Team": "docs" } })).toEqual(all);
+    expect(mcpSessionActions({ url, headers: { authorization: "Bearer x" } })).toEqual([
+      "reconnect",
+    ]);
+    expect(mcpSessionActions({ url, auth: { provider: "docs" } })).toEqual(["reconnect"]);
+    expect(mcpSessionActions({ command: "npx" })).toEqual(["reconnect"]);
+    expect(mcpSessionActions({ url, enabled: false })).toEqual([]);
+
+    using fixture = await setup(true);
+    await fixture.user.selectOptions(
+      screen.getByRole("combobox", { name: "MCP configuration scope" }),
+      "project",
+    );
+    await screen.findByRole("button", { name: "Override docs in Project" });
+    expect(screen.queryByRole("button", { name: /^(Sign in|Sign out|Reconnect) / })).toBeNull();
+    expect(screen.getByRole("button", { name: "About Configuration scope" })).toBeDefined();
   });
   it("rejects unauthorized Project access before reading any Project config", async () => {
     using fixture = await setup(true, false);

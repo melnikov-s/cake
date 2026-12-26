@@ -12,7 +12,7 @@ import { Switch } from "./ui/switch";
 import { Select } from "./ui/select";
 import { Textarea } from "./ui/textarea";
 import { Callout } from "./ui/callout";
-import { mcpText } from "../lib/mcp-config-draft";
+import { mcpSessionActions, mcpText } from "../lib/mcp-config-draft";
 import { SettingsToggle } from "./settings/settings-toggle";
 
 const exposureLabels = new Map([
@@ -21,11 +21,7 @@ const exposureLabels = new Map([
   ["direct", "Direct"],
   ["hidden", "Hidden"],
 ]);
-const nativeActions = [
-  { action: "login", label: "Sign in" },
-  { action: "logout", label: "Sign out" },
-  { action: "reconnect", label: "Reconnect" },
-] as const;
+const actionLabels = { login: "Sign in", logout: "Sign out", reconnect: "Reconnect" };
 
 export const SettingsMcpSection = observer(function SettingsMcpSection({
   settings,
@@ -33,6 +29,8 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
   settings: McpSettingsStore;
 }) {
   const target = settings.projectScope ? "project" : "backend";
+  // They stay in place while one of them runs, when the session itself is no longer idle.
+  const sessionActions = settings.nativeActionsAvailable || settings.authenticating;
   return (
     <SettingsSection
       titleId="mcp-settings-title"
@@ -75,7 +73,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
           }
           help={
             settings.projectScope
-              ? undefined
+              ? "Sign in, Sign out and Reconnect appear while a session of this project is open and idle."
               : "Choose the current project to sign in to a server, sign out or reconnect."
           }
         >
@@ -131,19 +129,17 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
                 className="flex shrink-0 flex-wrap items-center gap-1.5"
               >
                 {!entry.overridden &&
-                  settings.projectScope &&
-                  nativeActions.map(({ action, label }) => (
+                  sessionActions &&
+                  mcpSessionActions(entry.config).map((action) => (
                     <Button
                       key={action}
                       variant="outline"
                       size="sm"
-                      aria-label={`${label} ${entry.name}`}
-                      disabled={
-                        !settings.nativeActionsAvailable || settings.busy || settings.authenticating
-                      }
+                      aria-label={`${actionLabels[action]} ${entry.name}`}
+                      disabled={settings.busy || settings.authenticating}
                       onClick={() => void settings.nativeAction(entry.name, action)}
                     >
-                      {label}
+                      {actionLabels[action]}
                     </Button>
                   ))}
                 {entry.scope === target ? (

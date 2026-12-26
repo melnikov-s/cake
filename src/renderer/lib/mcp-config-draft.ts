@@ -6,6 +6,17 @@ export function mcpText(value: McpEntry["config"][string] | undefined, fallback 
   const parsed = Schema.decodeUnknownResult(Schema.String)(value);
   return Result.isSuccess(parsed) ? parsed.success : fallback;
 }
+/** Mirrors Pi: only enabled servers connect, and only HTTP servers without their own credentials sign in. */
+export function mcpSessionActions(config: McpEntry["config"]) {
+  if (config.enabled === false) return [];
+  const headers = Schema.decodeUnknownResult(record)(config.headers);
+  const authorized =
+    Result.isSuccess(headers) &&
+    Object.keys(headers.success).some((header) => header.toLowerCase() === "authorization");
+  return mcpText(config.url) && !config.auth && !authorized
+    ? (["login", "logout", "reconnect"] as const)
+    : (["reconnect"] as const);
+}
 export function readMcpDraft(config: typeof record.Type) {
   const { command, args, cwd, env, url, description, exposure, enabled, ...remaining } = config;
   const advanced = { ...remaining };
