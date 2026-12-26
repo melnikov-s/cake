@@ -1,19 +1,17 @@
 import { Schema } from "effect";
 import { ArtifactStableRef } from "../artifacts/artifact-lineage";
-import { parseCanvasLink, type CanvasTarget } from "../project-canvas/canvas-link";
 import { parseSubagentLink, type SubagentReference } from "../subagents/subagent-reference";
 import { parseSessionLink } from "./message-reference";
 
 export type CakeLink =
   | ({ readonly type: "session" } & NonNullable<ReturnType<typeof parseSessionLink>>)
   | ({ readonly type: "subagent" } & SubagentReference)
-  | ({ readonly type: "canvas" } & CanvasTarget)
   | { readonly type: "artifact"; readonly reference: string }
   | { readonly type: "todo"; readonly todoId: string };
 
 /** What agents are told. Keep it in step with `parseCakeLink`. */
 export const cakeLinkForms =
-  "cake://session/<id>, cake://todo/<id>, cake://artifact/<id>, cake://subagent/<parent-session-id>/<handle-id>, cake://canvas/<project-chat-id>/<card-id>. Sessions and subagents also take ?message=<entry-id>, sessions ?attachment=<id>, artifacts and canvas cards @r<revision>";
+  "cake://session/<id>, cake://todo/<id>, cake://artifact/<id>, cake://subagent/<parent-session-id>/<handle-id>. Sessions and subagents also take ?message=<entry-id>, sessions ?attachment=<id>, artifacts @r<revision>";
 
 export const todoLink = (todoId: string) => `cake://todo/${todoId}`;
 
@@ -46,8 +44,6 @@ export function parseCakeLink(href: string): CakeLink | undefined {
   if (artifact) return { type: "artifact", ...artifact };
   const subagent = parseSubagentLink(href);
   if (subagent) return { type: "subagent", ...subagent };
-  const canvas = parseCanvasLink(href);
-  if (canvas) return { type: "canvas", ...canvas };
   return undefined;
 }
 

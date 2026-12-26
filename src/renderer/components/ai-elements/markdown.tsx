@@ -31,11 +31,6 @@ import { useEditorColorTheme } from "@/lib/resolved-color-theme";
 import { cn } from "@/lib/utils";
 import type { SourceLocation } from "../../../contracts/editor/source-location";
 import { subagentLink } from "../../../contracts/subagents/subagent-reference";
-import {
-  canvasLink,
-  parseCanvasLink,
-  type CanvasTarget,
-} from "../../../contracts/project-canvas/canvas-link";
 import { sessionLink } from "../../../contracts/conversations/message-reference";
 import { isCakeHref, parseCakeLink, todoLink } from "../../../contracts/conversations/cake-link";
 import { openCakeLink } from "../../lib/open-cake-link";
@@ -60,16 +55,13 @@ import { PeleDiagram } from "../pele-diagram";
 import { MarkdownImage } from "../markdown-image";
 import { MarkdownCodeBlock, streamingCodeMarker } from "./markdown-code-block";
 
-const bareCanvasReference =
-  /(^|[\s(])(cake:\/\/canvas\/project-chat:[a-f0-9]{64}\/[a-f0-9-]{36}(?:@r[1-9][0-9]*)?)(?=$|[\s),.;!?])/g;
-
 const workspacePathPrefix = "/__cake_workspace__/";
 const cakeLinkPathPrefix = "/__cake_link__/";
 const modelReferencePathPrefix = "/__cake_model_reference__/";
 const protectedMarkdown = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|!?\[[^\]]*\]\([^)]+\))/g;
 // Cake operation names are prose, not workspace files. Explicit paths/links remain authored.
 const cakeOperationReference =
-  /^(?:app|projects|sessions|session|session-labels|context|models|settings|interview|artifacts|boards|widgets|plugins|vscode|browser|subagents|notifications|worktrees|messages|attachments|todos|canvas)\.(?:abort|add|append|authoring|cancel|cdp|clear|close|compact|completions|create|current|debug|delete|discard|enter|entry|events|follow|fork|get|help|history|info|link|list|merge|open|parallel|patch|pending|present|preview|project|prompt|publish|proposeSquashMessage|queue|read|remove|rename|reorder|replace|reply|reports|resolve|restore|run|schedule|scheduled|script|search|select|selection|selections|send|session|set|settings|source|split|start|state|status|stop|thread|unlink|update|usage|user|wait|window)(?:[.-][a-z0-9-]+)*$/i;
+  /^(?:app|projects|sessions|session|session-labels|context|models|settings|interview|artifacts|boards|widgets|plugins|vscode|browser|subagents|notifications|worktrees|messages|attachments|todos)\.(?:abort|add|append|authoring|cancel|cdp|clear|close|compact|completions|create|current|debug|delete|discard|enter|entry|events|follow|fork|get|help|history|info|link|list|merge|open|parallel|patch|pending|present|preview|project|prompt|proposeSquashMessage|queue|read|remove|rename|reorder|replace|reply|reports|resolve|restore|run|schedule|scheduled|script|search|select|selection|selections|send|session|set|settings|source|split|start|state|status|stop|thread|unlink|update|usage|user|wait|window)(?:[.-][a-z0-9-]+)*$/i;
 const bareArtifactReference =
   /(^|[\s(])(cake:\/\/artifact\/[A-Za-z0-9][A-Za-z0-9._:-]*(?:@r[1-9][0-9]*)?)(?=$|[\s),.;!?])/g;
 
@@ -79,7 +71,6 @@ type ImageProps = ComponentProps<"img"> & { node?: unknown };
 type MarkdownLinkActions = {
   openExternalUrl(url: string): void;
   openArtifact?(reference: string): void;
-  openCanvas?(target: CanvasTarget): void;
   openSession(sessionId: string, messageId?: string, attachmentId?: string): void;
   openSubagent?(parentSessionId: string, handleId: string, messageId?: string): void;
   openTodo?(todoId: string): void;
@@ -216,14 +207,10 @@ function prepareMarkdownLinks(markdown: string, sourceLinks: boolean, workspaceI
           },
         );
       }
-      const withArtifacts = segment
-        .replace(bareCanvasReference, (match, prefix: string, reference: string) =>
-          parseCanvasLink(reference) ? `${prefix}[Project Canvas](${reference})` : match,
-        )
-        .replace(
-          bareArtifactReference,
-          (_match, prefix: string, reference: string) => `${prefix}[${reference}](${reference})`,
-        );
+      const withArtifacts = segment.replace(
+        bareArtifactReference,
+        (_match, prefix: string, reference: string) => `${prefix}[${reference}](${reference})`,
+      );
       if (!sourceLinks) return withArtifacts;
       return withArtifacts.replace(
         bareSourceReference,
@@ -335,17 +322,6 @@ function linkAnchor(
   delete props.node;
   const href = props.href;
   const link = href ? cakeLinkFromHref(href) : undefined;
-  if (link?.type === "canvas")
-    return (
-      <Link
-        {...props}
-        href={canvasLink(link)}
-        onClick={(event) => {
-          event.preventDefault();
-          actions?.openCanvas?.(link);
-        }}
-      />
-    );
   const artifactReference = link?.type === "artifact" ? link.reference : undefined;
   // An icon action keeps its label and toolbar styling; the prose chip would add a second glyph.
   if (artifactReference && presentation === "icon" && actions?.openArtifact) {

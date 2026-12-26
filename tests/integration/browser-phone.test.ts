@@ -549,17 +549,10 @@ it("uses the phone layout at phone size without touch, and the desktop layout ab
           await browserExpect(rail).toBeVisible();
           await page.keyboard.press("Escape");
           await browserExpect(rail).toBeHidden();
-          // Canvas opens uncovered; its chat then takes the whole width.
           await menu.click();
           await rail.getByRole("button", { name: /^Open Project Chat for / }).click();
-          await page.getByRole("button", { name: "Project Canvas", exact: true }).click();
-          await browserExpect(
-            page.getByRole("region", { name: "Project Canvas workspace" }),
-          ).toBeVisible();
-          const companion = page.locator("#workspace-companion");
-          await browserExpect(companion).toHaveCount(0);
-          await page.locator('[data-slot="shell-workspace-toggle"]').click();
-          await browserExpect(companion).toHaveCSS("width", "390px");
+          // Code and Browser need a desktop, so a phone has no mode switcher.
+          await browserExpect(page.locator('[aria-label="Conversation workspace"]')).toBeHidden();
 
           await page.setViewportSize({ width: 1280, height: 900 });
           await browserExpect(menu).toHaveCount(0);

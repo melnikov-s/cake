@@ -32,7 +32,7 @@ export const AppShellLayout = observer(function AppShellLayout({
 }: {
   children: ReactNode;
   overlays: ReactNode;
-  workspaceMode?: "browser" | "vscode" | "canvas";
+  workspaceMode?: "browser" | "vscode";
   commandPaneWidth: number;
   onCommandPaneWidthChange(width: number): void;
 }) {
@@ -48,8 +48,7 @@ export const AppShellLayout = observer(function AppShellLayout({
   const terminal = root.terminalStore;
   const session = root.workspaceSession;
   const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
-  const titleInChat =
-    conversationPaneVisible && workspaceMode !== "canvas" && !root.props.browserHost;
+  const titleInChat = conversationPaneVisible && !root.props.browserHost;
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
   const applicationView = shell.surface === "settings" || shell.surface === "automations";
   const shellRef = useRef<HTMLElement>(null);
@@ -186,9 +185,7 @@ export const AppShellLayout = observer(function AppShellLayout({
               <div
                 data-slot="workspace-surface"
                 className={cn(
-                  "flex h-full min-h-0 min-w-0 flex-col",
-                  // The Canvas reaches the screen's sides itself.
-                  workspaceMode !== "canvas" && "safe-x",
+                  "safe-x flex h-full min-h-0 min-w-0 flex-col",
                   !applicationView &&
                     !workspaceMode &&
                     "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",

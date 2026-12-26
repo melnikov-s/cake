@@ -26,7 +26,7 @@ Use these terms in the UI, conversation, docs and new code. Keep exact labels an
 
 ## Workspace and session lists
 
-- **Workspace modes** — **Chat** (also labeled **Main**), **VS Code**, **Browser** and **Canvas** (Project Canvas) change what you see, where available. **Terminal** opens separately. Changing modes does not change the Session’s **Working Directory**, where its tools run.
+- **Workspace modes** — **Chat** (also labeled **Main**), **VS Code** and **Browser** change what you see, where available. **Terminal** opens separately. Changing modes does not change the Session’s **Working Directory**, where its tools run.
 - **Workspace Navigator** — Switches between **To-dos** and session lists. **Project Sessions** shows the current project; **All Sessions** spans projects. **My Sessions** is both the User Session group alongside **Delegated** and a cross-project list of User Sessions.
 - **Project rail** — Switches between Global Chat and projects. The **breadcrumb** shows the path back to the owning conversation or Project Chat.
 

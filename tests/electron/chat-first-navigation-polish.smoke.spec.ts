@@ -114,7 +114,6 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
     const chatOptions = await optionsBounds();
     const chatControlBounds = await workspaceControlBounds();
     expect(chatControlBounds.every(Boolean)).toBe(true);
-    await expect(page.getByRole("button", { name: "Project Canvas", exact: true })).toBeVisible();
     const workspace = page.locator('[data-slot="workspace"]');
     const before = (await workspace.boundingBox())!;
     const projects = rail.locator('[data-slot="project-rail-scroll"]');
@@ -201,10 +200,8 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
       .click();
     await scenario.prepare(page, "browser", application);
     await expectTitlebarAlignment(application, page);
-    await expect(page.getByRole("button", { name: "Project Canvas", exact: true })).toHaveCount(0);
     const browserControlBounds = await workspaceControlBounds();
-    // Project Chat adds Canvas to the centered switcher. The outer group and terminal
-    // retain their anchors; compare the individual mode buttons within the same Session.
+    // The outer group and terminal retain their anchors.
     const browserOptions = await optionsBounds();
     expect(browserOptions.x + browserOptions.width).toBe(chatOptions.x + chatOptions.width);
     for (const index of [0, -1])

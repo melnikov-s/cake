@@ -1,5 +1,3 @@
-import { CanvasWorkspace } from "./project-canvas/canvas-workspace";
-import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { WidgetTabHost } from "./widget-tab-host";
 import { useState } from "react";
 import { usePhoneLayout } from "../lib/phone-layout";
@@ -33,10 +31,6 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
     session && root.appShellStore.activeConversation?.kind === "cake-chat"
       ? root.cakeChatCollectionStore.registry.find(session.sessionId)
       : undefined;
-  const canvasSession =
-    cakeChat?.presentationMode === "canvas" && isProjectChatSessionId(cakeChat.sessionId)
-      ? cakeChat
-      : undefined;
   const mode =
     !phone &&
     (root.appShellStore.surface === "workbench" || root.appShellStore.surface === "cake-chat") &&
@@ -60,17 +54,11 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
     <WidgetTabHost>
       <AppShellLayout
         overlays={overlays}
-        workspaceMode={canvasSession ? "canvas" : mode}
+        workspaceMode={mode}
         commandPaneWidth={commandPaneWidth}
         onCommandPaneWidthChange={setCommandPaneWidth}
       >
-        {canvasSession ? (
-          <CanvasWorkspace
-            key={canvasSession.sessionId}
-            session={canvasSession}
-            browserMode={browserMode}
-          />
-        ) : mode && session ? (
+        {mode && session ? (
           cakeChat ? (
             <CakeChatWorkspaceSurface session={cakeChat} mode={mode} browserMode={browserMode} />
           ) : (

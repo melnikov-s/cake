@@ -39,7 +39,6 @@ import {
 } from "../domain/cake-chats/cake-chat-memory-operations";
 import { createCoordinatorOperations } from "../domain/cake-chats/cake-coordinator-operations";
 import { withChatContextLimit } from "../domain/cake-chats/cake-chat-context-limit-setting";
-import { createProjectCanvasOperations } from "../domain/project-canvas/project-canvas-operations";
 import {
   createProjectTodoOperations,
   createProjectTodoRecommendationOperation,
@@ -83,7 +82,6 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       setResolved: control?.canResolve?.() === false ? undefined : control?.setResolved,
     };
     const definitions = [
-      ...(options.projectCanvas ? createProjectCanvasOperations(options.projectCanvas) : []),
       ...(options.projectTodos ? createProjectTodoOperations(options.projectTodos) : []),
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
@@ -325,7 +323,6 @@ export function coordinatorCakeOperations(
       ...(!access?.fullControl && options.recommendProjectTodo
         ? [createProjectTodoRecommendationOperation(options.recommendProjectTodo)]
         : []),
-      ...(options.projectCanvas ? createProjectCanvasOperations(options.projectCanvas) : []),
       ...(chatMemory ? createChatMemoryOperations(chatMemory) : []),
       ...(options.cakeChatWorktrees
         ? createCakeChatWorktreeOperations(options.cakeChatWorktrees)

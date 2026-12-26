@@ -35,7 +35,6 @@ import { ClientWorkspacesLive } from "../services/clients/ClientWorkspacesLive";
 import { makeSavedImagesLive } from "../services/filesystem/SavedImages";
 import { makeWorkspaceFilesLive } from "../services/filesystem/WorkspaceFilesLive";
 import { makeAttachmentUploadsLive } from "../services/filesystem/AttachmentUploadsLive";
-import { makeProjectCanvasStorageLive } from "../services/storage/ProjectCanvasStorage";
 import { makeTaskInputStorageLive } from "../services/storage/TaskInputStorageLive";
 import { makeGitLive } from "../services/git/GitLive";
 import { makePiAgentResourcesLive } from "../services/pi/live/PiAgentResourcesLive";
@@ -197,7 +196,6 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
       makeResourceIncidentsLive(paths.state),
     ).pipe(Layer.provide(makeProcessMeterLive(hostProcesses))),
     makeChatMemoryStorageLive(paths.state),
-    makeProjectCanvasStorageLive(paths.state),
     makeModelPresetPromptsLive(paths.prompts),
     makeLocalMcpSettingsLive(paths.state),
     LocalMcpServer.layer,

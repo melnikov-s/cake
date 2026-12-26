@@ -166,6 +166,13 @@ describe("Markdown rendering integration", () => {
     expect(fixture.container.textContent).not.toMatch(/blocked/i);
   });
 
+  it("shows a link to a removed Project Canvas card as plain text", () => {
+    const card = `cake://canvas/project-chat:${"a".repeat(64)}/${todoId}`;
+    using fixture = renderMarkdown(`Review [the layout card](${card}@r2), or ${card}.`);
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(fixture.container.textContent).toBe(`Review the layout card, or ${card}.`);
+  });
+
   it("never shows a link as blocked while its address is still streaming", async () => {
     const source = `See [a to-do](cake://todo/${todoId}) and [a site](https://example.com).`;
     using fixture = renderMarkdown("See", { props: { streaming: true } });

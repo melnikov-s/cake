@@ -38,7 +38,7 @@ const listeners = new Set<() => void>();
 let themeObserver: MutationObserver | undefined;
 let colorSchemeQuery: MediaQueryList | undefined;
 
-export function resolvedColorTheme(): ResolvedColorTheme {
+function resolvedColorTheme(): ResolvedColorTheme {
   const preference = document.documentElement.dataset.theme;
   if (preference === "light" || preference === "dark") return preference;
   return systemColorTheme();

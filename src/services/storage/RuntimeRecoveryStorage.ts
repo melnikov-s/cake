@@ -6,6 +6,11 @@ import { ConversationResponseMode } from "../../contracts/conversations/response
 import { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
 
+/** A mode Cake no longer has must not make every recovery record unreadable. */
+const SavedPresentationMode = ProjectSessionPresentationMode.pipe(
+  Schema.catchDecoding(() => Effect.succeedSome("normal" as const)),
+);
+
 /** Durable handoff intent for an unconsumed or active input, not transcript history. */
 export const RuntimeRecoveryInput = Schema.Struct({
   turnId: Schema.String,
@@ -14,7 +19,7 @@ export const RuntimeRecoveryInput = Schema.Struct({
   attachments: Schema.Array(attachmentSchema),
   markdown: Schema.Boolean,
   internal: Schema.optionalKey(InternalInput),
-  presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),
+  presentationMode: Schema.optionalKey(SavedPresentationMode),
   responseMode: Schema.optionalKey(ConversationResponseMode),
   automaticTitle: Schema.optionalKey(Schema.Boolean),
 });

@@ -10,8 +10,6 @@ export function openCakeLink(
   switch (link.type) {
     case "artifact":
       return actions.openArtifact?.(link.reference);
-    case "canvas":
-      return actions.openCanvas?.(link);
     case "todo":
       return actions.openTodo?.(link.todoId);
     case "subagent":

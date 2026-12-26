@@ -66,7 +66,6 @@ export class WorkspaceNavigatorStore extends Store<{
   @snapshot chatWidth = 320;
   @snapshot vscodeWidth = 320;
   @snapshot browserWidth = 320;
-  @snapshot canvasWidth = 320;
 
   constructor(props: WorkspaceNavigatorStore["props"]) {
     super(props);
@@ -205,7 +204,6 @@ export class WorkspaceNavigatorStore extends Store<{
   widthFor(mode: ProjectSessionPresentationMode) {
     if (mode === "vscode") return this.vscodeWidth;
     if (mode === "browser") return this.browserWidth;
-    if (mode === "canvas") return this.canvasWidth;
     return this.chatWidth;
   }
 
@@ -213,7 +211,6 @@ export class WorkspaceNavigatorStore extends Store<{
     const preferred = Math.max(MIN_WORKSPACE_PANEL_WIDTH, width);
     if (mode === "vscode") this.vscodeWidth = preferred;
     else if (mode === "browser") this.browserWidth = preferred;
-    else if (mode === "canvas") this.canvasWidth = preferred;
     else this.chatWidth = preferred;
   }
 

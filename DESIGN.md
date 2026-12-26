@@ -96,7 +96,7 @@ is not a session row. Resolved disclosure, count, and paging belong to each proj
 Only the selected project shows Auto-merge beside the Delegated label, if eligible; the
 switch keeps that place while Delegated is empty. Its
 conversations also show the switch in expanded composer Activity while work is
-running. In Code, Browser, and Canvas, the same Workspace strip also offers Chat,
+running. In Code and Browser, the same Workspace strip also offers Chat,
 which shows the focused conversation without duplicating it in Main. Widgets opens the chosen full-pane widget, or the
 first applicable widget if none is chosen. Its chevron changes or clears the choice.
 The choice survives tab switches and relaunch; applicable widgets keep their view
@@ -124,7 +124,7 @@ title, with the full text in the tooltip. This is the only place the title appea
 tool companions and the composer do not repeat it. While Code or
 Browser hides the chat, the tool pane's header shows the path; when a side chat or
 artifact replaces a narrow chat, the path stays above it. Center the Workspace strip within
-the right pane. Canvas retains its own header inside the shell. The shared
+the right pane. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary
 multi-conversation split. Reuse these layouts rather than imposing a second shell.

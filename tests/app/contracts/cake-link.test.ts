@@ -19,7 +19,6 @@ describe("Cake links", () => {
       `cake://subagent/${encodeURIComponent(chat)}/${id}`,
       { type: "subagent", parentSessionId: chat, handleId: id },
     ],
-    [`cake://canvas/${chat}/${id}@r1`, { type: "canvas", projectChatId: chat, cardId: id }],
   ])("opens %s", (href, link) => {
     expect(parseCakeLink(href)).toMatchObject(link);
   });
@@ -33,6 +32,7 @@ describe("Cake links", () => {
     "cake://session/",
     "cake://session/s1?other=1",
     "cake://artifact/a/b",
+    `cake://canvas/${chat}/${id}@r1`,
     "cake:todo/1",
     "javascript:alert(1)",
     "file:///etc/passwd",
@@ -42,7 +42,7 @@ describe("Cake links", () => {
   });
 
   it("states a form for every link type", () => {
-    for (const type of ["session", "todo", "artifact", "subagent", "canvas"])
+    for (const type of ["session", "todo", "artifact", "subagent"])
       expect(cakeLinkForms).toContain(`cake://${type}/`);
   });
 

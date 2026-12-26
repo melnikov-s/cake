@@ -69,6 +69,21 @@ const open = <A, E>(
 const list = (directory: string) => open(directory, (storage) => storage.list());
 
 describe("RuntimeRecoveryStorage", () => {
+  it.effect("reads an input saved in a mode Cake no longer has as normal", () =>
+    withDirectory((directory) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const file = recordFile(directory, record.sessionId);
+        yield* open(directory, (storage) => storage.update(record));
+        const saved = yield* fs.readFileString(file);
+        yield* fs.writeFileString(file, saved.replace('"vscode"', '"canvas"'));
+        const [restored] = yield* list(directory);
+        expect(restored?.inputs[0]?.presentationMode).toBe("normal");
+        expect(restored?.inputs[1]?.presentationMode).toBe("browser");
+      }),
+    ),
+  );
+
   it.effect("round trips historical and current internal metadata without changing version 1", () =>
     withDirectory((directory) =>
       Effect.gen(function* () {

@@ -35,4 +35,11 @@ describe("presentation mode reminders", () => {
       text: "Keep working",
     });
   });
+
+  it("keeps the reminder of a removed mode out of old messages", () => {
+    const content =
+      "<system-reminder>\nThe user has opened Project Canvas. Use canvas.search.\n</system-reminder>\n\nKeep working";
+    expect(presentationModeFromReminder(content)).toBe("normal");
+    expect(stripPresentationModeReminder(content)).toBe("Keep working");
+  });
 });

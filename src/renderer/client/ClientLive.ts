@@ -602,13 +602,6 @@ export function makeClient(
     },
     projectWorkflow: commands("projectWorkflow"),
     projectTodos: commands("projectTodos"),
-    projectCanvas: {
-      ...commands("projectCanvas"),
-      observe: (projectChatId, consume, failure) =>
-        runtime.observe((client) => client.projectCanvas.observe({ projectChatId }), consume, {
-          reportFailure: failure,
-        }),
-    },
     projectSessions: {
       ...commands("projectSessions"),
       start: sender("projectSessions.start"),

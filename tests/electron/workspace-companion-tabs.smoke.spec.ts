@@ -190,12 +190,11 @@ for (const theme of ["dark", "light"] as const) {
         workspaceHeader,
       );
       const modes = modeSelector.getByRole("button");
-      await expect(modes).toHaveCount(4);
+      await expect(modes).toHaveCount(3);
       for (const [name, text] of [
         ["Main", "Chat"],
         ["VS Code", "Code"],
         ["Browser", "Browser"],
-        ["Project Canvas", "Canvas"],
       ]) {
         const button = modeSelector.getByRole("button", { name, exact: true });
         await expect(button.getByText(text, { exact: true })).toBeVisible();

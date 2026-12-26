@@ -1,6 +1,7 @@
 import type { StoreSnapshot } from "r-state-tree";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { boundSavedHistory } from "../persistence/bound-saved-history";
+import { withKnownPresentationModes } from "../persistence/known-presentation-modes";
 import { migrateNavigation } from "../persistence/migrate-navigation";
 import { migrateWorkspaceSidebarWidths } from "../persistence/migrate-workspace-sidebar-widths";
 
@@ -12,7 +13,9 @@ export function startupSnapshot(
   saved: StoreSnapshot | undefined,
   keepPanel = false,
 ): StoreSnapshot {
-  const snapshot = boundSavedHistory(migrateWorkspaceSidebarWidths(migrateNavigation(saved ?? {})));
+  const snapshot = withKnownPresentationModes(
+    boundSavedHistory(migrateWorkspaceSidebarWidths(migrateNavigation(saved ?? {}))),
+  );
   const shell = snapshot.children?.appShellStore;
   const collection = snapshot.children?.cakeChatCollectionStore;
   const navigator = snapshot.children?.workspaceNavigatorStore;

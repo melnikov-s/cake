@@ -211,6 +211,35 @@ describe("unconditional global startup navigation", () => {
     ).toContain(sideChatId);
   });
 
+  it("opens a Project Chat saved in the removed Canvas mode as an ordinary conversation", async () => {
+    const saved = savedDestination(projectChatId);
+    const collection = saved.children?.cakeChatCollectionStore;
+    if (!collection || Array.isArray(collection)) throw new Error("Expected collection");
+    (collection.children ??= {}).registry = node(
+      { targets: [projectChatId] },
+      { sessions: [{ key: projectChatId, ...node({ presentationMode: "canvas" }) }] },
+    );
+    using fixture = renderAppShellNavigation({}, { snapshot: saved });
+    await act(async () => {
+      const [cakeChat] = fixture.models.cakeChatCatalog.sessions.map((chat) => toSnapshot(chat));
+      applySnapshot(fixture.models.cakeChatCatalog, {
+        sessions: [
+          cakeChat!,
+          { ...cakeChat!, sessionId: projectChatId, title: "alpha", projectPath: "/alpha" },
+        ],
+      });
+      await fixture.root.initialize();
+    });
+    // Links and history open a chat in its saved mode; the project rail always resets it.
+    await act(async () => fixture.root.navigationStore.openCakeChat(projectChatId));
+    expect(fixture.root.workspaceSession?.sessionId).toBe(projectChatId);
+    expect(fixture.root.workspaceSession?.presentationMode).toBe("normal");
+    // A tool mode would replace this panel with a companion that belongs to the tool.
+    expect(fixture.root.workspaceNavigatorStore.inCompanion).toBe(false);
+    expect(screen.getByRole("button", { name: "Main" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("combobox", { name: /^Message / })).toBeDefined();
+  });
+
   it("startup normalization preserves all non-navigation conversation data without mutating saved input", () => {
     const saved = savedDestination(sideChatId);
     const before = structuredClone(saved);

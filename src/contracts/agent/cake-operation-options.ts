@@ -1,4 +1,3 @@
-import type { ProjectCanvasControl } from "../project-canvas/project-canvas";
 import type { ProjectSessionCreateInput } from "../project-sessions/agent-session-create";
 import type { ResultDelivery } from "../conversations/result-delivery";
 import type { ChildSessionAssignment } from "../project-sessions/child-session-assignment";
@@ -202,7 +201,6 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
     input: ProjectTodoRecommendation,
     signal: AbortSignal,
   ): Promise<ProjectTodoRecommendation>;
-  projectCanvas?: ProjectCanvasControl;
   /** Permanent chats on ordinary sessions only. */
   chatMemory?: ChatMemoryControl;
   /** Permanent chats read prompt files before the call, because memory keeps what they said. */

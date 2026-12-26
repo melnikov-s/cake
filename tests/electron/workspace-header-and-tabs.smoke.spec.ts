@@ -258,7 +258,6 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     for (const [button, surface] of [
       ["Browser", "Browser workspace"],
       ["VS Code", "VS Code workspace"],
-      ["Project Canvas", "Project Canvas workspace"],
     ]) {
       await modes.getByRole("button", { name: button, exact: true }).click();
       const tool = page.getByRole("region", { name: surface, exact: true });
@@ -268,93 +267,63 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       await expect(chat).toHaveAttribute("aria-pressed", "true");
       await expect(composer).toHaveValue("Keep this Project Chat draft");
       await expectGeometry(tool, companion);
-      if (button !== "Project Canvas") {
-        const split = page.getByRole("separator", { name: "Resize current session sidebar" });
-        await split.press("Home");
-        for (let i = 0; i < 7; ++i) await split.press("Shift+ArrowLeft");
-        const tabs = companion.getByRole("group", { name: "Companion content" });
-        expect(await tabNames(tabs)).toEqual(chatNames);
-        const toolTodos = tabs.getByRole("button", { name: supportingNames[0] });
-        await toolTodos.press("Enter");
-        await expect(toolTodos).toBeFocused();
-        await expect(toolTodos).toHaveAttribute("aria-pressed", "true");
-        await expect(composer).toBeHidden();
-        await expect(
-          companion.getByRole("button", { name: item.title, exact: true }),
-        ).toBeVisible();
-        expect(await surfaceStyle(companion)).toEqual(chatStyle);
-        await expectGeometry(tool, companion);
-        const modeName = button === "Browser" ? "browser" : "code";
-        if (button === "VS Code") await expect(tool.getByText(/^Starting VS Code/)).toBeHidden();
-        await screenshot(`workspace-${modeName}-todos.png`);
-        await tabs.getByRole("button", { name: supportingNames[1] }).click();
-        await expect(
-          companion.getByText("Review release checklist", { exact: true }),
-        ).toBeVisible();
-        await tabs.getByRole("button", { name: supportingNames[2] }).click();
-        await expect(companion.getByText("Verify build output", { exact: true })).toBeVisible();
-        await resizeWindow(760);
-        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
-        await expectGeometry(tool, companion);
-        await split.press("Home");
-        await expect(tabs.locator("..")).toHaveAttribute("data-stage", /^(icons|overflow)$/);
-        // Compact tabs still accept pointer and keyboard activation.
-        await toolTodos.click();
-        await expect(companion.getByRole("searchbox", { name: "Search to-dos" })).toBeVisible();
-        const compact = await tabs.evaluate((row) => ({
-          content: row.scrollWidth,
-          visible: row.clientWidth,
-          strip: row.parentElement!.clientWidth,
-          stage: row.parentElement!.dataset.stage,
-        }));
-        expect(compact.content, JSON.stringify(compact)).toBeLessThanOrEqual(compact.visible);
-        await expect(tabs.getByRole("button", { name: supportingNames[2] })).toHaveText("3");
-        await expectGeometry(tool, companion);
-        await screenshot(`workspace-${modeName}-narrow.png`);
-        await chat.press("Space");
-        await expect(composer).toHaveValue("Keep this Project Chat draft");
-        await resizeWindow(1360);
-        for (let i = 0; i < 7; ++i) await split.press("Shift+ArrowLeft");
-      }
-      if (button === "Project Canvas") {
-        const split = page.getByRole("separator", { name: "Resize current session sidebar" });
-        const before = (await companion.boundingBox())!.width;
-        await drag(split, -160, async () => {
-          await expect
-            .poll(async () => (await companion.boundingBox())!.width)
-            .toBeGreaterThan(before + 100);
-          await expectGeometry(tool, companion);
-        });
-        await expect
-          .poll(async () => (await companion.boundingBox())!.width)
-          .toBeGreaterThan(before + 100);
-        await expect(widgets).toBeVisible();
-        await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
-        await expectGeometry(tool);
-        await page.getByRole("button", { name: "Open Workspace", exact: true }).click();
-        await expectGeometry(tool, companion);
-        await expect(chat).toHaveAttribute("aria-pressed", "true");
-      }
+      const split = page.getByRole("separator", { name: "Resize current session sidebar" });
+      await split.press("Home");
+      for (let i = 0; i < 7; ++i) await split.press("Shift+ArrowLeft");
+      const tabs = companion.getByRole("group", { name: "Companion content" });
+      expect(await tabNames(tabs)).toEqual(chatNames);
+      const toolTodos = tabs.getByRole("button", { name: supportingNames[0] });
+      await toolTodos.press("Enter");
+      await expect(toolTodos).toBeFocused();
+      await expect(toolTodos).toHaveAttribute("aria-pressed", "true");
+      await expect(composer).toBeHidden();
+      await expect(companion.getByRole("button", { name: item.title, exact: true })).toBeVisible();
+      expect(await surfaceStyle(companion)).toEqual(chatStyle);
+      await expectGeometry(tool, companion);
+      const modeName = button === "Browser" ? "browser" : "code";
+      if (button === "VS Code") await expect(tool.getByText(/^Starting VS Code/)).toBeHidden();
+      await screenshot(`workspace-${modeName}-todos.png`);
+      await tabs.getByRole("button", { name: supportingNames[1] }).click();
+      await expect(companion.getByText("Review release checklist", { exact: true })).toBeVisible();
+      await tabs.getByRole("button", { name: supportingNames[2] }).click();
+      await expect(companion.getByText("Verify build output", { exact: true })).toBeVisible();
+      await resizeWindow(760);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
+      await expectGeometry(tool, companion);
+      await split.press("Home");
+      await expect(tabs.locator("..")).toHaveAttribute("data-stage", /^(icons|overflow)$/);
+      // Compact tabs still accept pointer and keyboard activation.
+      await toolTodos.click();
+      await expect(companion.getByRole("searchbox", { name: "Search to-dos" })).toBeVisible();
+      const compact = await tabs.evaluate((row) => ({
+        content: row.scrollWidth,
+        visible: row.clientWidth,
+        strip: row.parentElement!.clientWidth,
+        stage: row.parentElement!.dataset.stage,
+      }));
+      expect(compact.content, JSON.stringify(compact)).toBeLessThanOrEqual(compact.visible);
+      await expect(tabs.getByRole("button", { name: supportingNames[2] })).toHaveText("3");
+      await expectGeometry(tool, companion);
+      await screenshot(`workspace-${modeName}-narrow.png`);
+      await chat.press("Space");
+      await expect(composer).toHaveValue("Keep this Project Chat draft");
+      await resizeWindow(1360);
+      for (let i = 0; i < 7; ++i) await split.press("Shift+ArrowLeft");
       await widgets.press("Enter");
       await expect(widgets).toBeFocused();
       await expect(frame.getByText("Local count: 1", { exact: true })).toBeVisible();
       await expect(composer).toBeHidden();
       await expect(chat).toHaveAttribute("aria-pressed", "false");
       await expect(widgets).toHaveAttribute("aria-pressed", "true");
-      if (button === "Project Canvas") await screenshot("workspace-canvas-widget.png");
       await chat.press("Space");
       await expect(chat).toBeFocused();
       await expect(composer).toHaveValue("Keep this Project Chat draft");
       await expect(page.getByRole("searchbox", { name: "Search to-dos" })).toHaveCount(0);
-      if (button === "Project Canvas") {
-        await expect(dismiss).toBeVisible();
-        await screenshot("workspace-canvas-chat.png");
-      }
     }
     await resizeWindow(760);
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(760);
     await expectGeometry(
-      page.getByRole("region", { name: "Project Canvas workspace", exact: true }),
+      page.getByRole("region", { name: "VS Code workspace", exact: true }),
       companion,
     );
     await modes.getByRole("button", { name: "Main", exact: true }).click();

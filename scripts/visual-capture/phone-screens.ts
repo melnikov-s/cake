@@ -38,8 +38,6 @@ export const phoneScreensScenario = {
     "session-paused",
     "session-report",
     "work-log",
-    "canvas",
-    "canvas-chat",
     "navigation",
     "sessions",
     "todos",
@@ -401,10 +399,6 @@ export async function preparePhoneScreen(page: Page, state: string) {
     await openSession();
     await scrollTo("Work log");
     await page.locator(".transcript").getByText("Work log", { exact: true }).first().click();
-  } else if (state === "canvas" || state === "canvas-chat") {
-    await openProjectChat();
-    await page.getByRole("button", { name: "Project Canvas", exact: true }).click();
-    if (state === "canvas-chat") await page.locator('[data-slot="shell-workspace-toggle"]').click();
   } else if (state === "navigation") await browserRail(page);
   else if (state === "sessions") {
     await openProjectChat();
