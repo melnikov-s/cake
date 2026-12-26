@@ -618,7 +618,7 @@ it.effect("opens and previews a conversation whose card record is damaged, and s
     const warning = expect.objectContaining({
       kind: "notice",
       tone: "warning",
-      title: "Questions, visuals and widgets are missing",
+      title: "Questions, visuals, widgets and message sources are missing",
       detail: expect.stringContaining(file),
     });
     yield* inBackend(

@@ -1625,6 +1625,152 @@ const opensOlderTodos = Effect.gen(function* () {
   step("to-dos opened before Cake saved what was opened");
 });
 
+const workerReport =
+  "# Sign-in review\n\n**Both** pages work.\n\n| Page | Result |\n| --- | --- |\n| Login | Good |";
+const workerResult = (task: string) => ({
+  ...researchOrigin,
+  task,
+  projectPath: project,
+  streaming: false,
+  parts: [
+    { id: "answer", kind: "text", role: "assistant", status: "complete", text: workerReport },
+  ],
+});
+const workerTask = "Review the sign-in pages";
+const queuedTask = "Review the sign-out page";
+const reportText = (task: string) => `Background subagent complete: ${task}\n\n${workerReport}`;
+const progressText = "**Halfway** through the review.";
+/** Who the chat says each message is from, as the interface decides it. */
+const senders = (parts: readonly UiPart[]) =>
+  parts.flatMap((part) =>
+    part.kind === "text" && part.role === "user" && !part.queuedInput
+      ? [
+          [
+            part.subagentReport
+              ? `report ${part.subagentReport.handleId}: ${part.subagentReport.task}`
+              : part.agentSource
+                ? `update ${part.agentSource.href}`
+                : "user",
+            part.text,
+            part.renderAs ?? "plain",
+          ],
+        ]
+      : [],
+  );
+const workerLink = `cake://subagent/${encodeURIComponent(chatId)}/${researchOrigin.handleId}`;
+const receivedHistory = [
+  ["user", "Hello there", "plain"],
+  [`report ${researchOrigin.handleId}: ${workerTask}`, reportText(workerTask), "markdown"],
+  // The user can paste a report. It is still the user's message.
+  ["user", reportText(workerTask), "plain"],
+  ["user", "Work in 2 steps of 10 tokens", "plain"],
+  [`report ${researchOrigin.handleId}: ${queuedTask}`, reportText(queuedTask), "markdown"],
+  [`update ${workerLink}`, progressText, "markdown"],
+];
+/** What Cake sends by itself keeps its source, also when an integration owns the transcript. */
+const receivesReports = Effect.fn("Test.receivesReports")(function* (configuration: typeof first) {
+  const chat = yield* acquireAvailable(chatId);
+  yield* chat.applyConfiguration(choose(configuration));
+  yield* send(chat, "Hello there");
+  const live: UiPart[] = [];
+  yield* chat.updates.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        if (update._tag === "Snapshot") live.push(...update.snapshot.parts);
+        else if (update.event.type === "snapshot-updated")
+          live.push(...update.event.snapshot.parts);
+        else if (update.event.type === "part-updated") live.push(update.event.part);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  yield* chat.notifySubagentCompletion(workerResult(workerTask), crypto.randomUUID());
+  yield* idle;
+  const prompt =
+    configuration === claude
+      ? fake.log().findLast(({ event }) => event === "user")?.message.message.content[0].text
+      : lastUser(request());
+  assert.equal(prompt, reportText(workerTask));
+  yield* send(chat, reportText(workerTask));
+
+  // A report that waits says what it is, and turns into the card when the agent gets it.
+  const busy = "Work in 2 steps of 10 tokens";
+  if (configuration === claude) {
+    fake.set({ waitsAt: 1 });
+    yield* chat.prompt(busy);
+  } else yield* holding(chat, busy);
+  yield* chat.notifySubagentCompletion(workerResult(queuedTask), crypto.randomUUID());
+  const waiting = (yield* chat.snapshot()).parts.flatMap((part) =>
+    part.kind === "text" && part.queuedInput ? [part.queuedInput] : [],
+  );
+  assert.deepEqual(
+    waiting.map(({ internal, text }) => [internal, text]),
+    [["SubagentCompletion", reportText(queuedTask)]],
+  );
+  if (configuration === claude) fake.signal("step", "go");
+  else server.release();
+  yield* idle;
+
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: `Message from subagent:\n\n${progressText}\n\nReply through this subagent's handle.`,
+    delivery: "prompt",
+    attachments: [],
+    markdown: true,
+    internal: {
+      _tag: "AgentUpdate",
+      update: {
+        id: "progress",
+        text: progressText,
+        source: { title: workerTask, href: workerLink },
+      },
+    },
+  });
+  yield* idle;
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "<system-reminder>\nWorkboard delivery: boards.read for assignments/blockers.\n</system-reminder>",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "WorkboardDelivery", boardId: "board", sequences: [3, 4] },
+  });
+  yield* idle;
+  const { parts } = yield* chat.snapshot();
+  assert.deepEqual(senders(parts), receivedHistory);
+  assert.deepEqual(workboardNotes(parts), [
+    "Coordination entries #3, #4. Application context, not a user request.",
+  ]);
+  // No row said anything else at any moment.
+  for (const row of senders(live))
+    assert.ok(
+      receivedHistory.some((known) => JSON.stringify(known) === JSON.stringify(row)),
+      JSON.stringify(row),
+    );
+  step("reports");
+});
+const workboardNotes = (parts: readonly UiPart[]) =>
+  parts.flatMap((part) =>
+    part.kind === "context" && part.title === "Workboard" ? [part.text] : [],
+  );
+const receivedReportsAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const parts = yield* wholeTranscript(chat);
+  assert.deepEqual(senders(parts), receivedHistory);
+  assert.equal(workboardNotes(parts).length, 1);
+  step("reports after a restart");
+});
+/** Cake did not always record who a message in a Claude session is from. The chat's memory did. */
+const receivedReportsFromMemory = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const known = senders(yield* wholeTranscript(chat)).filter(([from]) => from !== "user");
+  assert.deepEqual(known, [
+    [`update ${workerLink}`, workerReport, "markdown"],
+    [`update ${workerLink}`, workerReport, "markdown"],
+  ]);
+  step("reports from before Cake recorded their source");
+});
+
 const interrupted = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
@@ -2395,6 +2541,7 @@ type Needs = Effect.Services<
   | typeof claudeLimit
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
+  | ReturnType<typeof receivesReports>
   | typeof forkedWork
   | typeof presentsArtifacts
   | ReturnType<typeof importedChat>
@@ -2499,6 +2646,14 @@ try {
     db.exec("UPDATE turn_subjects SET opened_todo = NULL");
     db.close();
     await backend(opensOlderTodos);
+  } else if (process.env.CAKE_TEST_PART === "reports on Pi") {
+    await backend(receivesReports(first));
+    await backend(receivedReportsAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "reports on Claude") {
+    await backend(receivesReports(claude));
+    await backend(receivedReportsAfterRestart);
+    await rm(join(paths.state, "session-cards"), { recursive: true });
+    await backend(receivedReportsFromMemory);
   } else if (process.env.CAKE_TEST_PART === "instructions") {
     await backend(changedInstructions);
     await backend(instructionsAfterRestart);

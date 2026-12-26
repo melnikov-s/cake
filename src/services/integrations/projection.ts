@@ -273,13 +273,18 @@ export function projectSnapshot(
           sessionFile: "",
         }),
   });
-  if (builtin || !snapshot.parts) return decoded;
+  if (builtin) return decoded;
   return {
     ...decoded,
     parts: decoded.parts.flatMap((part, index) =>
       index >= originals.length
         ? [part]
-        : withCards(withCrossSession(displayPart(part)), cards, binding.sessionId),
+        : withCards(
+            // Rows made from plain messages have nothing that the integration claims.
+            snapshot.parts ? withCrossSession(displayPart(part)) : part,
+            cards,
+            binding.sessionId,
+          ),
     ),
   };
 }

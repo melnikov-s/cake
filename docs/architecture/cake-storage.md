@@ -519,9 +519,11 @@ list would otherwise show the session ID.
 ### Cards in custom-integration sessions
 
 `state/session-cards/<sha256-of-session-id>.json` proves which questions, visuals and widgets
-Cake itself published in a session whose transcript belongs to an integration. Each record has
-the tool call ID and either the question with its validated answer, or an artifact pointer. It
-has no conversation text or artifact payload. Pi sessions keep the same facts as custom entries
+Cake itself published in a session whose transcript belongs to an integration, and which
+messages Cake sent there by itself. A card has the tool call ID and either the question with
+its validated answer, or an artifact pointer. A message has its turn ID and its source: the
+subagent's ID, task, status, model and usage for a report, a title and link for an agent's
+update, or the Workboard entries. It has no message text or artifact payload. Pi sessions keep the same facts as custom entries
 in Pi history and have no file here. A permanent chat has one file for each such session it has
 run on. Artifact cleanup counts these sessions and pointers as
 reachable. Permanent session deletion removes the file. A file that cannot be read is never

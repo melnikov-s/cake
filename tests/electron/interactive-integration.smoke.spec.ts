@@ -194,7 +194,9 @@ test("an integration session asks questions, shows HTML and builds a widget with
       await writeFile(join(cards, record!), "damaged");
     });
     await openSessionById(page, sessionId);
-    await expect(page.getByText("Questions, visuals and widgets are missing")).toBeVisible();
+    await expect(
+      page.getByText("Questions, visuals, widgets and message sources are missing"),
+    ).toBeVisible();
     await expect(page.getByText("The counter is ready.", { exact: true })).toBeVisible();
     await expect(widget()).toHaveCount(0);
     await capture(page, "integration-damaged-cards");

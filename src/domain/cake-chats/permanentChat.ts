@@ -80,8 +80,8 @@ import {
   reportMessage,
   isGone,
   sourceRows,
+  withMemory,
   withNotes,
-  withOpenedTodos,
   withSubjects,
   noTimeline,
   timeline,
@@ -342,7 +342,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const waiting = waitingRows(rows);
     const opened = new Map(times.opened);
     for (const [turnId, turn] of running) if (turn.opened) opened.set(turnId, turn.opened);
-    return withOpenedTodos(withSubjects(rows, times, waiting), { opened }, waiting);
+    return withMemory(rows, { ...times, opened }, waiting);
   };
   const present = (inner: ConversationSnapshot | undefined): IntegrationSnapshot => {
     const base = inner ?? emptySnapshot(chat, idleCommands);

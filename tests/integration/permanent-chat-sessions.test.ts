@@ -20,6 +20,8 @@ it.concurrent.each([
   ["attachments on Claude", "remembers comments and attachments, also without text"],
   ["opened to-dos on Pi", "shows that the user opened a to-do, not its prompt for the agent"],
   ["opened to-dos on Claude", "shows that the user opened a to-do, not its prompt for the agent"],
+  ["reports on Pi", "says which subagent a report is from, live and after a restart"],
+  ["reports on Claude", "says which subagent a report is from, live and after a restart"],
   ["import", "opens with its dialogue from Pi Durable, once, also when another import fails"],
   ["forks", "starts side chats and subagent forks from its session"],
 ])(

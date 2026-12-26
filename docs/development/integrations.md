@@ -274,6 +274,14 @@ A `callId` names one call for good, in the session and its forks. **Repeating a 
 
 **A message from another Cake session** reaches your agent inside Cake's envelope. Store and show that text unchanged. Cake reads the envelope to name the sender on the row, for `messages` and for supplied `parts`.
 
+**What Cake sends by itself keeps its source the same way.** A subagent's report reaches your agent as an ordinary input. Before Cake submits it, Cake records under its `turnId` which subagent it is from. The user row with that `turnId` then shows the report card: formatted, titled with the subagent's task and linked to it. Messages from a running subagent or an artifact, and Workboard deliveries, work alike.
+
+- **Return the `turnId` you were given** on user rows, also after a restart. If your agent stores only its own message IDs, derive the one from the other, as the Claude integration does. Without it the row looks like something the user typed.
+- **A row cannot claim a source.** Cake drops `subagentReport` and `agentSource` from supplied parts, and never recognizes a report by its words. A user who pastes a report sees their own message.
+- **A fork keeps the sources** if its copied rows still have the original `turnId`.
+
+Two things have no card yet. Reports delivered as a batch show as a collapsed "Cake · reference notifications" note. Reports delivered along with a user's message are not shown. Pi sessions show both as cards.
+
 **If the card record can't be read**, the conversation still opens and previews, with a warning in place of its cards. New cards work until the session closes, but aren't saved, because Cake never overwrites a damaged record. Artifact cleanup stops until the file is repaired or the session is deleted, so nothing is lost by mistake.
 
 **A permanent chat works the same way.** The card belongs to the ordinary session the chat runs on at that moment. When the chat moves to a new session, its earlier messages still show their cards, because each session keeps its own. `tests/integration/permanent-chat-sessions.test.ts` covers this on Pi and Claude.

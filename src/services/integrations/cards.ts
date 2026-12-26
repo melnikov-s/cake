@@ -1,19 +1,77 @@
-import { Effect } from "effect";
-import type { SessionCard, SessionCards } from "../../contracts/conversations/session-card";
+import { Effect, Option, Schema } from "effect";
+import type { InternalInput } from "../../contracts/conversations/internal-input";
+import {
+  inputCardId,
+  type InputOrigin,
+  type SessionCard,
+  type SessionCards,
+} from "../../contracts/conversations/session-card";
 import type {
   ConversationSnapshot,
   NestedToolCall,
   UiPart,
 } from "../../contracts/conversations/session-contract";
+import { SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
 import type { IntegrationPart, IntegrationSnapshot } from "../../integration-sdk";
+import { internalInputPart } from "../pi/runtime/internal-input-projection";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
 
 type ToolPart = Extract<UiPart, { kind: "tool" }>;
+type TextPart = Extract<UiPart, { kind: "text" }>;
+type ToolCard = Exclude<SessionCard, { kind: "input" }>;
+const decodeReport = Schema.decodeUnknownOption(SubagentReportOrigin);
 
 export const indexCards = (cards: readonly SessionCard[]): SessionCards =>
   new Map(cards.map((card) => [card.callId, card]));
 
-function cardFields(card: SessionCard, sessionId: string) {
+function inputOrigin(text: string, internal: InternalInput | undefined): InputOrigin | undefined {
+  switch (internal?._tag) {
+    case "SubagentCompletion": {
+      const report = Option.getOrUndefined(decodeReport(internal.details));
+      return report && { _tag: "SubagentCompletion", report };
+    }
+    case "AgentUpdate": {
+      const { text: said, source } = internal.update;
+      const start = text.indexOf(said);
+      return start < 0
+        ? { _tag: "AgentUpdate", source, start: 0, end: text.length }
+        : { _tag: "AgentUpdate", source, start, end: start + said.length };
+    }
+    case "WorkboardDelivery":
+      return internal;
+    default:
+      return undefined;
+  }
+}
+
+/** The record of a message that Cake sends by itself. The user's own messages have none. */
+export function inputCard(input: {
+  readonly turnId: string;
+  readonly text: string;
+  readonly internal?: InternalInput;
+}): SessionCard | undefined {
+  const origin = inputOrigin(input.text, input.internal);
+  return origin && { kind: "input", callId: inputCardId(input.turnId), origin };
+}
+
+/** The row Pi sessions have for the same message. */
+function inputRow(part: TextPart, origin: InputOrigin): UiPart {
+  switch (origin._tag) {
+    case "SubagentCompletion":
+      return { ...part, renderAs: "markdown", subagentReport: origin.report };
+    case "AgentUpdate":
+      return {
+        ...part,
+        text: part.text.slice(origin.start, origin.end),
+        renderAs: "markdown",
+        agentSource: origin.source,
+      };
+    case "WorkboardDelivery":
+      return internalInputPart(origin, part.id);
+  }
+}
+
+function cardFields(card: ToolCard, sessionId: string) {
   if (card.kind === "interview")
     return {
       interview: { id: card.callId, sessionId, request: card.request },
@@ -38,29 +96,43 @@ const nestedRow = (call: NestedToolCall): ToolPart => ({
   state: call.state,
 });
 
-/** Joins Cake's own records to the rows an integration shows for the same tool calls. A card
- * published inside a nested call gets its own row after the parent, as in Pi sessions. */
+/** Joins Cake's own records to the rows an integration shows for the same tool calls and
+ * messages. A card published inside a nested call gets its own row after the parent, as in Pi
+ * sessions. */
 export function withCards(part: UiPart, cards: SessionCards, sessionId: string): UiPart[] {
-  if (part.kind !== "tool" || !cards.size) return [part];
-  const card = cards.get(part.id);
+  if (!cards.size) return [part];
+  if (part.kind === "text" && part.role === "user" && part.turnId !== undefined) {
+    const sent = cards.get(inputCardId(part.turnId));
+    return [sent?.kind === "input" ? inputRow(part, sent.origin) : part];
+  }
+  if (part.kind !== "tool") return [part];
+  const toolCard = (callId: string) => {
+    const card = cards.get(callId);
+    return card?.kind === "input" ? undefined : card;
+  };
+  const card = toolCard(part.id);
   return [
     card ? { ...part, ...cardFields(card, sessionId) } : part,
     ...(part.nestedCalls?.calls ?? []).flatMap((call) => {
-      const nested = cards.get(call.id);
+      const nested = toolCard(call.id);
       return nested ? [{ ...nestedRow(call), ...cardFields(nested, sessionId) }] : [];
     }),
   ];
 }
 
 const callIds = (part: IntegrationPart) =>
-  part.kind === "tool" ? [part.id, ...(part.nestedCalls?.calls ?? []).map((call) => call.id)] : [];
+  part.kind === "tool"
+    ? [part.id, ...(part.nestedCalls?.calls ?? []).map((call) => call.id)]
+    : part.kind === "text" && part.role === "user" && part.turnId !== undefined
+      ? [inputCardId(part.turnId)]
+      : [];
 
 type Page = Pick<IntegrationSnapshot, "parts" | "cursor">;
 
 /**
- * Cards a fork at `messageId` inherits: everything except calls shown after that message.
- * Reads back through older pages until it finds the message. If it never does, which calls
- * came later is unknown, so the fork inherits none.
+ * Cards a fork at `messageId` inherits: everything except what is shown after that message.
+ * Reads back through older pages until it finds the message. If it never does, what came later
+ * is unknown, so the fork inherits none.
  */
 export async function cardsThrough(
   cards: SessionCards,
@@ -131,7 +203,7 @@ export function withCardWarning(
     kind: "notice",
     id: "cake-session-cards-unreadable",
     tone: "warning",
-    title: "Questions, visuals and widgets are missing",
+    title: "Questions, visuals, widgets and message sources are missing",
     detail: `Cake could not read its record of them for this conversation. New ones will disappear when it closes. ${issue}`,
   };
   return { ...snapshot, parts: snapshot.parts.toSpliced(at, 0, warning) };

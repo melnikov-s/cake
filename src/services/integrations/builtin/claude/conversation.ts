@@ -368,7 +368,8 @@ export class Conversation {
         ? [this.#put({ kind: "context", id: uuid, title: "Background task", text: summary })]
         : [];
     }
-    return this.#inputs.has(uuid) ? [] : this.addUser(entry);
+    // A copy gives the message a new ID, but it is still the turn that Cake sent.
+    return this.#inputs.has(uuid) ? [] : this.addUser(entry, entry.copyOf);
   }
 
   /** What a slash command such as `/context` printed. */

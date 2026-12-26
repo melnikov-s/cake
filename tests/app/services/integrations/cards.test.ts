@@ -5,9 +5,12 @@ import {
   cardPointers,
   cardsThrough,
   indexCards,
+  inputCard,
   withCards,
 } from "../../../../src/services/integrations/cards";
+import { researchOrigin } from "../../../fixtures/subagent-report";
 
+type TextPart = Extract<UiPart, { kind: "text" }>;
 const artifact = (callId: string, revision = 1): SessionCard => ({
   kind: "artifact",
   callId,
@@ -65,6 +68,62 @@ it("never puts a card on text or on another call", () => {
   expect(withCards(row("other"), cards, "session")).toEqual([row("other")]);
 });
 
+const message = (turnId: string, text: string): UiPart => ({
+  kind: "text",
+  id: `${turnId}-text`,
+  entryId: turnId,
+  turnId,
+  role: "user",
+  text,
+  status: "complete",
+});
+const report = (turnId: string) =>
+  inputCard({
+    turnId,
+    text: "Report",
+    internal: { _tag: "SubagentCompletion", details: researchOrigin },
+  })!;
+
+it("names the source of a message only on the user row of its own turn", () => {
+  const cards = indexCards([report("turn-1")]);
+  const shown = (part: UiPart) => withCards(part, cards, "session");
+  const row1 = message("turn-1", "Report");
+  expect(shown(row1)).toEqual([{ ...row1, renderAs: "markdown", subagentReport: researchOrigin }]);
+  const { turnId: _turnId, ...unnamed } = message("turn-1", "Report") as TextPart;
+  for (const other of [
+    message("turn-2", "Report"),
+    unnamed,
+    { ...row1, role: "assistant" } as TextPart,
+    row("turn-1"),
+    row("input:turn-1"),
+  ])
+    expect(shown(other)).toEqual([other]);
+});
+
+it("shows only an agent's own words from the message that carried them", () => {
+  const text = "Message from subagent:\n\nHalfway.\n\nReply through its handle.";
+  const source = { title: "Review", href: "cake://subagent/chat/worker" };
+  const card = inputCard({
+    turnId: "turn-1",
+    text,
+    internal: { _tag: "AgentUpdate", update: { id: "progress", text: "Halfway.", source } },
+  })!;
+  const row = message("turn-1", text);
+  expect(withCards(row, indexCards([card]), "session")).toEqual([
+    { ...row, text: "Halfway.", renderAs: "markdown", agentSource: source },
+  ]);
+  // The words stay in the integration's transcript.
+  expect(JSON.stringify(card)).not.toContain("Halfway");
+});
+
+it("records no source for what the user sent", () => {
+  const sent = { turnId: "turn-1", text: "Background subagent complete: Review" };
+  expect(inputCard(sent)).toBeUndefined();
+  expect(
+    inputCard({ ...sent, internal: { _tag: "UserWithReminders", text: sent.text, notices: [] } }),
+  ).toBeUndefined();
+});
+
 const answer = (id: string): UiPart => ({
   kind: "text",
   id: `part-${id}`,
@@ -91,6 +150,14 @@ it("inherits only cards shown up to the forked message, however far back it is",
   expect(await inherited(cards, "answer-2", newest, older)).toEqual(["first", "second"]);
   expect(older.mock.calls).toEqual([["2"]]);
   expect(await inherited(cards, "answer-1", newest, older)).toEqual(["first"]);
+});
+
+it("inherits the sources of messages up to the forked one", async () => {
+  const page = {
+    parts: [message("turn-1", "Report"), answer("answer-1"), message("turn-2", "Report")],
+  };
+  const both = indexCards([report("turn-1"), report("turn-2")]);
+  expect(await inherited(both, "answer-1", page)).toEqual(["input:turn-1"]);
 });
 
 it("inherits nothing when the forked message cannot be placed", async () => {

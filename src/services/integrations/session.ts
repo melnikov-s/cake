@@ -60,6 +60,7 @@ import type { SessionCardStorage } from "../storage/SessionCardStorage";
 import {
   cardPointers,
   cardsThrough,
+  inputCard,
   withCards,
   withCardWarning,
   type OpenSessionCards,
@@ -285,6 +286,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   cards?.onRecorded((callId) => {
     if (!closed) Queue.offerUnsafe(events, { type: "card-recorded", callId });
   });
+  /** Saved before the integration has the message, so its row never looks like the user's own. */
+  const recordSource = Effect.fn("Integrations.recordSource")(
+    function* (input: RuntimeRecoveryInput) {
+      const card = inputCard(input);
+      if (cards && card && !cards.cards.has(card.callId)) yield* cards.record(card);
+    },
+    Effect.catch((error) =>
+      Effect.logWarning("Could not save who a message is from", { error: error.message }),
+    ),
+  );
   let contextMetadata: IntegrationContextMetadata | undefined;
   const noteContext = ({
     usage,
@@ -1037,6 +1048,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         yield* restore(
           journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e))),
         );
+        yield* recordSource(input);
         const response = yield* accept(restore).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
@@ -1169,6 +1181,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         });
         yield* Effect.gen(function* () {
           for (const input of replay) {
+            yield* recordSource(input);
             if (turns.has(input.turnId)) continue;
             const lease = yield* Scope.make();
             const sender = parseCrossSessionMessage(input.text)?.metadata.sender.sessionId;

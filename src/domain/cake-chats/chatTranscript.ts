@@ -33,6 +33,7 @@ import {
   ChatMemoryStorage,
   type ChatPlacement,
   type ChatScope,
+  type SavedReport,
 } from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { chatNotePart } from "./chatForks";
@@ -119,6 +120,8 @@ export interface Timeline {
   };
   /** The turns that the user started by opening a to-do. */
   readonly opened: ReadonlyMap<string, OpenedTurn>;
+  /** The turns that a subagent's report started. */
+  readonly reports: ReadonlyMap<string, SavedReport>;
 }
 /** The other fields are missing for a turn from before Cake saved what was opened. */
 type OpenedTurn = OpenedTodo | { readonly _tag?: undefined; readonly todoId: string };
@@ -127,6 +130,7 @@ export const noTimeline: Timeline = {
   sentAt: new Map(),
   subjects: { byMessage: new Map(), byTurn: new Map() },
   opened: new Map(),
+  reports: new Map(),
 };
 export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
   { scope }: PermanentChat,
@@ -161,6 +165,9 @@ export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
         const turn = opened ?? (todoId === undefined ? undefined : { todoId });
         return turn ? [[turnId, turn] as const] : [];
       }),
+    ),
+    reports: new Map(
+      (yield* memory.subagentReports(sessionId)).map((report) => [report.turnId, report]),
     ),
     sentAt: new Map(
       messages.flatMap(({ messageId, createdAt }) => (messageId ? [[messageId, createdAt]] : [])),
@@ -239,13 +246,31 @@ export function withSubjects(
 }
 
 /**
+ * An integration's session names the subagent of a report only since Cake keeps session cards
+ * for them. For an older report the chat's memory still knows it.
+ */
+const withSavedReports = (rows: readonly UiPart[], { reports }: Pick<Timeline, "reports">) =>
+  rows.map((row): UiPart => {
+    if (row.kind !== "text" || row.role !== "user" || row.subagentReport) return row;
+    const report = row.turnId === undefined ? undefined : reports.get(row.turnId);
+    return report
+      ? {
+          ...row,
+          text: report.text,
+          renderAs: "markdown",
+          agentSource: { title: report.agentTitle, href: report.agent },
+        }
+      : row;
+  });
+
+/**
  * An integration shows everything it was sent, so an opened to-do appears there as a message with
  * its prompt for the agent. The chat shows what the user did, and the reports held for it.
  */
-export function withOpenedTodos(
+function withOpenedTodos(
   rows: readonly UiPart[],
   { opened }: Pick<Timeline, "opened">,
-  waiting: ReadonlyMap<string, string> = new Map(),
+  waiting: ReadonlyMap<string, string>,
 ): UiPart[] {
   const shown: UiPart[] = [];
   for (const row of rows) {
@@ -278,6 +303,13 @@ export function withOpenedTodos(
   }
   return shown;
 }
+
+/** The rows of one of the chat's sessions, with what the chat's memory knows about them. */
+export const withMemory = (
+  rows: readonly UiPart[],
+  times: Timeline,
+  waiting: ReadonlyMap<string, string> = new Map(),
+) => withOpenedTodos(withSubjects(withSavedReports(rows, times), times, waiting), times, waiting);
 
 /** `before` counts rows; `native` is the source's own cursor; `until` is when the next page starts.
  * `at` names a message to show, and `from` counts the rows of the whole source, for a page that is
@@ -380,7 +412,7 @@ const windowPage = Effect.fn("ChatTranscript.windowPage")(function* (
   const source = sources[index]!;
   const { sessionId } = source;
   const times = yield* timeline(chat, sessionId);
-  const rows = withOpenedTodos(withSubjects(yield* readWhole(chat, source, live), times), times);
+  const rows = withMemory(yield* readWhole(chat, source, live), times);
   const found =
     at === undefined ? -1 : rows.findIndex((row) => row.kind === "text" && row.entryId === at);
   if (at !== undefined && found < 0)
@@ -433,7 +465,7 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
     return yield* windowPage(chat, sources, index, at, handle);
   const rows = yield* readRows(chat, source, at?.native, handle);
   const times = yield* timeline(chat, sessionId);
-  const all = withOpenedTodos(withSubjects(rows.parts, times), times);
+  const all = withMemory(rows.parts, times);
   const end = Math.min(at?.before ?? all.length, all.length);
   const start = rows.cursor === undefined && !at?.native ? Math.max(0, end - rowsPerPage) : 0;
   const older = sources[index - 1];

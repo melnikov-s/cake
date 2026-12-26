@@ -49,6 +49,14 @@ export interface OpenedTurn {
   readonly opened?: OpenedTodo;
 }
 
+const SavedReport = Schema.Struct({
+  turnId: Schema.String,
+  agent: Schema.String,
+  agentTitle: Schema.String,
+  text: Schema.String,
+});
+export type SavedReport = typeof SavedReport.Type;
+
 export interface ChatPlacement {
   readonly messageId: string;
   readonly sourceSessionId: string;
@@ -119,6 +127,8 @@ export class ChatMemoryStorage extends Context.Service<
       subject: ChatSubjectTarget,
     ) => Result<ChatSubject>;
     readonly openedTurns: (chatId: string) => Result<readonly OpenedTurn[]>;
+    /** Messages in a session that were nothing but a subagent's report, each with its turn. */
+    readonly subagentReports: (sourceSessionId: string) => Result<readonly SavedReport[]>;
     /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
     readonly file: (
       scope: ChatScope,
@@ -378,6 +388,7 @@ const decodeAgentMessage = Schema.decodeUnknownSync(AgentMessage);
 const OpenedTodoJson = Schema.fromJsonString(OpenedTodo);
 const encodeOpenedTodo = Schema.encodeSync(OpenedTodoJson);
 const decodeOpenedTodo = Schema.decodeUnknownOption(OpenedTodoJson);
+const decodeSavedReport = Schema.decodeUnknownSync(SavedReport);
 const decodeOpenedTurn = Schema.decodeUnknownSync(
   Schema.Struct({
     turnId: Schema.String,
@@ -765,6 +776,17 @@ function makeOperations(db: DatabaseSync) {
         const saved = Option.getOrUndefined(decodeOpenedTodo(opened));
         return { ...turn, ...(saved ? { opened: saved } : null) };
       }),
+    // Such a report is saved under the ID of its turn. Reports that came with something else are
+    // saved under their own.
+    subagentReports: (sourceSessionId: string): readonly SavedReport[] =>
+      all(
+        `SELECT m.turn_id AS turnId, m.agent, m.agent_title AS agentTitle, m.text
+         FROM sources s JOIN agent_messages m
+           ON m.chat_id = s.chat_id AND m.turn_id IS NOT NULL AND m.source_session_id = s.session_id
+         WHERE s.session_id = ? AND m.direction = 'received' AND m.key = m.turn_id
+           AND m.agent LIKE 'cake://subagent/%'`,
+        sourceSessionId,
+      ).map((row) => decodeSavedReport(row)),
     file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>
       transaction(() => {
         const id = resolveTarget(scope.chatId, target);
@@ -1183,6 +1205,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         placeTurn: (scope, turn, subject) =>
           writing(effect("placeTurn")(scope, turn, subject), () => [scope.chatId]),
         openedTurns: effect("openedTurns"),
+        subagentReports: effect("subagentReports"),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
         // The topic is gone afterwards, so its chats are read first.

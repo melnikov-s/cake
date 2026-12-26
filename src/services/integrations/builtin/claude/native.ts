@@ -90,6 +90,9 @@ const Line = Schema.Struct({
   isCompactSummary: flag,
   isApiErrorMessage: flag,
   origin: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.String }))),
+  forkedFrom: Schema.optional(
+    Schema.NullOr(Schema.Struct({ messageUuid: Schema.optional(Schema.String) })),
+  ),
   compactMetadata: Schema.optional(Schema.Struct({ preTokens: Schema.optional(Schema.Number) })),
   attachment: Schema.optional(
     Schema.Struct({
@@ -120,6 +123,8 @@ export interface NativeEntry {
   readonly cacheUse?: CacheUse;
   /** Written by Claude Code, not by the user. */
   readonly synthetic?: boolean;
+  /** Its ID in the session that this one is a copy of. */
+  readonly copyOf?: string;
   readonly apiError?: boolean;
   /** Why this reply ended. `null` when Claude Code does not say, as in the live stream. */
   readonly stopReason?: string | null;
@@ -167,6 +172,7 @@ function entryOf(line: Line, tokensBefore: number | undefined): NativeEntry | un
     role: line.type,
     content: message.content,
     synthetic: line.isMeta === true || !fromHuman(line.origin),
+    ...(line.forkedFrom?.messageUuid ? { copyOf: line.forkedFrom.messageUuid } : null),
     apiError: line.isApiErrorMessage === true,
     stopReason: message.stop_reason ?? null,
     ...(message.id ? { messageId: message.id } : null),

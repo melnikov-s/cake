@@ -21,6 +21,7 @@ import { SessionCardStorage } from "../../../../src/services/storage/SessionCard
 import { sessionContextCost } from "../../../../src/utils/session-context-cost";
 import type { FakeClaudeState } from "../../../fixtures/fake-claude";
 import { pixel } from "../../../fixtures/interactive-integration";
+import { researchMarkdown, researchOrigin } from "../../../fixtures/subagent-report";
 import { installFakeClaude } from "../../../helpers/fakeClaude";
 import {
   inBackend,
@@ -1944,6 +1945,87 @@ it.live("says that Claude Code is signed out, during a turn and before one", () 
         expect((yield* session.handle.snapshot()).streaming).toBe(false);
         fake.set({});
         expect(yield* session.ask("Hello")).toMatchObject({ answer: "Echo: Hello" });
+      }),
+    );
+  }),
+);
+
+const subagentRows = (parts: readonly UiPart[]) =>
+  parts.flatMap((part) =>
+    part.kind === "text" && part.role === "user"
+      ? [[part.text, part.renderAs, part.subagentReport?.task]]
+      : [],
+  );
+
+it.live("shows which subagent a report is from, after a restart and in a fork too", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    const task = researchOrigin.task;
+    const report = `Background subagent complete: ${task}\n\n${researchMarkdown}`;
+    const known = [
+      ["Start the comparison", undefined, undefined],
+      [report, "markdown", task],
+      [report, undefined, undefined],
+    ];
+    const result = {
+      ...researchOrigin,
+      projectPath: root,
+      streaming: false,
+      parts: [
+        { id: "a", kind: "text", role: "assistant", status: "complete", text: researchMarkdown },
+      ],
+    };
+    const place = { sessionId, ...directories(root) };
+    const inspected = (id: string) =>
+      Effect.flatMap(CakeSessionRuntimes, (sessions) =>
+        sessions.inspect({ ...place, sessionId: id }),
+      ).pipe(Effect.map(({ parts }) => subagentRows(parts)));
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const { handle } = session;
+        const live: UiPart[] = [];
+        yield* handle.updates.pipe(
+          Stream.runForEach((update) =>
+            Effect.sync(() => {
+              if (update._tag === "Snapshot") live.push(...update.snapshot.parts);
+              else if (update.event.type === "snapshot-updated")
+                live.push(...update.event.snapshot.parts);
+              else if (update.event.type === "part-updated") live.push(update.event.part);
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* session.ask("Start the comparison");
+        yield* handle.notifySubagentCompletion(result, turnId(1));
+        yield* until(handle.currentTurnIds(), (ids) => ids.length === 0);
+        // The user can paste a report, which stays the user's own message.
+        yield* session.ask(report);
+        const { parts } = yield* handle.snapshot();
+        expect(subagentRows(parts)).toEqual(known);
+        for (const row of subagentRows(live)) expect(known).toContainEqual(row);
+        // Claude gets the same text as before.
+        expect(sent(fake).slice(-2)).toEqual([
+          [{ type: "text", text: report }],
+          [{ type: "text", text: report }],
+        ]);
+        const answer = parts.findLast((part) => part.kind === "text" && part.role === "assistant");
+        const through = { messageId: (answer?.kind === "text" && answer.entryId) || "" };
+        const open = yield* handle.fork(through.messageId, "Branch");
+        expect(yield* inspected(open.sessionId)).toEqual(known);
+        const closed = yield* forkOriginal(place, {
+          ...through,
+          title: "Branch",
+          destinationWorkingDirectory: root,
+        });
+        expect(yield* inspected(closed.sessionId)).toEqual(known);
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        expect(yield* inspected(sessionId)).toEqual(known);
+        const session = yield* openSession;
+        expect(subagentRows((yield* session.handle.snapshot()).parts)).toEqual(known);
       }),
     );
   }),
