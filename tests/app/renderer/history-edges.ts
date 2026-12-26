@@ -15,7 +15,7 @@ export function installHistoryEdges(
   const screen = 1000;
   const observers = new Set<{ notify(): void }>();
   const scrollerOf = (node: Element) =>
-    node.closest<HTMLElement>('.transcript, [data-slot="context-inspector"] .overflow-auto')!;
+    node.closest<HTMLElement>(".transcript, .overflow-auto, .overflow-y-auto")!;
   const away = (node: Element) => measure(node.getAttribute("data-side") as Side, scrollerOf(node));
   vi.stubGlobal(
     "IntersectionObserver",
@@ -57,12 +57,13 @@ export function installHistoryEdges(
       );
     return rect.call(this);
   };
-  // The dialog has no list layout to stand in for its size.
+  // Lists outside the transcript have no layout to stand in for their size.
   const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")!;
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get(this: HTMLElement) {
-      return this.matches('[data-slot="context-inspector"] .overflow-auto')
+      return this.matches(".overflow-auto, .overflow-y-auto") &&
+        this.querySelector('[data-slot="history-edge"]')
         ? screen
         : height.get!.call(this);
     },

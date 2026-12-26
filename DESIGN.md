@@ -259,7 +259,9 @@ State each fact once on a page. Separate facts with space in a layout and with
 commas in a tooltip, native option, or accessible name, never with a dot or slash
 between them.
 
-Chat history loads as the user scrolls.
+Long lists, like chat history, load more as the user scrolls, by pointer or keyboard, instead of
+with a button. Show a small spinner while a page loads and an error with Retry if it fails. Use
+[HistoryEdge](src/renderer/components/history-edge.tsx).
 
 ## Do's and Don'ts
 

@@ -51,6 +51,8 @@ See `AGENTS.md` for renderer implementation rules.
 
 [`HelpTip`](../../src/renderer/components/ui/help-tip.tsx) puts a secondary explanation behind an info button that opens on hover, keyboard focus or click. Never put a warning in it.
 
+[`FilterBar`](../../src/renderer/components/ui/filter-bar.tsx) switches a list between filters and can show how many rows each has. [`ShortTime`](../../src/renderer/components/ui/short-time.tsx) shows a compact date and time in a list and keeps the exact one in its tooltip. [`HistoryEdge`](../../src/renderer/components/history-edge.tsx) loads the next page of a long list as the user nears its end; name the page with `what`, and pass the list's scroll container.
+
 [`MetaList`](../../src/renderer/components/ui/meta-list.tsx) lays out short facts separated by space and skips empty items. Join facts with commas in tooltips, native options and accessible names.
 
 [`SettingsSection` and `SettingsGroup`](../../src/renderer/components/settings/settings-section.tsx) own a settings heading and its one bordered surface. [`SettingsRow`](../../src/renderer/components/settings/settings-row.tsx) connects a label, description, help and error to a control, and stacks the control when the row is narrow. `SettingsToggle`, `SettingsTextField`, `SettingsLinesField` and `SettingsPromptField` build on it.

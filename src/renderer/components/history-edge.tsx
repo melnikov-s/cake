@@ -52,7 +52,7 @@ function holdRow(scroller: HTMLElement, row: Element) {
 }
 
 /**
- * One end of the loaded messages. The next page loads while this end is within a screen of the
+ * One end of a paged list, such as the messages of a chat. The next page loads while this end is within a screen of the
  * viewport, so it never needs a click, and loading stops once a screen lies beyond it.
  *
  * The position is read after layout has settled, because a list places a new page a frame or two
@@ -67,6 +67,7 @@ export function HistoryEdge({
   paused = false,
   error,
   anchor,
+  what = `${side} messages`,
   onLoad,
   onRetry = onLoad,
 }: {
@@ -80,6 +81,8 @@ export function HistoryEdge({
   error?: string;
   /** Selects the message rows of a scroller that does not hold the reading position itself. */
   anchor?: string;
+  /** Names the page to load, such as "older events". */
+  what?: string;
   onLoad(): void;
   onRetry?(): void;
 }) {
@@ -182,14 +185,14 @@ export function HistoryEdge({
       data-side={side}
       className="grid min-h-10 content-center justify-items-center gap-2 px-6 py-2"
     >
-      {loading && <LoadingSpinner label={`Loading ${side} messages`} />}
+      {loading && <LoadingSpinner label={`Loading ${what}`} />}
       {error && !loading && (
         <>
           <Callout variant="error" role="alert">
             {error}
           </Callout>
           <Button variant="ghost" size="sm" onClick={onRetry}>
-            Retry loading {side} messages
+            Retry loading {what}
           </Button>
         </>
       )}
