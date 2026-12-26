@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import { installLocalModelHttpGuard } from "./main-harness";
 
 import { createSessionInProject } from "./fixtures/workspace-navigation";
+import { installFd } from "../helpers/fd";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -162,6 +163,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 `,
   );
   await chmod(helper, 0o755);
+  await installFd(join(cakeHome, "pi", "bin"));
   const application = await electron.launch({
     args: [repositoryRoot, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
     cwd: repositoryRoot,

@@ -11,6 +11,7 @@ import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
 import { openSession, openSettings } from "./fixtures/workspace-navigation";
+import { installFd } from "../helpers/fd";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -114,6 +115,7 @@ test("remote Electron uses the full shell and only the server owns agent state",
       .map((entry) => JSON.stringify(entry))
       .join("\n") + "\n",
   );
+  await installFd(join(home, "pi", "bin"));
   const server = spawn(process.execPath, [join(repositoryRoot, "out/server/main.mjs")], {
     cwd: directory,
     env: {

@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { installFd } from "../helpers/fd";
 import { NodeWS } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
@@ -470,16 +471,8 @@ it.live(
           yield* Effect.promise(() =>
             writeFile(join(workspace, "server-image.png"), Buffer.from([1, 2, 3])),
           );
-          // Pi searches with fd, which a machine may not have. This one lists the searched directory.
           const bin = join(root, "bin");
-          yield* Effect.promise(() => mkdir(bin));
-          yield* Effect.promise(() =>
-            writeFile(
-              join(bin, "fd"),
-              '#!/bin/sh\nwhile [ "$1" != "--base-directory" ]; do shift; done\nls "$2"\n',
-              { mode: 0o755 },
-            ),
-          );
+          yield* Effect.promise(() => installFd(bin));
           const path = process.env.PATH;
           process.env.PATH = `${bin}${delimiter}${path}`;
           yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.PATH = path)));
