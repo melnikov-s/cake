@@ -159,6 +159,9 @@ async function openChanges(fixture: ReturnType<typeof renderChanges>, commits = 
   return screen.findByRole("complementary", { name: "Changes" });
 }
 
+const showCommits = (fixture: ReturnType<typeof renderChanges>, pane: HTMLElement) =>
+  fixture.user.click(within(pane).getByRole("button", { name: /^Commits/ }));
+
 describe("Session Changes review", () => {
   it.each(
     (["chat", "todos", "sessions"] as const).flatMap((tab) =>
@@ -185,6 +188,7 @@ describe("Session Changes review", () => {
       expect(companion()?.contains(pane)).toBe(true);
       expect(screen.queryByRole("group", { name: "Companion content" })).toBeNull();
       expect(within(pane).getByText("agent/review")).toBeDefined();
+      await showCommits(fixture, pane);
       await fixture.user.click(within(pane).getByRole("button", { name: /Add review pane/ }));
       await fixture.user.click(within(pane).getByRole("button", { name: /committed.ts/ }));
       expect(fixture.reveal).toHaveBeenLastCalledWith(
@@ -221,6 +225,7 @@ describe("Session Changes review", () => {
     using fixture = renderChanges();
     const pane = await openChanges(fixture);
     expect(within(pane).getByText("agent/review")).toBeDefined();
+    await showCommits(fixture, pane);
     await fixture.user.click(within(pane).getByRole("button", { name: /Add review pane/ }));
     const committed = within(pane).getByRole("button", { name: /committed.ts/ });
     expect(within(committed).getByText("+18")).toBeDefined();
@@ -309,8 +314,10 @@ describe("Session Changes review", () => {
     async ({ path, commit, location }) => {
       using fixture = renderChanges();
       const pane = await openChanges(fixture);
-      if (commit)
+      if (commit) {
+        await showCommits(fixture, pane);
         await fixture.user.click(within(pane).getByRole("button", { name: /Add review pane/ }));
+      }
       await fixture.user.click(within(pane).getByRole("button", { name: new RegExp(path) }));
       await waitFor(() =>
         expect(fixture.prepareFileLocation).toHaveBeenCalledWith(
@@ -364,6 +371,7 @@ describe("Session Changes review", () => {
   it("uses the same creation base for files in later session commits", async () => {
     using fixture = renderChanges();
     const pane = await openChanges(fixture);
+    await showCommits(fixture, pane);
     await fixture.user.click(within(pane).getByRole("button", { name: /Add artwork/ }));
     await fixture.user.click(within(pane).getByRole("button", { name: /image.png/ }));
     expect(fixture.reveal).toHaveBeenLastCalledWith(
@@ -429,7 +437,7 @@ describe("Session Changes review", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
     await fixture.user.click(toggle);
-    expect(await screen.findByText("No commits")).toBeDefined();
+    expect(await screen.findByText("No net committed changes")).toBeDefined();
     expect(await screen.findByText("Working tree clean")).toBeDefined();
     await fixture.user.click(screen.getByRole("button", { name: "Search sessions" }));
     await fixture.user.click(screen.getByRole("option", { name: /^Editor conversation / }));
@@ -474,7 +482,7 @@ describe("Session Changes review", () => {
       ],
     });
     const pane = await openChanges(fixture);
-    const outstanding = within(pane).getByRole("region", { name: "Contribution" });
+    const outstanding = within(pane).getByRole("region", { name: "Committed" });
     expect(within(outstanding).getAllByText("+2")).toHaveLength(2);
     expect(within(outstanding).queryByText("+22")).toBeNull();
     await fixture.user.click(within(outstanding).getByRole("button", { name: /net.ts/ }));
@@ -499,13 +507,15 @@ describe("Session Changes review", () => {
       contributionUnavailableReason: "History was rewritten without a checkpoint",
     });
     const pane = await openChanges(fixture);
-    const contribution = within(pane).getByRole("region", { name: "Contribution" });
+    const contribution = within(pane).getByRole("region", { name: "Committed" });
     expect(
       within(contribution).getByText(/Contribution unavailable: History was rewritten/),
     ).toBeDefined();
-    expect(within(contribution).queryByText("+0")).toBeNull();
-    expect(within(contribution).queryByText("No net committed contribution")).toBeNull();
-    expect(within(pane).getByRole("button", { name: /Unlanded commit history/ })).toBeDefined();
+    // Commits keep their own counts; only the net total is unknown.
+    expect(within(contribution).getByText("Committed").textContent).toBe("Committed");
+    expect(within(contribution).queryByText("No net committed changes")).toBeNull();
+    const files = within(contribution).getByRole<HTMLButtonElement>("button", { name: /^Files/ });
+    expect(files.disabled).toBe(true);
     expect(within(pane).getByRole("button", { name: /Add review pane/ })).toBeDefined();
     // Staged and unstaged deltas are separate views, not an additive net summary.
     const uncommitted = within(pane).getByRole("button", { name: /Uncommitted/ });
@@ -516,6 +526,7 @@ describe("Session Changes review", () => {
   it("explains a capped commit list", async () => {
     using fixture = renderChanges({ ...changes, totalCommits: 8156 });
     const pane = await openChanges(fixture, 8156);
+    await showCommits(fixture, pane);
     expect(within(pane).getByText("Showing 2 of 8156 commits")).toBeDefined();
   });
 

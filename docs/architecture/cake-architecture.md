@@ -409,8 +409,9 @@ when a human could assign ownership. Unmanaged checkouts expose historical
 comparison and working edits, but have no claimed contribution baseline.
 
 Landing/readiness continue to use the separate outstanding range and landing
-checkpoints. The Changes panel labels unlanded per-commit history separately from
-contribution; landing or committing does not erase the worktree's contribution.
+checkpoints. The Changes panel shows committed work either as net files or as
+commits that have not landed; landing or committing does not erase the
+worktree's contribution.
 
 ## Process boundaries
 

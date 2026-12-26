@@ -51,7 +51,7 @@ test("open Changes discovers external staged, unstaged and untracked edits and r
     const panel = page.getByRole("complementary", { name: "Changes", exact: true });
     await expect(panel.getByText("Working tree clean", { exact: true })).toBeVisible();
     const contribution = await panel
-      .getByRole("region", { name: "Contribution", exact: true })
+      .getByRole("region", { name: "Committed", exact: true })
       .innerText();
 
     // No Cake turn, manual refresh, navigation or reopen: mutate real Git/files
@@ -71,7 +71,7 @@ test("open Changes discovers external staged, unstaged and untracked edits and r
     await expect(unstaged.getByRole("button", { name: /new\/nested.ts/ })).toBeVisible();
     await expect(panel.getByText("Working tree clean", { exact: true })).toHaveCount(0);
     await expect(panel.getByRole("button", { name: /ignored.tmp/ })).toHaveCount(0);
-    expect(await panel.getByRole("region", { name: "Contribution", exact: true }).innerText()).toBe(
+    expect(await panel.getByRole("region", { name: "Committed", exact: true }).innerText()).toBe(
       contribution,
     );
     await page.screenshot({ path: testInfo.outputPath("external-uncommitted-changes.png") });
@@ -269,6 +269,7 @@ test("VS Code Changes replaces shown and hidden companions outside the native ed
           );
         })
         .toBe(true);
+      await panel.getByRole("button", { name: /^Commits/ }).click();
       const commit = panel.getByRole("button", { name: /Show commit history in the changes pane/ });
       if ((await commit.getAttribute("aria-expanded")) !== "true") await commit.click();
       await panel
@@ -355,11 +356,11 @@ test("Changes shares responsive panels: wide split, narrow and Browser Mode repl
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("Keep reviewing after closing Changes");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await panel.getByRole("button", { name: /^Commits/ }).click();
     const commit = panel.getByRole("button", { name: /Show commit history in the changes pane/ });
     await commit.focus();
     await page.keyboard.press("Space");
     await expect(commit).toHaveAttribute("aria-expanded", "true");
-    // The expanded commit's own file, not the net Contribution row above it (4bd86cf4).
     const file = commit.locator("xpath=..").getByRole("button", { name: /src\/review-pane.ts/ });
     await expect(file).toContainText("+1");
     await expect(file).toContainText("−0");

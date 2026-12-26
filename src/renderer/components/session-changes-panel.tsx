@@ -7,6 +7,8 @@ import { Select } from "./ui/select";
 import { LoadingState } from "./ui/loading-state";
 import { DisclosureTrigger } from "./ui/disclosure-trigger";
 import { ChangeStats } from "./ui/change-stats";
+import { HelpTip } from "./ui/help-tip";
+import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { SessionChangeCommit } from "./session-change-commit";
 import { SessionChangeFile } from "./session-change-file";
 import { changeTotals } from "../../contracts/worktrees/worktree-changes";
@@ -26,7 +28,11 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
   const dirtyCount = new Set(dirty.map((file) => file.path)).size;
   return (
     <div className="h-full overflow-y-auto bg-sidebar/30 pb-4">
-      {store.error && <Callout variant="error">{store.error}</Callout>}
+      {store.error && (
+        <Callout variant="error" className="m-3">
+          {store.error}
+        </Callout>
+      )}
       {data && (
         <>
           <div className="flex min-w-0 items-center gap-2 px-4 pt-3 pb-2 text-xs text-muted-foreground">
@@ -63,21 +69,20 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
               </span>
             )}
           </div>
-          <div className="px-4 pb-4">
+          <div className="flex flex-wrap gap-2 px-4 pb-3">
             <Button
               variant="outline"
               size="sm"
-              className="w-full gap-1.5"
+              className="flex-1 basis-32 gap-1.5"
               onClick={() => void store.openWorkspaceChanges()}
             >
               <VsCodeIcon />
               Open in VS Code
             </Button>
-          </div>
-          <div className="flex gap-2 px-4 pb-3">
             <Button
               variant="outline"
               size="sm"
+              className="flex-1 basis-32"
               disabled={!sessionId || !data.branchPointRevision}
               onClick={() => {
                 if (sessionId) void review.open(sessionId).catch(() => undefined);
@@ -86,54 +91,80 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
               Review branch
             </Button>
           </div>
-          <section aria-label="Contribution" className="pb-3">
-            <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
-              <span title="Net committed edits attributable to this worktree; uncommitted edits excluded">
-                Committed contribution
-              </span>
-              {!data.contributionUnavailableReason && <span>{data.files.length}</span>}
+          <section aria-label="Committed" className="border-t border-border/75 pt-1.5 pb-2">
+            <div className="flex items-center gap-1 px-4 py-2 text-xs font-medium">
+              Committed
+              <HelpTip
+                subject="committed changes"
+                text="Files show the net edits that this branch adds. Commits show each one that has not landed. Uncommitted edits are not included."
+              />
               <span className="flex-1" />
               {!data.contributionUnavailableReason && <ChangeStats {...changeTotals(data.files)} />}
             </div>
-            {data.files.map((file) => (
-              <SessionChangeFile key={file.path} file={file} store={store} contribution />
-            ))}
-            {data.contributionUnavailableReason ? (
-              <p className="px-4 py-3 text-xs text-muted-foreground">
+            {data.contributionUnavailableReason && (
+              <p className="px-4 pb-2 text-xs text-muted-foreground">
                 Contribution unavailable: {data.contributionUnavailableReason}
               </p>
-            ) : (
-              data.files.length === 0 && (
-                <p className="px-4 py-3 text-xs text-muted-foreground">
-                  No net committed contribution
-                </p>
+            )}
+            <div className="px-4 pb-1.5">
+              <SegmentedControlGroup
+                size="sm"
+                className="flex"
+                aria-label="Show committed changes by"
+              >
+                {(
+                  [
+                    [
+                      "files",
+                      "Files",
+                      data.contributionUnavailableReason ? undefined : data.files.length,
+                    ],
+                    ["commits", "Commits", data.totalCommits],
+                  ] as const
+                ).map(([view, label, count]) => (
+                  <SegmentedControlButton
+                    key={view}
+                    size="sm"
+                    className="flex-1 gap-1"
+                    active={store.committedView === view}
+                    disabled={count === undefined}
+                    onClick={() => store.showCommitted(view)}
+                  >
+                    {label}
+                    {count !== undefined && (
+                      <span className="font-normal text-muted-foreground tabular-nums">
+                        {count}
+                      </span>
+                    )}
+                  </SegmentedControlButton>
+                ))}
+              </SegmentedControlGroup>
+            </div>
+            {store.committedView === "files" ? (
+              data.files.length ? (
+                data.files.map((file) => (
+                  <SessionChangeFile key={file.path} file={file} store={store} contribution />
+                ))
+              ) : (
+                <p className="px-4 py-3 text-xs text-muted-foreground">No net committed changes</p>
               )
+            ) : (
+              <>
+                {data.commits.length === 0 && (
+                  <p className="px-4 py-3 text-xs text-muted-foreground">No commits</p>
+                )}
+                {data.commits.map((commit) => (
+                  <SessionChangeCommit key={commit.hash} commit={commit} store={store} />
+                ))}
+                {data.totalCommits > data.commits.length && (
+                  <p className="px-4 py-2 text-xs text-muted-foreground">
+                    Showing {data.commits.length} of {data.totalCommits} commits
+                  </p>
+                )}
+              </>
             )}
           </section>
-          <DisclosureTrigger
-            title="Unlanded commit history"
-            open={store.commitsExpanded}
-            chevronPosition="start"
-            className="px-4 py-2 hover:bg-muted/55"
-            subtitle={data.totalCommits}
-            onClick={() => store.toggleCommits()}
-          />
-          {store.commitsExpanded && (
-            <div>
-              {data.commits.length === 0 && (
-                <p className="px-4 py-3 text-xs text-muted-foreground">No commits</p>
-              )}
-              {data.commits.map((commit) => (
-                <SessionChangeCommit key={commit.hash} commit={commit} store={store} />
-              ))}
-              {data.totalCommits > data.commits.length && (
-                <p className="px-4 py-2 text-xs text-muted-foreground">
-                  Showing {data.commits.length} of {data.totalCommits} commits
-                </p>
-              )}
-            </div>
-          )}
-          <section className="mt-3 border-t border-border/75 pt-1.5">
+          <section className="border-t border-border/75 pt-1.5">
             <DisclosureTrigger
               title="Uncommitted"
               open={store.uncommittedExpanded}

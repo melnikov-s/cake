@@ -117,10 +117,12 @@ export const sessionChangesScenario = {
           return;
         }
       }
-      if (state === "expanded")
+      if (state === "expanded") {
+        await panel.getByRole("button", { name: /^Commits/ }).click();
         await panel
           .getByRole("button", { name: /Show commit history in the changes pane/ })
           .click();
+      }
     }
     await page.mouse.move(1, 1);
   },

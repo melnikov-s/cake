@@ -26,7 +26,7 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
   width = 334;
   error: string | undefined;
   expandedCommits = observable(new Set<string>());
-  commitsExpanded = true;
+  private chosenCommittedView: "files" | "commits" | undefined;
   uncommittedExpanded = true;
   private request = 0;
   private dataPath: string | undefined;
@@ -96,8 +96,14 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
     else this.expandedCommits.add(hash);
   }
 
-  toggleCommits() {
-    this.commitsExpanded = !this.commitsExpanded;
+  /** The same committed work by file or by commit. Without a net result, only commits remain. */
+  get committedView() {
+    if (this.data?.contributionUnavailableReason) return "commits";
+    return this.chosenCommittedView ?? "files";
+  }
+
+  showCommitted(view: "files" | "commits") {
+    this.chosenCommittedView = view;
   }
 
   toggleUncommitted() {
