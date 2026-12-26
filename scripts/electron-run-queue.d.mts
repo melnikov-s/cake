@@ -23,8 +23,12 @@ export function electronCommandLine(
 ): {
   command: string;
   args: string[];
-  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv };
+  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv; temporaryState?: boolean };
 };
+export function temporaryStateEnv(
+  env: NodeJS.ProcessEnv,
+  directory: string,
+): Record<string, string>;
 export interface ElectronQueueEvent {
   type: "queued" | "running" | "result";
   id?: number;
@@ -43,6 +47,8 @@ export function runElectronCommand(
     /** Positive milliseconds, or Infinity for interactive apps. Default 30 minutes. */
     timeoutMs?: number;
     signal?: AbortSignal;
+    /** Give Cake a temporary profile and state, except where `env` names them. */
+    temporaryState?: boolean;
     /** Isolated database for process tests only; production uses the machine path. */
     queuePath?: string;
     onEvent?: (event: ElectronQueueEvent) => void;

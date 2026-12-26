@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fork, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import {
   electronCommandLine,
   electronQueueState,
   setElectronQueueCapacity,
+  temporaryStateEnv,
 } from "../../scripts/electron-run-queue.mjs";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 
@@ -58,9 +59,10 @@ function start(
     timeoutMs?: number | "Infinity";
     command?: string;
     cleanupFault?: "EIO" | "EPERM";
+    temporaryState?: NodeJS.ProcessEnv;
   } = {},
 ) {
-  const env = { ...process.env };
+  const env = { ...process.env, ...options.temporaryState };
   if (options.cleanupFault) {
     env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import=${cleanupFault}`;
     env.CAKE_TEST_CLEANUP_FAULT = options.cleanupFault;
@@ -75,6 +77,7 @@ function start(
         queuePath,
         cwd: options.cwd ?? root,
         timeoutMs: options.timeoutMs ?? 15_000,
+        temporaryState: options.temporaryState !== undefined,
       }),
     ],
     {
@@ -107,7 +110,11 @@ async function event(client: Client, type: string) {
     .toBeDefined();
   return client.events.find((entry) => entry.type === type)!;
 }
-async function started(name: string): Promise<{ pid: number; cwd: string }> {
+async function started(name: string): Promise<{
+  pid: number;
+  cwd: string;
+  state: Record<string, string | undefined>;
+}> {
   const path = join(root, `${name}.started`);
   try {
     await expect.poll(() => existsSync(path), { timeout: 10_000 }).toBe(true);
@@ -538,7 +545,7 @@ it("keeps windows hidden for every command except the ones a person uses to see 
   ).toEqual({
     command: "electron-vite",
     args: ["dev", "--inspect", "9230"],
-    options: { env: { HOME: "/h", CAKE_ELECTRON_SMOKE: "1" } },
+    options: { env: { HOME: "/h", CAKE_ELECTRON_SMOKE: "1" }, temporaryState: true },
   });
   expect(electronCommandLine(["--interactive", "electron-vite", "dev"], {}).options).toEqual({
     timeoutMs: Infinity,
@@ -556,13 +563,111 @@ it("hides the dev command for agents and shows the ones for people", () => {
     return { args, options, hidden: (options.env ?? env).CAKE_ELECTRON_SMOKE === "1" };
   };
   const agent = launch("dev:agent");
-  expect(agent).toMatchObject({ hidden: true, options: { timeoutMs: Infinity } });
-  expect(agent.args.join(" ")).toContain("--remoteDebuggingPort 9222");
-  for (const name of ["dev", "dev:manual", "start:direct"])
-    expect({ name, hidden: launch(name).hidden }).toEqual({ name, hidden: false });
+  expect(agent).toMatchObject({
+    hidden: true,
+    options: { timeoutMs: Infinity, temporaryState: true },
+  });
+  for (const name of ["dev", "dev:manual", "start:direct"]) {
+    const { hidden, options } = launch(name);
+    expect({ name, hidden, options }).toEqual({
+      name,
+      hidden: false,
+      options: { timeoutMs: Infinity },
+    });
+  }
   expect(scripts.start).toBe("node scripts/start-snapshot.mjs");
   expect(readFileSync("scripts/start-snapshot.mjs", "utf8")).not.toContain("CAKE_ELECTRON_SMOKE");
 });
+
+it("lets the caller choose the debugging port of the dev command for agents", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  const port = (env: NodeJS.ProcessEnv) =>
+    spawnSync(
+      "sh",
+      ["-c", scripts["dev:agent"].replace(/ node .*/, " printenv REMOTE_DEBUGGING_PORT")],
+      { env: { PATH: process.env.PATH, ...env }, encoding: "utf8" },
+    ).stdout.trim();
+  expect(port({})).toBe("9222");
+  expect(port({ REMOTE_DEBUGGING_PORT: "9333" })).toBe("9333");
+  // A flag in the script would make a second `--remoteDebuggingPort` invalid.
+  expect(scripts["dev:agent"]).not.toContain("--remoteDebuggingPort");
+});
+
+it("names temporary state only for the locations the caller left out", () => {
+  const temporary = {
+    CAKE_ELECTRON_USER_DATA: "/t/user-data",
+    CAKE_HOME: "/t/cake-home",
+    CAKE_BUILD_MODE: "slim",
+    PI_CODING_AGENT_DIR: "/t/pi",
+    PI_CODING_AGENT_SESSION_DIR: "",
+  };
+  expect(temporaryStateEnv({}, "/t")).toEqual(temporary);
+  // Cake falls back to the user's own state for an empty value.
+  expect(
+    temporaryStateEnv(
+      { CAKE_ELECTRON_USER_DATA: "", CAKE_HOME: "", PI_CODING_AGENT_DIR: "" },
+      "/t",
+    ),
+  ).toEqual(temporary);
+  expect(temporaryStateEnv({ CAKE_BUILD_MODE: "full" }, "/t").CAKE_BUILD_MODE).toBe("full");
+  expect(temporaryStateEnv({ CAKE_ELECTRON_USER_DATA: "/mine" }, "/t")).not.toHaveProperty(
+    "CAKE_ELECTRON_USER_DATA",
+  );
+  expect(
+    temporaryStateEnv(
+      { CAKE_ELECTRON_USER_DATA: "/mine", CAKE_HOME: "/home", PI_CODING_AGENT_DIR: "/pi" },
+      "/t",
+    ),
+  ).toEqual({ CAKE_BUILD_MODE: "slim" });
+});
+
+it("runs in temporary state, says where it is, and removes it after exit or cancellation", async () => {
+  const temporary = join(root, "tmp");
+  const mine = join(root, "mine");
+  await mkdir(temporary);
+  await mkdir(mine);
+  const unset = {
+    TMPDIR: temporary,
+    CAKE_ELECTRON_USER_DATA: "",
+    CAKE_HOME: "",
+    PI_CODING_AGENT_DIR: "",
+  };
+  for (const end of ["exit", "cancel"]) {
+    const client = start(end, { temporaryState: unset });
+    const { state } = await started(end);
+    const [directory] = await readdir(temporary);
+    expect(state).toEqual({
+      CAKE_ELECTRON_USER_DATA: join(temporary, directory!, "user-data"),
+      CAKE_HOME: join(temporary, directory!, "cake-home"),
+      PI_CODING_AGENT_DIR: join(temporary, directory!, "pi"),
+    });
+    await mkdir(state.CAKE_HOME!);
+    await writeFile(join(state.CAKE_HOME!, "file"), "");
+    expect(client.stderr()).toContain(`CAKE_HOME=${state.CAKE_HOME}`);
+    if (end === "exit") await release(end);
+    else client.process.send({ cancel: true });
+    await client.exit;
+    expect(await readdir(temporary)).toEqual([]);
+  }
+
+  const explicit = start("explicit", {
+    temporaryState: {
+      ...unset,
+      CAKE_ELECTRON_USER_DATA: mine,
+      CAKE_HOME: mine,
+      PI_CODING_AGENT_DIR: mine,
+    },
+  });
+  expect((await started("explicit")).state).toEqual({
+    CAKE_ELECTRON_USER_DATA: mine,
+    CAKE_HOME: mine,
+    PI_CODING_AGENT_DIR: mine,
+  });
+  await release("explicit");
+  expect(await explicit.exit).toBe(0);
+  expect(existsSync(mine)).toBe(true);
+  expect(await readdir(temporary)).toEqual([]);
+}, 30_000);
 
 it("refuses a foreground launch that the user has not allowed", async () => {
   vi.stubEnv("CAKE_ELECTRON_FOREGROUND_TESTS", "");

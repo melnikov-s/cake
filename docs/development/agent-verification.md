@@ -536,19 +536,18 @@ To profile instead:
   2,023 generated worktree records, by phase and with filesystem lookup counts. It runs
   the backend services without Electron. `--baseline-ref REV` runs the same workload on
   that revision; equal `answers` digests mean that both gave the same results.
-- For ad hoc main-process inspection, launch your own instance with its own state
-  and the inspector enabled from the start, on a non-default port:
+- For ad hoc main-process inspection, launch your own instance with the inspector
+  enabled from the start, on a non-default port:
 
   ```sh
-  CAKE_HOME=$(mktemp -d) CAKE_ELECTRON_USER_DATA=$(mktemp -d) \
-    pnpm electron:run electron-vite dev --inspect 9230
+  pnpm electron:run electron-vite dev --inspect 9230
   ```
 
-  This instance stays hidden. `--remoteDebuggingPort <port>` adds renderer DevTools. If you need realistic
-  data, copy `~/.cake` into the temporary `CAKE_HOME` (and `~/.pi/agent` into a
-  temporary `PI_CODING_AGENT_DIR` if sessions are involved); never point a debug
-  instance at the user's live directories. A shared `userData` profile hits the
-  single-instance lock and exits instead of starting.
+  This instance stays hidden, in [temporary state](electron-testing.md#background-execution-and-native-focus).
+  `--remoteDebuggingPort <port>` adds renderer DevTools. If you need realistic data,
+  copy `~/.cake` into a directory of your own and pass it as `CAKE_HOME` (and
+  `~/.pi/agent` as `PI_CODING_AGENT_DIR` if sessions are involved); never point a debug
+  instance at the user's live directories.
 
 An isolated Cake still runs the user's real `claude`, which can change their
 settings. Start it through `scripts/guarded-claude`; see

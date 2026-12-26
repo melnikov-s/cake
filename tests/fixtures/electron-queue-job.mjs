@@ -61,7 +61,15 @@ if (mode === "detached" || mode === "parallel" || mode === "alongside") {
 } else {
   writeFileSync(
     join(root, `${name}.started`),
-    JSON.stringify({ pid: process.pid, cwd: process.cwd() }),
+    JSON.stringify({
+      pid: process.pid,
+      cwd: process.cwd(),
+      state: {
+        CAKE_ELECTRON_USER_DATA: process.env.CAKE_ELECTRON_USER_DATA,
+        CAKE_HOME: process.env.CAKE_HOME,
+        PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+      },
+    }),
   );
   const release = join(root, `${name}.release`);
   const finish = () => {

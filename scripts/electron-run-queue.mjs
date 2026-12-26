@@ -4,9 +4,9 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
-import { chmod, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { constants } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -212,6 +212,7 @@ export async function queueElectronEntrypoint(options = {}) {
  * `pnpm electron:run <command>` keeps Cake's windows hidden and has a deadline. `--interactive`
  * drops the deadline and leaves visibility to the caller's environment: `pnpm dev` and
  * `start:direct` open a window, and `dev:agent` sets `CAKE_ELECTRON_SMOKE=1` to stay hidden.
+ * A hidden run never uses the user's own Cake profile unless the caller names it.
  */
 export function electronCommandLine(argv, env) {
   const interactive = argv[0] === "--interactive";
@@ -220,10 +221,31 @@ export function electronCommandLine(argv, env) {
     throw new Error(
       "Usage: node scripts/electron-run-queue.mjs [--interactive] <command> [args...]",
     );
+  const hidden = !interactive || env.CAKE_ELECTRON_SMOKE === "1";
   return {
     command,
     args,
-    options: interactive ? { timeoutMs: Infinity } : { env: { ...env, CAKE_ELECTRON_SMOKE: "1" } },
+    options: {
+      ...(interactive ? { timeoutMs: Infinity } : { env: { ...env, CAKE_ELECTRON_SMOKE: "1" } }),
+      ...(hidden ? { temporaryState: true } : {}),
+    },
+  };
+}
+
+/**
+ * Each location the caller did not name, inside `directory`. Cake reads an empty value as unset.
+ * The native build cache is in CAKE_HOME, so a full build in a new one compiles Swift for minutes.
+ */
+export function temporaryStateEnv(env, directory) {
+  return {
+    CAKE_BUILD_MODE: env.CAKE_BUILD_MODE || "slim",
+    ...(env.CAKE_ELECTRON_USER_DATA
+      ? {}
+      : { CAKE_ELECTRON_USER_DATA: join(directory, "user-data") }),
+    ...(env.CAKE_HOME ? {} : { CAKE_HOME: join(directory, "cake-home") }),
+    ...(env.PI_CODING_AGENT_DIR
+      ? {}
+      : { PI_CODING_AGENT_DIR: join(directory, "pi"), PI_CODING_AGENT_SESSION_DIR: "" }),
   };
 }
 
@@ -277,6 +299,7 @@ export function runElectronCommand(command, args, options = {}) {
       // IPC is JSON: Infinity would arrive as null, so send null explicitly.
       timeoutMs: timeoutMs === Infinity ? null : timeoutMs,
       validation: options.validation,
+      temporaryState: options.temporaryState,
     });
     if (options.signal?.aborted) abort();
   });
@@ -324,6 +347,7 @@ async function supervise() {
   let job;
   let jobIdentity;
   let unregisterJob;
+  let stateDirectory;
   let server;
   const sockets = new Set();
   const registrations = new Set();
@@ -477,6 +501,16 @@ async function supervise() {
       await chmod(socketPath, 0o600);
       request.env = { ...request.env, CAKE_ELECTRON_QUEUE_SOCKET: socketPath };
     }
+    if (request.temporaryState) {
+      stateDirectory = await mkdtemp(join(tmpdir(), "cake-electron-state-"));
+      const state = temporaryStateEnv(request.env, stateDirectory);
+      request.env = { ...request.env, ...state };
+      const locations = Object.entries(state)
+        .filter(([, value]) => value.startsWith(stateDirectory))
+        .map(([name, value]) => `${name}=${value}`);
+      if (locations.length)
+        console.error(`[cake:electron] temporary state, removed on exit: ${locations.join(" ")}`);
+    }
     // Bootstrap waits for 'start'. Persist ownership BEFORE it can launch any
     // application, closing the spawn/register crash window.
     job = fork(modulePath, ["job"], {
@@ -566,6 +600,11 @@ async function supervise() {
           db.prepare("DELETE FROM admissions WHERE request_id = ?").run(id);
           console.error(`[cake:${tag}] released #${id}`);
         });
+      // Only once every process of the run is gone, so nothing writes the state again.
+      if (stateDirectory && !cleanupErrors.length)
+        await attempt("Temporary state removal", () =>
+          rm(stateDirectory, { recursive: true, force: true, maxRetries: 5 }),
+        );
     } finally {
       await attempt("Queue database close", () => db.close());
       // Even failed cleanup must settle IPC and let the bootstrap's EOF fallback run.

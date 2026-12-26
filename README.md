@@ -66,9 +66,10 @@ Automation agents run `pnpm dev:agent` to inspect or navigate the Electron
 renderer. It is the same loop with its window kept hidden, and it exposes the
 development-only Chrome DevTools Protocol endpoint at `http://127.0.0.1:9222`;
 Playwright can attach with `chromium.connectOverCDP("http://127.0.0.1:9222")`.
-Do not expose that port in a packaged build. See
+Do not expose that port in a packaged build. It runs in temporary state, apart
+from your own Cake; see
 [background execution](docs/development/electron-testing.md#background-execution-and-native-focus)
-for the temporary state it needs.
+to choose the paths or the port.
 
 Run `pnpm dev:manual` to disable renderer HMR. Renderer edits become visible only
 after choosing **Developer → Reload Cake** or pressing `CommandOrControl+R`.

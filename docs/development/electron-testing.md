@@ -53,16 +53,24 @@ DOM input focus and real fake-device microphone capture work in hidden windows.
 `pnpm dev`, `dev:manual`, `start` and `start:direct` are for a person who wants to see the app, and
 open a normal window. An agent that needs a running app uses `pnpm dev:agent`, which sets
 `CAKE_ELECTRON_SMOKE=1` and serves the renderer's DevTools Protocol on `http://127.0.0.1:9222`.
-Give it its own state:
+If that port is taken, choose another: `pnpm dev:agent --remoteDebuggingPort 9333`, or
+`REMOTE_DEBUGGING_PORT=9333`.
 
-```sh
-CAKE_HOME=$(mktemp -d) CAKE_ELECTRON_USER_DATA=$(mktemp -d) PI_CODING_AGENT_DIR=$(mktemp -d) \
-  pnpm dev:agent
-```
+`pnpm dev:agent` and every `pnpm electron:run` command start with an empty temporary profile and
+state, so they run beside the user's Cake without sharing its data or its single-instance lock. The
+run prints the paths in a `[cake:electron] temporary state` line and deletes them once all its
+processes have exited. To choose a path, or to keep the state for the next run, set it yourself; Cake
+uses it as it is and never deletes it:
 
-With the default profile it exits when the user's Cake is running, and brings that window forward.
-If port 9222 is taken, run `pnpm electron:run electron-vite dev --watch --remoteDebuggingPort <port>`
-with the same variables; that command stops after 30 minutes.
+| Variable                  | What it holds                                           |
+| ------------------------- | ------------------------------------------------------- |
+| `CAKE_ELECTRON_USER_DATA` | Electron profile and window state, single-instance lock |
+| `CAKE_HOME`               | Cake's own state, logs and caches                       |
+| `PI_CODING_AGENT_DIR`     | Pi sessions, settings and sign-ins                      |
+
+Each one is separate: naming one leaves the others temporary. The build is slim unless
+`CAKE_BUILD_MODE=full` is set, because the native build cache is in `CAKE_HOME` and a new one would
+compile Swift first.
 
 A test specifically verifying **native OS window focus/blur** is different from focusing a DOM
 input. Keep it separate, tagged `@foreground`, and skipped unless
@@ -159,8 +167,10 @@ are supported; Windows admissions fail explicitly rather than silently running u
 
 The normal app's smoke-mode parent watchdog (`src/main/parent-watchdog.ts`) remains useful
 outside these project runners. Fatal smoke errors log to stderr instead of opening a modal
-startup dialog. Still give every launch an isolated `CAKE_ELECTRON_USER_DATA`; a shared
-profile collides with the user's single-instance lock.
+startup dialog. A Playwright test or launch script still names its own `CAKE_ELECTRON_USER_DATA`,
+`CAKE_HOME` and `PI_CODING_AGENT_DIR` for each launch: the temporary state above comes from
+`pnpm electron:run` and `dev:agent`, not from the Playwright configs, and a shared profile collides
+with the user's single-instance lock.
 
 ## Regression scope
 
