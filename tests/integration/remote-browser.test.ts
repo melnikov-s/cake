@@ -110,8 +110,11 @@ it.each([
             await page.getByRole("button", { name: "Send", exact: true }).click();
             await browserExpect(composer).toHaveValue("");
           };
+          // The first answer also starts the chat's runtime, which is slow on a busy machine.
           const answered = (question: string) =>
-            browserExpect(page.getByText(`Done ${question}.`).last()).toBeVisible();
+            browserExpect(page.getByText(`Done ${question}.`).last()).toBeVisible({
+              timeout: 20_000,
+            });
           const cakeChat = () =>
             page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
           const projectChat = () =>

@@ -493,10 +493,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     )
       throw new Error(imageInputUnsupportedMessage);
     const attachments = outgoingAttachments(input.attachments);
-    if (this.props.configuration.deferredNewSession?.() && this.props.startSession)
-      return this.props.startSession({ ...input, attachments });
-    const active = await this.prepareForCommand();
+    const start = () => this.props.startSession!({ ...input, attachments });
+    if (this.startsOnSend) return start();
+    const active = await this.prepareForCommand({ orUnstarted: true });
     if (!active) return false;
+    if (this.startsOnSend) return start();
     const delivery = this.admissionDelivery(input);
     const command =
       delivery === "steer"
@@ -565,12 +566,18 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   /** Restores the session if needed; commands do not acquire a transcript reader. */
-  async prepareForCommand() {
+  async prepareForCommand(options?: { orUnstarted: boolean }) {
     if (!(await this.props.ensureSessionActive())) return false;
-    return this.waitForRuntime();
+    return this.waitForRuntime(options?.orUnstarted);
   }
 
-  private waitForRuntime(): Promise<boolean> {
+  /** Its first message starts this session, so no runtime exists before that. */
+  private get startsOnSend() {
+    return Boolean(this.props.configuration.deferredNewSession?.() && this.props.startSession);
+  }
+
+  /** `orUnstarted` also ends the wait when Cake learns that the session was never started. */
+  private waitForRuntime(orUnstarted = false): Promise<boolean> {
     if (this.model.readyForCommands) return Promise.resolve(true);
     if (this.signal.aborted) return Promise.resolve(false);
     const error = this.model.lifecycleError ?? this.model.observationError;
@@ -590,7 +597,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       const dispose = reactiveEffect(() => {
         const error = this.model.lifecycleError ?? this.model.observationError;
         if (error) queueMicrotask(() => finish(false, error));
-        else if (this.model.readyForCommands) queueMicrotask(() => finish(true));
+        else if (this.model.readyForCommands || (orUnstarted && this.startsOnSend))
+          queueMicrotask(() => finish(true));
       });
     });
   }

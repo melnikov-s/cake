@@ -4,6 +4,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { afterEach, expect, it, vi } from "vitest";
 import { applySnapshot, toSnapshot } from "r-state-tree";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { CakeChatSummary } from "../../../src/contracts/cake-chats/cake-chat-data";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
@@ -201,4 +202,24 @@ it("disposal aborts the exact lookup and prevents late catalog or selection comm
   expect(fixture.models.cakeChatCatalog.sessions).toHaveLength(0);
   expect(open).not.toHaveBeenCalled();
   fixture.models[Symbol.dispose]();
+});
+
+it("starts an unused chat with a message sent before the exact lookup answered", async () => {
+  const lookup = Promise.withResolvers<CakeChatSummary>();
+  const start = vi.fn<Client["cakeChats"]["start"]>(async () =>
+    TurnId.make("00000000-0000-4000-8000-000000000001"),
+  );
+  using fixture = createRendererStoreFixture({
+    client: { cakeChats: { lookup: () => lookup.promise, start } },
+  });
+  const collection = fixture.root.cakeChatCollectionStore;
+  const chat = collection.registry.load(CAKE_CHAT_SESSION_ID).conversationSessionStore.chatStore;
+  chat.setDraft("First message");
+  const sent = chat.submit("First message");
+  await new Promise((done) => setTimeout(done));
+  expect(start).not.toHaveBeenCalled();
+  lookup.resolve({ ...summary, unstarted: true, messageCount: 0 });
+  await sent;
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(start.mock.calls[0]?.[0]).toMatchObject({ text: "First message" });
 });
