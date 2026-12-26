@@ -1,0 +1,47 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import {
+  failurePage,
+  loginPage,
+  signInPageColors,
+} from "../../../../src/services/remote-access/signInPages";
+
+const login = () =>
+  loginPage({
+    clientId: 'client"><script>',
+    origin: "https://laptop.tailnet.ts.net",
+    nonce: "login-nonce",
+    styleNonce: "style-nonce",
+  });
+
+it("uses the same colors as Cake's light and dark themes", () => {
+  const css = readFileSync("src/renderer/styles.css", "utf8");
+  for (const theme of ["light", "dark"] as const) {
+    const block = css.slice(css.indexOf(`:root[data-theme="${theme}"]`)).split("}")[0];
+    for (const [name, value] of Object.entries(signInPageColors[theme]))
+      expect(block).toContain(`\n  --${name}: ${value};`);
+  }
+});
+
+it("allows only Google's script and the page's own styles", () => {
+  for (const { html, contentSecurityPolicy } of [login(), failurePage("rejected")]) {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
+    expect(contentSecurityPolicy).toContain(
+      `'sha256-${createHash("sha256").update(style).digest("base64")}'`,
+    );
+    expect(contentSecurityPolicy).toContain("default-src 'none'");
+    // Style attributes, for the logo in Google's button, are the only inline exception.
+    expect(contentSecurityPolicy.replace("style-src-attr 'unsafe-inline'", "")).not.toContain(
+      "unsafe-",
+    );
+    expect(html).not.toMatch(/ style="| on[a-z]+="/);
+  }
+  expect(login().contentSecurityPolicy).toContain(
+    "script-src https://accounts.google.com/gsi/client;",
+  );
+  expect(login().html).toContain('data-client_id="client&quot;>&lt;script>"');
+  expect(failurePage("rejected").contentSecurityPolicy).not.toContain("unsafe-");
+  expect(failurePage("rejected").html).not.toContain("<script");
+  expect(failurePage("rejected").contentSecurityPolicy).not.toContain("script-src");
+});

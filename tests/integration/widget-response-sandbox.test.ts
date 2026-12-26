@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
-import { connect } from "node:net";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -17,80 +14,8 @@ import {
   revokeInlineWidget,
 } from "../../src/services/widgets/inline-widget-document-registry";
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
+import { httpsProxy } from "./fixtures/https-proxy";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
-
-// Deliberately preserve browser Host, Origin and cookies, including for upgrades.
-// The only optional mutation recreates the old widget response, not an auth bypass.
-async function httpsProxy() {
-  const [key, cert] = await Promise.all([
-    readFile(join(import.meta.dirname, "fixtures/preview-localhost.key")),
-    readFile(join(import.meta.dirname, "fixtures/preview-localhost.crt")),
-  ]);
-  let port = 0;
-  let stripSandbox = false;
-  const proxy = createHttpsServer({ key, cert }, (incoming, outgoing) => {
-    const upstream = httpRequest(
-      {
-        hostname: "127.0.0.1",
-        port,
-        path: incoming.url,
-        method: incoming.method,
-        headers: incoming.headers,
-      },
-      (response) => {
-        const headers = { ...response.headers };
-        if (stripSandbox && incoming.url?.startsWith("/widget-assets/document/")) {
-          const csp = headers["content-security-policy"];
-          if (typeof csp === "string")
-            headers["content-security-policy"] = csp
-              .split(";")
-              .filter((directive) => !/^\s*sandbox\b/.test(directive))
-              .join(";");
-        }
-        outgoing.writeHead(response.statusCode ?? 502, headers);
-        response.pipe(outgoing);
-      },
-    );
-    upstream.on("error", () => outgoing.destroy());
-    incoming.pipe(upstream);
-  });
-  const tunnels = new Set<ReturnType<typeof connect>>();
-  proxy.on("upgrade", (incoming, socket, head) => {
-    const upstream = connect(port, "127.0.0.1");
-    tunnels.add(upstream);
-    upstream.once("connect", () => {
-      upstream.write(
-        `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}\r\n`,
-      );
-      if (head.length) upstream.write(head);
-      socket.pipe(upstream).pipe(socket);
-    });
-    socket.on("error", () => upstream.destroy());
-    upstream.on("error", () => socket.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => {
-      socket.destroy();
-      tunnels.delete(upstream);
-    });
-  });
-  await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
-  const address = proxy.address();
-  assert.ok(address && typeof address !== "string");
-  return {
-    origin: `https://127.0.0.1:${address.port}`,
-    route: (backendPort: number) => {
-      port = backendPort;
-    },
-    stripSandbox: (enabled: boolean) => {
-      stripSandbox = enabled;
-    },
-    close: async () => {
-      for (const tunnel of tunnels) tunnel.destroy();
-      proxy.closeAllConnections();
-      await new Promise<void>((done) => proxy.close(() => done()));
-    },
-  };
-}
 
 // Run the same probes in an approved host, an old-style top-level widget, and
 // a sandboxed top-level widget. A broken cookie/proxy/RPC cannot look like a fix.
@@ -170,8 +95,26 @@ it.live(
         await writeFile(join(directory, "assets/host.js"), hostScript(compiled.token));
         await writeFile(join(directory, "assets/private.js"), "authenticated Cake data");
       });
-      const proxy = yield* Effect.acquireRelease(Effect.promise(httpsProxy), (value) =>
-        Effect.promise(() => value.close()),
+      // The only mutation recreates the old widget response, not an auth bypass.
+      let stripSandbox = false;
+      const proxy = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          httpsProxy({
+            rewriteResponse: (request, headers) => {
+              const csp = headers["content-security-policy"];
+              if (
+                stripSandbox &&
+                request.url?.startsWith("/widget-assets/document/") &&
+                typeof csp === "string"
+              )
+                headers["content-security-policy"] = csp
+                  .split(";")
+                  .filter((directive) => !/^\s*sandbox\b/.test(directive))
+                  .join(";");
+            },
+          }),
+        ),
+        (value) => Effect.promise(() => value.close()),
       );
       let nonce = "";
       const auth = makeGoogleRemoteAccess({
@@ -239,7 +182,7 @@ it.live(
           page.setDefaultTimeout(10_000);
           // Negative control: stripping only the response sandbox reproduces the
           // original authority leak, without changing the shared source checkout.
-          proxy.stripSandbox(true);
+          stripSandbox = true;
           expect((await page.goto(widgetUrl))?.status()).toBe(200);
           await page.waitForFunction(() => !!document.body.dataset.authority);
           const leaked = JSON.parse(
@@ -251,7 +194,7 @@ it.live(
             exit: { _tag: "Success", value: directory },
           });
 
-          proxy.stripSandbox(false);
+          stripSandbox = false;
           const response = await page.goto(widgetUrl);
           expect(response?.status()).toBe(200);
           expect(await response?.headerValue("content-security-policy")).toMatch(

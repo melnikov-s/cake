@@ -22,6 +22,8 @@ import { RendererRequestCoordinator } from "../services/renderer-requests/Render
 import type { PreviewLeases } from "../services/browser/PreviewLeases";
 import type { GoogleRemoteAccess } from "../services/remote-access/GoogleRemoteAccess";
 
+const unexpectedOrigin = "Unexpected Origin";
+
 export const NetworkListenerOptions = Schema.Struct({
   browserAssetsDirectory: Schema.optionalKey(Schema.NonEmptyString),
   bind: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(253))),
@@ -141,6 +143,10 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             const hostname = bracketHost(new URL(`http://${authority}`).hostname);
             return `http://${hostname}:${editorPort}`;
           });
+    const isGoogleCallback = (request: IncomingMessage) =>
+      authentication !== undefined &&
+      request.method === "POST" &&
+      request.url === "/auth/google/callback";
     const refusal = (request: IncomingMessage, upgrade: boolean): string | undefined => {
       const names = request.rawHeaders
         .filter((_value, index) => index % 2 === 0)
@@ -157,14 +163,14 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
       const host = request.headers.host?.toLowerCase();
       if (!host || !hosts.includes(host)) return "Unexpected Host";
       const origin = request.headers.origin;
-      // GIS redirect posts come from Google. Only this exact callback may cross origins;
-      // its browser-bound nonce and Google's double-submit token are checked before login.
+      // Google posts the sign-in result from accounts.google.com/gsi/transform. That page sets a
+      // no-referrer policy, so browsers send Origin:null. Any site can send null too, so it proves
+      // nothing. It is safe here because this callback never trusts Origin: it needs the HttpOnly
+      // nonce cookie, the same nonce in a Google-signed token, and Google's double-submit token.
       if (
-        authentication &&
         !upgrade &&
-        request.method === "POST" &&
-        request.url === "/auth/google/callback" &&
-        origin === "https://accounts.google.com"
+        isGoogleCallback(request) &&
+        (origin === "https://accounts.google.com" || origin === "null")
       )
         return undefined;
       // Opaque sandbox frames send Origin:null for fonts. Only a live exact resource
@@ -200,7 +206,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             directEditorOrigins.includes(origin) ||
             !origins.includes(origin)
       )
-        return "Unexpected Origin";
+        return unexpectedOrigin;
       return undefined;
     };
     const serveApplication = (request: IncomingMessage, response: ServerResponse) => {
@@ -305,6 +311,10 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           response.setHeader("X-Content-Type-Options", "nosniff");
           response.setHeader("Cache-Control", "no-store");
           if (denied) {
+            if (denied === unexpectedOrigin && isGoogleCallback(request)) {
+              authentication?.rejectCallback(response);
+              return;
+            }
             response.writeHead(403);
             response.end(denied);
             return;

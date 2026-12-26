@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { OAuth2Client } from "google-auth-library";
 import { Option, Schema } from "effect";
+import { failurePage, loginPage, type SignInFailure } from "./signInPages";
 
 const loginCookie = "__Host-cake-login";
 const sessionCookie = "__Host-cake-session";
@@ -53,8 +54,18 @@ const equal = (a: string | undefined, b: string | undefined) =>
   timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const setCookie = (name: string, value: string, seconds: number, sameSite: "Lax" | "None") =>
   `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${seconds}`;
-const escapeAttribute = (value: string) =>
-  value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const securityHeaders = (response: ServerResponse) => {
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+};
+const refuseSignIn = (response: ServerResponse, failure: SignInFailure, status = 403) => {
+  const { html, contentSecurityPolicy } = failurePage(failure);
+  response.writeHead(status, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": contentSecurityPolicy,
+  });
+  response.end(html);
+};
 
 /** Listener-owned authentication boundary. Registries are authoritative ephemeral login/session
  * state, not caches. Restart/disable revokes all sessions. Socket lifetime follows its session.
@@ -108,16 +119,18 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
   };
   const deny = (response: ServerResponse, status = 403) => {
     response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
-    response.end(
-      "Sign-in denied. Ask the host owner to check the allowed Google accounts, then sign in again.",
-    );
+    response.end("Sign-in required");
   };
 
   return {
+    /** Answers a callback that failed Origin validation, without reading it or the sign-in state. */
+    rejectCallback(response: ServerResponse) {
+      securityHeaders(response);
+      refuseSignIn(response, "rejected");
+    },
     /** Invoked after exact Host/Origin validation, before ANY application route. */
     async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
-      response.setHeader("Referrer-Policy", "no-referrer");
-      response.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      securityHeaders(response);
       if (request.url === "/auth/login" && request.method === "GET") {
         for (const [id, expires] of flows) if (expires <= now()) flows.delete(id);
         // Abandoned anonymous flows must not lock everyone else out of sign-in.
@@ -129,14 +142,15 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
           "Set-Cookie",
           setCookie(loginCookie, nonce, flowLifetime / 1000, "None"),
         );
+        const { html, contentSecurityPolicy } = loginPage({
+          clientId: options.clientId,
+          origin: options.origin,
+          nonce,
+          styleNonce: token(),
+        });
         response.setHeader("Content-Type", "text/html; charset=utf-8");
-        response.setHeader(
-          "Content-Security-Policy",
-          "default-src 'none'; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; connect-src https://accounts.google.com/gsi/; style-src https://accounts.google.com/gsi/style; base-uri 'none'; form-action https://accounts.google.com 'self'; frame-ancestors 'none'",
-        );
-        response.end(
-          `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to Cake</title><body><main><h1>Sign in to Cake</h1><script src="https://accounts.google.com/gsi/client" async></script><div id="g_id_onload" data-client_id="${escapeAttribute(options.clientId)}" data-login_uri="${escapeAttribute(options.origin)}/auth/google/callback" data-ux_mode="redirect" data-nonce="${nonce}" data-auto_prompt="false"></div><div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large"></div></main></body></html>`,
-        );
+        response.setHeader("Content-Security-Policy", contentSecurityPolicy);
+        response.end(html);
         return true;
       }
       if (request.url === "/auth/google/callback" && request.method === "POST") {
@@ -145,13 +159,14 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
         // Single-use browser-bound nonce plus Google's required double-submit CSRF check.
         if (nonce) flows.delete(nonce);
         response.setHeader("Set-Cookie", setCookie(loginCookie, "", 0, "None"));
+        if (!nonce || !expires || expires <= now()) {
+          refuseSignIn(response, "expired");
+          return true;
+        }
         if (
-          !nonce ||
-          !expires ||
-          expires <= now() ||
           request.headers["content-type"]?.split(";")[0] !== "application/x-www-form-urlencoded"
         ) {
-          deny(response);
+          refuseSignIn(response, "rejected");
           return true;
         }
         try {
@@ -161,7 +176,7 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
             const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             size += bytes.byteLength;
             if (size > 16384) {
-              deny(response, 413);
+              refuseSignIn(response, "rejected", 413);
               return true;
             }
             chunks.push(bytes);
@@ -172,25 +187,25 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
             body.getAll("credential").length !== 1 ||
             !equal(cookie(request, "g_csrf_token"), body.get("g_csrf_token") ?? undefined)
           ) {
-            deny(response);
+            refuseSignIn(response, "rejected");
             return true;
           }
           const identity = Schema.decodeUnknownOption(Identity)(
             await verifyIdentity(body.get("credential") ?? ""),
           );
           if (Option.isNone(identity) || !equal(identity.value.nonce, nonce)) {
-            deny(response);
+            refuseSignIn(response, "rejected");
             return true;
           }
           const email = identity.value.email.toLowerCase();
           if (!allowed.has(email)) {
-            deny(response);
+            refuseSignIn(response, "account");
             return true;
           }
           await options.bindAccount({ email, subject: identity.value.sub });
           // Authorization may have changed while Google verification/durable binding was pending.
           if (!allowed.has(email) || response.destroyed) {
-            deny(response);
+            refuseSignIn(response, "account");
             return true;
           }
           const previous = cookie(request, sessionCookie);
@@ -211,7 +226,7 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
           redirect(response, "/");
         } catch {
           // Never return Google's token, account details, or verifier error to public clients.
-          deny(response);
+          refuseSignIn(response, "rejected");
         }
         return true;
       }

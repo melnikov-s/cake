@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  request as httpRequest,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type RequestListener,
+} from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { connect } from "node:net";
+import { join } from "node:path";
+
+/** A local HTTPS server with the self-signed test certificate. */
+export async function httpsServer(listener: RequestListener) {
+  const [key, cert] = await Promise.all([
+    readFile(join(import.meta.dirname, "preview-localhost.key")),
+    readFile(join(import.meta.dirname, "preview-localhost.crt")),
+  ]);
+  const server = createHttpsServer({ key, cert }, listener);
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return {
+    server,
+    port: address.port,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    },
+  };
+}
+
+/** Preserves the browser's Host, Origin and cookies, including for upgrades. */
+export async function httpsProxy(
+  options: {
+    onRequest?: (request: IncomingMessage) => void;
+    rewriteResponse?: (request: IncomingMessage, headers: IncomingHttpHeaders) => void;
+  } = {},
+) {
+  let port = 0;
+  const { server, ...listening } = await httpsServer((incoming, outgoing) => {
+    options.onRequest?.(incoming);
+    const upstream = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: incoming.url,
+        method: incoming.method,
+        headers: incoming.headers,
+      },
+      (response) => {
+        const headers = { ...response.headers };
+        options.rewriteResponse?.(incoming, headers);
+        outgoing.writeHead(response.statusCode ?? 502, headers);
+        response.pipe(outgoing);
+      },
+    );
+    upstream.on("error", () => outgoing.destroy());
+    incoming.pipe(upstream);
+  });
+  const tunnels = new Set<ReturnType<typeof connect>>();
+  server.on("upgrade", (incoming, socket, head) => {
+    const upstream = connect(port, "127.0.0.1");
+    tunnels.add(upstream);
+    upstream.once("connect", () => {
+      upstream.write(
+        `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}\r\n`,
+      );
+      if (head.length) upstream.write(head);
+      socket.pipe(upstream).pipe(socket);
+    });
+    socket.on("error", () => upstream.destroy());
+    upstream.on("error", () => socket.destroy());
+    socket.on("close", () => upstream.destroy());
+    upstream.on("close", () => {
+      socket.destroy();
+      tunnels.delete(upstream);
+    });
+  });
+  return {
+    origin: `https://127.0.0.1:${listening.port}`,
+    route: (backendPort: number) => {
+      port = backendPort;
+    },
+    close: async () => {
+      for (const tunnel of tunnels) tunnel.destroy();
+      await listening.close();
+    },
+  };
+}

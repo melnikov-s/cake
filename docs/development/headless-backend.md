@@ -99,9 +99,19 @@ only through host desktop controls, not network RPC. Approved accounts neverthel
 full agent execution authority, so they must be trusted with the host itself.
 
 The authentication boundary runs before all application assets, resource routes and RPC
-upgrades. Only the minimal Google login page and callback are public. Exact Host/Origin
-checks remain in force; Google cross-origin POST is admitted only on the exact callback
-and still requires the nonce/CSRF checks. Editor and preview endpoints are refused on
+upgrades. Only the Google login page, the callback and its failure pages are public. Exact
+Host/Origin checks remain in force, with one exception: a POST to exactly
+`/auth/google/callback` may also carry `Origin: https://accounts.google.com` or
+`Origin: null`. Google's `/gsi/transform` page posts the result with a `no-referrer` policy,
+so browsers send `null`. Any site can send `null`, so the callback never relies on Origin: it
+requires the HttpOnly nonce cookie, the same nonce in the Google-signed token, and Google's
+CSRF token. `google-sign-in-browser.test.ts` checks this in Chromium against local stand-ins
+for Google. A post from another site that sends `null` can end a sign-in in progress in that
+browser, but cannot complete one; the person starts again.
+
+A failed sign-in shows whether the account is not approved, the sign-in expired or was
+already used, or Cake could not verify it, with **Try again**. These pages never name the
+approved accounts or the host. Other refused requests keep plain-text responses. Editor and preview endpoints are refused on
 this listener, and no separate browser-editor listener is acquired. Native remote
 Electron authentication through this Google browser-cookie flow is not supported.
 

@@ -134,6 +134,7 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
     assert.ok(nonce);
     return { nonce, cookie: `__Host-cake-login=${nonce}; g_csrf_token=csrf-test` };
   });
+  // Google's page posts with Origin:null; google-sign-in-browser.test.ts proves that in Chromium.
   const complete = (
     flow: { nonce: string; cookie: string },
     claims = {},
@@ -148,7 +149,7 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
     };
     return send("/auth/google/callback", {
       method: "POST",
-      origin: extras.origin ?? "https://accounts.google.com",
+      origin: extras.origin ?? "null",
       cookie: extras.cookie ?? flow.cookie,
       body: new URLSearchParams({
         credential: extras.credential ?? "valid-test-token",
@@ -310,4 +311,91 @@ it.live(
       expect(reply.body).not.toContain("private-details");
       expect(reply.cookies.some((value) => value.startsWith("__Host-cake-session="))).toBe(false);
     }),
+);
+
+it.live(
+  "refuses forged, missing, mismatched and replayed callbacks whatever Origin they carry",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      for (const callbackOrigin of ["null", "https://accounts.google.com", origin]) {
+        const refused = Effect.fn(function* (heading: string, reply: Effect.Effect<Reply>) {
+          const { status, body, cookies } = yield* reply;
+          expect(status).toBe(403);
+          expect(body).toContain(`<h1>${heading}</h1>`);
+          expect(body).toContain('href="/auth/login">Try again</a>');
+          for (const secret of ["gmail.com", host, "127.0.0.1", clientId])
+            expect(body).not.toContain(secret);
+          expect(cookies.some((value) => value.startsWith("__Host-cake-session="))).toBe(false);
+        });
+        const from = { origin: callbackOrigin };
+        const unverified = "Cake couldn’t verify this sign-in";
+        const expired = "This sign-in has expired";
+        yield* refused(
+          unverified,
+          f.complete(yield* f.begin(), {}, { ...from, credential: "forged-token" }),
+        );
+        yield* refused(unverified, f.complete(yield* f.begin(), {}, { ...from, csrf: "wrong" }));
+        yield* refused(unverified, f.complete(yield* f.begin(), { nonce: "other-browser" }, from));
+        yield* refused(
+          "This account can’t open Cake",
+          f.complete(yield* f.begin(), { email: "other@gmail.com" }, from),
+        );
+        yield* refused(
+          expired,
+          f.complete(yield* f.begin(), {}, { ...from, cookie: "g_csrf_token=csrf-test" }),
+        );
+        yield* refused(
+          expired,
+          f.send("/auth/google/callback", { method: "POST", origin: callbackOrigin }),
+        );
+        const used = yield* f.begin();
+        expect((yield* f.complete(used, {}, from)).status).toBe(303);
+        yield* refused(expired, f.complete(used, {}, from));
+      }
+    }),
+);
+
+it.live("accepts Origin:null only for POST on the exact Google callback and exact Host", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const cookie = yield* f.signIn();
+    for (const [method, path] of [
+      ["GET", "/"],
+      ["GET", "/auth/login"],
+      ["GET", "/auth/google/callback"],
+      ["PUT", "/auth/google/callback"],
+      ["POST", "/auth/google/callback/"],
+      ["POST", "/auth/google/callback?next=/"],
+      ["POST", "/auth/logout"],
+      ["POST", "/rpc"],
+    ] as const) {
+      const reply = yield* f.send(path, { method, cookie, origin: "null" });
+      expect([method, path, reply.status, reply.body]).toEqual([
+        method,
+        path,
+        403,
+        "Unexpected Origin",
+      ]);
+    }
+    expect(
+      yield* rawClient(`ws://127.0.0.1:${f.port}/rpc`, {
+        origin: "null",
+        headers: { Host: host, Cookie: cookie },
+      }).pipe(Effect.flip),
+    ).toBeInstanceOf(Error);
+    expect(
+      (yield* f.send("/auth/google/callback", {
+        method: "POST",
+        origin: "null",
+        host: "evil.example",
+      })).body,
+    ).toBe("Unexpected Host");
+    // Another site's request leaves a sign-in in progress untouched.
+    const flow = yield* f.begin();
+    const crossSite = yield* f.complete(flow, {}, { origin: "https://evil.example" });
+    expect(crossSite.status).toBe(403);
+    expect(crossSite.body).toContain("Cake couldn’t verify this sign-in");
+    expect((yield* f.complete(flow)).status).toBe(303);
+  }),
 );
