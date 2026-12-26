@@ -793,6 +793,7 @@ export const ManagedWorktreesLive: Layer.Layer<
                       return inspected;
                     }),
                   );
+                  if (decision.source) yield* options.beforeRemoval ?? Effect.void;
                   yield* options.admit ?? Effect.void;
                   if (decision.source) {
                     const current = yield* checkRetirement(record);

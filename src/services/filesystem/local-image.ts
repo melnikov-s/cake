@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname, isAbsolute, resolve } from "node:path";
-import { expandHomePath } from "./local-path";
+import { expandHomePath, pathSpellings } from "./local-path";
 
 // Cake shows every image through an <img> element. Browsers run no scripts and
 // load no external resources for SVG in that context, so SVG is as safe as PNG.
@@ -52,26 +52,31 @@ export async function readLocalImage(target: string) {
 
 /**
  * Reads an image an agent referenced. Agents write relative paths against their own
- * working directory, so relative paths try each candidate directory in order. A miss
- * names every absolute path tried, so the placeholder shows where Cake looked.
+ * working directory, so relative paths try each candidate directory in order. An image whose
+ * checkout Cake deleted is read from the copy at `savedCopy`. A miss names every absolute path
+ * tried, so the placeholder shows where Cake looked.
  */
 export async function readReferencedImage(
   path: string,
   directories: ReadonlyArray<string | undefined>,
+  savedCopy: (path: string) => string,
 ) {
-  const expanded = expandHomePath(path);
-  const candidates = isAbsolute(expanded)
-    ? [expanded]
-    : [
-        ...new Set(
-          directories.flatMap((directory) => (directory ? [resolve(directory, expanded)] : [])),
-        ),
-      ];
+  const candidates = [
+    ...new Set(
+      pathSpellings(expandHomePath(path)).flatMap((spelling) =>
+        isAbsolute(spelling)
+          ? [resolve(spelling)]
+          : directories.flatMap((directory) => (directory ? [resolve(directory, spelling)] : [])),
+      ),
+    ),
+  ];
   for (const candidate of candidates) {
-    try {
-      return await readLocalImage(candidate);
-    } catch (cause) {
-      if (!(cause instanceof ImageNotFound)) throw cause;
+    for (const target of [candidate, savedCopy(candidate)]) {
+      try {
+        return await readLocalImage(target);
+      } catch (cause) {
+        if (!(cause instanceof ImageNotFound)) throw cause;
+      }
     }
   }
   const [only, ...others] = candidates;

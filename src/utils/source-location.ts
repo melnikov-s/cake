@@ -5,6 +5,11 @@ import {
   type SourceRange,
 } from "../contracts/editor/source-location";
 
+/** Matches web-style hrefs that must never be treated as workspace file paths. */
+export const nonPathHref = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
+/** A file named in prose, which Cake shows as a link. */
+export const bareSourceReference =
+  /(^|[\s(])((?:[^\s/:#()[\],]+\/)*[^\s/:#()[\],]+\.[a-z](?:[a-z0-9._+-]*[a-z0-9_+-])?(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?(?:,L\d+(?:-L?\d+)?)*)?)(?=$|[\s),.;!?])/gi;
 const webReference = /^(?:(?:https?|mailto|file|data|javascript|vscode):|\/\/|#)/i;
 const sourcePath = /^(?!\.\.?$)(?:\/|[a-z]:\/)?(?:[^\s/:#]+\/)*[^\s/:#]+\.[a-z][a-z0-9._+-]*$/i;
 const lineRangeReference = /^L(\d+)(?:-L?(\d+))?$/;
@@ -133,4 +138,17 @@ export function formatSourceLocation(location: SourceLocation): string {
   if (end && end.line !== start.line) return `${location.path}#${formatLineRange(range)}`;
   const column = start.column === undefined ? "" : `:${start.column + 1}`;
   return `${location.path}:${start.line + 1}${column}`;
+}
+
+/** `file:///tmp/a.png` becomes `/tmp/a.png`; other targets are returned unchanged. */
+export function localPathFromFileUrl(target: string) {
+  if (!/^file:\/\//i.test(target)) return target;
+  try {
+    const url = new URL(target);
+    return url.hostname && url.hostname !== "localhost"
+      ? undefined
+      : decodeURIComponent(url.pathname);
+  } catch {
+    return undefined;
+  }
 }

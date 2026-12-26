@@ -1,3 +1,4 @@
+import { noLinkedImages } from "../helpers/fakes/linkedImages";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -131,6 +132,7 @@ it.each([
               ? Stream.make(sessionId)
               : Stream.empty,
         }),
+        noLinkedImages(),
         fakeClientEvents(),
         fakeRendererRequestCoordinator(),
         Layer.succeed(ProjectSessionConfiguration, {

@@ -8,6 +8,7 @@ import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { coordinationStorageHarness } from "./coordinationStorageHarness";
+import { noLinkedImages } from "../../helpers/fakes/linkedImages";
 import { modelPresetPromptsTestLayer } from "./modelPresetPrompts";
 
 /** Shared agent controls for session tests; unexpected external calls fail loudly. */
@@ -19,6 +20,7 @@ export const AgentControlTestLive = Layer.mergeAll(
   SessionCoordination.layer.pipe(
     Layer.provide(Layer.suspend(() => coordinationStorageHarness().layer)),
   ),
+  noLinkedImages(),
   Layer.mock(PiSettings, {}),
   Layer.mock(McpSettings, {}),
   Layer.mock(WidgetPackages, { directory: "/test/widgets" }),

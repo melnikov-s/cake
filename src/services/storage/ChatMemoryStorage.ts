@@ -207,6 +207,8 @@ export class ChatMemoryStorage extends Context.Service<
     readonly turns: (scope: ChatScope, turnIds: readonly string[]) => Result<readonly string[]>;
     /** Saved dialogue of a session, to show when the session itself is gone. */
     readonly sourceMessages: (sessionId: string) => Result<readonly ChatMessage[]>;
+    /** Every message in any permanent chat, also between agents, whose text contains this. */
+    readonly textsContaining: (text: string) => Result<readonly string[]>;
     /** The subject of every message that its session gave an ID, over all sessions of the chat or
      * side chat, oldest first. */
     readonly placements: (scope: ChatScope) => Result<readonly ChatPlacement[]>;
@@ -1046,6 +1048,12 @@ function makeOperations(db: DatabaseSync) {
          ORDER BY m.created_at, m.id`,
         sessionId,
       ).map((row) => decodeMessage(row)),
+    textsContaining: (text: string) =>
+      all(
+        `SELECT text FROM messages WHERE instr(text, ?1)
+         UNION ALL SELECT text FROM agent_messages WHERE instr(text, ?1)`,
+        text,
+      ).map(({ text }) => String(text)),
     placements: (scope: ChatScope): readonly ChatPlacement[] =>
       all(
         `SELECT m.message_id AS messageId, m.source_session_id AS sourceSessionId,
@@ -1238,6 +1246,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         userMessages: effect("userMessages"),
         turns: effect("turns"),
         sourceMessages: effect("sourceMessages"),
+        textsContaining: effect("textsContaining"),
         placements: effect("placements"),
         activity: effect("activity"),
         sideChatMessages: effect("sideChatMessages"),

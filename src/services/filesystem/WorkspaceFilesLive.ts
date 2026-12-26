@@ -9,7 +9,9 @@ import { cakeChatSideChatParentId } from "../../contracts/cake-chats/cake-chat-i
 import { WorkspaceFileError } from "../../contracts/filesystem/workspace-files-errors";
 import { WorkspaceFiles } from "./WorkspaceFiles";
 import { prepareFileLocation } from "./file-location";
-import { readReferencedImage } from "./local-image";
+import { isImagePath, readReferencedImage } from "./local-image";
+import { expandHomePath } from "./local-path";
+import { SavedImages } from "./SavedImages";
 import {
   cakeChatScratchDirectory,
   cakeChatSessionDirectory,
@@ -60,6 +62,7 @@ export const makeWorkspaceFilesLive = (agentDirectory: string, cakeChatDirectory
     WorkspaceFiles,
     Effect.gen(function* () {
       const access = yield* ProjectAccess;
+      const savedImages = yield* SavedImages;
 
       const requireAllowed = (workingDirectory: string) =>
         access.isAllowed(workingDirectory).pipe(
@@ -144,7 +147,7 @@ export const makeWorkspaceFilesLive = (agentDirectory: string, cakeChatDirectory
         ];
         if (!request.workspacePath && !request.projectPath) directories.push(homedir());
         return yield* Effect.tryPromise({
-          try: () => readReferencedImage(request.path, directories),
+          try: () => readReferencedImage(request.path, directories, savedImages.copyOf),
           catch: (cause) => workspaceFilesError("readImage", cause),
         });
       });
@@ -164,7 +167,26 @@ export const makeWorkspaceFilesLive = (agentDirectory: string, cakeChatDirectory
             try: (signal) =>
               prepareFileLocation({ ...request, originatingDirectory, authorDirectories }, signal),
             catch: (cause) => workspaceFilesError("prepareFileLocation", cause),
-          });
+          }).pipe(
+            Effect.catch((error) => {
+              const { path } = request.location;
+              if (!isImagePath(path)) return Effect.fail(error);
+              return Effect.tryPromise(() =>
+                readReferencedImage(
+                  path,
+                  [...authorDirectories, originatingDirectory],
+                  savedImages.copyOf,
+                ),
+              ).pipe(
+                Effect.map((image) => ({
+                  viewer: "image" as const,
+                  path: resolve(originatingDirectory, expandHomePath(path)),
+                  ...image,
+                })),
+                Effect.mapError(() => error),
+              );
+            }),
+          );
         }),
         readFile: readWorkspaceFile,
         readImage,

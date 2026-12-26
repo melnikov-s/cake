@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -1415,6 +1415,119 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       expect((await git(record.worktreePath, "rev-parse", "HEAD")).stdout.trim()).toBe(source);
     },
   );
+
+  describe("a landed checkout with output from the project's tools", () => {
+    /** Landed, with all four generated items. `node_modules` is a link to the main checkout's. */
+    const landedWithOutput = async () => {
+      const repo = await repository();
+      await writeFile(
+        join(repo, ".gitignore"),
+        "node_modules\nout/\ntest-results/\n.visual-captures/\n.env\n*.log\n",
+      );
+      await commitAll(repo, "ignore output");
+      await mkdir(join(repo, "node_modules", "package"), { recursive: true });
+      await writeFile(join(repo, "node_modules", "package", "index.js"), "installed\n");
+      const outside = await mkdtemp(join(tmpdir(), "cake-worktree-outside-"));
+      directories.push(outside);
+      await writeFile(join(outside, "kept.txt"), "not generated\n");
+      const worktrees = service();
+      const { worktreePath, branch } = await worktrees.create(repo);
+      await writeFile(join(worktreePath, "feature.ts"), "feature\n");
+      await commitAll(worktreePath, "feature");
+      await expect(
+        worktrees.land(worktreePath, { request: { strategy: "preserve" } }),
+      ).resolves.toMatchObject({ outcome: "landed" });
+      for (const folder of ["out", "test-results", ".visual-captures"]) {
+        await mkdir(join(worktreePath, folder, "nested"), { recursive: true });
+        await writeFile(join(worktreePath, folder, "nested", "file"), "generated\n");
+      }
+      await symlink(outside, join(worktreePath, "out", "linked"));
+      await symlink(join(repo, "node_modules"), join(worktreePath, "node_modules"));
+      return { repo, outside, worktrees, worktreePath, branch };
+    };
+
+    it("is removed without following any symlink", async () => {
+      const { repo, outside, worktrees, worktreePath } = await landedWithOutput();
+      await expect(worktrees.cleanupResolved(worktreePath)).resolves.toBe(true);
+      expect(existsSync(worktreePath)).toBe(false);
+      expect(await readFile(join(repo, "node_modules", "package", "index.js"), "utf8")).toBe(
+        "installed\n",
+      );
+      expect(await readFile(join(outside, "kept.txt"), "utf8")).toBe("not generated\n");
+    });
+
+    it("is removed with an installed node_modules folder", async () => {
+      const { worktrees, worktreePath } = await landedWithOutput();
+      await rm(join(worktreePath, "node_modules"));
+      await mkdir(join(worktreePath, "node_modules", "package"), { recursive: true });
+      await writeFile(join(worktreePath, "node_modules", "package", "index.js"), "installed\n");
+      await expect(worktrees.cleanupResolved(worktreePath)).resolves.toBe(true);
+      expect(existsSync(worktreePath)).toBe(false);
+    });
+
+    it.each([
+      {
+        name: "an ignored .env",
+        add: (path: string) => writeFile(join(path, ".env"), "SECRET=1\n"),
+        message: /ignored files that Cake does not delete: \.env\./,
+      },
+      {
+        name: "a generated folder that is not at the root",
+        add: async (path: string) => {
+          await mkdir(join(path, "packages", "app", "node_modules"), { recursive: true });
+          await writeFile(join(path, "packages", "app", "node_modules", "file"), "");
+        },
+        message: /does not delete: packages\/app\/node_modules\/\./,
+      },
+      {
+        name: "an ignored file in a folder that Git also tracks",
+        add: async (path: string) => {
+          await rm(join(path, "out"), { recursive: true });
+          await mkdir(join(path, "out"));
+          await writeFile(join(path, "out", "tracked"), "tracked\n");
+          await git(path, "add", "-f", "out/tracked");
+          await git(path, "commit", "-m", "track output");
+          await writeFile(join(path, "out", ".env"), "SECRET=1\n");
+        },
+        message: /does not delete: out\/\.env\./,
+      },
+      {
+        name: "an ignored file with the name of a generated folder",
+        add: async (path: string) => {
+          await rm(join(path, "node_modules"));
+          await writeFile(join(path, "node_modules"), "not a folder\n");
+        },
+        message: /does not delete: node_modules\./,
+      },
+      {
+        name: "an untracked file",
+        add: (path: string) => writeFile(join(path, "new file.ts"), "unsaved\n"),
+        message: /unlanded work \(local changes or untracked files\): new file\.ts\./,
+      },
+      {
+        name: "a changed file",
+        add: (path: string) => writeFile(join(path, "feature.ts"), "changed\n"),
+        message: /unlanded work \(local changes or untracked files\): feature\.ts\./,
+      },
+      {
+        name: "an unlanded commit",
+        add: async (path: string) => {
+          await writeFile(join(path, "later.ts"), "later\n");
+          await commitAll(path, "later");
+        },
+        message: /unlanded work \(commits beyond its landing checkpoint\)/,
+      },
+    ])("is kept with everything in it when it also has $name", async ({ add, message }) => {
+      const { worktrees, worktreePath } = await landedWithOutput();
+      await add(worktreePath);
+      await expect(worktrees.cleanupResolved(worktreePath)).rejects.toMatchObject({
+        retentionKind: "protected",
+        message: expect.stringMatching(message),
+      });
+      expect(existsSync(join(worktreePath, "feature.ts"))).toBe(true);
+      expect(existsSync(join(worktreePath, ".visual-captures", "nested", "file"))).toBe(true);
+    });
+  });
 
   it("does not retire a squash-landed checkout after its target loses the confirmed commit", async () => {
     const repo = await repository();

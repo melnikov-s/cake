@@ -12,6 +12,7 @@ import {
   cakeChatScratchDirectory,
   cakeChatSessionDirectory,
 } from "../../../../src/services/cake-chats/cake-chat-directories";
+import { fakeSavedImages } from "../../../helpers/fakes/linkedImages";
 import { fakeProjectAccess } from "../../../helpers/fakes/projectAccess";
 
 const withFiles = (test: (root: string) => Effect.Effect<void, WorkspaceFileError>) =>
@@ -116,9 +117,12 @@ describe("file location routing", () => {
           Effect.provide(
             makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
               Layer.provide(
-                fakeProjectAccess({
-                  isAllowed: () => Effect.succeed(true),
-                }),
+                Layer.merge(
+                  fakeProjectAccess({
+                    isAllowed: () => Effect.succeed(true),
+                  }),
+                  fakeSavedImages(),
+                ),
               ),
             ),
           ),
@@ -177,7 +181,12 @@ describe("file location routing", () => {
         }).pipe(
           Effect.provide(
             makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
-              Layer.provide(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) })),
+              Layer.provide(
+                Layer.merge(
+                  fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
+                  fakeSavedImages(),
+                ),
+              ),
             ),
           ),
         ),
@@ -264,12 +273,15 @@ describe("file location routing", () => {
           Effect.provide(
             makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
               Layer.provide(
-                fakeProjectAccess({
-                  isAllowed: (path) =>
-                    Effect.succeed(
-                      path === join(root, "project") || path === join(root, "allowed"),
-                    ),
-                }),
+                Layer.merge(
+                  fakeProjectAccess({
+                    isAllowed: (path) =>
+                      Effect.succeed(
+                        path === join(root, "project") || path === join(root, "allowed"),
+                      ),
+                  }),
+                  fakeSavedImages(),
+                ),
               ),
             ),
           ),
@@ -318,7 +330,12 @@ describe("file location routing", () => {
         }).pipe(
           Effect.provide(
             makeWorkspaceFilesLive("/agent", join(root, "global-chat")).pipe(
-              Layer.provide(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) })),
+              Layer.provide(
+                Layer.merge(
+                  fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
+                  fakeSavedImages(),
+                ),
+              ),
             ),
           ),
         ),
@@ -377,7 +394,12 @@ describe("file location routing", () => {
         }).pipe(
           Effect.provide(
             makeWorkspaceFilesLive("/agent", join(root, "global-chat")).pipe(
-              Layer.provide(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) })),
+              Layer.provide(
+                Layer.merge(
+                  fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
+                  fakeSavedImages(),
+                ),
+              ),
             ),
           ),
         ),

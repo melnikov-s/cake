@@ -1,3 +1,4 @@
+import { noLinkedImages } from "../../helpers/fakes/linkedImages";
 import { DatabaseSync } from "node:sqlite";
 import { NodeFileSystem } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
@@ -180,6 +181,7 @@ const fixture = Effect.fn("Restore.fixture")(function* (
   const services = Layer.mergeAll(
     app,
     SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
+    noLinkedImages(),
     Layer.mock(Terminal, {}),
     fakeManagedWorktrees(),
     fakeSessionFamilyStorage({

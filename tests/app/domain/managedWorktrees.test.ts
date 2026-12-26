@@ -1,4 +1,6 @@
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
+import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
+import { SubagentCoordinatorLive } from "../../../src/services/subagents/SubagentCoordinator";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -92,6 +94,7 @@ const makeLayer = (options: {
   const catalogChecks = new Map<string, number>();
   return Layer.mergeAll(
     AgentControlTestLive,
+    SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
     fakeApplicationState({
       current: () => Effect.succeed(applicationState),
       snapshot: () => applicationState,

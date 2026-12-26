@@ -39,7 +39,12 @@ import {
 import { sessionLink } from "../../../contracts/conversations/message-reference";
 import { isCakeHref, parseCakeLink, todoLink } from "../../../contracts/conversations/cake-link";
 import { openCakeLink } from "../../lib/open-cake-link";
-import { parseSourceLocation } from "../../../utils/source-location";
+import {
+  bareSourceReference,
+  localPathFromFileUrl,
+  nonPathHref,
+  parseSourceLocation,
+} from "../../../utils/source-location";
 import { resolveSessionLinkReference } from "../../../contracts/project-sessions/session-reference";
 import { sessionDisplayId } from "../../lib/session-display-id";
 import { Link, type LinkProps } from "../ui/link";
@@ -58,14 +63,10 @@ import { MarkdownCodeBlock, streamingCodeMarker } from "./markdown-code-block";
 const bareCanvasReference =
   /(^|[\s(])(cake:\/\/canvas\/project-chat:[a-f0-9]{64}\/[a-f0-9-]{36}(?:@r[1-9][0-9]*)?)(?=$|[\s),.;!?])/g;
 
-/** Matches web-style hrefs that must never be treated as workspace file paths. */
-const nonPathHref = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const workspacePathPrefix = "/__cake_workspace__/";
 const cakeLinkPathPrefix = "/__cake_link__/";
 const modelReferencePathPrefix = "/__cake_model_reference__/";
 const protectedMarkdown = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|!?\[[^\]]*\]\([^)]+\))/g;
-const bareSourceReference =
-  /(^|[\s(])((?:[^\s/:#()[\],]+\/)*[^\s/:#()[\],]+\.[a-z](?:[a-z0-9._+-]*[a-z0-9_+-])?(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?(?:,L\d+(?:-L?\d+)?)*)?)(?=$|[\s),.;!?])/gi;
 // Cake operation names are prose, not workspace files. Explicit paths/links remain authored.
 const cakeOperationReference =
   /^(?:app|projects|sessions|session|session-labels|context|models|settings|interview|artifacts|boards|widgets|plugins|vscode|browser|subagents|notifications|worktrees|messages|attachments|todos|canvas)\.(?:abort|add|append|authoring|cancel|cdp|clear|close|compact|completions|create|current|debug|delete|discard|enter|entry|events|follow|fork|get|help|history|info|link|list|merge|open|parallel|patch|pending|present|preview|project|prompt|publish|proposeSquashMessage|queue|read|remove|rename|reorder|replace|reply|reports|resolve|restore|run|schedule|scheduled|script|search|select|selection|selections|send|session|set|settings|source|split|start|state|status|stop|thread|unlink|update|usage|user|wait|window)(?:[.-][a-z0-9-]+)*$/i;
@@ -191,19 +192,6 @@ function workspaceImagePathFromSrc(src: string) {
   return location && !location.range && !location.ranges && !location.view
     ? location.path
     : undefined;
-}
-
-/** `file:///tmp/a.png` becomes `/tmp/a.png`; other targets are returned unchanged. */
-function localPathFromFileUrl(target: string) {
-  if (!/^file:\/\//i.test(target)) return target;
-  try {
-    const url = new URL(target);
-    return url.hostname && url.hostname !== "localhost"
-      ? undefined
-      : decodeURIComponent(url.pathname);
-  } catch {
-    return undefined;
-  }
 }
 
 /** Makes bare Cake references and workspace source references parseable and clickable. */

@@ -18,6 +18,8 @@ export interface CakePaths {
   artifacts: string;
   reviews: string;
   worktrees: string;
+  /** Images that messages link to, copied from checkouts that Cake deleted. */
+  savedImages: string;
   /** Private writable directories for installed integrations (`<id>`, mode 0700). */
   integrationData: string;
   /** Retained host operational logs, not Pi transcripts. */
@@ -58,6 +60,7 @@ export function resolveCakePaths(options: ResolveCakePathsOptions): CakePaths {
     artifacts: join(state, "artifacts"),
     reviews: join(state, "reviews"),
     worktrees: join(state, "worktrees.json"),
+    savedImages: join(state, "saved-images"),
     integrationData: join(state, "integration-data"),
     logs: join(home, "logs"),
     worktreeLogs: join(home, "logs", "worktrees"),

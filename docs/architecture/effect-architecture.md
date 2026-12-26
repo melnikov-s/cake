@@ -860,6 +860,16 @@ successful removal also releases the checkout's landing reservations. Project-wi
 resolved-worktree cleanup uses this same safe, restorable retirement path, not
 forced discard.
 
+Ignored files protect a checkout too, except `.visual-captures/`, `test-results/`, `out/` and
+`node_modules` at its root. Git must ignore the folder as a whole, or a symlink in its place;
+`WorktreeRetirement` keeps the checkout when Git tracks files in it. Git removes symlinks without
+following them. Any other ignored file, such as `.env` or a nested `packages/app/node_modules`,
+keeps the checkout, and the message names it.
+
+Just before removal, `domain/worktrees/linkedImages.ts` copies the images in the checkout that
+messages link to into [`SavedImages`](cake-storage.md#images-from-deleted-checkouts). If that fails,
+the checkout stays. Explicit Discard does not save them.
+
 The Cake/Project Chat command `worktrees.merge-and-resolve {sessionId}` uses this same backend completion helper as UI Merge & resolve; `worktrees.merge` remains merge-only. Its structured receipt distinguishes Git landing from resolution, including partial resolution failure. Duplicate admission and resolve-intent upgrades serialize with terminal publication through the coordinator's existing state lock. Restart adoption carries the durable resolve intent, and unchanged landed work can complete resolution without another Git landing.
 
 A merge-and-resolve operation remains `landed` when Git landing and session

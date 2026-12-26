@@ -30,6 +30,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── recovery-intents/
 │   ├── session-bindings/          # Which integration owns each custom session, and its title
 │   ├── integration-data/<id>/     # Private to one integration; Cake never reads it
+│   ├── saved-images/              # Images that messages link to, from deleted checkouts
 │   ├── session-cards/             # Cards Cake published in those sessions
 │   ├── private-workers/
 │   ├── session-coordination.json
@@ -247,6 +248,22 @@ when the backend starts. It only reads the old files and leaves them on disk.
   reason is logged.
 - Those side chats stay in the list and can be closed, but opening or merging one fails with an
   explanation. Their IDs end in a number instead of a UUID.
+
+## Images from deleted checkouts
+
+Agents show screenshots by their path in a checkout, which cleanup deletes. `SavedImages` keeps
+copies in `state/saved-images/`. A copy's file name is the SHA-256 of the absolute path that the
+link names, so messages keep their text and there is no index. Image reads try the original file
+first, then the copy.
+
+- Only images inside the checkout that a message shows or links to are copied. The messages come from
+  the sessions that worked in the checkout, their side chats and subagents, the other members of
+  their families, those families' Workboards and all permanent chats. Sessions are read
+  through their integration's history, a page at a time, and nothing of their text is stored.
+- A link to a missing file, and a session that its integration no longer has, are skipped. A session
+  that cannot be read, or a copy that fails, keeps the checkout.
+- The copies take at most 1 GB. Saving more deletes the ones saved longest ago. A checkout whose
+  linked images alone exceed the limit stays.
 
 ## Focused storage Services
 

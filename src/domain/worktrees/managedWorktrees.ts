@@ -20,6 +20,7 @@ import {
 import { Terminal } from "../../services/terminal/Terminal";
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
+import { saveLinkedImages } from "./linkedImages";
 import * as worktreeCreation from "./worktreeCreation";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import type { ResolvedManagedWorktreeCleanupFailure } from "../../contracts/worktrees/managed-worktree-cleanup-data";
@@ -415,9 +416,15 @@ export const discardResolvedForProject = Effect.fn("ManagedWorktrees.discardReso
           discovered.locations,
         );
         yield* checkOwnership(workingDirectory, location.sessionDirectory);
+        const record = (yield* worktrees.records()).find(
+          (candidate) => candidate.worktreePath === workingDirectory,
+        );
         return yield* worktrees.cleanupResolved(workingDirectory, {
           lifecycle,
           retireActive: landsThroughPullRequests,
+          ...(record
+            ? { beforeRemoval: saveLinkedImages(record, location.sessionDirectory) }
+            : null),
           admit: admitCleanup(workingDirectory, location.sessionDirectory),
         });
       });
@@ -483,6 +490,7 @@ export const cleanupResolved = Effect.fn("ManagedWorktrees.cleanupResolved")(fun
   yield* worktrees.cleanupResolved(workingDirectory, {
     lifecycle,
     retireActive: landsThroughPullRequests,
+    beforeRemoval: saveLinkedImages(record, sessionDirectory),
     admit: admitCleanup(workingDirectory, sessionDirectory),
   });
 });

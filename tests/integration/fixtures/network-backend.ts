@@ -1,3 +1,4 @@
+import { fakeSavedImages } from "../../helpers/fakes/linkedImages";
 import { AgentControlTestLive } from "../../app/helpers/agentControlTestLayer";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { projectPiSettings } from "../../../src/services/pi/runtime/settings-translation";
@@ -330,7 +331,9 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       ),
     ),
     access,
-    makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(Layer.provide(access)),
+    makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
+      Layer.provide(Layer.merge(access, fakeSavedImages())),
+    ),
     makeTaskInputStorageLive(join(tmpdir(), `cake-test-inputs-${randomUUID()}`)),
     makeProjectCanvasStorageLive(savedDraftDirectory).pipe(
       Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),

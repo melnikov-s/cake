@@ -16,6 +16,7 @@ import { Effect, Layer } from "effect";
 import { WorkspaceFiles } from "../../../../src/services/filesystem/WorkspaceFiles";
 import { makeWorkspaceFilesLive } from "../../../../src/services/filesystem/WorkspaceFilesLive";
 import type { WorkspaceFileError } from "../../../../src/contracts/filesystem/workspace-files-errors";
+import { fakeSavedImages } from "../../../helpers/fakes/linkedImages";
 import { fakeProjectAccess } from "../../../helpers/fakes/projectAccess";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -25,7 +26,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const maxLength = 2_000_000;
 const workspaceFilesLayer = makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
-  Layer.provide(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) })),
+  Layer.provide(
+    Layer.merge(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }), fakeSavedImages()),
+  ),
 );
 
 const withWorkspace = (

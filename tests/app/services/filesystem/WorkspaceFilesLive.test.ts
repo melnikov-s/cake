@@ -14,11 +14,14 @@ import {
   cakeChatScratchDirectory,
   cakeChatSessionDirectory,
 } from "../../../../src/services/cake-chats/cake-chat-directories";
+import { fakeSavedImages } from "../../../helpers/fakes/linkedImages";
 import { fakeProjectAccess } from "../../../helpers/fakes/projectAccess";
 
 const filesLayer = (cakeChatDirectory: string) =>
   makeWorkspaceFilesLive("/tmp/cake-agent-test", cakeChatDirectory).pipe(
-    Layer.provide(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) })),
+    Layer.provide(
+      Layer.merge(fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }), fakeSavedImages()),
+    ),
   );
 const workspaceFilesLayer = filesLayer("/tmp/cake-chat-test");
 
@@ -38,7 +41,12 @@ describe("WorkspaceFilesLive", () => {
     }).pipe(
       Effect.provide(
         makeWorkspaceFilesLive("/agent", "/cake-chat").pipe(
-          Layer.provide(fakeProjectAccess({ isAllowed: () => Effect.succeed(false) })),
+          Layer.provide(
+            Layer.merge(
+              fakeProjectAccess({ isAllowed: () => Effect.succeed(false) }),
+              fakeSavedImages(),
+            ),
+          ),
         ),
       ),
     ),
@@ -223,6 +231,43 @@ describe("WorkspaceFilesLive", () => {
           expect(
             yield* files.readImage(1, { ...source, path: join(project, "docs", "a.png") }),
           ).toEqual({ data: "Ag==", mimeType: "image/png" });
+        }).pipe(Effect.provide(workspaceFilesLayer)),
+      (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
+    ),
+  );
+  it.effect("finds an image whose path is percent-encoded, unless a file has that exact name", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "cake-encoded-image-"))),
+      (root) =>
+        Effect.gen(function* () {
+          const folder = join(root, "Cake Verification");
+          yield* Effect.promise(() => mkdir(folder));
+          yield* Effect.promise(() => writeFile(join(folder, "shot.png"), Buffer.from([1])));
+          yield* Effect.promise(() => writeFile(join(root, "a%20b.png"), Buffer.from([2])));
+          yield* Effect.promise(() => writeFile(join(root, "a b.png"), Buffer.from([3])));
+          yield* Effect.promise(() => writeFile(join(root, "100%.png"), Buffer.from([4])));
+          const files = yield* WorkspaceFiles;
+          for (const [path, data] of [
+            [join(root, "Cake%20Verification", "shot.png"), "AQ=="],
+            [join(folder, "shot.png"), "AQ=="],
+            ["Cake%20Verification/shot.png", "AQ=="],
+            ["a%20b.png", "Ag=="],
+            ["100%.png", "BA=="],
+          ] as const)
+            expect(yield* files.readImage(1, { workspacePath: root, path }), path).toEqual({
+              data,
+              mimeType: "image/png",
+            });
+          // Its link opens too.
+          expect(
+            yield* files.prepareFileLocation(1, {
+              originatingDirectory: root,
+              location: {
+                kind: "absolute-file",
+                path: join(root, "Cake%20Verification", "shot.png"),
+              },
+            }),
+          ).toMatchObject({ viewer: "image", data: "AQ==" });
         }).pipe(Effect.provide(workspaceFilesLayer)),
       (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
     ),

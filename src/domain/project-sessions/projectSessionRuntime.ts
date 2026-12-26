@@ -26,6 +26,7 @@ import {
   makeIntegrationModelControl,
   requireIntegrationModel,
 } from "../model-presets/integration-model-control";
+import type { saveLinkedImages } from "../worktrees/linkedImages";
 import * as projectSessionLocations from "./projectSessionLocations";
 import { ProjectCanvasStorage } from "../../services/storage/ProjectCanvasStorage";
 import { makeProjectCanvasControl } from "../project-canvas/project-canvas-operations";
@@ -160,6 +161,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   | SubagentEnvironment
   | ManagedWorktrees
   | Terminal
+  | Effect.Services<ReturnType<typeof saveLinkedImages>>
   | TaskInputStorage
   | PiSettings
   | McpSettings
@@ -211,6 +213,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     | SubagentEnvironment
     | ManagedWorktrees
     | Terminal
+    | Effect.Services<ReturnType<typeof saveLinkedImages>>
     | TaskInputStorage
     | PiSettings
     | McpSettings

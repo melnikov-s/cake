@@ -29,6 +29,7 @@ describe("resolveCakePaths", () => {
       resolvedProjectMetadata: "/Users/fixture/.cake/state/resolved-project-metadata",
       artifacts: "/Users/fixture/.cake/state/artifacts",
       reviews: "/Users/fixture/.cake/state/reviews",
+      savedImages: "/Users/fixture/.cake/state/saved-images",
       worktrees: "/Users/fixture/.cake/state/worktrees.json",
       integrationData: "/Users/fixture/.cake/state/integration-data",
       logs: "/Users/fixture/.cake/logs",
