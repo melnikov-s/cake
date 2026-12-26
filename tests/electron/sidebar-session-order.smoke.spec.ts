@@ -61,7 +61,7 @@ for (const resolveSelected of [true, false]) {
             timestamp: timestamp.toISOString(),
             message: {
               role: "user",
-              content: [{ type: "text", text: id }],
+              content: [{ type: "text", text: `The ${id} session` }],
               timestamp: timestamp.getTime(),
             },
           },
@@ -86,7 +86,7 @@ for (const resolveSelected of [true, false]) {
     try {
       const page = await application.firstWindow();
       // Launch starts in global Cake Chat (40566199); open the seeded Session explicitly.
-      await openSession(page, "previous");
+      await openSession(page, "The previous session");
       await showSessions(page);
       const rows = page.locator('[data-slot="workspace-navigator"] .session-item');
       const order = () =>

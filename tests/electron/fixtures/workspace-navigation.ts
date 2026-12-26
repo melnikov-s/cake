@@ -92,7 +92,11 @@ export async function openSessionById(page: Page, sessionId: string) {
 export async function openResolvedSessionById(page: Page, sessionId: string) {
   const workspace = await showSessions(page);
   const group = workspace.getByRole("button", { name: "Resolved sessions", exact: true }).first();
-  await expect(group).toBeVisible({ timeout: 20_000 });
+  // Outside its own project, a project without active Sessions starts collapsed.
+  const collapsed = workspace.getByRole("button", { name: /^Expand / });
+  await expect(group.or(collapsed).first()).toBeVisible({ timeout: 20_000 });
+  if (!(await group.isVisible())) await collapsed.first().click();
+  await expect(group).toBeVisible();
   if ((await group.getAttribute("aria-expanded")) !== "true") await group.click();
   await workspace.locator(`.session-item[data-session-id="${sessionId}"] .session-row`).click();
   await expect(

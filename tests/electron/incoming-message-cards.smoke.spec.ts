@@ -174,6 +174,8 @@ for (const theme of ["dark", "light"] as const)
       await expect(
         panel.getByRole("button", { name: "Fix the flaky build", exact: true }),
       ).toHaveAttribute("aria-pressed", "false");
+      // Row actions appear under the pointer.
+      await panel.getByRole("button", { name: "Fix the flaky build", exact: true }).hover();
       await panel.getByRole("button", { name: "Mark done: Fix the flaky build" }).click();
       await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
       await expect(doneStatus).toBeVisible();

@@ -3388,10 +3388,8 @@ const projectChatTodos: VisualCaptureScenario = {
     const file = join(paths.cakeHome, "state", "application.json");
     const state = JSON.parse(await readFile(file, "utf8")).data;
     const selectedId = "00000000-0000-4000-8000-000000000011";
-    const sessionDirectory = workspaceSessionDirectory(
-      paths.project,
-      join(paths.cakeHome, "pi", "sessions"),
-    );
+    const sessionRoot = join(paths.cakeHome, "pi", "sessions");
+    const sessionDirectory = workspaceSessionDirectory(paths.project, sessionRoot);
     const original = await readFile(
       join(sessionDirectory, "1970-01-01T00-00-00-000Z_visual-assistant-markdown-code.jsonl"),
       "utf8",
@@ -3413,7 +3411,7 @@ const projectChatTodos: VisualCaptureScenario = {
           data: {
             sessionId,
             workingDirectory: paths.project,
-            sessionDirectory,
+            sessionDirectory: sessionRoot,
             profile: "ProjectSession",
             transcriptPersisted: true,
             inputs: [],
@@ -4502,7 +4500,7 @@ const stickyTaskHeadings: VisualCaptureScenario = {
 
 const adjacentTaskHeadings: VisualCaptureScenario = {
   name: "project-chat-adjacent-task-headings",
-  description: "Adjacent collapsed transcript to-dos followed by an ungrouped user message",
+  description: "Adjacent collapsed transcript to-dos followed by a message outside any to-do",
   states: ["default"],
   async seed(paths, theme) {
     await projectChatTodos.seed(paths, theme);
@@ -4538,7 +4536,10 @@ const adjacentTaskHeadings: VisualCaptureScenario = {
       .click();
     const transcript = page.locator(".transcript").last();
     await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
-    const disclosures = transcript.locator('[data-slot="task-section-disclosure"]');
+    // The last message belongs to an open topic, whose section stays expanded.
+    const disclosures = transcript.locator(
+      '[data-slot="task-section-header"] [data-slot="task-section-disclosure"]',
+    );
     await expect(disclosures).toHaveCount(2);
     for (const disclosure of await disclosures.all()) {
       await disclosure.click();
@@ -5925,8 +5926,12 @@ const incomingTaskSectionsScenario: VisualCaptureScenario = {
       ],
     });
     await seedPermanentChat(paths.cakeHome, [
-      asked(reply, 20),
-      asked(addSessionDigestReminder("What else is left this week?", notice), 21),
+      // A report is shown under the subject of the reply to it.
+      asked(reply, 20, { todoId: "00000000-0000-4000-8000-000000000022" }),
+      replied("The build fix is ready for your review.", 21),
+      asked(addSessionDigestReminder("What else is left this week?", notice), 22, {
+        topic: "Work left this week",
+      }),
     ]);
     const file = join(paths.cakeHome, "state", "application.json");
     const state = JSON.parse(await readFile(file, "utf8"));
@@ -7932,17 +7937,22 @@ const activityWorktreeScenario: VisualCaptureScenario = {
     const activity = cap.getByRole("button", { name: "Activity, 1 running" });
     await expect(activity).toBeVisible();
     await expect(activity).toHaveAttribute("aria-expanded", "false");
+    // Auto-merge belongs to the expanded Activity, not to its collapsed row.
     const toggle = cap.getByRole("switch", { name: /^Auto-merge:/ });
+    await expect(toggle).toHaveCount(0);
+    await activity.click();
+    await expect(page.getByRole("region", { name: "Conversation activity" })).toBeVisible();
     await expect(toggle).not.toBeChecked();
     await toggle.click();
     await expect(toggle).toBeChecked();
-    await expect(activity).toHaveAttribute("aria-expanded", "false");
+    await expect(activity).toHaveAttribute("aria-expanded", "true");
     await toggle.click();
     await expect(toggle).not.toBeChecked();
-    await expect(activity).toHaveAttribute("aria-expanded", "false");
-    if (state === "open") {
+    await expect(activity).toHaveAttribute("aria-expanded", "true");
+    if (state === "default") {
       await activity.click();
-      await expect(page.getByRole("region", { name: "Conversation activity" })).toBeVisible();
+      await expect(activity).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveCount(0);
     }
     await page.mouse.move(1, 1);
   },
@@ -8860,7 +8870,9 @@ const sessionSearchScenario: VisualCaptureScenario = {
       .click();
     const filter = page.getByRole("combobox", { name: "Search session titles" });
     await expect(filter).toBeFocused();
-    await expect(page.getByRole("option")).toHaveCount(4);
+    await expect(page.getByRole("listbox", { name: "Sessions" }).getByRole("option")).toHaveCount(
+      4,
+    );
     if (state === "filtered" || state === "empty")
       await filter.fill(state === "filtered" ? "srch dlg" : "missing");
     await page.waitForFunction(() => document.fonts.status === "loaded");

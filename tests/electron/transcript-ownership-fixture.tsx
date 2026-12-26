@@ -204,6 +204,7 @@ const fixture = createRendererStoreFixture({
   client: {
     electron: { setFullscreenSurfaceOpen: async () => {} },
     dictation: {
+      listVoices: async () => ({ voices: [] }),
       listVocabulary: async () => ({ revision: 0, entries: [], total: 0, nextOffset: null }),
       prepare: async () =>
         fixture.root.dictationStore.applyState({ ...installedDictationState, status: "ready" }),

@@ -47,7 +47,11 @@ test("Sessions activation happens before mouseup and keeps row actions independe
           id: `${sessionId}-user`,
           parentId: null,
           timestamp,
-          message: { role: "user", content: [{ type: "text", text: sessionId }], timestamp: 0 },
+          message: {
+            role: "user",
+            content: [{ type: "text", text: `The ${sessionId} session` }],
+            timestamp: 0,
+          },
         },
       ]
         .map((entry) => JSON.stringify(entry))
@@ -69,7 +73,7 @@ test("Sessions activation happens before mouseup and keeps row actions independe
   try {
     const page = await application.firstWindow();
     // Launch starts in global Cake Chat (40566199); open the seeded Session explicitly.
-    await openSession(page, "selected");
+    await openSession(page, "The selected session");
     const sidebar = await showSessions(page);
     const pane = page.locator('[data-slot="session-pane"]');
     const row = (id: string) => sidebar.locator(`.session-item[data-session-id="${id}"]`);

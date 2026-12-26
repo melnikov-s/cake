@@ -123,15 +123,18 @@ test("image/classifier preferences and native execution controls persist and rea
     await page.getByRole("switch", { name: "Tool search", exact: true }).click();
     await expect(page.getByRole("switch", { name: "Tool search", exact: true })).toBeChecked();
     const budget = page.getByRole("textbox", { name: "Codemode inline budget" });
-    await budget.click();
-    await expect(budget).toBeFocused();
-    await budget.fill("");
-    await budget.pressSequentially("0");
-    await expect(budget).toHaveValue("0");
-    await budget.press("Shift+Tab");
-    await expect
-      .poll(async () => JSON.parse(await readFile(piDocument, "utf8")).codemode?.inlineBudget)
-      .toBe(0);
+    // 0 is the default, so save another value first; an explicit 0 must then be kept.
+    for (const tokens of [2_000, 0]) {
+      await budget.click();
+      await expect(budget).toBeFocused();
+      await budget.fill("");
+      await budget.pressSequentially(String(tokens));
+      await expect(budget).toHaveValue(String(tokens));
+      await budget.press("Shift+Tab");
+      await expect
+        .poll(async () => JSON.parse(await readFile(piDocument, "utf8")).codemode?.inlineBudget)
+        .toBe(tokens);
+    }
     expect(errors).toEqual([]);
     await app.close();
     app = await launch();

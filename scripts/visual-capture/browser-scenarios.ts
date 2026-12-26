@@ -416,8 +416,6 @@ async function prepareSessionMenu(page: Page) {
     .first()
     .click();
   const tree = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
-  const expand = tree.getByRole("button", { name: "Expand Browser experience", exact: true });
-  if (await expand.count()) await expand.click();
   await tree.locator(`[data-session-id="${linkSessionId}"]`).first().click({ button: "right" });
   await expect(
     page
@@ -448,8 +446,7 @@ async function showSessions(page: Page) {
 /** Chooses a seeded Project Session from Sessions and waits for it to own the workspace. */
 async function openSession(page: Page, id: string) {
   const sessions = await showSessions(page);
-  const project = sessions.getByRole("button", { name: "Expand Browser experience", exact: true });
-  if (await project.count()) await project.click();
+  // The project opens by itself once its Sessions load; a click could close it again.
   await sessions.locator(`.session-item[data-session-id="${id}"]`).first().click();
   await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute("data-session-id", id);
 }

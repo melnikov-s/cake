@@ -24,15 +24,15 @@ test("a native-control draft remains in the paginated Sessions accessory when ac
     mkdir(projectSessions, { recursive: true }),
   ]);
   await Promise.all(
-    Array.from({ length: 10 }, (_, index) =>
-      writeFile(
-        join(
-          projectSessions,
-          `2025-12-${String(20 - index).padStart(2, "0")}T00-00-00-000Z_lightweight-${index}.jsonl`,
-        ),
-        "",
-      ),
-    ),
+    Array.from({ length: 10 }, (_, index) => {
+      const day = `2025-12-${String(20 - index).padStart(2, "0")}`;
+      const id = `lightweight-${index}`;
+      const timestamp = `${day}T00:00:00.000Z`;
+      return writeFile(
+        join(projectSessions, `${day}T00-00-00-000Z_${id}.jsonl`),
+        `${JSON.stringify({ type: "session", version: 3, id, timestamp, cwd: project })}\n`,
+      );
+    }),
   );
   await writeFile(
     join(userData, "window-state.json"),
