@@ -363,7 +363,7 @@ it("lists topics and to-dos with their dates and pages through what was said", a
   await user.click(f.meter);
   await user.click(screen.getByRole("button", { name: "Topics" }));
   const topic = await screen.findByRole("button", { name: /Release schedule/ });
-  expect(topic.textContent).toContain("Created Nov 2, 2026 · Last discussed Dec 19, 2026");
+  expect(topic.textContent).toContain("Created Nov 2, 2026 Last discussed Dec 19, 2026");
   const todo = screen.getByRole("button", { name: /Write release notes/ });
   expect(todo.textContent).toContain("Created Dec 1, 2026");
   expect(todo.textContent).not.toContain("Last discussed");
@@ -396,6 +396,26 @@ it("lists topics and to-dos with their dates and pages through what was said", a
   expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
   await user.click(screen.getByRole("button", { name: "Topics and to-dos" }));
   await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Release schedule"));
+});
+
+it("reads more topics near the end of the list and retries a failed page", async () => {
+  const edges = installHistoryEdges();
+  using f = fixture();
+  f.chatSubjects
+    .mockResolvedValueOnce({ subjects: [subjects[0]!], more: true })
+    .mockRejectedValueOnce(new Error("Chat memory is busy"))
+    .mockResolvedValueOnce({ subjects, more: false });
+  const user = userEvent.setup();
+  await user.click(f.meter);
+  await user.click(screen.getByRole("button", { name: "Topics" }));
+  await screen.findByRole("button", { name: /Release schedule/ });
+  await edges.reach("newer");
+  expect(screen.getByRole("alert").textContent).toBe("Chat memory is busy");
+  expect(screen.getByRole("button", { name: /Release schedule/ })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Retry loading more topics" }));
+  await screen.findByRole("button", { name: /Write release notes/ });
+  expect(f.chatSubjects.mock.calls.map(([input]) => input.limit)).toEqual([50, 100, 100]);
+  expect(document.querySelector('[data-slot="history-edge"]')).toBeNull();
 });
 
 it("explains a failed read, reads again on request, and forgets it all when closed", async () => {

@@ -10,12 +10,20 @@ import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { ArrowLeftIcon, ChatIcon, ChevronIcon, TodoIcon } from "./ui/icons";
 import { LoadingSpinner } from "./ui/loading-state";
+import { MetaList } from "./ui/meta-list";
 import { NavItem } from "./ui/nav-item";
 import { HistoryEdge } from "./history-edge";
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" });
-const dates = ({ createdAt, lastDiscussedAt }: ChatSubjectView) =>
-  `Created ${day(createdAt)}${lastDiscussedAt === undefined ? "" : ` · Last discussed ${day(lastDiscussedAt)}`}`;
+const Dates = ({ subject: { createdAt, lastDiscussedAt } }: { subject: ChatSubjectView }) => (
+  <MetaList
+    className="text-xs text-muted-foreground"
+    items={[
+      `Created ${day(createdAt)}`,
+      lastDiscussedAt !== undefined && `Last discussed ${day(lastDiscussedAt)}`,
+    ]}
+  />
+);
 
 /** What a permanent chat has been about, and what was said. Reading adds nothing to its context. */
 export const ChatSubjects = observer(function ChatSubjects({
@@ -39,7 +47,7 @@ export const ChatSubjects = observer(function ChatSubjects({
       returnTo.current = undefined;
     }
   }, [selected, store.subjects]);
-  const status = !store.readingOlder && (
+  const status = !store.readingMore && (
     <>
       {store.loading && (
         <LoadingSpinner label={selected ? "Loading messages" : "Loading subjects"} />
@@ -80,9 +88,7 @@ export const ChatSubjects = observer(function ChatSubjects({
                       </span>
                       <span className="min-w-0">
                         <span className="block wrap-anywhere">{subject.title}</span>
-                        <span className="block text-xs text-muted-foreground">
-                          {dates(subject)}
-                        </span>
+                        <Dates subject={subject} />
                       </span>
                     </span>
                   }
@@ -104,16 +110,17 @@ export const ChatSubjects = observer(function ChatSubjects({
         {!store.subjects.length && !store.loading && !store.error && (
           <p className="py-5 text-center text-sm text-muted-foreground">No messages yet.</p>
         )}
-        {store.more && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={store.loading}
-            onClick={() => void store.moreSubjects()}
-          >
-            Show more
-          </Button>
-        )}
+        <HistoryEdge
+          side="newer"
+          scroller={scroller}
+          what="more topics"
+          page={store.more ? store.subjects.length : undefined}
+          loading={store.loading && store.readingMore}
+          paused={store.loading}
+          error={store.readingMore ? store.error : undefined}
+          onLoad={() => void store.moreSubjects()}
+          onRetry={() => void store.retry()}
+        />
       </section>
     );
   return (
@@ -136,16 +143,18 @@ export const ChatSubjects = observer(function ChatSubjects({
           >
             {selected.title}
           </h3>
-          <p className="mt-1 text-xs text-muted-foreground">{dates(selected)}</p>
+          <div className="mt-1">
+            <Dates subject={selected} />
+          </div>
         </div>
       </div>
       <HistoryEdge
         side="earlier"
         scroller={scroller}
         page={store.before}
-        loading={store.loading && store.readingOlder}
+        loading={store.loading && store.readingMore}
         paused={store.loading}
-        error={store.readingOlder ? store.error : undefined}
+        error={store.readingMore ? store.error : undefined}
         anchor="[data-subject-message]"
         onLoad={() => void store.olderMessages()}
         onRetry={() => void store.retry()}

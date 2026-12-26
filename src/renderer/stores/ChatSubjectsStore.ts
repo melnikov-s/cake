@@ -14,8 +14,8 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
   before: string | undefined;
   loading = false;
   error: string | undefined;
-  /** The current or failed read is for messages before the shown ones. */
-  readingOlder = false;
+  /** The current or failed read adds to what is shown. */
+  readingMore = false;
   private failed: (() => Promise<void>) | undefined;
   private limit = pageSize;
   private request: AbortController | undefined;
@@ -46,7 +46,7 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
   }
 
   private loadSubjects(limit: number) {
-    this.readingOlder = false;
+    this.readingMore = limit > this.limit;
     return this.load(async (signal) => {
       const { subjects, more } = await ClientContext.consume(this)!.sessionChats.chatSubjects(
         { sessionId: this.props.sessionId, limit },
@@ -61,7 +61,7 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
   }
 
   private loadMessages(subject: ChatSubjectView, before?: string) {
-    this.readingOlder = before !== undefined;
+    this.readingMore = before !== undefined;
     return this.load(async (signal) => {
       const page = await ClientContext.consume(this)!.sessionChats.subjectMessages(
         { sessionId: this.props.sessionId, subjectId: subject.id, ...(before ? { before } : null) },
