@@ -78,7 +78,7 @@ function registerValidationGroup(request, pid) {
   };
 }
 
-function database(path, validation = false) {
+function database(path, validation = false, capacity = 3) {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path, { timeout: 5_000 });
   db.exec(`CREATE TABLE IF NOT EXISTS requests (
@@ -97,8 +97,9 @@ function database(path, validation = false) {
   CREATE TABLE IF NOT EXISTS queue_control (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     capacity INTEGER NOT NULL CHECK (capacity > 0)
-  );
-  INSERT OR IGNORE INTO queue_control(id, capacity) VALUES (1, 3)`);
+  )`);
+  // First use only: a stored capacity is live host state and always wins.
+  db.prepare("INSERT OR IGNORE INTO queue_control(id, capacity) VALUES (1, ?)").run(capacity);
   if (validation)
     db.exec(`CREATE TABLE IF NOT EXISTS validation_waiting (
       request_id INTEGER PRIMARY KEY,
@@ -151,8 +152,12 @@ function queueState(db) {
   return { capacity, running, queued };
 }
 
-export function electronQueueState(queuePath = electronQueuePath(), validation = false) {
-  const db = database(queuePath, validation);
+export function electronQueueState(
+  queuePath = electronQueuePath(),
+  validation = false,
+  capacity = undefined,
+) {
+  const db = database(queuePath, validation, capacity);
   try {
     pruneStaleRequests(db);
     return queueState(db);
@@ -278,7 +283,8 @@ async function supervise() {
   if (!request) return;
   const validation = request.validation;
   const tag = validation ? "validation" : "electron";
-  const db = database(request.path, Boolean(validation));
+  const lane = validation?.lane ? ` ${validation.lane}` : "";
+  const db = database(request.path, Boolean(validation), validation?.capacity);
   const ownerIdentity = identity(process.pid);
   if (!ownerIdentity) throw new Error("Cannot identify Electron supervisor process.");
   const id = Number(
@@ -361,7 +367,7 @@ async function supervise() {
       const feedback = `${position}:${state.running}:${state.capacity}`;
       if (feedback !== previousFeedback) {
         console.error(
-          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity} running); Ctrl-C cancels`,
+          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running); Ctrl-C cancels`,
         );
         notify({ type: "queued", id, position, ...state });
         previousFeedback = feedback;
@@ -373,7 +379,7 @@ async function supervise() {
       return;
     }
     console.error(
-      `[cake:${tag}] running #${id} (${admittedState.running}/${admittedState.capacity}): ${validation?.label ?? `${request.command} ${request.args.join(" ")}`}`,
+      `[cake:${tag}] running #${id} (${admittedState.running}/${admittedState.capacity}${lane}): ${validation?.label ?? `${request.command} ${request.args.join(" ")}`}`,
     );
     notify({ type: "running", id, ...admittedState });
     // Playwright detaches Electron into another process group. Its executable

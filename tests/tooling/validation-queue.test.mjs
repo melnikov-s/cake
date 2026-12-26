@@ -14,11 +14,18 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  quickQueuePath,
+  quickQueueState,
   validationQueuePath,
   validationQueueState,
   setValidationQueueCapacity,
 } from "../../scripts/validation-queue.mjs";
-import { validationCommands, validationPriority } from "../../scripts/validation-run.mjs";
+import {
+  validationCommands,
+  validationLane,
+  validationPriority,
+} from "../../scripts/validation-run.mjs";
+import { identity } from "../../scripts/electron-process-cleanup.mjs";
 // The shared supervisor's low-level cleanup cases belong to this validation suite.
 import "./electron-process-cleanup.test.mjs";
 
@@ -51,7 +58,9 @@ function fixture(t, { capacity = 1 } = {}) {
     await Promise.all(clients.map((client) => client.exit));
     for (const registry of registries) {
       assert.equal(validationQueueState(registry).running, 0);
+      assert.equal(quickQueueState(registry).running, 0);
       await rm(registry, { force: true });
+      await rm(quickQueuePath(registry), { force: true });
     }
     await rm(root, { recursive: true, force: true });
   });
@@ -102,8 +111,8 @@ function fixture(t, { capacity = 1 } = {}) {
     );
   const release = (name, code = 0) => writeFileSync(join(root, `${name}.release`), String(code));
   const absent = (name) => assert.equal(existsSync(join(root, `${name}.started`)), false);
-  const sql = (operation) => {
-    const db = new DatabaseSync(path, { timeout: 5_000 });
+  const sql = (operation, registry = path) => {
+    const db = new DatabaseSync(registry, { timeout: 5_000 });
     try {
       return operation(db);
     } finally {
@@ -371,6 +380,194 @@ for (const crash of [false, true]) {
 }
 
 test(
+  "a quick check runs beside a full main lane, one at a time, and adds no main slot",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const tests = f.start("tests", { priority: 2 });
+    await f.started("tests");
+    const lint = f.start("lint", { lane: "quick" });
+    await f.started("lint");
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
+    assert.deepEqual(quickQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
+
+    const typecheck = f.start("typecheck", { lane: "quick" });
+    await f.event(typecheck, "queued");
+    assert.match(typecheck.stderr(), /position 1 \(1\/1 quick running\)/);
+    // A free main slot is not the quick lane's to take, and the reverse.
+    f.release("tests");
+    await success(tests);
+    f.release("lint");
+    const more = f.start("more-tests", { priority: 2 });
+    await success(lint);
+    await f.started("typecheck");
+    await f.started("more-tests");
+    const waiting = f.start("waiting-tests", { priority: 0 });
+    await f.event(waiting, "queued");
+    f.release("typecheck");
+    await success(typecheck);
+    assert.deepEqual(quickQueueState(f.path), { capacity: 1, running: 0, queued: 0 });
+    await delay(1_000);
+    f.absent("waiting-tests");
+    f.release("more-tests");
+    await success(more);
+    await f.started("waiting-tests");
+    f.release("waiting-tests");
+    await success(waiting);
+  },
+);
+
+test(
+  "quick checks cancel while queued and while running without touching the main lane",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const tests = f.start("tests");
+    await f.started("tests");
+    const running = f.start("running", { lane: "quick", mode: "tree" });
+    const parent = await f.started("running");
+    const child = await f.started("running-descendant");
+    const canceled = f.start("canceled", { lane: "quick" });
+    await f.event(canceled, "queued");
+    const next = f.start("next", { lane: "quick" });
+    await f.event(next, "queued");
+    canceled.process.send({ cancel: true });
+    await success(canceled, 130);
+    assert.deepEqual(quickQueueState(f.path), { capacity: 1, running: 1, queued: 1 });
+    running.process.kill("SIGTERM");
+    await success(running, 143);
+    await f.started("next");
+    f.absent("canceled");
+    assert.equal(alive(parent.pid), false);
+    assert.equal(alive(child.pid), false);
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
+    f.release("next");
+    await success(next);
+    f.release("tests");
+    await success(tests);
+  },
+);
+
+test(
+  "a crashed quick check frees its slot after its processes exit",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const crashed = f.start("crashed", { lane: "quick", mode: "tree" });
+    const parent = await f.started("crashed");
+    const child = await f.started("crashed-descendant");
+    const next = f.start("next", { lane: "quick" });
+    await f.event(next, "queued");
+    const { owner } = f.sql(
+      (db) =>
+        db.prepare("SELECT owner FROM requests JOIN admissions ON requests.id = request_id").get(),
+      quickQueuePath(f.path),
+    );
+    process.kill(Number(owner), "SIGKILL");
+    await crashed.exit;
+    await f.started("next");
+    assert.equal(alive(parent.pid), false);
+    assert.equal(alive(child.pid), false);
+    f.release("next");
+    await success(next);
+  },
+);
+
+test(
+  "jobs from a worktree with older scripts keep their slots and order beside the quick lane",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    validationQueueState(f.path);
+    // The statements scripts without a quick lane run: every check, quick or
+    // not, takes a ticket in the main registry. This process owns both tickets.
+    const ticket = (sortKey) =>
+      f.sql((db) => {
+        const id = Number(
+          db
+            .prepare("INSERT INTO requests(owner, identity) VALUES (?, ?)")
+            .run(process.pid, identity(process.pid)).lastInsertRowid,
+        );
+        db.prepare("INSERT INTO validation_waiting(request_id, sort_key) VALUES (?, ?)").run(
+          id,
+          sortKey,
+        );
+        return id;
+      });
+    const admit = (id) =>
+      f.sql((db) => db.prepare("INSERT INTO admissions(request_id) VALUES (?)").run(id));
+    const finish = (id) =>
+      f.sql((db) => {
+        for (const table of ["validation_waiting", "admissions"])
+          db.prepare(`DELETE FROM ${table} WHERE request_id = ?`).run(id);
+        db.prepare("DELETE FROM requests WHERE id = ?").run(id);
+      });
+    const olderTests = ticket(0);
+    admit(olderTests);
+    const olderTypecheck = ticket(1);
+
+    const lint = f.start("lint", { lane: "quick" });
+    await f.started("lint");
+    const tests = f.start("tests", { priority: 2 });
+    await f.event(tests, "queued");
+    // What an older `validation:queue status` reads: its own lane, no quick jobs.
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 2 });
+
+    finish(olderTests);
+    await delay(1_000);
+    f.absent("tests");
+    admit(olderTypecheck);
+    finish(olderTypecheck);
+    await f.started("tests");
+    for (const [name, client] of [
+      ["lint", lint],
+      ["tests", tests],
+    ]) {
+      f.release(name);
+      await success(client);
+    }
+  },
+);
+
+for (const [outer, inner] of [
+  ["main", "quick"],
+  ["quick", "main"],
+]) {
+  test(
+    `a ${inner} command nested in a ${outer} job reuses that job's slot`,
+    { timeout: 30_000 },
+    async (t) => {
+      const f = fixture(t);
+      const job = f.start("outer", { lane: outer, mode: "nested", extra: [f.path, inner] });
+      await f.started("outer-nested");
+      const states = { main: validationQueueState(f.path), quick: quickQueueState(f.path) };
+      assert.deepEqual(states[outer], { capacity: 1, running: 1, queued: 0 });
+      assert.deepEqual(states[inner], { capacity: 1, running: 0, queued: 0 });
+      f.release("outer-nested");
+      await success(job);
+    },
+  );
+}
+
+test("format, lint and typecheck use the quick lane; tests, builds and watchers do not", () => {
+  assert.deepEqual(
+    Object.keys(validationCommands).filter((name) => validationLane(name, []) === "quick"),
+    [
+      "format",
+      "format:check",
+      "lint",
+      "lint:knip",
+      "lint:oxlint",
+      "lint:anti-slop:audit",
+      "typecheck",
+    ],
+  );
+  assert.equal(validationLane("--", ["oxfmt", "AGENTS.md"]), "quick");
+  assert.equal(validationLane("--", ["vitest", "run"]), "main");
+  assert.equal(validationLane("--", ["tsc", "--noEmit", "--watch"]), "main");
+});
+
+test(
   "stale queued owner is pruned and never blocks later tickets",
   { timeout: 30_000 },
   async (t) => {
@@ -487,7 +684,12 @@ test(
     for (const args of [["capacity", "2"], ["status"]]) {
       const result = spawnSync(process.execPath, [controlPath, ...args], { cwd, encoding: "utf8" });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(JSON.parse(result.stdout).capacity, 2);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        capacity: 2,
+        running: 0,
+        queued: 0,
+        quick: { capacity: 1, running: 0, queued: 0 },
+      });
     }
   },
 );
@@ -555,7 +757,7 @@ test("all heavy package entrypoints are gated; defaults bound workers and preser
     [],
   );
   assert.match(manifest.scripts["build:start:slim"], /pnpm build:slim && pnpm start/);
-  assert.deepEqual(validationCommands.typecheck.steps, [["tsc", "--noEmit"]]);
+  assert.deepEqual(validationCommands.typecheck.steps, [["tsc", "--noEmit", "--checkers", "1"]]);
   for (const config of ["vitest.config.ts", "vitest.integration.config.ts"])
     assert.match(readFileSync(config, "utf8"), /maxWorkers:\s*1\b/);
   assert.match(readFileSync("playwright.config.ts", "utf8"), /workers:\s*1\b/);

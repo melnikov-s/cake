@@ -4,7 +4,12 @@ export interface ElectronQueueState {
   running: number;
   queued: number;
 }
-export function electronQueueState(queuePath?: string, validation?: boolean): ElectronQueueState;
+export function electronQueueState(
+  queuePath?: string,
+  validation?: boolean,
+  /** Used only when this call creates the queue; a stored capacity wins. */
+  capacity?: number,
+): ElectronQueueState;
 export function setElectronQueueCapacity(
   capacity: number,
   queuePath?: string,
@@ -34,6 +39,6 @@ export function runElectronCommand(
     queuePath?: string;
     onEvent?: (event: ElectronQueueEvent) => void;
     /** Internal Cake validation policy; shares supervision, not Electron capacity. */
-    validation?: { priority: number; label: string };
+    validation?: { priority: number; label: string; lane?: string; capacity?: number };
   },
 ): Promise<number>;

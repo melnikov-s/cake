@@ -28,7 +28,7 @@ if (mode === "nested-electron") {
   process.exitCode = await runValidationCommand(
     process.execPath,
     [process.argv[1], root, `${name}-nested`],
-    { queuePath: args[0], label: "nested fake job" },
+    { queuePath: args[0], label: "nested fake job", lane: args[1] },
   );
 } else {
   process.on("SIGINT", () => {

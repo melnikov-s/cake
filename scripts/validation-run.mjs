@@ -29,17 +29,19 @@ export const validationCommands = {
     priority: 2,
     steps: [["vite", "build", "--config", "vite.browser.config.ts"]],
   },
-  format: { priority: 0, steps: [["oxfmt", "."]] },
-  "format:check": { priority: 0, steps: [["oxfmt", "--check", "."]] },
+  format: { lane: "quick", priority: 0, steps: [["oxfmt", "."]] },
+  "format:check": { lane: "quick", priority: 0, steps: [["oxfmt", "--check", "."]] },
   lint: {
+    lane: "quick",
     priority: 1,
     steps: [
       ["pnpm", "lint:oxlint"],
       ["pnpm", "lint:knip"],
     ],
   },
-  "lint:knip": { priority: 1, steps: [["knip"]] },
+  "lint:knip": { lane: "quick", priority: 1, steps: [["knip"]] },
   "lint:oxlint": {
+    lane: "quick",
     priority: 0,
     steps: [
       [
@@ -51,7 +53,7 @@ export const validationCommands = {
       ],
     ],
   },
-  "lint:anti-slop:audit": { priority: 1, steps: [["oxlint", "."]] },
+  "lint:anti-slop:audit": { lane: "quick", priority: 1, steps: [["oxlint", "."]] },
   "theme:build": {
     priority: 1,
     steps: [
@@ -138,7 +140,9 @@ export const validationCommands = {
     priority: 2,
     steps: [["node", "scripts/measure-backend-amplification.mjs"]],
   },
-  typecheck: { priority: 1, steps: [["tsc", "--noEmit"]] },
+  // Beside other jobs, one checker finishes sooner than the default four, which repeat
+  // each other's work on shared types and take cores from running tests.
+  typecheck: { lane: "quick", priority: 1, steps: [["tsc", "--noEmit", "--checkers", "1"]] },
   "visual:capture": { priority: 2, steps: [["node", "scripts/visual-capture/run.mjs"]] },
 };
 
@@ -156,6 +160,16 @@ export function validationPriority(name, args) {
   return validationCommands[name]?.priority ?? 1;
 }
 
+// Tools that get the quick lane when run through `validation:run --`.
+const quickTools = new Set(["oxfmt", "oxlint", "knip", "tsc"]);
+
+// A watcher never finishes, so it must not hold the quick lane's only slot.
+export function validationLane(name, args) {
+  const quick =
+    name === "--" ? quickTools.has(args[0]) : validationCommands[name]?.lane === "quick";
+  return quick && !args.some((arg) => /^(-w|--watch)(=|$)/.test(arg)) ? "quick" : "main";
+}
+
 const modulePath = fileURLToPath(import.meta.url);
 if (process.argv[1] === modulePath) {
   let [name, ...args] = process.argv.slice(2);
@@ -164,7 +178,10 @@ if (process.argv[1] === modulePath) {
     if (name === "--") {
       const [command, ...childArgs] = args;
       if (!command) throw new Error("Usage: pnpm validation:run -- <command> [args...]");
-      process.exitCode = await runValidationCommand(command, childArgs, { label: command });
+      process.exitCode = await runValidationCommand(command, childArgs, {
+        lane: validationLane(name, args),
+        label: command,
+      });
     } else {
       const entry = validationCommands[name];
       if (!entry) throw new Error(`Unknown validation script: ${name}`);
@@ -185,6 +202,7 @@ if (process.argv[1] === modulePath) {
           process.execPath,
           [modulePath, name, ...args],
           {
+            lane: validationLane(name, args),
             priority: validationPriority(name, args),
             label: `pnpm ${name}`,
           },

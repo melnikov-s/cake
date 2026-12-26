@@ -30,7 +30,7 @@ export function validationQueuePath(cwd = process.cwd()) {
     } catch {
       /* no admission */
     }
-    if (inherited?.path && isValidationRun(inherited.path)) return inherited.path;
+    if (inherited?.path && isValidationRun(inherited.path)) return mainQueuePath(inherited.path);
     throw new Error("Validation requires a Cake Git checkout or an admitted ancestor.");
   }
   const identity = realpathSync(git.stdout.trim());
@@ -40,15 +40,33 @@ export function validationQueuePath(cwd = process.cwd()) {
   return join(directory, `${hash}.sqlite`);
 }
 
+// Checks that finish in seconds would otherwise wait minutes for a test run to
+// release a slot. They get one slot in a registry of their own, so worktrees with
+// older scripts, which only know the main registry, keep counting it correctly.
+// One slot, not more: a typecheck alone can take gigabytes of memory.
+const quickCapacity = 1;
+const quickSuffix = ".quick.sqlite";
+
+function mainQueuePath(path) {
+  return path.endsWith(quickSuffix) ? `${path.slice(0, -quickSuffix.length)}.sqlite` : path;
+}
+export function quickQueuePath(path = validationQueuePath()) {
+  return mainQueuePath(path).replace(/\.sqlite$/, quickSuffix);
+}
+
 export function validationQueueState(path = validationQueuePath()) {
   return electronQueueState(path, true);
+}
+export function quickQueueState(path = validationQueuePath()) {
+  return electronQueueState(quickQueuePath(path), true, quickCapacity);
 }
 export function setValidationQueueCapacity(capacity, path = validationQueuePath()) {
   return setElectronQueueCapacity(capacity, path, true);
 }
 
 // An inherited flag alone is insufficient: it must name this repository's
-// admission and a live ancestor. Cross-repository nested commands still queue.
+// admission, in either lane, and a live ancestor. Cross-repository nested commands
+// still queue.
 export function isValidationRun(path = validationQueuePath()) {
   let marker;
   try {
@@ -56,14 +74,14 @@ export function isValidationRun(path = validationQueuePath()) {
   } catch {
     return false;
   }
-  if (marker?.path !== path || !Number.isSafeInteger(marker.owner) || marker.owner <= 1)
-    return false;
+  if (!marker?.path || mainQueuePath(marker.path) !== mainQueuePath(path)) return false;
+  if (!Number.isSafeInteger(marker.owner) || marker.owner <= 1) return false;
   let parent = process.ppid;
   while (parent > 1) {
     if (parent === marker.owner) {
       let db;
       try {
-        db = new DatabaseSync(path, { readOnly: true, timeout: 5_000 });
+        db = new DatabaseSync(marker.path, { readOnly: true, timeout: 5_000 });
         return Boolean(
           db
             .prepare(`SELECT requests.id FROM requests JOIN admissions
@@ -116,11 +134,16 @@ export async function runValidationCommand(command, args, options = {}) {
   const priority = options.priority ?? 1;
   if (![0, 1, 2].includes(priority)) throw new Error("Validation priority must be 0, 1 or 2.");
   if (isValidationRun(path)) return runInherited(command, args, options);
+  const quick = options.lane === "quick";
   return runElectronCommand(command, args, {
     ...options,
-    queuePath: path,
+    queuePath: quick ? quickQueuePath(path) : path,
     // Unlike automated Electron runs, compilation has no arbitrary deadline.
     timeoutMs: Infinity,
-    validation: { priority, label: options.label ?? command },
+    validation: {
+      priority,
+      label: options.label ?? command,
+      ...(quick && { lane: "quick", capacity: quickCapacity }),
+    },
   });
 }

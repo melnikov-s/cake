@@ -37,13 +37,14 @@ tests, builds or Electron checks.
 
 ### Shared local validation lane
 
-Cake's repository tooling admits **three validation workflows total by default**
-across this checkout and all linked worktrees on the same user account. This is
-not a scheduler in the Cake application. Canonical `pnpm` scripts wait before
-starting validators, stream output normally, and return the child's status.
-Queue messages show ticket, position, and running/capacity; Ctrl-C cancels.
-Waiting consumes no test worker and checks admission every 750 ms. Process
-liveness probes are shared across waiters at most once every five seconds.
+Cake's repository tooling runs at most **three tests, builds or measurements at
+once by default**, across this checkout and all linked worktrees on the same user
+account, plus **one quick check**: format, lint, Knip or typecheck. Quick checks
+have their own slot so that they never wait behind a long test run. There is only
+one because a single typecheck can use over 4 GB of memory. Canonical `pnpm`
+scripts wait before starting validators, stream output normally, and return the
+child's status. Queue messages show ticket, position, and running/capacity;
+Ctrl-C cancels. Waiting consumes no test worker and checks admission every 750 ms.
 
 ```sh
 pnpm validation:queue status
@@ -56,14 +57,13 @@ pnpm validation:run -- oxfmt path/to/changed-file.ts
 
 Capacity is a positive integer stored in SQLite under
 `/tmp/cake-validation-<uid>/<hash-of-real-git-common-directory>.sqlite`, outside
-all worktrees. First use creates the registry with capacity three; later commands
-never reset it, including registries created with the former default of one. Use
-`pnpm validation:queue capacity 3` to update an existing registry without restarting
-Cake or waiting supervisors. Changing capacity affects all waiting callers within
-one admission tick. Lowering it never interrupts running work. Do not delete a live registry:
-removing it can split admission between old and new database handles. OS temp
-cleanup resets capacity on next use. A shared filesystem across different hosts
-is not supported.
+all worktrees. Changing it affects all waiting callers within one admission tick,
+never interrupts running work, and leaves the quick slot alone. The quick lane's
+registry is the `.quick.sqlite` file beside it, and `status` reports it as `quick`.
+Worktrees with older scripts use only the main registry, for every check, so both
+versions count its slots alike. Do not delete a live registry: removing it can split
+admission between old and new database handles. OS temp cleanup resets capacity on
+next use. A shared filesystem across different hosts is not supported.
 
 Coverage: focused/full Vitest, integration/native/packaged tests, TypeScript's
 native Go compiler, lint/audit/formatting, all build/package variants, Electron
@@ -76,9 +76,11 @@ acceptance (`perf:accept`), and queue-control commands are not validation jobs.
 Playwright remains one worker. Explicit Vitest worker overrides are allowed;
 compiler/bundler internal threading is not globally bounded.
 
-Fast formatting/Oxlint and focused unit tests have priority zero, ordinary
+Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
-full tests/builds/E2E/performance work priority two. Priority is a 30-second
+full tests/builds/E2E/performance work priority two. Through `validation:run --`,
+`oxfmt`, `oxlint`, `knip` and `tsc` use the quick lane; anything else, and any
+`--watch`, uses the main one. Priority is a 30-second
 arrival-time credit per tier: a heavy ticket older by 60 seconds outranks a new
 fast ticket. Equal scores use FIFO. This only reorders waiting work, never
 preempts a running job, and eventually admits older work even under a stream of
@@ -86,18 +88,16 @@ fast arrivals. Focused test filters are recognized conservatively (a leading
 positional filter, test/spec filename, or test-name option); other invocations
 retain full-test priority.
 
-Nested `pnpm` workflows reuse their ancestor's admission, checked against the
+Nested `pnpm` workflows reuse their ancestor's admission in either lane, checked against the
 registry path, active admission and process ancestry, not just an environment
 boolean. Exported baselines without Git metadata (used by session-switching
 measurements) may reuse a verified ancestor's lane; standalone exports fail
-rather than silently running unqueued. Steps within maintained composite
-workflows are sequential. Increasing capacity changes the
-number of workflows, not the default worker count inside each test run.
-Parallel custom children within one admitted workflow are not separately limited.
+rather than silently running unqueued. Increasing capacity
+changes the number of workflows, not the worker count inside each test run.
 
 The existing Electron host queue remains a separate guard for application
 launches, including detached Electron cleanup and interactive development runs.
-Canonical validation acquires the validation lane **before** the Electron gate.
+Canonical validation is admitted **before** it reaches the Electron gate.
 Nested detached Electron groups register with the enclosing validation admission
 before starting, so its lane is retained until their cleanup finishes. Arbitrary
 custom tools that daemonize outside the owned process group are not supervised.
