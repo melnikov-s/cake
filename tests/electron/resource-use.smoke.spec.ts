@@ -93,7 +93,12 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
 
     const problems: string[] = [];
     const measurements: object[] = [];
-    const measure = async (name: string, budget: DiskWriteBudget, action: () => Promise<void>) => {
+    const measure = async (
+      name: string,
+      budget: DiskWriteBudget,
+      action: () => Promise<void>,
+      exceptions?: readonly string[],
+    ) => {
       const before = (await resourceUse(app)).diskWrites.lastDay;
       await action();
       // Outlasts the debounced saves and the log's batches.
@@ -102,11 +107,13 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
       const written = writesBetween(before, after);
       const systemBytes = (after.systemBytes ?? 0) - (before.systemBytes ?? 0);
       measurements.push({ name, systemBytes, written });
-      problems.push(...overBudget(written, budget).map((problem) => `${name}: ${problem}`));
+      problems.push(
+        ...overBudget(written, budget, exceptions).map((problem) => `${name}: ${problem}`),
+      );
     };
 
     // Longer than a minute: session-families.json was once rewritten every minute.
-    await measure("idle", { bytes: 64_000, writesPerFile: 3 }, () => delay(65_000));
+    await measure("idle", { bytes: 64_000, writesPerFile: 3 }, () => delay(65_000), []);
     await measure("switch sessions", { bytes: 256_000, writesPerFile: 30 }, async () => {
       for (const index of [1, 2, 3, 0]) {
         await row(index).click();

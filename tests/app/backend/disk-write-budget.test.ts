@@ -40,10 +40,11 @@ const idleBackend = Effect.fn("test.idleBackend")(function* (
     yield* seconds(20);
     const before = diskWriteLedger.periods().lastDay;
     yield* seconds(300);
-    return overBudget(writesBetween(before, diskWriteLedger.periods().lastDay), {
-      bytes: 64_000,
-      writesPerFile: 3,
-    });
+    return overBudget(
+      writesBetween(before, diskWriteLedger.periods().lastDay),
+      { bytes: 64_000, writesPerFile: 3 },
+      [],
+    );
   }).pipe(Effect.provide(backend));
 });
 

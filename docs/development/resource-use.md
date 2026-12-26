@@ -71,8 +71,9 @@ the log and Settings.
 | `tests/electron/resource-use.smoke.spec.ts`   | `pnpm test:electron:run` | The whole app with a 7 MB window state too: idle for 65 seconds, switching, typing, sending                |
 
 Budgets are in the tests. `temporaryExceptions` in `tests/helpers/disk-write-budget.ts` lists
-files that may still exceed them. Remove an entry when its writer is fixed; do not add one to
-make a new writer pass.
+`window-state.json` and `session-families.json`, because a real change still rewrites the whole
+file. The idle checks allow no exceptions. Remove an entry when its file is stored in parts; do
+not add one to make a new writer pass.
 
 ## Add a resource
 

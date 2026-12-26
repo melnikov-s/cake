@@ -8,8 +8,9 @@ export interface DiskWriteBudget {
 }
 
 /**
- * TEMPORARY: these two files are still rewritten in full, and another change is fixing that.
- * Remove each entry when its fix lands; the budgets below already describe the fixed behavior.
+ * TEMPORARY: a real change to either file still rewrites all of it, unsent drafts and delivered
+ * reports included. Remove an entry once its file is stored in parts. Idle checks pass no
+ * exceptions, because neither file may be written when nothing changed.
  */
 const temporaryExceptions = ["window-state.json", "session-families.json"];
 
