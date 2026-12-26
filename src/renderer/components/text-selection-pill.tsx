@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type Ref } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { selectionActionPosition } from "../lib/selection-action-position";
 import { Button } from "./ui/button";
@@ -12,7 +12,7 @@ export function TextSelectionPill({
   onAnnotate,
   onChat,
 }: {
-  ref?: Ref<HTMLDivElement>;
+  ref?: RefObject<HTMLDivElement | null>;
   range: Range;
   backwards: boolean;
   onDismiss(): void;
@@ -72,8 +72,7 @@ export function TextSelectionPill({
     <div
       ref={(element) => {
         pill.current = element;
-        if (typeof ref === "function") ref(element);
-        else if (ref) ref.current = element;
+        if (ref) ref.current = element;
       }}
       role="group"
       aria-label="Text selection"
