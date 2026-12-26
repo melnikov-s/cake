@@ -83,9 +83,13 @@ export const QuakeTerminal = observer(function QuakeTerminal({
           "flex min-h-[220px] flex-col bg-background phone:!hidden",
           store.docked
             ? "relative z-30 w-full border-t border-border"
-            : "fixed inset-x-0 top-0 z-[100] border-b border-border shadow-[0_20px_60px_-24px_hsl(var(--shadow)/0.7)] transition-transform duration-180 ease-out",
+            : "fixed inset-x-0 top-0 z-[100] border-b border-border transition-transform duration-180 ease-out",
           store.open
-            ? "translate-y-0"
+            ? cn(
+                "translate-y-0",
+                // Just above the window when closed, its shadow would still darken the title bar.
+                !store.docked && "shadow-[0_20px_60px_-24px_hsl(var(--shadow)/0.7)]",
+              )
             : store.docked
               ? "hidden"
               : "-translate-y-full pointer-events-none",
