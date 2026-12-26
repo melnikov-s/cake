@@ -673,8 +673,9 @@ test.describe("embedded widget frame", () => {
     const viewport = (await transcript.boundingBox())!;
     await page.mouse.move(bounds.x + bounds.width / 2, Math.max(viewport.y, bounds.y) + 30);
     await fixtureCall(page, "startLive", 16, "text");
-    await page.waitForTimeout(300);
-    expect(await gap(transcript)).toBeLessThan(1);
+    // Between frames the list may have grown before it has scrolled; judge what is painted.
+    const following = await pinnedFrames(page, () => page.waitForTimeout(300));
+    expect(following.final).toBeLessThan(1);
     await page.mouse.wheel(0, -40);
     await page.waitForTimeout(300);
     const reading = await anchor(transcript);

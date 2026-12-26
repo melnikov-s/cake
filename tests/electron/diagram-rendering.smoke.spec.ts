@@ -198,7 +198,11 @@ for (const { theme, standalone, godot } of scenarios) {
 
       // Hover exposes the outer response control, so hidden duplicates also fail.
       const message = page.locator('[data-slot="message"]').filter({ has: diagram });
-      await message.hover();
+      // Hovering the middle of a message this tall would scroll it to where no actions fit.
+      const messageEnd = standalone
+        ? message
+        : message.getByText("Each stage builds on the previous one.", { exact: true });
+      await messageEnd.hover();
       await expect(message.getByRole("button", { name: /View .*fullscreen/ })).toHaveCount(
         standalone ? 1 : 2,
       );
@@ -312,7 +316,7 @@ for (const { theme, standalone, godot } of scenarios) {
 
       const reader = page.getByRole("dialog", { name: "Cake" });
       if (!standalone) {
-        await message.hover();
+        await messageEnd.hover();
         await message.getByRole("button", { name: "View response fullscreen" }).click();
         await expect(reader).toBeVisible();
       }

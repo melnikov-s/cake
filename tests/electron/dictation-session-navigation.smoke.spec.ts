@@ -131,7 +131,11 @@ for (const policy of ["protected", "disabled", "opt-out"] as const) {
 
       await newDraft();
       await expectDestination("new staged Session via picker");
-      expect(await selectSaved()).toContain("hydration-end");
+      // A cold Session is shown once main has validated it; a loaded one is shown at once and
+      // validated behind.
+      const cold = await selectSaved();
+      expect(cold).toContain("validation-end");
+      expect(cold.indexOf("selected")).toBeGreaterThan(cold.indexOf("validation-end"));
       await expectDestination("cold saved Session via mouse");
       if (policy === "protected") {
         await composer().click();
@@ -141,7 +145,9 @@ for (const policy of ["protected", "disabled", "opt-out"] as const) {
       const workspace = await showSessions(page);
       await workspace.getByRole("button", { name: "project", exact: true }).click();
       await expectDestination("Project Chat via Sessions row", "Message Project Chat");
-      expect(await selectSaved(true)).not.toContain("hydration-start");
+      const warm = await selectSaved(true);
+      expect(warm).toContain("selected");
+      expect(warm.indexOf("selected")).toBeLessThan(warm.indexOf("validation-start"));
       await expectDestination("hydrated Session from Project Chat via keyboard");
 
       if (policy === "protected") {

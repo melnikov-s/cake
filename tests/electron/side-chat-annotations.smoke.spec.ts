@@ -176,7 +176,8 @@ for (const parent of ["Cake Chat", "Project Chat"] as const) {
       await expect(side.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
       const code = side.locator('[data-streamdown="code-block-body"] code');
       await expect(code).toContainText("SideChatPreferences");
-      await expect.poll(() => code.locator("span span").count()).toBeGreaterThan(0);
+      // Highlighting replaces the plain lines; only then is the name a token of its own.
+      await expect(code.getByText("SideChatPreferences", { exact: true })).toBeVisible();
       const messageId = await code.evaluate(
         (element) => element.closest<HTMLElement>("[data-part-id]")!.dataset.partId!,
       );

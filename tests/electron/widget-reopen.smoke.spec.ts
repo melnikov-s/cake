@@ -69,7 +69,7 @@ test("a failed reopened widget document is reported and retry loads the same sav
     // Read the older view using a real gesture, not scrollIntoView (which is
     // not permission to leave the transcript's bottom-following mode).
     await page.locator(".transcript:visible").hover({ position: { x: 20, y: 200 } });
-    await page.mouse.wheel(0, -1000);
+    await page.mouse.wheel(0, -300);
     await expect(collapse).toBeInViewport();
     await collapse.focus();
     await collapse.press("Enter");

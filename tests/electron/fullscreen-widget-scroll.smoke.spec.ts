@@ -73,9 +73,9 @@ for (const kind of ["widget", "html"] as const) {
             inlineFrame.contentFrame().getByRole("button", { name: "Explore detail" }),
           ).toBeVisible();
         const inlineSrc = await inlineFrame.getAttribute("src");
-        expect(
-          await inlineFrame.evaluate((element) => element.getBoundingClientRect().height),
-        ).toBe(kind === "widget" ? 600 : 1600);
+        expect(await inlineFrame.evaluate((element: HTMLElement) => element.offsetHeight)).toBe(
+          kind === "widget" ? 600 : 1600,
+        );
         if (entry === "menu") {
           await page.getByRole("button", { name: "1 artifacts", exact: true }).click();
           await page
@@ -171,9 +171,9 @@ for (const kind of ["widget", "html"] as const) {
           await expect(frame.getByRole("button", { name: "Hide detail" })).toBeVisible();
         await surface.getByRole("button", { name: "Exit fullscreen Inline visualization" }).click();
         await expect(surface).not.toBeAttached();
-        expect(
-          await inlineFrame.evaluate((element) => element.getBoundingClientRect().height),
-        ).toBe(kind === "widget" ? 600 : 1600);
+        expect(await inlineFrame.evaluate((element: HTMLElement) => element.offsetHeight)).toBe(
+          kind === "widget" ? 600 : 1600,
+        );
         if (kind === "widget" && entry === "inline") {
           await expect(inlineFrame).toHaveAttribute("src", inlineSrc!);
           await expect(

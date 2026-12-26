@@ -229,6 +229,8 @@ for (const scope of ["global", "project"] as const) {
         if ((await queue.count()) === 0) break;
       }
       await expect(queue).toHaveCount(0);
+      // The queue empties just before its last input's request reaches the provider.
+      await expect.poll(() => requests.at(-1)).toContain("E remains queued");
       const payload: { messages: Array<{ role: string; content: unknown }> } = JSON.parse(
         requests.at(-1)!,
       );
