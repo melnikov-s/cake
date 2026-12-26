@@ -860,8 +860,10 @@ successful removal also releases the checkout's landing reservations. Project-wi
 resolved-worktree cleanup uses this same safe, restorable retirement path, not
 forced discard.
 
-Ignored files protect a checkout too, except `.visual-captures/`, `test-results/`, `out/` and
-`node_modules` at its root. Git must ignore the folder as a whole, or a symlink in its place;
+Ignored files protect a checkout too, except these at its root: `.visual-captures/`,
+`test-results/`, `out/`, `node_modules`, and the r-state-tree inspector records
+(`.r-state-tree-inspector.json`, `.r-state-tree-browser-inspector.json` and the plugin's
+`<record>.<uuid>.tmp`). Git must ignore a folder as a whole, or a symlink in its place;
 `WorktreeRetirement` keeps the checkout when Git tracks files in it. Git removes symlinks without
 following them. Any other ignored file, such as `.env` or a nested `packages/app/node_modules`,
 keeps the checkout, and the message names it.

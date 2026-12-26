@@ -13,6 +13,10 @@ export const retainCheckout = (retentionKind: CheckoutRetentionKind, message: st
 
 /** Tool output at the root of a checkout that cleanup may delete with it. */
 const generatedItems = new Set([".visual-captures", "test-results", "out", "node_modules"]);
+/** Relay records of the r-state-tree Vite plugin, and the file it writes before renaming it to one.
+ * A dev server that is killed leaves them. They hold credentials for a relay that no longer runs. */
+const inspectorRecord =
+  /^\.r-state-tree-(?:browser-)?inspector\.json(?:\.[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp)?$/;
 const namedPaths = 5;
 
 /** `git status --porcelain -z`. A rename or copy has its old path in a field of its own. */
@@ -41,12 +45,13 @@ export const makeWorktreeRetirement = Effect.fn("ManagedWorktrees.makeRetirement
   const { git, exists, isAncestor, revListCount } = repository;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
-  /** Only a folder that Git ignores as a whole, or a symlink in its place. Git reports a folder with
-   * a trailing slash, and lists the files instead when it also tracks some of them. */
+  /** An inspector record, or a folder that Git ignores as a whole or a symlink in its place. Git
+   * reports a folder with a trailing slash, and lists the files instead when it also tracks some. */
   const isGenerated = Effect.fn("ManagedWorktrees.isGeneratedItem")(function* (
     cwd: string,
     item: string,
   ) {
+    if (inspectorRecord.test(item)) return true;
     if (item.endsWith("/")) return generatedItems.has(item.slice(0, -1));
     return (
       generatedItems.has(item) &&

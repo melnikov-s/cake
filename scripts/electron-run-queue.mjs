@@ -1,7 +1,7 @@
 /* global process, console, setTimeout */
 import { fork, spawn, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
@@ -14,6 +14,8 @@ import { cleanupGroup, groupAlive, identity } from "./electron-process-cleanup.m
 
 const modulePath = fileURLToPath(import.meta.url);
 const marker = "CAKE_ELECTRON_RUN_PARENT";
+/** The renderer's `relayFile` in electron.vite.config.ts. */
+const inspectorRecord = ".r-state-tree-inspector.json";
 
 // Deliberately independent of cwd, CAKE_HOME, HOME and TMPDIR. Worktrees and
 // isolated test profiles must compete for the same desktop user's host resource.
@@ -213,6 +215,8 @@ export async function queueElectronEntrypoint(options = {}) {
  * drops the deadline and leaves visibility to the caller's environment: `pnpm dev` and
  * `start:direct` open a window, and `dev:agent` sets `CAKE_ELECTRON_SMOKE=1` to stay hidden.
  * A hidden run never uses the user's own Cake profile unless the caller names it.
+ * `electron-vite dev` exits with Electron, without closing Vite, and can be killed before Vite
+ * handles a signal. Its inspector record then stays, so the supervisor removes it.
  */
 export function electronCommandLine(argv, env) {
   const interactive = argv[0] === "--interactive";
@@ -228,6 +232,9 @@ export function electronCommandLine(argv, env) {
     options: {
       ...(interactive ? { timeoutMs: Infinity } : { env: { ...env, CAKE_ELECTRON_SMOKE: "1" } }),
       ...(hidden ? { temporaryState: true } : {}),
+      ...(command === "electron-vite" && args[0] === "dev"
+        ? { removeAfterRun: [inspectorRecord] }
+        : {}),
     },
   };
 }
@@ -300,6 +307,7 @@ export function runElectronCommand(command, args, options = {}) {
       timeoutMs: timeoutMs === Infinity ? null : timeoutMs,
       validation: options.validation,
       temporaryState: options.temporaryState,
+      removeAfterRun: options.removeAfterRun,
     });
     if (options.signal?.aborted) abort();
   });
@@ -582,6 +590,13 @@ async function supervise() {
             validation && cancelled ? 1_000 : 250,
           ),
         );
+      // A run canceled while queued started nothing, so the files are not its own.
+      // Before the slot is released: the next run in this directory writes them again.
+      if (job && !cleanupErrors.length)
+        for (const file of request.removeAfterRun ?? [])
+          await attempt(`Removal of ${file}`, () =>
+            rm(resolve(request.cwd, file), { force: true }),
+          );
       // Don't wait forever on a group we could not clean up. Preserve its queue
       // ownership for stale-owner recovery rather than falsely releasing a slot.
       if (!cleanupErrors.length)

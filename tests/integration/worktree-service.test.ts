@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1422,7 +1423,7 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       const repo = await repository();
       await writeFile(
         join(repo, ".gitignore"),
-        "node_modules\nout/\ntest-results/\n.visual-captures/\n.env\n*.log\n",
+        "node_modules\nout/\ntest-results/\n.visual-captures/\n.env\n*.log\n.r-state-tree*-inspector.json\n.r-state-tree*-inspector.json.*\n",
       );
       await commitAll(repo, "ignore output");
       await mkdir(join(repo, "node_modules", "package"), { recursive: true });
@@ -1465,7 +1466,42 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       expect(existsSync(worktreePath)).toBe(false);
     });
 
+    it("is removed with the inspector records of a killed dev server", async () => {
+      const { worktrees, worktreePath } = await landedWithOutput();
+      for (const name of [
+        ".r-state-tree-inspector.json",
+        ".r-state-tree-browser-inspector.json",
+        `.r-state-tree-inspector.json.${randomUUID()}.tmp`,
+      ])
+        await writeFile(join(worktreePath, name), "{}\n");
+      await expect(worktrees.cleanupResolved(worktreePath)).resolves.toBe(true);
+      expect(existsSync(worktreePath)).toBe(false);
+    });
+
     it.each([
+      {
+        name: "an inspector record and an ignored .env",
+        add: async (path: string) => {
+          await writeFile(join(path, ".r-state-tree-inspector.json"), "{}\n");
+          await writeFile(join(path, ".env"), "SECRET=1\n");
+        },
+        message: /ignored files that Cake does not delete: \.env\./,
+      },
+      {
+        name: "an inspector record that is not at the root",
+        add: async (path: string) => {
+          await mkdir(join(path, "packages"));
+          await writeFile(join(path, "packages", "tracked"), "tracked\n");
+          await commitAll(path, "track package");
+          await writeFile(join(path, "packages", ".r-state-tree-inspector.json"), "{}\n");
+        },
+        message: /does not delete: packages\/\.r-state-tree-inspector\.json\./,
+      },
+      {
+        name: "an ignored file with a name like an inspector record",
+        add: (path: string) => writeFile(join(path, ".r-state-tree-inspector.json.bak"), "mine\n"),
+        message: /does not delete: \.r-state-tree-inspector\.json\.bak\./,
+      },
       {
         name: "an ignored .env",
         add: (path: string) => writeFile(join(path, ".env"), "SECRET=1\n"),

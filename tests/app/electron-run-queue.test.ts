@@ -60,6 +60,7 @@ function start(
     command?: string;
     cleanupFault?: "EIO" | "EPERM";
     temporaryState?: NodeJS.ProcessEnv;
+    removeAfterRun?: string[];
   } = {},
 ) {
   const env = { ...process.env, ...options.temporaryState };
@@ -78,6 +79,7 @@ function start(
         cwd: options.cwd ?? root,
         timeoutMs: options.timeoutMs ?? 15_000,
         temporaryState: options.temporaryState !== undefined,
+        removeAfterRun: options.removeAfterRun,
       }),
     ],
     {
@@ -545,11 +547,19 @@ it("keeps windows hidden for every command except the ones a person uses to see 
   ).toEqual({
     command: "electron-vite",
     args: ["dev", "--inspect", "9230"],
-    options: { env: { HOME: "/h", CAKE_ELECTRON_SMOKE: "1" }, temporaryState: true },
+    options: {
+      env: { HOME: "/h", CAKE_ELECTRON_SMOKE: "1" },
+      temporaryState: true,
+      removeAfterRun: [".r-state-tree-inspector.json"],
+    },
   });
   expect(electronCommandLine(["--interactive", "electron-vite", "dev"], {}).options).toEqual({
     timeoutMs: Infinity,
+    removeAfterRun: [".r-state-tree-inspector.json"],
   });
+  expect(
+    electronCommandLine(["--interactive", "electron-vite", "preview"], {}).options,
+  ).not.toHaveProperty("removeAfterRun");
   expect(() => electronCommandLine(["--no-timeout", "electron-vite"], {})).toThrow("Usage");
 });
 
@@ -567,13 +577,14 @@ it("hides the dev command for agents and shows the ones for people", () => {
     hidden: true,
     options: { timeoutMs: Infinity, temporaryState: true },
   });
-  for (const name of ["dev", "dev:manual", "start:direct"]) {
+  const removeAfterRun = [".r-state-tree-inspector.json"];
+  for (const [name, expected] of [
+    ["dev", { timeoutMs: Infinity, removeAfterRun }],
+    ["dev:manual", { timeoutMs: Infinity, removeAfterRun }],
+    ["start:direct", { timeoutMs: Infinity }],
+  ] as const) {
     const { hidden, options } = launch(name);
-    expect({ name, hidden, options }).toEqual({
-      name,
-      hidden: false,
-      options: { timeoutMs: Infinity },
-    });
+    expect({ name, hidden, options }).toEqual({ name, hidden: false, options: expected });
   }
   expect(scripts.start).toBe("node scripts/start-snapshot.mjs");
   expect(readFileSync("scripts/start-snapshot.mjs", "utf8")).not.toContain("CAKE_ELECTRON_SMOKE");
@@ -667,6 +678,26 @@ it("runs in temporary state, says where it is, and removes it after exit or canc
   expect(await explicit.exit).toBe(0);
   expect(existsSync(mine)).toBe(true);
   expect(await readdir(temporary)).toEqual([]);
+}, 30_000);
+
+it("removes the files a run leaves in its directory, but not when it never started", async () => {
+  const record = join(root, "record.json");
+  const removeAfterRun = ["record.json"];
+  for (const end of ["exit", "cancel"]) {
+    const client = start(end, { removeAfterRun });
+    await started(end);
+    await writeFile(record, "");
+    if (end === "exit") {
+      const queued = start("queued", { removeAfterRun });
+      await event(queued, "queued");
+      queued.process.send({ cancel: true });
+      await queued.exit;
+      expect(existsSync(record)).toBe(true);
+      await release(end);
+    } else client.process.send({ cancel: true });
+    await client.exit;
+    expect(existsSync(record)).toBe(false);
+  }
 }, 30_000);
 
 it("refuses a foreground launch that the user has not allowed", async () => {
