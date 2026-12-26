@@ -6,6 +6,7 @@ import {
 } from "../agent/runtime/agent-resources";
 import { subagentCompletionInput } from "../../contracts/subagents/subagent-report";
 import {
+  Cause,
   Clock,
   Effect,
   Exit,
@@ -66,6 +67,7 @@ import {
 import { snapshotTitle } from "./attach";
 import { withHostQueue } from "./host-queue";
 import { trackRunningTurns } from "./running-turns";
+import { trackSendStep } from "./send-step";
 import { trackSharedRun } from "./shared-run";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
@@ -129,6 +131,8 @@ interface AcceptedTurn {
 }
 /** An aborted turn waits this long to learn whether a stop was accepted. */
 const stopAnswerTimeout = "10 seconds";
+/** A canceled send waits this long to learn whether the input was already out. */
+const cancelAnswerTimeout = "5 seconds";
 interface OpenContext {
   readonly options: CakeSessionRuntimeAcquireOptions;
   readonly integration: CakeIntegration;
@@ -959,11 +963,15 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             }).pipe(Stream.concat(Stream.fromSubscription(subscription)));
           }),
         );
+  const sending = trackSendStep();
   /** Images also need the active model to declare image input (see modelAcceptsImages). */
   const acceptsImages = Effect.fn("Integrations.acceptsImages")(function* () {
     const models = integration.models;
     if (integrationId === "pi" || !models) return true;
-    const catalog = yield* run("catalog", (signal) => models.catalog({ signal }));
+    const catalog = yield* sending.during(
+      { name: `${integration.name} to list its models`, startsAgent: true },
+      run("catalog", (signal) => models.catalog({ cached: true, signal })),
+    );
     // An unnamed default may already be resolved by the integration's own report.
     const chosen = configuration?.modelId
       ? configuration
@@ -986,53 +994,83 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       !(yield* acceptsImages())
     )
       return yield* Effect.fail(runtimeError("attachments", imageInputUnsupportedMessage));
-    const accept = run("submit", (signal) => session.submit(sdkInput(input), signal));
-    if (!retain) return (yield* accept) ?? turnId;
+    /**
+     * A canceled send still waits for the answer, because only the integration knows whether the
+     * input was already out. If it was, the send counts as accepted.
+     */
+    const accept = (restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
+        const cancel = new AbortController();
+        const submitted = (async () => session.submit(sdkInput(input), cancel.signal))();
+        const answer = run("submit", () => submitted);
+        return restore(answer).pipe(
+          Effect.catchCauseIf(Cause.hasInterrupts, (cause) => {
+            cancel.abort(new Error("The message was not sent in time"));
+            return answer.pipe(
+              Effect.timeoutOrElse({
+                duration: cancelAnswerTimeout,
+                orElse: () => Effect.failCause(cause),
+              }),
+            );
+          }),
+        );
+      });
+    if (!retain) return (yield* Effect.uninterruptibleMask(accept)) ?? turnId;
     if (turns.has(turnId) || outcomes.has(turnId)) return turnId;
     const checkReceipt = () => run("receipt", async () => session.receipt?.(turnId));
     if (!input.human && session.receipt && (yield* checkReceipt())) return turnId;
     const sender = parseCrossSessionMessage(text)?.metadata.sender.sessionId;
     const lease = yield* Scope.make();
     let accepted = false;
-    const admit = Effect.gen(function* () {
-      if (turns.has(turnId) || outcomes.has(turnId)) return;
-      yield* retain().pipe(
-        Effect.provideService(Scope.Scope, lease),
-        Effect.mapError((e) => runtimeError("retain", e)),
-      );
-      turns.set(turnId, { lease, ...(sender ? { sender } : null) });
-      noteWork();
-      yield* journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e)));
-      const response = yield* accept.pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            const receipt = yield* checkReceipt();
-            if (receipt !== "consumed" && receipt !== "pending") return yield* error;
-            return turnId;
-          }),
-        ),
-      );
-      if (response && response !== turnId)
-        return yield* runtimeError("submit", "Wrong turn ID returned by integration");
-      accepted = true;
-      yield* savePending().pipe(
-        Effect.catch((error) => Effect.logError("Could not persist accepted turn metadata", error)),
-      );
-      status = { ...status, workingStartedAt: yield* Clock.currentTimeMillis, pending: true };
-      yield* PubSub.publish(updates, {
-        _tag: "Event",
-        event: { type: "turn-accepted", sessionId, turnId, delivery },
-      });
-      yield* PubSub.publish(lifecycle, {
-        _tag: "TurnAccepted",
-        sessionId,
-        turnId: TurnId.make(turnId),
-        delivery,
-      });
-      yield* activity;
-      // A busy owner may queue even a prompt, including programmatic sessions.send input.
-      if (delivery !== "prompt" || turns.size > 1 || status.streaming) yield* refreshQueue;
-    });
+    // Once the integration has the input, nothing may cancel what Cake records about it.
+    const admit = Effect.uninterruptibleMask(
+      Effect.fnUntraced(function* (restore) {
+        if (turns.has(turnId) || outcomes.has(turnId)) return;
+        yield* restore(
+          retain().pipe(
+            Effect.provideService(Scope.Scope, lease),
+            Effect.mapError((e) => runtimeError("retain", e)),
+          ),
+        );
+        turns.set(turnId, { lease, ...(sender ? { sender } : null) });
+        noteWork();
+        yield* restore(
+          journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e))),
+        );
+        const response = yield* accept(restore).pipe(
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              const receipt = yield* checkReceipt();
+              if (receipt !== "consumed" && receipt !== "pending")
+                return yield* Effect.failCause(cause);
+              return turnId;
+            }),
+          ),
+        );
+        if (response && response !== turnId)
+          return yield* runtimeError("submit", "Wrong turn ID returned by integration");
+        accepted = true;
+        yield* savePending().pipe(
+          Effect.catch((error) =>
+            Effect.logError("Could not persist accepted turn metadata", error),
+          ),
+        );
+        status = { ...status, workingStartedAt: yield* Clock.currentTimeMillis, pending: true };
+        yield* PubSub.publish(updates, {
+          _tag: "Event",
+          event: { type: "turn-accepted", sessionId, turnId, delivery },
+        });
+        yield* PubSub.publish(lifecycle, {
+          _tag: "TurnAccepted",
+          sessionId,
+          turnId: TurnId.make(turnId),
+          delivery,
+        });
+        yield* activity;
+        // A busy owner may queue even a prompt, including programmatic sessions.send input.
+        if (delivery !== "prompt" || turns.size > 1 || status.streaming) yield* refreshQueue;
+      }),
+    );
     const serialized = admissions.withPermit(admit);
     const admission = options.admitTurn
       ? options.admitTurn(
@@ -1322,6 +1360,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     updates: updateStream,
     lifecycle: lifecycleStream,
     submit,
+    sendStep: () => {
+      const { startingSince: since } = session;
+      return since === undefined
+        ? sending.current()
+        : { name: `${integration.name} to start`, since, startsAgent: true };
+    },
     prompt: (...args) => send("prompt", ...args),
     followUp: (text, files, markdown, mode, response) =>
       send("follow-up", text, files, markdown, mode, undefined, response),

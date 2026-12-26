@@ -148,10 +148,15 @@ export async function within<A>(milliseconds: number, work: Promise<A>): Promise
   }
 }
 
+export const notOffered = (modelId: string) =>
+  new Error(`Claude Code doesn’t offer ${modelId}. Choose another model.`);
+
 /** The user's installed Claude Code, shared by every session. */
 export class ClaudeCode {
   readonly #reports = new Map<string, { readonly at: number; readonly report: Promise<Report> }>();
   #latest: Report | undefined;
+  /** The last list of models from outside any project, however old. */
+  #listed: Report | undefined;
 
   constructor(readonly env: NodeJS.ProcessEnv) {}
 
@@ -284,10 +289,28 @@ export class ClaudeCode {
     return report;
   }
 
-  async catalog(refresh = false): Promise<IntegrationCatalog> {
+  /** Asks Claude Code, unless it was asked lately or, with `cached`, ever. */
+  async #list({ refresh, cached }: { refresh?: boolean; cached?: boolean } = {}) {
+    if (cached && this.#listed) return this.#listed;
+    this.#listed = await this.report(undefined, { refresh: refresh === true });
+    return this.#listed;
+  }
+
+  /**
+   * A new session can start on an old list, and Claude Code accepts any name. What it reports once
+   * it runs shows whether the model is still there. A project can hide models that others have.
+   */
+  async requireModel(modelId: string | undefined, { models }: Pick<Report, "models">) {
+    const listed = ({ value }: Report["models"][number]) => value === modelId;
+    if (!modelId || modelId === defaultModel || models.some(listed)) return;
+    const all = await this.#list().catch(() => undefined);
+    if (all && !all.models.some(listed)) throw notOffered(modelId);
+  }
+
+  async catalog(request?: { refresh?: boolean; cached?: boolean }): Promise<IntegrationCatalog> {
     // Notice a removed or replaced program even while the last report is still fresh.
     await findClaude(this.env);
-    const { account, models } = await this.report(undefined, { refresh });
+    const { account, models } = await this.#list(request);
     const label = accountLabel(account);
     const [first] = models;
     const modelId = models.some(({ value }) => value === defaultModel)

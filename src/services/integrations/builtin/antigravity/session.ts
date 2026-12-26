@@ -107,6 +107,7 @@ export class AntigravitySession implements IntegrationSession {
 
   #live: Live | undefined;
   #starting: Promise<Live> | undefined;
+  startingSince: number | undefined;
   readonly #active = new Map<string, Active>();
   #stopping = false;
   #calls = new AbortController();
@@ -269,8 +270,8 @@ export class AntigravitySession implements IntegrationSession {
 
   // Sending
 
-  async submit(input: IntegrationInput) {
-    return this.#queue.submit(input);
+  async submit(input: IntegrationInput, signal?: AbortSignal) {
+    return this.#queue.submit(input, signal);
   }
 
   async #ready(isStopped: () => boolean): Promise<Ready> {
@@ -375,8 +376,11 @@ export class AntigravitySession implements IntegrationSession {
 
   #start(instructions?: string): Promise<Live> {
     if (this.#live) return Promise.resolve(this.#live);
-    this.#starting ??= this.#launch(instructions).finally(() => {
+    if (this.#starting) return this.#starting;
+    this.startingSince = Date.now();
+    this.#starting = this.#launch(instructions).finally(() => {
       this.#starting = undefined;
+      this.startingSince = undefined;
     });
     return this.#starting;
   }

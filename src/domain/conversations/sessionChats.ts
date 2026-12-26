@@ -9,7 +9,7 @@ import { resumeAfterUserInput } from "../session-families/workboardDeliveries";
 import { takePassiveNotices } from "../session-families/passiveNotices";
 import * as messageReferences from "./messageReferences";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
-import { DELIVERY_RUNTIME_TIMEOUT } from "./deliveryDeadlines";
+import { DELIVERY_RUNTIME_TIMEOUT, withSendDeadline, type SendWait } from "./deliveryDeadlines";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { toJsonValue } from "../../utils/to-json-value";
 import type { AttachmentReadInput } from "../../contracts/conversations/attachment-reference-control";
@@ -18,7 +18,7 @@ import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import { readColdPage } from "../../services/integrations/history";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
-import { Cause, Duration, Effect, Option } from "effect";
+import { Cause, Effect, Option } from "effect";
 import { chatStorage } from "../cake-chats/chatForks";
 import type { ChatMemoryError, ChatMessagePage } from "../../contracts/cake-chats/chat-memory";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
@@ -82,17 +82,24 @@ import {
 } from "./conversations";
 
 /**
- * A stuck Pi admission fails this one send visibly instead of holding the chat's delivery lock.
- * Pi saves an input and starts its run together, so a saved input past the deadline is running:
- * that send succeeded. Only an unsaved input fails, and the composer keeps its draft.
+ * A stuck send fails visibly instead of holding the chat's delivery lock. An agent saves an input
+ * and starts its run together, so a saved input past the deadline is running: that send succeeded.
+ * Only an unsaved input fails. It was canceled and never goes out, and the composer keeps its draft.
  */
 const admitWithinDeadline = Effect.fn("SessionChats.admitWithinDeadline")(function* (
   handle: CakeSessionHandle,
   target: { readonly sessionId: string; readonly turnId: string | undefined },
   admit: Effect.Effect<string, SessionRuntimeError>,
 ) {
-  const admitted = yield* admit.pipe(Effect.timeoutOption(DELIVERY_RUNTIME_TIMEOUT));
-  if (Option.isSome(admitted)) return admitted.value;
+  return yield* withSendDeadline(handle, target, admit, (wait) =>
+    settleExpired(handle, target, wait),
+  );
+});
+const settleExpired = Effect.fn("SessionChats.settleExpired")(function* (
+  handle: CakeSessionHandle,
+  target: { readonly sessionId: string; readonly turnId: string | undefined },
+  wait: SendWait,
+) {
   const { sessionId, turnId } = target;
   const receipt =
     turnId && handle.inputReceipt
@@ -102,27 +109,24 @@ const admitWithinDeadline = Effect.fn("SessionChats.admitWithinDeadline")(functi
           Effect.catchTag("SessionRuntimeError", () => Effect.succeed(undefined)),
         )
       : undefined;
-  const seconds = Duration.toSeconds(DELIVERY_RUNTIME_TIMEOUT);
   if (turnId && (receipt === "pending" || receipt === "consumed")) {
-    yield* Effect.logWarning("Pi admission passed the delivery deadline after saving the input", {
-      step: "admission",
+    yield* Effect.logWarning("A message passed the delivery deadline after it was saved", {
       sessionId,
       turnId,
       receipt,
-      seconds,
+      ...wait,
     });
     return turnId;
   }
   yield* Effect.logError("Delivery timed out", {
-    step: "admission",
     sessionId,
     turnId,
     receipt,
-    seconds,
+    ...wait,
   });
   return yield* new SessionChatError({
     operation: "deliver",
-    message: `Cake could not hand this message to the agent: Pi admission did not answer within ${seconds} seconds (session ${sessionId}${turnId ? `, turn ${turnId}` : ""}). Try sending it again.`,
+    message: `Cake could not hand this message to the agent: it waited ${wait.seconds} seconds for ${wait.step} (session ${sessionId}${turnId ? `, turn ${turnId}` : ""}). Try sending it again.`,
   });
 });
 

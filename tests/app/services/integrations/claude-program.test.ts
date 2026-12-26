@@ -177,6 +177,86 @@ describe("Claude Code on this computer", () => {
     await expect(validate("gone")).rejects.toThrow("Claude Code doesn’t offer gone");
   });
 
+  it("starts a message on the last known models, and still refuses one that is gone", async () => {
+    const fake = installFakeClaude(root, { withdrawn: "haiku" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const plugin = claude({ HOME: root, ...fake.env });
+    const models = plugin.models!;
+    const lists = () => fake.log().filter(({ event }) => event === "start").length;
+    const old = await models.catalog();
+    expect(lists()).toBe(1);
+    vi.setSystemTime(Date.now() + 6 * 60 * 60_000);
+    expect(await models.catalog({ cached: true })).toEqual(old);
+    expect(lists()).toBe(1);
+
+    // The old list lacks a model that is new, so Claude Code is asked again before it is refused.
+    fake.set({ withdrawn: "opus" });
+    const choose = (modelId: string) =>
+      models.validate!({ provider: "claude", modelId }, undefined, old);
+    await choose("opus");
+    expect(lists()).toBe(1);
+    await choose("haiku");
+    expect(lists()).toBe(2);
+    await expect(choose("gone")).rejects.toThrow("Claude Code doesn’t offer gone");
+
+    // The old list still had this one. The session that starts with it finds out.
+    const id = "60000000-0000-4000-8000-00000000000b";
+    const session = await plugin.open({
+      sessionId: id,
+      integrationId: "cake.claude",
+      nativeRef: id,
+      workingDirectory: root,
+      model: { provider: "claude", modelId: "opus" },
+      host: { resources: async () => ({ instructions: "" }) },
+      emit: () => undefined,
+    });
+    await expect(
+      session.submit({ turnId: "first", text: "Hello", delivery: "prompt" }),
+    ).rejects.toThrow("Claude Code doesn’t offer opus. Choose another model.");
+    expect(await session.receipt?.("first")).toBeUndefined();
+    await session.close();
+    await fake.ended();
+    expect(fake.log().some(({ event }) => event === "user")).toBe(false);
+  });
+
+  it("never sends a message that was canceled while it started", async () => {
+    const fake = installFakeClaude(root, { startsAfter: 1_000 });
+    const id = "60000000-0000-4000-8000-00000000000c";
+    const settled: string[] = [];
+    const session = await claude({ HOME: root, ...fake.env }).open({
+      sessionId: id,
+      integrationId: "cake.claude",
+      nativeRef: id,
+      workingDirectory: root,
+      host: { resources: async () => ({ instructions: "" }) },
+      emit: (event) => {
+        if (event.type === "settled") settled.push(event.result ?? event.outcome);
+      },
+    });
+    const cancel = new AbortController();
+    const first = session.submit(
+      { turnId: "first", text: "First", delivery: "prompt" },
+      cancel.signal,
+    );
+    await vi.waitFor(
+      () => expect(fake.log().some(({ event }) => event === "start")).toBe(true),
+      5_000,
+    );
+    expect(session.startingSince).toEqual(expect.any(Number));
+    cancel.abort(new Error("Canceled"));
+    // At once, while Claude Code is still starting. The next message uses the same start.
+    await expect(first).rejects.toThrow("Canceled");
+    expect(session.startingSince).toEqual(expect.any(Number));
+    expect(await session.receipt?.("first")).toBeUndefined();
+    await session.submit({ turnId: "second", text: "Second", delivery: "prompt" });
+    expect(session.startingSince).toBeUndefined();
+    await vi.waitFor(() => expect(settled).toEqual(["Echo: Second"]), 5_000);
+    expect(fake.log().filter(({ event }) => event === "start")).toHaveLength(1);
+    expect(fake.log().filter(({ event }) => event === "user")).toHaveLength(1);
+    await session.close();
+    await fake.ended();
+  });
+
   it("shows a finished session while Claude is off or missing, without running anything", async () => {
     const fake = installFakeClaude(root);
     const env = { HOME: root, ...fake.env };

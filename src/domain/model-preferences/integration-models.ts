@@ -50,13 +50,14 @@ const failure =
       message: `${integration}: ${cause instanceof Error ? cause.message : String(cause)}`,
     });
 
-const load = Effect.fn("Models.catalog")(function* (id: string, refresh = false) {
+const load = Effect.fn("Models.catalog")(function* (id: string, refresh = false, cached = false) {
   const fail = failure(id, refresh ? "refresh" : "load");
   const integration = yield* (yield* IntegrationRegistry).get(id).pipe(Effect.mapError(fail));
   const api = integration.models;
   if (!api) return { api, catalog: { providers: [], models: [] } satisfies IntegrationCatalog };
   const raw = yield* Effect.tryPromise({
-    try: (signal) => api.catalog({ refresh, signal }),
+    // Without its own check, an integration cannot look again before an old list refuses a model.
+    try: (signal) => api.catalog({ refresh, cached: cached && !!api.validate, signal }),
     catch: fail,
   });
   const catalog = yield* Schema.decodeUnknownEffect(catalogSchema)(raw).pipe(Effect.mapError(fail));
@@ -136,11 +137,12 @@ const optionTypes = {
 const isResolutionError = Schema.is(ModelResolutionError);
 export const resolveIntegrationModel = Effect.fn("Models.resolve")(function* (
   selection: ModelSelection,
+  cached = false,
 ) {
   const id = selection.integration ?? "pi";
   const fail = failure(id);
   const { api, catalog }: { api: IntegrationModels | undefined; catalog: IntegrationCatalog } =
-    yield* load(id);
+    yield* load(id, false, cached);
   const provider = selection.provider || catalog.defaults?.provider || "";
   const modelId = selection.modelId || catalog.defaults?.modelId || "";
   const model = catalog.models.find((row) => row.provider === provider && row.id === modelId);

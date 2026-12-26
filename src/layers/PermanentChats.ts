@@ -337,6 +337,7 @@ export const PermanentChatsLive = Layer.effect(
         });
       const handle: CakeSessionHandle = {
         ...opened.handle,
+        sendStep: active.sendStep,
         applyConfiguration: (configuration) =>
           provided(active.configure(configuration)).pipe(Effect.mapError(chatError("configure"))),
         setModel: (provider, modelId) =>

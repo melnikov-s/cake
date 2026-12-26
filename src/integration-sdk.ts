@@ -148,6 +148,8 @@ export interface IntegrationCatalog {
 export interface IntegrationModels {
   catalog(request?: {
     readonly refresh?: boolean;
+    /** A message is waiting: answer with the last list you know, even if you would now renew it. */
+    readonly cached?: boolean;
     readonly signal?: AbortSignal;
   }): Promise<IntegrationCatalog>;
   validate?(
@@ -807,7 +809,10 @@ export interface IntegrationSession {
     signal?: AbortSignal,
   ): Promise<Json | undefined>;
   snapshot(): Promise<IntegrationSnapshot>;
-  /** Resolve on durable acceptance, not completion. Reject unsupported delivery modes. */
+  /**
+   * Resolve on durable acceptance, not completion. Reject unsupported delivery modes. Once `signal`
+   * aborts, the user is told that the input was not sent: reject, and never send it later.
+   */
   submit(input: IntegrationInput, signal?: AbortSignal): Promise<void | string>;
   /**
    * End the current run. `run` is present if you report runs, and names the one the user chose
@@ -815,6 +820,11 @@ export interface IntegrationSession {
    */
   stop(reason?: Options, run?: Pick<IntegrationRun, "id">): Promise<void>;
   close(): Promise<void>;
+  /**
+   * When the agent's program began to start, in milliseconds, for as long as it does. A message
+   * may wait longer for that than for a running agent, so give up on a start by yourself.
+   */
+  readonly startingSince?: number | undefined;
   readonly queue?: IntegrationQueue;
   receipt?(turnId: string): Promise<InputReceipt | undefined>;
   /** After a restart: reconcile against native receipts, admit unknown IDs once, keep paused inputs queued. */

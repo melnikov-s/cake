@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect, Stream } from "effect";
+import { Effect, Fiber, Stream } from "effect";
 import { expect } from "vitest";
 import { encodeCrossSessionMessage } from "../../../../src/contracts/conversations/cross-session-message";
 import type {
@@ -436,6 +436,45 @@ it.live("recovers queued and consumed turns across a Cake restart using the host
       }),
       root,
       harness.integration,
+    );
+  }),
+);
+
+it.live("keeps a turn whose send was canceled when the agent already had the message", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const { integration, active } = makeMinimalCustomIntegration();
+    const signals: (AbortSignal | undefined)[] = [];
+    yield* inBackend(
+      Effect.gen(function* () {
+        const { handle } = yield* openSession;
+        const sending = yield* handle.prompt("Already out").pipe(Effect.forkChild);
+        yield* until(
+          Effect.sync(() => active.size),
+          (size) => size === 1,
+        );
+        yield* Fiber.interrupt(sending);
+        expect(signals[0]?.aborted).toBe(true);
+        const [turnId = ""] = active.keys();
+        expect(yield* handle.currentTurnIds()).toEqual([turnId]);
+        active.get(turnId)?.finish("Done");
+        yield* until(handle.currentTurnIds(), (ids) => ids.length === 0);
+      }),
+      root,
+      {
+        ...integration,
+        async open(request) {
+          const session = await integration.open(request);
+          return {
+            ...session,
+            async submit(input, signal) {
+              signals.push(signal);
+              await session.submit(input);
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            },
+          };
+        },
+      },
     );
   }),
 );

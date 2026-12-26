@@ -2159,6 +2159,100 @@ const claudeLimitRestarted = Effect.gen(function* () {
   step("claude: after a restart");
 });
 
+/** Shortens the long limits, so that a start can outlast them. What they are to each other stays. */
+const shortenLimits = () => {
+  const wait = globalThis.setTimeout;
+  Object.assign(globalThis, {
+    setTimeout: (run: () => void, milliseconds = 0, ...rest: []) =>
+      wait(run, milliseconds >= 30_000 ? milliseconds / 20 : milliseconds, ...rest),
+  });
+};
+/** Claude Code can take long to start, and a message waits for it. */
+const slowClaude = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  const starts = () => fake.log().filter(({ event }) => event === "start");
+  /** Claude Code is asked for its models outside any project. */
+  const lists = () => starts().filter(({ cwd }) => !cwd.endsWith("project")).length;
+  const received = (text: string) =>
+    fake
+      .log()
+      .filter(({ event, message }) => event === "user" && JSON.stringify(message).includes(text))
+      .length;
+  const recorded = (text: string) =>
+    Effect.map(
+      saved,
+      (all) => all.filter((item) => item.role === "user" && item.text === text).length,
+    );
+  /** What the composer does. */
+  const deliver = (text: string) =>
+    sessionChats
+      .deliver(
+        {
+          sessionId: chatId,
+          text,
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+          clientId: crypto.randomUUID(),
+        },
+        "prompt",
+        "human",
+      )
+      .pipe(Effect.scoped);
+  /** So long that the next message starts a new session, and that the list of models is old. */
+  const wait = Effect.sync(() => {
+    ahead += 6 * 60 * 60_000;
+  });
+  const once = Effect.fnUntraced(function* (text: string) {
+    yield* idle;
+    assert.equal(received(text), 1, text);
+    assert.equal(yield* recorded(text), 1, text);
+  });
+  shortenLimits();
+  const pastDeadline = 2_000;
+
+  yield* chat.applyConfiguration(choose(claude));
+  fake.set({ startsAfter: pastDeadline });
+  yield* deliver("Nothing is known yet");
+  yield* once("Nothing is known yet");
+  assert.equal(lists(), 1);
+  step("slow claude: the first list and the first start");
+
+  yield* wait;
+  yield* deliver("Back after six hours");
+  yield* once("Back after six hours");
+  assert.equal((yield* sources).at(-1)?.reason, "cache-expired");
+  assert.equal(lists(), 1);
+  step("slow claude: an old list is enough");
+
+  yield* wait;
+  fake.set({ startsAfter: 60_000 });
+  const failure = yield* deliver("Never arrives").pipe(Effect.flip);
+  assert.match(failure.message, /^Claude Code took too long to start\. Try again\.$/);
+  assert.deepEqual(yield* sessions.currentTurnIds(target), []);
+  assert.equal(yield* recorded("Never arrives"), 0);
+  fake.set({});
+  yield* deliver("Another try");
+  yield* once("Another try");
+  assert.equal(received("Never arrives"), 0);
+  step("slow claude: a start that fails");
+
+  // The send is canceled, but Claude Code goes on starting and then serves the next one.
+  yield* wait;
+  fake.set({ startsAfter: 1_000 });
+  const before = starts().length;
+  const canceled = yield* deliver("Canceled").pipe(Effect.forkChild);
+  yield* until("Claude starts", Effect.sync(starts), (all) => all.length > before);
+  yield* Fiber.interrupt(canceled);
+  assert.deepEqual(yield* sessions.currentTurnIds(target), []);
+  yield* deliver("Sent instead");
+  yield* once("Sent instead");
+  assert.equal(starts().length, before + 1);
+  assert.equal(received("Canceled"), 0);
+  assert.equal(yield* recorded("Canceled"), 0);
+  step("slow claude: a canceled send never arrives");
+});
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -2176,6 +2270,7 @@ type Needs = Effect.Services<
   | typeof spoken
   | typeof betweenAgents
   | typeof claudeLimit
+  | typeof slowClaude
   | ReturnType<typeof opensTodos>
   | typeof forkedWork
   | ReturnType<typeof importedChat>
@@ -2316,6 +2411,8 @@ try {
     await backend(importedChat("second"));
     assert.ok(before.equals(await readFile(oldDatabase)));
     assert.equal(await readFile(join(paths.cakeChat, "coordinator.sqlite"), "utf8"), "damaged");
+  } else if (process.env.CAKE_TEST_PART === "slow-claude") {
+    await backend(slowClaude);
   } else if (process.env.CAKE_TEST_PART === "forks") {
     await backend(forkedWork);
   } else {

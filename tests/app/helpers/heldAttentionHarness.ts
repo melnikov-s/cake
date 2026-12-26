@@ -8,6 +8,7 @@ import {
   messageReference,
   type MessageReadResult,
 } from "../../../src/contracts/conversations/message-reference";
+import type { SendStep } from "../../../src/services/integrations/send-step";
 import { projectTodoLayer } from "./projectTodoHarness";
 import type { ProjectTodos } from "../../../src/contracts/projects/project-todos";
 import { familyStorageHarness } from "./familyStorageHarness";
@@ -69,6 +70,7 @@ export function heldAttentionHarness(
     cancelOnSubmit: false,
     beforeSubmit: undefined as Effect.Effect<void, SessionRuntimeError> | undefined,
     afterSubmit: undefined as (() => void) | undefined,
+    sendStep: undefined as SendStep | undefined,
   };
   const handles = Layer.mock(TestHandle, {
     profile: "CakeChatSession",
@@ -81,6 +83,7 @@ export function heldAttentionHarness(
         return turnId;
       }),
     snapshot: () => Effect.succeed({ ...snapshot, streaming: state.streaming }),
+    sendStep: () => state.sendStep,
     inputReceipt: (id) => Effect.succeed(receipts.get(id)),
     // Follow-up admissions still pending in Pi are the queue; X withdraws one exactly.
     pendingMessages: () =>

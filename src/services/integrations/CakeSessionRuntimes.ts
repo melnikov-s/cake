@@ -43,6 +43,7 @@ import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
 import type { ScheduledInputReceipt } from "../../contracts/scheduled-messages/scheduled-input-receipt";
 import { sharedRunField } from "../../contracts/conversations/shared-run";
 import type { PresentationEvent } from "./projection";
+import type { SendStep } from "./send-step";
 
 /** Cake's internal product service, never exposed to integration modules. */
 export const SessionRuntimeQuery = Schema.Struct({
@@ -190,6 +191,8 @@ export interface CakeSessionHandle {
   readonly submit: (
     input: RuntimeRecoveryInput & { resumeQueue?: boolean; human?: boolean },
   ) => Effect.Effect<string, SessionRuntimeError>;
+  /** Why a `submit` that has not answered yet is still waiting, if the owner knows. */
+  readonly sendStep?: () => SendStep | undefined;
   /** Permanent-chat receipt metadata; other profiles do not expose a digest inbox. */
   readonly admittedDigestIds?: () => Effect.Effect<ReadonlyArray<string>, SessionRuntimeError>;
   readonly cancelScheduledInput?: (turnId: string) => Effect.Effect<void, SessionRuntimeError>;

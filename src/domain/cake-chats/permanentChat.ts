@@ -1,4 +1,5 @@
 import {
+  Cause,
   Clock,
   Effect,
   Exit,
@@ -55,6 +56,7 @@ import {
   type CakeSessionRuntimeAcquireOptions,
   type SessionRuntimeUpdate,
 } from "../../services/integrations/CakeSessionRuntimes";
+import { trackSendStep } from "../../services/integrations/send-step";
 import { piSnapshot } from "../../services/pi/integration-projection";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
 import type { ApplicationState } from "../../services/storage/ApplicationState";
@@ -268,14 +270,15 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const memory = yield* ChatMemoryStorage;
   const lifetime = yield* Scope.Scope;
   const context = yield* Effect.context<Services>();
-  const promise = <A>(effect: Effect.Effect<A, unknown, Services>) =>
-    Effect.runPromiseWith(context)(effect.pipe(Effect.mapError(error)));
+  const promise = <A>(effect: Effect.Effect<A, unknown, Services>, signal?: AbortSignal) =>
+    Effect.runPromiseWith(context)(effect.pipe(Effect.mapError(error)), { signal });
   const spawn = yield* FiberSet.makeRuntime<Services>();
   /** One change of session or start of a turn at a time. */
   const gate = yield* Semaphore.make(1);
   /** One look for unsaved messages at a time. The others then find nothing left to do. */
   const saving = yield* Semaphore.make(1);
 
+  const opening = trackSendStep();
   let current: Current | undefined;
   let queue: IntegrationInput[] = [];
   let paused = false;
@@ -639,7 +642,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     setup: ChatSourceSetup | undefined,
   ) {
     const scope = yield* Scope.make();
-    const handle = yield* sessions.acquire(sourceOptions(sessionId, newSession, setup)).pipe(
+    const handle = yield* Effect.interruptible(
+      sessions.acquire(sourceOptions(sessionId, newSession, setup)),
+    ).pipe(
       Effect.provideService(Scope.Scope, scope),
       Effect.onError(() => Scope.close(scope, Exit.void)),
     );
@@ -651,17 +656,28 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const configuration = configurationNow();
     if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
     const told = yield* guidance;
-    const setup: ChatSourceSetup = {
+    const setup = {
       instructions: yield* compose(configuration),
       guidance: told,
       configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
     };
+    // A canceled message can stop the opening. A session that did open is kept for the next one.
+    yield* Effect.uninterruptible(openSource(reason, configuration.integration ?? "pi", setup));
+  });
+  const openSource = Effect.fn("PermanentChat.openSource")(function* (
+    reason: ChatSource["reason"],
+    integration: string,
+    setup: ChatSourceSetup & { readonly guidance: ChatGuidance },
+  ) {
     const sessionId = crypto.randomUUID();
-    const opened = yield* acquire(sessionId, true, setup);
+    const opened = yield* opening.during(
+      { name: "a new session to open", startsAgent: integration !== "pi" },
+      acquire(sessionId, true, setup),
+    );
     const source: ChatSource = {
       ...memoryScope,
       sessionId,
-      integration: configuration.integration ?? "pi",
+      integration,
       startedAt: yield* now,
       reason,
     };
@@ -677,7 +693,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* attach({
       source,
       setup,
-      told,
+      told: setup.guidance,
       settledIds: new Set(),
       earlier: { ...earlier, ...(previous ? { sessionId: previous.sessionId } : null) },
       ...opened,
@@ -865,15 +881,31 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ...(isOpenedTodo(input.internal) ? { opened: input.internal } : null),
       ...(before ? { before } : null),
     });
-    yield* Effect.gen(function* () {
+    const handOver = Effect.fnUntraced(function* (
+      restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+    ) {
       if (human) yield* remember(input, visibleText(item), source.sessionId, picked);
       // The message moved the chat to the to-do that the user picked, so the note names that one.
-      const added = earlier ?? (yield* read);
+      const added = earlier ?? (yield* restore(read));
       const given = withContext(plain, added.texts);
       // The reply can be there as soon as the session has the input, and comes after it.
       const arrivedAt = yield* now;
-      if (!received) yield* handle.submit({ ...given, human });
-      else yield* handle.recover([given]);
+      yield* restore(received ? handle.recover([given]) : handle.submit({ ...given, human })).pipe(
+        // A send that was canceled too late did happen, and is recorded like any other.
+        Effect.catchCauseIf(Cause.hasInterrupts, (cause) =>
+          hasReceived(item.turnId).pipe(
+            Effect.orElseSucceed(() => false),
+            Effect.flatMap((sent) => (sent ? Effect.void : Effect.failCause(cause))),
+          ),
+        ),
+      );
+      return { added, given, arrivedAt };
+    });
+    const record = Effect.fnUntraced(function* ({
+      added,
+      given,
+      arrivedAt,
+    }: Effect.Success<ReturnType<typeof handOver>>) {
       yield* rememberReceived(memoryScope, source.sessionId, input, arrivedAt);
       if (given !== plain) {
         if (added.told && added.told !== session.told) {
@@ -886,12 +918,21 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         try: async (signal) => runtime.onCakeChatInputConsumed?.(input.text, signal),
         catch: error,
       });
-    }).pipe(
-      Effect.onError(() =>
-        Effect.gen(function* () {
-          running.delete(item.turnId);
-          if (human && !received) yield* memory.forget(chatId, [item.turnId]).pipe(Effect.ignore);
-        }),
+    });
+    yield* Effect.uninterruptibleMask((restore) =>
+      handOver(restore).pipe(
+        Effect.onError(() =>
+          Effect.gen(function* () {
+            running.delete(item.turnId);
+            if (human && !received) yield* memory.forget(chatId, [item.turnId]).pipe(Effect.ignore);
+          }),
+        ),
+        Effect.flatMap((sent) =>
+          record(sent).pipe(
+            // The agent has the message. Reporting a failure would have it sent again.
+            Effect.catch((cause) => Effect.logError("Could not record a sent message", cause)),
+          ),
+        ),
       ),
     );
     problem = undefined;
@@ -1288,7 +1329,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   const session: IntegrationSession = {
     snapshot: () => promise(snapshot()),
-    submit: (input) => promise(submit(input)),
+    submit: (input, signal) => promise(submit(input), signal),
     stop: (reason) =>
       promise(stop(Option.getOrUndefined(Schema.decodeUnknownOption(TurnStop)(reason)))),
     close: async () => {
@@ -1417,6 +1458,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     /** Shows what changed in chat memory, such as the note of a merged side chat. */
     refresh: publish,
     current: () => current?.handle,
+    sendStep: () => opening.current() ?? current?.handle.sendStep?.(),
     executing: (): readonly string[] => [...running.keys()],
     /** The user spoke the message that is running. */
     voice: () =>

@@ -30,6 +30,21 @@ export const notDeliveredNotice = (count: number) =>
 export const neverReadMessage = (name: string, reason: string) =>
   `${name} never read this message, and Cake won’t send it again. ${reason}`;
 
+/** Stops waiting once the signal aborts. The work itself goes on, for whoever needs it next. */
+async function unlessAborted<A>(work: Promise<A>, signal: AbortSignal | undefined): Promise<A> {
+  if (!signal) return work;
+  const aborted = Promise.withResolvers<never>();
+  const abort = () => aborted.reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const result = await Promise.race([work, aborted.promise]);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 const isPruneInput = ({ text, displayText = text }: IntegrationInput) =>
   displayText.trim() === toolPruneCommand;
 
@@ -44,7 +59,10 @@ type SessionQueueDispatch<Prepared> =
     }
   | {
       readonly prepare?: undefined;
-      readonly send: (input: IntegrationInput) => void | Promise<void>;
+      readonly send: (request: {
+        readonly input: IntegrationInput;
+        readonly signal?: AbortSignal | undefined;
+      }) => void | Promise<void>;
     };
 
 type SessionQueueHooks<Prepared = void> = SessionQueueDispatch<Prepared> & {
@@ -53,7 +71,7 @@ type SessionQueueHooks<Prepared = void> = SessionQueueDispatch<Prepared> & {
   readonly isAutonomous?: () => boolean;
   readonly validateInput?: (text: string) => void;
   readonly canSteer?: () => boolean;
-  readonly steer?: (input: IntegrationInput) => void | Promise<void>;
+  readonly steer?: (input: IntegrationInput, signal?: AbortSignal) => void | Promise<void>;
   readonly interrupt: (reason?: Options, run?: Pick<IntegrationRun, "id">) => Promise<void>;
   readonly runPrune?: (input: IntegrationInput) => Promise<QueuePruneResult>;
   readonly isConsumed: (turnId: string) => boolean | Promise<boolean>;
@@ -208,17 +226,19 @@ export class SessionQueue<Prepared = void> {
     return this.#paused && first?.turnId !== this.#released ? undefined : first;
   }
 
-  async submit(input: IntegrationInput): Promise<void> {
+  /** Between the last look at `signal` and the send nothing waits, so an aborted input never goes out. */
+  async submit(input: IntegrationInput, signal?: AbortSignal): Promise<void> {
     const { turnId, text, displayText = text, delivery } = input;
     const stopToken = this.#stops;
     const isStopped = () => this.#stops !== stopToken;
     if ((await this.receipt(turnId)) !== undefined) return;
+    signal?.throwIfAborted();
     this.#hooks.validateInput?.(displayText.trim());
 
     const prunes = this.#asksToPrune(input);
     const steerable = this.#hooks.canSteer ? this.#hooks.canSteer() : this.#hooks.hasActive();
     if (delivery === "steer" && !prunes && this.#hooks.steer && steerable) {
-      await this.#hooks.steer(input);
+      await this.#hooks.steer(input, signal);
       return;
     }
 
@@ -237,7 +257,7 @@ export class SessionQueue<Prepared = void> {
     this.#sending = true;
     try {
       if (this.#hooks.prepare) {
-        const prepared = await this.#hooks.prepare(isStopped);
+        const prepared = await unlessAborted(this.#hooks.prepare(isStopped), signal);
         if (isStopped()) throw new QueueStopped(`Stopped before ${this.#hooks.name} started`);
         if (this.#paused && delivery !== "prompt") {
           this.#pending.unshift({ ...input, delivery: "follow-up" });
@@ -248,7 +268,7 @@ export class SessionQueue<Prepared = void> {
         await this.#hooks.send(prepared, input);
       } else {
         this.#hooks.onUnsentNotice?.(undefined);
-        await this.#hooks.send(input);
+        await this.#hooks.send({ input, signal });
       }
       if (input.metadata?.resumeQueue === true && this.#paused) {
         this.#paused = false;
@@ -289,7 +309,7 @@ export class SessionQueue<Prepared = void> {
         next = this.#take(first.turnId);
         if (this.#released === next.turnId) this.#released = undefined;
         this.#hooks.onUnsentNotice?.(undefined);
-        await this.#hooks.send(next);
+        await this.#hooks.send({ input: next });
         return;
       }
     } catch (error) {
@@ -519,11 +539,11 @@ export function withHostQueue(
     }
   };
 
-  const dispatchRaw = async (input: IntegrationInput) => {
+  const dispatchRaw = async (input: IntegrationInput, signal?: AbortSignal) => {
     active.add(input.turnId);
     const before = snapshotsEmitted;
     try {
-      await rawSession.submit(input);
+      await rawSession.submit(input, signal);
       if (snapshotsEmitted === before) await publish();
     } catch (error) {
       if ((await rawSession.receipt?.(input.turnId).catch(() => undefined)) !== "consumed")
@@ -535,7 +555,7 @@ export function withHostQueue(
   const engine = new SessionQueue({
     name: options.name,
     hasActive: () => active.size > 0,
-    send: (input) => dispatchRaw(input),
+    send: ({ input, signal }) => dispatchRaw(input, signal),
     ...(options.steer ? { steer: dispatchRaw } : null),
     interrupt: async (reason, run) => {
       if (active.size === 0 && !reason && !run) return;
@@ -657,7 +677,10 @@ export function withHostQueue(
         ? { contextOutline: rawSession.contextOutline.bind(rawSession) }
         : null),
       snapshot: async () => decorate(await rawSession.snapshot()),
-      submit: (input) => engine.submit(input),
+      submit: (input, signal) => engine.submit(input, signal),
+      get startingSince() {
+        return rawSession.startingSince;
+      },
       stop: (reason, run) => engine.stop(reason, run),
       close: async () => {
         engine.close();

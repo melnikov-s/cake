@@ -194,6 +194,7 @@ export class ClaudeSession implements IntegrationSession {
 
   #live: Live | undefined;
   #starting: Promise<Live> | undefined;
+  startingSince: number | undefined;
   /** What Claude Code is answering, by its ID for each message. */
   readonly #active = new Map<string, Active>();
   /** Claude is working by itself, for example after a background command finished. */
@@ -395,8 +396,8 @@ export class ClaudeSession implements IntegrationSession {
 
   // Sending
 
-  async submit(input: IntegrationInput) {
-    return this.#queue.submit(input);
+  async submit(input: IntegrationInput, signal?: AbortSignal) {
+    return this.#queue.submit(input, signal);
   }
 
   /** Everything that takes time before a message can go out. A stop in the meantime wins. */
@@ -495,8 +496,11 @@ export class ClaudeSession implements IntegrationSession {
 
   #start(): Promise<Live> {
     if (this.#live) return Promise.resolve(this.#live);
-    this.#starting ??= this.#launch().finally(() => {
+    if (this.#starting) return this.#starting;
+    this.startingSince = Date.now();
+    this.#starting = this.#launch().finally(() => {
       this.#starting = undefined;
+      this.startingSince = undefined;
     });
     return this.#starting;
   }
@@ -562,6 +566,12 @@ export class ClaudeSession implements IntegrationSession {
       sessionSettings(this.#request),
     );
     if (!transcript) {
+      try {
+        await this.#claude.requireModel(this.#selection?.modelId, report);
+      } catch (error) {
+        query.close();
+        throw error;
+      }
       const lost = this.#notes.turn !== undefined && !this.#notes.lost;
       if (lost) this.#conversation.notice(deleted);
       this.#note({ instructions: fingerprint(instructions), ...(lost ? { lost } : null) });

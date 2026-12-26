@@ -118,7 +118,7 @@ export const IntegrationSessionsLive = Layer.effect(
               );
             const initial = runtime.initialConfiguration;
             const configuration = initial
-              ? yield* requireLaunchModel(initial, runtime.modelPresets?.()).pipe(
+              ? yield* requireLaunchModel(initial, runtime.modelPresets?.(), true).pipe(
                   Effect.provide(context),
                 )
               : undefined;

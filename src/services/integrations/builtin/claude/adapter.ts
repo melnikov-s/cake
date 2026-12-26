@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Schema } from "effect";
-import type { CakeIntegration } from "../../../../integration-sdk";
-import { ClaudeCode } from "./claude";
+import type { CakeIntegration, IntegrationCatalog } from "../../../../integration-sdk";
+import { ClaudeCode, notOffered } from "./claude";
 import { claudeHistory, loadConversation } from "./history";
 import { ClaudeSession } from "./session";
 
@@ -31,16 +31,21 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
       ({ dataDir } = host);
     },
     models: {
-      catalog: (request) => program.catalog(request?.refresh),
+      catalog: (request) => program.catalog(request),
       async validate({ modelId, options }, _signal, catalog) {
-        const { models } = catalog ?? (await program.catalog());
-        const model = models.find(({ id }) => id === modelId);
-        if (modelId && !model)
-          throw new Error(`Claude Code doesn’t offer ${modelId}. Choose another model.`);
         const effort = options?.effort;
-        const levels = model?.options?.find(({ id }) => id === "effort")?.choices ?? [];
-        if (effort !== undefined && !levels.some((level) => level === effort))
-          throw new Error(`${model?.name ?? "This model"} doesn’t support that effort level.`);
+        const problem = ({ models }: IntegrationCatalog) => {
+          const model = models.find(({ id }) => id === modelId);
+          if (modelId && !model) return notOffered(modelId);
+          const levels = model?.options?.find(({ id }) => id === "effort")?.choices ?? [];
+          return effort !== undefined && !levels.some((level) => level === effort)
+            ? new Error(`${model?.name ?? "This model"} doesn’t support that effort level.`)
+            : undefined;
+        };
+        if (catalog && !problem(catalog)) return;
+        // The given list can be older than the model or effort.
+        const refused = problem(await program.catalog());
+        if (refused) throw refused;
       },
       inherit: async (parent) => parent,
     },

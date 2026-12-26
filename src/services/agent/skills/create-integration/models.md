@@ -1,6 +1,6 @@
 # Models and authentication
 
-Expose models.catalog for a selectable model. See [minimal.ts](minimal.ts). Return providers, models keyed by provider and id, and defaults with provider and modelId. IDs may overlap other integrations. A fixed-model service can expose a single named model. Keep catalog requests lazy, honor refresh and signal, and don't contact unrelated providers.
+Expose models.catalog for a selectable model. See [minimal.ts](minimal.ts). Return providers, models keyed by provider and id, and defaults with provider and modelId. IDs may overlap other integrations. A fixed-model service can expose a single named model. Keep catalog requests lazy, honor refresh and signal, and don't contact unrelated providers. If listing takes time, answer a request with `cached: true` from the last list you know, because a message waits for it. Cake sends it to models.validate as `catalog`; look at a new list before you refuse a selection that an old one lacks.
 
 Declare each model's input as `["text"]` or `["text", "image"]`; omitting it means `["text"]`. Cake sends image attachments only when `capabilities.attachments` is true and the active model includes `"image"`. For the integration default (empty provider and modelId), Cake uses the model your snapshot reports, then catalog `defaults`; with neither, every catalog model must accept images. A model missing from the catalog, or no catalog at all, leaves the decision to `capabilities.attachments`. File and text attachments need only `capabilities.attachments`.
 

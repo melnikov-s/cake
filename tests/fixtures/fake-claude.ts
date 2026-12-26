@@ -27,6 +27,8 @@ export interface FakeClaudeState {
   startsAfter?: number;
   /** How long it takes to count its context, in milliseconds. */
   countsAfter?: number;
+  /** A model that it no longer offers. */
+  withdrawn?: string;
   /** The only effort that is allowed, as an organization can decide. */
   effortLimit?: string;
   /** Refuse to say what is in use, like a version that does not know the request. */
@@ -258,7 +260,7 @@ const models = [
     displayName: offered.label,
     description: "",
   })),
-];
+].filter(({ value }) => value !== state.withdrawn);
 const home = process.env.HOME && existsSync(process.env.HOME) && realpathSync(process.env.HOME);
 const account =
   state.signedIn === false

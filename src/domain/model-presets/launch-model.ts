@@ -52,18 +52,20 @@ export const requireLaunchIntegration = Effect.fn("ModelPresets.requireLaunchInt
 
 /**
  * Checks an integration's model with its owner before anything is created for a session. Never
- * substitutes: a different model or provider can change who gets billed.
+ * substitutes: a different model or provider can change who gets billed. With `cached`, the last
+ * known list of models is enough, so that a waiting message does not wait for a new one.
  */
 export const requireLaunchModel = Effect.fn("ModelPresets.requireLaunchModel")(function* (
   selection: ModelSelection,
   catalog?: Presets,
+  cached = false,
 ) {
   const { id, name } = yield* requireLaunchIntegration(selection, catalog);
   const chosen = chosenBy(selection, catalog);
   const model = selection.modelId
     ? `${selection.provider}/${selection.modelId}`
     : "its default model";
-  return yield* resolveIntegrationModel(selection).pipe(
+  return yield* resolveIntegrationModel(selection, cached).pipe(
     Effect.mapError((cause) => {
       const prefix = `${id}: `;
       const reason = cause.message.startsWith(prefix)
