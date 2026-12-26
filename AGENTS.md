@@ -4,6 +4,8 @@ Cake is Pi's desktop GUI. Pi owns execution/transcripts; Cake owns workflows/pre
 
 Current explicit user direction overrides Cake workflow defaults, including family channels/check-ins, not security boundaries or tool limits. No instruction-file edit or repeated approval needed. Name concrete limits; verify execution, not just posting. Poll only when requested; cancel check-ins on completion/stop.
 
+North Star: when in doubt, give agents a capable, composable tool instead of hard-coding the decision for them; they can figure things out with powerful tools. This never overrides security boundaries, permissions or user-owned actions.
+
 ## Own the product while dogfooding
 
 When developing Cake with Cake, improving Cake is the objective. Encountered broken tools, UI, workflows or instructions are product work, not just obstacles; a workaround unblocks a task but does not resolve a defect.
