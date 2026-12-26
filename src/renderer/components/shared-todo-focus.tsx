@@ -5,7 +5,7 @@ import { messageReference } from "../../contracts/conversations/message-referenc
 import type { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { runningTodoParts } from "../lib/transcript-task-sections";
-import { groupTranscriptParts } from "../../utils/chat-transcript-items";
+import { groupTranscriptParts, type TranscriptItem } from "../../utils/chat-transcript-items";
 import type { ChatStore } from "../stores/ChatStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { describeError } from "../lib/error-details";
@@ -14,7 +14,11 @@ import { ChatTranscriptItem } from "./chat-transcript-item";
 import { ChatTranscriptFooter, footerNoticeKey } from "./chat-transcript-footer";
 import type { TranscriptBottomNavigation } from "./chat-transcript";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
-import type { ChatTranscriptBehavior, CanonicalTranscriptBehavior } from "./chat-message";
+import {
+  chatWorkIsActive,
+  type ChatTranscriptBehavior,
+  type CanonicalTranscriptBehavior,
+} from "./chat-message";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { LoadingState } from "./ui/loading-state";
@@ -134,12 +138,22 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
       parts.flatMap((part) => (part.kind === "text" && part.entryId ? [part.entryId] : [])),
     ),
   );
-  const active =
-    pages.length && store.streaming
-      ? runningTodoParts(store.parts, todo.id).filter(
-          (part) => !(part.kind === "text" && part.entryId && saved.has(part.entryId)),
-        )
-      : [];
+  const newestTurn = pages.length ? runningTodoParts(store.parts, todo.id) : [];
+  const active = store.streaming
+    ? newestTurn.filter(
+        (part) => !(part.kind === "text" && part.entryId && saved.has(part.entryId)),
+      )
+    : [];
+  const working =
+    newestTurn.length > 0 &&
+    chatWorkIsActive(
+      store.parts,
+      store.streaming,
+      store.submitting,
+      Boolean(
+        behavior?.waitingForUser || behavior?.interviews?.some((interview) => interview.requested),
+      ),
+    );
   const local: CanonicalTranscriptBehavior = { ...behavior, store, hideTodoAssociations: true };
   const visibleParts = <T extends { kind: string }>(parts: readonly T[]) =>
     store.hideThinking ? parts.filter((part) => part.kind !== "reasoning") : parts;
@@ -158,7 +172,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
   }, [pages, request, store.id, todos]);
   let rowIndex = 0;
   const draw = (
-    items: ReturnType<typeof groupTranscriptParts>,
+    items: readonly TranscriptItem[],
     source: CanonicalTranscriptBehavior,
     origin: string,
   ) =>
@@ -172,7 +186,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
         errorFollowsUser={false}
         selected={openingSelection === `${origin}:${item.id}`}
         behavior={source}
-        loadingStartedAt={undefined}
+        loadingStartedAt={store.transcriptInteraction.loadingStartedAt}
       />
     ));
   useLayoutEffect(() => {
@@ -289,6 +303,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
             );
           })}
           {live.length > 0 && draw(live, local, "live")}
+          {working && draw([{ kind: "loading-state", id: "loading-state" }], local, "live")}
           <ChatTranscriptFooter footer={footer} error={footerError} />
         </div>
       </div>
