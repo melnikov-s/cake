@@ -29,7 +29,14 @@ import type { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecover
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import type { AttachmentReadInput } from "../../contracts/conversations/attachment-reference-control";
 import { asSubagentError as asError } from "./subagent-error-message";
-import { checkpoint, mutateHandle, requireHandle, workerTurnSettled } from "./subagentHandleState";
+import {
+  checkpoint,
+  mutateHandle,
+  requireHandle,
+  withInput,
+  withoutInput,
+  workerTurnSettled,
+} from "./subagentHandleState";
 import {
   delegatedMessage,
   forwardInputs,
@@ -70,10 +77,7 @@ const rollbackInput = Effect.fn("Subagents.rollbackInput")(function* (
 ) {
   yield* mutateHandle(handleId, (current) => ({
     ...current,
-    recovery: {
-      ...current.recovery,
-      pendingInputs: current.recovery.pendingInputs.filter((item) => item.turnId !== turnId),
-    },
+    recovery: withoutInput(current.recovery, turnId),
   }));
   yield* checkpoint(handleId);
 });
@@ -191,9 +195,14 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
                 ],
                 messageReferences: [...new Set([...value.messageReferences, ...messageReferences])],
                 recovery: {
-                  ...value.recovery,
-                  completionId: active ? value.recovery.completionId : crypto.randomUUID(),
-                  pendingInputs: active ? [...value.recovery.pendingInputs, accepted] : [accepted],
+                  ...(active
+                    ? withInput(value.recovery, accepted)
+                    : {
+                        ...value.recovery,
+                        completionId: crypto.randomUUID(),
+                        pendingInputs: [accepted],
+                        runInputIds: [accepted.turnId],
+                      }),
                   notifyOnCompletion:
                     background && !userInput ? true : value.recovery.notifyOnCompletion,
                   continuation: continuation ?? value.recovery.continuation ?? "none",
@@ -393,17 +402,17 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
         updateHandle(state, handle.handleId, (current) => ({
           ...current,
           activityRevision: current.activityRevision + 1,
-          recovery: {
-            ...current.recovery,
-            pendingInputs:
-              input.operation === "update"
-                ? current.recovery.pendingInputs.map((entry) =>
+          recovery:
+            input.operation === "update"
+              ? {
+                  ...current.recovery,
+                  pendingInputs: current.recovery.pendingInputs.map((entry) =>
                     entry.turnId === pending.turnId
                       ? { ...entry, text: input.text ?? entry.text }
                       : entry,
-                  )
-                : current.recovery.pendingInputs.filter((entry) => entry.turnId !== pending.turnId),
-          },
+                  ),
+                }
+              : withoutInput(current.recovery, pending.turnId),
         })),
       ] as const;
     });
@@ -438,12 +447,7 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
     yield* runtime.removeQueuedMessage(input.partId).pipe(asError(input.operation));
     yield* mutateHandle(handle.handleId, (current) => ({
       ...current,
-      recovery: {
-        ...current.recovery,
-        pendingInputs: current.recovery.pendingInputs.filter(
-          (item) => item.turnId !== part.queuedInput?.turnId,
-        ),
-      },
+      recovery: withoutInput(current.recovery, part.queuedInput?.turnId),
     }));
   } else if (input.operation === "update") {
     yield* runtime
@@ -561,7 +565,7 @@ export const steer = Effect.fn("Subagents.steer")(function* (
   };
   yield* mutateHandle(handle.handleId, (current) => ({
     ...current,
-    recovery: { ...current.recovery, pendingInputs: [...current.recovery.pendingInputs, input] },
+    recovery: withInput(current.recovery, input),
   }));
   yield* checkpoint(handle.handleId);
   yield* handle.runtimeHandle.submit(input).pipe(

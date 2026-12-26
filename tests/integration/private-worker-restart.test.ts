@@ -24,6 +24,8 @@ it.each([
   ["worker-global", "crash"],
   ["worker-project", "crash"],
   ["worker-global", "uncertain tool"],
+  ["worker-global", "crash during a follow-up"],
+  ["worker-project", "crash during a follow-up"],
   ["worker-project", "busy parent report"],
   ["worker-project", "stopped parent report"],
   ["worker-project", "interrupted abort then resolve"],
@@ -33,6 +35,11 @@ it.each([
   async (surface, shutdown) => {
     const root = await mkdtemp(join(process.cwd(), ".worker-restart-test-"));
     const interruptedAbort = shutdown.startsWith("interrupted abort");
+    const followedUp = shutdown === "crash during a follow-up";
+    let followUpStarted: () => void = () => undefined;
+    const followUpRuns = new Promise<void>((resolve) => {
+      followUpStarted = resolve;
+    });
     let started: () => void = () => undefined;
     const workerStarted = new Promise<void>((resolve) => {
       started = resolve;
@@ -67,6 +74,9 @@ it.each([
             };
           }
           started();
+        } else if (followedUp && workerRequests === 2 && workerRequest) {
+          response.write(chunk("Looking at the follow-up"));
+          followUpStarted();
         } else if (shutdown === "busy parent report" && busyParent && !parentHeld) {
           parentHeld = true;
           response.write(chunk("Parent is busy"));
@@ -113,9 +123,11 @@ it.each([
             ? "start-busy-report"
             : shutdown === "stopped parent report"
               ? "start-stopped-worker-report"
-              : interruptedAbort
-                ? "start-aborting-worker"
-                : "start",
+              : followedUp
+                ? "start-followed-up-worker"
+                : interruptedAbort
+                  ? "start-aborting-worker"
+                  : "start",
           surface,
         ],
         {
@@ -173,7 +185,15 @@ it.each([
           }),
         ]);
       };
-      if (shutdown === "stopped parent report") {
+      if (followedUp) {
+        finishWorker();
+        await Promise.race([
+          followUpRuns,
+          exited.then(() => {
+            throw new Error(`Worker exited before its follow-up: ${stdout}\n${stderr}`);
+          }),
+        ]);
+      } else if (shutdown === "stopped parent report") {
         finishWorker();
         await waitForMarker("restart-fixture-report-pending");
       } else if (interruptedAbort) {
@@ -192,7 +212,7 @@ it.each([
       const reportPending =
         shutdown === "busy parent report" || shutdown === "stopped parent report";
       expect(before.data[0].pendingInputs).toHaveLength(
-        reportPending ? 0 : interruptedAbort ? 2 : 1,
+        reportPending ? 0 : interruptedAbort || followedUp ? 2 : 1,
       );
       if (interruptedAbort) {
         expect(before.data[0]).toMatchObject({
@@ -286,7 +306,9 @@ it.each([
         status: "complete",
         disposition: "notified",
         inputs: 0,
-        users: 1,
+        users: followedUp ? 2 : 1,
+        earlierAnswers: followedUp ? ["Working on private evidenceWorker finished"] : [],
+        parentReports: 1,
         attachmentReadable: true,
         messageReadable: true,
         unforwardedDenied: true,

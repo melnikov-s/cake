@@ -1,3 +1,5 @@
+import type { ConversationSnapshot } from "../../../../src/contracts/conversations/session-contract";
+import { answersBeforeLast } from "../../../../src/domain/subagents/subagentAnswers";
 import { createHash } from "node:crypto";
 import { appendFile, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -613,6 +615,43 @@ it.live("steers a running turn, and settles both messages with one answer", () =
         ]);
         const answer = parts.at(-1);
         expect(answer?.kind === "text" && answer.responseToTurnIds).toHaveLength(2);
+      }),
+    );
+  }),
+);
+
+it.live("tells the answers of queued follow-ups apart, also when read back", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    const inputIds: string[] = [];
+    const before = (parts: ConversationSnapshot["parts"]) =>
+      answersBeforeLast(parts, { inputIds, status: "complete", pi: false }).map(({ text }) => text);
+    const answers = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const settled = yield* session.send("Keep working");
+        yield* runningTool(session);
+        yield* session.handle.steer("Use the other file");
+        yield* session.handle.followUp("And the callers?");
+        yield* Fiber.join(settled);
+        const { parts } = yield* until(
+          session.handle.snapshot(),
+          (snapshot) =>
+            !snapshot.streaming &&
+            text(snapshot.parts).at(-1)?.startsWith("assistant") === true &&
+            text(snapshot.parts).includes("user: And the callers?"),
+        );
+        for (const part of parts)
+          if (part.kind === "text" && part.turnId) inputIds.push(part.turnId);
+        expect(inputIds).toHaveLength(3);
+        return before(parts);
+      }),
+    );
+    expect(answers).toEqual(["Changed course: Use the other file"]);
+    yield* cake(
+      Effect.gen(function* () {
+        const { parts } = yield* (yield* openSession).handle.snapshot();
+        expect(before(parts)).toEqual(answers);
       }),
     );
   }),

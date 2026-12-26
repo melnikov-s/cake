@@ -25,6 +25,8 @@ export const PendingReport = Schema.Struct({
       status: Schema.String,
       /** Original worker entry/part, never the recipient's reminder entry. */
       messageId: Schema.optionalKey(id),
+      /** The text holds the answers of several turns. `messageId` names the last. */
+      several: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   admissions: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),

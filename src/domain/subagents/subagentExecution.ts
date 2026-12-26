@@ -268,7 +268,7 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
       : settlement.outcome === "aborted"
         ? "aborted"
         : "error";
-  return snapshotResult(current, finalSnapshot, status, settlement.message);
+  return yield* snapshotResult(current, finalSnapshot, status, settlement.message);
 });
 
 const executeInitial = Effect.fn("Subagents.executeInitial")(function* (
@@ -556,7 +556,12 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
               .acquire(runtimeOptions)
               .pipe(Effect.provideService(Scope.Scope, scope), asError("restore"));
             const snapshot = yield* runtimeHandle.snapshot().pipe(asError("restore"));
-            const result = snapshotResult(current, snapshot, current.status, current.error);
+            const result = yield* snapshotResult(
+              { ...current, runtimeHandle },
+              snapshot,
+              current.status,
+              current.error,
+            ).pipe(Effect.provideService(CakeSessionRuntimes, sessions));
             yield* SubscriptionRef.update(coordinator.state, (state) =>
               updateHandle(state, handleId, (value) => ({
                 ...value,
@@ -607,6 +612,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         completionDisposition: notifyOnCompletion ? "pending" : "waited",
         status: "queued",
         pendingInputs: initialInputs,
+        runInputIds: initialInputs.map(({ turnId }) => turnId),
       },
       privateSessionId: recipientSessionId,
       parentSessionId: prepared.parent.parentSessionId,
@@ -678,7 +684,12 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
           ? yield* hydration.success.snapshot().pipe(asError("restore"))
           : { parts: [], streaming: false };
       const result = {
-        ...snapshotResult(handle, snapshot, restored.status, restored.error),
+        ...(yield* snapshotResult(
+          hydration._tag === "Success" ? { ...handle, runtimeHandle: hydration.success } : handle,
+          snapshot,
+          restored.status,
+          restored.error,
+        )),
         ...(restored.failurePhase ? { failurePhase: restored.failurePhase } : null),
       };
       yield* mutateHandle(handleId, (value) => ({

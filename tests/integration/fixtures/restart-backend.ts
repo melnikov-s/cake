@@ -381,7 +381,11 @@ try {
                   );
                 })
               : startWorker;
-            if (mode === "start-busy-report" || mode === "start-aborting-worker") {
+            if (
+              mode === "start-busy-report" ||
+              mode === "start-aborting-worker" ||
+              mode === "start-followed-up-worker"
+            ) {
               const coordinator = yield* SubagentCoordinator;
               yield* SubscriptionRef.changes(coordinator.state).pipe(
                 Stream.filter((state) =>
@@ -400,6 +404,13 @@ try {
                 Stream.runHead,
               );
             }
+            if (mode === "start-followed-up-worker")
+              yield* submitUserInput({
+                parentSessionId: sessionId,
+                handleId: started.handleId,
+                text: "Follow-up question once",
+                renderUserMessageAsMarkdown: false,
+              });
             if (mode === "start-aborting-worker") {
               yield* submitUserInput({
                 parentSessionId: sessionId,
@@ -522,7 +533,16 @@ try {
             Effect.timeout("15 seconds"),
           );
           // Inspecting the worker is explicit demand; terminal workers stay lazy at startup.
-          yield* subagents.wait(sessionId, record.handleId);
+          const result = yield* Schema.decodeUnknownEffect(SubagentResult)(
+            yield* subagents.wait(sessionId, record.handleId),
+          );
+          const answers = (result.earlierAnswers ?? []).map(({ text }) => text);
+          const reports = (yield* handle.snapshot()).parts.filter(
+            (part) =>
+              (part.kind === "context" || part.kind === "text") &&
+              part.text.startsWith("Background subagent complete:") &&
+              answers.every((answer) => part.text.includes(answer)),
+          );
           const restored = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
             record.handleId,
           );
@@ -567,6 +587,8 @@ try {
               ),
               messageReadable: JSON.stringify(message).includes("Seed parent once"),
               unforwardedDenied: denied._tag === "Failure",
+              earlierAnswers: answers,
+              parentReports: reports.length,
             }),
           );
           return;

@@ -70,6 +70,7 @@ import { TestClock } from "effect/testing";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as pendingReports from "../../../src/domain/conversations/pendingReports";
 import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";
+import { pendingReportRef } from "../../../src/contracts/conversations/pending-report";
 import { subagentCompletionMessage } from "../../../src/contracts/subagents/subagent-report";
 import type { PiTurnResult } from "../../../src/contracts/pi/turn-result-data";
 import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
@@ -86,6 +87,7 @@ import {
 import {
   uiPartSchema,
   type ConversationSnapshot,
+  type UiPart,
 } from "../../../src/contracts/conversations/session-contract";
 import {
   makeCakeSessionRuntimesLayer,
@@ -196,6 +198,7 @@ interface Fixture {
   readonly familyFiles: Map<string, string>;
   readonly childTurns: Queue.Queue<{
     sessionId: string;
+    turnId?: string;
     text: string;
     gate: Deferred.Deferred<void>;
   }>;
@@ -229,11 +232,14 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
   /** What Pi's final assistant message of each worker run reports. */
   childTurnResult?: PiTurnResult,
   familyFiles = new Map<string, string>(),
+  /** The worker's whole transcript, which the test writes as its turns go. */
+  transcript?: UiPart[],
 ): Effect.fn.Return<Fixture> {
   const persisted = savedTranscripts;
   const childStarted = yield* Queue.unbounded<string>();
   const childTurns = yield* Queue.unbounded<{
     sessionId: string;
+    turnId?: string;
     text: string;
     gate: Deferred.Deferred<void>;
   }>();
@@ -271,45 +277,47 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
       sessionFile: options.ephemeral ? "" : `/sessions/${sessionId}.jsonl`,
       workspacePath: options.cwd,
       parts:
-        options.auxiliary && !options.tools?.includes("edit")
-          ? [
-              {
-                id: "system",
-                kind: "context",
-                title: "System prompt",
-                text: "PRIVATE_WORKER_CONTEXT",
-              },
-              {
-                id: "read",
-                kind: "tool",
-                name: "read",
-                input: "config.ts",
-                output: "PRIVATE_TOOL_OUTPUT",
-                state: "success",
-              },
-              ...(answered
-                ? [
-                    {
-                      id: "answer",
-                      kind: "text" as const,
-                      role: "assistant" as const,
-                      status: "complete" as const,
-                      text: finalAnswer ?? "Evidence: config.ts:12 defines the setting.",
-                    },
-                  ]
-                : []),
-            ]
-          : answered && finalAnswer
+        !isParent && transcript
+          ? [...transcript]
+          : options.auxiliary && !options.tools?.includes("edit")
             ? [
                 {
-                  id: "answer",
-                  kind: "text",
-                  role: "assistant",
-                  status: "complete",
-                  text: finalAnswer,
+                  id: "system",
+                  kind: "context",
+                  title: "System prompt",
+                  text: "PRIVATE_WORKER_CONTEXT",
                 },
+                {
+                  id: "read",
+                  kind: "tool",
+                  name: "read",
+                  input: "config.ts",
+                  output: "PRIVATE_TOOL_OUTPUT",
+                  state: "success",
+                },
+                ...(answered
+                  ? [
+                      {
+                        id: "answer",
+                        kind: "text" as const,
+                        role: "assistant" as const,
+                        status: "complete" as const,
+                        text: finalAnswer ?? "Evidence: config.ts:12 defines the setting.",
+                      },
+                    ]
+                  : []),
               ]
-            : [],
+            : answered && finalAnswer
+              ? [
+                  {
+                    id: "answer",
+                    kind: "text",
+                    role: "assistant",
+                    status: "complete",
+                    text: finalAnswer,
+                  },
+                ]
+              : [],
       streaming,
     });
     persisted.set(sessionId, snapshot);
@@ -382,7 +390,7 @@ const makeFixture = Effect.fn("SubagentsTest.makeFixture")(function* (
         await Effect.runPromise(Ref.update(maximumActive, (maximum) => Math.max(maximum, now)));
         streaming = true;
         await Effect.runPromise(Queue.offer(childStarted, sessionId));
-        await Effect.runPromise(Queue.offer(childTurns, { sessionId, text, gate }));
+        await Effect.runPromise(Queue.offer(childTurns, { sessionId, turnId, text, gate }));
         await Effect.runPromise(Deferred.await(gate));
         activeTurnIds = turnId ? activeTurnIds.filter((id) => id !== turnId) : activeTurnIds;
         streaming = false;
@@ -4294,6 +4302,337 @@ describe("Subagents", () => {
         yield* subagentLifetime.close("parent", receipt.handleId);
       });
       yield* program.pipe(Effect.provide(fixture.layer));
+    }),
+  );
+});
+
+/** A user message and an answer as the worker's own transcript holds them. */
+const inputRow = (turnId: string | undefined, text = "Input"): UiPart => ({
+  id: `input-${turnId}`,
+  entryId: `input-${turnId}`,
+  kind: "text",
+  role: "user",
+  status: "complete",
+  text,
+  ...(turnId ? { turnId } : null),
+});
+/** Pi does not say what a text answers. Claude names the inputs once the turn is over. */
+const answerRow = (
+  id: string,
+  text: string,
+  answers?: readonly (string | undefined)[],
+): UiPart => ({
+  id,
+  entryId: id,
+  kind: "text",
+  role: "assistant",
+  status: "complete",
+  text,
+  ...(answers ? { responseToTurnIds: answers.flatMap((turnId) => turnId ?? []) } : null),
+});
+const toolRow = (id: string): UiPart => ({
+  id,
+  kind: "tool",
+  name: "read",
+  input: "config.ts",
+  output: "PRIVATE_TOOL_OUTPUT",
+  state: "success",
+});
+const surfaces = (["pi", "claude"] as const).flatMap((worker) =>
+  [false, true].map((chat) => ({ worker, chat })),
+);
+const notified = Effect.fn("SubagentsTest.notified")(function* (
+  handleId: subagentData.SubagentHandleId,
+) {
+  const coordinator = yield* SubagentCoordinator;
+  while ((yield* coordinator.storage.get(handleId))?.completionDisposition !== "notified")
+    yield* Effect.yieldNow;
+});
+
+/** A worker whose first turn runs, with one follow-up already waiting. */
+const runWithFollowUp = Effect.fn("SubagentsTest.runWithFollowUp")(function* (
+  fixture: Fixture,
+  transcript: UiPart[],
+  {
+    chat = true,
+    worker = "claude",
+    first = "Main finding.",
+    continuation = "resume",
+  }: {
+    chat?: boolean;
+    worker?: "pi" | "claude";
+    first?: string;
+    continuation?: "resume" | "none";
+  } = {},
+) {
+  const caller = chat ? cakeChatParent(fixture) : parent(fixture);
+  const { handleId } = yield* subagents.start({ task: "Research", continuation }, caller);
+  const task = yield* Queue.take(fixture.childTurns);
+  transcript.push(inputRow(task.turnId), answerRow("narration", "Let me look."), toolRow("read-1"));
+  yield* subagentInputs.prompt(
+    caller.parentSessionId,
+    handleId,
+    "And the callers?",
+    "follow-up",
+    true,
+  );
+  const followUp = yield* Queue.take(fixture.childTurns);
+  const names = (turnId: string | undefined) => (worker === "claude" ? [turnId] : undefined);
+  return {
+    caller,
+    handleId,
+    task,
+    followUp,
+    ref: (id: string) => subagentLink(caller.parentSessionId, handleId, id),
+    /** The first turn ends with its answer, and the follow-up starts. */
+    finishTask: Effect.gen(function* () {
+      transcript.push(answerRow("first", first, names(task.turnId)));
+      yield* Deferred.succeed(task.gate, undefined);
+      const coordinator = yield* SubagentCoordinator;
+      while (
+        (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId)?.recovery
+          .pendingInputs.length !== 1
+      )
+        yield* Effect.yieldNow;
+      transcript.push(inputRow(followUp.turnId), toolRow("read-2"));
+    }),
+    answerFollowUp: Effect.suspend(() => {
+      transcript.push(answerRow("second", "See my first report.", names(followUp.turnId)));
+      return Deferred.succeed(followUp.gate, undefined);
+    }),
+  };
+});
+const transcriptFixture = (transcript: UiPart[], workers: readonly SubagentRecord[] = []) =>
+  makeFixture(false, workers, undefined, [], undefined, undefined, undefined, transcript);
+const takeReport = (fixture: Fixture) =>
+  Queue.take(fixture.reports).pipe(
+    Effect.map(Schema.decodeUnknownSync(subagentData.SubagentResult)),
+  );
+const messageOf = (report: subagentData.SubagentResult) =>
+  subagentCompletionMessage(Schema.decodeUnknownSync(Schema.Json)(report));
+
+describe("answers of a run with queued follow-ups", () => {
+  it.effect.each(surfaces)(
+    "reports the answer of each turn once, in order: $worker worker, chat=$chat",
+    ({ worker, chat }) =>
+      Effect.gen(function* () {
+        const transcript: UiPart[] = [];
+        const fixture = yield* transcriptFixture(transcript);
+        yield* Effect.gen(function* () {
+          const long = "Main finding. ".repeat(700).trim();
+          const run = yield* runWithFollowUp(fixture, transcript, { chat, worker, first: long });
+          yield* run.finishTask;
+          assert.equal((yield* Ref.get(fixture.completions)).length, 0);
+          yield* run.answerFollowUp;
+          const message = messageOf(yield* takeReport(fixture));
+          yield* notified(run.handleId);
+          assert.equal((yield* Ref.get(fixture.completions)).length, 1);
+          assert.equal(
+            message,
+            [
+              "Background subagent complete: Research",
+              "This run gave 2 answers, oldest first.",
+              "Answer 1 of 2:",
+              long.slice(0, 4_000),
+              `[Truncated: showing the first 4000 of ${long.length} characters. Read the full text with messages.read { "ref": "${run.ref("first")}" }; pass nextOffset as offset for each next page.]`,
+              `[Full agent response](${run.ref("first")})`,
+              "Answer 2 of 2:",
+              "See my first report.",
+              `[Full agent response](${run.ref("second")})`,
+            ].join("\n\n"),
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect.each(
+    surfaces.flatMap((surface) =>
+      (["failed", "stopped"] as const).map((end) => ({ ...surface, end })),
+    ),
+  )(
+    "keeps the finished answer when the follow-up is $end: $worker worker, chat=$chat",
+    ({ worker, chat, end }) =>
+      Effect.gen(function* () {
+        const transcript: UiPart[] = [];
+        const fixture = yield* transcriptFixture(transcript);
+        yield* Effect.gen(function* () {
+          const run = yield* runWithFollowUp(fixture, transcript, { chat, worker });
+          yield* run.finishTask;
+          if (end === "failed") yield* Deferred.die(run.followUp.gate, new Error("Overloaded"));
+          else yield* subagentLifetime.abort(run.caller.parentSessionId, run.handleId);
+          const report = yield* takeReport(fixture);
+          yield* notified(run.handleId);
+          assert.equal((yield* Ref.get(fixture.completions)).length, 1);
+          assert.equal(report.status, end === "failed" ? "error" : "aborted");
+          const message = messageOf(report);
+          assert.ok(
+            message.includes(`Its last follow-up ${end === "failed" ? "failed" : "was stopped"}.`),
+          );
+          assert.ok(
+            message.includes(
+              `Answer 1 of 1:\n\nMain finding.\n\n[Full agent response](${run.ref("first")})`,
+            ),
+          );
+          assert.equal(message.includes("The last follow-up:\n\nOverloaded"), end === "failed");
+          assert.equal(message.split("Main finding.").length, 2);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect.each(surfaces)(
+    "reports one answer for a steered turn: $worker worker, chat=$chat",
+    ({ worker, chat }) =>
+      Effect.gen(function* () {
+        const transcript: UiPart[] = [];
+        const fixture = yield* transcriptFixture(transcript);
+        yield* Effect.gen(function* () {
+          const caller = chat ? cakeChatParent(fixture) : parent(fixture);
+          const { handleId } = yield* subagents.start({ task: "Research" }, caller);
+          const task = yield* Queue.take(fixture.childTurns);
+          transcript.push(inputRow(task.turnId), answerRow("narration", "Let me look."));
+          transcript.push(toolRow("read-1"));
+          yield* subagentInputs.steer(caller.parentSessionId, handleId, "Only the callers");
+          const steer = yield* Queue.take(fixture.childTurns);
+          transcript.push(
+            inputRow(steer.turnId),
+            answerRow(
+              "answer",
+              "Only the callers matter.",
+              worker === "claude" ? [task.turnId, steer.turnId] : undefined,
+            ),
+          );
+          yield* Deferred.succeed(task.gate, undefined);
+          yield* Deferred.succeed(steer.gate, undefined);
+          const report = yield* takeReport(fixture);
+          assert.equal(report.earlierAnswers, undefined);
+          assert.equal(
+            messageOf(report),
+            `Background subagent complete: Research\n\nOnly the callers matter.\n\n[Full agent response](${subagentLink(caller.parentSessionId, handleId, "answer")})`,
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
+  it.effect.each(
+    surfaces.flatMap((surface) => [true, false].map((settled) => ({ ...surface, settled }))),
+  )(
+    "reports both answers once after a restart between the turns: $worker worker, chat=$chat, first turn saved as settled=$settled",
+    ({ worker, chat, settled }) =>
+      Effect.gen(function* () {
+        const transcript: UiPart[] = [];
+        const before = yield* transcriptFixture(transcript);
+        const { record, answer } = yield* Effect.gen(function* () {
+          const run = yield* runWithFollowUp(before, transcript, { chat, worker });
+          const { storage } = yield* SubagentCoordinator;
+          const accepted = yield* storage.get(run.handleId);
+          yield* run.finishTask;
+          assert.equal((yield* Ref.get(before.completions)).length, 0);
+          assert.ok(accepted);
+          // Any later checkpoint, such as one more follow-up, drops the settled input.
+          return {
+            record: settled
+              ? { ...accepted, pendingInputs: accepted.pendingInputs.slice(1) }
+              : accepted,
+            answer: answerRow(
+              "second",
+              "See my first report.",
+              worker === "claude" ? [run.followUp.turnId] : undefined,
+            ),
+          };
+        }).pipe(Effect.provide(before.layer));
+
+        const after = yield* transcriptFixture(transcript, [record]);
+        const saved = yield* Effect.gen(function* () {
+          const caller = chat ? cakeChatParent(after) : parent(after);
+          yield* subagents.restore(record, caller, true);
+          const turns = yield* Effect.forEach(record.pendingInputs, () =>
+            Queue.take(after.childTurns),
+          );
+          transcript.push(answer);
+          yield* Effect.forEach(turns, ({ gate }) => Deferred.succeed(gate, undefined));
+          const report = yield* takeReport(after);
+          yield* notified(record.handleId);
+          assert.equal((yield* Ref.get(after.completions)).length, 1);
+          assert.deepEqual(
+            report.earlierAnswers?.map(({ text }) => text),
+            ["Main finding."],
+          );
+          assert.ok(messageOf(report).includes("See my first report."));
+          const saved = yield* (yield* SubagentCoordinator).storage.get(record.handleId);
+          assert.equal(saved?.completionId, record.completionId);
+          assert.ok(saved);
+          return saved;
+        }).pipe(Effect.provide(after.layer));
+
+        // Cake stops before it knows that the parent got the report.
+        const unsent = { ...saved, completionDisposition: "notifying" as const };
+        const again = yield* transcriptFixture(transcript, [unsent]);
+        yield* Effect.gen(function* () {
+          yield* subagents.restore(unsent, chat ? cakeChatParent(again) : parent(again), true);
+          const report = yield* takeReport(again);
+          yield* notified(record.handleId);
+          assert.equal((yield* Ref.get(again.completions)).length, 1);
+          assert.deepEqual(
+            report.earlierAnswers?.map(({ text }) => text),
+            ["Main finding."],
+          );
+        }).pipe(Effect.provide(again.layer));
+        const delivered = yield* transcriptFixture(transcript, [saved]);
+        yield* Effect.gen(function* () {
+          yield* subagents.restore(
+            saved,
+            chat ? cakeChatParent(delivered) : parent(delivered),
+            true,
+          );
+          assert.equal((yield* Ref.get(delivered.completions)).length, 0);
+        }).pipe(Effect.provide(delivered.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps each answer in a quiet notice, a foreground result and later runs apart", () =>
+    Effect.gen(function* () {
+      const transcript: UiPart[] = [];
+      const fixture = yield* transcriptFixture(transcript);
+      yield* Effect.gen(function* () {
+        const first = "Main finding. ".repeat(700).trim();
+        const run = yield* runWithFollowUp(fixture, transcript, { first, continuation: "none" });
+        yield* run.finishTask;
+        yield* run.answerFollowUp;
+        yield* notified(run.handleId);
+        const { parentSessionId } = run.caller;
+        const storage = yield* SessionFamilyStorage;
+        const reports = (yield* storage.state()).deferredReferences ?? [];
+        assert.equal(reports.length, 1);
+        const [report] = reports;
+        assert.equal(
+          report?.text,
+          [
+            "This run gave 2 answers, oldest first.",
+            `- [Answer 1](${run.ref("first")})\n- [Answer 2](${run.ref("second")})`,
+            `Answer 1:\n\n${first}`,
+            "Answer 2:\n\nSee my first report.",
+          ].join("\n\n"),
+        );
+        assert.equal(report && pendingReportRef(report), run.ref("second"));
+
+        const foreground = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+          yield* subagents.wait(parentSessionId, run.handleId),
+        );
+        assert.equal(foreground.reportRef, run.ref("second"));
+        assert.equal(foreground.earlierAnswers?.[0]?.text, first);
+        assert.equal(foreground.earlierAnswers?.[0]?.reportRef, run.ref("first"));
+
+        // A follow-up to an idle worker is a run of its own.
+        yield* subagentInputs.prompt(parentSessionId, run.handleId, "Next", "follow-up", true);
+        const next = yield* Queue.take(fixture.childTurns);
+        transcript.push(inputRow(next.turnId), answerRow("third", "Third.", [next.turnId]));
+        yield* Deferred.succeed(next.gate, undefined);
+        const alone = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+          yield* subagents.wait(parentSessionId, run.handleId),
+        );
+        assert.equal(alone.earlierAnswers, undefined);
+        assert.equal(alone.reportRef, run.ref("third"));
+      }).pipe(Effect.provide(fixture.layer));
     }),
   );
 });

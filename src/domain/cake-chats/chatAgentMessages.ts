@@ -61,18 +61,30 @@ const decodeCompletion = Schema.decodeUnknownOption(
     completionId: Schema.optionalKey(Schema.String),
   }),
 );
-function fromSubagent(address: string, turnId: string, details: JsonValue) {
+/** Each answer is a message of its own. The last one has the key that a run's only answer has. */
+function fromSubagent(
+  address: string,
+  turnId: string,
+  details: JsonValue,
+): readonly Communication[] {
   const result = Option.getOrUndefined(decodeCompletion(details));
-  const report = result && subagentReport(result);
-  if (!result || !report?.text) return undefined;
+  if (!result) return [];
   const agent = subagentLink(address, result.handleId);
-  return {
-    key: result.completionId ?? turnId,
-    agent,
-    agentTitle: subagentTaskTitle(result.task),
-    text: report.text,
-    ref: report.ref ?? agent,
-  } satisfies Communication;
+  const agentTitle = subagentTaskTitle(result.task);
+  const key = result.completionId ?? turnId;
+  const report = subagentReport(result);
+  return [
+    ...(result.earlierAnswers ?? []).map(({ id, text, reportRef }) => ({
+      key: `${key}:${id}`,
+      agent,
+      agentTitle,
+      text: text.trim(),
+      ref: reportRef ?? agent,
+    })),
+    ...(report.text
+      ? [{ key, agent, agentTitle, text: report.text, ref: report.ref ?? agent }]
+      : []),
+  ];
 }
 
 /** Everything that other agents said to a chat in one input, however Cake delivered it. */
@@ -97,9 +109,9 @@ export function receivedMessages(
   const own = sessionLink(address);
   const found: readonly (Communication | undefined)[] = [
     envelope && fromSession(envelope.text, envelope.metadata),
-    internal?._tag === "SubagentCompletion"
+    ...(internal?._tag === "SubagentCompletion"
       ? fromSubagent(address, input.turnId, internal.details)
-      : undefined,
+      : []),
     ...updates.map(({ id, text, source }): Communication | undefined => {
       const worker = parseSubagentLink(source.href);
       const session = parseSessionLink(source.href);

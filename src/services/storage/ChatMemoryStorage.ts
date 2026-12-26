@@ -777,14 +777,17 @@ function makeOperations(db: DatabaseSync) {
         return { ...turn, ...(saved ? { opened: saved } : null) };
       }),
     // Such a report is saved under the ID of its turn. Reports that came with something else are
-    // saved under their own.
+    // saved under their own. A report with several answers is left out: each is a message of its
+    // own, and the last one alone must not stand for all of them.
     subagentReports: (sourceSessionId: string): readonly SavedReport[] =>
       all(
         `SELECT m.turn_id AS turnId, m.agent, m.agent_title AS agentTitle, m.text
          FROM sources s JOIN agent_messages m
            ON m.chat_id = s.chat_id AND m.turn_id IS NOT NULL AND m.source_session_id = s.session_id
          WHERE s.session_id = ? AND m.direction = 'received' AND m.key = m.turn_id
-           AND m.agent LIKE 'cake://subagent/%'`,
+           AND m.agent LIKE 'cake://subagent/%'
+           AND NOT EXISTS (SELECT 1 FROM agent_messages other WHERE other.chat_id = m.chat_id
+             AND other.turn_id = m.turn_id AND other.key LIKE m.turn_id || ':%')`,
         sourceSessionId,
       ).map((row) => decodeSavedReport(row)),
     file: (scope: ChatScope, turnIds: readonly string[], target: ChatSubjectTarget) =>

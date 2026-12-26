@@ -11,7 +11,10 @@ import {
 } from "effect";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
 import { supportsDelivery } from "../session-families/automaticDelivery";
-import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
+import {
+  uiPartSchema,
+  type ConversationSnapshot,
+} from "../../contracts/conversations/session-contract";
 import type { PendingReport } from "../../contracts/conversations/pending-report";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import * as projectTodoUpdates from "../projects/projectTodoUpdates";
@@ -20,7 +23,7 @@ import {
   SUBAGENT_REPORT_UNREFERENCED_LIMIT,
   pendingSubagentReport,
   subagentFinalAnswerPart,
-  subagentReportRef,
+  withAnswerRefs,
 } from "../../contracts/subagents/subagent-report";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
@@ -33,6 +36,7 @@ import {
 } from "../../services/subagents/SubagentCoordinator";
 import { asSubagentError as asError } from "./subagent-error-message";
 import { checkpoint, requireHandleById, workerTurnSettled } from "./subagentHandleState";
+import { readEarlierAnswers } from "./subagentAnswers";
 
 export const jsonValue = <A>(value: A): Schema.Schema.Type<typeof Schema.Json> =>
   Schema.decodeUnknownSync(Schema.Json)(JSON.parse(JSON.stringify(value)));
@@ -74,19 +78,34 @@ export const boundedError = (message: string) =>
     ? message
     : boundedReportText(message, SUBAGENT_REPORT_UNREFERENCED_LIMIT);
 
+const decodePart = Schema.decodeUnknownOption(uiPartSchema);
+
 type ParentHandle = Pick<SubagentHandleState, "parentSessionId"> & {
   readonly recovery: Pick<SubagentHandleState["recovery"], "parentProfile">;
 };
 
-/** Parent-facing projection: Cake Chat keeps only the final answer (never child tool activity),
- * and every parent receives the exact ref to that answer's full text in the worker's native session. */
+/** Parent-facing projection: Cake Chat keeps only final answers (never child tool activity), and
+ * every parent receives the exact ref to each answer's full text in the worker's native session. */
 const parentProjection = (
   handle: ParentHandle,
   result: SubagentResult,
   answerLimit: number | undefined,
 ): SubagentResult => {
-  const reportRef = subagentReportRef(handle.parentSessionId, result);
-  const referenced = reportRef ? { ...result, reportRef } : result;
+  const linked = withAnswerRefs(handle.parentSessionId, result.handleId, result);
+  const { reportRef } = linked;
+  const bounded = (text: string, ref?: string) =>
+    answerLimit === undefined ? text : boundedReportText(text, answerLimit, ref);
+  const referenced: SubagentResult = {
+    ...linked,
+    ...(linked.earlierAnswers
+      ? {
+          earlierAnswers: linked.earlierAnswers.map((answer) => ({
+            ...answer,
+            text: bounded(answer.text, answer.reportRef),
+          })),
+        }
+      : null),
+  };
   if (handle.recovery.parentProfile !== "CakeChatSession") return referenced;
   if (result.status !== "complete") return { ...referenced, parts: [] };
   const answer = subagentFinalAnswerPart(result);
@@ -100,10 +119,7 @@ const parentProjection = (
             kind: "text",
             role: "assistant",
             status: answer.status,
-            text:
-              answerLimit === undefined
-                ? answer.text
-                : boundedReportText(answer.text, answerLimit, reportRef),
+            text: bounded(answer.text, reportRef),
           },
         ]
       : [],
@@ -118,12 +134,18 @@ export const parentResult = (handle: ParentHandle, result: SubagentResult) =>
 export const completionResult = (handle: ParentHandle, result: SubagentResult) =>
   parentProjection(handle, result, undefined);
 
-export const snapshotResult = (
+export const snapshotResult = Effect.fn("Subagents.snapshotResult")(function* (
   handle: SubagentHandleState,
-  snapshot: Pick<ConversationSnapshot, "streaming" | "parts" | "usage">,
+  snapshot: Pick<ConversationSnapshot, "streaming" | "parts" | "usage" | "historyCursor">,
   status: SubagentResult["status"],
   error?: string,
-): SubagentResult => {
+) {
+  const earlierAnswers = yield* readEarlierAnswers(
+    handle.recovery,
+    status,
+    snapshot,
+    handle.runtimeHandle,
+  );
   const finalParts = projectParts(snapshot.parts);
   const result: SubagentResult = {
     handleId: handle.handleId,
@@ -137,8 +159,9 @@ export const snapshotResult = (
   if (handle.projectPath) Object.assign(result, { projectPath: handle.projectPath });
   if (snapshot.usage !== undefined) Object.assign(result, { usage: jsonValue(snapshot.usage) });
   if (error !== undefined) Object.assign(result, { error: boundedError(error) });
+  if (earlierAnswers.length) Object.assign(result, { earlierAnswers });
   return result;
-};
+});
 
 export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
   handleId: SubagentHandleId,
@@ -178,12 +201,15 @@ export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
     result.status === "error"
       ? result.error || subagentFinalAnswerPart(result)?.text
       : subagentFinalAnswerPart(result)?.text;
+  const updates = (result.earlierAnswers ?? []).map(({ text }) => text);
   if (result.status !== "aborted" && report)
+    updates.push(result.status === "complete" ? report : `Worker ${result.status}: ${report}`);
+  for (const text of updates)
     yield* projectTodoUpdates.offer({
       sessionId: handle.parentSessionId,
       ...(handle.projectPath ? { projectPath: handle.projectPath } : null),
       subagent: { parentSessionId: handle.parentSessionId, handleId },
-      text: result.status === "complete" ? report : `Worker ${result.status}: ${report}`,
+      text,
     });
   if (notify) yield* deliverCompletion(handleId, handle.recovery.completionId);
 });
@@ -193,9 +219,9 @@ export const completionReport = (
     SubagentRecord,
     "completionId" | "parentSessionId" | "handleId" | "privateSessionId" | "task"
   >,
-  result: Pick<SubagentResult, "status" | "parts" | "error">,
+  result: Pick<SubagentResult, "status" | "parts" | "error" | "earlierAnswers">,
 ): PendingReport => {
-  const original = subagentFinalAnswerPart(result);
+  const original = subagentFinalAnswerPart(result) ?? result.earlierAnswers?.at(-1);
   return {
     id: record.completionId,
     recipientSessionId: record.parentSessionId,
@@ -206,8 +232,9 @@ export const completionReport = (
       task: record.task,
       status: result.status,
       ...(original ? { messageId: original.entryId ?? original.id } : null),
+      ...(result.earlierAnswers?.length ? { several: true } : null),
     },
-    text: pendingSubagentReport(result),
+    text: pendingSubagentReport(withAnswerRefs(record.parentSessionId, record.handleId, result)),
   };
 };
 
@@ -412,5 +439,10 @@ export const failHandle = Effect.fn("Subagents.failHandle")(function* (
   };
   if (handle.projectPath) Object.assign(result, { projectPath: handle.projectPath });
   if (!aborted && !handle.runtimeHandle) Object.assign(result, { failurePhase: "start" });
+  // Turns that finished before the failure keep their answers.
+  const earlierAnswers = yield* readEarlierAnswers(handle.recovery, result.status, {
+    parts: handle.parts.flatMap((part) => Option.toArray(decodePart(part))),
+  });
+  if (earlierAnswers.length) Object.assign(result, { earlierAnswers });
   yield* completeHandle(handleId, result);
 });

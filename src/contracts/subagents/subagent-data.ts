@@ -122,6 +122,17 @@ export const SubagentActivity = Schema.Struct({
 });
 export interface SubagentActivity extends Schema.Schema.Type<typeof SubagentActivity> {}
 
+/** The final answer of a turn that its run finished before the last one. */
+export const SubagentEarlierAnswer = Schema.Struct({
+  /** The transcript part and message that hold the answer. */
+  id: Schema.String,
+  entryId: Schema.optionalKey(Schema.String),
+  text: Schema.String,
+  /** Parent-facing projection only, as below. */
+  reportRef: Schema.optionalKey(ReadableMessageReference),
+});
+export interface SubagentEarlierAnswer extends Schema.Schema.Type<typeof SubagentEarlierAnswer> {}
+
 export const SubagentResult = Schema.Struct({
   handleId: SubagentHandleId,
   task: SubagentTask.fields.task,
@@ -136,6 +147,8 @@ export const SubagentResult = Schema.Struct({
   failurePhase: Schema.optionalKey(Schema.Literal("start")),
   /** Parent-facing projection only: exact `messages.read` ref to the worker's full final answer. */
   reportRef: Schema.optionalKey(ReadableMessageReference),
+  /** Absent for a run of one turn. Oldest first; the last turn's answer is in `parts`. */
+  earlierAnswers: Schema.optionalKey(Schema.Array(SubagentEarlierAnswer)),
 });
 export interface SubagentResult extends Schema.Schema.Type<typeof SubagentResult> {}
 

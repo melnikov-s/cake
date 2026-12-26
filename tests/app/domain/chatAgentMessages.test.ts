@@ -160,6 +160,27 @@ describe("what other agents say to a permanent chat", () => {
     ]);
   });
 
+  it("keeps every answer of a subagent that worked through follow-ups", () => {
+    const link = subagentLink(chat.chatId, researchOrigin.handleId);
+    const first = "A long answer. ".repeat(600).trim();
+    const completion = subagentCompletionInput(
+      {
+        ...researchOrigin,
+        projectPath: project,
+        streaming: false,
+        reportRef: `${link}?message=e2`,
+        parts: [{ id: "p2", kind: "text", role: "assistant", text: "Second", status: "complete" }],
+        earlierAnswers: [{ id: "p1", entryId: "e1", text: first, reportRef: `${link}?message=e1` }],
+      },
+      "completion-1",
+    );
+    const sender = { agent: link, agentTitle: researchOrigin.task };
+    expect(receivedMessages(chat.chatId, { turnId: "t2", ...completion })).toEqual([
+      { ...sender, key: "completion-1:p1", text: first, ref: `${link}?message=e1` },
+      { ...sender, key: "completion-1", text: "Second", ref: `${link}?message=e2` },
+    ]);
+  });
+
   it("leaves out what no agent said", () => {
     const lifecycle = encodeCrossSessionMessage(
       `Session ${worker} was merged and resolved.`,

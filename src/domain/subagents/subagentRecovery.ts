@@ -21,6 +21,7 @@ import * as chatLocations from "../cake-chats/cakeChatLocations";
 import { makeSubagentParent, type SubagentControlRequirements } from "./subagentControl";
 import { completionReport, hasQuietReport } from "./subagentCompletion";
 import { restore } from "./subagents";
+import { readEarlierAnswers } from "./subagentAnswers";
 
 /** A crash can leave the worker checkpoint behind a committed runtime stop/removal. */
 export function recoverWorkerIntent(
@@ -45,6 +46,18 @@ export function recoverWorkerIntent(
   }
   return { ...record, pendingInputs };
 }
+
+/** A run that ended between restarts still owes its parent the answers of its finished turns. */
+const keepFinishedAnswers = Effect.fn("SubagentRecovery.keepFinishedAnswers")(function* (
+  record: SubagentRecord,
+  recovered: SubagentRecord,
+) {
+  if (recovered.status === record.status || !record.notifyOnCompletion) return recovered;
+  const answers = yield* readEarlierAnswers(record, recovered.status, { parts: [] });
+  return answers.length
+    ? { ...recovered, completionDisposition: record.completionDisposition }
+    : recovered;
+});
 
 /** The worker's aborted checkpoint is the write-ahead Stop intent. On restart
  * there is no observer left to drain it. Retire the private runtime journal and
@@ -112,8 +125,9 @@ const reconcileInterruptedAbort = Effect.fn("SubagentRecovery.reconcileInterrupt
             );
             if (received) return;
           }
+          const earlierAnswers = yield* readEarlierAnswers(record, "aborted", { parts: [] });
           yield* families.deferReferenceNotice(
-            completionReport(record, { status: "aborted", error, parts: [] }),
+            completionReport(record, { status: "aborted", error, parts: [], earlierAnswers }),
           );
         }),
       );
@@ -246,7 +260,7 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
         const intent = yield* recovery.get(record.privateSessionId);
         const reconciled = yield* reconcileInterruptedAbort(record, intent, options);
         yield* restore(
-          recoverWorkerIntent(reconciled, intent),
+          yield* keepFinishedAnswers(reconciled, recoverWorkerIntent(reconciled, intent)),
           parent,
           intent?.transcriptPersisted === true ||
             (record.status !== "queued" && record.status !== "running"),

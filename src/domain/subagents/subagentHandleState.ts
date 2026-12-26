@@ -5,6 +5,30 @@ import {
   updateHandle,
   type SubagentHandleState,
 } from "../../services/subagents/SubagentCoordinator";
+import type { SubagentRecord } from "../../services/storage/SubagentStorage";
+import type { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
+
+/** Adds an accepted input to the run in progress. */
+export const withInput = (
+  recovery: SubagentRecord,
+  input: RuntimeRecoveryInput,
+): SubagentRecord => ({
+  ...recovery,
+  pendingInputs: [...recovery.pendingInputs, input],
+  runInputIds: [
+    ...(recovery.runInputIds ?? recovery.pendingInputs.map(({ turnId }) => turnId)),
+    input.turnId,
+  ],
+});
+
+/** Takes back an input that never ran, so the run owes no answer to it. */
+export const withoutInput = (recovery: SubagentRecord, turnId?: string): SubagentRecord => ({
+  ...recovery,
+  pendingInputs: recovery.pendingInputs.filter((input) => input.turnId !== turnId),
+  ...(recovery.runInputIds
+    ? { runInputIds: recovery.runInputIds.filter((id) => id !== turnId) }
+    : null),
+});
 
 export const mutateHandle = Effect.fn("Subagents.mutateHandle")(function* (
   handleId: SubagentHandleId,

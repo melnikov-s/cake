@@ -21,6 +21,9 @@ import {
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import type { SubagentRecord } from "../../../src/services/storage/SubagentStorage";
+import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
+import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
+import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
 import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import {
@@ -44,6 +47,73 @@ const configuration = {
 const cases = ["global", "project"].flatMap((scope) =>
   (["pending", "notified"] as const).map((disposition) => ({ scope, disposition })),
 );
+
+/** `saved` is the worker's transcript. */
+const recoveryLayer = (
+  saved: Pick<ConversationSnapshot, "parts">,
+  constructions: CakeSessionRuntimeSetup[] = [],
+  messages: { sessionId: string; text: string }[] = [],
+) => {
+  const recoveryStorage = makeRuntimeRecoveryStorageTestLayer();
+  return Layer.mergeAll(
+    AgentControlTestLive,
+    makeHeadlessProjectSessionRuntimeMechanismTestLayer(),
+    familyStorageHarness().layer,
+    recoveryStorage,
+    Layer.succeed(CakeChatConfiguration, configuration),
+    fakeApplicationState({
+      snapshot: () => ({
+        ...defaultApplicationState(),
+        projects: [{ path: "/project", name: "Project", addedAt: "now", lastOpenedAt: "now" }],
+      }),
+    }),
+    fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
+    fakeSessionArchiveStorage(),
+    fakeTaskInputStorage({
+      authorizeForward: () => Effect.succeed([]),
+      grant: () => Effect.succeed([]),
+    }),
+    fakeRendererRequestCoordinator({ releaseSession: () => Effect.void }),
+    SessionCatalogChanges.layer,
+    makeCakeSessionRuntimesLayer({
+      sessionIds: () => Stream.empty,
+      catalog: () => Stream.empty,
+      catalogEntry: () => Effect.succeed(undefined),
+      inspect: (target) =>
+        Effect.succeed(
+          saved === snapshot
+            ? undefined
+            : {
+                ...target,
+                workspacePath: target.workingDirectory,
+                sessionFile: "/private/worker",
+                parts: saved.parts,
+              },
+        ),
+      changelog: () => Effect.succeed(""),
+      createRuntime: (options) =>
+        Effect.sync(() => {
+          constructions.push(options);
+          const id = options.sessionId ?? "unexpected";
+          return {
+            ...fakeRuntime(options, () => undefined),
+            sessionId: id,
+            sessionFile: `${options.sessionDir}/${id}`,
+            snapshot: async () => ({
+              ...snapshot,
+              parts: options.auxiliary ? saved.parts : [],
+              workspacePath: options.cwd,
+              sessionId: id,
+              sessionFile: `${options.sessionDir}/${id}`,
+            }),
+            prompt: async (text) => {
+              messages.push({ sessionId: id, text });
+            },
+          };
+        }),
+    }).pipe(Layer.provide(recoveryStorage)),
+  );
+};
 
 describe("private worker restart recovery", () => {
   it.effect.each(cases.flatMap((item) => [false, true].map((released) => ({ ...item, released }))))(
@@ -116,54 +186,7 @@ describe("private worker restart recovery", () => {
       assert.equal(recoverWorkerIntent(stale, { ...journal, state: "blocked" }).status, "error");
       const constructions: CakeSessionRuntimeSetup[] = [];
       const messages: { sessionId: string; text: string }[] = [];
-      const recoveryStorage = makeRuntimeRecoveryStorageTestLayer();
-      const layer = Layer.mergeAll(
-        AgentControlTestLive,
-        makeHeadlessProjectSessionRuntimeMechanismTestLayer(),
-        familyStorageHarness().layer,
-        recoveryStorage,
-        Layer.succeed(CakeChatConfiguration, configuration),
-        fakeApplicationState({
-          snapshot: () => ({
-            ...defaultApplicationState(),
-            projects: [{ path: "/project", name: "Project", addedAt: "now", lastOpenedAt: "now" }],
-          }),
-        }),
-        fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
-        fakeSessionArchiveStorage(),
-        fakeTaskInputStorage({
-          authorizeForward: () => Effect.succeed([]),
-          grant: () => Effect.succeed([]),
-        }),
-        fakeRendererRequestCoordinator({ releaseSession: () => Effect.void }),
-        SessionCatalogChanges.layer,
-        makeCakeSessionRuntimesLayer({
-          sessionIds: () => Stream.empty,
-          catalog: () => Stream.empty,
-          catalogEntry: () => Effect.succeed(undefined),
-          inspect: () => Effect.succeed(undefined),
-          changelog: () => Effect.succeed(""),
-          createRuntime: (options) =>
-            Effect.sync(() => {
-              constructions.push(options);
-              const id = options.sessionId ?? "unexpected";
-              return {
-                ...fakeRuntime(options, () => undefined),
-                sessionId: id,
-                sessionFile: `${options.sessionDir}/${id}`,
-                snapshot: async () => ({
-                  ...snapshot,
-                  workspacePath: options.cwd,
-                  sessionId: id,
-                  sessionFile: `${options.sessionDir}/${id}`,
-                }),
-                prompt: async (text) => {
-                  messages.push({ sessionId: id, text });
-                },
-              };
-            }),
-        }).pipe(Layer.provide(recoveryStorage)),
-      );
+      const layer = recoveryLayer(snapshot, constructions, messages);
       return Effect.gen(function* () {
         // Keep continuations paused, just like backend initialization, while opening the pane.
         const coordinator = yield* SubagentCoordinator;
@@ -214,3 +237,110 @@ describe("private worker restart recovery", () => {
     },
   );
 });
+
+const answered = {
+  parts: [
+    {
+      id: "a",
+      entryId: "a",
+      kind: "text",
+      role: "user",
+      text: "Task",
+      status: "complete",
+      turnId: "task",
+    },
+    {
+      id: "b",
+      entryId: "b",
+      kind: "text",
+      role: "assistant",
+      text: "Main finding.",
+      status: "complete",
+    },
+    {
+      id: "c",
+      entryId: "c",
+      kind: "text",
+      role: "user",
+      text: "And?",
+      status: "complete",
+      turnId: "more",
+    },
+    { id: "d", kind: "tool", name: "read", input: "", state: "interrupted" },
+  ],
+} as const satisfies Pick<ConversationSnapshot, "parts">;
+
+it.effect.each([
+  // The worker's own checkpoint says that it was stopped, or only its runtime's does.
+  { status: "aborted", state: "active", expected: "aborted" },
+  { status: "running", state: "stopped", expected: "aborted" },
+  { status: "running", state: "blocked", expected: "error" },
+] as const)(
+  "a follow-up that ends with the process ($status, $state) does not take the finished answer with it",
+  ({ status, state, expected }) => {
+    const sessionId = CAKE_CHAT_SESSION_ID;
+    const input = (turnId: string) => ({
+      turnId,
+      delivery: "follow-up" as const,
+      text: turnId,
+      attachments: [],
+      markdown: false,
+    });
+    const record: SubagentRecord = {
+      handleId: SubagentHandleId.make("00000000-0000-4000-8000-000000000001"),
+      privateSessionId: "00000000-0000-4000-8000-000000000002",
+      privateSessionDirectory: "/private",
+      parentSessionId: sessionId,
+      parentProfile: "CakeChatSession",
+      parentWorkingDirectory: configuration.location.workingDirectory,
+      parentSessionDirectory: configuration.location.sessionDirectory,
+      anchorPartId: "worker-call",
+      workingDirectory: "/project",
+      task: "Inspect the project",
+      allowMutations: false,
+      resolvedModel: {
+        requested: "exact",
+        source: "exact",
+        provider: "test",
+        modelId: "test-model",
+        thinkingLevel: "off",
+        fallbacks: [],
+      },
+      fastMode: false,
+      tools: ["read"],
+      inputReferences: [],
+      messageReferences: [],
+      continuation: "none",
+      notifyOnCompletion: true,
+      completionId: "00000000-0000-4000-8000-000000000003",
+      completionDisposition: "pending",
+      status,
+      pendingInputs: [input("task"), input("more")],
+      runInputIds: ["task", "more"],
+    };
+    return Effect.gen(function* () {
+      const coordinator = yield* SubagentCoordinator;
+      yield* coordinator.storage.update(record);
+      yield* (yield* RuntimeRecoveryStorage).update({
+        sessionId: record.privateSessionId,
+        workingDirectory: record.workingDirectory,
+        sessionDirectory: "/private",
+        profile: "SubagentSession",
+        transcriptPersisted: true,
+        inputs: state === "stopped" ? [] : [input("more")],
+        state,
+      });
+      yield* yield* initialize();
+      while (
+        (yield* coordinator.storage.get(record.handleId))?.completionDisposition !== "notified"
+      )
+        yield* Effect.yieldNow;
+      const reports = (yield* (yield* SessionFamilyStorage).state()).deferredReferences ?? [];
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0]?.id, record.completionId);
+      assert.equal(reports[0]?.source?.status, expected);
+      assert.ok(reports[0]?.text.includes("Answer 1:\n\nMain finding."));
+      assert.ok(reports[0]?.text.includes(expected === "error" ? "failed." : "was stopped."));
+    }).pipe(Effect.provide(recoveryLayer(answered)));
+  },
+);

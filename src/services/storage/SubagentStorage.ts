@@ -45,6 +45,9 @@ export const SubagentRecord = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
   failurePhase: Schema.optionalKey(Schema.Literal("start")),
   pendingInputs: Schema.Array(RuntimeRecoveryInput),
+  /** Every accepted input that `completionId` reports on, settled or not. The answers themselves
+   * are read from the transcript. Absent in older records. */
+  runInputIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export interface SubagentRecord extends Schema.Schema.Type<typeof SubagentRecord> {}
 

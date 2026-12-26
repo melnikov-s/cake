@@ -129,7 +129,14 @@ Pi session. Completion notices (`subagentCompletionMessage` in
 `src/contracts/subagents/subagent-report.ts`) inline at most 4,000 characters of the final
 answer, then an explicit marker with shown/total characters and this exact ref, plus a
 "Full agent response" link; without a retrievable original they inline up to 16,000
-characters and say the rest was not recorded. Truncation is never a bare ellipsis. Deferred
+characters and say the rest was not recorded. Truncation is never a bare ellipsis.
+A follow-up to a queued or running worker joins its current run. The run sends one
+report under one completion ID when its queued turns end, with the final answer of each
+turn, oldest first, under the same limit and with its own ref. If the last turn fails or
+is stopped, the answers before it are still sent, with how it ended. A steered message
+shares the answer of the turn that read it. The worker record keeps only the run's input
+IDs; `src/domain/subagents/subagentAnswers.ts` reads the answers from the transcript, so
+a restart rebuilds the same report. Deferred
 report list/read results expose this canonical `ref`; older reports without an exact
 message identity link only the retained public conversation. Reminder wrappers remain
 inspectable originals, but must not be selected as Full agent response sources.

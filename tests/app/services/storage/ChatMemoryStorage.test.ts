@@ -664,6 +664,24 @@ describe("ChatMemoryStorage", () => {
     ),
   );
 
+  it.effect("gives the text of a turn's report only if the report was a single answer", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        yield* memory.save([user("t1", 10, newTopic("main"))]);
+        const answer = (key: string, turnId: string) =>
+          agentMessage(key, { turnId, agent: "cake://subagent/parent/worker" });
+        yield* memory.saveAgentMessages([
+          answer("single", "single"),
+          answer("several:first", "several"),
+          answer("several", "several"),
+        ]);
+        expect(yield* memory.subagentReports("s1")).toMatchObject([
+          { turnId: "single", text: "report single" },
+        ]);
+      }),
+    ),
+  );
+
   it.effect("moves a message between agents with its turn, unless it has a to-do of its own", () =>
     withMemory((memory) =>
       Effect.gen(function* () {
