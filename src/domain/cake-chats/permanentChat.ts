@@ -57,7 +57,7 @@ import {
   type CakeSessionRuntimeAcquireOptions,
   type SessionRuntimeUpdate,
 } from "../../services/integrations/CakeSessionRuntimes";
-import { isCrossSessionInput } from "../../services/integrations/input-context";
+import { isCrossSessionInput, withReadUnknown } from "../../services/integrations/input-context";
 import { trackSendStep } from "../../services/integrations/send-step";
 import { piSnapshot } from "../../services/pi/integration-projection";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
@@ -294,6 +294,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const withdrawn = new Set<string>();
   /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
   const takenBack = new Set<string>();
+  let stopping = false;
   let continuing: Continuation | undefined;
   /** Turns that were stopped on their way to a new session. The old one reports them as complete. */
   let abandoned: ReadonlySet<string> = new Set();
@@ -555,6 +556,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     switch (event.type) {
       case "snapshot-updated":
         emit({ type: "snapshot", snapshot: present(event.snapshot) });
+        if (running.size && event.snapshot.queuePaused && !event.snapshot.streaming)
+          spawn(gate.withPermit(takeBackAfterCrash()));
         return;
       case "streaming":
         // The reply may go on in a new session.
@@ -1243,10 +1246,15 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* publish;
   });
 
-  /** Steering messages the session has not read yet, with the rows it shows for them. */
+  /**
+   * Messages the session was given and has not read yet, with the rows it shows for them. Pi can
+   * only hold steering ones. Another agent can also end before it reads the first message.
+   */
   const waitingSteers = Effect.fn("PermanentChat.waitingSteers")(function* () {
-    const sent = [...running].filter(([, turn]) => turn.steers);
-    if (!current || !sent.length) return [];
+    if (!current) return [];
+    const onPi = current.source.integration === "pi";
+    const sent = [...running].filter(([, turn]) => turn.steers || !onPi);
+    if (!sent.length) return [];
     const items = [...(yield* current.handle.pendingMessages()).items];
     return sent.flatMap(([turnId, { input }]) => {
       // Pi does not say which turn a row belongs to. Rows with the same text are in the same order.
@@ -1255,7 +1263,15 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       );
       const [item] = at < 0 ? [] : items.splice(at, 1);
       return item
-        ? [{ row: item.partId ?? item.itemId, input: { ...input, delivery: "steer" as const } }]
+        ? [
+            {
+              row: item.partId ?? item.itemId,
+              input: {
+                ...withReadUnknown(input, item.readUnknownBy),
+                delivery: "steer" as const,
+              },
+            },
+          ]
         : [];
     });
   });
@@ -1282,12 +1298,26 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       running.delete(item.turnId);
       queue.unshift(item);
       yield* memory.forget(chatId, [item.turnId]);
+      if (running.size === 0) emit({ type: "streaming", streaming: false });
     }
+  });
+
+  /** After a crash the session holds what its agent had not read, for what the user says next. */
+  const takeBackAfterCrash = Effect.fn("PermanentChat.takeBackAfterCrash")(function* () {
+    if (!current || !running.size || stopping || current.source.integration === "pi") return;
+    const { streaming, queuePaused } = yield* current.handle.snapshot();
+    if (streaming || !queuePaused || stopping) return;
+    const before = queue.length;
+    yield* takeBackSteers();
+    if (queue.length === before) return;
+    paused = true;
+    yield* publish;
   });
 
   const submit = Effect.fn("PermanentChat.submit")(function* (input: IntegrationInput) {
     const command = refusedChatCommand(visibleText(input));
     if (command) return yield* Effect.fail(new Error(refusedChatCommandMessage(command)));
+    yield* takeBackAfterCrash();
     if (input.delivery === "steer" && running.size > 0 && current && !continuing)
       return yield* give(input, true);
     const resumed = paused && wantsResume(input);
@@ -1324,22 +1354,26 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
   }, gate.withPermit);
 
-  const stop = Effect.fn("PermanentChat.stop")(function* (reason: TurnStop | undefined) {
-    if (queue.length) paused = true;
-    released = new Set();
-    yield* takeBackSteers();
-    if (queue.length) paused = true;
-    const waiting = continuing;
-    continuing = undefined;
-    if (waiting) abandoned = waiting.open;
-    if (current) yield* current.handle.abort(reason);
-    // A session can also find out only now that the agent had not read one.
-    yield* takeBackSteers();
-    if (queue.length) paused = true;
-    // The reply had already ended in the old session, which therefore has nothing to stop.
-    for (const turnId of waiting?.turnIds ?? []) finish(turnId, "aborted");
-    yield* publish;
-  });
+  const stop = Effect.fn("PermanentChat.stop")(
+    function* (reason: TurnStop | undefined) {
+      if (queue.length) paused = true;
+      released = new Set();
+      stopping = true;
+      yield* takeBackSteers();
+      if (queue.length) paused = true;
+      const waiting = continuing;
+      continuing = undefined;
+      if (waiting) abandoned = waiting.open;
+      if (current) yield* current.handle.abort(reason);
+      // A session can also find out only now that the agent had not read one.
+      yield* takeBackSteers();
+      if (queue.length) paused = true;
+      // The reply had already ended in the old session, which therefore has nothing to stop.
+      for (const turnId of waiting?.turnIds ?? []) finish(turnId, "aborted");
+      yield* publish;
+    },
+    Effect.ensuring(Effect.sync(() => (stopping = false))),
+  );
 
   const position = (turnId: string) => {
     const index = queue.findIndex((item) => item.turnId === turnId);

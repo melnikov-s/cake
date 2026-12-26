@@ -20,6 +20,8 @@ const PiPendingMessage = Schema.Struct({
   state: Schema.Literals(["queued", "compaction-held", "command-queued"]),
   text: queuedText,
   crossSession: Schema.optionalKey(CrossSessionMessageMetadata),
+  /** The agent that may have read it already, if nobody can tell. */
+  readUnknownBy: Schema.optionalKey(Schema.String),
 });
 /** Structured, process-lifetime view of Pi's live queue. */
 export const PiPendingMessages = Schema.Struct({ items: Schema.Array(PiPendingMessage) });

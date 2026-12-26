@@ -242,6 +242,24 @@ export class Conversation {
     return this.#inputs.has(turnId);
   }
 
+  /** Whether Antigravity said or did anything after this message. */
+  wentOnAfter(turnId: string) {
+    const row = this.#inputs.get(turnId)?.at(-1);
+    const { parts } = this;
+    const at = parts.findIndex(({ id }) => id === row);
+    return (
+      at >= 0 &&
+      parts
+        .slice(at + 1)
+        .some(
+          (part) =>
+            part.kind === "tool" ||
+            part.kind === "reasoning" ||
+            (part.kind === "text" && part.role === "assistant"),
+        )
+    );
+  }
+
   answerTo(turnId: string): string | undefined {
     const answer = this.parts.findLast(
       (part) => part.kind === "text" && part.responseToTurnIds?.includes(turnId),
@@ -277,8 +295,12 @@ export class Conversation {
   static from(entries: readonly NativeEntry[], completedTurnId?: string, first?: Notice) {
     const conversation = new Conversation();
     if (first) conversation.notice(first);
+    let together = false;
     for (const entry of entries) {
-      if (entry.role === "user" && !isContinuationText(entry.text ?? "")) conversation.endTurn();
+      if (entry.role === "user" && !isContinuationText(entry.text ?? "")) {
+        if (!together) conversation.endTurn();
+        together = entry.together === true;
+      }
       conversation.addNative(entry);
     }
     const finished =

@@ -19,6 +19,16 @@ export interface FakeAgyState {
   readonly hangInitialize?: boolean;
   readonly tierName?: string;
   readonly quotaFailure?: boolean;
+  /** The held turn ends its step, and reads what was sent to steer it. */
+  readonly readsSteering?: boolean;
+  /** Answers a steering prompt as soon as it arrives, long before the model reads it. */
+  readonly acknowledgesSteering?: boolean;
+  /** The held turn finishes by itself. */
+  readonly finishes?: boolean;
+  /** What a cancel does to the held turn: nothing, or it reads the steering just before it stops. */
+  readonly onCancel?: "hangs" | "reads";
+  /** Keeps no transcript, so that nobody can tell what it read. */
+  readonly noTranscript?: boolean;
 }
 
 const logFile = process.env.FAKE_AGY_LOG ?? "";
@@ -92,10 +102,12 @@ let activeSessionId = "";
 let activeCwd = process.cwd();
 let activeMcpServers: { name: string; url: string; headers?: { name: string; value: string }[] }[] =
   [];
-let stepIndex = 0;
 let nextRpcId = 1000;
 let canceled = false;
 let inFlight = false;
+const readPrompts = new Set<number>();
+/** Prompts that steer the running turn, until it ends. */
+let steering: { readonly id: number; readonly text: string; answered: boolean }[] = [];
 const pendingClientCalls = new Map<number, (result: unknown) => void>();
 
 function send(message: unknown) {
@@ -156,13 +168,49 @@ function configOptions() {
   ];
 }
 
+const transcriptFile = (sessionId: string) =>
+  join(appDataDir, "brain", sessionId, ".system_generated", "logs", "transcript_full.jsonl");
+
+/** What the user said so far, as the model has it. */
+function known(sessionId: string): string[] {
+  const file = transcriptFile(sessionId);
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter(({ type }) => type === "USER_INPUT")
+    .flatMap(({ content }) =>
+      String(content)
+        .split(/<cake_context>[\s\S]*?<\/cake_context>/)
+        .map((part) => part.trim())
+        .filter(Boolean),
+    );
+}
+
+function readSteering(sessionId: string) {
+  for (const prompt of steering) {
+    if (readPrompts.has(prompt.id)) continue;
+    readPrompts.add(prompt.id);
+    writeTranscriptStep(sessionId, { type: "USER_INPUT", content: prompt.text });
+    record({ event: "read-steering", knows: known(sessionId) });
+  }
+}
+
+function endSteering(stopReason: string) {
+  for (const { id, answered } of steering)
+    if (!answered) send({ jsonrpc: "2.0", id, result: { stopReason } });
+  steering = [];
+}
+
 function writeTranscriptStep(sessionId: string, step: Record<string, unknown>) {
-  const dir = join(appDataDir, "brain", sessionId, ".system_generated", "logs");
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "transcript_full.jsonl");
+  if (readState().noTranscript) return;
+  const file = transcriptFile(sessionId);
+  mkdirSync(join(file, ".."), { recursive: true });
+  const saved = existsSync(file) ? readFileSync(file, "utf8").split("\n").length - 1 : 0;
   appendFileSync(
     file,
-    `${JSON.stringify({ step_index: stepIndex++, created_at: new Date().toISOString(), status: "DONE", ...step })}\n`,
+    `${JSON.stringify({ step_index: saved, created_at: new Date().toISOString(), status: "DONE", ...step })}\n`,
   );
 }
 
@@ -224,11 +272,9 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
   record({ event: "prompt", sessionId, steer: isSteer, blocks });
 
   if (isSteer) {
-    notify(sessionId, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: `Steered: ${typedText}` },
-    });
-    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    const answered = readState().acknowledgesSteering === true;
+    if (answered) send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    steering.push({ id, text: rawText, answered });
     return;
   }
 
@@ -236,11 +282,40 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
   canceled = false;
   const current = readState();
   writeTranscriptStep(sessionId, { type: "USER_INPUT", content: rawText });
+  record({ event: "answering", knows: known(sessionId) });
 
   try {
     if (typedText.includes("WAIT_FOREVER")) {
-      while (!canceled) await new Promise((resolve) => setTimeout(resolve, 20));
-      send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+      notify(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: `call-wait-${id}`,
+        title: "Run run_command",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { CommandLine: "pnpm test" },
+      });
+      while (true) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const { readsSteering, finishes, onCancel } = readState();
+        if (readsSteering || finishes || (canceled && onCancel === "reads"))
+          readSteering(sessionId);
+        if (finishes || (canceled && onCancel !== "hangs")) break;
+      }
+      const stopReason = canceled ? "cancelled" : "end_turn";
+      if (!canceled) {
+        const reply = `Read: ${known(sessionId).join(" | ")}`;
+        notify(sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: reply },
+        });
+        writeTranscriptStep(sessionId, {
+          type: "PLANNER_RESPONSE",
+          model: currentModel,
+          content: reply,
+        });
+      }
+      send({ jsonrpc: "2.0", id, result: { stopReason } });
+      endSteering(stopReason);
       return;
     }
 

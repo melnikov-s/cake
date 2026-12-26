@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Option, Schema } from "effect";
-import { extractTurnId } from "./input";
+import { extractTurnId, promptMessages } from "./input";
 import { appDataDirectory } from "./program";
 
 const safeSessionId = /^[\w-]+$/;
@@ -54,6 +54,8 @@ export interface NativeEntry {
   readonly model?: string;
   readonly timestamp?: number;
   readonly turnId?: string;
+  /** Read together with the message after it, which the same reply answers. */
+  readonly together?: boolean;
   readonly toolCalls?: readonly NativeToolCall[];
 }
 
@@ -158,16 +160,20 @@ export async function readTranscript(
     const timestamp = parseTime(step.created_at);
     const at = timestamp === undefined ? null : { timestamp };
     if (step.type === "USER_INPUT") {
-      const text = step.content ?? "";
-      const turnId = extractTurnId(text);
-      if (turnId) savedTurns.add(turnId);
-      entries.push({
-        id: `step:${step.step_index}:user`,
-        role: "user",
-        text,
-        ...(turnId ? { turnId } : null),
-        ...at,
-      });
+      const texts = promptMessages(step.content ?? "");
+      for (const [position, text] of texts.entries()) {
+        const turnId = extractTurnId(text);
+        if (turnId) savedTurns.add(turnId);
+        const last = position === texts.length - 1;
+        entries.push({
+          id: `step:${step.step_index}:user${last ? "" : `:${position}`}`,
+          role: "user",
+          text,
+          ...(turnId ? { turnId } : null),
+          ...(last ? null : { together: true }),
+          ...at,
+        });
+      }
       continue;
     }
     if (step.type === "ERROR_MESSAGE") {

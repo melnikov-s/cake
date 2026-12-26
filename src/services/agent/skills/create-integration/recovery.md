@@ -1,6 +1,6 @@
 # Admission and restart
 
-Use input.turnId as the native idempotency key scoped to the session. Store admission before reporting success. Repeated IDs must not start work twice. If an acknowledgment is lost, query native state; lack of evidence is not permission to replay. Expose session.receipt and history.receipt where supported: pending, consumed or canceled, or undefined if unknown. Consumed proves admission, not a successful answer.
+Use input.turnId as the native idempotency key scoped to the session. Store admission before reporting success. Repeated IDs must not start work twice, except for an input that you settled with [`read: false`](queue.md): forget it, because Cake submits it again with the same ID. If an acknowledgment is lost, query native state; lack of evidence is not permission to replay. Expose session.receipt and history.receipt where supported: pending, consumed or canceled, or undefined if unknown. Consumed proves admission, not a successful answer.
 
 ## Project Session restart
 

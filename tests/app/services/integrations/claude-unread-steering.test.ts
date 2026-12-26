@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
@@ -615,6 +615,56 @@ it.live("answers what the user says while a Stop is still under way, with the un
           "Hurry this up",
           "continue",
         ]);
+      }),
+    );
+  }),
+);
+
+it.live("gives Claude the steering message that a crash came before, with the next one", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* steerLongCommand(session, fake);
+        yield* handle.submit(message(4, "Queued", "follow-up"));
+        fake.kill();
+        yield* settles(session, "1 failed");
+        expect(yield* waiting(session)).toEqual(["steering: Hurry this up", "queued: Queued"]);
+        expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+        yield* handle.submit(typed(3, "continue"));
+        yield* settles(session, "2 complete", "3 complete", "4 complete");
+        const next = ["Run the long command", "Hurry this up", "continue"];
+        expect(answered(fake).slice(1)).toEqual([next, [...next, "Queued"]]);
+        settledOnce(session);
+      }),
+    );
+  }),
+);
+
+it.live("returns the message also when a crash leaves no transcript that can be read", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        const { handle } = session;
+        yield* steerLongCommand(session, fake);
+        const projects = join(fake.config, "projects");
+        const [directory = ""] = yield* Effect.promise(() => readdir(projects));
+        const file = join(projects, directory, `${sessionId}.jsonl`);
+        yield* Effect.promise(() => chmod(file, 0o000));
+        fake.kill();
+        yield* settles(session, "1 failed");
+        yield* Effect.promise(() => chmod(file, 0o600));
+        expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
+        yield* handle.submit(typed(3, "continue"));
+        yield* settles(session, "2 complete", "3 complete");
+        expect(answered(fake).slice(1)).toEqual([
+          ["Run the long command", "Hurry this up", "continue"],
+        ]);
+        settledOnce(session);
       }),
     );
   }),

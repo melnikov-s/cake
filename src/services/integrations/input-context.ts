@@ -29,6 +29,22 @@ export const isCakeContextBlock = (text: string): boolean =>
 export const isCrossSessionInput = ({ text }: Pick<IntegrationInput, "text">): boolean =>
   parseCrossSessionMessage(text) !== undefined;
 
+const ReadUnknown = Schema.Struct({ readUnknownBy: Schema.String });
+/** The agent that may have read this waiting message already, if nobody can tell. */
+export const readUnknownBy = ({ metadata }: Pick<IntegrationInput, "metadata">) =>
+  Schema.is(ReadUnknown)(metadata) ? metadata.readUnknownBy : undefined;
+export function withReadUnknown<A extends Pick<IntegrationInput, "metadata">>(
+  input: A,
+  agent: string | undefined,
+): A {
+  if (agent === readUnknownBy(input)) return input;
+  const { readUnknownBy: _agent, ...metadata } = input.metadata ?? {};
+  return {
+    ...input,
+    metadata: { ...metadata, ...(agent === undefined ? null : { readUnknownBy: agent }) },
+  };
+}
+
 /**
  * Separates Cake's injected reminders, extra notes and non-image attachments from the user's
  * visible words so integrations can send a single `<cake_context>` block ahead of user text.

@@ -14,6 +14,8 @@ import type {
 import {
   neverReadMessage,
   notDeliveredNotice,
+  readUnknownMessage,
+  returnedNotice,
   QueueStopped,
   queueUnsentNoticeId,
   SessionQueue,
@@ -76,10 +78,14 @@ interface Ready {
   readonly instructions: string;
 }
 
+/** One prompt that Antigravity got. */
 interface Active {
   readonly turnIds: readonly string[];
-  readonly input?: IntegrationInput;
+  /** Its messages, in order. None if Cake only asked Antigravity to go on. */
+  readonly inputs: readonly IntegrationInput[];
   readonly instructions?: string;
+  /** It steers the turn of another prompt. Antigravity reads it after the step it is in. */
+  readonly steers?: boolean;
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -109,9 +115,11 @@ export class AntigravitySession implements IntegrationSession {
   #starting: Promise<Live> | undefined;
   startingSince: number | undefined;
   readonly #active = new Map<string, Active>();
-  #stopping = false;
+  /** Steering prompts that Antigravity answered before the turn that they steer. */
+  readonly #acknowledged = new Set<string>();
+  /** Takes note that a prompt has ended, while the turn is asked to stop. */
+  #stopping: ((key: string) => void) | undefined;
   #calls = new AbortController();
-  #idle: (() => void)[] = [];
   #closed = false;
 
   readonly #changed = new Map<string, IntegrationPart>();
@@ -140,17 +148,19 @@ export class AntigravitySession implements IntegrationSession {
       hasActive: () => this.#active.size > 0,
       validateInput: refuseCommand,
       prepare: (isStopped) => this.#ready(isStopped),
-      send: (ready, input) => this.#send(ready.live, input, ready.instructions, false),
+      send: ({ live, instructions }, input, earlier) =>
+        this.#send(live, input, { instructions, earlier }),
+      readsTogether: true,
       canSteer: () => Boolean(this.#steerable()),
       steer: (input) => {
         const running = this.#steerable();
         if (!running)
           throw new Error("Antigravity isn’t working now. The message is still queued.");
-        this.#send(running, input, "", true);
+        this.#send(running, input, { steer: true });
       },
       interrupt: () => this.#interrupt(),
       isConsumed: (turnId) =>
-        this.#active.has(turnId) ||
+        [...this.#active.values()].some(({ turnIds }) => turnIds.includes(turnId)) ||
         this.#conversation.hasInput(turnId) ||
         this.#saved.hasInput(turnId),
       publish: () => this.#publish(),
@@ -286,34 +296,60 @@ export class AntigravitySession implements IntegrationSession {
     return live && supportsPromptSteer(live.version) ? live : undefined;
   }
 
-  #send(live: Live, input: IntegrationInput, instructions: string, steer: boolean) {
-    const { turnId, metadata } = input;
+  /** Antigravity reads `earlier` messages in the same prompt, before this one. */
+  #send(
+    live: Live,
+    input: IntegrationInput,
+    {
+      instructions = "",
+      steer = false,
+      earlier = [],
+    }: {
+      readonly instructions?: string;
+      readonly steer?: boolean;
+      readonly earlier?: readonly IntegrationInput[];
+    },
+  ) {
+    const key = input.turnId;
     const current = fingerprint(instructions);
     const updated = !steer && instructions !== "" && current !== this.#notes.instructions;
     const notes = updated ? [changedInstructions(instructions)] : [];
-    const blocks = antigravityPrompt(input, notes);
-    this.#active.set(turnId, {
-      turnIds: [turnId],
-      input,
+    const messages = [...earlier, input].map((message) => ({
+      message,
+      blocks: antigravityPrompt(message, message === input ? notes : []),
+    }));
+    const inputs = messages.map(({ message }) => message);
+    const turnIds = inputs.map(({ turnId }) => turnId);
+    this.#active.set(key, {
+      turnIds,
+      inputs,
+      steers: steer,
       ...(updated ? { instructions: current } : null),
     });
     this.#conversation.clearNotice(queueUnsentNoticeId);
-    const rawText = blocks
-      .flatMap((block) => (block.type === "text" ? [block.text] : []))
-      .join("\n\n");
-    const images = blocks.flatMap((block) =>
-      block.type === "image" ? [{ data: block.data, mimeType: block.mimeType }] : [],
-    );
-    this.#conversation.addUser(turnId, rawText, images, { markdown: metadata?.markdown === true });
-    this.#rememberTurn(turnId);
+    for (const { message, blocks } of messages) {
+      const rawText = blocks
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n\n");
+      const images = blocks.flatMap((block) =>
+        block.type === "image" ? [{ data: block.data, mimeType: block.mimeType }] : [],
+      );
+      this.#conversation.addUser(message.turnId, rawText, images, {
+        markdown: message.metadata?.markdown === true,
+      });
+    }
+    // Steering is noted once it was read. After a restart the transcript decides until then.
+    if (!steer) this.#note({ turn: { id: key, complete: false }, turnIds: this.#known(turnIds) });
     this.#publish();
-    void this.#runPrompt(live, turnId, blocks);
+    void this.#runPrompt(
+      live,
+      key,
+      messages.flatMap(({ blocks }) => blocks),
+    );
   }
 
-  #rememberTurn(turnId: string) {
-    const existing = this.#notes.turnIds ?? [];
-    const turnIds = existing.includes(turnId) ? existing : [...existing, turnId];
-    this.#note({ turn: { id: turnId, complete: false }, turnIds });
+  #known(turnIds: readonly string[]) {
+    return [...new Set([...(this.#notes.turnIds ?? []), ...turnIds])];
   }
 
   async #runPrompt(live: Live, key: string, blocks: ReturnType<typeof antigravityPrompt>) {
@@ -323,23 +359,112 @@ export class AntigravitySession implements IntegrationSession {
       result = await live.process.prompt(live.sessionId, blocks);
     } catch (error) {
       if (this.#closed || !this.#active.has(key)) return;
-      if (this.#stopping) return this.#settle([key], "aborted");
-      this.#fail("Antigravity couldn’t finish", messageOf(error), [key]);
-      return;
+      if (this.#endedByStop(key)) return;
+      // The program is gone, and `#onUnexpectedExit` finds out what it had read.
+      if (this.#live !== live) return;
+      return this.#failPrompt(key, messageOf(error));
     }
     if (this.#closed || !this.#active.has(key)) return;
-    const instructions = this.#active.get(key)?.instructions;
-    if (instructions !== undefined) this.#note({ instructions });
     this.#recordPromptUsage(result);
-    if (this.#stopping || result.stopReason === "cancelled") return this.#settle([key], "aborted");
+    if (this.#endedByStop(key)) return;
+    const active = this.#active.get(key);
+    if (active?.instructions !== undefined) this.#note({ instructions: active.instructions });
+    if (result.stopReason === "cancelled")
+      return this.#cutShort(key, "The turn was stopped first.", (keys) =>
+        this.#settle(keys, "aborted"),
+      );
+    // The answer to a steering prompt doesn't say that it was read. The turn it steers goes on.
+    if (active?.steers && [...this.#active.values()].some(({ steers }) => !steers))
+      return void this.#acknowledged.add(key);
     const hiddenFailure = await checkPromptFailure(
       this.#cli.env,
       live.sessionId,
       startIndex,
       result.stopReason,
     );
-    if (hiddenFailure) return this.#fail("Antigravity couldn’t finish", hiddenFailure, [key]);
-    this.#settle([key], "complete");
+    if (this.#endedByStop(key)) return;
+    if (this.#closed || !this.#active.has(key)) return;
+    if (hiddenFailure) return this.#failPrompt(key, hiddenFailure);
+    this.#settle([key, ...this.#acknowledged], "complete");
+  }
+
+  #endedByStop(key: string) {
+    this.#stopping?.(key);
+    return this.#stopping !== undefined;
+  }
+
+  #failPrompt(key: string, reason: string) {
+    return this.#cutShort(key, reason, (keys) =>
+      this.#fail("Antigravity couldn’t finish", reason, keys),
+    );
+  }
+
+  /** Ends a turn early, with the steering that Antigravity read in it. */
+  async #cutShort(key: string, reason: string, settle: (keys: readonly string[]) => void) {
+    if (!this.#acknowledged.size) return settle([key]);
+    const steering = await this.#queue.hold(() => this.#takeBackUnread([...this.#acknowledged]));
+    if (this.#closed) return;
+    settle([key, ...steering.read]);
+    this.#giveUp(steering, reason);
+  }
+
+  /**
+   * Returns prompts to the queue that Antigravity ended without reading. Its transcript has every
+   * message that it read. If that is missing, damaged or behind, nobody can tell, and the queue
+   * says so. The rest, and what other sessions sent, is left to settle.
+   */
+  async #takeBackUnread(keys: readonly string[]) {
+    const saved = await readTranscript(this.#cli.env, this.#nativeRef).catch(() => null);
+    const isSaved = ({ inputs }: Active) =>
+      inputs.every(({ turnId }) => saved?.hasInput(turnId) === true);
+    const wentOn = ({ inputs, steers }: Active) => {
+      const last = inputs.at(-1);
+      return !steers && last !== undefined && this.#conversation.wentOnAfter(last.turnId);
+    };
+    const behind = [...this.#active.values()].some((prompt) => wentOn(prompt) && !isSaved(prompt));
+    const unread = keys.filter((key) => {
+      const prompt = this.#active.get(key);
+      return prompt?.inputs.length && !isSaved(prompt) && !wentOn(prompt);
+    });
+    const inputs = unread.flatMap((key) => this.#active.get(key)?.inputs ?? []);
+    const unsure = new Set(saved?.whole && !behind ? [] : inputs.map(({ turnId }) => turnId));
+    const { returned, undelivered } = this.#queue.putBack(inputs, unsure);
+    const failed = new Set(undelivered.map(({ turnId }) => turnId));
+    const waiting = new Set(inputs.flatMap(({ turnId }) => (failed.has(turnId) ? [] : [turnId])));
+    for (const key of unread) if (!failed.has(key)) this.#forget(key);
+    for (const turnId of waiting) this.#conversation.withdraw(turnId);
+    if (waiting.size) {
+      const { turn, turnIds = [], ...notes } = this.#notes;
+      this.#notes = notes;
+      this.#note({
+        turnIds: turnIds.filter((id) => !waiting.has(id)),
+        ...(turn && !waiting.has(turn.id) ? { turn } : null),
+      });
+    }
+    return {
+      read: keys.filter((key) => !unread.includes(key)),
+      undelivered: [...failed],
+      returned: unsure.size ? 0 : returned,
+      unsure: unsure.size > 0,
+    };
+  }
+
+  /** Tells other sessions that Antigravity never read their messages, or may not have. */
+  #giveUp(
+    { undelivered, unsure }: { undelivered: readonly string[]; unsure: boolean },
+    reason: string,
+  ) {
+    if (undelivered.length)
+      this.#settle(
+        undelivered,
+        "failed",
+        (unsure ? readUnknownMessage : neverReadMessage)("Antigravity", reason),
+      );
+  }
+
+  #forget(key: string) {
+    this.#active.delete(key);
+    this.#acknowledged.delete(key);
   }
 
   #recordPromptUsage(result: AcpPromptResult) {
@@ -549,48 +674,26 @@ export class AntigravitySession implements IntegrationSession {
       this.#publish();
       return void this.#queue.advance();
     }
-    if (this.#stopping) return this.#settle([...this.#active.keys()], "aborted");
-    const sent = [...this.#active.keys()];
-    const saved = await this.#queue.hold(() =>
-      readTranscript(this.#cli.env, this.#nativeRef).catch(() => null),
-    );
-    if (this.#closed) return;
-    const stopped = reason ? `${reason}. ` : "";
-    const unsaved = saved ? sent.filter((turnId) => !saved.hasInput(turnId)) : [];
-    const inputs = unsaved.flatMap((turnId) => {
-      const input = this.#active.get(turnId)?.input;
-      return input ? [input] : [];
-    });
-    const { returned, undelivered } = this.#queue.putBack(inputs);
-    const undeliveredIds = new Set(undelivered.map(({ turnId }) => turnId));
-    for (const input of inputs) {
-      if (!undeliveredIds.has(input.turnId)) {
-        this.#active.delete(input.turnId);
-        this.#conversation.withdraw(input.turnId);
-      }
+    if (this.#stopping) {
+      for (const key of this.#active.keys()) this.#stopping(key);
+      return;
     }
+    const sorted = await this.#queue.hold(() => this.#takeBackUnread([...this.#active.keys()]));
+    if (this.#closed) return;
+    const { read, returned, undelivered } = sorted;
     const details = [
-      ...(returned
-        ? [
-            `${returned === 1 ? "A message" : `${returned} messages`} that Antigravity hadn’t saved went back to the queue. Resume the queue to continue.`,
-          ]
-        : []),
+      ...(returned ? [returnedNotice("Antigravity", returned)] : []),
       ...(undelivered.length ? [notDeliveredNotice(undelivered.length)] : []),
     ];
     this.#fail(
       "Antigravity stopped unexpectedly",
-      `${stopped}${details.join(" ") || "Send a message to continue."}`,
-      sent.filter((id) => this.#active.has(id) && !undeliveredIds.has(id)),
+      `${reason ? `${reason}. ` : ""}${details.join(" ") || "Send a message to continue."}`,
+      read,
     );
-    if (undelivered.length)
-      this.#settle(
-        [...undeliveredIds],
-        "failed",
-        neverReadMessage("Antigravity", "Antigravity stopped unexpectedly."),
-      );
+    this.#giveUp(sorted, "Antigravity stopped unexpectedly.");
   }
 
-  #fail(title: string, reason: string, finished: readonly string[] = [...this.#active.keys()]) {
+  #fail(title: string, reason: string, finished: readonly string[]) {
     this.#conversation.notice({ id: randomUUID(), tone: "error", title, detail: reason });
     this.#queue.onTurnFailed();
     this.#settle(finished, "failed", reason);
@@ -601,8 +704,9 @@ export class AntigravitySession implements IntegrationSession {
     const complete = outcome === "complete";
     const answer = this.#conversation.endTurn(turnIds, complete);
     const last = turnIds.at(-1);
-    if (last !== undefined) this.#note({ turn: { id: last, complete } });
-    for (const key of finished) this.#active.delete(key);
+    if (last !== undefined)
+      this.#note({ turn: { id: last, complete }, turnIds: this.#known(turnIds) });
+    for (const key of finished) this.#forget(key);
     if (!this.#active.size) this.#conversation.interrupt();
     this.#publish();
     for (const turnId of turnIds)
@@ -612,9 +716,7 @@ export class AntigravitySession implements IntegrationSession {
         outcome,
         ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
       });
-    if (this.#active.size) return;
-    for (const resolve of this.#idle.splice(0)) resolve();
-    void this.#queue.advance();
+    if (!this.#active.size) void this.#queue.advance();
   }
 
   // Stopping
@@ -628,19 +730,33 @@ export class AntigravitySession implements IntegrationSession {
     this.#calls = new AbortController();
     const live = this.#live;
     if (!live || !this.#active.size) return;
-    this.#stopping = true;
-    const idle = new Promise<void>((resolve) => {
-      this.#idle.push(resolve);
-    });
+    const running = new Set([...this.#active.keys()].filter((key) => !this.#acknowledged.has(key)));
+    const ended = Promise.withResolvers<void>();
+    this.#stopping = (key) => {
+      running.delete(key);
+      if (!running.size) ended.resolve();
+    };
     live.process.cancel(live.sessionId);
-    const stopped = await within(
-      stopTimeout,
-      idle.then(() => true),
-    );
-    // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
+    await within(stopTimeout, ended.promise);
+    // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns. It
+    // also reads nothing more then, so its transcript is final.
     await this.#end(live);
-    if (!stopped && this.#active.size) this.#settle([...this.#active.keys()], "aborted");
-    this.#stopping = false;
+    const sorted = await this.#takeBackUnread([...this.#active.keys()]);
+    this.#stopping = undefined;
+    if (this.#closed) return;
+    if (sorted.undelivered.length)
+      this.#conversation.notice({
+        id: randomUUID(),
+        tone: "warning",
+        title: "Antigravity stopped before it read everything",
+        detail: notDeliveredNotice(sorted.undelivered.length),
+      });
+    for (const key of sorted.read) {
+      const instructions = this.#active.get(key)?.instructions;
+      if (instructions !== undefined) this.#note({ instructions });
+    }
+    this.#settle(sorted.read, "aborted");
+    this.#giveUp(sorted, "The turn was stopped first.");
   }
 
   // Restarts
@@ -679,7 +795,7 @@ export class AntigravitySession implements IntegrationSession {
 
   async #goOn(turnIds: readonly string[]) {
     const key = randomUUID();
-    this.#active.set(key, { turnIds });
+    this.#active.set(key, { turnIds, inputs: [] });
     this.#conversation.resume(turnIds);
     const stops = this.#queue.stops;
     try {

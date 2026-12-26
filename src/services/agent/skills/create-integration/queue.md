@@ -2,8 +2,20 @@
 
 **Host-managed queue (recommended for single-turn agents).** Declare `capabilities: { queue: true }` (and optionally `steer: true` / `recover: true`) and **omit `session.queue`**. Cake automatically wraps your session with its standard queue: single-turn serialization, edit, move, remove, pause/resume, `sendNow`, mid-turn `steer`, cross-session immediate failure, queued `/toolprune` (if `pruneTools` is present), and queued-turn restart recovery. Your `submit()` only handles one active turn at a time (plus `{ delivery: "steer" }` while active if `capabilities.steer` is true).
 
+**Report whether steering was read.** A stop or crash can come before the agent reads a steering message. Settle each input of that turn with `read`, so that Cake neither loses the message nor sends it twice:
+
+```ts
+emit({ type: "settled", turnId, outcome: "aborted", read: agentRead.has(turnId) });
+```
+
+- `read: false`: the message waits in the queue and goes out ahead of the user's next one. Cake submits it again with the same `turnId`, so forget it: leave it out of snapshots, and return `undefined` from `receipt`.
+- `read: true`: it stays in the conversation and is never sent again.
+- Without `read`, Cake can't tell. It keeps the message waiting, tells the user that the agent may have read it, and submits it again with a new `turnId`. Guess neither value; leave it out if you don't know.
+
+Returned messages arrive one at a time, as turns with the delivery "follow-up".
+
 **Agent-owned queue (only when your backend holds pending inputs itself).** [queued.ts](queued.ts) is an in-memory control fixture with a synthetic busy session, not a persistent agent. It demonstrates editing and promotion. Do not install it as a real provider.
 
 When returning `session.queue`, return `queue.list()` rows as original `IntegrationInput` values with stable `turnId`, `text`, `delivery` and `attachments`. Keep unconsumed rows out of transcript messages. Implement `remove(turnId)`, emit an aborted settlement for withdrawal, and notify Cake with a snapshot after autonomous changes.
 
-Declare steer for a new submit with delivery "steer"; follow-up uses delivery "follow-up". Cake sends input typed while your session is busy as "follow-up", but programmatic sends can still submit a busy "prompt": queue it in arrival order as a "follow-up" row rather than running it concurrently. A "prompt" with metadata.resumeQueue true while paused clears queuePaused and runs ahead of held inputs. Promoting an existing input is queue.steer(turnId), not another submit. Optional controls come from actual edit(turnId,text), move(turnId,beforeTurnId?), pause(boolean), steer and sendNow methods. Move within the same lane; an omitted destination appends. Return queuePaused in snapshots. Keep the same IDs across edits, pauses, reorders and reconnects. Test stop with queued work and explicit resume; never run a canceled input.
+Declare steer for a new submit with delivery "steer"; follow-up uses delivery "follow-up". Cake sends input typed while your session is busy as "follow-up", but programmatic sends can still submit a busy "prompt": queue it in arrival order as a "follow-up" row rather than running it concurrently. A "prompt" with metadata.resumeQueue true while paused clears queuePaused and runs ahead of held inputs. Promoting an existing input is queue.steer(turnId), not another submit. Optional controls come from actual edit(turnId,text), move(turnId,beforeTurnId?), pause(boolean), steer and sendNow methods. Move within the same lane; an omitted destination appends. Return queuePaused in snapshots. Keep the same IDs across edits, pauses, reorders and reconnects. Keep steering that the agent hadn't read when it stopped in `list()` with delivery "steer", and run it ahead of the user's next prompt; Cake ignores `read` when you own the queue. Test stop with queued work, stop with unread steering, and explicit resume; never run a canceled input.

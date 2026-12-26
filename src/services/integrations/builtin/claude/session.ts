@@ -28,6 +28,7 @@ import {
   notDeliveredNotice,
   QueueStopped,
   queueUnsentNoticeId,
+  returnedNotice,
   SessionQueue,
 } from "../../host-queue";
 import {
@@ -591,11 +592,11 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   /**
-   * The user's messages that Claude Code never read go back to the front of the queue, to wait.
+   * The user's messages that Claude Code never read go back to the queue, to wait for the next one.
    * Returns those from other sessions. They fail instead, because their senders would neither
    * know to wait nor learn that a message they gave up on was sent later.
    */
-  #putBack(uuids: readonly string[], delivery?: "steer") {
+  #putBack(uuids: readonly string[]) {
     const inputs: IntegrationInput[] = [];
     const byTurnId = new Map<string, string>();
     for (const uuid of uuids) {
@@ -604,7 +605,7 @@ export class ClaudeSession implements IntegrationSession {
       inputs.push(input);
       byTurnId.set(input.turnId, uuid);
     }
-    const { returned, undelivered } = this.#queue.putBack(inputs, delivery);
+    const { returned, undelivered } = this.#queue.putBack(inputs);
     const undeliveredIds = new Set(undelivered.map(({ turnId }) => turnId));
     const undeliveredUuids: string[] = [];
     for (const input of inputs) {
@@ -776,21 +777,19 @@ export class ClaudeSession implements IntegrationSession {
     if (this.#closed) return;
     this.#explained = false;
     const stopped = reason ? `${reason}. ` : "";
-    if (saved === null)
-      return this.#fail(
-        "Claude Code stopped unexpectedly",
-        `${stopped}Cake couldn’t read Claude’s record of this conversation, so it can’t tell whether Claude started on the last message. Check what was done before you send it again.`,
-        sent,
-      );
-    const unsaved = sent.filter((uuid) => !saved?.hasInput(uuid));
-    this.#received(sent.filter((uuid) => !unsaved.includes(uuid)));
+    // Without the transcript, only what Claude Code said about reading is left to go by.
+    const unsaved = sent.filter((uuid) =>
+      saved === null ? this.#waits(uuid) : !saved?.hasInput(uuid),
+    );
+    if (saved !== null) this.#received(sent.filter((uuid) => !unsaved.includes(uuid)));
     const { returned, undelivered } = this.#putBack(unsaved);
     const details = [
-      ...(returned
+      ...(saved === null
         ? [
-            `${returned === 1 ? "A message" : `${returned} messages`} that Claude hadn’t saved went back to the queue. Resume the queue to continue.`,
+            "Cake couldn’t read Claude’s record of this conversation, so it can’t tell whether Claude started on the last message. Check what was done before you send it again.",
           ]
         : []),
+      ...(returned ? [returnedNotice("Claude", returned)] : []),
       ...(undelivered.length ? [notDeliveredNotice(undelivered.length)] : []),
     ];
     this.#fail(
@@ -1164,7 +1163,7 @@ export class ClaudeSession implements IntegrationSession {
     this.#stopping = undefined;
     if (this.#closed) return;
     if (this.#live !== live) this.#autonomous = false;
-    const { undelivered } = this.#putBack(unread, "steer");
+    const { undelivered } = this.#putBack(unread);
     if (undelivered.length)
       this.#conversation.notice({
         id: randomUUID(),

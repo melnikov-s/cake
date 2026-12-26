@@ -30,6 +30,7 @@ import {
   queuedAutomaticInputPart,
 } from "../pi/runtime/internal-input-projection";
 import { withCards } from "./cards";
+import { readUnknownBy } from "./input-context";
 import { withoutVoiceMarkers, withVoiceLine } from "./voice-guidance";
 
 const decodeAttachments = Schema.decodeUnknownSync(Schema.Array(attachmentSchema));
@@ -163,6 +164,29 @@ function withCrossSession(part: UiPart): UiPart {
 const displayUsage = (usage: SessionUsage) =>
   Struct.pick(usage, ["tokens", "cost", "context", "cache"]);
 
+const shortened = (text: string) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
+/** Says which waiting messages the agent may have read already. It goes when they do. */
+function readUnknownNotice(queue: readonly IntegrationInput[]): UiPart[] {
+  const unknown = queue.filter((item) => readUnknownBy(item) !== undefined);
+  const [first] = unknown;
+  if (!first) return [];
+  const agent = readUnknownBy(first);
+  const quoted = unknown.map(({ text, displayText = text }) => `“${shortened(displayText)}”`);
+  const [your, was, waits, it] =
+    unknown.length === 1
+      ? ["your message", "was", "It waits in the queue and goes", "it"]
+      : ["your messages", "were", "They wait in the queue and go", "them"];
+  return [
+    {
+      kind: "notice",
+      id: "cake-read-unknown",
+      tone: "warning",
+      title: `Cake can’t tell whether ${agent} read ${your}`,
+      detail: `${quoted.join(", ")} ${was} sent before ${agent} stopped. ${waits} out again ahead of your next message. Remove ${it} there if ${agent} already acted on ${it}.`,
+    },
+  ];
+}
+
 export function projectSnapshot(
   binding: SessionBinding,
   snapshot: IntegrationSnapshot,
@@ -246,6 +270,7 @@ export function projectSnapshot(
     parts: queue.length
       ? [
           ...originals,
+          ...readUnknownNotice(queue),
           ...queue.map((item) => {
             const cross = parseCrossSessionMessage(item.text);
             const text = item.displayText ?? cross?.text ?? item.text;

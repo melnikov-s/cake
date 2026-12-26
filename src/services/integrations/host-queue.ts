@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Schema } from "effect";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { toolPruneCommand } from "../../contracts/project-sessions/session-compaction";
@@ -14,7 +15,7 @@ import type {
   Options,
   ToolPruneOutcome,
 } from "../../integration-sdk";
-import { isCrossSessionInput } from "./input-context";
+import { isCrossSessionInput, withReadUnknown } from "./input-context";
 import { completedReply } from "./projection";
 
 type QueueNotice = Extract<IntegrationPart, { kind: "notice" }>;
@@ -29,8 +30,17 @@ export const notDeliveredNotice = (count: number) =>
     ? "A message from another session wasn’t delivered, and won’t be sent later."
     : `${count} messages from other sessions weren’t delivered, and won’t be sent later.`;
 
+/** After a crash. A stop needs no words: the message visibly waits. */
+export const returnedNotice = (name: string, count: number) =>
+  count === 1
+    ? `A message that ${name} hadn’t read went back to the queue. It goes out with your next message.`
+    : `${count} messages that ${name} hadn’t read went back to the queue. They go out with your next message.`;
+
 export const neverReadMessage = (name: string, reason: string) =>
   `${name} never read this message, and Cake won’t send it again. ${reason}`;
+
+export const readUnknownMessage = (name: string, reason: string) =>
+  `Cake can’t tell whether ${name} read this message, and won’t send it again. ${reason}`;
 
 /** Stops waiting once the signal aborts. The work itself goes on, for whoever needs it next. */
 async function unlessAborted<A>(work: Promise<A>, signal: AbortSignal | undefined): Promise<A> {
@@ -410,14 +420,12 @@ export class SessionQueue<Prepared = void> {
           batch = this.#takeNext(next);
           this.#hooks.onUnsentNotice?.(undefined);
           await this.#hooks.send(prepared, batch.at(-1) ?? next, batch.slice(0, -1));
-          return;
         }
       } else {
         next = this.#take(first.turnId);
         batch = [next];
         this.#hooks.onUnsentNotice?.(undefined);
         await this.#hooks.send({ input: next });
-        return;
       }
     } catch (error) {
       if (!this.#closed) {
@@ -433,6 +441,7 @@ export class SessionQueue<Prepared = void> {
     } finally {
       this.#sending = false;
     }
+    // The agent can finish a turn before `send` returns. Nothing else goes on with the queue then.
     if (next) await this.advance();
   }
 
@@ -494,22 +503,24 @@ export class SessionQueue<Prepared = void> {
 
   /**
    * Puts unsaved human inputs back at the front of the queue; returns cross-session ones to fail.
-   * Those that a stop came before wait as `steer`, for what the user sends next.
+   * They wait as `steer`, for what the user sends next. The agent may have read those that are
+   * `unsure`, which the conversation then says.
    */
-  putBack(
-    inputs: readonly IntegrationInput[],
-    delivery: Exclude<IntegrationInput["delivery"], "prompt"> = "follow-up",
-  ) {
+  putBack(inputs: readonly IntegrationInput[], unsure: ReadonlySet<string> = new Set()) {
     const human: IntegrationInput[] = [];
     const undelivered: IntegrationInput[] = [];
     for (const input of inputs) {
       if (isCrossSessionInput(input)) undelivered.push(input);
-      else human.push({ ...input, delivery });
+      else
+        human.push({
+          ...withReadUnknown(input, unsure.has(input.turnId) ? this.#hooks.name : undefined),
+          delivery: "steer",
+        });
     }
-    // Behind those that an earlier stop returned, which are older.
+    // Behind those that were returned earlier, which are older.
     const older = this.#pending.findLastIndex((item) => item.delivery === "steer") + 1;
-    this.#pending.splice(delivery === "steer" ? older : 0, 0, ...human);
-    if (human.length && delivery === "steer") {
+    this.#pending.splice(older, 0, ...human);
+    if (human.length) {
       const next = this.#sentWhileStopping?.slice(0, 1) ?? [];
       if (this.#interrupting) this.#release(this.#released);
       else if (next.length) this.#release(next);
@@ -616,7 +627,21 @@ export function withHostQueue(
   emit: (event: IntegrationObservation) => void,
   options: HostQueueOptions,
 ): HostedQueueSession {
-  const active = new Set<string>();
+  /** What the agent was given and has not settled. After a restart the input can be unknown. */
+  const active = new Map<string, IntegrationInput | undefined>();
+  /**
+   * What the agent calls messages that it gets again although it may have read them. It would
+   * ignore an ID that it already knows.
+   */
+  const nativeIds = new Map<string, string>();
+  const cakeIds = new Map<string, string>();
+  const nativeId = (turnId: string) => nativeIds.get(turnId) ?? turnId;
+  const cakeId = (id: string) => cakeIds.get(id) ?? id;
+  const renew = (turnId: string) => {
+    const id = randomUUID();
+    nativeIds.set(turnId, id);
+    cakeIds.set(id, turnId);
+  };
   const idleWaiters: (() => void)[] = [];
   let stopping = false;
   let snapshotsEmitted = 0;
@@ -632,7 +657,31 @@ export function withHostQueue(
         })
       : Promise.resolve();
 
-  const decorate = (snap: IntegrationSnapshot): IntegrationSnapshot => {
+  const ownPart = (part: IntegrationPart): IntegrationPart =>
+    part.kind === "text"
+      ? {
+          ...part,
+          ...(part.turnId ? { turnId: cakeId(part.turnId) } : null),
+          ...(part.responseToTurnIds
+            ? { responseToTurnIds: part.responseToTurnIds.map(cakeId) }
+            : null),
+        }
+      : part;
+  /** The snapshot with the IDs that Cake knows the messages by. */
+  const own = (snap: IntegrationSnapshot): IntegrationSnapshot =>
+    cakeIds.size === 0
+      ? snap
+      : {
+          ...snap,
+          messages: snap.messages.map((message) =>
+            message.turnId ? { ...message, turnId: cakeId(message.turnId) } : message,
+          ),
+          ...(snap.parts ? { parts: snap.parts.map(ownPart) } : null),
+          ...(snap.activeTurnIds ? { activeTurnIds: snap.activeTurnIds.map(cakeId) } : null),
+        };
+
+  const decorate = (native: IntegrationSnapshot): IntegrationSnapshot => {
+    const snap = own(native);
     const notice = unsentNotice;
     const parts =
       notice && snap.parts
@@ -646,7 +695,7 @@ export function withHostQueue(
         : snap.diagnostics;
     return {
       ...snap,
-      activeTurnIds: snap.activeTurnIds ?? (snap.streaming ? [...active] : []),
+      activeTurnIds: snap.activeTurnIds ?? (snap.streaming ? [...active.keys()] : []),
       queuePaused: engine.paused,
       ...(parts ? { parts } : null),
       ...(diagnostics ? { diagnostics } : null),
@@ -666,14 +715,18 @@ export function withHostQueue(
   };
 
   const dispatchRaw = async (input: IntegrationInput, signal?: AbortSignal) => {
-    active.add(input.turnId);
+    const { turnId } = input;
+    const given = withReadUnknown(input, undefined);
+    active.set(turnId, given);
     const before = snapshotsEmitted;
     try {
-      await rawSession.submit(input, signal);
+      await rawSession.submit({ ...given, turnId: nativeId(turnId) }, signal);
       if (snapshotsEmitted === before) await publish();
     } catch (error) {
-      if ((await rawSession.receipt?.(input.turnId).catch(() => undefined)) !== "consumed")
-        active.delete(input.turnId);
+      // A stop ended it in the meantime, and it already waits in the queue.
+      if ((await engine.receipt(turnId)) === "pending") return;
+      if ((await rawSession.receipt?.(nativeId(turnId)).catch(() => undefined)) !== "consumed")
+        active.delete(turnId);
       throw error;
     }
   };
@@ -681,7 +734,10 @@ export function withHostQueue(
   const engine = new SessionQueue({
     name: options.name,
     hasActive: () => active.size > 0,
-    send: ({ input, signal }) => dispatchRaw(input, signal),
+    // One that comes back from a stop starts a turn of its own.
+    send: ({ input, signal }) =>
+      dispatchRaw(input.delivery === "steer" ? { ...input, delivery: "follow-up" } : input, signal),
+    canSteer: () => active.size > 0 && !stopping,
     ...(options.steer ? { steer: dispatchRaw } : null),
     interrupt: async (reason, run) => {
       if (active.size === 0 && !reason && !run) return;
@@ -692,6 +748,7 @@ export function withHostQueue(
       } finally {
         stopping = false;
       }
+      void engine.advance();
     },
     ...(rawSession.pruneTools
       ? {
@@ -702,13 +759,30 @@ export function withHostQueue(
         }
       : null),
     isConsumed: async (turnId) =>
-      active.has(turnId) || (await rawSession.receipt?.(turnId)) === "consumed",
+      active.has(turnId) || (await rawSession.receipt?.(nativeId(turnId))) === "consumed",
     publish,
     emit,
     onUnsentNotice: (notice) => {
       unsentNotice = notice;
     },
   });
+
+  /** The agent ended before it read this, or nobody can tell whether it did. */
+  const takeBack = (
+    input: IntegrationInput,
+    { turnId, message = "The turn ended first." }: { turnId: string; message?: string },
+    unsure: boolean,
+  ) => {
+    if (unsure) renew(turnId);
+    const { undelivered } = engine.putBack([input], new Set(unsure ? [turnId] : []));
+    if (undelivered.length)
+      emit({
+        type: "settled",
+        turnId,
+        outcome: "failed",
+        message: (unsure ? readUnknownMessage : neverReadMessage)(options.name, message),
+      });
+  };
 
   const onRawEvent = (event: IntegrationObservation) => {
     if (event.type === "snapshot" || event.type === "snapshot-updated") {
@@ -722,11 +796,19 @@ export function withHostQueue(
       emit(event);
       return;
     }
+    if (event.type === "part-updated") return emit({ ...event, part: ownPart(event.part) });
     if (event.type === "settled") {
-      active.delete(event.turnId);
-      const newlyPaused = event.outcome === "failed" && engine.onTurnFailed();
-      emit(event);
-      if (newlyPaused) void publish();
+      const { read, ...settled } = { ...event, turnId: cakeId(event.turnId) };
+      const input = active.get(settled.turnId);
+      active.delete(settled.turnId);
+      const unread =
+        input !== undefined &&
+        settled.outcome !== "complete" &&
+        (read === false || (read === undefined && input.delivery === "steer"));
+      const newlyPaused = settled.outcome === "failed" && engine.onTurnFailed();
+      if (unread) takeBack(input, settled, read === undefined);
+      else emit(settled);
+      if (newlyPaused || unread) void publish();
       notifyIdle();
       if (!stopping && active.size === 0) void engine.advance();
       return;
@@ -738,12 +820,24 @@ export function withHostQueue(
     ? async (inputs: readonly IntegrationInput[], paused: boolean) => {
         const saved = new Set<string>();
         const remaining: IntegrationInput[] = [];
+        const current = await rawSession.snapshot();
         for (const input of inputs) {
-          const status = await rawSession.receipt?.(input.turnId);
-          if (status === "canceled")
-            emit({ type: "settled", turnId: input.turnId, outcome: "aborted" });
-          else {
-            if (status === "consumed") saved.add(input.turnId);
+          const { turnId, delivery } = input;
+          const status = await rawSession.receipt?.(turnId);
+          // It waited after a stop, or Cake ended during one.
+          const unsure =
+            status === "consumed" &&
+            paused &&
+            delivery === "steer" &&
+            !isCrossSessionInput(input) &&
+            !current.activeTurnIds?.includes(turnId) &&
+            completedReply(current, turnId) === undefined;
+          if (status === "canceled") emit({ type: "settled", turnId, outcome: "aborted" });
+          else if (unsure) {
+            renew(turnId);
+            remaining.push(withReadUnknown(input, options.name));
+          } else {
+            if (status === "consumed") saved.add(turnId);
             remaining.push(input);
           }
         }
@@ -755,7 +849,11 @@ export function withHostQueue(
         if (rawSession.recover) {
           await engine.hold(() => rawSession.recover!(consumed, paused));
           const snap = await rawSession.snapshot();
-          for (const id of snap.activeTurnIds ?? []) active.add(id);
+          for (const id of snap.activeTurnIds ?? [])
+            active.set(
+              id,
+              inputs.find(({ turnId }) => turnId === id),
+            );
         } else if (consumed.length > 0) {
           const snap = await rawSession.snapshot();
           for (const input of consumed) {
@@ -796,7 +894,9 @@ export function withHostQueue(
       ...(rawSession.observe ? { observe: rawSession.observe.bind(rawSession) } : null),
       ...(rawSession.invoke ? { invoke: rawSession.invoke.bind(rawSession) } : null),
       ...(rawSession.configure ? { configure: rawSession.configure.bind(rawSession) } : null),
-      ...(rawSession.history ? { history: rawSession.history.bind(rawSession) } : null),
+      ...(rawSession.history
+        ? { history: async (cursor: string) => own(await rawSession.history!(cursor)) }
+        : null),
       ...(rawSession.fork ? { fork: rawSession.fork.bind(rawSession) } : null),
       ...(pruneTools ? { pruneTools } : null),
       ...(rawSession.contextOutline

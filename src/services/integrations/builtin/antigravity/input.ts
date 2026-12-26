@@ -48,6 +48,13 @@ export function antigravityPrompt(
   return blocks;
 }
 
+/** The messages of one prompt, which can hold several. Each begins with a block that names its turn. */
+export function promptMessages(text: string): readonly string[] {
+  const starts = [...text.matchAll(/<cake_context>\n<cake_turn id="/g)].map(({ index }) => index);
+  if (starts.length < 2) return [text];
+  return starts.map((start, at) => text.slice(at ? start : 0, starts[at + 1]).trim());
+}
+
 /** Asks Antigravity to continue a turn interrupted by a restart. Nothing appears as typed. */
 export const continuationPrompt = (text: string): readonly AcpPromptContentBlock[] => [
   { type: "text", text: wrapCakeContext(text) },

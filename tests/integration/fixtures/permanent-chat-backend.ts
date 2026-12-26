@@ -2344,6 +2344,57 @@ const claudeLimit = Effect.gen(function* () {
   assert.deepEqual(said().slice(-2), ["Mind the license", "Then publish"]);
   step("claude: an unread steering message");
 
+  // The same when Claude Code crashes.
+  const beforeCrash = said().length;
+  yield* chat.prompt("Run the long command");
+  yield* until("the command", chat.snapshot(), ({ parts }) =>
+    parts.some((part) => part.kind === "tool" && part.state === "running"),
+  );
+  yield* chat.steer("Mind the tag");
+  yield* until("the steering message", Effect.sync(said), (all) => all.length === beforeCrash + 2);
+  fake.kill();
+  yield* until("the crash", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+  yield* Effect.sleep("300 millis");
+  assert.equal(said().length, beforeCrash + 2);
+  assert.deepEqual(
+    (yield* chat.pendingMessages()).items.map(({ text, lane }) => [text, lane]),
+    [["Mind the tag", "steering"]],
+  );
+  assert.equal((yield* chat.snapshot()).queuePaused, true);
+  yield* send(chat, "continue");
+  assert.deepEqual(said().slice(-2), ["Mind the tag", "continue"]);
+  assert.equal((yield* saved).filter(({ text }) => text === "Mind the tag").length, 1);
+  assert.equal((yield* chat.snapshot()).queuePaused, false);
+  step("claude: an unread steering message and a crash");
+
+  // It can also end before it reads a message that steers nothing.
+  const loseFirst = Effect.fnUntraced(function* (
+    text: string,
+    end: Effect.Effect<unknown, unknown>,
+  ) {
+    const asked = said().length;
+    fake.set({ window: million, beginsAfter: 5_000 });
+    yield* chat.prompt(text);
+    yield* until("the message", Effect.sync(said), (all) => all.length === asked + 1);
+    yield* end;
+    yield* until("the end", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+    yield* Effect.sleep("300 millis");
+    assert.deepEqual(
+      (yield* chat.pendingMessages()).items.map((item) => item.text),
+      [text],
+    );
+    assert.equal((yield* chat.snapshot()).streaming, false);
+    fake.set({ window: million });
+    yield* send(chat, "continue");
+    assert.equal(said().length, asked + 3);
+    assert.deepEqual(said().slice(-2), [text, "continue"]);
+    assert.equal((yield* saved).filter((message) => message.text === text).length, 1);
+    assert.equal((yield* chat.snapshot()).queuePaused, false);
+  });
+  yield* loseFirst("Sign the build", Effect.sync(fake.kill));
+  yield* loseFirst("Tag the release", chat.abort({ by: "user" }));
+  step("claude: a first message that was never read");
+
   // Every session had the setting, and none compacted.
   const settings = events("control").filter(
     ({ request: { subtype, settings } }) =>
