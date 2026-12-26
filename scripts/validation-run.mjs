@@ -36,8 +36,15 @@ export const validationCommands = {
     priority: 1,
     steps: [
       ["pnpm", "lint:oxlint"],
+      ["pnpm", "lint:electron-specs"],
       ["pnpm", "lint:knip"],
     ],
+  },
+  // Fails when an Electron spec cannot be loaded. The list goes to stdout, errors to stderr.
+  "lint:electron-specs": {
+    lane: "quick",
+    priority: 1,
+    steps: [["sh", "-c", "playwright test --list > /dev/null"]],
   },
   "lint:knip": { lane: "quick", priority: 1, steps: [["knip"]] },
   "lint:oxlint": {

@@ -1,10 +1,13 @@
 import { defineConfig } from "@playwright/test";
 import { queueElectronEntrypoint } from "./scripts/electron-run-queue.mjs";
 
-// Config analysis (for example Knip) must not reserve an Electron run.
+// Config analysis (for example Knip) and `--list` start no Electron, so they must not reserve a run.
 // Whole-suite scripts raise the run deadline; targeted reruns keep the 30-minute default.
 const deadlineMinutes = Number(process.env.CAKE_ELECTRON_RUN_TIMEOUT_MINUTES);
-if (/[\\/](?:@playwright[\\/]test|playwright)[\\/]cli\.js$/.test(process.argv[1] ?? ""))
+if (
+  /[\\/](?:@playwright[\\/]test|playwright)[\\/]cli\.js$/.test(process.argv[1] ?? "") &&
+  !process.argv.includes("--list")
+)
   await queueElectronEntrypoint(
     deadlineMinutes > 0 ? { timeoutMs: Math.round(deadlineMinutes * 60_000) } : {},
   );

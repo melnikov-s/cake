@@ -556,6 +556,7 @@ test("format, lint and typecheck use the quick lane; tests, builds and watchers 
       "format",
       "format:check",
       "lint",
+      "lint:electron-specs",
       "lint:knip",
       "lint:oxlint",
       "lint:anti-slop:audit",

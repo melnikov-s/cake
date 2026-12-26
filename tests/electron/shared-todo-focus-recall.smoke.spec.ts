@@ -59,6 +59,7 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
   const requestChecks = {
     projectReadGlobal: false,
     globalFoundBoth: false,
+    globalQueried: false,
     globalReadProjectCreation: false,
   };
   let todoId: string | undefined;
@@ -107,14 +108,21 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
           project,
           query: "cobalt retention policy",
         });
+      if (requestChecks.globalFoundBoth) {
+        requestChecks.globalQueried = result.includes("1 rows from") && result.includes("21 days");
+        return send(requestChecks.globalQueried ? recallResult : "Fixture query found no row");
+      }
       requestChecks.globalFoundBoth =
         result.includes("21 days") &&
         result.includes("initial draft cobalt is 90 days") &&
         /\\n {2}m\d+ user, /.test(result) &&
         isPrivate;
-      return send(
-        requestChecks.globalFoundBoth ? recallResult : "Fixture search lacked linked evidence",
-      );
+      return requestChecks.globalFoundBoth
+        ? cake("memory.query", {
+            project,
+            sql: "SELECT role, text FROM messages WHERE role = 'assistant' AND text LIKE '%21 days%'",
+          })
+        : send("Fixture search lacked linked evidence");
     }
     if (human.includes("Create the Project-created maintenance check")) {
       if (last?.role !== "tool")
@@ -292,6 +300,7 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
     await submit("Cake Chat", recall);
     await expect(focusView()).toContainText(recallResult);
     expect(requestChecks.globalFoundBoth).toBe(true);
+    expect(requestChecks.globalQueried).toBe(true);
     await focusView().getByText(recallResult, { exact: true }).scrollIntoViewIfNeeded();
     await page.mouse.move(5, 5);
     await page.screenshot({

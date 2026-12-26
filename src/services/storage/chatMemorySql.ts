@@ -3,7 +3,6 @@ import type { SQLInputValue } from "node:sqlite";
 import { Effect, Schema } from "effect";
 import { ChatMemoryError } from "../../contracts/cake-chats/chat-memory";
 import { memoryTables } from "../../contracts/cake-chats/chat-memory-operations";
-import program from "./chat-memory-sql-program.ts?raw";
 
 /** What an agent asks, with what only the domain knows about the messages. */
 export interface MemorySqlRequest {
@@ -74,8 +73,10 @@ function explain(error: string, sql: string) {
 }
 
 /** Resolves with everything the program wrote. Aborting kills it, even in the middle of a query. */
-const runProgram = (node: string, input: MemorySqlInput, signal: AbortSignal) =>
-  new Promise<string>((resolve, reject) => {
+const runProgram = async (node: string, input: MemorySqlInput, signal: AbortSignal) => {
+  // Loaded here, because Electron specs import this module without Vite's `?raw`.
+  const { default: program } = await import("./chat-memory-sql-program.ts?raw");
+  return new Promise<string>((resolve, reject) => {
     const child = spawn(node, ["--input-type=module-typescript", "--eval", program], {
       // Nothing of Cake's environment: it can hold keys, and options that change Node.
       env: { ELECTRON_RUN_AS_NODE: "1" },
@@ -91,6 +92,7 @@ const runProgram = (node: string, input: MemorySqlInput, signal: AbortSignal) =>
     child.once("close", () => resolve(Buffer.concat(output).toString("utf8")));
     child.stdin.end(JSON.stringify(input));
   });
+};
 
 /** Runs one SELECT on a copy of the given rows, in a process that ends with it. */
 export const runMemorySql = Effect.fn("runMemorySql")(function* (

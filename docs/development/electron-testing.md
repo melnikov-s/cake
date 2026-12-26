@@ -8,6 +8,14 @@ The Electron Playwright fixtures launch Cake from `out/`. Source edits are not p
 
 Remote-backend smoke tests also spawn `out/server/main.mjs`; build it with `pnpm build:server` before running them directly. `pnpm test:electron` builds slim output and the server before running Playwright; `pnpm test:electron:full` is the explicit full-build alternative. For normal agent work, build slim once and run only the affected cases with `pnpm test:electron:run ...`. Launch a slim snapshot with `pnpm build:start:slim`. If unsure whether native compilation is needed, use slim.
 
+## Loading specs
+
+Playwright loads specs, and the backend source they import, without Vite. A static `?raw` or
+`?inline` import anywhere in that source stops them from loading. Import such a file with
+`await import()` where it is used, as `src/services/storage/chatMemorySql.ts` does. `pnpm lint`
+fails when a spec cannot be loaded; `pnpm lint:electron-specs` runs only that check. It lists the
+suite without starting Electron or waiting in the Electron run queue.
+
 ## Interaction coverage
 
 Use an isolated `_electron` Playwright fixture for renderer behavior involving:

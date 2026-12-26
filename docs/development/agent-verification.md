@@ -18,7 +18,8 @@ Format changed supported files with Oxfmt before final verification, using
 `pnpm validation:run -- oxfmt <paths>` to preserve unrelated worktree changes. Run
 `pnpm format:check` to verify that no formatting changes remain.
 
-For source-code changes, run `pnpm lint` (Oxlint and Knip's unused-code checks)
+For source-code changes, run `pnpm lint` (Oxlint, loading every Electron spec, and
+Knip's unused-code checks)
 and any warranted `pnpm typecheck` once, when the work is finished, and again only
 after fixing something. Run focused tests and the build warranted by the affected
 behavior. `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
