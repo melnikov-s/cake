@@ -1,11 +1,127 @@
 # Resource use
 
-Cake measures what it uses itself, warns when that is far above normal, and has tests that
-fail when it regresses. Disk writes are the only resource so far.
+Cake measures its own memory, CPU and disk writes. It warns when one is far above normal, records
+what was going on, and has tests that fail when idle use or disk writes regress.
 
 - **People:** Settings → **Resource use**.
-- **Agents:** `settings.resources.get` returns the same numbers.
+- **Agents:** `settings.resources.get` returns the same numbers and the recorded problems.
+  `settings.resources.incident` returns the evidence of one.
 - **Logs:** `Excessive resource use` in `desktop.log` or `server.log`, once per problem.
+
+## Memory and CPU
+
+### What is counted
+
+Only processes known to be Cake's own are counted. Anything else is left out by default, so a new
+kind of child process can never blame Cake by accident.
+
+| Shown as                                 | Process                                                         | Known by                                         |
+| ---------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------ |
+| Main process                             | Electron's main process, or the standalone server               | Its own process ID                               |
+| Windows                                  | Renderers of Cake's windows                                     | `markCakeWindow` where Cake creates the window   |
+| Graphics, Network, Sound, …              | Chromium's GPU process and a fixed list of its utility services | `helperNames` in `electron-processes.ts`         |
+| Dictation, Speech                        | Cake's native helpers                                           | `trackNativeHelper` where Cake starts the helper |
+| Widgets (outside the total and warnings) | Renderers that only show widget frames                          | The frame's `cake-widget:` address               |
+
+Agents, their commands, terminals, MCP servers, VS Code and browser pages are not on the page.
+Neither are previews of plain HTML (`srcdoc` frames) and Chromium's spare renderer.
+
+Some hosted work cannot be told apart, because it shares a process with Cake:
+
+- **Graphics, Network and the other Chromium services** also serve browser pages, VS Code and
+  widgets. They stay in the total, but the limits ignore them while any of those is open.
+- **The main process** also runs the loop of Pi agents, their code mode and widget backend code. The
+  commands they start are separate processes. CPU is only judged while no agent works.
+
+**Memory** is macOS's footprint, the Memory column of Activity Monitor. **CPU** is the percentage of
+one core, so 100% is one busy core and more is possible. Linux has no footprint: there it is
+resident memory, which counts shared pages once per process. On a Windows computer neither can be
+read, and the page leaves both sections out. A desktop connected to a remote backend shows that
+backend's numbers.
+
+A peak is the highest one-minute value. Averages cover the time Cake ran and the computer was awake.
+
+### Accuracy
+
+Compared on December 26, 2026, in an isolated app with a planted loop and leak:
+
+| Process | Page              | macOS                            |
+| ------- | ----------------- | -------------------------------- |
+| Main    | 226 MB, 50.8% CPU | `footprint` 226 MB, `top` 47.7%  |
+| Window  | 1,098 MB, 1.3%    | `footprint` 1,098 MB, `top` 1.3% |
+
+`top` measured 10 seconds; the page measured the time since the last periodic check.
+
+### Cost
+
+One `osascript` run reads all processes and the disk count together: 41 ms of CPU and 48 ms of
+waiting. It runs every minute, about 60 seconds of CPU a day or 0.07% of a core, and when someone
+opens the page. The history is kept in memory and saved to `state/process-use.json` once an hour, on
+exit and with a warning. A full day is about 11 KB, so under 300 KB is written a day.
+
+### Limits
+
+- **Memory: 3 GB for 15 minutes.**
+- **CPU: 25% of a core for 15 idle minutes.** A minute is idle when no agent works, no native helper
+  is used and no focused Cake window gets input. The idle minutes need not be adjacent, but must be
+  within 3 hours.
+
+Every minute has to be over the limit, so a spike never counts. The limits come from a large isolated
+profile (60 sessions, 9 MB of session families, 7 MB of window state):
+
+| Situation                                 | Memory  | CPU         |
+| ----------------------------------------- | ------- | ----------- |
+| Idle, first minutes and later             | 0.42 GB | 1.8%, 0.28% |
+| Switching sessions without pause for 80 s | 1.88 GB | 119%        |
+| One minute after that                     | 0.91 GB | 1.2%        |
+
+These are figures from a test profile. Revisit the limits when the history has recorded real days.
+One JavaScript heap ends near 4 GB, so a very fast leak can crash a process before 15 minutes pass.
+
+The user is told once per limit, and again only after a week below it. This survives restarts.
+
+### Budget checks
+
+`tests/electron/resource-use.smoke.spec.ts` fails when the large profile idles above 1 GB or 10% of a
+core. It measured 0.5 GB and 1.2%. `tests/electron/process-use.smoke.spec.ts` (6 minutes) proves that
+a busy child process, browser page and widget change neither total nor warnings, and that a planted
+loop and leak each cause one alert and one record that names the function. It lowers the limits
+with `CAKE_SMOKE_PROCESS_LIMITS`, which only works with `CAKE_ELECTRON_SMOKE=1`.
+
+## Alerts and records
+
+**Alert me when Cake uses too much** (`execution.resourceAlerts`, on by default) covers all three
+resources. An alert is a notice in Cake and a system notification when Cake is not in front. Off stops
+the alerts only: problems are still recorded, logged and shown on the page. With no window open, an
+alert reaches only Activity history, the log and Settings.
+
+`recordIncident` in `src/domain/application/resourceUse.ts` assembles the record of a violation before
+the alert goes out. `ResourceIncidents` writes it to `state/resource-incidents.json`, which keeps the
+newest 20 with at most 48,000 characters of evidence each. A record holds what is lost otherwise:
+
+| Entry          | Holds                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `numbers`      | The reading that crossed the limit                                                             |
+| `history`      | Memory and CPU by part: the last hour by minute, the day by hour. Not for disk writes          |
+| `activity`     | Uptime, counts of projects, sessions and subagents, IDs of working sessions                    |
+| `recentEvents` | Slow operations, renderer freezes and merges of the last hour, from the end of the log         |
+| `mainProcess`  | CPU: a 10-second profile. Memory: heap statistics and 60 seconds of allocations that were kept |
+| `windows`      | The same for each Cake window, with counts of mounted chats, message parts and page elements   |
+
+Profiles hold function names, code locations and sizes, never chat text or file contents. Heap
+snapshots are never taken: they freeze Cake and contain chats. Sampling is five times (CPU) and four
+times (allocations) sparser than V8's default, and runs once per problem. To add evidence, add one
+entry to `recordIncident`.
+
+**Investigate**, on the alert and in Settings, opens a new session with the record in its message
+field. The user picks the project and sends it.
+
+A record cannot explain:
+
+- a thread that is completely blocked: it cannot be profiled, and the entry says so
+- memory outside the JavaScript heap, such as buffers: the size is recorded, not the code
+- a leak that stopped growing before the limit was crossed
+- the inside of Graphics, native helpers, widgets and worker threads
 
 ## Disk writes
 
@@ -36,8 +152,7 @@ File labels are the end of the path with IDs replaced by `*`. Contents are never
 Measured on December 26, 2026, on an Apple silicon Mac:
 
 - Counting a write takes about 1 µs and stays in memory.
-- Reading macOS's count takes 73 ms in a separate `osascript` process, which writes nothing.
-  It runs every 10 minutes and when someone opens the page: about 12 seconds of CPU a day.
+- macOS's count comes from the same `osascript` run as memory and CPU, which writes nothing.
 - The history is saved to `state/disk-writes.json` once an hour, on exit and with a warning.
   With 10 busy files it stays below 400 KB a day.
 
@@ -78,12 +193,13 @@ not add one to make a new writer pass.
 ## Add a resource
 
 1. **Sampling:** a Service in `src/services/diagnostics/`, like `DiskWrites`, provided in `BackendLive`.
+   Take numbers about processes from `ProcessMeter`, which shares one system read.
 2. **Threshold:** constants and the reading's schema in `src/contracts/application/`, like
-   `disk-writes.ts`. Add the reading as a field of `ResourceUse` and in `readResourceUse`.
-   The `cake` command and the Settings request then carry it.
+   `disk-writes.ts`. Add the reading as a field of `ResourceUse`, its name to `ResourceName`, and
+   both in `readResourceUse`. The `cake` command and the Settings request then carry it.
 3. **Warning:** a check in the `checks` list of `src/domain/application/resourceUse.ts`. It
-   returns a title, a message and evidence only when there is news; the log entry and notice
-   are shared. Remembering what was already reported belongs to the resource's Service.
+   returns a title, a message and evidence only when there is news; the record, log entry, alert and
+   its setting are shared. Remembering what was already reported belongs to the resource's Service.
 4. **Display:** a section in `settings-resource-use-section.tsx`, an entry in
    `settings-search.ts` and one in `settingsDestinations`.
 5. **Budget:** a measurement in `resource-use.smoke.spec.ts`, which already drives a large

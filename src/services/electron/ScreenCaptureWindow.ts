@@ -23,6 +23,7 @@ import {
   type ScreenCaptureSnapshot,
 } from "../../contracts/desktop/screen-capture-data";
 
+import { markCakeWindow } from "./cake-windows";
 import { automaticCaptureTopInset } from "./screen-capture-geometry";
 
 // Bound each navigation, not the time spent annotating a screenshot.
@@ -208,6 +209,7 @@ export class ScreenCaptureWindow {
           },
         });
         this.overlay = overlay;
+        markCakeWindow(overlay.webContents);
         const contents = overlay.webContents;
         const lost = Promise.withResolvers<string>();
         const rendererGone = (_event: Electron.Event, details: Electron.RenderProcessGoneDetails) =>

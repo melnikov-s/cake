@@ -235,6 +235,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["set-post-process-prompts-on-send"]({ enabled }),
           options,
         ).then((response) => response.state),
+      setResourceAlerts: (enabled, options) =>
+        execute(
+          "workspaces.set-resource-alerts",
+          (client) => client.workspaces["set-resource-alerts"]({ enabled }),
+          options,
+        ).then((response) => response.state),
       setKeepAwakeWhileAgentsWork: (enabled, options) =>
         execute(
           "workspaces.set-keep-awake-while-agents-work",

@@ -1,6 +1,6 @@
 import { Effect, Stream } from "effect";
 import { listActivity } from "../../domain/application/activityHistory";
-import { readResourceUse } from "../../domain/application/resourceUse";
+import { readResourceIncident, readResourceUse } from "../../domain/application/resourceUse";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
@@ -23,6 +23,7 @@ const mutationError = Effect.mapError(
 export const applicationStateHandlers = ApplicationRpc.of({
   "application.listActivity": listActivity,
   "application.readResourceUse": () => readResourceUse(),
+  "application.readResourceIncident": ({ id }) => readResourceIncident(id),
   "application.recordActivityNotice": (notice) =>
     recordActivity({ ...notice, id: `window:${notice.id}`.slice(0, 1_024) }),
   "application.respondWindowControl": ({ controlRequestId, result }) =>

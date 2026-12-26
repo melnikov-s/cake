@@ -52,12 +52,7 @@ export type StoreEvent =
     }
   | { type: "operation-completed"; operationId: string }
   | { type: "operation-failed"; operationId?: string; message: string; details?: string }
-  | {
-      type: "notification";
-      tone: "info" | "warning" | "error";
-      title: string;
-      message: string;
-    }
+  | Extract<CakeEvent, { type: "notification" }>
   | { type: "terminal-data"; terminalId: string; data: string }
   | { type: "terminal-exited"; terminalId: string; exitCode: number }
   | { type: "terminal-toggle-requested" }

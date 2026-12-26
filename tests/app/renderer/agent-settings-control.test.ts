@@ -25,6 +25,8 @@ import * as backendSettings from "../../../src/domain/application/agentSettings"
 import { piModelRegistry } from "../../helpers/fakes/piModels";
 import { PiModels } from "../../../src/services/pi/PiModels";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
+import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
+import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import type { PiModel, PiNonChatModel } from "../../../src/contracts/pi/model-data";
 import { defaultCakePrompts } from "../../../src/contracts/application/cake-prompt-defaults";
@@ -327,7 +329,13 @@ async function fixture(
                 complete: () => Effect.die("Unexpected completion"),
               }),
             ),
-            Effect.provide(Layer.mock(DiskWrites, {})),
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(DiskWrites, {}),
+                Layer.mock(ProcessUse, {}),
+                Layer.mock(ResourceIncidents, {}),
+              ),
+            ),
             Effect.provideService(
               WidgetPackages,
               WidgetPackages.of({

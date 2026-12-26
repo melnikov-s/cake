@@ -4,16 +4,22 @@ import {
   type DiskWritePeriod,
   type DiskWriteReading,
 } from "../../contracts/application/disk-writes";
+import {
+  resourceAlertsText,
+  type ResourceIncidentSummary,
+} from "../../contracts/application/resource-use";
 import type { ResourceUseStore } from "../stores/ResourceUseStore";
+import { CpuUse, MemoryUse } from "./settings-process-use";
 import { SettingsRow } from "./settings/settings-row";
 import { SettingsGroup, SettingsSection } from "./settings/settings-section";
+import { SettingsToggle } from "./settings/settings-toggle";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 
 const DAY = 24 * 60 * 60_000;
 const since = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function dayLabel({ countedSince }: DiskWriteReading) {
+function dayLabel({ countedSince }: Pick<DiskWriteReading, "countedSince">) {
   const start = countedSince === null ? undefined : new Date(countedSince);
   return start && Date.now() - start.valueOf() < DAY - 2 * 60 * 60_000
     ? `Since ${since.format(start)}`
@@ -83,6 +89,36 @@ function DiskWrites({ reading }: { reading: DiskWriteReading }) {
   );
 }
 
+function Incidents({ store }: { store: ResourceUseStore }) {
+  const incidents = store.reading?.incidents ?? [];
+  return (
+    <SettingsSection
+      titleId="resource-incidents-title"
+      title="Recorded problems"
+      help="Investigate opens a new session with the recorded evidence in its message field. Nothing is sent until you send it."
+    >
+      {incidents.length === 0 ? (
+        store.reading && <p className="text-xs text-muted-foreground">None.</p>
+      ) : (
+        <SettingsGroup>
+          {incidents.map(({ id, at, title, message }: ResourceIncidentSummary) => (
+            <SettingsRow
+              key={id}
+              label={title}
+              description={`${since.format(new Date(at))}. ${message}`}
+              control="fit"
+            >
+              <Button variant="outline" size="sm" onClick={() => void store.investigate(id)}>
+                Investigate
+              </Button>
+            </SettingsRow>
+          ))}
+        </SettingsGroup>
+      )}
+    </SettingsSection>
+  );
+}
+
 /** One section per measured resource. */
 export const SettingsResourceUseSection = observer(function SettingsResourceUseSection({
   store,
@@ -90,19 +126,39 @@ export const SettingsResourceUseSection = observer(function SettingsResourceUseS
   store: ResourceUseStore;
 }) {
   const { reading } = store;
+  const measuring = store.busy && <p className="text-xs text-muted-foreground">Measuring…</p>;
   return (
     <div className="grid gap-5">
       {store.error && <Callout variant="error">{store.error}</Callout>}
+      <SettingsGroup>
+        <SettingsToggle
+          id="setting-resource-alerts"
+          label={resourceAlertsText.label}
+          description={resourceAlertsText.description}
+          help={resourceAlertsText.limits}
+          checked={store.alerts}
+          disabled={store.savingAlerts}
+          onChange={(enabled) => void store.setAlerts(enabled)}
+        />
+      </SettingsGroup>
+      <Incidents store={store} />
+      {/* Null where the operating system cannot say. */}
+      {reading?.memory !== null && (
+        <MemoryUse reading={reading?.memory} dayLabel={dayLabel}>
+          {measuring}
+        </MemoryUse>
+      )}
+      {reading?.cpu !== null && (
+        <CpuUse reading={reading?.cpu} dayLabel={dayLabel}>
+          {measuring}
+        </CpuUse>
+      )}
       <SettingsSection
         titleId="disk-writes-title"
         title="Disk writes"
         help="What Cake itself writes. Commands and builds that agents run are not included."
       >
-        {reading ? (
-          <DiskWrites reading={reading.diskWrites} />
-        ) : (
-          store.busy && <p className="text-xs text-muted-foreground">Measuring…</p>
-        )}
+        {reading ? <DiskWrites reading={reading.diskWrites} /> : measuring}
       </SettingsSection>
       <Button
         variant="outline"

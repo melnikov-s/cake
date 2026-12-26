@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { Schema } from "effect";
 import { SpeechOutputAudio } from "../../contracts/speech/speech-output-data";
+import { trackNativeHelper } from "../diagnostics/native-helpers";
 
 const Reply = Schema.Union([
   Schema.Struct({ ready: Schema.Literal(true) }),
@@ -25,6 +26,7 @@ export class PocketTtsWorker {
       }
     | undefined;
   private failed: Error | undefined;
+  private readonly tracked: ReturnType<typeof trackNativeHelper>;
   readonly ready: Promise<void>;
 
   constructor(executable: string, modelPath: string) {
@@ -33,6 +35,7 @@ export class PocketTtsWorker {
       [modelPath, join(dirname(executable), "pocket-tts-manifest.json")],
       { stdio: "pipe" },
     );
+    this.tracked = trackNativeHelper(this.process, "Speech");
     this.ready = this.response();
     const lines = createInterface({ input: this.process.stdout });
     lines.on("line", (line) => {
@@ -54,6 +57,7 @@ export class PocketTtsWorker {
           )
             throw new Error("Invalid local speech PCM");
           pending.received = true;
+          this.tracked.used();
           pending.audio({ encoding: "pcm_s16le", sampleRate: 24_000, pcm: reply.pcm });
         } else {
           if (
@@ -80,6 +84,7 @@ export class PocketTtsWorker {
 
   private response(audio?: (audio: SpeechOutputAudio) => void): Promise<void> {
     if (this.failed) return Promise.reject(this.failed);
+    this.tracked.used();
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => this.close(), 180_000);
       this.pending = {

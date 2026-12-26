@@ -36,6 +36,26 @@ afterEach(() => {
 });
 
 describe("Agent notification workflow", () => {
+  it("shows two alerts at once, each with its own action", async () => {
+    const showNotification = vi.fn<Client["electron"]["showNotification"]>(async () => undefined);
+    using fixture = renderNotifications(showNotification);
+    const run = vi.fn();
+    for (const id of ["memory", "cpu"])
+      await fixture.deliver({
+        id,
+        title: `Too much ${id}`,
+        body: "Far more than usual.",
+        level: "warning",
+        action: { label: `Investigate ${id}`, run: () => run(id) },
+      });
+    await advance(3_000);
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    act(() => screen.getByRole("button", { name: "Investigate memory" }).click());
+    expect(run).toHaveBeenCalledExactlyOnceWith("memory");
+    expect(screen.queryByRole("button", { name: "Investigate memory" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Investigate cpu" })).toBeDefined();
+  });
+
   it("debounces a session burst into its latest native notification and visible toast", async () => {
     const showNotification = vi.fn<Client["electron"]["showNotification"]>(async () => undefined);
     using fixture = renderNotifications(showNotification);

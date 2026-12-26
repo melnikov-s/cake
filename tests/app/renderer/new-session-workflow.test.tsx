@@ -187,6 +187,24 @@ describe("New session destination workflow", () => {
     expect(fixture.start).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a new project session", /Alpha/, "Message"],
+    ["Cake Chat", /Cake Chat/, "Message Cake Chat"],
+  ])("puts a prepared message into %s without sending it", async (_, choice, composer) => {
+    using fixture = renderPicker();
+    act(() => fixture.root.newSessionStore.show("Find out why Cake is busy."));
+    expect(screen.getByText(/You send the message yourself/)).toBeDefined();
+    await fixture.user.click(screen.getByRole("option", { name: choice }));
+    const message = await screen.findByRole("combobox", { name: composer });
+    await waitFor(() =>
+      expect((message as HTMLTextAreaElement).value).toBe("Find out why Cake is busy."),
+    );
+    expect(fixture.start).not.toHaveBeenCalled();
+    // The next ordinary new session starts empty.
+    act(() => fixture.root.newSessionStore.show());
+    expect(fixture.root.newSessionStore.draft).toBeUndefined();
+  });
+
   it("opens Cake Chat without inspecting a project", async () => {
     using fixture = renderPicker();
     await fixture.user.click(screen.getByRole("button", { name: "New session" }));

@@ -1,3 +1,4 @@
+import { resourceAlertsText } from "../../contracts/application/resource-use";
 import { keepAwakeText } from "../../contracts/application/keep-awake";
 import type { SettingsPageId } from "../../contracts/application/settings-navigation";
 
@@ -431,9 +432,29 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         label: "Resource use",
         settings: [
           {
+            label: resourceAlertsText.label,
+            targetId: "setting-resource-alerts",
+            keywords: "alerts notifications warning limit guard rails",
+          },
+          {
+            label: "Memory",
+            targetId: "memory-use-title",
+            keywords: "RAM footprint leak widgets diagnostics",
+          },
+          {
+            label: "CPU",
+            targetId: "cpu-use-title",
+            keywords: "processor busy loop battery fan widgets diagnostics",
+          },
+          {
             label: "Disk writes",
             targetId: "disk-writes-title",
             keywords: "SSD wear bytes written files diagnostics",
+          },
+          {
+            label: "Recorded problems",
+            targetId: "resource-incidents-title",
+            keywords: "incidents investigate leak alert history",
           },
         ],
       },

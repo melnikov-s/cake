@@ -124,10 +124,20 @@ export const observeApplicationEvents = (
       if (!storeEvent) return;
       try {
         if (storeEvent.type === "notification") {
+          const incidentId = storeEvent.resourceIncidentId;
           void root.notificationStore.enqueue({
             title: storeEvent.title,
             body: storeEvent.message,
             level: storeEvent.tone,
+            ...(incidentId
+              ? {
+                  id: `resource-incident:${incidentId}`,
+                  action: {
+                    label: "Investigate",
+                    run: () => root.settingsStore.resourceUse.investigate(incidentId),
+                  },
+                }
+              : null),
           });
           return;
         }

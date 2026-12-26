@@ -10,7 +10,12 @@ import {
   makeDiskWriteLedger,
 } from "../../../../src/services/diagnostics/disk-write-ledger";
 import { DiskWrites, makeDiskWritesLive } from "../../../../src/services/diagnostics/DiskWrites";
+import { ProcessUse } from "../../../../src/services/diagnostics/ProcessUse";
+import { makeResourceIncidentsLive } from "../../../../src/services/diagnostics/ResourceIncidents";
+import { fakeApplicationState } from "../../../helpers/fakes/applicationState";
+import { fakeCakeSessionRuntimes } from "../../../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../../../helpers/fakes/clientEvents";
+import { monitorOptions, quietWorkLayer } from "../../helpers/resourceUseTestLayer";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -35,7 +40,7 @@ const profile = Effect.gen(function* () {
     return Effect.gen(function* () {
       for (; step < duration / (10 * MINUTE); step++) {
         write(ledger, step);
-        yield* checkResourceUse();
+        yield* checkResourceUse(monitorOptions());
         clock.now += 10 * MINUTE;
       }
       return yield* (yield* DiskWrites).read();
@@ -49,6 +54,11 @@ const profile = Effect.gen(function* () {
             systemBytes: () => Effect.sync(() => system(step)),
           }),
           fakeClientEvents({ broadcast: (event) => void notices.push(event) }),
+          makeResourceIncidentsLive(stateDirectory),
+          Layer.mock(ProcessUse, { check: () => Effect.succeed(undefined) }),
+          fakeApplicationState(),
+          fakeCakeSessionRuntimes(),
+          quietWorkLayer,
         ).pipe(
           Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(message))])),
         ),
@@ -74,6 +84,7 @@ it.effect("catches 137 GB in 14 hours within the first hour, and says so once", 
         message: expect.stringMatching(
           /^Cake wrote [\d.]+ GB to disk in the last 24 hours, mostly to Cake\/window-state\.json\./,
         ),
+        resourceIncidentId: expect.any(String),
       },
     ]);
     // A restart and the remaining hours of the same problem stay quiet.

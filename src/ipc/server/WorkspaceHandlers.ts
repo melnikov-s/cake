@@ -31,6 +31,8 @@ export const workspaceHandlers = WorkspaceRpc.of({
   "workspaces.post-process-prompt": ({ text }) => postProcessPrompt(text),
   "workspaces.set-post-process-prompts-on-send": ({ enabled }) =>
     settingsResult("setPostProcessPromptsOnSend", application.setPostProcessPromptsOnSend(enabled)),
+  "workspaces.set-resource-alerts": ({ enabled }) =>
+    settingsResult("setResourceAlerts", application.setResourceAlerts(enabled)),
   "workspaces.set-keep-awake-while-agents-work": ({ enabled }) =>
     settingsResult("setKeepAwakeWhileAgentsWork", application.setKeepAwakeWhileAgentsWork(enabled)),
   "workspaces.generate-session-title": (request) =>

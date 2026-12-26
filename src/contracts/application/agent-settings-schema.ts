@@ -48,7 +48,7 @@ import {
   SettingsUpdateOutput,
 } from "./settings-catalog";
 
-import { ResourceUse } from "./resource-use";
+import { ResourceIncidentReport, ResourceUse } from "./resource-use";
 import { SettingsOpenInput } from "./settings-navigation";
 import { speechInputControls } from "../../utils/speech-input-settings";
 
@@ -290,12 +290,25 @@ export const agentSettingsOperations = [
   setting(
     "settings.resources.get",
     empty,
-    "Read what Cake itself uses. diskWrites: bytes written in the last hour and day, top files with write counts, and whether that is too much.",
+    "Read what Cake itself uses: memory and cpu (now, last hour, last day, by part of Cake), diskWrites (last hour and day by file), whether any is too much, and recorded problems.",
     {},
     ResourceUse,
     [
+      "memory is in bytes; measure footprint is what Activity Monitor's Memory column shows, resident counts shared pages repeatedly. cpu is in percent of one processor core, so several busy cores exceed 100. A peak is the highest one-minute value. null means this system cannot measure it.",
+      "Counts only processes known to be Cake's: main process, windows, Electron helpers, bundled speech helpers. Agents, commands, terminals, MCP servers, editors and browser pages are in no number. widgets are separate and not in total.",
+      "incidents: past violations, newest first. Read one with settings.resources.incident. The switch for alerts is execution.resourceAlerts in settings.get/update.",
       "diskWrites: bytes is the larger of systemBytes (macOS's count for Cake's main process) and countedBytes (Cake's own files). Databases, Pi transcripts and downloads are only in systemBytes. Commands and builds that agents start are separate processes and in neither.",
       'File labels show the end of the path, with IDs as *. An excess is also logged once as "Excessive resource use" in desktop.log or server.log.',
+    ],
+  ),
+  setting(
+    "settings.resources.incident",
+    Schema.Struct({ id: Schema.NonEmptyString }),
+    "Read one recorded violation: how use rose, which part of Cake caused it, the code that was running or keeping memory, and what Cake was doing.",
+    { id: "00000000-0000-4000-8000-000000000000" },
+    ResourceIncidentReport,
+    [
+      "id comes from incidents in settings.resources.get. prompt holds the evidence as JSON, the same text that Investigate puts into a new session. Cake keeps the 20 newest.",
     ],
   ),
   setting(

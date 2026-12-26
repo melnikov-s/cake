@@ -13,6 +13,7 @@ import {
 } from "./application-data";
 import { keepAwakeText } from "./keep-awake";
 import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
+import { resourceAlertsText } from "./resource-use";
 import { CAKE_CHAT_CONTEXT_LIMIT_CHOICES } from "../cake-chats/cake-chat-preferences";
 
 /**
@@ -251,6 +252,13 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     value: Schema.Boolean,
   }),
   setting({
+    key: "execution.resourceAlerts",
+    category: "Execution & resources",
+    label: resourceAlertsText.label,
+    description: `${resourceAlertsText.description} ${resourceAlertsText.limits}`,
+    value: Schema.Boolean,
+  }),
+  setting({
     key: "appearance.todoListLayout",
     category: "Appearance",
     label: "To-do list layout",
@@ -440,7 +448,10 @@ export const settingsElsewhere = [
     "settings.dictation.get/update",
   ],
   ["Open/highlight Settings (navigation permission)", "settings.open"],
-  ["Cake's own resource use: disk writes (read-only)", "settings.resources.get"],
+  [
+    "Cake's own resource use: memory, CPU, disk writes and recorded problems (read-only)",
+    "settings.resources.get, settings.resources.incident",
+  ],
   ["Reload Pi resources", "settings.pi.reload"],
 ] as const;
 

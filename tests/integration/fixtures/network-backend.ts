@@ -48,6 +48,8 @@ import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
+import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
+import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../../../src/services/storage/ActivityHistory";
 import { makeSavedDraftStorageLive } from "../../../src/services/storage/SavedDraftStorage";
 import { join } from "node:path";
@@ -310,6 +312,8 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     savedDraftStorage,
     activity,
     Layer.mock(DiskWrites, {}),
+    Layer.mock(ProcessUse, {}),
+    Layer.mock(ResourceIncidents, {}),
     clients,
     coordinator,
     host,

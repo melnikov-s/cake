@@ -132,6 +132,7 @@ describe("ApplicationStorage filesystem integration", () => {
       cakePrompts: {},
       postProcessPromptsOnSend: false,
       keepAwakeWhileAgentsWork: true,
+      resourceAlerts: true,
       // Required fields with decoding defaults are materialized like the instructions below.
       dictationCleanupMinimumCharacters: DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS,
       widgetAttachments: [],

@@ -9,6 +9,8 @@ import { BoardAppendInput } from "../contracts/artifacts/message-board";
 import * as messageBoards from "../domain/artifacts/messageBoards";
 import { readResourceUse } from "../domain/application/resourceUse";
 import { DiskWrites } from "../services/diagnostics/DiskWrites";
+import { ProcessUse } from "../services/diagnostics/ProcessUse";
+import { ResourceIncidents } from "../services/diagnostics/ResourceIncidents";
 import type { JsonValue } from "../contracts/serialization/json-contract";
 import { AgentAvailability } from "../services/pi/AgentAvailability";
 import { ProjectSessionRuntimeHost } from "../services/pi/ProjectSessionRuntimeHost";
@@ -100,6 +102,9 @@ function startMain() {
     annotationMenuIconPath,
     chatMenuIconPath,
     ...(builtinIntegrations ? { builtinIntegrations } : null),
+    ...(process.env.CAKE_ELECTRON_SMOKE === "1" && process.env.CAKE_SMOKE_PROCESS_LIMITS
+      ? { processLimits: JSON.parse(process.env.CAKE_SMOKE_PROCESS_LIMITS) }
+      : null),
   };
   const MainLive =
     selectedHost.kind === "remote"
@@ -294,8 +299,15 @@ function startMain() {
         return mainRuntime.runPromise(
           Effect.gen(function* () {
             const writes = yield* Effect.serviceOption(DiskWrites);
-            if (writes._tag === "None") return yield* Effect.die("Local-only smoke hook");
-            return yield* readResourceUse().pipe(Effect.provideService(DiskWrites, writes.value));
+            const processes = yield* Effect.serviceOption(ProcessUse);
+            const incidents = yield* Effect.serviceOption(ResourceIncidents);
+            if (writes._tag === "None" || processes._tag === "None" || incidents._tag === "None")
+              return yield* Effect.die("Local-only smoke hook");
+            return yield* readResourceUse().pipe(
+              Effect.provideService(DiskWrites, writes.value),
+              Effect.provideService(ProcessUse, processes.value),
+              Effect.provideService(ResourceIncidents, incidents.value),
+            );
           }),
         );
       },

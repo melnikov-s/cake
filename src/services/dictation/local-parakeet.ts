@@ -23,6 +23,7 @@ import {
 } from "../../contracts/dictation/vocabulary";
 import vadManifest from "../../../native/dictation/vad-manifest.json";
 import { VoiceEmbedding } from "./voice-profiles";
+import { trackNativeHelper } from "../diagnostics/native-helpers";
 import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS,
@@ -253,6 +254,7 @@ export class ParakeetWorker {
   };
   private failure?: Error;
   private errors = "";
+  private readonly tracked: ReturnType<typeof trackNativeHelper>;
   readonly ready: Promise<void>;
 
   constructor(executable: string, modelPath: string, vocabularyPath: string) {
@@ -263,6 +265,7 @@ export class ParakeetWorker {
         stdio: "pipe",
       },
     );
+    this.tracked = trackNativeHelper(this.process, "Dictation");
     this.ready = this.response(DICTATION_PREPARATION_TIMEOUT_MS).then((reply) => {
       if (!("ready" in reply)) throw new Error("Invalid native dictation startup response");
     });
@@ -311,6 +314,7 @@ export class ParakeetWorker {
   }
   private response(timeoutMs: number): Promise<Schema.Schema.Type<typeof WorkerReply>> {
     if (this.failure) return Promise.reject(this.failure);
+    this.tracked.used();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.fail(

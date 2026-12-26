@@ -85,6 +85,8 @@ import childSessionFamilyPromptTemplate from "./prompts/child-session-family.md?
 import parentSessionFamilyPromptTemplate from "./prompts/parent-session-family.md?raw";
 import { renderProjectSessionPrompt } from "./projectSessionPromptTemplate";
 import type { DiskWrites } from "../../services/diagnostics/DiskWrites";
+import type { ProcessUse } from "../../services/diagnostics/ProcessUse";
+import type { ResourceIncidents } from "../../services/diagnostics/ResourceIncidents";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import * as projectSessionLifecycle from "./projectSessionLifecycle";
@@ -139,6 +141,8 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   ProjectSessionRuntimeCompositionError,
   | AutomationNotes
   | DiskWrites
+  | ProcessUse
+  | ResourceIncidents
   | AutomationRecords
   | AutomationConfiguration
   | FileSystem.FileSystem
@@ -191,6 +195,8 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const context = yield* Effect.context<
     | AutomationNotes
     | DiskWrites
+    | ProcessUse
+    | ResourceIncidents
     | AutomationRecords
     | AutomationConfiguration
     | FileSystem.FileSystem

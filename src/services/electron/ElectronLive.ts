@@ -17,6 +17,7 @@ import {
   type WebContents,
 } from "electron";
 import { createModifierTapTracker } from "../../contracts/application/modifier-tap";
+import { markCakeWindow } from "./cake-windows";
 import { ScreenCaptureWindow } from "./ScreenCaptureWindow";
 import { AppUpdateChecks } from "./AppUpdateChecks";
 import { CakeChatOverlayWindow } from "./CakeChatOverlayWindow";
@@ -147,6 +148,7 @@ const makeElectronService = (
       );
     },
     prepareWindow: (window) => {
+      markCakeWindow(window.webContents);
       const nativeId = window.webContents.id;
       const ownerId = connections.desktop(nativeId);
       installWindowResponsivenessDiagnostics(window, ownerId, reportWindow);
@@ -391,6 +393,7 @@ const makeElectronService = (
         : browserWindowOptions),
       ...(process.env.CAKE_ELECTRON_SMOKE === "1" ? { show: false } : null),
     });
+    markCakeWindow(window.webContents);
     const nativeId = window.webContents.id;
     const ownerId = connections.desktop(nativeId);
     if (startupWindow) reportStartup("window-created");

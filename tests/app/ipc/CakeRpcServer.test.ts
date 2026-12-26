@@ -388,6 +388,11 @@ describe("Cake RPC endpoint", () => {
               expected: { keepAwakeWhileAgentsWork: false },
             },
             {
+              tag: "set-resource-alerts",
+              payload: { enabled: false },
+              expected: { resourceAlerts: false },
+            },
+            {
               tag: "set-cake-chat-preferences",
               payload: { preferences },
               expected: { cakeChatPreferences: preferences },
@@ -438,7 +443,7 @@ describe("Cake RPC endpoint", () => {
               ],
             },
           });
-          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 8 });
+          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 9 });
         }),
     );
 
@@ -490,6 +495,11 @@ describe("Cake RPC endpoint", () => {
           {
             tag: "set-keep-awake-while-agents-work",
             operation: "setKeepAwakeWhileAgentsWork",
+            payload: { enabled: false },
+          },
+          {
+            tag: "set-resource-alerts",
+            operation: "setResourceAlerts",
             payload: { enabled: false },
           },
           {

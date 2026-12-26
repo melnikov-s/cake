@@ -468,6 +468,12 @@ export const setPostProcessPromptsOnSend = Effect.fn("Application.setPostProcess
   },
 );
 
+export const setResourceAlerts = Effect.fn("Application.setResourceAlerts")(function* (
+  resourceAlerts: boolean,
+) {
+  return yield* update((current) => ({ ...current, resourceAlerts }));
+});
+
 export const setKeepAwakeWhileAgentsWork = Effect.fn("Application.setKeepAwakeWhileAgentsWork")(
   function* (keepAwakeWhileAgentsWork: boolean) {
     return yield* update((current) => ({ ...current, keepAwakeWhileAgentsWork }));

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { formatCpu, formatMemory } from "../../src/contracts/application/process-use";
 import type { ResourceUse } from "../../src/contracts/application/resource-use";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { growWindowState, writeLargeFamilies } from "../fixtures/large-profile";
@@ -114,6 +115,13 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
 
     // Longer than a minute: session-families.json was once rewritten every minute.
     await measure("idle", { bytes: 64_000, writesPerFile: 3 }, () => delay(65_000), []);
+    const { memory, cpu } = await resourceUse(app);
+    measurements.push({ name: "idle", memory: memory?.total, cpu: cpu?.total });
+    // About twice the memory and eight times the CPU this profile needed when this was written.
+    if (memory && memory.total.now > 1_024 ** 3)
+      problems.push(`idle: ${formatMemory(memory.total.now)} of memory, the budget is 1 GB`);
+    if (cpu && cpu.total.now > 10)
+      problems.push(`idle: ${formatCpu(cpu.total.now)} of a core, the budget is 10%`);
     await measure("switch sessions", { bytes: 256_000, writesPerFile: 30 }, async () => {
       for (const index of [1, 2, 3, 0]) {
         await row(index).click();

@@ -561,11 +561,11 @@ export class RootStore extends Store<{
   @child
   get newSessionStore(): NewSessionStore {
     return createStore(NewSessionStore, {
-      createCakeChat: () => {
-        void this.navigationStore.openGlobalChat();
+      createCakeChat: (draft) => {
+        void this.navigationStore.openGlobalChat().then(() => this.addToDraft(draft));
       },
-      createProjectSession: (path) => {
-        void this.navigationStore.createSession(path);
+      createProjectSession: (path, draft) => {
+        void this.navigationStore.createSession(path).then(() => this.addToDraft(draft));
       },
     });
   }
@@ -784,10 +784,17 @@ export class RootStore extends Store<{
     const session = this.workspaceSession;
     if (session?.sessionId !== sessionId) return false;
     await this.projectWorkbenchStore.presentationStore.backToAgent();
-    const draft = session.conversationSessionStore.composerStore.draftStore;
+    this.addToDraft(text);
+    return true;
+  }
+
+  /** Text for the open conversation's composer, after anything the user already wrote there. */
+  private addToDraft(text: string | undefined) {
+    if (!text || this.signal.aborted) return;
+    const draft = this.workspaceSession?.conversationSessionStore.composerStore.draftStore;
+    if (!draft) return;
     draft.setText(draft.text ? `${draft.text}\n\n${text}` : text);
     draft.requestFocus();
-    return true;
   }
 
   get workspaceSession() {
@@ -1219,6 +1226,7 @@ export class RootStore extends Store<{
   get settingsStore(): SettingsStore {
     return createStore(SettingsStore, {
       visible: () => this.appShellStore.applicationSurface === "settings",
+      startSession: (draft) => this.newSessionStore.show(draft),
       browserHost: this.props.browserHost,
       dictation: this.dictationStore,
       speech: this.speechSettingsStore,

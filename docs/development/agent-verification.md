@@ -279,9 +279,10 @@ kill can lose the pending batch. Log-directory/write failures warn on the consol
 rather than stopping Cake. New logging code requires a rebuilt/restarted host;
 it cannot recover diagnostics from earlier runs that did not retain them.
 
-A warning `Excessive resource use` names the files Cake wrote most, with bytes and write
-counts. See [resource use](resource-use.md) for its limits and the write budget tests; run
-those tests when you add or change something that saves a file repeatedly.
+A warning `Excessive resource use` says how much memory, CPU or disk writing Cake itself needed, by
+part or file. Its `incident` is the ID of the full record. See [resource use](resource-use.md) for
+the limits and budget tests; run those tests when you add or change something that saves a file
+or runs repeatedly.
 
 ### Renderer responsiveness and landing diagnostics
 

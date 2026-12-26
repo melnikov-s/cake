@@ -20,6 +20,7 @@ export const WorkspaceRpc = RpcGroup.make(
   workspaceRpc("workspaces.post-process-prompt", "post-process-prompt"),
   workspaceRpc("workspaces.set-post-process-prompts-on-send", "set-post-process-prompts-on-send"),
   workspaceRpc("workspaces.set-keep-awake-while-agents-work", "set-keep-awake-while-agents-work"),
+  workspaceRpc("workspaces.set-resource-alerts", "set-resource-alerts"),
   workspaceRpc("workspaces.generate-session-title", "generate-session-title"),
   workspaceRpc("workspaces.set-utility-model", "set-utility-model"),
   workspaceRpc(

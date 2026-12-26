@@ -20,13 +20,17 @@ import { makeElectronLive } from "../services/electron/ElectronLive";
 import { makeSleepBlockerLive } from "../services/electron/SleepBlockerLive";
 import { makeDesktopHostLive } from "../services/electron/DesktopHostLive";
 import { makeDesktopSharingLive } from "../layers/DesktopSharingLive";
+import { makeElectronProcesses } from "../services/electron/electron-processes";
 import { NativeAttachmentsLive } from "../services/filesystem/NativeAttachmentsLive";
 import { makeWindowStateStorageLive } from "../services/storage/WindowStateStorage";
 import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
 import { RenderedWidgetCaptureLive } from "../services/widgets/RenderedWidgetCaptureLive";
 import { makeBackendLive, type BackendLiveOptions } from "../backend/BackendLive";
 
-export interface MainLiveOptions extends Pick<BackendLiveOptions, "builtinIntegrations"> {
+export interface MainLiveOptions extends Pick<
+  BackendLiveOptions,
+  "builtinIntegrations" | "processLimits"
+> {
   readonly application: App;
   readonly paths: CakePaths;
   readonly userData: string;
@@ -52,6 +56,8 @@ export const makeMainLive = (options: MainLiveOptions) => {
   const backendOptions = {
     paths: options.paths,
     homeDirectory,
+    ...(options.processLimits ? { processLimits: options.processLimits } : null),
+    hostProcesses: makeElectronProcesses(options.application),
     ...(options.builtinIntegrations ? { builtinIntegrations: options.builtinIntegrations } : null),
   };
   const cakeChat = cakeChatLocations.configuration(backendOptions);

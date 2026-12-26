@@ -1,6 +1,7 @@
 import { observable, Store } from "r-state-tree";
 import { ClientContext } from "./context/ClientContext";
 import { ToastContext } from "./context/ToastContext";
+import type { ToastInput } from "./ToastStore";
 
 interface AgentNotificationInput {
   readonly title: string;
@@ -10,6 +11,9 @@ interface AgentNotificationInput {
     readonly sessionId: string;
     readonly title: string;
   };
+  /** A notice of its own, which others must not replace. */
+  readonly id?: string;
+  readonly action?: ToastInput["action"];
 }
 
 interface PendingNotification {
@@ -36,7 +40,7 @@ export class NotificationStore extends Store {
   }
 
   enqueue(input: AgentNotificationInput): Promise<void> {
-    const key = input.source?.sessionId ?? UNATTRIBUTED_KEY;
+    const key = input.id ?? input.source?.sessionId ?? UNATTRIBUTED_KEY;
     const previous = this.pending.get(key);
     if (previous) clearTimeout(previous.timer);
     this.pending.set(key, {
@@ -59,6 +63,7 @@ export class NotificationStore extends Store {
       message: pending.input.body,
       tone: pending.input.level === "success" ? "info" : pending.input.level,
       coalesceKey: nativeId,
+      ...(pending.input.action ? { action: pending.input.action } : null),
     });
     void ClientContext.consume(this)!
       .electron.showNotification(

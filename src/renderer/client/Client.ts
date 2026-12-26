@@ -326,6 +326,7 @@ interface WorkspaceCommands {
     enabled: boolean,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
+  setResourceAlerts(enabled: boolean, options?: ClientCommandOptions): Promise<ApplicationState>;
   setKeepAwakeWhileAgentsWork(
     enabled: boolean,
     options?: ClientCommandOptions,

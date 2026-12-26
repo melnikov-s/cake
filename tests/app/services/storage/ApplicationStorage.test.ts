@@ -475,6 +475,7 @@ describe("ApplicationStorage", () => {
                 },
               },
               { key: "dictation.cleanupMinimumCharacters", value: 0 },
+              { key: "execution.resourceAlerts", value: false },
               { key: "prompts.postProcessOnSend", value: true },
               { key: "models.defaultPreset", value: preset.id },
               {

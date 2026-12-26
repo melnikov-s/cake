@@ -3,7 +3,7 @@ import type { AgentSettingsInvocation } from "../../contracts/application/agent-
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { PiModels } from "../../services/pi/PiModels";
 
-import { readResourceUse } from "./resourceUse";
+import { readResourceIncident, readResourceUse } from "./resourceUse";
 import { WidgetPackages } from "../../services/widgets/WidgetPackages";
 import * as application from "./application";
 import * as piSettings from "./piSettings";
@@ -52,6 +52,8 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
         return { removed: true, name: invocation.arguments.name };
       case "settings.resources.get":
         return yield* readResourceUse();
+      case "settings.resources.incident":
+        return yield* readResourceIncident(invocation.arguments.id);
       case "settings.pi.reload":
         return yield* piSettings.reload();
       case "settings.models.get": {

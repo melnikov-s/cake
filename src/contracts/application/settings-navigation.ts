@@ -40,6 +40,10 @@ export const settingsDestinations = {
   "dictation.vocabulary": { page: "voice", targetId: "setting-dictation-vocabulary" },
   "speechInput.detection": { page: "voice", targetId: "voice-speechStartThreshold" },
   "speechInput.advanced": { page: "voice", targetId: "advanced-voice-title" },
+  "resources.alerts": { page: "resources", targetId: "setting-resource-alerts" },
+  "resources.memory": { page: "resources", targetId: "memory-use-title" },
+  "resources.cpu": { page: "resources", targetId: "cpu-use-title" },
+  "resources.incidents": { page: "resources", targetId: "resource-incidents-title" },
   "resources.diskWrites": { page: "resources", targetId: "disk-writes-title" },
 } as const satisfies Record<string, { page: SettingsPageId; targetId: string }>;
 

@@ -14,6 +14,7 @@ import {
   settingsCatalog,
   settingsCategories,
 } from "../../../src/contracts/application/settings-catalog";
+import { resourceAlertsText } from "../../../src/contracts/application/resource-use";
 import { keepAwakeText } from "../../../src/contracts/application/keep-awake";
 import type { CakeEvent } from "../../../src/contracts/application/cake-rpc-contract";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
@@ -30,6 +31,8 @@ import { makePiSettingsLayer } from "../../../src/services/pi/PiSettings";
 import { mergePiDocumentSetting } from "../../../src/services/pi/live/PiSettingsLive";
 import { McpSettings } from "../../../src/services/pi/McpSettings";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
+import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
+import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
@@ -94,6 +97,8 @@ async function fixture() {
       Layer.mock(McpSettings, {}),
       Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),
       Layer.mock(DiskWrites, {}),
+      Layer.mock(ProcessUse, {}),
+      Layer.mock(ResourceIncidents, {}),
     ),
   );
   await runtime.runPromise(Effect.flatMap(ApplicationState, (owner) => owner.initialize()));
@@ -107,6 +112,8 @@ async function fixture() {
           runtime.runPromise(application.setPostProcessPromptsOnSend(enabled), options),
         changeBrowserPreferences: (change, options) =>
           runtime.runPromise(browserPreferences.change(change), options),
+        setResourceAlerts: (enabled, options) =>
+          runtime.runPromise(application.setResourceAlerts(enabled), options),
         setKeepAwakeWhileAgentsWork: (enabled, options) =>
           runtime.runPromise(application.setKeepAwakeWhileAgentsWork(enabled), options),
         setDictationCleanupMinimumCharacters: (minimum, options) =>
@@ -295,6 +302,26 @@ describe("settings catalog through the cake tool", () => {
       await expect(h.call("settings.update", { key: favorites, value: invalid })).rejects.toThrow();
     await expect(h.call("settings.update", { key: home, value: "foo://bar" })).rejects.toThrow();
     expect(h.saved()).toMatchObject({ browserFavorites: value, browserHomeUrl: "localhost:3000" });
+  });
+
+  it("alerts about resource use by default, and shares the switch between tools and Settings", async () => {
+    await using h = await fixture();
+    const key = "execution.resourceAlerts";
+    const { resourceAlerts: _, ...older } = defaultApplicationState();
+    expect(Schema.decodeUnknownSync(ApplicationStateSchema)(older).resourceAlerts).toBe(true);
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: true, default: true });
+    render(<SettingsPage settings={h.settings} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "guard rails");
+    await user.click(screen.getByRole("button", { name: resourceAlertsText.label }));
+    const toggle = screen.getByRole("switch", { name: resourceAlertsText.label });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(h.saved().resourceAlerts).toBe(false);
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: false });
+    await h.call("settings.update", { key, value: true });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
   });
 
   it("shares the cleanup minimum between tools, UI and persistence without changing the prompt", async () => {

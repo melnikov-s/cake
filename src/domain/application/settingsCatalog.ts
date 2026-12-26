@@ -106,6 +106,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return state.browserHomeUrl ?? "";
     case "browser.favorites":
       return state.browserFavorites ?? [];
+    case "execution.resourceAlerts":
+      return state.resourceAlerts;
     case "appearance.todoListLayout":
       return state.todoListLayout ?? DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
@@ -153,6 +155,7 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
     )?.[1];
   switch (key) {
     case "execution.keepAwakeWhileAgentsWork":
+    case "execution.resourceAlerts":
       return true;
     case "browser.homePage":
       return "";
@@ -304,6 +307,9 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     return;
   }
   switch (key) {
+    case "execution.resourceAlerts":
+      yield* application.setResourceAlerts(yield* typed(Schema.Boolean, key, value));
+      return;
     case "execution.keepAwakeWhileAgentsWork":
       yield* application.setKeepAwakeWhileAgentsWork(yield* typed(Schema.Boolean, key, value));
       return;

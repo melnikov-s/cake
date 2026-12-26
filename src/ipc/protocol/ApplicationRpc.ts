@@ -5,7 +5,11 @@ import {
   ActivityPage,
   ActivityQuery,
 } from "../../contracts/application/activity-history";
-import { ResourceUse } from "../../contracts/application/resource-use";
+import {
+  ResourceIncidentError,
+  ResourceIncidentReport,
+  ResourceUse,
+} from "../../contracts/application/resource-use";
 import { WindowControlResponse } from "../../contracts/application/window-control";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -32,6 +36,11 @@ export const ApplicationRpc = RpcGroup.make(
     error: ActivityHistoryError,
   }),
   Rpc.make("application.readResourceUse", { success: ResourceUse }),
+  Rpc.make("application.readResourceIncident", {
+    payload: { id: Schema.String },
+    success: ResourceIncidentReport,
+    error: ResourceIncidentError,
+  }),
   Rpc.make("application.recordActivityNotice", { payload: ActivityNotice, success: Schema.Void }),
   Rpc.make("application.respondWindowControl", {
     payload: { controlRequestId: Schema.String, result: WindowControlResponse },

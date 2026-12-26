@@ -108,9 +108,12 @@ import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { importDurableChats } from "../domain/cake-chats/importDurableChats";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
-import { runResourceMonitor } from "../domain/application/resourceUse";
+import { resourceLogFile, runResourceMonitor } from "../domain/application/resourceUse";
 import { makeDiskWritesLive } from "../services/diagnostics/DiskWrites";
-import { readProcessDiskWrites } from "../services/diagnostics/processDiskWrites";
+import { noHostProcesses, type HostProcesses } from "../services/diagnostics/HostProcesses";
+import { makeProcessMeterLive, ProcessMeter } from "../services/diagnostics/ProcessMeter";
+import { makeProcessUseLive, type ProcessLimits } from "../services/diagnostics/ProcessUse";
+import { makeResourceIncidentsLive } from "../services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
 import { makeChatMemoryStorageLive } from "../services/storage/ChatMemoryStorage";
 import { makeAutomationStorageLive } from "../services/storage/AutomationStorage";
@@ -125,12 +128,16 @@ export interface BackendLiveOptions {
   /** The user's home directory: global Cake Chat and global automations run here. */
   readonly homeDirectory: string;
   readonly remoteCapture?: boolean;
+  /** A desktop's windows and helpers, for Cake's own resource use. */
+  readonly hostProcesses?: HostProcesses;
+  /** Tests cannot wait for the shipped limits. */
+  readonly processLimits?: ProcessLimits;
   /** Tests replace the shipped built-in integrations. */
   readonly builtinIntegrations?: readonly BuiltinIntegration[];
 }
 
 const makeBackendFoundationLive = (options: BackendLiveOptions) => {
-  const paths = options.paths;
+  const { paths, hostProcesses = noHostProcesses } = options;
   const PlatformLive = Layer.mergeAll(
     BootstrapLive,
     Layer.succeed(CakeChatConfiguration, cakeChatLocations.configuration(options)),
@@ -171,10 +178,21 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     BindingsLive,
     applicationStorage,
     makeActivityHistoryLive(paths.state),
-    makeDiskWritesLive({
-      stateDirectory: paths.state,
-      systemBytes: () => readProcessDiskWrites(),
-    }),
+    Layer.mergeAll(
+      makeDiskWritesLive({
+        stateDirectory: paths.state,
+        systemBytes: Effect.fnUntraced(function* () {
+          const reading = yield* (yield* ProcessMeter).read();
+          return reading?.usage.processes.find(({ pid }) => pid === process.pid)?.bytesWritten;
+        }),
+      }),
+      makeProcessUseLive({
+        stateDirectory: paths.state,
+        host: hostProcesses,
+        ...(options.processLimits ? { limits: options.processLimits } : null),
+      }),
+      makeResourceIncidentsLive(paths.state),
+    ).pipe(Layer.provide(makeProcessMeterLive(hostProcesses))),
     makeChatMemoryStorageLive(paths.state),
     makeProjectCanvasStorageLive(paths.state),
     makeModelPresetPromptsLive(paths.prompts),
@@ -493,7 +511,12 @@ export const makeBackendLive = <HostServices, HostError>(
     Layer.effectDiscard(
       startupDiagnostics.measure("todo-updates-initialize", projectTodoUpdates.initialize()),
     ),
-    Layer.effectDiscard(runResourceMonitor.pipe(Effect.forkScoped)),
+    Layer.effectDiscard(
+      runResourceMonitor({
+        host: options.hostProcesses ?? noHostProcesses,
+        logFile: resourceLogFile(paths.logs),
+      }).pipe(Effect.forkScoped),
+    ),
     Layer.effectDiscard(modelCatalogChanges.runCatalogWorker().pipe(Effect.forkScoped)),
     Layer.effectDiscard(
       Effect.gen(function* () {
