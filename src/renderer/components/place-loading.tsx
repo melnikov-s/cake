@@ -1,0 +1,77 @@
+import { useState } from "react";
+import { observer, useStore } from "r-state-tree/react";
+import { LoadingState } from "@/components/ui/loading-state";
+import { RootStore } from "../stores/RootStore";
+
+/** A quicker load shows nothing, so a fast connection does not flicker. */
+const SHOW_AFTER_MS = 300;
+
+/** What the open conversation waits for, or nothing when it shows its messages, an error or that
+ * it is empty. */
+function loadingLabel(root: RootStore) {
+  const active = root.appShellStore.activeConversation;
+  if (!active || active.kind === "automation-session") return undefined;
+  const { sessionId } = active;
+  if (active.kind === "cake-chat") {
+    const session = root.cakeChatCollectionStore.registry.find(sessionId);
+    return session &&
+      !session.model.transcriptCurrent &&
+      !session.model.parts.length &&
+      !session.model.observationError &&
+      !root.cakeChatCollectionStore.pendingSessions.isPending(sessionId)
+      ? "Loading messages"
+      : undefined;
+  }
+  const workbench = root.projectWorkbenchStore;
+  if (workbench.openingSession && workbench.openingSession.sessionId !== sessionId)
+    return "Opening session";
+  if (workbench.contextError(sessionId)) return undefined;
+  const session = root.sessionRegistry.findSession(sessionId);
+  if (!session) return "Opening session";
+  return session.hydrated ||
+    session.model.parts.length ||
+    session.model.observationError ||
+    root.sessionRegistry.pendingSessions.isDraft(sessionId) ||
+    workbench.integrationUnavailable(sessionId)
+    ? undefined
+    : "Opening session";
+}
+
+/**
+ * Says that the browser's open conversation is still loading. It continues the first paint in
+ * browser/index.html at the same place, and stays there while what it waits for changes.
+ */
+export const PlaceLoading = observer(function PlaceLoading() {
+  const root = useStore(RootStore);
+  const waiting = loadingLabel(root);
+  const connection = root.props.connection;
+  if (!root.props.browserHost || !waiting) return null;
+  const label =
+    !connection || connection.connected
+      ? waiting
+      : connection.everConnected
+        ? "Reconnecting"
+        : "Connecting";
+  return <Indicator label={label} />;
+});
+
+/** The page itself is what the first indicator waits for. */
+let pageLoads = true;
+
+function Indicator({ label }: { label: string }) {
+  const [waited] = useState(() => {
+    const sincePageStart = pageLoads ? performance.now() : 0;
+    pageLoads = false;
+    return sincePageStart;
+  });
+  const [startedAt] = useState(() => Date.now() - waited);
+  return (
+    <div
+      data-slot="place-loading"
+      className="pointer-events-none absolute inset-0 z-10 grid animate-[fade-in_120ms_ease-out_both] place-items-center"
+      style={{ animationDelay: `${SHOW_AFTER_MS - waited}ms` }}
+    >
+      <LoadingState label={label} startedAt={startedAt} />
+    </div>
+  );
+}

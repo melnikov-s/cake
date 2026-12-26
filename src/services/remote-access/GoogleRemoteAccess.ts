@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { OAuth2Client } from "google-auth-library";
 import { Option, Schema } from "effect";
+import { signInAddress, signInReturn } from "../../contracts/application/page-address";
 import { failurePage, loginPage, type SignInFailure } from "./signInPages";
 
 const loginCookie = "__Host-cake-login";
@@ -79,7 +80,7 @@ const refuseSignIn = (response: ServerResponse, failure: SignInFailure, status =
 export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
   const now = options.now ?? Date.now;
   let allowed = new Set(options.allowedEmails.map((email) => email.toLowerCase()));
-  const flows = new Map<string, number>();
+  const flows = new Map<string, { readonly expires: number; readonly returnTo: string }>();
   const sessions = new Map<
     string,
     {
@@ -136,13 +137,14 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
     /** Invoked after exact Host/Origin validation, before ANY application route. */
     async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
       securityHeaders(response);
-      if (request.url === "/auth/login" && request.method === "GET") {
-        for (const [id, expires] of flows) if (expires <= now()) flows.delete(id);
+      const returnTo = request.method === "GET" && signInReturn(request.url ?? "");
+      if (returnTo) {
+        for (const [id, { expires }] of flows) if (expires <= now()) flows.delete(id);
         // Abandoned anonymous flows must not lock everyone else out of sign-in.
         const oldest = flows.keys().next();
         if (flows.size >= 256 && !oldest.done) flows.delete(oldest.value);
         const nonce = token();
-        flows.set(nonce, now() + flowLifetime);
+        flows.set(nonce, { expires: now() + flowLifetime, returnTo });
         response.setHeader(
           "Set-Cookie",
           setCookie(loginCookie, nonce, flowLifetime / 1000, "None"),
@@ -160,11 +162,11 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
       }
       if (request.url === "/auth/google/callback" && request.method === "POST") {
         const nonce = cookie(request, loginCookie);
-        const expires = nonce && flows.get(nonce);
+        const flow = nonce ? flows.get(nonce) : undefined;
         // Single-use browser-bound nonce plus Google's required double-submit CSRF check.
         if (nonce) flows.delete(nonce);
         response.setHeader("Set-Cookie", setCookie(loginCookie, "", 0, "None"));
-        if (!nonce || !expires || expires <= now()) {
+        if (!nonce || !flow || flow.expires <= now()) {
           refuseSignIn(response, "expired");
           return true;
         }
@@ -233,7 +235,7 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
               sessionLifetime / 1000,
             ),
           ]);
-          redirect(response, "/");
+          redirect(response, flow.returnTo);
         } catch {
           // Never return Google's token, account details, or verifier error to public clients.
           refuseSignIn(response, "rejected");
@@ -259,7 +261,7 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
           request.method === "GET" &&
           (request.url === "/" || request.headers.accept?.includes("text/html"))
         )
-          redirect(response, "/auth/login");
+          redirect(response, signInAddress(request.url ?? "/"));
         else deny(response, 401);
         return true;
       }

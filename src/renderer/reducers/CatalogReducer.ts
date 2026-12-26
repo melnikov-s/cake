@@ -31,6 +31,7 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
         : [];
     batch(() => {
       applySnapshot(model, { projects: projects.map(projectSnapshot) });
+      model.loaded = true;
       for (const project of createdProjects) model.find(project.path)!.todoCreationRevision += 1;
     });
     return;

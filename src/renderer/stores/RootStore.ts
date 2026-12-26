@@ -3,6 +3,7 @@ import { AutoMergeStore } from "./AutoMergeStore";
 import { DraftMoveStore } from "./DraftMoveStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
 import { AutomationsStore } from "./AutomationsStore";
+import type { BrowserHistoryControls } from "./BrowserHistoryStore";
 import { AutomationSessionsStore } from "./AutomationSessionsStore";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -121,6 +122,7 @@ export class RootStore extends Store<{
   flushWindowState(): Promise<void>;
   connection?: HostConnection;
   browserHost: boolean;
+  browserHistory?: BrowserHistoryControls;
   microphone?: Microphone;
   speechPlayback?: SpeechPlayback;
 }> {
@@ -168,6 +170,7 @@ export class RootStore extends Store<{
       automationSessions: () => this.automationSessionsStore,
       automations: () => this.automationsStore,
       defaultAutomationConfiguration: () => this.settingsStore.modelPresets.piDefaultConfiguration,
+      browserHistory: this.props.browserHistory,
     });
   }
   @child
@@ -234,6 +237,11 @@ export class RootStore extends Store<{
 
   get connection() {
     return this.props.connection;
+  }
+
+  /** The browser app shows its lists before they arrive. An empty one must not look final then. */
+  get listsLoading() {
+    return this.props.browserHost && !this.props.projection.projects.loaded;
   }
 
   get desktopConnection() {
@@ -1225,6 +1233,7 @@ export class RootStore extends Store<{
   @child
   get settingsStore(): SettingsStore {
     return createStore(SettingsStore, {
+      onSignedOut: () => this.props.browserHistory?.forget(),
       visible: () => this.appShellStore.applicationSurface === "settings",
       startSession: (draft) => this.newSessionStore.show(draft),
       browserHost: this.props.browserHost,

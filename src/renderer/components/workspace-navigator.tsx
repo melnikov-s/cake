@@ -62,16 +62,18 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       icon: <TodoIcon />,
       active: todosActive,
       onSelect: () => navigator.show("todos"),
-      ariaLabel: `To-dos ${todoCount}`,
-      title: `To-dos, ${todoCount} open`,
-      counts: (
+      ariaLabel: root.listsLoading ? "To-dos" : `To-dos ${todoCount}`,
+      title: root.listsLoading ? "To-dos" : `To-dos, ${todoCount} open`,
+      counts: root.listsLoading ? undefined : (
         <span
           className={cn("tabular-nums", todosActive ? "text-accent/85" : "text-muted-foreground")}
         >
           {todoCount}
         </span>
       ),
-      badges: <CountBadge count={todoCount} tone={todosActive ? "accent" : "neutral"} />,
+      badges: root.listsLoading ? undefined : (
+        <CountBadge count={todoCount} tone={todosActive ? "accent" : "neutral"} />
+      ),
     },
     {
       id: "sessions",

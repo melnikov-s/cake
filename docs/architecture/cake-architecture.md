@@ -522,8 +522,10 @@ is a refactoring signal, not precedent.
   children that leave their collection, so the holder must check the owner's live
   collection in the same reactive read before rendering it (`SideChatTarget.owned`).
 - **RootStore** composes window dependencies; **NavigationStore** owns cross-Store
-  navigation intents and coordinates focused workflow owners. Window lifetime does
-  not make either the owner of every workflow. Parent Stores coordinate without
+  navigation intents and coordinates focused workflow owners. In a browser,
+  **BrowserHistoryStore** derives the page address from these Stores and follows Back and
+  Forward through them; NavigationStore's own Back and Forward then use the browser's
+  history. Window lifetime does not make either the owner of every workflow. Parent Stores coordinate without
   copying child state or publishing one-for-one forwarding facades. Provider scopes
   are lookup scopes, not ownership scopes. Renderer bootstrap attaches focused
   event-routing observers, synchronization, and persistence infrastructure to the

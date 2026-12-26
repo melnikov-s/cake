@@ -3,7 +3,7 @@ import { observeBrowserPageLifecycle } from "./lib/browser-page-lifecycle";
 import { createRoot } from "react-dom/client";
 import { createStore, effect, mount, onSnapshot, toSnapshot } from "r-state-tree";
 import { ConnectionStore } from "./stores/ConnectionStore";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { makeNetworkRuntime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
 import { browserOutboxStorage } from "./persistence/outbox-storage";
@@ -19,6 +19,9 @@ import { mountRootStore } from "./bootstrap/mount-root-store";
 import { browserInitialSnapshot } from "./bootstrap/browser-initial-snapshot";
 import { observeBrowserThemeColor } from "./lib/browser-theme-color";
 import { isPhoneLayout } from "./lib/phone-layout";
+import { BrowserHistoryStore } from "./stores/BrowserHistoryStore";
+import { decodeVisit, placeMemory } from "./persistence/place-memory";
+import { signInAddress } from "../contracts/application/page-address";
 import { observeModels, observeAgentAvailability, observeApplicationState } from "./observers";
 import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
@@ -142,13 +145,33 @@ const rootStore = mountRootStore(
   undefined,
   connection,
   true,
+  {
+    back: () => window.history.back(),
+    forward: () => window.history.forward(),
+    forget: () => history.forget(),
+  },
 );
-// Phone page entry starts at Cake Chat with the overlaying Workspace accessory collapsed.
-if (isPhoneLayout()) rootStore.workspaceNavigatorStore.close();
+const history: BrowserHistoryStore = mount(
+  createStore(BrowserHistoryStore, {
+    root: rootStore,
+    connection,
+    memory: placeMemory(account, sessionStorage, localStorage),
+    browser: {
+      address: () => window.location.pathname + window.location.search,
+      visit: () => Option.getOrUndefined(decodeVisit(window.history.state)),
+      push: (visit, address) => window.history.pushState(visit, "", address),
+      replace: (visit, address) => window.history.replaceState(visit, "", address),
+      back: () => window.history.back(),
+    },
+  }),
+);
+const onPopState = () => history.popped();
+window.addEventListener("popstate", onPopState);
 if (import.meta.hot && !import.meta.env.SSR && import.meta.env.MODE !== "test")
   void import("./dev/inspector").then(({ registerRoot }) => {
     registerRoot("BrowserConnection", connection, connection.signal);
     registerRoot("BrowserMenus", menus, menus.signal);
+    registerRoot("BrowserHistory", history, history.signal);
   });
 function persist() {
   try {
@@ -189,6 +212,7 @@ const stopSavedDrafts = observeSavedDrafts(
   },
 );
 async function initialize(rootStore: ReturnType<typeof mountRootStore>) {
+  history.start();
   try {
     await rootStore.sessionRegistry.pendingSessions.refreshSavedDrafts();
   } catch (error) {
@@ -223,7 +247,7 @@ root.render(
     createElement(RendererRoot, {
       rootStore,
       connection,
-      signIn: () => window.location.assign("/auth/login"),
+      signIn: () => window.location.assign(signInAddress(history.address)),
       openExternalUrl: (value) => void rootStore.openExternalUrl(value).catch(reportLinkError),
       openSubagent: (parentSessionId, handleId, messageId) =>
         void rootStore.navigationStore
@@ -241,7 +265,10 @@ root.render(
 );
 const stopThemeColor = observeBrowserThemeColor();
 const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
-  persist,
+  persist: () => {
+    history.remember();
+    persist();
+  },
   reconnect: () => {
     connection.setOnline(navigator.onLine);
     connection.resumed();
@@ -250,6 +277,7 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
   dispose: () => {
     authenticationAbort.abort();
     stopPageLifecycle();
+    window.removeEventListener("popstate", onPopState);
     stopThemeColor();
     stopPersistence();
     stopCheckingSignIn();
@@ -263,6 +291,7 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopSavedDrafts();
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     root.unmount();
+    history[Symbol.dispose]();
     rootStore[Symbol.dispose]();
     connection[Symbol.dispose]();
     menus[Symbol.dispose]();

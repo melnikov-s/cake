@@ -289,6 +289,7 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
   type Backend = typeof backend.context extends Context.Context<infer Services> ? Services : never;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
   return {
+    origin: proxy.origin,
     open,
     openAgain,
     model,

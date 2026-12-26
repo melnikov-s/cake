@@ -129,6 +129,13 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       }));
   }
 
+  /** Whether a message for this session is still on its way. */
+  keeps(sessionId: string) {
+    return this.entries.some(
+      (entry) => entry.message.sessionId === sessionId && entry.refusal === undefined,
+    );
+  }
+
   /** How many messages this browser keeps because Cake does not have them yet. */
   get waiting() {
     return Math.max(this.props.storage?.waiting() ?? 0, this.entries.length);

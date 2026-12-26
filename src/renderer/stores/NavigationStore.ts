@@ -42,6 +42,7 @@ import type { SettingsStore } from "./SettingsStore";
 import type { SidebarStore } from "./SidebarStore";
 import type { AutomationSessionsStore } from "./AutomationSessionsStore";
 import type { AutomationsStore } from "./AutomationsStore";
+import type { BrowserHistoryControls } from "./BrowserHistoryStore";
 import type {
   AutomationContext,
   AutomationId,
@@ -71,6 +72,8 @@ export class NavigationStore extends Store<{
   automationSessions(): AutomationSessionsStore;
   automations(): AutomationsStore;
   defaultAutomationConfiguration?(): SessionChatConfiguration | undefined;
+  /** A browser has one history, its own. */
+  browserHistory?: BrowserHistoryControls;
 }> {
   private get workbench() {
     return ProjectSessionNavigationContext.consume(this)!;
@@ -809,6 +812,7 @@ export class NavigationStore extends Store<{
   }
 
   navigateBack() {
+    if (this.props.browserHistory) return this.props.browserHistory.back();
     // Traverse focused conversation visits; covered surfaces use window-wide history.
     const traversal =
       this.props.shell.workspace === "project-sessions" &&
@@ -821,6 +825,7 @@ export class NavigationStore extends Store<{
   }
 
   navigateForward() {
+    if (this.props.browserHistory) return this.props.browserHistory.forward();
     const traversal =
       this.props.shell.workspace === "project-sessions" &&
       !this.props.shell.applicationSurface &&

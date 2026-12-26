@@ -31,6 +31,11 @@ export function observeBrowserPageLifecycle(
   const resume = () => {
     if (document.visibilityState === "visible") callbacks.reconnect();
   };
+  const visibilityChange = () => {
+    // iOS can discard a page in the background without another event.
+    if (document.visibilityState === "hidden") callbacks.persist();
+    else resume();
+  };
   const pageShow = (event: PageTransitionEvent) => {
     resize();
     if (event.persisted) callbacks.reconnect();
@@ -48,7 +53,7 @@ export function observeBrowserPageLifecycle(
   window.addEventListener("offline", callbacks.reconnect);
   window.addEventListener("pageshow", pageShow);
   window.addEventListener("pagehide", pageHide);
-  document.addEventListener("visibilitychange", resume);
+  document.addEventListener("visibilitychange", visibilityChange);
   return () => {
     viewport?.removeEventListener("resize", resize);
     viewport?.removeEventListener("scroll", resize);
@@ -57,6 +62,6 @@ export function observeBrowserPageLifecycle(
     window.removeEventListener("offline", callbacks.reconnect);
     window.removeEventListener("pageshow", pageShow);
     window.removeEventListener("pagehide", pageHide);
-    document.removeEventListener("visibilitychange", resume);
+    document.removeEventListener("visibilitychange", visibilityChange);
   };
 }

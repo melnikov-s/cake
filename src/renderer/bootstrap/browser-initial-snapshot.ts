@@ -1,12 +1,12 @@
 import { startupSnapshot } from "./startup-snapshot";
 import type { StoreSnapshot } from "r-state-tree";
 
-/** All hosts start in global Cake Chat; phones also hide the sidebar at page entry. */
+/** Phones also hide the sidebar at page entry. The address then says what to open. */
 export function browserInitialSnapshot(
   saved: StoreSnapshot | undefined,
   phoneLayout: boolean,
 ): StoreSnapshot {
-  const snapshot = startupSnapshot(saved ?? { state: {}, children: {} });
+  const snapshot = startupSnapshot(saved ?? { state: {}, children: {} }, true);
   if (!phoneLayout) return snapshot;
   // SAFETY: RootStore.sidebarStore is a singular @child Store, not a child array.
   const sidebar = snapshot.children?.sidebarStore as StoreSnapshot | undefined;

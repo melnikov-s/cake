@@ -90,6 +90,7 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
       body?: string;
       host?: string;
       contentType?: string;
+      accept?: string;
     } = {},
   ) =>
     Effect.promise(
@@ -103,6 +104,7 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
               method: options.method ?? "GET",
               headers: {
                 Host: options.host ?? host,
+                ...(options.accept ? { Accept: options.accept } : {}),
                 ...(options.origin ? { Origin: options.origin } : {}),
                 ...(options.cookie ? { Cookie: options.cookie } : {}),
                 ...(options.body
@@ -131,8 +133,8 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
           request.end(options.body);
         }),
     );
-  const begin = Effect.fn("GoogleRemoteAccessTest.begin")(function* () {
-    const login = yield* send("/auth/login");
+  const begin = Effect.fn("GoogleRemoteAccessTest.begin")(function* (path = "/auth/login") {
+    const login = yield* send(path);
     expect(login.status).toBe(200);
     const nonce = /data-nonce="([a-zA-Z0-9_-]+)"/.exec(login.body)?.[1];
     assert.ok(nonce);
@@ -222,6 +224,37 @@ it.live(
       f.auth.setAllowedEmails(["owner@gmail.com"]);
       expect((yield* f.send("/assets/app.js", { cookie })).status).toBe(401);
     }),
+);
+
+it.live("comes back to the page that was asked for, and only to a page of this app", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const page = "/session/abc-1?panel=to-dos";
+    const login = `/auth/login?return=${encodeURIComponent(page)}`;
+    expect(yield* f.send(page)).toMatchObject({ status: 401, location: undefined });
+    expect(yield* f.send(page, { accept: "text/html" })).toMatchObject({
+      status: 303,
+      location: login,
+    });
+    expect((yield* f.send("/elsewhere", { accept: "text/html" })).location).toBe("/auth/login");
+    expect(yield* f.complete(yield* f.begin(login))).toMatchObject({ status: 303, location: page });
+    for (const target of [
+      "https://evil.example",
+      "//evil.example",
+      "/\\evil.example",
+      "/auth/logout",
+      "/assets/app.js",
+      "/session/abc\r\nSet-Cookie: a=b",
+      "%",
+    ])
+      for (const query of [target, encodeURIComponent(target)]) {
+        if (/[\r\n\\]/.test(query)) continue;
+        const flow = yield* f.begin(`/auth/login?return=${query}`);
+        expect([query, (yield* f.complete(flow)).location]).toEqual([query, "/"]);
+      }
+    const cookie = yield* f.signIn();
+    expect((yield* f.send(page, { cookie })).body).toContain("Private Cake");
+  }),
 );
 
 it.live("serves only the Home Screen manifest and icons without a session", () =>

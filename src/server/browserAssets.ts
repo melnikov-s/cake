@@ -1,6 +1,9 @@
 import { Effect, Schema } from "effect";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants, gzip } from "node:zlib";
+import { parsePageAddress } from "../contracts/application/page-address";
 
 class BrowserAssetsError extends Schema.TaggedError<BrowserAssetsError>()("BrowserAssetsError", {
   message: Schema.String,
@@ -82,7 +85,44 @@ export const loadBrowserAssets = Effect.fn("BrowserAssets.load")(function* (dire
   });
 });
 
-/** Exact emitted routes only: no decoding, normalization, directory fallback or SPA catch-all. */
+/** Exact emitted routes, and the entry for a well-formed page address, which the page itself reads.
+ * No decoding, normalization, directory fallback or catch-all. */
 export function browserAssetAt(assets: ReadonlyMap<string, BrowserAsset>, url: string) {
-  return assets.get(url);
+  return assets.get(url) ?? (parsePageAddress(url) ? assets.get("/") : undefined);
+}
+
+/** Emitted names contain a hash of the content, so a browser never has to ask for them again.
+ * `private` keeps them out of shared caches, which know nothing about the sign-in. */
+export const browserAssetCaching = (url: string) =>
+  url.startsWith("/assets/") ? "private, max-age=31536000, immutable" : undefined;
+
+const compressible = /^text\/|^font\/ttf|^image\/svg|^application\/manifest/;
+type Encoding = "br" | "gzip";
+const encoders = {
+  br: (body: Uint8Array) =>
+    promisify(brotliCompress)(body, {
+      // Higher levels cost far more time than they save on a phone.
+      params: { [constants.BROTLI_PARAM_QUALITY]: 6 },
+    }),
+  gzip: (body: Uint8Array) => promisify(gzip)(body),
+};
+const encoded = new WeakMap<BrowserAsset, Partial<Record<Encoding, Promise<Uint8Array>>>>();
+
+/** Neither Tailscale nor most proxies compress, and the app is several megabytes of text. Each
+ * asset is compressed once, when it is first asked for. */
+export async function encodeBrowserAsset(
+  asset: BrowserAsset,
+  acceptEncoding: string | string[] | undefined,
+): Promise<{ readonly body: Uint8Array; readonly encoding?: Encoding }> {
+  const accepted = String(acceptEncoding ?? "")
+    .split(",")
+    .map((item) => item.replaceAll(/\s/g, "").toLowerCase())
+    .filter((item) => !/;q=0(?:\.0*)?$/.test(item))
+    .map((item) => item.split(";")[0]);
+  const encoding = (["br", "gzip"] as const).find((name) => accepted.includes(name));
+  if (!encoding || asset.body.byteLength < 1024 || !compressible.test(asset.contentType))
+    return { body: asset.body };
+  const bodies = encoded.get(asset) ?? {};
+  encoded.set(asset, bodies);
+  return { body: await (bodies[encoding] ??= encoders[encoding](asset.body)), encoding };
 }

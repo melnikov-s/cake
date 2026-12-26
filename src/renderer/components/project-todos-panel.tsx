@@ -352,7 +352,11 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
       }
       ListEmptyComponent={
         <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
-          {store.query.trim() || store.filter !== "all" ? "No matching to-dos." : "No to-dos."}
+          {root.listsLoading
+            ? "Loading…"
+            : store.query.trim() || store.filter !== "all"
+              ? "No matching to-dos."
+              : "No to-dos."}
         </p>
       }
       renderItem={({ item: row, index }) =>

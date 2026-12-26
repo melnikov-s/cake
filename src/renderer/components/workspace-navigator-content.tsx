@@ -62,6 +62,8 @@ export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorCon
       <TodoArchiveBar store={todos} />
     </>
   ) : (
-    <div className="p-4 text-sm text-muted-foreground">No to-dos.</div>
+    <div className="p-4 text-sm text-muted-foreground">
+      {root.listsLoading ? "Loading…" : "No to-dos."}
+    </div>
   );
 });

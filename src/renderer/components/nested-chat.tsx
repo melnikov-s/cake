@@ -5,6 +5,7 @@ import type { ChatStore } from "../stores/ChatStore";
 import { RootStore } from "../stores/RootStore";
 import { nestedTranscriptBehaviorFor } from "../lib/nested-transcript-behavior";
 import { Chat } from "./chat";
+import { LoadingState } from "./ui/loading-state";
 import { BlockingInterviews } from "./blocking-interviews";
 import { TranscriptVisibilityContext } from "./transcript-visibility-context";
 
@@ -26,6 +27,14 @@ export const NestedChat = observer(function NestedChat({
 }) {
   const root = useStore(RootStore);
   const { workerTarget, ...behavior } = nestedTranscriptBehaviorFor(root, store, parentBehavior);
+  const sideChat = root.props.browserHost
+    ? root.discussionNavigationStore.session(store.id)?.model
+    : undefined;
+  const loading =
+    sideChat &&
+    !sideChat.transcriptCurrent &&
+    !sideChat.observationError &&
+    store.parts.length === 0;
   const { parentSessionId, handleId } = workerTarget ?? {};
   const transcriptVisible = useContext(TranscriptVisibilityContext);
   useLayoutEffect(() => {
@@ -43,6 +52,13 @@ export const NestedChat = observer(function NestedChat({
       composerHeader={composerHeader}
       composerFocusEnabled={composerFocusEnabled}
       transcriptBehavior={behavior}
+      empty={
+        loading && (
+          <div className="animate-[fade-in_120ms_ease-out_300ms_both]">
+            <LoadingState label="Loading messages" />
+          </div>
+        )
+      }
       composerContent={
         behavior.interviews && (
           <BlockingInterviews

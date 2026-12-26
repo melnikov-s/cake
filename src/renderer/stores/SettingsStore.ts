@@ -43,6 +43,7 @@ import type { SettingsPageId } from "../../contracts/application/settings-naviga
 export interface SettingsStoreProps {
   visible(): boolean;
   browserHost: boolean;
+  onSignedOut(): void;
   dictation: DictationStore;
   speech: SpeechSettingsStore;
   speechInput: SpeechInputSettingsStore;
@@ -117,7 +118,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     });
   }
   @child get signOut(): SignOutStore {
-    return createStore(SignOutStore);
+    return createStore(SignOutStore, { onSignedOut: () => this.props.onSignedOut() });
   }
   @child get localMcp(): LocalMcpSettingsStore {
     return createStore(LocalMcpSettingsStore);

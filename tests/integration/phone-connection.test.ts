@@ -269,6 +269,8 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       );
       network.conditions.offline = false;
       await page.getByRole("button", { name: "Sign in with Google" }).click();
+      // Whoever signs in next starts at the beginning, not where the last person was.
+      await browserExpect.poll(() => new URL(page.url()).pathname).toBe("/cake-chat");
       await send(page, "after");
       await answered(page, "after");
       expect(JSON.stringify(await transcript(CAKE_CHAT_SESSION_ID))).not.toContain("deleted");

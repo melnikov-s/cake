@@ -35,7 +35,11 @@ export const ConversationNavigator = observer(function ConversationNavigator({
     <>
       {empty && (
         <p role="status" className="px-2 py-4 text-sm text-muted-foreground">
-          {query.trim() ? "No matching conversations" : "No sessions"}
+          {root.listsLoading
+            ? "Loading…"
+            : query.trim()
+              ? "No matching conversations"
+              : "No sessions"}
         </p>
       )}
       {activeHasMore && (

@@ -94,7 +94,8 @@ Cake sessions use opaque, HttpOnly, Secure, host-only cookies and expire after s
 Use **Settings → Network & privacy → Sign out of Cake** in the browser to revoke the
 current session. Save an account removal on the host to revoke all its sessions and
 close its active WebSockets immediately. Turning sharing off or restarting Cake revokes
-all sessions; accepted agent work is not cancelled. Access administration is available
+all sessions; accepted agent work is not cancelled. Signing in again opens the page that asked for
+it: `/auth/login?return=` accepts only an address from [Page addresses](#page-addresses). Access administration is available
 only through host desktop controls, not network RPC. Approved accounts nevertheless have
 full agent execution authority, so they must be trusted with the host itself.
 A second cookie, which the page can read, identifies the account by a hash of its email. It grants
@@ -191,7 +192,10 @@ this setup, check on your actual iOS Safari or Android Chrome device:
   Sign out, then confirm that Google sign-in returns to the app. iOS reads the status bar
   style when the app is added, so remove and add it again after that changes.
 - Lock/unlock, background/foreground, change Wi-Fi/mobile data, and briefly disconnect
-  Tailscale. Confirm state refreshes and the unsent draft remains. A message sent without a
+  Tailscale. Confirm state refreshes and the unsent draft remains. Open a Project Session, use
+  other apps until iOS drops the page, and return: the same session opens, scrolled to where it
+  was, and the page says what it is loading. Close the Home Screen app and open it again. Swipe
+  from the edge to go back and forward. A message sent without a
   connection shows **Waiting to send** and arrives once by itself. Nothing asks you to check it.
 - Confirm an untrusted device cannot reach the service, and that disabling sharing or
   quitting Cake disconnects it. Test proxy-auth expiry/sign-in and denied access separately.
@@ -405,11 +409,40 @@ Browser serving allows exact same-origin WebSocket access by default. An explici
 browser features outside loopback.
 
 Each browser tab keeps its own navigation and unsent drafts in `sessionStorage` across
-refreshes; closing the tab, or an app opened from the Home Screen, ends that state. Messages that
+refreshes; closing the tab, or an app opened from the Home Screen, ends that state. The last
+place is also kept in `localStorage`, so opening `/` returns to it. Messages that
 Cake does not have yet are kept in `localStorage`, and their files in IndexedDB. An open page sends
 its own; when it closes, the page the person looks at next continues with them. On plain HTTP they
 are lost with the page. Explicitly saved Draft records are shared
 backend data. Native-only capabilities such as embedded Browser/CDP remain desktop-only.
+
+### Page addresses
+
+Each destination has an address, defined once in
+[page-address.ts](../../src/contracts/application/page-address.ts). It holds only IDs:
+
+| Address                             | Opens                                               |
+| ----------------------------------- | --------------------------------------------------- |
+| `/`                                 | The last place in this browser, or Cake Chat        |
+| `/cake-chat`                        | Global Cake Chat                                    |
+| `/project-chat/<project key>`       | A Project Chat                                      |
+| `/session/<id>`                     | A Project Session                                   |
+| `…/side-chat/<id>`                  | A side chat over one of the chats above, repeatable |
+| `…/subagent/<id>`                   | A subagent over one of the chats above              |
+| `…?todo=<id>`                       | A to-do of Cake Chat or a Project Chat              |
+| `…?panel=to-dos`                    | A Workspace panel tab that covers the chat          |
+| `/automations`, `/automations/<id>` | Automations                                         |
+| `/automation-run/<id>`              | One automation run                                  |
+| `/settings/<section>`               | A settings section                                  |
+| `/artifacts`, `/start`              | Artifacts, and the empty workbench                  |
+
+`BrowserHistoryStore` derives the address from the Stores and hands Back and Forward to them, so
+there is one history. In the browser it replaces the history that the desktop app keeps. Opening an
+address only navigates. If its destination is gone or was resolved, the nearest chat opens and a
+notice says so. The listener serves the app for these addresses only; other paths stay `404`.
+
+Files under `/assets/` have content hashes in their names. The listener compresses them and lets the
+browser keep them, privately, for a year. The page itself and all other files are never stored.
 
 ### Browser VS Code behind HTTPS
 

@@ -3,6 +3,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-ident
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
 import type { HostConnection } from "../stores/context/HostConnectionContext";
 import { createStore, mount, type StoreSnapshot } from "r-state-tree";
+import type { BrowserHistoryControls } from "../stores/BrowserHistoryStore";
 import type { Client } from "../client/Client";
 import { RootStore } from "../stores/RootStore";
 import type { RootProjection } from "../models/RootProjection";
@@ -17,6 +18,7 @@ export function mountRootStore(
   desktopConnection?: DesktopConnectionStore,
   connection?: HostConnection,
   browserHost = false,
+  browserHistory?: BrowserHistoryControls,
 ) {
   const root = mount(
     createStore(RootStore, {
@@ -24,12 +26,13 @@ export function mountRootStore(
       desktopConnection,
       connection,
       browserHost,
+      browserHistory,
       projection,
       flushWindowState,
     }),
     {
       snapshot: parkProjectSessionSnapshots(
-        startupSnapshot(migratePendingSessions(snapshot ?? {})),
+        startupSnapshot(migratePendingSessions(snapshot ?? {}), browserHost),
       ),
     },
   );

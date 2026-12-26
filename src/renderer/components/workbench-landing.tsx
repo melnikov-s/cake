@@ -49,7 +49,7 @@ export const WorkbenchLanding = observer(function WorkbenchLanding() {
           message={chatError}
           details={chatErrorDetails}
         />
-      ) : (
+      ) : root.props.browserHost ? null : (
         <LoadingState label="Opening session" />
       )}
     </div>

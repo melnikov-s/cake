@@ -3,7 +3,7 @@ import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 
 /** Signs the person out of Cake in this browser, together with the messages it still keeps. */
-export class SignOutStore extends Store<object> {
+export class SignOutStore extends Store<{ onSignedOut(): void }> {
   /** Set while the person decides about messages that would be deleted. */
   unsent = 0;
   pending = false;
@@ -31,6 +31,7 @@ export class SignOutStore extends Store<object> {
       if (response.type !== "opaqueredirect") throw new Error("Cake did not sign you out.");
       // The next page deletes files that could not be deleted here.
       await this.outbox?.clear().catch(() => undefined);
+      this.props.onSignedOut();
       window.location.assign("/auth/login");
     } catch (error) {
       // The messages stay, because this browser is still signed in.

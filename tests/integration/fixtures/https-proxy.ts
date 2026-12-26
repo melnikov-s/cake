@@ -36,7 +36,7 @@ export async function httpsProxy(
   options: {
     onRequest?: (request: IncomingMessage) => void;
     rewriteResponse?: (request: IncomingMessage, headers: IncomingHttpHeaders) => void;
-    /** Carries WebSocket bytes instead of the direct pipe. */
+    /** Carries WebSocket and response bytes instead of the direct pipe. */
     network?: PhoneNetwork;
   } = {},
 ) {
@@ -55,7 +55,9 @@ export async function httpsProxy(
         const headers = { ...response.headers };
         options.rewriteResponse?.(incoming, headers);
         outgoing.writeHead(response.statusCode ?? 502, headers);
-        response.pipe(outgoing);
+        if (options.network)
+          void options.network.download(response, outgoing).catch(() => outgoing.destroy());
+        else response.pipe(outgoing);
       },
     );
     upstream.on("error", () => outgoing.destroy());

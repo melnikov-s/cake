@@ -1,4 +1,4 @@
-import type { Duplex } from "node:stream";
+import type { Duplex, Readable, Writable } from "node:stream";
 
 /** One WebSocket as the phone's network carried it. */
 interface PhoneConnection {
@@ -26,6 +26,8 @@ export function phoneNetwork() {
     /** New connections are refused. */
     offline: false,
   };
+  /** When the shared downlink is free again. Pages load several files at once. */
+  let downlinkFree = 0;
 
   const carry = (
     from: Duplex,
@@ -36,6 +38,7 @@ export function phoneNetwork() {
   ) => {
     const waiting: { data: Buffer; at: number }[] = [];
     let running = false;
+    let freeAt = 0;
     const run = async () => {
       if (running) return;
       running = true;
@@ -54,7 +57,12 @@ export function phoneNetwork() {
         if (!next.data.length) waiting.shift();
         count(piece.length);
         to.write(piece);
-        if (limit) await new Promise((done) => setTimeout(done, 50));
+        // Timers are coarse, so small pieces share one wait instead of each taking a whole one.
+        if (limit) {
+          freeAt = Math.max(freeAt, Date.now()) + (piece.length / limit) * 1000;
+          const wait = freeAt - Date.now();
+          if (wait > 4) await new Promise((done) => setTimeout(done, wait));
+        }
       }
       running = false;
       if (!waiting.length) from.resume();
@@ -70,6 +78,26 @@ export function phoneNetwork() {
   return {
     conditions,
     connections,
+    /** Carries a page's file. `silentDown` and `offline` only concern WebSockets. */
+    download: async (from: Readable, to: Writable) => {
+      await new Promise((done) => setTimeout(done, conditions.delayMs * 2));
+      for await (const chunk of from) {
+        // SAFETY: a response without an encoding yields Buffers.
+        let rest = chunk as Buffer;
+        while (rest.length && !to.destroyed) {
+          const rate = conditions.downBytesPerSecond;
+          const piece = rest.subarray(0, rate ? Math.max(1, Math.ceil(rate / 50)) : rest.length);
+          rest = rest.subarray(piece.length);
+          if (rate) {
+            downlinkFree = Math.max(downlinkFree, Date.now()) + (piece.length / rate) * 1000;
+            const wait = downlinkFree - Date.now();
+            if (wait > 1) await new Promise((done) => setTimeout(done, wait));
+          }
+          to.write(piece);
+        }
+      }
+      to.end();
+    },
     current: () => connections.findLast((connection) => connection.closedAt === undefined),
     /** Ends every open connection without a closing handshake, as a lost signal does. */
     cut: () => {

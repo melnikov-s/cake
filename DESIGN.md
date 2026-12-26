@@ -199,6 +199,11 @@ for phones.
   ([touch-selection-position.ts](src/renderer/lib/touch-selection-position.ts)). This and
   [BottomDock](src/renderer/components/ui/bottom-dock.tsx), which holds a short form above
   the keyboard, follow the latest press, not the screen size: a tablet can have a mouse.
+- Until messages arrive, the page says what it waits for, centered where the chat will be.
+  [PlaceLoading](src/renderer/components/place-loading.tsx) does this for the whole workspace,
+  after 300 ms so a fast connection shows nothing. Before the app starts,
+  [index.html](src/renderer/browser/index.html) paints the same layout; keep its colors and
+  sizes equal to the tokens. A list that is still loading never says it is empty.
 - The page never scrolls sideways. Wide tables scroll inside themselves.
 - The composer and Send stay above the keyboard. When little height is left, the
   conversation title moves into the title bar. Opening a conversation doesn't focus

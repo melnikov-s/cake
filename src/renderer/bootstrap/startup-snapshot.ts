@@ -4,8 +4,14 @@ import { boundSavedHistory } from "../persistence/bound-saved-history";
 import { migrateNavigation } from "../persistence/migrate-navigation";
 import { migrateWorkspaceSidebarWidths } from "../persistence/migrate-workspace-sidebar-widths";
 
-/** Startup policy, not a migration: retain conversation state, never restore a destination. */
-export function startupSnapshot(saved: StoreSnapshot | undefined): StoreSnapshot {
+/**
+ * Startup policy, not a migration: retain conversation state, never restore a destination. In a
+ * browser the page's address names the destination, and its Workspace panel stays as it was.
+ */
+export function startupSnapshot(
+  saved: StoreSnapshot | undefined,
+  keepPanel = false,
+): StoreSnapshot {
   const snapshot = boundSavedHistory(migrateWorkspaceSidebarWidths(migrateNavigation(saved ?? {})));
   const shell = snapshot.children?.appShellStore;
   const collection = snapshot.children?.cakeChatCollectionStore;
@@ -28,7 +34,10 @@ export function startupSnapshot(saved: StoreSnapshot | undefined): StoreSnapshot
       // Normal launch deliberately resets accessory selection/visibility, not its size
       // or any conversation data. Explicit navigation after mount remains authoritative.
       workspaceNavigatorStore: {
-        state: { ...navigator?.state, mode: "todos", accessoryVisible: true },
+        state: {
+          ...navigator?.state,
+          ...(keepPanel ? null : { mode: "todos", accessoryVisible: true }),
+        },
         children: navigator?.children ?? {},
       },
       appShellStore: {

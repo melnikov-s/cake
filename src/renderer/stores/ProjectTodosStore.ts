@@ -207,12 +207,18 @@ export class ProjectTodosStore extends Store<{
     const source = this.source;
     return [...(this.props.registeredLists?.() ?? []), ...(source ? [source] : [])];
   }
-  /** Finds a to-do, open or done, in every list this chat can show. */
-  async find(id: string): Promise<{ scope: string; item: ProjectTodo } | undefined> {
+  /** Finds a to-do in every list this chat can show, without the archives. */
+  listed(id: string): { scope: string; item: ProjectTodo } | undefined {
     for (const { scope, owner } of this.allSources) {
       const item = owner.todos.items.find((candidate) => candidate.id === id);
       if (item) return { scope, item };
     }
+    return undefined;
+  }
+  /** Finds a to-do, open or done, in every list this chat can show. */
+  async find(id: string): Promise<{ scope: string; item: ProjectTodo } | undefined> {
+    const listed = this.listed(id);
+    if (listed) return listed;
     const client = ClientContext.consume(this)!.projectTodos;
     const archives = await Promise.allSettled(
       this.allSources

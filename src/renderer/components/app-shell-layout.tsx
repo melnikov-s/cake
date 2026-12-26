@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { observer, useStore } from "r-state-tree/react";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { CommandPane } from "@/components/command-pane";
+import { PlaceLoading } from "@/components/place-loading";
 import { QuakeTerminal } from "@/components/quake-terminal";
 import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
@@ -193,7 +194,10 @@ export const AppShellLayout = observer(function AppShellLayout({
                     "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
                 )}
               >
-                <div className="min-h-0 min-w-0 flex-1">{children}</div>
+                <div className="relative min-h-0 min-w-0 flex-1">
+                  {children}
+                  <PlaceLoading />
+                </div>
               </div>
             </ConversationFocusContext.Provider>
           </FullscreenViewportContext>

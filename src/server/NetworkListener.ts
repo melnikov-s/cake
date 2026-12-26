@@ -14,7 +14,13 @@ import {
 import { RpcSerialization } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { browserAssetAt, isPublicBrowserAsset, loadBrowserAssets } from "./browserAssets";
+import {
+  browserAssetAt,
+  browserAssetCaching,
+  encodeBrowserAsset,
+  isPublicBrowserAsset,
+  loadBrowserAssets,
+} from "./browserAssets";
 import { inlineWidgetResource } from "../services/widgets/inline-widget-document-registry";
 import { extensionCompanionModuleSource } from "../services/pi/runtime/extension-companion-module-registry";
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
@@ -302,7 +308,9 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         return;
       }
       response.setHeader("Content-Type", asset.contentType);
-      response.setHeader("Content-Length", asset.body.byteLength);
+      response.setHeader("Vary", "Accept-Encoding");
+      const caching = browserAssetCaching(request.url ?? "");
+      if (caching) response.setHeader("Cache-Control", caching);
       const browserHost = bracketHost(new URL(`http://${request.headers.host}`).hostname);
       const frameOrigin =
         editorPort === undefined
@@ -314,8 +322,16 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         "Content-Security-Policy",
         `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob: ${frameOrigin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
       );
-      response.writeHead(200);
-      response.end(request.method === "HEAD" ? undefined : asset.body);
+      void encodeBrowserAsset(asset, request.headers["accept-encoding"]).then(
+        ({ body, encoding }) => {
+          if (response.destroyed) return;
+          if (encoding) response.setHeader("Content-Encoding", encoding);
+          response.setHeader("Content-Length", body.byteLength);
+          response.writeHead(200);
+          response.end(request.method === "HEAD" ? undefined : body);
+        },
+        () => response.destroy(),
+      );
     };
     const http = yield* Effect.acquireRelease(
       Effect.sync(() =>

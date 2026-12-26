@@ -82,7 +82,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           message={paneError.message}
           details={paneError.details}
         />
-      ) : (
+      ) : root.props.browserHost ? null : (
         <LoadingState label="Opening session" />
       ),
       error:
