@@ -20,6 +20,7 @@ import { isSystemPromptBaseline } from "../../utils/system-prompt-baseline";
 import { modelOptionKey } from "../../utils/model-option-key";
 import type { Conversation } from "../models/Conversation";
 import { applyConversationCatalog } from "./ConversationCatalogReducer";
+import { applyModelOptions } from "./ModelOptionCatalogReducer";
 import { applyPartUpdate, messageSnapshotChanges, removePart } from "./SessionPartReducer";
 
 export function applyConversationUpdate(model: Conversation, update: ConversationUpdate) {
@@ -50,7 +51,9 @@ function assertConversationSnapshotIdentity(model: Conversation, snapshot: Conve
     throw new Error(`Conversation snapshot identity collision: ${model.sessionId}`);
 }
 
-export function unloadConversationProjection(model: Conversation) {
+/** Frees what a transcript subscription delivered. The next one starts as for a session never
+ * opened; turn activity and outcomes come from the lifecycle and stay. */
+export function unloadTranscript(model: Conversation) {
   batch(() => {
     applySnapshot(model, {
       sessionFile: "",
@@ -61,12 +64,9 @@ export function unloadConversationProjection(model: Conversation) {
       preset: undefined,
       fastMode: false,
       fastModeAvailable: false,
-      modelOptions: [],
       thinkingLevel: "off",
       availableThinkingLevels: [],
       piSettings: undefined,
-      streaming: false,
-      activeTurnIds: [],
       diagnostics: [],
       commands: [],
       usage: undefined,
@@ -75,6 +75,7 @@ export function unloadConversationProjection(model: Conversation) {
       tree: [],
       extensionUi: { statuses: [], compatibilityDiagnostics: [] },
     });
+    model.modelCatalog = undefined;
     model.historyCursor = undefined;
     model.earlierParts.splice(0);
     model.incomingAnchors.splice(0);
@@ -83,6 +84,14 @@ export function unloadConversationProjection(model: Conversation) {
     model.transcriptCurrent = false;
     model.historyOnly = false;
     model.observationError = undefined;
+  });
+}
+
+export function unloadConversationProjection(model: Conversation) {
+  batch(() => {
+    unloadTranscript(model);
+    model.streaming = false;
+    model.activeTurnIds.splice(0);
     model.settledTurnRevision = 0;
     model.settledTurns.splice(0);
   });
@@ -154,7 +163,7 @@ export function applyConversationSnapshot(
   historyOnly = false,
 ) {
   // Only these local fields survive hydration; do not snapshot the old transcript,
-  // model catalog, resources, and Pi tree just to retain them.
+  // resources, and Pi tree just to retain them.
   const activeTurnIds =
     preserveActiveTurns || model.lifecycleObserved ? model.activeTurnIds.slice() : [];
   const compatibilityDiagnostics = model.extensionUi.compatibilityDiagnostics.slice();
@@ -167,16 +176,9 @@ export function applyConversationSnapshot(
     if (model.earlierParts.length) retainEvictedParts(model, parsed.parts);
     model.reconcileIncomingOrder(parsed.parts);
     applyConversationCatalog(model, parsed, historyOnly);
-    const { modelOptions, ...projection } = authoritative;
-    const currentOptions = model.modelOptions;
-    // r-state-tree replaces the child array wrapper during snapshot hydration,
-    // even when member identities and order are unchanged. Update those children
-    // directly so capability and label updates don't look like membership changes.
-    const retainOptions =
-      modelOptions?.length === currentOptions.length &&
-      modelOptions.every((option, index) => option.id === currentOptions[index]?.id);
+    applyModelOptions(model, parsed.models, parsed.integration);
     const snapshot: Snapshot<Conversation> = {
-      ...projection,
+      ...authoritative,
       // A history preview can lack configuration, unlike a complete live snapshot.
       model:
         historyOnly && !parsed.model && model.model ? { id: model.model.id } : authoritative.model,
@@ -186,16 +188,9 @@ export function applyConversationSnapshot(
         compatibilityDiagnostics,
       },
     };
-    if (!retainOptions) snapshot.modelOptions = modelOptions;
     applySnapshot(model, snapshot);
     model.options = parsed.options;
     model.effectiveOptions = parsed.effectiveOptions;
-    // A matching projection ID also fixes the LLM identity. Rewriting that
-    // reference would notify provider readers even with the same target.
-    if (retainOptions)
-      modelOptions.forEach(({ llmModel: _llmModel, ...option }, index) =>
-        applySnapshot(currentOptions[index]!, option),
-      );
   });
 }
 
@@ -342,20 +337,6 @@ function conversationSnapshot(
     preset: parsed.preset,
     fastMode: parsed.fastMode ?? false,
     fastModeAvailable: parsed.fastModeAvailable ?? false,
-    modelOptions: parsed.models.map(
-      ({
-        provider,
-        id,
-        integration: _integration,
-        options: _options,
-        defaults: _defaults,
-        ...option
-      }) => ({
-        ...option,
-        id: projectionId(parsed.sessionId, modelOptionKey({ provider, id }, parsed.integration)),
-        llmModel: { id: modelOptionKey({ provider, id }, parsed.integration) },
-      }),
-    ),
     thinkingLevel: parsed.thinkingLevel,
     availableThinkingLevels: [...parsed.availableThinkingLevels],
     piSettings: parsed.piSettings,

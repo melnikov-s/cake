@@ -1,5 +1,6 @@
 import { Model, child, computed, findModelById, observable, transient } from "r-state-tree";
 import { LlmModel } from "./LlmModel";
+import { ModelOptionCatalog } from "./ModelOptionCatalog";
 import { AutomationCatalog } from "./AutomationCatalog";
 import { ArtifactCatalog } from "./ArtifactCatalog";
 import { Resource } from "./Resource";
@@ -18,6 +19,7 @@ import { CakeChatTodoList } from "./CakeChatTodoList";
 /** Owns the authoritative data projections currently loaded in one renderer window. */
 export class RootProjection extends Model {
   @child(LlmModel) llmModels: LlmModel[] = observable([]);
+  @child(ModelOptionCatalog) modelCatalogs: ModelOptionCatalog[] = observable([]);
   @child(Resource) resources: Resource[] = observable([]);
   @child(ProjectCatalog) projects = ProjectCatalog.create();
   @child(CakeChatTodoList) cakeChatTodos = CakeChatTodoList.create();
@@ -39,6 +41,16 @@ export class RootProjection extends Model {
   );
   @child(CakeChatControls) cakeChatControls: CakeChatControls[] = observable([]);
   @transient private readonly discussionConversationParents = observable(new Map<string, string>());
+
+  /** Every Conversation of this window, whatever kind of session it belongs to. */
+  get conversations(): readonly Conversation[] {
+    return [
+      ...this.projectConversations,
+      ...this.cakeChatConversations,
+      ...this.discussionConversations,
+      ...this.automationConversations,
+    ];
+  }
 
   removeProjectSessionProjections(
     sessionId: string,

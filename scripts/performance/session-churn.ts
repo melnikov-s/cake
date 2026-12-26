@@ -8,6 +8,8 @@ export type MemorySample = {
 };
 export type ChurnRun = {
   initialIdle: MemorySample;
+  /** Renderer heap after a forced collection, during the first visit to each session. */
+  distinct: { visited: number; rendererHeapUsedBytes: number }[];
   laps: {
     visits: { destination: number; switchMs: number; inputMs: number; memory: MemorySample }[];
     idle: MemorySample;
@@ -37,18 +39,41 @@ function latency(visits: ChurnRun["laps"][number]["visits"]) {
   };
 }
 
-/** Least-squares slope through equally spaced idle checkpoints, beginning *after* warm-up. */
-function slopePer100(values: number[], switchesPerLap: number) {
-  const middle = (values.length - 1) / 2;
-  const mean = values.reduce((sum, y) => sum + y, 0) / values.length;
+function slope(points: readonly (readonly [x: number, y: number])[]) {
+  const mean = (axis: 0 | 1) => points.reduce((sum, p) => sum + p[axis], 0) / points.length;
+  const [meanX, meanY] = [mean(0), mean(1)];
   let xy = 0;
   let xx = 0;
-  for (const [index, value] of values.entries()) {
-    const x = (index - middle) * switchesPerLap;
-    xy += x * (value - mean);
-    xx += x * x;
+  for (const [x, y] of points) {
+    xy += (x - meanX) * (y - meanY);
+    xx += (x - meanX) ** 2;
   }
-  return (100 * xy) / xx;
+  return xy / xx;
+}
+
+/** Slope through equally spaced idle checkpoints, beginning *after* warm-up. */
+const slopePer100 = (values: number[], switchesPerLap: number) =>
+  100 * slope(values.map((value, index) => [index * switchesPerLap, value]));
+
+/** What each session costs the first time it is opened. Laps over the same sessions, warm-up
+ * included, can't show it. The second half tells whether retention has reached its limit. */
+function distinctGrowth(points: ChurnRun["distinct"], sessions: number) {
+  if (
+    points.at(-1)?.visited !== sessions ||
+    points.some(
+      (point, i) =>
+        point.visited <= (points[i - 1]?.visited ?? 0) || !bytes(point.rendererHeapUsedBytes),
+    )
+  )
+    throw new Error("Incomplete or out-of-order distinct-session checkpoints");
+  const heap = points.map((point) => [point.visited, point.rendererHeapUsedBytes / MiB] as const);
+  const later = heap.filter(([visited]) => visited >= sessions / 2);
+  if (later.length < 2) throw new Error("Need two checkpoints in the second half of the sessions");
+  return {
+    rendererHeapMiB: heap.map(([visited, MiB]) => ({ visited, MiB })),
+    MiBPerSession: slope(heap),
+    laterMiBPerSession: slope(later),
+  };
 }
 
 export function summarizeChurn(run: ChurnRun, sessions: number, measuredLaps: number) {
@@ -118,6 +143,7 @@ export function summarizeChurn(run: ChurnRun, sessions: number, measuredLaps: nu
     measuredLaps,
     latency: latency(run.laps.slice(1).flatMap((lap) => lap.visits)),
     initialIdleMiB: memoryValues(run.initialIdle),
+    distinct: distinctGrowth(run.distinct, sessions),
     laps,
     memory,
     processes: Array.from(peakByPid.values(), (p) => {
@@ -158,6 +184,8 @@ export function compareChurn(
         row(`${metric}.${stat}`, (s) => s.latency[metric][stat]),
       ),
     ),
+    row("rendererHeap.MiBPerDistinctSession", (s) => s.distinct.MiBPerSession),
+    row("rendererHeap.laterMiBPerDistinctSession", (s) => s.distinct.laterMiBPerSession),
     ...memoryKeys.flatMap((metric) =>
       (["observedPeakMiB", "finalIdleMiB", "idleMiBPer100Switches"] as const).map((stat) =>
         row(`${metric}.${stat}`, (s) => s.memory.find((m) => m.metric === metric)![stat]),

@@ -25,17 +25,20 @@ async function main() {
       baseline: { type: "string" },
       output: { type: "string" },
       laps: { type: "string" },
+      sessions: { type: "string" },
       smoke: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
   });
   if (values.help) {
     console.log(
-      "pnpm measure:session-churn [--baseline REV] [--smoke] [--laps N] [--output NEW_DIR]\nWithout a baseline: one collection. With a baseline: four fresh launches (ABBA).\n32 sessions, 1 warm-up + 3 measured laps by default. Smoke: 4 sessions, 1 + 2 laps. Non-gating.",
+      "pnpm measure:session-churn [--baseline REV] [--smoke] [--sessions N] [--laps N] [--output NEW_DIR]\nWithout a baseline: one collection. With a baseline: four fresh launches (ABBA).\n32 sessions, 1 warm-up + 3 measured laps by default. Smoke: 4 sessions, 1 + 2 laps. Non-gating.",
     );
     return;
   }
-  const sessions = values.smoke ? 4 : 32;
+  const sessions = Number(values.sessions ?? (values.smoke ? 4 : 32));
+  if (!Number.isSafeInteger(sessions) || sessions < 4 || sessions > 120)
+    throw new Error("--sessions must be an integer from 4 to 120");
   const measuredLaps = Number(values.laps ?? (values.smoke ? 2 : 3));
   if (!Number.isSafeInteger(measuredLaps) || measuredLaps < 1 || measuredLaps > 20)
     throw new Error("--laps must be an integer from 1 to 20 (not counting warm-up)");
@@ -60,7 +63,7 @@ async function main() {
     ? (["control", "candidate", "candidate", "control"] as const)
     : (["candidate"] as const);
   const manifest = {
-    workloadVersion: "session-churn-v1",
+    workloadVersion: "session-churn-v2",
     createdAt: new Date().toISOString(),
     candidate,
     baseline: baseline ?? null,
@@ -134,7 +137,12 @@ async function main() {
       console.log(
         `${label}: ${summary.latency.switchMs.count} measured switches, p95 ${summary.latency.switchMs.p95.toFixed(1)} ms; input p95 ${summary.latency.inputMs.p95.toFixed(1)} ms`,
       );
+      const { distinct } = summary;
+      console.log(
+        `${label}: ${distinct.MiBPerSession.toFixed(2)} MiB of renderer heap per distinct session opened, ${distinct.laterMiBPerSession.toFixed(2)} MiB over the second half`,
+      );
       if (!baseline) {
+        console.table(distinct.rendererHeapMiB);
         console.table(
           summary.laps.map((lap) => ({
             switches: lap.switchesSinceStart,

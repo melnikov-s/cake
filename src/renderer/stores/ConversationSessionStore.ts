@@ -113,6 +113,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       props.operations.reset(this.composerOperationOwner);
       props.operations.reset(this.configurationOperationOwner);
     });
+    this.reaction(
+      () => props.model.parts.length === 0,
+      (empty) => {
+        if (empty) this.forgetTranscript();
+      },
+    );
     // A Stop pressed while a send still awaits admission applies to that send's turn once the
     // backend admits it, and is then forgotten: it never carries over to a later turn.
     this.reaction(
@@ -128,6 +134,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private stopBeforeAdmission = false;
+
+  /** Nothing renders an unloaded chat, and an unobserved computed holds its last value until
+   * it is read again. */
+  private forgetTranscript() {
+    void this.chatStore.transcriptParts;
+    void this.chatStore.transcriptInteraction.resultMessage;
+  }
 
   get client() {
     return ClientContext.consume(this)!;

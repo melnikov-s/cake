@@ -3,7 +3,7 @@ import type { ModelOption as ModelOptionRecord } from "../../contracts/conversat
 
 import { LlmModel } from "./LlmModel";
 
-/** A session runtime's availability and capabilities for a shared LLM identity. */
+/** A runtime's availability and capabilities for a shared LLM identity. */
 export class ModelOption extends Model {
   @id id = "";
   @modelRef(LlmModel) llmModel: LlmModel | undefined;

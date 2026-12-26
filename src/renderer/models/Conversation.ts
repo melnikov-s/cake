@@ -13,7 +13,8 @@ import type {
 import { CompatibilityResource } from "./CompatibilityResource";
 import { Message } from "./Message";
 import { LlmModel } from "./LlmModel";
-import { ModelOption } from "./ModelOption";
+import type { ModelOption } from "./ModelOption";
+import { ModelOptionCatalog } from "./ModelOptionCatalog";
 import { ResourceDiagnostic } from "./ResourceDiagnostic";
 import { SessionTreeEntry } from "./SessionTreeEntry";
 import { ExtensionUi } from "./ExtensionUi";
@@ -76,7 +77,8 @@ export class Conversation extends Model {
   preset: PresetContext | undefined;
   fastMode = false;
   fastModeAvailable = false;
-  @child(ModelOption) modelOptions: ModelOption[] = observable([]);
+  /** Sessions with the same models share one catalog, owned by RootProjection. */
+  @modelRef(ModelOptionCatalog) modelCatalog: ModelOptionCatalog | undefined;
   thinkingLevel: ThinkingLevel = "off";
   availableThinkingLevels: readonly ThinkingLevel[] = observable([]);
   piSettings: ConversationSnapshot["piSettings"] = undefined;
@@ -100,6 +102,10 @@ export class Conversation extends Model {
   @child(ResourceDiagnostic) resourceDiagnostics: ResourceDiagnostic[] = observable([]);
   @child(SessionTreeEntry) tree: SessionTreeEntry[] = observable([]);
   @child(ExtensionUi) extensionUi = ExtensionUi.create();
+
+  get modelOptions(): readonly ModelOption[] {
+    return this.modelCatalog?.options ?? [];
+  }
 
   get loaded() {
     return Boolean(this.sessionId);

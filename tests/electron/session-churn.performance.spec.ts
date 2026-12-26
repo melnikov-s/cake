@@ -274,7 +274,14 @@ test("isolated session churn @performance", async () => {
       await waitReady(page, start);
       return sampleMemory();
     };
-    const run: ChurnRun = { initialIdle: await idleAtAnchor(), laps: [] };
+    const collectedHeap = async () => {
+      // Repeated: finalizers of one collection release more for the next.
+      for (let pass = 0; pass < 3; pass += 1) await session.send("HeapProfiler.collectGarbage");
+      return (await session.send("Runtime.getHeapUsage")).usedSize;
+    };
+    const run: ChurnRun = { initialIdle: await idleAtAnchor(), distinct: [], laps: [] };
+    const distinctStep = Math.max(1, Math.floor(count / 8));
+    run.distinct.push({ visited: 1, rendererHeapUsedBytes: await collectedHeap() });
     for (let lap = 0; lap <= measuredLaps; lap++) {
       const visits: ChurnRun["laps"][number]["visits"] = [];
       for (let step = 1; step <= count; step++) {
@@ -303,6 +310,10 @@ test("isolated session churn @performance", async () => {
         await page.keyboard.press("Backspace");
         await waitReady(page, target);
         visits.push({ destination, switchMs, inputMs, memory: await sampleMemory() });
+        // The anchor counts as visited; the lap's last step only returns to it.
+        const visited = step + 1;
+        if (lap === 0 && step < count && (visited % distinctStep === 0 || visited === count))
+          run.distinct.push({ visited, rendererHeapUsedBytes: await collectedHeap() });
       }
       run.laps.push({ visits, idle: await idleAtAnchor() });
     }

@@ -27,6 +27,22 @@ background workflows must not keep a transcript subscription alive. A returning
 reader can render its warm projection while a new subscription catches up from
 Pi's authoritative history and events.
 
+A transcript without a subscription stays in memory so that reopening it is
+immediate. `src/renderer/observers/idle-transcripts.ts` limits how many stay and
+how much they hold; past either limit, the ones read longest ago are unloaded and
+the next reader starts as for a session never opened. Visible, running and still
+observed sessions stay, and so do permanent chats. Turn outcomes, drafts and the
+scroll anchor live outside the transcript and survive. If the anchor was in an
+earlier page of a paginated history, the chat reopens at its end.
+
+A Store computed that nothing observes holds its last value until it is read
+again. When one keeps transcript parts, read it in
+`ConversationSessionStore.forgetTranscript`, or an unloaded transcript stays in
+memory.
+
+Sessions with equal model lists share one `ModelOptionCatalog`. Do not keep
+per-session copies of data that is the same for many sessions.
+
 ### Tailwind and styling
 
 - Tailwind utilities and shared UI primitives are the sole styling mechanism for

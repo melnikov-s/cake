@@ -1,3 +1,4 @@
+import { createIdleTranscripts } from "./idle-transcripts";
 import { Schema, type Stream } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -189,6 +190,7 @@ export const createModelObserver = (
   // Materialized parents preserve worker Store identities/drafts across eviction.
   // Cold Sessions-only catalogs can drop their summaries when the navigator closes.
   const retainWorkerSummaries = new WeakSet<SubagentCatalog>();
+  const idleTranscripts = createIdleTranscripts();
   let stopObservingSource: (() => void) | undefined;
   let disposed = false;
 
@@ -348,8 +350,12 @@ export const createModelObserver = (
         },
       );
     };
-    const transcriptOptions = (model: Conversation): ModelObservationOptions => ({
+    const transcriptOptions = (
+      model: Conversation,
+      permanent = false,
+    ): ModelObservationOptions => ({
       clear: () => {
+        if (!permanent) untracked(() => idleTranscripts.add(model));
         // Keep the reader's last transcript, paged history and scroll anchor. A new
         // subscription starts with an authoritative snapshot, not deltas for this cache.
         model.transcriptCurrent = false;
@@ -380,6 +386,7 @@ export const createModelObserver = (
         conversation.lifecycleObserved = true;
       });
       if (conversation.transcriptReaders > 0) {
+        idleTranscripts.delete(conversation);
         observe(
           `conversation:${target.sessionId}`,
           conversation,
@@ -394,7 +401,7 @@ export const createModelObserver = (
             applyConversationUpdate(conversation, update);
             if (initial) rendererStartupTiming("cake-chat-projection-reduced");
           },
-          transcriptOptions(conversation),
+          transcriptOptions(conversation, target._tag === "CakeChatSession"),
         );
       }
       observeLifecycle(conversation, (client) => client.conversations.observeLifecycle(target));
@@ -582,7 +589,8 @@ export const createModelObserver = (
         });
         observeLifecycle(model, (client) => client.discussionSessions.observeLifecycle(target));
       }
-      if (model.transcriptReaders > 0)
+      if (model.transcriptReaders > 0) {
+        idleTranscripts.delete(model);
         observe(
           `discussion-session:${sessionId}`,
           model,
@@ -594,6 +602,7 @@ export const createModelObserver = (
             ...(retired ? { refused: Schema.is(DiscussionSessionError) } : null),
           },
         );
+      }
     }
 
     for (const {
@@ -645,6 +654,9 @@ export const createModelObserver = (
         stop(key, !hasReplacement);
       }
     });
+    // Observed Project Sessions include the visible and running ones.
+    const observed = new Set(input.projectSessions.map(({ conversation }) => conversation));
+    untracked(() => idleTranscripts.trim((model) => observed.has(model)));
   };
 
   const observe = (source: ModelSource) => {

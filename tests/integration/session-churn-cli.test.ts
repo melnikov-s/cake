@@ -16,6 +16,7 @@ it("rejects an invalid workload or revision before building or leaving a run dir
     for (const args of [
       ["--laps", "0"],
       ["--laps", "1.5"],
+      ["--sessions", "3"],
       ["--baseline", "refs/heads/nonexistent-churn-test-ref"],
     ]) {
       const result = cli(...args, "--output", join(parent, "new-run"));

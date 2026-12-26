@@ -20,6 +20,10 @@ const memory = (rendererMiB: number): MemorySample => ({
 function run(timingOffset = 0, idles = [50, 70, 70, 70]): ChurnRun {
   return {
     initialIdle: memory(5),
+    distinct: [
+      { visited: 1, rendererHeapUsedBytes: 40 * MiB },
+      { visited: 2, rendererHeapUsedBytes: 43 * MiB },
+    ],
     laps: idles.map((idle, i) => ({
       visits: [1, 0].map((destination, j) => ({
         destination,
@@ -96,6 +100,40 @@ it("refuses truncated circuits, stale destinations, replaced renderers and missi
   corrupt.laps[1]!.visits[0]!.memory = memory(0);
   corrupt.laps[1]!.visits[0]!.switchMs = Infinity;
   expect(() => summarizeChurn(corrupt, 2, 3)).toThrow(/finite/);
+});
+
+it("reports what each distinct session adds during warm-up, and whether it still grows later", () => {
+  const raw = run(0, [70, 70, 70, 70]);
+  const [lap] = raw.laps;
+  const sessions = 8;
+  const visits = Array.from({ length: sessions }, (_, i) => ({
+    ...lap!.visits[0]!,
+    destination: (i + 1) % sessions,
+  }));
+  raw.laps = raw.laps.map(({ idle }) => ({ visits, idle }));
+  const heapAt = (heap: (visited: number) => number) => {
+    raw.distinct = [1, 2, 4, 6, 8].map((visited) => ({
+      visited,
+      rendererHeapUsedBytes: heap(visited) * MiB,
+    }));
+    return summarizeChurn(raw, sessions, 3);
+  };
+  const leaking = heapAt((visited) => 40 + 3 * visited);
+  expect(leaking.distinct.MiBPerSession).toBeCloseTo(3);
+  expect(leaking.distinct.laterMiBPerSession).toBeCloseTo(3);
+  // The laps revisit the same sessions, so they show no growth at all.
+  expect(leaking.memory.find((m) => m.metric === "rendererHeap")!.idleMiBPer100Switches).toBe(0);
+
+  const limited = heapAt((visited) => 40 + 3 * Math.min(visited, 4));
+  expect(limited.distinct.laterMiBPerSession).toBe(0);
+  expect(
+    compareChurn([leaking, leaking], [limited, limited]).find(
+      (row) => row.metric === "rendererHeap.laterMiBPerDistinctSession",
+    ),
+  ).toMatchObject({ reading: "lower" });
+
+  raw.distinct.pop();
+  expect(() => summarizeChurn(raw, sessions, 3)).toThrow(/distinct-session checkpoints/);
 });
 
 it("shows independent speed and retention changes, and calls deltas inside repeat spread inconclusive", () => {
