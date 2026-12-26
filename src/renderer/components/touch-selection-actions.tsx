@@ -6,11 +6,27 @@ import { isTextField } from "../lib/text-field";
 import { touchSelectionActionTop } from "../lib/touch-selection-position";
 import { SelectionActions } from "./text-selection-pill";
 
+/** Where the text around `node` stops being readable: at the composer over it, or its panel's end. */
+function readableBottom(node: Node) {
+  let bottom = Infinity;
+  let panel: Element | undefined;
+  for (let at = node.parentElement; at; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (at.matches("[data-transcript-selection-owner]")) {
+      const composer = Number.parseFloat(style.getPropertyValue("--composer-dock-height")) || 0;
+      bottom = Math.min(bottom, at.getBoundingClientRect().bottom - composer);
+    } else if (/auto|scroll/.test(style.overflowY)) panel = at;
+  }
+  // The outermost scroll area: a code block inside it may end anywhere.
+  return bottom === Infinity ? (panel?.getBoundingClientRect().bottom ?? bottom) : bottom;
+}
+
 function place(actions: HTMLElement) {
   const selection = window.getSelection();
   // While a tap on an action deselects the text, the actions stay where they are.
   if (!selection?.rangeCount || selection.isCollapsed) return;
-  const text = selection.getRangeAt(0).getBoundingClientRect();
+  const range = selection.getRangeAt(0);
+  const text = range.getBoundingClientRect();
   const { width, height } = actions.getBoundingClientRect();
   const safe = safeViewport();
   const seen = window.visualViewport;
@@ -26,6 +42,7 @@ function place(actions: HTMLElement) {
   const top = touchSelectionActionTop({
     selection: text,
     visible,
+    docked: readableBottom(range.startContainer),
     height,
     // With a text field focused, WebKit keeps its menu off controls above the selection.
     menuBelow: isTextField(document.activeElement),

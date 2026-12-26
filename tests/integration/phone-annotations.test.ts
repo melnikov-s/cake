@@ -27,6 +27,7 @@ import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStor
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { openBrowserSession } from "./fixtures/browser-navigation";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { remoteBrowser } from "./fixtures/remote-browser";
 
 // Playwright's WebKit is the closest engine to iOS Safari, but it runs on the desktop: it draws
 // no selection menu, handles or keyboard. These tests cover Cake's side only.
@@ -228,20 +229,17 @@ async function moveTo(page: Page, text: string, top: number) {
     .toBeLessThan(1);
 }
 
-/** Selects a whole message. */
-const selectAcross = (page: Page, id: string, press: "touch") =>
-  page.evaluate(
-    ({ id, press }) => {
-      const content = document.querySelector(
-        `[data-part-id="${id}"] [data-slot="message-content"]`,
-      )!;
+/** Selects everything in the last element that matches, by touch. */
+const selectAcross = (page: Page, selector: string) =>
+  page
+    .locator(selector)
+    .last()
+    .evaluate((content) => {
       content.dispatchEvent(
-        new PointerEvent("pointerdown", { pointerType: press, bubbles: true, cancelable: true }),
+        new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, cancelable: true }),
       );
       getSelection()!.selectAllChildren(content);
-    },
-    { id, press },
-  );
+    });
 
 const scroll = (page: Page, by: number) =>
   page.evaluate((by) => {
@@ -348,9 +346,11 @@ describe(`Annotating text on a phone (${engine})`, () => {
       await moveTo(page, text, 50);
       await browserExpect.poll(() => distanceBelow(page)).toBe(24 + 64);
 
-      // No room under the text: the actions go above the menu.
+      // No room between the text and the composer: the actions go above the menu.
       const height = page.viewportSize()!.height;
-      await moveTo(page, text, height - 60);
+      const composer = page.locator('[data-slot="composer-stack"]');
+      const composerTop = (await box(composer)).y;
+      await moveTo(page, text, composerTop - 50);
       await select(page, text, "touch");
       const above = async () => (await selected(page)).top - (await box(bar(page))).bottom;
       await browserExpect.poll(above).toBeGreaterThanOrEqual(50);
@@ -367,19 +367,21 @@ describe(`Annotating text on a phone (${engine})`, () => {
         .toBeLessThanOrEqual(height - keyboardHeight);
       await keyboard(page, 0);
 
-      // Longer than the screen: visible, and away from the middle.
-      await selectAcross(page, "answer-4", "touch");
+      // Longer than the screen: above the composer, where a near miss would press Send.
+      await selectAcross(page, '[data-part-id="answer-4"] [data-slot="message-content"]');
       const { top, bottom } = await selected(page);
       expect(bottom - top).toBeGreaterThan(height);
       await moveTo(page, "Paragraph 1 of answer 4", 20);
       await scroll(page, 60);
       await browserExpect
-        .poll(async () => {
-          const at = await box(bar(page));
-          return at.y > height / 2 + 60 && at.bottom <= height;
-        })
-        .toBe(true);
+        .poll(async () => (await box(bar(page))).bottom)
+        .toBeCloseTo(composerTop - 8, 0);
       await shoot(page, "selected-long");
+      // The same while the start is in view and only the end is behind the composer.
+      await moveTo(page, "Answer 4 opens with this sentence.", composerTop - 200);
+      await browserExpect
+        .poll(async () => (await box(bar(page))).bottom)
+        .toBeCloseTo(composerTop - 8, 0);
       await bar(page).getByRole("button", { name: "Add annotation" }).tap();
       await browserExpect(comment(page)).toBeFocused();
     }),
@@ -525,8 +527,11 @@ describe(`Annotating text on a phone (${engine})`, () => {
       async (page) => {
         const { height } = page.viewportSize()!;
         const clear = height - homeScreenInsets(iPhone).bottom;
-        await selectAcross(page, "answer-4", "touch");
-        await moveTo(page, "Paragraph 3 of answer 4", 0);
+        await page.getByRole("button", { name: "1 artifact" }).tap();
+        await page.getByRole("button", { name: /Release plan/ }).tap();
+        await browserExpect(page.getByText("Step 0 of the release plan")).toBeVisible();
+        // Nothing is docked under an artifact, so its lowest place is the screen's.
+        await selectAcross(page, "[data-artifact-id] > div");
         await browserExpect.poll(async () => (await box(bar(page))).bottom).toBe(clear - 8);
         await bar(page).getByRole("button", { name: "Add annotation" }).tap();
         const dialog = page.getByRole("dialog", { name: "Add annotation" });
@@ -588,16 +593,71 @@ describe(`Annotating text on a phone (${engine})`, () => {
   );
 
   it(
+    "keeps the actions above everything docked in a side chat",
+    () =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const cake = yield* remoteBrowser({ engine });
+          yield* Effect.promise(async () => {
+            const page = await cake.open(devices["iPhone 15"]);
+            await page
+              .locator('[data-slot="composer-dock"] textarea')
+              .first()
+              .fill("Question first");
+            await page.getByRole("button", { name: "Send", exact: true }).click();
+            await browserExpect(page.getByText("Done first.")).toBeVisible();
+            await select(page, "Done first", "touch");
+            await bar(page).getByRole("button", { name: "Chat about this" }).tap();
+            const draft = page.getByRole("complementary", { name: "Side chat" });
+            await draft.getByLabel("Message about selected text").fill("Question long4");
+            await draft.getByRole("button", { name: "Send", exact: true }).click();
+            // The panel takes its chat's title once there is an answer.
+            const merge = page.getByRole("button", { name: "Merge into main chat" });
+            const side = page.getByRole("complementary").filter({ has: merge });
+            const answer = side
+              .locator('[data-slot="message-content"]')
+              .filter({ hasText: "Done long4." });
+            await browserExpect(answer).toBeVisible({ timeout: 20_000 });
+            await browserExpect(side.getByRole("button", { name: "Stop" })).toHaveCount(0);
+            await browserExpect
+              .poll(async () => {
+                await answer.evaluate((content) => {
+                  content.dispatchEvent(
+                    new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }),
+                  );
+                  getSelection()!.selectAllChildren(content);
+                });
+                return bar(page).count();
+              })
+              .toBe(1);
+            // The end is in view here, so also try it scrolled behind what is docked.
+            for (const by of [0, -200]) {
+              await answer.evaluate((content, by) => {
+                content.closest("[data-transcript-selection-owner]")!.scrollTop += by;
+              }, by);
+              await browserExpect
+                .poll(async () => (await box(merge)).y - (await box(bar(page))).bottom)
+                .toBeGreaterThanOrEqual(8);
+              expect((await box(bar(page))).y).toBeGreaterThan(0);
+            }
+            await shoot(page, "side-chat-selected");
+          });
+        }).pipe(Effect.scoped),
+      ),
+    90_000,
+  );
+
+  it(
     "shows the actions beside the selection for a mouse and clear of the menu for a finger",
     onPhone(
       async (page) => {
-        await select(page, "Paragraph 2 of answer 7");
+        await select(page, "Paragraph 4 of answer 6");
         await browserExpect(bar(page)).toBeVisible();
         expect((await box(bar(page))).y - (await selected(page)).bottom).toBeLessThan(12);
         await scroll(page, -30);
         await browserExpect(bar(page)).toHaveCount(0);
 
-        await select(page, "Paragraph 2 of answer 7", "touch");
+        await select(page, "Paragraph 4 of answer 6", "touch");
         await browserExpect(bar(page)).toBeVisible();
         // The composer has focus on a wide screen, and WebKit may then put its menu below.
         expect(await distanceBelow(page)).toBe(24 + 64);

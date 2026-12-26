@@ -9,5 +9,6 @@ export const lastPressWasTouch = () => touch;
 export const isTouchPress = (event: Event) =>
   "pointerType" in event && (event.pointerType === "touch" || event.pointerType === "pen");
 
-// On window, so it runs before every document listener that asks.
-window.addEventListener("pointerdown", (event) => void (touch = isTouchPress(event)), true);
+// On window, so it runs before every document listener that asks. Stores also load without a DOM.
+if ("window" in globalThis)
+  window.addEventListener("pointerdown", (event) => void (touch = isTouchPress(event)), true);

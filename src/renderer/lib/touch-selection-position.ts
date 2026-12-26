@@ -13,26 +13,33 @@ const gap = 8;
 export function touchSelectionActionTop({
   selection,
   visible,
+  docked,
   height,
   menuBelow,
 }: {
   selection: Span;
   /** What the person can see: without the keyboard, browser bars and home indicator. */
   visible: Span;
+  /**
+   * The top of a composer or other controls under the text. The actions never cover them, because
+   * a near miss would press one; the iOS menu can.
+   */
+  docked: number;
   height: number;
   /** iOS may choose below even with room above. */
   menuBelow: boolean;
 }) {
+  const end = Math.min(docked, visible.bottom);
   const highest = visible.top + gap;
-  const lowest = visible.bottom - gap - height;
-  if (!menuBelow && selection.top - visible.top >= menu) {
-    const below = selection.bottom + handle;
-    if (below <= lowest) return below;
-    const aboveMenu = selection.top - menu - gap - height;
-    return selection.bottom <= visible.bottom && aboveMenu >= highest ? aboveMenu : lowest;
-  }
-  const belowMenu = selection.bottom + handle + menu;
-  if (belowMenu <= lowest) return Math.max(highest, belowMenu);
-  // The menu takes the last room under the text, or without that room lies over its middle.
-  return selection.bottom + menu <= visible.bottom ? highest : lowest;
+  const lowest = end - gap - height;
+  const menuMayBeBelow = menuBelow || selection.top - visible.top < menu;
+  const below = selection.bottom + handle + (menuMayBeBelow ? menu : 0);
+  if (below <= lowest) return Math.max(highest, below);
+  const aboveMenu = selection.top - menu - gap - height;
+  // With the end out of view, the lowest place is nearer, unless the menu is there.
+  if (aboveMenu >= highest && (selection.bottom <= end || selection.top > lowest))
+    return Math.min(aboveMenu, lowest);
+  // The menu goes under the end of the text, over the lowest place.
+  const menuFitsBelow = menuMayBeBelow && selection.bottom + menu <= visible.bottom;
+  return menuFitsBelow && selection.bottom < lowest + height ? highest : lowest;
 }
