@@ -115,10 +115,11 @@ moving it over only when a side needs the room; the title bar holds no title. Ea
 desktop chat has one compact header row at the top of its reading column. It starts
 with the project icon and name, which open Project Chat, then the session title and
 any other steps of its ownership path. In Project Chat the pinned topic or to-do
-heading joins that row after the project, keeping its checkbox and actions; without
-one the project stands alone, and while the chat shows one to-do its bar names the
-project instead. The row stays while the transcript scrolls or loads. Headings and
-titles keep to one line and truncate, shortening the project name before a session
+heading joins that row after the project, keeping its checkbox and actions. It moves
+there in one short step before it would reach the project name, so it rests either below
+the row or in line with the name; without a heading the project stands alone, and while
+the chat shows one to-do its bar names the project instead. The row stays while
+the transcript scrolls or loads. Headings and titles keep to one line and truncate, shortening the project name before a session
 title, with the full text in the tooltip. This is the only place the title appears:
 tool companions and the composer do not repeat it. While Code or
 Browser hides the chat, the tool pane's header shows the path; when a side chat or

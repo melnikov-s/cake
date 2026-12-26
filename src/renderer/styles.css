@@ -51,6 +51,56 @@
   initial-value: 0%;
 }
 
+/* How far a heading's list position is below the top, in pixels, and how much of that it has
+   moved up to join the header row. */
+@property --heading-top {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --heading-dock {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+/* A heading rests either below the project name or in line after it. On the way it first moves
+   right, clear of the name, then up. The inset follows from the remaining distance, so the two
+   cannot meet at any scroll position or speed. useHeadingDock sets the position. */
+.transcript-heading {
+  --heading-top: 100;
+  --heading-dock: 0;
+  --heading-inset: calc(
+    (var(--chat-identity-width, 0px) + 6px) *
+      clamp(
+        0,
+        (var(--chat-identity-height, 0) + 12 - var(--heading-top) * (1 - var(--heading-dock))) / 12,
+        1
+      )
+  );
+  translate: 0 calc(var(--heading-top) * var(--heading-dock) * -1px);
+  transition: --heading-dock 200ms ease-in-out;
+}
+
+/* Opaque, so the heading it replaces does not show through. */
+.transcript-heading[data-docked] {
+  --heading-dock: 1;
+  background-color: var(--background);
+}
+
+/* The list makes only the pinned heading's container sticky. */
+[style*="position: sticky"] .transcript-heading {
+  --heading-top: 0 !important;
+  --heading-dock: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transcript-heading {
+    transition: none;
+  }
+}
+
 /* The shell's splitter overlaps the chat edge by 4px; keep the native scrollbar
    clear of it. The left edge mirrors the right gutter so transcript content stays
    centered in the window, under the centered composer. */

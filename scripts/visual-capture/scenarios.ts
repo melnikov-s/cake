@@ -4432,12 +4432,13 @@ const stickyTaskHeadings: VisualCaptureScenario = {
       "Improve project navigation and preserve very-long-unbroken-workspace-identifiers-without-clipping-the-transcript";
     await writeFile(file, JSON.stringify(application));
     const texts: string[] = [];
-    const taskIds: (string | null)[] = [];
-    for (const [name, count, todoId] of [
+    const subjects: (string | { topic: string } | null)[] = [];
+    for (const [name, count, subject] of [
       ["Startup", 12, todos[0].id],
       ["Navigation", 8, todos[1].id],
       ["General", 4, null],
       ["Startup return", 2, todos[0].id],
+      ["Release", 3, { topic: "Release checklist" }],
     ] as const) {
       for (let i = 1; i <= count; i++) {
         texts.push(`${name} checkpoint ${i}.`);
@@ -4448,11 +4449,11 @@ const stickyTaskHeadings: VisualCaptureScenario = {
               `${name} finding ${i}.${paragraph + 1}. The transcript keeps its existing message identity and task context while the reader reviews this section. Navigation and keyboard actions remain available.`,
           ).join("\n\n"),
         );
-        taskIds.push(todoId);
+        subjects.push(subject);
       }
     }
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    await seedPermanentChat(paths.cakeHome, dialogue(texts, taskIds), { project: paths.project });
+    await seedPermanentChat(paths.cakeHome, dialogue(texts, subjects), { project: paths.project });
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
