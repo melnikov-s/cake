@@ -7,6 +7,7 @@ import {
   PROJECT_TODO_AUTO_COMPLETION_RULE,
   PROJECT_TODO_CREATION_RULE,
 } from "../../../src/contracts/projects/project-todos";
+import { createCakeBrowserOperations } from "../../../src/domain/browser/cake-browser-operations";
 import { createGlobalControlOperations } from "../../../src/domain/application/cake-global-control-operations";
 import { createAgentControlOperations } from "../../../src/domain/subagents/cake-subagent-operations";
 import { createMessageOperations } from "../../../src/domain/conversations/cake-message-operations";
@@ -16,6 +17,7 @@ import { createCakeChatWorktreeOperations } from "../../../src/domain/worktrees/
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { coreChatOperations } from "../../../src/services/agent/runtime/core-chat-operations";
+import browserPrompt from "../../../src/services/agent/runtime/prompts/browser.md?raw";
 import { chatMemoryInstructions } from "../../../src/contracts/cake-chats/chat-memory-prompt";
 import { presetGuidance } from "../../../src/contracts/model-presets/preset-context";
 
@@ -244,6 +246,25 @@ describe("core coordinator calling reference", () => {
       .definitions()
       .map((definition) => ({ ...definition, available: () => false }));
     expect(coreChatOperations(new CakeOperationRegistry(hidden))).toBe("");
+  });
+
+  it("explains operating websites only with the browser commands, whose calls it shows correctly", async () => {
+    const cdp = vi.fn(async () => ({ status: "completed" as const, value: null }));
+    const browser = createCakeBrowserOperations({ enter: async () => undefined, cdp, events: cdp });
+    expect(coreChatOperations(new CakeOperationRegistry(browser))).toBe(browserPrompt.trim());
+    expect(reference).not.toContain("## Websites");
+
+    const registry = new CakeOperationRegistry(browser);
+    const context = { signal: new AbortController().signal, toolCallId: "browser", runtime: {} };
+    expect(browserPrompt).toContain("browser.enter {}");
+    await registry.invoke({ command: "browser.enter", input: {} }, context);
+    expect(browserPrompt).toContain('browser.cdp {method:"Page.navigate", params:{url}}');
+    const params = { url: "https://example.com" };
+    await registry.invoke(
+      { command: "browser.cdp", input: { method: "Page.navigate", params } },
+      context,
+    );
+    expect(cdp).toHaveBeenCalledWith("Page.navigate", params, expect.any(AbortSignal), undefined);
   });
 
   it("uses changed registered requiredness, literal values and local refs without another handwritten schema", () => {

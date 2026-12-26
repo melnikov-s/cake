@@ -654,7 +654,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
               `Your messaging address is ${target.sessionId}. Your history and memory belong only to this project; global Cake Chat is a separate conversation at cake-chat.`,
               "Stay in this project; ask before forwarding elsewhere. Delegate with this root as projectPath/workspacePath.",
-              "VS Code/Terminal use this root; Browser belongs to this chat. Keep discussion primary.",
+              "VS Code/Terminal use this root. Keep discussion primary.",
               "Chats have separate memories; share focused requests/refs, not whole histories or repeated relays.",
               owningProjectChat && projectChatAutoMergePrompt(current),
               owningProjectChat &&

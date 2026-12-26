@@ -47,9 +47,9 @@ export function createCakeBrowserOperations(control: BrowserControl): CakeOperat
       topic: "browser",
       summary: "Enter browser",
       guidance: [
-        "Use Browser Mode to run, inspect, and interact with web applications while the user watches. The Chromium view is on the desktop even when this session runs on a remote backend.",
+        "Opens this conversation's browser view, for websites and for web applications you are building. The Chromium view is on the desktop even when this session runs on a remote backend.",
         "Desktop localhost is desktop-local. For a backend-loopback development service, the desktop user enters backend://localhost:<port>/ in the Browser address; the resulting isolated preview URL can then be inspected with CDP.",
-        "The embedded browser has a persistent Cake profile, so cookies and site storage survive restarts.",
+        "All conversations share one persistent Cake profile, so a site the user signed in to stays signed in across conversations and restarts.",
       ],
       inputSchema: browserEnterInputSchema,
       examples: [{}],
@@ -93,7 +93,9 @@ export function createCakeBrowserOperations(control: BrowserControl): CakeOperat
       guidance: [
         "This is unrestricted raw CDP. Use any domain and method supported by the embedded Chromium version.",
         "Enable a CDP domain before relying on its events or domain-specific state.",
-        "Runtime.evaluate may execute arbitrary JavaScript in the loaded page.",
+        "Runtime.evaluate may execute arbitrary JavaScript in the loaded page: read text and links, find an element's position, or click it.",
+        "When a site ignores scripted clicks or typing, send real input with Input.dispatchMouseEvent and Input.insertText.",
+        "After each step, read the page or take a screenshot before the next. Links that open a new window load in the same view.",
         "Page.captureScreenshot is returned as image content rather than a large JSON string.",
         "CDP has a 30s native deadline. Set timeoutMs (1–600000ms) for a shorter budget or a deliberate long evaluation/wait; Cake calls are always capped at 5 minutes. Earlier cancellation and Chromium deadlines still apply.",
         "Expiry/abort detaches the debugger, cancelling other pending commands and resetting enabled domains. Page side effects may already have happened: do not automatically retry.",

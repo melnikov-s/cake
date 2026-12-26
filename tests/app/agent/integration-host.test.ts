@@ -16,6 +16,7 @@ import {
   PreparedAgentHost,
   refreshIntegrationHost,
 } from "../../../src/services/agent/runtime/agent-resources";
+import browserPrompt from "../../../src/services/agent/runtime/prompts/browser.md?raw";
 import { resolveCakeModelSelection } from "../../../src/domain/model-presets/cake-model-selection";
 import { Git } from "../../../src/services/git/Git";
 
@@ -353,6 +354,67 @@ it.effect.each([
       ]);
     }
   }),
+);
+
+it.effect.each([
+  { name: "Project Session", browser: true, tools: true, runtime: {}, told: true },
+  { name: "session without a desktop browser", browser: false, tools: true, runtime: {} },
+  { name: "session whose integration has no tools", browser: true, tools: false, runtime: {} },
+  {
+    name: "automation run",
+    browser: false,
+    tools: true,
+    runtime: { allowedCakeOperations: ["session.info"], additionalSystemPrompt: "Automation." },
+  },
+  {
+    name: "project investigator",
+    browser: false,
+    tools: true,
+    runtime: { auxiliary: true, projectInvestigation: true, allowedCakeOperations: [] },
+  },
+  {
+    name: "general researcher",
+    browser: false,
+    tools: true,
+    runtime: { auxiliary: true, isolatedSystemPrompt: "Research.", allowedCakeOperations: [] },
+  },
+])(
+  "explains operating websites exactly when the agent has the browser commands: $name",
+  ({ browser, tools, runtime, told = false }) =>
+    Effect.gen(function* () {
+      const cwd = yield* directory();
+      const completed = async () => ({ status: "completed" as const, value: null });
+      const host = yield* makeIntegrationHost(
+        {
+          runtime: {
+            cwd,
+            agentDir: join(cwd, "agent"),
+            sessionId: "caller",
+            ...runtime,
+            ...(browser
+              ? {
+                  browserControl: {
+                    enter: async () => undefined,
+                    cdp: completed,
+                    events: completed,
+                  },
+                }
+              : null),
+          },
+        },
+        { ...integration, capabilities: { tools } },
+      );
+      const cake = host.tools?.find((tool) => tool.name === "cake");
+      const topics = cake ? yield* Effect.promise(() => cake.execute({})) : "";
+      expect(String(topics).includes("browser —")).toBe(told);
+      const { instructions } = yield* Effect.promise(() => host.resources());
+      expect(instructions.split(browserPrompt.trim())).toHaveLength(told ? 2 : 1);
+      // Pi appends these fragments itself, instead of reading the host's resources.
+      const fragments = yield* Effect.promise(
+        () => PreparedAgentHost.access(host)?.fragments() ?? Promise.reject(new Error("No access")),
+      );
+      expect(fragments.sections.join("\n").includes(browserPrompt.trim())).toBe(told);
+    }),
 );
 
 const question = {

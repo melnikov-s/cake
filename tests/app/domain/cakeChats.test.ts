@@ -15,6 +15,8 @@ import { Context, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { describe, expect, vi } from "vitest";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
+import { coreChatOperations } from "../../../src/services/agent/runtime/core-chat-operations";
+import browserPrompt from "../../../src/services/agent/runtime/prompts/browser.md?raw";
 import * as chatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as metadata from "../../../src/domain/cake-chats/cakeChatMetadata";
 import { configureCakeSessionRuntime } from "../../../src/layers/CakeOperations";
@@ -641,6 +643,61 @@ describe("permanent Cake Chat", () => {
       }).pipe(Effect.provide(f.layer));
     },
   );
+  it.effect.each([
+    { name: "Project Chat", project: true, sideChat: false },
+    { name: "Project Chat side chat", project: true, sideChat: true },
+    { name: "global Cake Chat", project: false, sideChat: false },
+    { name: "global Cake Chat side chat", project: false, sideChat: true },
+  ])("tells the $name once that it can operate websites", ({ project, sideChat }) => {
+    const f = fixture();
+    f.setState({
+      ...defaultApplicationState(),
+      projects: [
+        {
+          path: "/zombies",
+          name: "zombies",
+          addedAt: "2026-01-01T00:00:00.000Z",
+          lastOpenedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    return Effect.gen(function* () {
+      const sessionId = project
+        ? chatLocations.projectChatSessionId("/zombies")
+        : CAKE_CHAT_SESSION_ID;
+      const { runtime } = yield* acquireOptions({
+        configuration: {
+          ...configuration,
+          location: yield* chatLocations.resolve(location, sessionId),
+        },
+        target: { sessionId, tools: cakeChatControlTools() },
+        newSession: false,
+        ...(sideChat ? { sideChatSessionId: cakeChatSideChatSessionId(1) } : null),
+      });
+      const operations = configureCakeSessionRuntime({
+        ...runtime,
+        onEvent: () => undefined,
+      }).coordinator?.operations({
+        sessionId,
+        resolveModel: () => ({
+          provider: "p",
+          modelId: "m",
+          thinkingLevel: "off",
+          fastMode: false,
+        }),
+        setModel: async () => undefined,
+        info: async () => ({}),
+        usage: async () => ({}),
+        contextStatus: async () => ({}),
+      });
+      const prompt = [
+        coreChatOperations(new CakeOperationRegistry(operations ?? [])),
+        runtime.cakeChatSystemPrompt?.(sideChat ? "side-chat" : undefined, { fixed: true }),
+      ].join("\n\n");
+      expect(prompt.split(browserPrompt.trim())).toHaveLength(2);
+      expect(prompt).not.toContain("Browser belongs to this chat");
+    }).pipe(Effect.provide(f.layer));
+  });
   it.effect(
     "keeps live Project Chat instructions local and scopes tools to the registered project",
     () => {

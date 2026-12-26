@@ -1,5 +1,6 @@
 import { integrationModelGuidance } from "../../../contracts/model-presets/cake-model-selection";
 import type { CakeOperationRegistry } from "./cake-operation-registry";
+import browserPrompt from "./prompts/browser.md?raw";
 
 /** Curate common options, never copy their schemas or advertise unregistered controls. */
 export function coreChatOperations(operations: CakeOperationRegistry): string {
@@ -72,11 +73,16 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
     );
   add("widgets.detach");
   add("widgets.attachments");
-  return lines.length
-    ? [
-        "## Core chat operations",
-        "Use directly: cake({command,input}). Calling sketches: ? = optional; other keys required. Exact returned IDs/revisions only. Advanced options/specialists stay behind help.",
-        ...lines,
-      ].join("\n")
-    : "";
+  return [
+    ...(lines.length
+      ? [
+          [
+            "## Core chat operations",
+            "Use directly: cake({command,input}). Calling sketches: ? = optional; other keys required. Exact returned IDs/revisions only. Advanced options/specialists stay behind help.",
+            ...lines,
+          ].join("\n"),
+        ]
+      : []),
+    ...(operations.operationReference("browser.cdp") ? [browserPrompt.trim()] : []),
+  ].join("\n\n");
 }

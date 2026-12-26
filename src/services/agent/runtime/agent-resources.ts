@@ -20,6 +20,8 @@ import { renderPromptTemplate } from "./prompt-template";
 import projectPromptTemplate from "./prompts/project.md?raw";
 import { cakeLinkForms } from "../../../contracts/conversations/cake-link";
 import commonPromptTemplate from "./prompts/common.md?raw";
+import browserPrompt from "./prompts/browser.md?raw";
+import type { BrowserControl } from "../../../contracts/browser/browser-agent-control";
 
 export interface AgentResourceOptions {
   cwd: string;
@@ -31,6 +33,8 @@ export interface AgentResourceOptions {
   worktreeLanding?: "merge" | "pull-request";
   projectInvestigation?: boolean;
   allowMutations?: boolean;
+  /** Present only for agents that have the browser commands. */
+  browserControl?: BrowserControl;
 }
 
 export const section = (name: string, text?: string) =>
@@ -66,13 +70,16 @@ export async function prepareAgentResources(
     section(
       "cake_system_prompt",
       docs &&
-        renderPromptTemplate(projectPromptTemplate, {
-          commonPrompt: renderPromptTemplate(commonPromptTemplate, {
-            cakeLinkForms,
-            settingsFilePolicy: "Never edit settings files.",
+        [
+          renderPromptTemplate(projectPromptTemplate, {
+            commonPrompt: renderPromptTemplate(commonPromptTemplate, {
+              cakeLinkForms,
+              settingsFilePolicy: "Never edit settings files.",
+            }),
+            cakeDocsDirectory: docs,
           }),
-          cakeDocsDirectory: docs,
-        }),
+          ...(options.browserControl ? [browserPrompt.trim()] : []),
+        ].join("\n\n"),
     ),
     section("session_instructions", options.additionalSystemPrompt),
     section(

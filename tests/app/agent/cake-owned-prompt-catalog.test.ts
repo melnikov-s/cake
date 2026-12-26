@@ -5,6 +5,7 @@ import { defaultCakePrompts } from "../../../src/contracts/application/cake-prom
 
 const promptDirectory = new URL("../../../src/services/agent/runtime/prompts/", import.meta.url);
 const roleTemplates = [
+  "browser.md",
   "cake-chat.md",
   "common.md",
   "general-research.md",
