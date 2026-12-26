@@ -70,7 +70,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
         </IconButton>
       </div>
       <div
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-safe-3"
         aria-label="Session conversations"
       >
         {mine ? (

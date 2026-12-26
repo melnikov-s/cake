@@ -315,7 +315,7 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
           )}
           <div
             data-canvas-chrome
-            className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border/75 bg-popover/90 p-1.5 shadow-xl backdrop-blur-xl"
+            className="absolute bottom-[max(1.5rem,calc(var(--safe-bar)+0.5rem))] left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border/75 bg-popover/90 p-1.5 shadow-xl backdrop-blur-xl"
           >
             <IconButton tooltip="Search Canvas" onClick={() => setSearching(true)}>
               <SearchIcon />
@@ -336,7 +336,7 @@ export const CanvasWorkspace = observer(function CanvasWorkspace({
           </div>
         </div>
         <div
-          className="pointer-events-none absolute top-4 right-4 z-60 text-xs text-muted-foreground"
+          className="pointer-events-none absolute top-4 right-[calc(1rem+var(--safe-right))] z-60 text-xs text-muted-foreground"
           role="status"
         >
           {status}

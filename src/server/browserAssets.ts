@@ -15,7 +15,22 @@ const contentTypes = new Map([
   ["ttf", "font/ttf"],
   ["png", "image/png"],
   ["svg", "image/svg+xml"],
+  ["webmanifest", "application/manifest+json"],
 ]);
+
+/** What a phone loads to add Cake to its Home Screen, and nothing else at the build's root. */
+const homeScreenRoutes = new Set([
+  "/manifest.webmanifest",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
+]);
+
+/** Safari and Android ask for these without a session, also from the sign-in page. They hold only
+ * Cake's name and icon. Exact routes: everything else needs sign-in. */
+export const isPublicBrowserAsset = (method: string | undefined, url: string | undefined) =>
+  (method === "GET" || method === "HEAD") && url !== undefined && homeScreenRoutes.has(url);
 
 export interface BrowserAsset {
   readonly body: Uint8Array;
@@ -23,7 +38,7 @@ export interface BrowserAsset {
 }
 
 /** Immutable, bounded build inventory. Requests never read a caller-selected filesystem path.
- * Only the entry and emitted assets are public;
+ * Only the entry, the Home Screen files and emitted assets are served;
  * source maps and arbitrary files are excluded.
  */
 export const loadBrowserAssets = Effect.fn("BrowserAssets.load")(function* (directory: string) {
@@ -53,6 +68,9 @@ export const loadBrowserAssets = Effect.fn("BrowserAssets.load")(function* (dire
         assets.set(route, { body, contentType });
       };
       await add("/", join(root, "index.html"));
+      for (const entry of await readdir(root, { withFileTypes: true }))
+        if (entry.isFile() && homeScreenRoutes.has(`/${entry.name}`))
+          await add(`/${entry.name}`, join(root, entry.name));
       for (const entry of await readdir(join(root, "assets"), { withFileTypes: true })) {
         if (!entry.isFile() || !/^[a-zA-Z0-9_.-]+$/.test(entry.name)) continue;
         await add(`/assets/${entry.name}`, join(root, "assets", entry.name));

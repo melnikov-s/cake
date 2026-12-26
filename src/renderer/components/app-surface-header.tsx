@@ -23,8 +23,8 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
         // The rail already covers part of the window controls; only the rest needs clearing here.
         "relative box-content flex h-title-bar min-w-0 items-center justify-between overflow-hidden border-b pr-5 pl-[max(1.25rem,calc(var(--window-controls-width,0px)-var(--project-rail-width,0px)))] [app-region:drag]",
         applicationView
-          ? "border-hairline-subtle phone:px-1"
-          : "border-transparent pr-12 phone:pr-1 phone:pl-13",
+          ? "border-hairline-subtle phone:pr-[calc(0.25rem+var(--safe-right))] phone:pl-[calc(0.25rem+var(--safe-left))]"
+          : "border-transparent pr-12 phone:pr-[calc(0.25rem+var(--safe-right))] phone:pl-[calc(3.25rem+var(--safe-left))]",
       )}
     >
       <div className="flex w-0 min-w-0 flex-1 items-center gap-3">

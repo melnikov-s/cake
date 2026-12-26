@@ -12,7 +12,7 @@ export const TodoArchiveBar = observer(function TodoArchiveBar({
 }) {
   const { archive } = store;
   return (
-    <div className="border-t border-hairline-subtle px-2.5 py-1.5 text-xs text-muted-foreground">
+    <div className="border-t border-hairline-subtle px-2.5 pt-1.5 pb-[max(0.375rem,var(--safe-bar))] text-xs text-muted-foreground">
       {archive.error && (
         <Callout variant="error" role="alert">
           {archive.error}

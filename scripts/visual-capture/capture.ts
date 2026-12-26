@@ -10,6 +10,7 @@ import {
   prepareBrowserVisual,
   seedBrowserVisual,
 } from "./browser-scenarios.ts";
+import { captureHomeScreen, homeScreenViewport, simulateHomeScreen } from "./home-screen.ts";
 import type { VisualCaptureOptions } from "./arguments.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
@@ -285,13 +286,18 @@ async function captureBrowserPage(
               `${options.engine === "webkit" ? "iPhone 15" : "Galaxy S24"}${options.width > options.height ? " landscape" : ""}`
             ]
           : {}),
-        viewport: { width: options.width, height: options.height },
+        viewport: options.homeScreen
+          ? homeScreenViewport(options)
+          : { width: options.width, height: options.height },
         colorScheme: options.theme,
       });
       const page = await context.newPage();
+      if (options.homeScreen) await simulateHomeScreen(page, options);
       await page.goto(origin);
       await prepareBrowserVisual(page, scenario, options.state);
-      return await page.screenshot({ animations: "disabled", type: "png", scale: "css" });
+      return options.homeScreen
+        ? await captureHomeScreen(page, options)
+        : await page.screenshot({ animations: "disabled", type: "png", scale: "css" });
     } finally {
       await browser.close();
     }

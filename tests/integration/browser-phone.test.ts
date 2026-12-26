@@ -413,7 +413,8 @@ it.each([320, 360, 384, 390, 412])(
             });
             await browserExpect(rail).toBeHidden();
             await browserRail(page, { tap: true });
-            await browserExpect(rail).toBeVisible();
+            // It is visible while it still slides in.
+            await browserExpect.poll(async () => (await rail.boundingBox())?.x).toBe(0);
             expect(await phoneLayoutProblems(page)).toEqual([]);
             // A tap beside the drawer closes it.
             await page.touchscreen.tap(width - 10, 400);

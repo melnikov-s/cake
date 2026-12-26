@@ -471,6 +471,10 @@ export async function preparePhoneScreen(page: Page, state: string) {
     if (state === "keyboard") {
       // Space left above an iPhone keyboard and its suggestion bar; not a real OS keyboard.
       const viewport = page.viewportSize()!;
+      // iOS keeps the layout viewport's height, which is how the app knows about the keyboard.
+      await page.evaluate((height) => {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      }, viewport.height);
       await page.setViewportSize({
         width: viewport.width,
         height: viewport.width > viewport.height ? 320 : viewport.height - 336,

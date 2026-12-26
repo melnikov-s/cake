@@ -325,6 +325,56 @@
   }
 }
 
+/* The screen's edges under the camera cutout, rounded corners and home indicator. In a browser tab
+   #root keeps clear of them. Opened from a phone's Home Screen, surfaces reach the edges instead,
+   and each keeps its own controls and last line clear with these. */
+:root {
+  --safe-top: 0px;
+  --safe-right: 0px;
+  --safe-bottom: 0px;
+  --safe-left: 0px;
+
+  @media (display-mode: standalone) {
+    @variant phone {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+    }
+  }
+}
+
+/* #root always keeps clear of the top. The keyboard covers the home indicator. */
+#root {
+  --safe-top: 0px;
+
+  &[data-keyboard-open] {
+    --safe-bottom: 0px;
+  }
+}
+
+/* For bars of controls at the bottom: just above the home indicator, not the whole area that
+   scrolled text keeps clear of. */
+:root,
+#root {
+  --safe-bar: min(var(--safe-bottom), max(1.125rem, calc(var(--safe-bottom) * 0.65)));
+}
+
+/* Spacing below the last line of a scroll area, on top of the safe area. */
+@utility pb-safe-* {
+  padding-bottom: calc(var(--spacing) * --value(integer) + var(--safe-bottom));
+}
+
+/* A surface that reaches both sides of the screen, with its content clear of them. */
+@utility safe-x {
+  padding-inline: var(--safe-left) var(--safe-right);
+
+  & > * {
+    --safe-left: 0px;
+    --safe-right: 0px;
+  }
+}
+
 /* iOS zooms the page when a focused field's text is smaller than 16px. */
 :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select) {
   @variant touch {
@@ -446,6 +496,14 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+  /* Opened from the Home Screen, the phone draws its status bar on the page's background, right
+     above the title bar. */
+  @media (display-mode: standalone) {
+    html[data-host="browser"],
+    html[data-host="browser"] body {
+      background: var(--chassis);
+    }
   }
   small {
     font-size: var(--text-xs);

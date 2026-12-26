@@ -118,7 +118,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
     />
   ) : undefined;
   return (
-    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] phone:block phone:overflow-y-auto">
+    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] phone:block phone:overflow-y-auto phone:pb-(--safe-bottom)">
       <header
         className={cn(
           "border-b border-border/65 bg-background/60 px-5 py-3",

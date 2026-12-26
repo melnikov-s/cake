@@ -84,7 +84,7 @@ export function WorkspaceHeader({
         "flex min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-hairline-subtle",
         compact
           ? "box-content h-title-bar gap-3 px-5 [app-region:drag]"
-          : "h-11 px-3.5 phone:gap-0 phone:px-2",
+          : "h-11 px-3.5 phone:gap-0 phone:pr-[calc(0.5rem+var(--safe-right))] phone:pl-[calc(0.5rem+var(--safe-left))]",
       )}
     >
       {titleLeading}

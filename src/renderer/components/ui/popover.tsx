@@ -18,6 +18,7 @@ import { IconButton, type IconButtonProps } from "./icon-button";
 import { NumberedIconButton, type NumberedIconButtonProps } from "./numbered-icon-button";
 import { cn } from "@/lib/utils";
 import { registerFullscreenEscapeOverlay } from "@/lib/fullscreen-escape";
+import { safeViewport } from "@/lib/safe-viewport";
 
 import { NavigationRailContext } from "./navigation-rail-context";
 
@@ -212,11 +213,12 @@ export function PopoverContent({
         ? (anchor.closest<HTMLElement>("[data-popover-boundary]") ?? inheritedBoundaryRef?.current)
         : null;
     const rect = boundaryElement?.getBoundingClientRect();
+    const safe = safeViewport();
     const bounds = {
-      left: Math.max(0, rect?.left ?? 0),
-      top: Math.max(0, rect?.top ?? 0),
-      right: Math.min(window.innerWidth, rect?.right ?? window.innerWidth),
-      bottom: Math.min(window.innerHeight, rect?.bottom ?? window.innerHeight),
+      left: Math.max(safe.left, rect?.left ?? 0),
+      top: Math.max(safe.top, rect?.top ?? 0),
+      right: Math.min(safe.right, rect?.right ?? window.innerWidth),
+      bottom: Math.min(safe.bottom, rect?.bottom ?? window.innerHeight),
     };
     const next = calculatePopoverPosition(
       anchorPoint
@@ -438,7 +440,7 @@ export function PopoverContent({
       data-chat-picker-preview={preview ? "" : undefined}
       data-state={open ? "open" : "closed"}
       className={cn(
-        "fixed z-50 max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] overflow-auto rounded-lg border border-border/85 bg-popover/95 p-2.5 text-popover-foreground shadow-xl ring-1 ring-black/5 dark:ring-white/10 backdrop-blur-xl",
+        "fixed z-50 max-h-[calc(100vh-16px-var(--safe-top)-var(--safe-bottom))] max-w-[calc(100vw-16px-var(--safe-left)-var(--safe-right))] overflow-auto rounded-lg border border-border/85 bg-popover/95 p-2.5 text-popover-foreground shadow-xl ring-1 ring-black/5 dark:ring-white/10 backdrop-blur-xl",
         !open && "pointer-events-none",
         className,
       )}

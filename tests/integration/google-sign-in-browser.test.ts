@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,7 @@ const setup = Effect.fn("GoogleSignInBrowserTest.setup")(function* () {
   yield* Effect.promise(async () => {
     await mkdir(join(directory, "assets"));
     await writeFile(join(directory, "index.html"), "<!doctype html><body>Private Cake");
+    await cp("src/renderer/public", directory, { recursive: true });
   });
   const callbacks: { origin?: string; site?: string }[] = [];
   const google = {
@@ -198,6 +199,57 @@ it.live.each([
       expect(f.tab.url()).toBe(`${f.origin}/`);
       expect(f.callbacks).toEqual([{ origin: "null", site }]);
       expect(await f.signedIn()).toBe(true);
+    });
+  }),
+);
+
+it.live("offers the Home Screen app from the sign-in and failure pages", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    yield* Effect.promise(async () => {
+      const blocked: string[] = [];
+      f.tab.on("console", (message) => {
+        if (/content security policy/i.test(message.text())) blocked.push(message.text());
+      });
+      const devtools = await f.tab.context().newCDPSession(f.tab);
+      const heading = f.tab.getByRole("heading", { level: 1 });
+      const installable = async () => {
+        const { url, data, errors } = await devtools.send("Page.getAppManifest");
+        expect({ url, errors }).toEqual({ url: `${f.origin}/manifest.webmanifest`, errors: [] });
+        const { name, display, start_url, scope, icons } = JSON.parse(data ?? "");
+        expect({ name, display, start_url, scope }).toEqual({
+          name: "Cake",
+          display: "standalone",
+          start_url: "/",
+          scope: "/",
+        });
+        const sources = [
+          "/apple-touch-icon.png",
+          ...icons.map((icon: { src: string }) => icon.src),
+        ];
+        const widths = await f.tab.evaluate(
+          (sources) =>
+            Promise.all(
+              sources.map(async (source) => {
+                const image = new Image();
+                image.src = source;
+                await image.decode();
+                return image.naturalWidth;
+              }),
+            ),
+          sources,
+        );
+        expect(widths).toEqual([180, 192, 512, 512]);
+      };
+      await f.tab.goto(f.origin);
+      await browserExpect(heading).toHaveText("Sign in to Cake");
+      await installable();
+      f.google.email = "stranger@example.com";
+      await f.signIn();
+      await browserExpect(heading).toHaveText("This account can’t open Cake");
+      await installable();
+      expect(blocked).toEqual([]);
+      expect(await f.signedIn()).toBe(false);
     });
   }),
 );

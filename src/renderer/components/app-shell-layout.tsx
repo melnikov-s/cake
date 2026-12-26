@@ -144,7 +144,7 @@ export const AppShellLayout = observer(function AppShellLayout({
           <div
             data-slot="workspace-native-header"
             // The mode switcher is centered on the window until a side needs the room.
-            className="relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)] phone:grid-cols-[minmax(0,1fr)_max-content_max-content] items-center border-b border-transparent [app-region:drag]"
+            className="safe-x relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)] phone:grid-cols-[minmax(0,1fr)_max-content_max-content] items-center border-b border-transparent [app-region:drag]"
           >
             <div
               data-slot="header-safe-inset"
@@ -186,6 +186,8 @@ export const AppShellLayout = observer(function AppShellLayout({
                 data-slot="workspace-surface"
                 className={cn(
                   "flex h-full min-h-0 min-w-0 flex-col",
+                  // The Canvas reaches the screen's sides itself.
+                  workspaceMode !== "canvas" && "safe-x",
                   !applicationView &&
                     !workspaceMode &&
                     "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
@@ -247,7 +249,7 @@ export const AppShellLayout = observer(function AppShellLayout({
         {phone && !applicationView && (
           <div
             data-slot="shell-navigation-controls"
-            className="absolute left-1 top-0 z-40 flex h-title-bar items-center"
+            className="absolute left-[calc(0.25rem+var(--safe-left))] top-0 z-40 flex h-title-bar items-center"
           >
             <IconButton
               data-slot="shell-navigation-toggle"
@@ -262,7 +264,7 @@ export const AppShellLayout = observer(function AppShellLayout({
         {!applicationView && !shell.applicationSurface && (
           <div
             data-slot="shell-workspace-controls"
-            className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 phone:right-1 [app-region:no-drag]"
+            className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 phone:right-[calc(0.25rem+var(--safe-right))] [app-region:no-drag]"
           >
             <span
               aria-hidden="true"

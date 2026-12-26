@@ -69,7 +69,8 @@ export function FullscreenSurface({
     <main
       className={cn(
         "flex h-full min-h-0 flex-1 justify-center overflow-auto px-8 py-8 max-[620px]:px-4 max-[620px]:py-5",
-        mode === "canvas" && "overflow-hidden p-0 max-[620px]:p-0",
+        mode !== "canvas" && "phone:pb-safe-5",
+        mode === "canvas" && "overflow-hidden p-0 max-[620px]:p-0 phone:pb-(--safe-bottom)",
         mode === "dialog" && "items-center p-6",
       )}
     >
@@ -94,7 +95,7 @@ export function FullscreenSurface({
       ref={surfaceRef}
       data-transcript-selection-owner={transcript?.selectionOwnerId}
       className={cn(
-        "inset-0 z-45 flex flex-col bg-background text-foreground motion-safe:animate-fade-in",
+        "safe-x inset-0 z-45 flex flex-col bg-background text-foreground motion-safe:animate-fade-in",
         viewport ? "absolute" : "fixed",
         mode === "dialog" && "bg-background/85 backdrop-blur-md",
       )}

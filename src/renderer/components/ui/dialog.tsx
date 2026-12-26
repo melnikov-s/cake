@@ -37,7 +37,7 @@ export const DialogBackdrop = forwardRef<HTMLDivElement, DialogBackdropProps>(
           if (e.target === e.currentTarget) onClose?.();
         }}
         className={cn(
-          "fixed inset-0 z-50 grid place-items-center bg-black/25 dark:bg-black/45 p-6 backdrop-blur-[2px] motion-safe:animate-fade-in phone:p-2",
+          "fixed inset-0 z-50 grid place-items-center bg-black/25 dark:bg-black/45 p-6 backdrop-blur-[2px] motion-safe:animate-fade-in phone:pt-[max(0.5rem,var(--safe-top))] phone:pr-[max(0.5rem,var(--safe-right))] phone:pb-[max(0.5rem,var(--safe-bottom))] phone:pl-[max(0.5rem,var(--safe-left))]",
           className,
         )}
         {...props}
@@ -55,7 +55,7 @@ export const DialogContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivEl
       <div
         ref={ref}
         className={cn(
-          "w-full max-w-[34rem] rounded-xl border border-border/85 bg-card/95 p-5 text-card-foreground shadow-2xl ring-1 ring-black/5 dark:ring-white/10 backdrop-blur-xl motion-safe:animate-dialog-enter phone:max-h-[calc(100dvh-1rem)] phone:min-w-0 phone:overflow-y-auto phone:p-4",
+          "w-full max-w-[34rem] rounded-xl border border-border/85 bg-card/95 p-5 text-card-foreground shadow-2xl ring-1 ring-black/5 dark:ring-white/10 backdrop-blur-xl motion-safe:animate-dialog-enter phone:max-h-[calc(100dvh-max(0.5rem,var(--safe-top))-max(0.5rem,var(--safe-bottom)))] phone:min-w-0 phone:overflow-y-auto phone:p-4",
           className,
         )}
         {...props}

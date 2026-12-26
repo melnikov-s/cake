@@ -27,7 +27,7 @@ export const AutomationNotes = observer(function AutomationNotes({
   return (
     <section
       ref={setScroller}
-      className="min-h-0 flex-1 space-y-3 overflow-auto px-8 py-4"
+      className="min-h-0 flex-1 space-y-3 overflow-auto px-8 py-4 pb-safe-4"
       aria-label="Automation notes"
     >
       {store.error && !store.readingMore && (

@@ -24,6 +24,24 @@ it("uses the same colors as Cake's light and dark themes", () => {
   }
 });
 
+it("can be added to the Home Screen like the app's own page", () => {
+  const tags = (html: string) =>
+    [...html.matchAll(/<(?:link|meta)\b[^>]*>/g)]
+      .map(([tag]) => tag.replace(/\s*\/?>$/, ">").replace(/\s+/g, " "))
+      .filter((tag) => /manifest|apple-|web-app/.test(tag));
+  const app = tags(readFileSync("src/renderer/browser/index.html", "utf8"));
+  expect(app).toHaveLength(6);
+  for (const { html, contentSecurityPolicy } of [login(), failurePage("rejected")]) {
+    expect(tags(html)).toEqual(app);
+    for (const theme of ["light", "dark"] as const)
+      expect(html).toContain(
+        `<meta name="theme-color" media="(prefers-color-scheme: ${theme})" content="${signInPageColors[theme].background}">`,
+      );
+    expect(contentSecurityPolicy).toContain("manifest-src 'self';");
+    expect(contentSecurityPolicy).toMatch(/img-src 'self'( data:)?;/);
+  }
+});
+
 it("allows only Google's script and the page's own styles", () => {
   for (const { html, contentSecurityPolicy } of [login(), failurePage("rejected")]) {
     const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";

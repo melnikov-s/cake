@@ -55,7 +55,7 @@ export const CommandPane = observer(function CommandPane({
       className="col-start-4 flex h-full w-full flex-col bg-chassis pb-2 pl-1 pr-2 max-[620px]:fixed max-[620px]:inset-x-0 max-[620px]:bottom-0 max-[620px]:top-[calc(var(--title-bar-height)+1px)] max-[620px]:z-45 max-[620px]:p-0 phone:absolute phone:h-auto phone:col-span-full phone:inset-x-0 phone:bottom-0 phone:top-[calc(var(--title-bar-height)+var(--conversation-header-height,2.75rem)+1px)] phone:z-45 phone:p-0"
       aria-labelledby="command-pane-title"
     >
-      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[620px]:rounded-none max-[620px]:border-0 max-[620px]:shadow-none phone:rounded-none phone:border-0 phone:bg-card phone:shadow-none">
+      <div className="safe-x flex h-full min-h-0 w-full flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[620px]:rounded-none max-[620px]:border-0 max-[620px]:shadow-none phone:rounded-none phone:border-0 phone:bg-card phone:shadow-none">
         <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-hairline-subtle pl-3.5 pr-3">
           <h2
             id="command-pane-title"
@@ -71,7 +71,7 @@ export const CommandPane = observer(function CommandPane({
             <CloseIcon size={14} />
           </IconButton>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-3.5 phone:pb-safe-4">
           {commandPane.pane === "tree" ? (
             store.session.tree.length > 0 ? (
               <SessionTree

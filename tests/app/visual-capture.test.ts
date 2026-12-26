@@ -18,6 +18,7 @@ describe("visual capture arguments", () => {
       capture: "region",
       engine: "chromium",
       touch: true,
+      homeScreen: false,
       outputDirectory: resolve("/workspace/.visual-captures"),
       build: true,
       help: false,

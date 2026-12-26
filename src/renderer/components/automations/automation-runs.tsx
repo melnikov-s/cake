@@ -67,7 +67,7 @@ export const AutomationRuns = observer(function AutomationRuns() {
   return (
     <section
       ref={setScroller}
-      className="min-h-0 flex-1 overflow-auto px-8 py-3"
+      className="min-h-0 flex-1 overflow-auto px-8 py-3 pb-safe-3"
       aria-label="Automation run history"
     >
       <SharedRunDialog store={history.sharedRunPrompt} />

@@ -99,7 +99,9 @@ only through host desktop controls, not network RPC. Approved accounts neverthel
 full agent execution authority, so they must be trusted with the host itself.
 
 The authentication boundary runs before all application assets, resource routes and RPC
-upgrades. Only the Google login page, the callback and its failure pages are public. Exact
+upgrades. Only the Google login page, the callback, its failure pages, the web app manifest and
+Cake's icons are public. The phone reads those last two without signing in when someone adds
+Cake to the Home Screen. Exact
 Host/Origin checks remain in force, with one exception: a POST to exactly
 `/auth/google/callback` may also carry `Origin: https://accounts.google.com` or
 `Origin: null`. Google's `/gsi/transform` page posts the result with a `no-referrer` policy,
@@ -181,6 +183,11 @@ this setup, check on your actual iOS Safari or Android Chrome device:
 - Focus the composer, type multiple lines, select text, send, and dismiss/reopen the
   keyboard in portrait and landscape. Confirm the composer and Send remain visible
   above the keyboard/browser chrome and safe-area insets, including with large text.
+- Add Cake to the Home Screen and open it from there. Confirm that no browser bars appear, the
+  status bar is readable in light and dark, surfaces reach the bottom edge with their controls
+  above the home indicator, and nothing separates the composer from the keyboard. Rotate it.
+  Sign out, then confirm that Google sign-in returns to the app. iOS reads the status bar
+  style when the app is added, so remove and add it again after that changes.
 - Lock/unlock, background/foreground, change Wi-Fi/mobile data, and briefly disconnect
   Tailscale. Confirm state refreshes and the unsent draft remains. Accepted work must
   not be replayed; if delivery is uncertain, inspect history before acknowledging it.

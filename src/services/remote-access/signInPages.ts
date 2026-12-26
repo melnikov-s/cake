@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import cakeIcon from "../../assets/cake-icon.svg?raw";
 
-/** Pages a browser can see before sign-in. They load nothing from Cake and name no account or host. */
+/** Pages a browser can see before sign-in. They load only the Home Screen manifest and
+ * icon from Cake, and name no account or host. */
 interface SignInPage {
   readonly html: string;
   readonly contentSecurityPolicy: string;
@@ -60,8 +61,12 @@ const styleHash = `'sha256-${createHash("sha256").update(styles).digest("base64"
 const escapeAttribute = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
+// Added from here, Cake opens like it does from its own page: keep these like browser/index.html.
+// The status bar takes these pages' background. A test compares them.
+const homeScreen = `<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cake"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" media="(prefers-color-scheme: light)" content="${signInPageColors.light.background}"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="${signInPageColors.dark.background}">`;
+
 const page = (title: string, content: string) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${styles}</style></head><body><main>${cakeIcon.trim()}<h1>${title}</h1>${content}</main></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${homeScreen}<title>${title}</title><style>${styles}</style></head><body><main>${cakeIcon.trim()}<h1>${title}</h1>${content}</main></body></html>`;
 
 export function loginPage(options: {
   readonly clientId: string;
@@ -73,7 +78,7 @@ export function loginPage(options: {
 }): SignInPage {
   // Google draws its logo from a data: image clipped by a style attribute. Neither can run script.
   return {
-    contentSecurityPolicy: `default-src 'none'; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; connect-src https://accounts.google.com/gsi/; style-src ${styleHash} 'nonce-${options.styleNonce}' https://accounts.google.com/gsi/style; style-src-attr 'unsafe-inline'; img-src data:; base-uri 'none'; form-action https://accounts.google.com 'self'; frame-ancestors 'none'`,
+    contentSecurityPolicy: `default-src 'none'; script-src https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; connect-src https://accounts.google.com/gsi/; style-src ${styleHash} 'nonce-${options.styleNonce}' https://accounts.google.com/gsi/style; style-src-attr 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action https://accounts.google.com 'self'; frame-ancestors 'none'`,
     html: page(
       "Sign in to Cake",
       `<p>Use a Google account approved by the owner.</p><noscript><p>Turn on JavaScript to sign in.</p></noscript><script src="https://accounts.google.com/gsi/client" nonce="${options.styleNonce}" async></script><div id="g_id_onload" data-client_id="${escapeAttribute(options.clientId)}" data-login_uri="${escapeAttribute(options.origin)}/auth/google/callback" data-ux_mode="redirect" data-nonce="${options.nonce}" data-auto_prompt="false"></div><div class="google"><div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-width="240"></div></div>`,
@@ -100,7 +105,7 @@ export type SignInFailure = keyof typeof failures;
 export function failurePage(failure: SignInFailure): SignInPage {
   const { title, detail } = failures[failure];
   return {
-    contentSecurityPolicy: `default-src 'none'; style-src ${styleHash}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    contentSecurityPolicy: `default-src 'none'; style-src ${styleHash}; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     html: page(title, `<p>${detail}</p><a class="action" href="/auth/login">Try again</a>`),
   };
 }

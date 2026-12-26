@@ -197,6 +197,10 @@ for phones.
 - The composer and Send stay above the keyboard. When little height is left, the
   conversation title moves into the title bar. Opening a conversation doesn't focus
   the composer, since that would open the keyboard.
+- Opened from the Home Screen, surfaces and scrolling content reach the screen's edges.
+  Only controls and the last line of a list stay clear of the home indicator and cutout,
+  with `pb-safe-*`, `safe-x` and the `--safe-*` variables in
+  [styles.css](src/renderer/styles.css). These are zero in a browser tab and on desktop.
 
 ## Elevation & Depth
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
@@ -22,6 +22,7 @@ const clientId = "test.apps.googleusercontent.com";
 interface Reply {
   status: number;
   body: string;
+  type?: string;
   cookies: string[];
   location?: string;
 }
@@ -37,6 +38,8 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
     await mkdir(join(directory, "assets"));
     await writeFile(join(directory, "index.html"), "<!doctype html><title>Private Cake</title>");
     await writeFile(join(directory, "assets", "app.js"), "// private application");
+    await cp("src/renderer/public", directory, { recursive: true });
+    await writeFile(join(directory, "private.png"), "private image");
   });
   let identity: GoogleIdentityClaims | undefined;
   let time = 1000;
@@ -117,6 +120,7 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
                 resolve({
                   status: response.statusCode ?? 0,
                   body,
+                  type: response.headers["content-type"],
                   cookies: response.headers["set-cookie"] ?? [],
                   location: response.headers.location,
                 }),
@@ -218,6 +222,39 @@ it.live(
       f.auth.setAllowedEmails(["owner@gmail.com"]);
       expect((yield* f.send("/assets/app.js", { cookie })).status).toBe(401);
     }),
+);
+
+it.live("serves only the Home Screen manifest and icons without a session", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    for (const [path, type] of [
+      ["/manifest.webmanifest", "application/manifest+json"],
+      ["/apple-touch-icon.png", "image/png"],
+      ["/icon-192.png", "image/png"],
+      ["/icon-512.png", "image/png"],
+      ["/icon-maskable-512.png", "image/png"],
+    ] as const) {
+      const reply = yield* f.send(path);
+      expect([path, reply.status, reply.type]).toEqual([path, 200, type]);
+      expect(reply.cookies).toEqual([]);
+      expect((yield* f.send(path, { method: "HEAD" })).status).toBe(200);
+      expect((yield* f.send(path, { method: "POST" })).status).toBe(401);
+      for (const near of [`${path}?next=/`, `${path}/`, `/assets/..${path}`, `/${path}`])
+        expect([near, (yield* f.send(near)).status]).toEqual([near, 401]);
+      expect((yield* f.send(path, { host: "evil.example" })).status).toBe(403);
+      expect((yield* f.send(path, { origin: "https://evil.example" })).status).toBe(403);
+    }
+    for (const path of [
+      "/assets/app.js",
+      "/index.html",
+      "/private.png",
+      "/ROUNDS-LICENSE.txt",
+      "/auth/session",
+    ])
+      expect([path, (yield* f.send(path)).status]).toEqual([path, 401]);
+    const cookie = yield* f.signIn();
+    expect((yield* f.send("/private.png", { cookie })).status).toBe(404);
+  }),
 );
 
 it.live(

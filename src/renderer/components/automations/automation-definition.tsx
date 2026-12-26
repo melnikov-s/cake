@@ -71,7 +71,7 @@ export const AutomationDefinition = observer(function AutomationDefinition() {
           </div>
         </fieldset>
       </div>
-      <footer className="flex shrink-0 items-center justify-end gap-3 border-t border-border/65 px-6 py-3">
+      <footer className="flex shrink-0 items-center justify-end gap-3 border-t border-border/65 px-6 pt-3 pb-[max(0.75rem,var(--safe-bar))]">
         {editor.creating && (
           <Button
             variant="outline"

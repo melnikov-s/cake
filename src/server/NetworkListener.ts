@@ -4,7 +4,7 @@ import { Effect, Exit, Layer, Option, Predicate, Result, Schema, Scope } from "e
 import { RpcSerialization } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { browserAssetAt, loadBrowserAssets } from "./browserAssets";
+import { browserAssetAt, isPublicBrowserAsset, loadBrowserAssets } from "./browserAssets";
 import { inlineWidgetResource } from "../services/widgets/inline-widget-document-registry";
 import { extensionCompanionModuleSource } from "../services/pi/runtime/extension-companion-module-registry";
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
@@ -53,7 +53,8 @@ export class NetworkListenerError extends Schema.TaggedError<NetworkListenerErro
 
 /** Explicitly invoked by a host, never on import. Owns sockets/requests only.
  * Supply acquired backend Services in the caller's Context, NOT a new backend Layer.
- * Authentication, when supplied, protects the whole listener. Accepted accounts have full authority.
+ * Authentication, when supplied, protects the whole listener, except the Home Screen manifest and
+ * icons. Accepted accounts have full authority.
  * Shared ClientConnections
  * safely separates socket identities from simultaneous desktop IPC identities.
  */
@@ -319,7 +320,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             response.end(denied);
             return;
           }
-          if (authentication) {
+          if (authentication && !isPublicBrowserAsset(request.method, request.url)) {
             void authentication
               .handleHttp(request, response)
               .then((handled) => {

@@ -15,6 +15,7 @@ import { RootProjection } from "./models/RootProjection";
 import { RendererRoot } from "./components/renderer-root";
 import { mountRootStore } from "./bootstrap/mount-root-store";
 import { browserInitialSnapshot } from "./bootstrap/browser-initial-snapshot";
+import { observeBrowserThemeColor } from "./lib/browser-theme-color";
 import { isPhoneLayout } from "./lib/phone-layout";
 import { observeModels, observeAgentAvailability, observeApplicationState } from "./observers";
 import { observeApplicationEvents } from "./observers/application-events";
@@ -231,12 +232,14 @@ root.render(
     createElement(ContextActionMenu, { store: menus }),
   ),
 );
+const stopThemeColor = observeBrowserThemeColor();
 const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
   persist,
   reconnect: () => runtime.reconnect(),
   dispose: () => {
     authenticationAbort.abort();
     stopPageLifecycle();
+    stopThemeColor();
     stopPersistence();
     stopConnectionPersistence();
     stopModels();

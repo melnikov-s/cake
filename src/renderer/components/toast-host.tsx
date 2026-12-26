@@ -19,7 +19,7 @@ export const ToastHost = observer(function ToastHost({
   if (store.toasts.length === 0 && !children) return null;
   return (
     <div
-      className="fixed right-4 top-[60px] z-50 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+      className="fixed right-[calc(1rem+var(--safe-right))] top-[calc(60px+var(--safe-top))] z-50 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       style={maxWidth === undefined ? undefined : { maxWidth: Math.max(0, maxWidth) }}
       aria-live="polite"
     >

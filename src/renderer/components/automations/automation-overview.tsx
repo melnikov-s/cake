@@ -29,7 +29,10 @@ export const AutomationOverview = observer(function AutomationOverview() {
   const projects = root.projectCatalogStore.projects;
   const running = hub.runningAutomationCount;
   return (
-    <section className="h-full min-h-0 overflow-auto px-8 py-5" aria-label="Automation overview">
+    <section
+      className="h-full min-h-0 overflow-auto px-8 py-5 pb-safe-5"
+      aria-label="Automation overview"
+    >
       {/* The title bar shows the name. */}
       <h1 className="sr-only">Automations</h1>
       <header className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">

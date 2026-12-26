@@ -173,7 +173,7 @@ export const SemanticReviewView = observer(function SemanticReviewView({
       className="block p-0 motion-safe:animate-none phone:p-0"
       onClose={close}
     >
-      <section className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
+      <section className="safe-x flex h-full min-h-0 w-full flex-col bg-background pt-(--safe-top) text-foreground">
         <header
           className={cn(
             "flex h-12 min-w-0 shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 text-xs max-[480px]:gap-1.5 max-[480px]:px-2",
@@ -416,7 +416,7 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
           <Tree files={doc.files} select={go} selected={file?.key} />
         </nav>
       )}
-      <div ref={main} className="min-w-0 flex-1 overflow-y-auto px-[4%] py-8 text-sm">
+      <div ref={main} className="min-w-0 flex-1 overflow-y-auto px-[4%] py-8 pb-safe-8 text-sm">
         <div className="mx-auto max-w-3xl space-y-5">
           {complete ? (
             <>

@@ -23,6 +23,8 @@ Options:
                                browser always captures full page
   --engine <chromium|webkit>   Browser scenarios only (default: chromium)
   --no-touch                   Browser scenarios only: a phone-sized window without touch emulation
+  --home-screen                Browser scenarios only: opened from an iPhone's Home Screen; the
+                               size is the whole screen, with its safe areas and status bar drawn
   --output <file.png>          Exact output file
   --output-dir <directory>     Output directory (default: .visual-captures)
   --no-build                   Use existing compiled out/ assets (browser needs out/server and out/browser)

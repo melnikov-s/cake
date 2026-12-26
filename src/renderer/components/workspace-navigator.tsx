@@ -146,7 +146,7 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
         }}
         data-slot="workspace-navigator-surface"
         className={cn(
-          "@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector text-sidebar-foreground shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
+          "safe-x @container flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector text-sidebar-foreground shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
           !chatActive && "select-none",
         )}
       >

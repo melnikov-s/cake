@@ -253,7 +253,7 @@ export const SettingsPage = observer(function SettingsPage({
         id="settings-content-scroll"
         className="min-h-0 overflow-y-auto [scrollbar-gutter:stable] [&_[data-settings-highlighted]]:rounded-md [&_[data-settings-highlighted]]:outline-2 [&_[data-settings-highlighted]]:outline-offset-4 [&_[data-settings-highlighted]]:outline-ring"
       >
-        <div className="mx-auto max-w-4xl px-8 py-8 pb-16 max-[620px]:px-4 max-[620px]:py-4">
+        <div className="mx-auto max-w-4xl px-8 py-8 pb-16 max-[620px]:px-4 max-[620px]:py-4 phone:pb-safe-4">
           <div className="mb-6">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-xl font-semibold text-foreground">{pageMetadata.label}</h2>

@@ -141,7 +141,9 @@ export const ArtifactHost = observer(function ArtifactHost({
           <article
             {...viewing}
             className={
-              canvas ? "h-full min-h-0 overflow-hidden" : "h-full min-h-0 overflow-auto p-4"
+              canvas
+                ? "h-full min-h-0 overflow-hidden pb-(--safe-bottom)"
+                : "h-full min-h-0 overflow-auto p-4 pb-safe-4"
             }
             data-artifact-id={artifact.id}
             data-artifact-kind={artifact.kind}

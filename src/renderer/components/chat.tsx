@@ -263,7 +263,10 @@ export const Chat = observer(function Chat({
     const dock = composerDockRef.current;
     if (!layout) return;
     if (embedded || !dock) {
-      layout.style.setProperty("--composer-dock-height", "0px");
+      layout.style.setProperty(
+        "--composer-dock-height",
+        embedded ? "0px" : "var(--safe-bottom, 0px)",
+      );
       return;
     }
 
@@ -342,7 +345,7 @@ export const Chat = observer(function Chat({
         "@container/composer-dock",
         embedded
           ? "min-w-0"
-          : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full min-w-0 pointer-events-none bg-gradient-to-b from-transparent to-background/28 px-6 pb-4 pt-5 max-[620px]:px-2.5 phone:px-2 phone:pb-2",
+          : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full min-w-0 pointer-events-none bg-gradient-to-b from-transparent to-background/28 px-6 pb-4 pt-5 max-[620px]:px-2.5 phone:px-2 phone:pb-[max(0.5rem,var(--safe-bar))]",
       )}
     >
       <div
