@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import type { Client } from "../../../src/renderer/client/Client";
 import { App } from "../../../src/renderer/components/app";
-import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import {
+  applyConversationLifecycle,
+  applyConversationUpdate,
+} from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
@@ -114,6 +117,24 @@ export function renderSessionObservation(
     demand: () => root.projectSessionObservationTargets,
     activeCandidates: () => root.sessionRegistry.activeSessions,
     workingIds: () => root.sessionMetadataStore.activeSessionIds,
+    /** Runs what precedes any command, on a session whose observation has ended. */
+    prepareReleased(sessionId: string) {
+      const session = root.sessionRegistry.findSession(sessionId)!;
+      session.model.lifecycleObserved = true;
+      session.model.runtimeReady = false;
+      return session.conversationSessionStore.prepareForCommand();
+    },
+    reportReady(sessionId: string) {
+      act(() =>
+        applyConversationLifecycle(models.projectConversation(sessionId, projectPath), {
+          _tag: "Runtime",
+          sessionId,
+          ready: true,
+          streaming: false,
+          activeTurnIds: [],
+        }),
+      );
+    },
     settleRunning() {
       act(() => publish("running", false, 2));
     },

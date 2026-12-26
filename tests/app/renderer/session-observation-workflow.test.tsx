@@ -129,4 +129,21 @@ describe("Session observation navigation integration", () => {
     ).toEqual(["idle-2", "idle-3", "idle-4", "idle-5", "running"]);
     expect(screen.getAllByRole("combobox", { name: "Message" })).toHaveLength(1);
   });
+
+  it("observes a released session again before running a command in it", async () => {
+    using fixture = renderSessionObservation();
+    const observed = () => fixture.demand().map(({ sessionId }) => sessionId);
+    for (let index = 0; index < 6; index += 1) {
+      await fixture.user.click(
+        screen.getByRole("button", { name: new RegExp(`^Task idle-${index} `) }),
+      );
+      await waitFor(() => expect(fixture.opened).toContain(`idle-${index}`));
+    }
+    expect(observed()).not.toContain("idle-0");
+
+    const prepared = fixture.prepareReleased("idle-0");
+    expect(observed()).toContain("idle-0");
+    fixture.reportReady("idle-0");
+    await expect(prepared).resolves.toBe(true);
+  });
 });

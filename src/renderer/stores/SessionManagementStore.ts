@@ -43,9 +43,13 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
 
   /** Restores a resolved session before submission; active sessions need no mutation. */
   ensureSessionActive(sessionId: string) {
-    return this.props.catalog.find(sessionId)?.resolved === true
-      ? this.resolveSession(sessionId, false)
-      : true;
+    if (this.props.catalog.find(sessionId)?.resolved === true)
+      return this.resolveSession(sessionId, false);
+    // Readiness only arrives while the session is observed. Settings can act on one that no pane
+    // shows and, before its first message, no list has.
+    if (this.registry.peekSession(sessionId)?.model.readyForCommands === false)
+      this.registry.observationRetention.retain(sessionId);
+    return true;
   }
 
   async setSessionPurpose(sessionId: string, purpose: SessionPurpose) {
