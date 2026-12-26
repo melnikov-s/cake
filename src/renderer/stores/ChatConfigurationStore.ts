@@ -119,9 +119,10 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
 
   openModelPicker() {
     this.browser.show("");
-    if (this.permanentChat && !this.runtimeModelOptions?.length)
-      void this.piDirectory.ensureLoaded();
-    if (this.deferred || this.permanentChat || this.integration !== "pi")
+    // A session whose model is unavailable has no runtime, and so no model list of its own.
+    const listed = Boolean(this.runtimeModelOptions?.length);
+    if (this.permanentChat && !listed) void this.piDirectory.ensureLoaded();
+    if (this.deferred || this.permanentChat || this.integration !== "pi" || !listed)
       void this.catalog.ensureLoaded();
     else if (this.props.allowIntegrationSelection && !this.catalog.integrations.loaded)
       void this.catalog.integrations.load();

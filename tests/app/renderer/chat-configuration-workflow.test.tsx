@@ -10,6 +10,7 @@ import type {
   ModelPreset,
 } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
+import { applyConversationLifecycle } from "../../../src/renderer/reducers/ConversationReducer";
 import {
   configurationModel,
   configurationSnapshot,
@@ -464,5 +465,42 @@ describe("Chat configuration workflow", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(applyConfiguration).not.toHaveBeenCalled();
+  });
+
+  it("continues a session whose saved model is unavailable on another model", async () => {
+    const list = vi.fn<Client["models"]["list"]>(async () => [gpt]);
+    const applyConfiguration = vi.fn<Client["sessionChats"]["applyConfiguration"]>(
+      async () => undefined,
+    );
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
+      TurnId.make("10000000-0000-4000-8000-000000000001"),
+    );
+    using fixture = renderChatConfiguration({
+      client: { models: { list }, sessionChats: { applyConfiguration, prompt } },
+    });
+    act(() => {
+      fixture.conversation.lifecycleObserved = true;
+      fixture.conversation.lifecycleError = "Selected model openai/retired is unavailable.";
+    });
+
+    await fixture.user.click(picker());
+    await fixture.user.click(await screen.findByRole("button", { name: "GPT-5 gpt-5" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(applyConfiguration).toHaveBeenCalledOnce());
+
+    // The lifecycle reconnects a moment later; until then the message waits.
+    await submit(fixture.user, "Carry on");
+    expect(prompt).not.toHaveBeenCalled();
+    act(() =>
+      applyConversationLifecycle(fixture.conversation, {
+        _tag: "Runtime",
+        sessionId: "first",
+        ready: true,
+        streaming: false,
+        activeTurnIds: [],
+      }),
+    );
+    await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+    expect(prompt.mock.calls[0]![0]).toMatchObject({ sessionId: "first", text: "Carry on" });
   });
 });

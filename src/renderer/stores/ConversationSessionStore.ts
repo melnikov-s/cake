@@ -1,4 +1,4 @@
-import { Store, child, createStore, effect as reactiveEffect } from "r-state-tree";
+import { Store, batch, child, createStore, effect as reactiveEffect } from "r-state-tree";
 import type { Conversation } from "../models/Conversation";
 import {
   isIntegrationSlashCommand,
@@ -516,11 +516,21 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   private async configureActiveSession(command: () => Promise<void>) {
     // Configuration can repair an unavailable saved model without a live projection.
+    let repairing = false;
     const active = await this.prepareForCommand().catch((error: unknown) => {
-      if (this.model.lifecycleError || this.model.observationError) return true;
-      throw error;
+      if (!this.model.lifecycleError && !this.model.observationError) throw error;
+      repairing = true;
+      return true;
     });
-    if (active) await command();
+    if (!active) return;
+    await command();
+    // The session runs now. Drop the old failure so a send waits for the reconnect instead of
+    // failing with it.
+    if (repairing)
+      batch(() => {
+        this.model.lifecycleError = undefined;
+        this.model.observationError = undefined;
+      });
   }
 
   private async withActiveSession(command: () => Promise<void>) {

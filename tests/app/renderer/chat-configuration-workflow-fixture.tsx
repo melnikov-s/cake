@@ -135,6 +135,7 @@ export function renderChatConfiguration(options: {
   return {
     user: userEvent.setup(),
     chatStore: session.conversationSessionStore.chatStore,
+    conversation: session.model,
     snapshot: () => toSnapshot(fixture.root),
     publish(snapshot: ConversationSnapshot) {
       act(() => publish(snapshot));
