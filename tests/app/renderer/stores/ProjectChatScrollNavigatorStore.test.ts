@@ -2,7 +2,7 @@ import { createStore, mount } from "r-state-tree";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../../src/renderer/client/Client";
-import { BrowserConnectionStore } from "../../../../src/renderer/stores/BrowserConnectionStore";
+import { ConnectionStore } from "../../../../src/renderer/stores/ConnectionStore";
 import { applyPartUpdate } from "../../../../src/renderer/reducers/SessionPartReducer";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
 
@@ -133,7 +133,7 @@ it("hides a dismissed index error until the index loads, and loads it again on r
   const chatSections = vi.fn<Client["sessionChats"]["chatSections"]>(async () => {
     throw new Error("Index unavailable");
   });
-  const connection = mount(createStore(BrowserConnectionStore, {}));
+  const connection = mount(createStore(ConnectionStore, {}));
   connection.connectionChanged(true);
   const fixture = createRendererStoreFixture({
     client: { sessionChats: { chatSections } },

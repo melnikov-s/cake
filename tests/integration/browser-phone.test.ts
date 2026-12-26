@@ -7,6 +7,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-i
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { rpcFrames } from "./fixtures/rpc-frames";
 import {
   browserRail,
   openBrowserSession,
@@ -77,19 +78,15 @@ it.each([320, 360, 384, 390, 412])(
             });
             const page = await context.newPage();
             page.setDefaultTimeout(15_000);
-            // Recover a read-only false-positive left by the previous client, too.
-            await page.addInitScript(() =>
-              sessionStorage.setItem("cake.browser.delivery-uncertain.v1", "artifacts.stateRead"),
-            );
             const errors: string[] = [];
             page.on("pageerror", (error) => errors.push(error.message));
             let connections = 0;
             let snapshots = 0;
             let sever: (() => void) | undefined;
-            let ignoreProbes = false;
+            let halfOpen: number | undefined;
             let unavailable = false;
             let probeReplies = 0;
-            const probeIds = new Set<string>();
+            const frames = rpcFrames();
             const promptIds = new Set<string>();
             let promptReceipts = 0;
             await page.routeWebSocket("**/rpc", (socket) => {
@@ -98,26 +95,25 @@ it.each([320, 360, 384, 390, 412])(
                 socket.close();
                 return;
               }
+              const { fromPage, fromServer } = frames.connection();
               const server = socket.connectToServer();
+              const current = connections;
               sever = () => {
                 socket.close();
                 server.close();
               };
               socket.onMessage((message) => {
-                const request = JSON.parse(String(message));
-                if (request.tag === "application.getState") {
-                  if (ignoreProbes) return; // Half-open transport: the read never responds.
-                  probeIds.add(String(request.id));
-                }
-                if (request.tag === "sessionChats.prompt") promptIds.add(String(request.id));
+                if (halfOpen === current) return; // Nothing arrives, and neither side learns that.
+                for (const { tag, id } of fromPage(message))
+                  if (tag === "sessionChats.prompt") promptIds.add(String(id));
                 server.send(message);
               });
               server.onMessage((message) => {
-                const response = JSON.parse(String(message));
-                if (response._tag === "Exit" && probeIds.delete(String(response.requestId)))
-                  probeReplies++;
-                if (response._tag === "Exit" && promptIds.delete(String(response.requestId)))
-                  promptReceipts++;
+                if (halfOpen === current) return;
+                for (const { _tag, requestId } of fromServer(message)) {
+                  if (_tag === "Pong") probeReplies++;
+                  if (_tag === "Exit" && promptIds.delete(String(requestId))) promptReceipts++;
+                }
                 if (String(message).includes('"streaming"')) snapshots++;
                 socket.send(message);
               });
@@ -328,9 +324,6 @@ it.each([320, 360, 384, 390, 412])(
                 .toBeGreaterThan(beforeSnapshots);
               await browserExpect(input).toHaveValue("Draft from my phone");
               await browserExpect(send).toBeEnabled();
-              await browserExpect(
-                page.getByRole("button", { name: "I checked the server state" }),
-              ).toHaveCount(0);
               await browserExpect
                 .poll(async () =>
                   Math.abs((await transcript.evaluate((element) => element.scrollTop)) - scrollTop),
@@ -343,7 +336,7 @@ it.each([320, 360, 384, 390, 412])(
             }
             // A genuinely half-open connection is replaced after a bounded read-only
             // probe, without replaying a send or remounting navigation/drafts.
-            ignoreProbes = true;
+            halfOpen = connections;
             const beforeHalfOpen = connections;
             const beforeHalfOpenSnapshots = snapshots;
             await page.evaluate(() => {
@@ -354,15 +347,11 @@ it.each([320, 360, 384, 390, 412])(
             await browserExpect
               .poll(() => connections, { timeout: 15_000 })
               .toBeGreaterThan(beforeHalfOpen);
-            ignoreProbes = false;
             await browserExpect
               .poll(() => snapshots, { timeout: 15_000 })
               .toBeGreaterThan(beforeHalfOpenSnapshots);
             await browserExpect(input).toHaveValue("Draft from my phone");
             await browserExpect(send).toBeEnabled();
-            await browserExpect(
-              page.getByRole("button", { name: "I checked the server state" }),
-            ).toHaveCount(0);
             if (width === 390) {
               unavailable = true;
               const beforeFailure = connections;
@@ -370,14 +359,10 @@ it.each([320, 360, 384, 390, 412])(
               await browserExpect
                 .poll(() => connections, { timeout: 15_000 })
                 .toBeGreaterThan(beforeFailure + 1);
-              await browserExpect(
-                page.getByText("Disconnected — reconnecting.", { exact: false }),
-              ).toBeVisible();
+              await browserExpect(page.getByText("Reconnecting…")).toBeVisible();
               await browserExpect(input).toHaveValue("Draft from my phone");
-              await browserExpect(send).toBeDisabled();
-              await browserExpect(
-                page.getByRole("button", { name: "I checked the server state" }),
-              ).toHaveCount(0);
+              // A message sent now would wait for the connection.
+              await browserExpect(send).toBeEnabled();
               unavailable = false;
               const beforeRecovery = snapshots;
               await browserExpect
@@ -391,7 +376,7 @@ it.each([320, 360, 384, 390, 412])(
             await browserExpect.poll(() => controlled.stats.turns).toBe(1);
             // The composer clears on acceptance, before delivery is acknowledged (44102987).
             // Drop the connection only after the receipt, so this models a post-send drop
-            // rather than a lost receipt (covered by browser-chat's uncertain-delivery test).
+            // rather than a lost receipt (covered by browser-chat's lost-receipt test).
             await browserExpect.poll(() => promptReceipts).toBe(1);
             const before = connections;
             sever?.();

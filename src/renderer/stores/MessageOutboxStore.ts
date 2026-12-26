@@ -1,6 +1,7 @@
 import { Store, observable } from "r-state-tree";
 import type { Attachment } from "../../contracts/conversations/session-contract";
-import type { MessageDelivery } from "../../contracts/conversations/conversation-data";
+import { TurnId, type MessageDelivery } from "../../contracts/conversations/conversation-data";
+import type { DiscussionSessionAcceptedTurn } from "../../contracts/discussion-sessions/discussion-session-data";
 import {
   hasContent,
   withoutContent,
@@ -12,6 +13,9 @@ import type { HostConnection } from "./context/HostConnectionContext";
 
 const RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
+
+/** What Cake answers once it has a message. An edit has no turn to name. */
+export type MessageAnswer = TurnId | typeof DiscussionSessionAcceptedTurn.Type | void;
 
 export interface OutgoingMessage {
   readonly operation: MessageOperation;
@@ -41,8 +45,8 @@ interface Entry {
   refusal?: string;
   /** Restored from storage, so nothing on this page waits for the answer yet. */
   restored: boolean;
-  readonly answer: Promise<unknown>;
-  resolve(value: unknown): void;
+  readonly answer: Promise<MessageAnswer>;
+  resolve(value: MessageAnswer): void;
   reject(error: unknown): void;
 }
 
@@ -50,7 +54,7 @@ export interface MessageOutboxStoreProps {
   connection: HostConnection;
   storage?: OutboxStorage;
   /** Sends one message under its ID, also if Cake may already have it. */
-  send(id: string, message: OutgoingMessage): Promise<unknown>;
+  send(id: string, message: OutgoingMessage): Promise<MessageAnswer>;
   check(sessionId: string, messageId: string): Promise<MessageDelivery>;
   withdraw(sessionId: string, messageId: string): Promise<MessageDelivery>;
   /** The connection ended before the answer, so it is unknown whether the request arrived. */
@@ -68,7 +72,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private readonly entries: Entry[] = observable([]);
   /** Messages from before this page was loaded that Cake has now. What sent them is gone. */
   readonly sentAfterReload: OutgoingMessage[] = observable([]);
-  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly lanes = observable(new Map<string, Promise<void>>());
 
   constructor(props: MessageOutboxStore["props"]) {
     super(props);
@@ -94,7 +98,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
    * Sends a message and settles with Cake's answer, however many connections that takes. Aborting
    * only stops waiting for the answer; `takeBack` stops the message.
    */
-  deliver(message: OutgoingMessage, signal?: AbortSignal): Promise<unknown> {
+  deliver(message: OutgoingMessage, signal?: AbortSignal): Promise<MessageAnswer> {
     const id = message.input.clientId ?? crypto.randomUUID();
     const entry = this.add({ id, message, at: Date.now(), left: false, recalled: false });
     this.save();
@@ -108,7 +112,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   }
 
   /** Lets a chat show a restored message and learn how it ends. */
-  adopt(id: string): Promise<unknown> {
+  adopt(id: string): Promise<MessageAnswer> {
     const entry = this.find(id);
     if (!entry) return Promise.reject(new MessageTakenBack());
     entry.restored = false;
@@ -146,7 +150,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private add(values: Omit<Entry, "answer" | "resolve" | "reject" | "restored">, restored = false) {
     let resolve: Entry["resolve"] = () => {};
     let reject: Entry["reject"] = () => {};
-    const answer = new Promise<unknown>((onResolve, onReject) => {
+    const answer = new Promise<MessageAnswer>((onResolve, onReject) => {
       resolve = onResolve;
       reject = onReject;
     });
@@ -161,7 +165,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     const message: OutgoingMessage = {
       operation,
       sessionId,
-      input: input as unknown as OutgoingMessage["input"],
+      input: input as OutgoingMessage["input"],
     };
     const entry = this.add({ ...saved, message }, true);
     if (saved.refusal !== undefined) return;
@@ -190,10 +194,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private start(entry: Entry, loading?: Promise<OutgoingMessage>) {
     const { operation, sessionId } = entry.message;
     // A new side chat does not wait for messages of the chat it branches from.
-    const lane =
-      operation === "discussionSessions.start" || operation === "cakeChats.startSideChat"
-        ? entry.id
-        : sessionId;
+    const lane = startsSideChat(operation) ? entry.id : sessionId;
     const work = (this.lanes.get(lane) ?? Promise.resolve())
       .then(() => this.transmit(entry, loading))
       .catch(() => undefined)
@@ -211,13 +212,14 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
         // `takeBack` asks the server first. It then settles this message, or clears the flag.
         if (entry.recalled) throw new WaitForTakeBack();
         const { sessionId, input } = message;
-        // Ask before uploading its files a second time.
+        // Ask before uploading its files a second time. Only a new side chat's own answer names it.
         if (
           entry.left &&
+          !startsSideChat(message.operation) &&
           input.attachments?.some(hasContent) &&
           (await this.props.check(sessionId, entry.id)) === "delivered"
         )
-          return entry.id;
+          return TurnId.make(entry.id);
         if (!entry.left) {
           entry.left = true;
           this.save();
@@ -289,6 +291,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     );
   }
 }
+
+const startsSideChat = (operation: MessageOperation) =>
+  operation === "discussionSessions.start" || operation === "cakeChats.startSideChat";
 
 class WaitForTakeBack extends Error {}
 

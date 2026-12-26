@@ -6,7 +6,7 @@ import { ClientError } from "./Client";
 import { deliveryOf } from "./command-delivery-policy";
 
 /** Long enough for a quick reconnect. A change should not happen long after it was asked for. */
-export const COMMAND_WAIT_MS = 15_000;
+const COMMAND_WAIT_MS = 15_000;
 
 /** The connection ended before the answer. */
 export class ConnectionLostError extends ClientError {

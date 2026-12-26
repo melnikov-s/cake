@@ -268,9 +268,13 @@ focused Store observation, native-event Streams, and the RPC smoke harness
 all use that execution boundary. It forwards cancellation without translating
 failures; command error presentation remains in `Client`, and the
 runtime's Stream observation helper retries each failed Stream independently
-with an Effect Schedule. Browser observations reconnect through fresh snapshots;
-command execution has no retry/replay policy. A failed submission receipt is reported
-as uncertain until the user deliberately reconciles it. The browser Client rejects
+with an Effect Schedule. Over a network, every observation subscribes again as soon as the
+connection is back and starts from a fresh snapshot. `ConnectionStore` alone reports the
+connection. `command-delivery-policy.ts` classifies each command: `MessageOutboxStore` keeps a
+message until the backend confirms its ID and sends it again under that ID, reads are repeated,
+and every other command is sent at most once. The backend's `DeliveredMessages` records each
+message ID with its result, so a repeat gets the first answer. To let another action join the
+outbox, record its ID and result there first. The browser Client rejects
 unsupported native/window/auth operations before dispatch and routes external links
 to its local host. Browser bootstrap never attaches WindowStatePersistence.
 
@@ -347,7 +351,7 @@ excluded from this command adapter; one-shot synthesis has an explicit consumer.
 Semantic payload adapters supply their own argument arity, so optional and
 multi-argument calls still append `ClientCommandOptions` without sending them
 as RPC payload. All commands continue through the shared cancellation, error,
-host-capability, and uncertain-delivery policy. Result projections, attachment
+host-capability, and delivery policy. Result projections, attachment
 uploads, native substitutions, and correlated acceptance checks stay explicit.
 
 The protocol provides:
@@ -377,7 +381,7 @@ IDs across sockets and IPC, independently of native WebContents IDs. Native adap
 resolve the explicit mapping only at their boundary. Desktop Settings can attach/remove
 that same network listener at runtime through a local-only `DesktopSharing` capability;
 its process Scope, not the calling RPC Scope, owns the attachment. Listener closure does not close the backend
-or stop accepted turns. Reconnection re-observes snapshots without replaying mutations.
+or stop accepted turns. Reconnection re-observes snapshots and repeats only messages, under their own IDs.
 
 The desktop continues to use its Electron-specific RPC transport:
 

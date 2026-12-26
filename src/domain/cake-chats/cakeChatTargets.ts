@@ -28,9 +28,5 @@ const acquireConfigured = Effect.fn("CakeChats.acquireConfigured")(function* (se
       operation: "acquire",
       message: "Permanent chat configuration is unavailable",
     });
-  return yield* acquireTarget(
-    { sessionId },
-    false,
-    configuration.value,
-  );
+  return yield* acquireTarget({ sessionId }, false, configuration.value);
 });

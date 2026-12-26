@@ -44,11 +44,7 @@ export const callCakeOperation = Effect.fn("CakeChats.callCakeOperation")(functi
   input: JsonObject,
   configuration: CakeChatRuntimeConfiguration,
 ) {
-  const handle = yield* acquireTarget(
-    { sessionId },
-    false,
-    configuration,
-  );
+  const handle = yield* acquireTarget({ sessionId }, false, configuration);
   return yield* handle.callCakeOperation(command, input).pipe(asError("callCakeOperation"));
 });
 

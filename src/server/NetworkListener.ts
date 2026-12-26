@@ -1,6 +1,16 @@
 import { NodeSocketServer } from "@effect/platform-node-shared";
 import { exactHost, exactOrigin, exactHttpsOrigin } from "../contracts/desktop/network-access";
-import { Array as Arr, Effect, Exit, Layer, Option, Predicate, Result, Schema, Scope } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+  Scope,
+} from "effect";
 import { RpcSerialization } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -597,6 +607,7 @@ const closeCauses = new Map([
   [4000, "page got no answer"],
 ]);
 let connectionCount = 0;
+type Frame = string | Uint8Array | Socket.CloseEvent;
 
 /** Logs when a browser connects and how its connection ended, never what it sent or who it is. */
 const recordConnection = Effect.fn("NetworkListener.recordConnection")(function* (
@@ -629,14 +640,14 @@ const recordConnection = Effect.fn("NetworkListener.recordConnection")(function*
       bytesSent,
     });
   });
-  const size = (data: unknown) =>
-    Predicate.isString(data) || data instanceof Uint8Array ? data.length : 0;
+  const size = (data: Frame) =>
+    Predicate.isString(data) || data instanceof Uint8Array ? Buffer.byteLength(data) : 0;
   return {
-    received: (batch: readonly unknown[]) => {
+    received: (batch: readonly Frame[]) => {
       lastReceived = Date.now();
       for (const data of batch) bytesReceived += size(data);
     },
-    sent: (data: unknown) => {
+    sent: (data: Frame) => {
       bytesSent += size(data);
     },
   };

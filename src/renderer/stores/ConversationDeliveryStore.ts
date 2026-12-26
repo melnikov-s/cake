@@ -81,9 +81,9 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   errorDetails: string | undefined;
   /** The send that has waited past DELIVERY_STALL_MS; the composer offers Cancel for it. */
   stalledOperationId: string | undefined;
-  private readonly sending = new Map<string, AbortController>();
+  private readonly sending = observable(new Map<string, AbortController>());
   /** Without an outbox, a send that fails while it is taken back waits for the server's word. */
-  private readonly takingBack = new Map<string, Promise<MessageDelivery>>();
+  private readonly takingBack = observable(new Map<string, Promise<MessageDelivery>>());
   /** Composer admissions behind prompt post-processing cannot overtake it. */
   private preparingAdmission: Promise<unknown> | undefined;
   private readonly preparingControllers = observable(new Map<string, AbortController>());
@@ -179,8 +179,6 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       if ((await answer) === "withdrawn") this.sending.get(id)?.abort();
     } catch (error) {
       if (!this.signal.aborted) this.reportError(error);
-    } finally {
-      this.takingBack.delete(id);
     }
   }
 
@@ -327,7 +325,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       watch();
       const delivered = await untilAborted(
         this.props.deliver({ ...input, text }).catch(async (error: unknown) => {
-          if ((await this.takingBack.get(operationId)) === "delivered") return true;
+          if ((await this.takingBack.get(operationId)?.catch(() => undefined)) === "delivered")
+            return true;
           throw error;
         }),
         controller.signal,
@@ -359,6 +358,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       if (this.preparingControllers.delete(operationId)) this.finish(operationId);
       clearTimeout(stallTimer);
       this.sending.delete(operationId);
+      this.takingBack.delete(operationId);
       if (this.stalledOperationId === operationId) this.stalledOperationId = undefined;
     }
   }

@@ -7,6 +7,7 @@ import { makeClient } from "../../../src/renderer/client/ClientLive";
 import { ClientError } from "../../../src/renderer/client/Client";
 import type { EditorLease } from "../../../src/contracts/vscode/editor-endpoint";
 import { commandClientFinishTransport } from "./command-client-finish-transport";
+import { hostConnection } from "../../helpers/hostConnection";
 import { sessionSummary } from "./fixtures/catalog-fixtures";
 import {
   defaultApplicationState,
@@ -94,31 +95,24 @@ describe("Client transport and device integration", () => {
     });
   });
 
-  it("allows exact-ID lookup while remote mutation delivery is blocked", async () => {
+  it("looks up a session by its exact ID on a remote backend", async () => {
     const summary = sessionSummary({ sessionId: "session", projectPath: "/project" });
     await using transport = commandClientFinishTransport(() => ({
       _tag: "Success",
       value: summary,
     }));
-    const uncertain = vi.fn();
     const client = makeClient(transport.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => true,
-      uncertain,
+      connection: hostConnection(),
     });
     expect(await client.projectSessions.lookup({ sessionId: "session" })).toMatchObject({
       sessionId: "session",
       projectPath: "/project",
     });
-    await expect(client.projectSessions.resolve({ sessionId: "session" })).rejects.toBeInstanceOf(
-      ClientError,
-    );
     expect(transport.requests().map(({ tag }) => tag)).toEqual(["projectSessions.lookup"]);
-    expect(uncertain).not.toHaveBeenCalled();
   });
 
-  it("allows registered chat metadata lookup while remote mutation delivery is blocked", async () => {
+  it("looks up registered chat metadata on a remote backend", async () => {
     const sessionId = `project-chat:${"c".repeat(64)}`;
     const summary = {
       sessionId,
@@ -134,24 +128,17 @@ describe("Client transport and device integration", () => {
       _tag: "Success",
       value: summary,
     }));
-    const uncertain = vi.fn();
     const client = makeClient(transport.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => true,
-      uncertain,
+      connection: hostConnection(),
     });
     await expect(client.cakeChats.lookup({ sessionId })).resolves.toEqual(summary);
-    await expect(client.projectSessions.resolve({ sessionId: "session" })).rejects.toBeInstanceOf(
-      ClientError,
-    );
     expect(transport.requests()).toEqual([
       expect.objectContaining({ tag: "cakeChats.lookup", payload: { sessionId } }),
     ]);
-    expect(uncertain).not.toHaveBeenCalled();
   });
 
-  it("retains unregistered chat lookup failure without remote delivery uncertainty", async () => {
+  it("keeps the reason why an unregistered chat lookup failed", async () => {
     const failure = {
       _tag: "CakeChatError",
       operation: "lookup",
@@ -161,12 +148,9 @@ describe("Client transport and device integration", () => {
       _tag: "Failure",
       cause: [{ _tag: "Fail", error: failure }],
     }));
-    const uncertain = vi.fn();
     const client = makeClient(transport.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => true,
-      uncertain,
+      connection: hostConnection(),
     });
     await expect(
       client.cakeChats.lookup({ sessionId: `project-chat:${"d".repeat(64)}` }),
@@ -176,7 +160,6 @@ describe("Client transport and device integration", () => {
       message: failure.message,
     });
     expect(transport.requests().map(({ tag }) => tag)).toEqual(["cakeChats.lookup"]);
-    expect(uncertain).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -193,28 +176,21 @@ describe("Client transport and device integration", () => {
       cleanupFailures: [{ workingDirectory: "/tree", message: "Checkout busy" }],
       message: "Resolved; cleanup failed",
     },
-  ])(
-    "retains validated $_tag through encoded RPC without marking delivery uncertain",
-    async (failure) => {
-      await using transport = commandClientFinishTransport(() => ({
-        _tag: "Failure",
-        cause: [{ _tag: "Fail", error: failure }],
-      }));
-      const uncertain = vi.fn();
-      const client = makeClient(transport.runtime, {
-        kind: "remote",
-        connected: () => true,
-        blocked: () => false,
-        uncertain,
-      });
-      await expect(client.projectSessions.resolve({ sessionId: "session" })).rejects.toMatchObject({
-        kind: "rejected",
-        domainFailure: failure,
-      });
-      expect(transport.requests()).toHaveLength(1);
-      expect(uncertain).not.toHaveBeenCalled();
-    },
-  );
+  ])("retains validated $_tag through encoded RPC", async (failure) => {
+    await using transport = commandClientFinishTransport(() => ({
+      _tag: "Failure",
+      cause: [{ _tag: "Fail", error: failure }],
+    }));
+    const client = makeClient(transport.runtime, {
+      kind: "remote",
+      connection: hostConnection(),
+    });
+    await expect(client.projectSessions.resolve({ sessionId: "session" })).rejects.toMatchObject({
+      kind: "rejected",
+      domainFailure: failure,
+    });
+    expect(transport.requests()).toHaveLength(1);
+  });
 
   it("does not attach malformed failures as committed outcomes or expose arbitrary rejection values", async () => {
     for (const failure of [
@@ -254,44 +230,24 @@ describe("Client transport and device integration", () => {
       () => ({ _tag: "Failure", cause: [{ _tag: "Fail", error: failure }] }),
       () => controller.abort(),
     );
-    const uncertain = vi.fn();
     const client = makeClient(transport.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => false,
-      uncertain,
+      connection: hostConnection(),
     });
     // A wire response is not yet a delivered Promise outcome. The real RPC
     // cancellation wins here; a fake Runtime.execute rejection hid that boundary.
     await expect(
       client.projectSessions.resolve({ sessionId: "session" }, { signal: controller.signal }),
     ).rejects.toMatchObject({ kind: "interrupted", domainFailure: undefined });
-    expect(uncertain).toHaveBeenCalledExactlyOnceWith("projectSessions.resolve");
     expect(transport.requests()).toHaveLength(1);
   });
 
-  it("rejects offline mutations before dispatch, permits optional cleanup cancellation, and never queues replay", async () => {
-    await using transport = commandClientFinishTransport((request) => {
-      if (request.tag !== "workspaces.post-process-dictation")
-        throw new Error("Offline mutation must not dispatch");
-      return { _tag: "Success", value: { text: "Speech" } };
-    });
-    const uncertain = vi.fn();
-    const client = makeClient(transport.runtime, {
-      kind: "remote",
-      connected: () => false,
-      blocked: () => false,
-      uncertain,
-    });
-    await expect(
-      client.sessionChats.prompt({
-        sessionId: "session",
-        text: "Never queue",
-        attachments: [],
-        renderUserMessageAsMarkdown: false,
-      }),
-    ).rejects.toMatchObject({ kind: "rejected", message: "Disconnected. No command was sent." });
-    await expect(client.vscode.install()).rejects.toMatchObject({ kind: "rejected" });
+  it("does not repeat a cancelled optional cleanup, and never opens a server file on this device", async () => {
+    await using transport = commandClientFinishTransport(() => ({
+      _tag: "Success",
+      value: { text: "Speech" },
+    }));
+    const client = makeClient(transport.runtime, { kind: "remote", connection: hostConnection() });
     for (const url of [
       "file:///server/project/file.ts",
       "/server/project/file.ts",
@@ -303,21 +259,11 @@ describe("Client transport and device integration", () => {
     expect(transport.requests()).toEqual([]);
     const controller = new AbortController();
     controller.abort();
-    const cleanupClient = makeClient(transport.runtime, {
-      kind: "remote",
-      connected: () => true,
-      blocked: () => false,
-      uncertain,
-    });
     await expect(
-      cleanupClient.workspaces.postProcessDictation("Speech", { signal: controller.signal }),
+      client.workspaces.postProcessDictation("Speech", { signal: controller.signal }),
     ).rejects.toMatchObject({ kind: "interrupted" });
-    expect(uncertain).not.toHaveBeenCalled();
     // Cancellation can reach the RPC after admission, but must never replay it.
     expect(transport.requests().length).toBeLessThanOrEqual(1);
-    expect(
-      transport.requests().every(({ tag }) => tag === "workspaces.post-process-dictation"),
-    ).toBe(true);
   });
 
   it("keeps whose work a refused stop would have ended", async () => {
@@ -341,9 +287,7 @@ describe("Client transport and device integration", () => {
     ).rejects.toMatchObject({ kind: "rejected", message: "Refused", sharedRun });
   });
 
-  it("does not dispatch offline browser sends or stops, and distinguishes a known rejection from lost delivery", async () => {
-    let connected = false;
-    const uncertain = vi.fn();
+  it("holds a message until the browser is connected, then sends it under one ID", async () => {
     await using transport = commandClientFinishTransport(() => ({
       _tag: "Failure",
       cause: [
@@ -354,34 +298,27 @@ describe("Client transport and device integration", () => {
       ],
     }));
     using devices = browserDevices();
+    const connection = hostConnection(false);
     const client = makeClient(transport.runtime, {
       kind: "browser",
-      connected: () => connected,
-      blocked: () => false,
-      uncertain,
+      connection,
       openExternalUrl: async () => undefined,
       ...devices,
     });
     const input = {
       sessionId: "session",
-      text: "Keep this prompt for retry",
+      text: "Wait for a connection",
       attachments: [],
       renderUserMessageAsMarkdown: false,
+      clientId: "00000000-0000-4000-8000-000000000001",
     };
-    for (const command of [
-      () => client.sessionChats.prompt(input),
-      () => client.sessionChats.abort({ sessionId: input.sessionId, stop: { by: "user" } }),
-    ])
-      await expect(command()).rejects.toMatchObject({
-        message: "Disconnected. No command was sent.",
-      });
+    const sent = client.sessionChats.prompt(input);
+    sent.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.outbox?.state(input.clientId)).toBe("waiting");
     expect(transport.requests()).toEqual([]);
-    connected = true;
-    await expect(client.sessionChats.prompt(input)).rejects.toMatchObject({
-      kind: "rejected",
-      message: "Model unavailable",
-    });
-    expect(uncertain).not.toHaveBeenCalled();
+    connection.connectionChanged(true);
+    await expect(sent).rejects.toMatchObject({ kind: "rejected", message: "Model unavailable" });
     expect(transport.requests()).toMatchObject([{ tag: "sessionChats.prompt", payload: input }]);
   });
 
@@ -393,9 +330,7 @@ describe("Client transport and device integration", () => {
     const openExternalUrl = vi.fn(async () => undefined);
     const client = makeClient(transport.runtime, {
       kind: "browser",
-      connected: () => true,
-      blocked: () => false,
-      uncertain() {},
+      connection: hostConnection(),
       openExternalUrl,
       ...devices,
     });
@@ -586,9 +521,7 @@ describe("Client transport and device integration", () => {
       using devices = browserDevices();
       const client = makeClient(transport.runtime, {
         kind: "browser",
-        connected: () => true,
-        blocked: () => false,
-        uncertain() {},
+        connection: hostConnection(),
         openExternalUrl: async () => undefined,
         ...devices,
       });
@@ -634,7 +567,7 @@ describe("Client transport and device integration", () => {
     },
   );
 
-  it("dispatches connected provider/settings/workspace reads through the backend and rejects them when disconnected", async () => {
+  it("dispatches connected provider/settings/workspace reads through the backend", async () => {
     await using transport = commandClientFinishTransport((request) => ({
       _tag: "Success",
       value:
@@ -646,12 +579,9 @@ describe("Client transport and device integration", () => {
               ? { content: "server content" }
               : null,
     }));
-    let connected = true;
     const client = makeClient(transport.runtime, {
       kind: "remote",
-      connected: () => connected,
-      blocked: () => false,
-      uncertain() {},
+      connection: hostConnection(),
     });
     await client.models.login({ provider: "test", authType: "api_key" });
     await client.models.logout({ provider: "test" });
@@ -660,14 +590,6 @@ describe("Client transport and device integration", () => {
     expect(await client.nonChatModels.list()).toEqual([]);
     await client.nonChatModels.updatePreference({ type: "image", preference: null });
     expect(await client.filesystem.readFile("/server/project", "note.txt")).toBe("server content");
-    expect(transport.requests()).toHaveLength(7);
-    connected = false;
-    await expect(
-      client.models.login({ provider: "test", authType: "api_key" }),
-    ).rejects.toMatchObject({ kind: "rejected", message: "Disconnected. No command was sent." });
-    await expect(
-      client.nonChatModels.updatePreference({ type: "image", preference: null }),
-    ).rejects.toMatchObject({ kind: "rejected" });
     expect(transport.requests()).toHaveLength(7);
   });
 });

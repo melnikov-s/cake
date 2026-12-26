@@ -1,7 +1,7 @@
 import type { Duplex } from "node:stream";
 
 /** One WebSocket as the phone's network carried it. */
-export interface PhoneConnection {
+interface PhoneConnection {
   readonly openedAt: number;
   closedAt?: number;
   bytesDown: number;

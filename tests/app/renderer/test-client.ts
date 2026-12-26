@@ -17,6 +17,8 @@ export function createTestClient(overrides: TestClientOverrides = {}): Client {
 
   return new Proxy(target, {
     get(_target, group: string | symbol) {
+      // Not a service: only a window that can lose its connection has one.
+      if (group === "outbox") return overrides.outbox;
       const existing = groups.get(group);
       if (existing) return existing;
 

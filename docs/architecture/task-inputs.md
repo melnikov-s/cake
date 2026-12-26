@@ -99,9 +99,9 @@ Arbitrary binary files are tool-readable files, not provider-native file parts.
 
 - User previews of accepted references after restart and delivery-state chips.
 - Reference-aware deletion, abandoned-input collection, and disk quotas.
-- Durable exactly-once create/send receipts: existing delivery does not permit blind
-  retries after an ambiguous receipt. Grants are idempotent, but turns are not thereby
-  exactly-once; busy Project Session queues retain their existing runtime lifetime.
+- Durable exactly-once receipts for agent-created sessions and agent sends: they do not permit
+  blind retries after an ambiguous receipt. A person's messages have them, by message ID. Busy
+  Project Session queues retain their existing runtime lifetime.
 - Extensions, generated files/shared metadata and deliberate content copying outside
   supported session flows. This is not data-loss-prevention against a trusted Project
   agent actively exfiltrating through filesystem or application mutations.

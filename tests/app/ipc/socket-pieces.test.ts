@@ -6,7 +6,9 @@ const chat = (messages: number, change?: number) =>
   JSON.stringify(
     Array.from({ length: messages }, (_, index) => ({
       id: `message-${index}`,
-      text: `${index === change ? "Changed" : "Answer"} ${index * 7919} 🍰 `.repeat(20 + (index % 9)),
+      text: `${index === change ? "Changed" : "Answer"} ${index * 7919} 🍰 `.repeat(
+        20 + (index % 9),
+      ),
     })),
   );
 const size = (frames: readonly string[]) => frames.reduce((sum, frame) => sum + frame.length, 0);

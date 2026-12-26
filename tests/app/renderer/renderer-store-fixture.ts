@@ -8,7 +8,7 @@ import { RootProjection } from "../../../src/renderer/models/RootProjection";
 import type { SessionSummaryFixture } from "./fixtures/catalog-fixtures";
 import { createTestClient, type TestClientOverrides } from "./test-client";
 import type { DesktopConnectionStore } from "../../../src/renderer/stores/DesktopConnectionStore";
-import type { BrowserConnectionStore } from "../../../src/renderer/stores/BrowserConnectionStore";
+import type { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 
 export interface RendererStoreFixtureOptions {
   readonly client?: TestClientOverrides;
@@ -17,7 +17,7 @@ export interface RendererStoreFixtureOptions {
   readonly flushWindowState?: () => Promise<void>;
   readonly snapshot?: StoreSnapshot;
   readonly desktopConnection?: DesktopConnectionStore;
-  readonly connection?: BrowserConnectionStore;
+  readonly connection?: ConnectionStore;
   readonly microphone?: Microphone;
   readonly speechPlayback?: SpeechPlayback;
 }

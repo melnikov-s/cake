@@ -489,9 +489,8 @@ export const projectSideChatParent = Effect.fn("DiscussionSessions.projectSideCh
     const { sessionParents } = yield* (yield* SessionFamilyStorage)
       .state()
       .pipe(asError("acquire"));
-    return sessionParents?.find(
-      (item) => item.sessionId === sessionId && item.kind === "side-chat",
-    )?.parentSessionId;
+    return sessionParents?.find((item) => item.sessionId === sessionId && item.kind === "side-chat")
+      ?.parentSessionId;
   },
 );
 

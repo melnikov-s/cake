@@ -6,7 +6,8 @@ import type { CakeChatSummary } from "../../../src/contracts/cake-chats/cake-cha
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { ClientError, type Client } from "../../../src/renderer/client/Client";
-import { BrowserConnectionStore } from "../../../src/renderer/stores/BrowserConnectionStore";
+import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
+import { MessageOutboxStore } from "../../../src/renderer/stores/MessageOutboxStore";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 
 const summary: CakeChatSummary = {
@@ -19,6 +20,12 @@ const summary: CakeChatSummary = {
   resolved: false,
   unread: false,
 };
+const turnId = TurnId.make("00000000-0000-4000-8000-000000000001");
+const promptDefaults = {
+  sessionId: CAKE_CHAT_SESSION_ID,
+  attachments: [],
+  renderUserMessageAsMarkdown: false,
+};
 const disconnected = () =>
   new ClientError("transport", "test", "Disconnected. No command was sent.", "test");
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done))));
@@ -26,21 +33,37 @@ afterEach(cleanup);
 
 /** The browser page, whose socket opens only after its Stores have mounted. */
 function openPage(lookup = vi.fn<Client["cakeChats"]["lookup"]>(async () => summary)) {
-  const connection = mount(createStore(BrowserConnectionStore, {}));
+  const connection = mount(createStore(ConnectionStore, {}));
   const whenConnected =
     <Args extends unknown[], Value>(command: (...args: Args) => Promise<Value>) =>
     (...args: Args) =>
       connection.connected ? command(...args) : Promise.reject(disconnected());
   const open = vi.fn<Client["cakeChats"]["open"]>(async () => {});
   const getHomeDirectory = vi.fn(async () => "/home/alex");
-  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
-    TurnId.make("00000000-0000-4000-8000-000000000001"),
+  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => turnId);
+  const outbox = mount(
+    createStore(MessageOutboxStore, {
+      connection,
+      send: (_id, { input }) => prompt({ ...promptDefaults, ...input }),
+      check: async () => "unknown",
+      withdraw: async () => "withdrawn",
+      connectionLost: () => false,
+    }),
   );
+  const deliver: Client["sessionChats"]["prompt"] = async (input) => {
+    await outbox.deliver({
+      operation: "sessionChats.prompt",
+      sessionId: input.sessionId,
+      input,
+    });
+    return turnId;
+  };
   const fixture = renderAppShellNavigation(
     {
+      outbox,
       cakeChats: { lookup: whenConnected(lookup), open: whenConnected(open) },
       application: { getHomeDirectory: whenConnected(getHomeDirectory) },
-      sessionChats: { prompt: whenConnected(prompt) },
+      sessionChats: { prompt: deliver },
     },
     { cakeChatCatalogLoaded: false, connection },
   );
@@ -100,24 +123,19 @@ it("still shows a first load that the server refused", async () => {
   expect(page.lookup).toHaveBeenCalledTimes(1);
 });
 
-it("says why it cannot send, and continues after the user reviewed a lost command", async () => {
+it("lets the user send without a connection, and never asks about it", async () => {
   const page = openPage();
   act(() => page.connection.connectionChanged(true));
   await settle();
   const input = await screen.findByRole("combobox", { name: "Message Cake Chat" });
-  act(() => page.connection.deliveryUncertain("sessionChats.prompt"));
-  expect(screen.queryByText(/The connection was lost during/)).toBeNull();
-
-  await page.user.type(input, "Hello{Enter}");
-  expect(page.prompt).not.toHaveBeenCalled();
-  expect(input).toHaveProperty("value", "Hello");
-  screen.getByText(/The connection was lost during sessionChats.prompt/);
-
   act(() => page.connection.connectionChanged(false));
-  screen.getByText("Disconnected. You can send when Cake reconnects.");
+  await page.user.type(input, "Hello{Enter}");
+  await vi.waitFor(() => screen.getByText("Waiting to send"));
+  expect(input).toHaveProperty("value", "");
+  expect(page.prompt).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
   act(() => page.connection.connectionChanged(true));
-  await page.user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(screen.queryByText(/The connection was lost during/)).toBeNull();
-  await page.user.type(input, "{Enter}");
   await vi.waitFor(() => expect(page.prompt).toHaveBeenCalledTimes(1));
 });

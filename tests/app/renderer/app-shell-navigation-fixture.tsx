@@ -13,7 +13,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
-import type { BrowserConnectionStore } from "../../../src/renderer/stores/BrowserConnectionStore";
+import type { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 
 function snapshot(sessionId: string): ConversationSnapshot {
   return {
@@ -44,7 +44,7 @@ export function renderAppShellNavigation(
     names?: readonly string[];
     /** Binds every session to this installed integration. */
     integration?: string;
-    connection?: BrowserConnectionStore;
+    connection?: ConnectionStore;
   } = {},
 ) {
   let sessions = (options.names ?? ["alpha", "beta", "gamma"]).map((name) => ({

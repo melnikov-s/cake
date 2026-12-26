@@ -1086,7 +1086,9 @@ describe("Agent Settings through the real application-control/Client/domain boun
     const call = (name: string, args: JsonObject = {}) =>
       origin.root.applicationControlStore.invoke({ name, arguments: args });
     expect(
-      cakeChatControlTools().some((tool) => tool.command === "settings.dictation.vocabulary.change"),
+      cakeChatControlTools().some(
+        (tool) => tool.command === "settings.dictation.vocabulary.change",
+      ),
     ).toBe(true);
     expect(await call("settings.dictation.vocabulary.list", { limit: 1 })).toMatchObject({
       value: { revision: 0, entries: [], nextOffset: null },

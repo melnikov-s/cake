@@ -1,4 +1,13 @@
-import { Store, batch, child, computed, createStore, observable, snapshot, untracked } from "r-state-tree";
+import {
+  Store,
+  batch,
+  child,
+  computed,
+  createStore,
+  observable,
+  snapshot,
+  untracked,
+} from "r-state-tree";
 import {
   SESSION_TITLE_MAX_LENGTH,
   type Attachment,

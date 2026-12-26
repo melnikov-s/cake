@@ -180,7 +180,8 @@ test("remote Electron uses the full shell and only the server owns agent state",
         let pending: string | undefined;
         WebSocket.prototype.send = function (data) {
           if (typeof data === "string") {
-            const request = JSON.parse(data);
+            // The page names the pieces of large messages that it kept.
+            const request = data.startsWith("=") ? {} : JSON.parse(data);
             if (
               Reflect.get(window, "dropNextPromptReceipt") &&
               request._tag === "Request" &&
@@ -199,7 +200,9 @@ test("remote Electron uses the full shell and only the server owns agent state",
         WebSocket.prototype.addEventListener = function (type, listener, options) {
           if (type !== "message" || !listener) return subscribe.call(this, type, listener, options);
           const wrapped: EventListener = (event) => {
-            const message = JSON.parse((event as MessageEvent).data);
+            const data = String((event as MessageEvent).data);
+            // An acknowledgement is small, so it never arrives in pieces.
+            const message = data.startsWith("{") ? JSON.parse(data) : {};
             if (pending && message._tag === "Exit" && String(message.requestId) === pending) {
               pending = undefined;
               Reflect.set(window, "dropNextPromptReceipt", false);
@@ -283,7 +286,7 @@ test("remote Electron uses the full shell and only the server owns agent state",
         expect(await readFile(join(project, "remote-pty-proof.txt"), "utf8")).toBe("REMOTE_PTY");
       }).toPass({ timeout: 5_000 });
       await toggleTerminal();
-      // Drop only the accepted prompt receipt. The server keeps the turn; the client never replays it.
+      // Drop only the accepted prompt receipt. The server keeps the one turn it started.
       const eventSubscriptions = () =>
         page.evaluate(() => Number(Reflect.get(window, "eventSubscriptions") ?? 0));
       const subscriptionsBeforeDrop = await eventSubscriptions();
@@ -291,9 +294,11 @@ test("remote Electron uses the full shell and only the server owns agent state",
       await page.evaluate(() => Reflect.set(window, "dropNextPromptReceipt", true));
       await input.fill("Lost receipt remote prompt");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(page.getByText(/Delivery uncertain/)).toBeVisible();
+      // The same request goes out again under its own ID, and the server recognises it.
       await expect(page.getByText(`Remote: ${url}`, { exact: true })).toBeVisible();
-      await expect(input).toHaveValue("Lost receipt remote prompt");
+      await expect(input).toHaveValue("");
+      await expect.poll(eventSubscriptions).toBeGreaterThan(subscriptionsBeforeDrop);
+      await expect(page.getByText("Waiting to send")).toHaveCount(0);
       await expect
         .poll(
           async () =>
@@ -320,8 +325,6 @@ test("remote Electron uses the full shell and only the server owns agent state",
       await expect(
         page.locator(".transcript").getByText("Lost receipt remote prompt", { exact: true }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "I checked the server state", exact: true }).click();
-      await input.fill("");
       await page.getByRole("button", { name: "Stop", exact: true }).click();
       await expect(readdir(localHome)).resolves.toEqual(["logs"]);
       // A question asked before the dropped connection's events resume is answered by message instead.

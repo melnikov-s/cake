@@ -32,7 +32,7 @@ export interface OptimisticQueuedUserMessage {
 }
 
 /** Why a sent message is still on this device. */
-export type UnsentState = "waiting" | "taking-back";
+type UnsentState = "waiting" | "taking-back";
 
 export interface OptimisticUserMessagesStoreProps {
   unsentState?(id: string): UnsentState | undefined;

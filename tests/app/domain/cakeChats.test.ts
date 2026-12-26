@@ -227,11 +227,7 @@ describe("permanent Cake Chat", () => {
         yield* Effect.gen(function* () {
           const warming =
             phase !== "cold"
-              ? yield* acquireTarget(
-                  { sessionId },
-                  false,
-                  configuration,
-                ).pipe(Effect.forkScoped)
+              ? yield* acquireTarget({ sessionId }, false, configuration).pipe(Effect.forkScoped)
               : undefined;
           if (warming) yield* Deferred.await(started);
           if (warming && phase === "assembled") yield* Fiber.join(warming);

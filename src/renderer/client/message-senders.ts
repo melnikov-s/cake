@@ -13,17 +13,15 @@ type MethodOf<Operation extends MessageOperation> =
       ? Services[Group][Name]
       : never
     : never;
-export type MessageInputs = {
-  [Operation in MessageOperation]: MethodOf<Operation> extends (input: infer Input) => unknown
-    ? Input
+type CallOf<Operation extends MessageOperation> =
+  MethodOf<Operation> extends (input: infer Input) => Effect.Effect<infer Result, infer _Failure>
+    ? { input: Input; result: Result }
     : never;
+export type MessageInputs = {
+  [Operation in MessageOperation]: CallOf<Operation>["input"];
 };
 export type MessageResults = {
-  [Operation in MessageOperation]: MethodOf<Operation> extends (
-    ...args: never[]
-  ) => Effect.Effect<infer Result, unknown>
-    ? Result
-    : never;
+  [Operation in MessageOperation]: CallOf<Operation>["result"];
 };
 
 type MessageSenders = {

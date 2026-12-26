@@ -1,17 +1,9 @@
 import { devices, expect as browserExpect, type Page } from "@playwright/test";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { expect, it } from "vitest";
+import { browserRail } from "./fixtures/browser-navigation";
 import { remoteBrowser } from "./fixtures/remote-browser";
-
-const RpcMessage = Schema.Struct({
-  _tag: Schema.String,
-  id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
-  requestId: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
-  tag: Schema.optional(Schema.String),
-});
-const decodeMessages = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Union([RpcMessage, Schema.Array(RpcMessage)])),
-);
+import { rpcFrames } from "./fixtures/rpc-frames";
 
 /** The tab's own network: how late its socket opens, and what happens to one kind of request. */
 function network() {
@@ -25,15 +17,16 @@ function network() {
     /** Refuses these requests. */
     refuse?: string;
   } = { openAfterMs: 1_000 };
+  const frames = rpcFrames();
   const route = (page: Page) =>
     page.routeWebSocket("**/rpc", async (socket) => {
       await new Promise((done) => setTimeout(done, control.openAfterMs));
       const server = socket.connectToServer();
-      const held = new Set<string>();
+      const { fromPage } = frames.connection();
       let dropped = false;
       socket.onMessage((message) => {
         if (dropped) return;
-        for (const { _tag, tag, id } of [decodeMessages(String(message))].flat()) {
+        for (const { _tag, tag, id } of fromPage(message)) {
           if (_tag !== "Request" || !tag) continue;
           sent.push(tag);
           if (tag === control.dropOn) {
@@ -43,9 +36,8 @@ function network() {
             socket.close();
             return;
           }
-          if (tag === control.hold) held.add(String(id));
+          if (tag === control.hold) return;
           if (tag === control.refuse) {
-            held.add(String(id));
             socket.send(
               JSON.stringify([
                 {
@@ -58,15 +50,12 @@ function network() {
                 },
               ]),
             );
+            return;
           }
         }
         server.send(message);
       });
-      server.onMessage((message) => {
-        const replies = [decodeMessages(String(message))].flat();
-        if (replies.some(({ requestId }) => held.has(String(requestId)))) return;
-        socket.send(message);
-      });
+      server.onMessage((message) => socket.send(message));
     });
   return { control, route, sent };
 }
@@ -84,9 +73,6 @@ const alerts = {
   read: (page: Page) =>
     page.evaluate(() => [...((window as { cakeAlerts?: Set<string> }).cakeAlerts ?? [])]),
 };
-
-const block = (page: Page) =>
-  page.evaluate(() => sessionStorage.getItem("cake.browser.delivery-uncertain.v1"));
 
 it.each([
   ["desktop", { viewport: { width: 1280, height: 850 } }, "projectTodos.reconcile"],
@@ -115,10 +101,16 @@ it.each([
             browserExpect(page.getByText(`Done ${question}.`).last()).toBeVisible({
               timeout: 20_000,
             });
-          const cakeChat = () =>
-            page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
-          const projectChat = () =>
-            page.getByRole("button", { name: "Open Project Chat for Project" }).first().click();
+          const cakeChat = async () =>
+            (await browserRail(page))
+              .getByRole("button", { name: "Open Cake Chat", exact: true })
+              .first()
+              .click();
+          const projectChat = async () =>
+            (await browserRail(page))
+              .getByRole("button", { name: "Open Project Chat for Project" })
+              .first()
+              .click();
           const requested = async (tag: string, from: number) =>
             browserExpect.poll(() => sent.slice(from)).toContain(tag);
 
@@ -143,21 +135,16 @@ it.each([
           await cakeChat();
           await send("switched");
           await answered("switched");
-          expect(await block(page)).toBeNull();
           control.hold = undefined;
 
           // Cake sends this by itself when a Project Chat opens.
           control.dropOn = sentOnOpen;
           await projectChat();
           await browserExpect.poll(() => control.dropOn).toBeUndefined();
-          // A message sent before the page notices the drop would rightly need review.
-          const drop = sent.lastIndexOf(sentOnOpen);
-          await browserExpect.poll(() => sent.length).toBeGreaterThan(drop + 1);
           await browserExpect(page.getByText("Earlier answer 299")).toBeVisible();
           model.hold();
           await send("streaming");
           await browserExpect(page.getByText("Answering streaming").last()).toBeVisible();
-          expect(await block(page)).toBeNull();
           await send("queued");
           model.release();
           await answered("queued");
@@ -180,7 +167,6 @@ it.each([
           await page.getByRole("button", { name: "Mark done: To-do 39" }).first().click();
           await browserExpect(todo).toBeHidden();
           expect(sent).toContain("projectTodos.mutateUser");
-          expect(await block(page)).toBeNull();
           expect(await alerts.read(page)).toEqual([]);
         });
       }).pipe(Effect.scoped),

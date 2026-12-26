@@ -5,6 +5,7 @@ import { devices, expect as browserExpect, webkit, type Page } from "@playwright
 import { Effect } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
 import { sessionChatHandlers } from "../../src/ipc/server/SessionChatHandlers";
 import { browserRail, openBrowserSession } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
@@ -275,6 +276,36 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
   );
 
   it(
+    "recognises a repeated message although its record is missing",
+    onPhone(async (setup) => {
+      const { request, transcript, forgetDeliveries, cakeChats, project, projectChatId } = setup;
+      const message = (question: string, sessionId: string = randomUUID()) => ({
+        sessionId,
+        text: `Question ${question}`,
+        attachments: [],
+        renderUserMessageAsMarkdown: false,
+        clientId: randomUUID(),
+      });
+      const prompt = message("prompted", CAKE_CHAT_SESSION_ID);
+      const chat = { ...message("chat", projectChatId), newSession: {} };
+      const session = { ...message("session"), workingDirectory: project };
+      const sends = [
+        [prompt, () => request(sessionChatHandlers["sessionChats.prompt"](prompt))],
+        [chat, () => request(cakeChats["cakeChats.start"](chat))],
+        [session, () => request(projectSessionHandlers["projectSessions.start"](session))],
+      ] as const;
+      for (const [{ sessionId, clientId, text }, deliver] of sends) {
+        expect(await deliver()).toBe(clientId);
+        forgetDeliveries();
+        expect(await deliver()).toBe(clientId);
+        const copies = (await transcript(sessionId)).filter((item) => item.text === text);
+        expect(copies).toHaveLength(1);
+      }
+    }),
+    90_000,
+  );
+
+  it(
     "takes a waiting message back, but only if Cake does not have it",
     onPhone(async (setup) => {
       const { network, page, model } = setup;
@@ -436,7 +467,17 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await drops;
       await answered(page, "a4").finally(() => {
         network.cut();
-        console.log(network.connections.map((c) => [Math.round(((c.closedAt ?? Date.now()) - c.openedAt) / 100) / 10, c.bytesDown, c.bytesUp].join("/")).join(" "));
+        console.log(
+          network.connections
+            .map((c) =>
+              [
+                Math.round(((c.closedAt ?? Date.now()) - c.openedAt) / 100) / 10,
+                c.bytesDown,
+                c.bytesUp,
+              ].join("/"),
+            )
+            .join(" "),
+        );
       });
       await pause(1000);
       const server = await transcript(projectChatId);
@@ -454,7 +495,6 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await browserExpect(page.getByRole("alert")).toHaveCount(0);
       await browserExpect(composerOf(page)).toHaveValue("");
       await page.screenshot({ path: `${shots}/after-bad-network.png` });
-
     }),
     180_000,
   );

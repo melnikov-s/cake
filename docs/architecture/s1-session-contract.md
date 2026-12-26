@@ -173,7 +173,7 @@ Renderer retirement/navigation treats committed resolution
 as successful while presenting cleanup diagnostics, without inventing projection
 state or guessing from an error message. Generic operational errors and lost
 transport receipts remain potentially uncertain; callers do not automatically
-replay commands.
+replay commands. Only a person's messages are repeated, under an ID the backend recognises.
 
 Working Directory batch resolution keeps committed IDs in `resolvedSessionIds`,
 including IDs whose follow-up cleanup failed. It reports `cleanupFailures`

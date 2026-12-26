@@ -29,7 +29,12 @@ describe.each(["project", "project-chat"] as const)("%s stalled send", (profile)
     const prompt = vi.fn(
       (_input: unknown, _options?: { signal?: AbortSignal }) => deliveryGate<TurnId>().promise,
     );
-    using fixture = renderConversationSession(profile, { sessionChats: { prompt } }, []);
+    const withdrawMessage = vi.fn(async () => "withdrawn" as const);
+    using fixture = renderConversationSession(
+      profile,
+      { sessionChats: { prompt, withdrawMessage } },
+      [],
+    );
     const input = await send(fixture);
     expect(screen.queryByText("Still sending…")).toBeNull();
     await act(async () => vi.advanceTimersByTime(DELIVERY_STALL_MS));
@@ -42,6 +47,34 @@ describe.each(["project", "project-chat"] as const)("%s stalled send", (profile)
       within(screen.getByLabelText("Conversation")).queryByText("Ship the fix", { exact: true }),
     ).toBeNull();
     expect(fixture.composer.error).toBeUndefined();
+  });
+
+  it("keeps the message sent when Cake already had it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const admission = deliveryGate<TurnId>();
+    using fixture = renderConversationSession(
+      profile,
+      {
+        sessionChats: {
+          prompt: () => admission.promise,
+          // Stopping it ends the request, but the agent had accepted the message before.
+          withdrawMessage: async () => {
+            admission.reject(new Error("This message was taken back before it was sent."));
+            return "delivered";
+          },
+        },
+      },
+      [],
+    );
+    const input = await send(fixture);
+    await act(async () => vi.advanceTimersByTime(DELIVERY_STALL_MS));
+    await fixture.user.click(
+      within(screen.getByText("Still sending…")).getByRole("button", { name: "Cancel" }),
+    );
+    expect(input.value).toBe("");
+    screen.getByText("Ship the fix", { exact: true });
+    expect(fixture.composer.error).toBeUndefined();
+    expect(screen.queryByText("Still sending…")).toBeNull();
   });
 
   it("keeps the draft and shows the error when a stalled send times out", async () => {

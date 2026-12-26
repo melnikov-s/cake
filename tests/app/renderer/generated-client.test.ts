@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { automation, automationDefinition, automationId } from "./fixtures/automation-fixtures";
-import { retainedDeliveryUncertainty } from "../../../src/renderer/client/command-delivery-policy";
+import { hostConnection } from "../../helpers/hostConnection";
 import type { FromClientEncoded, FromServerEncoded, RequestEncoded } from "effect/rpc/RpcMessage";
 import { describe, expect, it } from "vitest";
 import { makeClient } from "../../../src/renderer/client/ClientLive";
@@ -94,8 +94,7 @@ describe("generated renderer command adaptation", () => {
     ],
     ["to-do reconciliation", (client: Client) => client.projectTodos.reconcile({ scope: "/a" })],
     ["read marker", (client: Client) => client.workspaces.setSessionUnread("session", false)],
-  ] as const)("does not lock future sends or replay a failed routine %s", async (_name, invoke) => {
-    let uncertain: string | undefined;
+  ] as const)("does not block sends or replay a failed routine %s", async (_name, invoke) => {
     let fail = true;
     const test = harness((message, respond) => {
       if (fail) throw new Error("Simulated connection loss");
@@ -103,15 +102,10 @@ describe("generated renderer command adaptation", () => {
     });
     const client = makeClient(test.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => Boolean(uncertain),
-      uncertain: (operation) => {
-        uncertain = operation;
-      },
+      connection: hostConnection(),
     });
     try {
       await expect(invoke(client)).rejects.toBeInstanceOf(ClientError);
-      expect(uncertain).toBeUndefined();
       expect(requests(test.messages)).toHaveLength(1);
       fail = false;
       await client.sessionChats.prompt({
@@ -128,18 +122,13 @@ describe("generated renderer command adaptation", () => {
   });
 
   it("sends after a section index request was cancelled", async () => {
-    let uncertain: string | undefined;
     const test = harness((message, respond) => {
       if (message.tag === "sessionChats.chatSections") return;
       respond({ _tag: "Exit", requestId: message.id, exit: { _tag: "Success", value: presetId } });
     });
     const client = makeClient(test.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => Boolean(uncertain),
-      uncertain: (operation) => {
-        uncertain = operation;
-      },
+      connection: hostConnection(),
     });
     try {
       const reader = new AbortController();
@@ -149,7 +138,6 @@ describe("generated renderer command adaptation", () => {
       );
       reader.abort();
       await expect(index).rejects.toMatchObject({ kind: "interrupted" });
-      expect(uncertain).toBeUndefined();
       await client.sessionChats.prompt({
         sessionId: "session",
         text: "Next",
@@ -162,69 +150,6 @@ describe("generated renderer command adaptation", () => {
     }
   });
 
-  it("retains real mutation uncertainty, permits state reads and Stop, and never replays a lost send", async () => {
-    let uncertain: string | undefined;
-    const test = harness((message, respond) => {
-      if (message.tag === "sessionChats.prompt") throw new Error("Lost send receipt");
-      respond({
-        _tag: "Exit",
-        requestId: message.id,
-        exit: { _tag: "Success", value: message.tag === "piSettings.extensions" ? [] : null },
-      });
-    });
-    const client = makeClient(test.runtime, {
-      kind: "remote",
-      connected: () => true,
-      blocked: () => Boolean(uncertain),
-      uncertain: (operation) => {
-        uncertain = operation;
-      },
-    });
-    const input = {
-      sessionId: "session",
-      text: "Once",
-      attachments: [],
-      renderUserMessageAsMarkdown: false,
-    };
-    try {
-      await expect(client.sessionChats.prompt(input)).rejects.toBeInstanceOf(ClientError);
-      expect(uncertain).toBe("sessionChats.prompt");
-      await expect(client.sessionChats.prompt(input)).rejects.toMatchObject({ kind: "rejected" });
-      await expect(client.piSettings.extensions()).resolves.toEqual([]);
-      await client.sessionChats.abort({ sessionId: "session", stop: { by: "user" } });
-      expect(requests(test.messages).map(({ tag }) => tag)).toEqual([
-        "sessionChats.prompt",
-        "piSettings.extensions",
-        "sessionChats.abort",
-      ]);
-    } finally {
-      await test.runtime.dispose();
-    }
-  });
-
-  it("discards persisted false-positive routine locks but retains genuinely uncertain mutations", () => {
-    for (const operation of [
-      "sessionChats.chatSections",
-      "projectTodos.reconcile",
-      "artifacts.stateRead",
-      "artifacts.boardBody",
-      "piSettings.extensions",
-      "widgets.release",
-      "widgets.compile-inline-widget",
-      "cakeChats.setComposing",
-    ])
-      expect(retainedDeliveryUncertainty(operation)).toBeUndefined();
-    for (const operation of [
-      "sessionChats.prompt",
-      "artifacts.stateReplace",
-      "workspaces.register-project",
-      "models.login",
-      "savedDrafts.activate",
-      "future.mutation",
-    ])
-      expect(retainedDeliveryUncertainty(operation)).toBe(operation);
-    expect(retainedDeliveryUncertainty(null)).toBeUndefined();
-  });
   it.each([
     {
       _tag: "ResolutionRejected",
@@ -461,11 +386,7 @@ describe("generated renderer command adaptation", () => {
     });
     const client = makeClient(test.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => false,
-      uncertain() {
-        throw new Error("Successful admission must not be uncertain");
-      },
+      connection: hostConnection(),
     });
     try {
       expect(
@@ -515,11 +436,7 @@ describe("generated renderer command adaptation", () => {
       });
       const client = makeClient(test.runtime, {
         kind: "remote",
-        connected: () => true,
-        blocked: () => false,
-        uncertain() {
-          throw new Error("Successful save must not be uncertain");
-        },
+        connection: hostConnection(),
       });
       const definition = automationDefinition({
         task: {
@@ -575,11 +492,7 @@ describe("generated renderer command adaptation", () => {
     );
     const client = makeClient(test.runtime, {
       kind: "remote",
-      connected: () => true,
-      blocked: () => false,
-      uncertain() {
-        throw new Error("Successful edit must not be uncertain");
-      },
+      connection: hostConnection(),
     });
     try {
       await client.automations.update({ automationId, definition });

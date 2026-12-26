@@ -1,9 +1,9 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, type Schema } from "effect";
 import {
   isCakeChatSessionId,
   isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { SessionChatError } from "../../contracts/conversations/conversation-data";
+import { SessionChatError, TurnId } from "../../contracts/conversations/conversation-data";
 import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
@@ -91,6 +91,19 @@ export const isReceived = Effect.fn("MessageDelivery.isReceived")(function* (
   );
 }, Effect.mapError(deliverError));
 
+/** The turn of a message its chat already has. A chat that cannot be opened has none. */
+export const receivedTurn = Effect.fn("MessageDelivery.receivedTurn")(function* (
+  sessionId: string,
+  messageId: string | undefined,
+) {
+  if (messageId === undefined) return undefined;
+  const received = yield* openRecipient(sessionId).pipe(
+    Effect.flatMap((handle) => isReceived(handle, sessionId, messageId)),
+    Effect.option,
+  );
+  return Option.getOrElse(received, () => false) ? TurnId.make(messageId) : undefined;
+});
+
 /** Says whether Cake has a message, for a sender that lost the answer. */
 export const checkMessage = Effect.fn("MessageDelivery.checkMessage")(function* (input: {
   readonly sessionId: string;
@@ -98,12 +111,7 @@ export const checkMessage = Effect.fn("MessageDelivery.checkMessage")(function* 
 }) {
   const known = yield* (yield* DeliveredMessages).check(input.messageId);
   if (known !== "unknown") return known;
-  // A chat that cannot be opened has not received it. Sending again then reports the real problem.
-  const received = yield* openRecipient(input.sessionId).pipe(
-    Effect.flatMap((handle) => isReceived(handle, input.sessionId, input.messageId)),
-    Effect.option,
-  );
-  return Option.getOrElse(received, () => false) ? ("delivered" as const) : known;
+  return (yield* receivedTurn(input.sessionId, input.messageId)) ? ("delivered" as const) : known;
 });
 
 /** Takes back a message that may still be on its way. One that arrived stays delivered. */

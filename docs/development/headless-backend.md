@@ -189,14 +189,14 @@ this setup, check on your actual iOS Safari or Android Chrome device:
   Sign out, then confirm that Google sign-in returns to the app. iOS reads the status bar
   style when the app is added, so remove and add it again after that changes.
 - Lock/unlock, background/foreground, change Wi-Fi/mobile data, and briefly disconnect
-  Tailscale. Confirm state refreshes and the unsent draft remains. Accepted work must
-  not be replayed; if delivery is uncertain, inspect history before acknowledging it.
+  Tailscale. Confirm state refreshes and the unsent draft remains. A message sent without a
+  connection shows **Waiting to send** and arrives once by itself. Nothing asks you to check it.
 - Confirm an untrusted device cannot reach the service, and that disabling sharing or
   quitting Cake disconnects it. Test proxy-auth expiry/sign-in and denied access separately.
 
-Browser resume starts a fresh transport instead of trusting a suspended half-open socket;
-only observations retry. Tab-local drafts survive ordinary refreshes, but browser eviction,
-closing the tab or clearing site data may discard them. This is not offline editing.
+When the page returns to the foreground it checks its connection and replaces one that does not
+answer within 5 seconds. Drafts and waiting messages belong to the tab: they survive a reload,
+but closing the tab or clearing site data discards them. This is not offline editing.
 
 ## Standalone build and launch
 
@@ -488,11 +488,21 @@ paths do not. The editor listener serves only active editor leases, not app asse
   is separate. Turns do not survive a backend restart as live work. Startup recovery offers
   unfinished inputs again, for Project Sessions and permanent chats alike; reconnecting
   the transport recovers no execution.
-- Reconnect refreshes authoritative state without replaying mutations. If a send
-  receipt is lost, inspect refreshed history before deliberately keeping or discarding
-  the draft for resend. An uncertain receipt is not proof the prompt was rejected.
-- An uncertain saved-Draft activation similarly requires transcript inspection and
-  explicit recovery, not an automatic second activation.
+- A message keeps one ID until Cake confirms it. After a lost connection the browser sends it
+  again under that ID, and the backend recognises one it already has, also after a restart.
+  This covers prompts, queued messages, steering, edits and the first message of a new session
+  or side chat. **Take back** returns a waiting message to the composer unless it arrived.
+- Other changes, such as deleting or merging, wait up to 15 seconds for a connection and are
+  never repeated. One whose answer was lost says so where it was started. Nothing else is blocked.
+- An uncertain saved-Draft activation requires transcript inspection and explicit recovery, not
+  an automatic second activation.
+- One notice reports the connection: reconnecting, offline or signed out. It appears after
+  4 seconds. An expired sign-in keeps waiting messages and offers **Sign in**.
+- A page keeps the pieces of large chats it received and names them when it reconnects, so the
+  backend sends only what changed. A restart of the page starts without them.
+- The backend logs **Browser connected** and **Browser disconnected** with the close code, cause,
+  duration, idle time and byte counts, and **Repeated message recognised** with the message ID.
+  These entries contain no message text, sign-in data or addresses.
 - Terminal shells belong to their connection and close on disconnect; restarting is
   explicit. Editor and preview leases must also be reacquired deliberately.
 - Pending device requests stay with their selected recipient and cancel on its loss.

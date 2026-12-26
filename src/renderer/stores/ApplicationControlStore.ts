@@ -5,9 +5,7 @@ import type {
 import type { ActivityNotice } from "../../contracts/application/activity-history";
 import type { AgentActionNotice } from "../../contracts/application/agent-action-notice";
 import { observable, Store, child, createStore, untracked } from "r-state-tree";
-import type {
-  CakeChatControlRequest,
-} from "../../contracts/cake-chats/cake-chat-data";
+import type { CakeChatControlRequest } from "../../contracts/cake-chats/cake-chat-data";
 import type {
   ProjectSessionControlRequest,
   ProjectSessionControlInvocation,

@@ -1,9 +1,9 @@
 import { Store, effect as reactiveEffect } from "r-state-tree";
 
 /** A short interruption repairs itself, so it is not worth a notice. */
-export const NOTICE_AFTER_MS = 4_000;
+const NOTICE_AFTER_MS = 4_000;
 /** After this long the person probably has to do something. */
-export const UNREACHABLE_AFTER_MS = 60_000;
+const UNREACHABLE_AFTER_MS = 60_000;
 
 export type ConnectionStatus =
   | "connecting"

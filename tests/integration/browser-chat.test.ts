@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { rpcFrames } from "./fixtures/rpc-frames";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { openBrowserSession } from "./fixtures/browser-navigation";
 
@@ -74,7 +75,7 @@ it("compiled standalone host serves the shared browser shell independently of cw
   }
 }, 45_000);
 
-it("retains a lost-receipt draft but blocks resending until browser delivery is acknowledged", async () => {
+it("keeps a message sent when its receipt was lost, without asking or starting a second turn", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const controlled = browserBackendAdapter("/project", true);
@@ -109,35 +110,24 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
           let dropReceipt = true;
           let allowReconnect = true;
           let promptId: string | undefined;
+          const frames = rpcFrames();
           await page.routeWebSocket("**/rpc", (socket) => {
             if (!allowReconnect) {
               socket.close();
               return;
             }
+            const { fromPage, fromServer } = frames.connection();
             const server = socket.connectToServer();
             socket.onMessage((message) => {
-              const decoded: unknown = JSON.parse(String(message));
-              if (
-                decoded &&
-                typeof decoded === "object" &&
-                "tag" in decoded &&
-                decoded.tag === "sessionChats.prompt" &&
-                "id" in decoded
-              )
-                promptId = String(decoded.id);
+              const prompt = fromPage(message).find(({ tag }) => tag === "sessionChats.prompt");
+              if (prompt) promptId = String(prompt.id);
               server.send(message);
             });
             server.onMessage((message) => {
-              const decoded: unknown = JSON.parse(String(message));
-              if (
-                dropReceipt &&
-                decoded &&
-                typeof decoded === "object" &&
-                "requestId" in decoded &&
-                String(decoded.requestId) === promptId &&
-                "_tag" in decoded &&
-                decoded._tag === "Exit"
-              ) {
+              const receipt = fromServer(message).some(
+                ({ _tag, requestId }) => _tag === "Exit" && String(requestId) === promptId,
+              );
+              if (dropReceipt && receipt) {
                 dropReceipt = false;
                 allowReconnect = false;
                 server.close();
@@ -155,21 +145,12 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
           const input = page.locator('[data-slot="workspace"] textarea').first();
           await input.fill("Lose this receipt");
           await page.getByRole("button", { name: "Send", exact: true }).click();
-          await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toBeVisible();
-          await browserExpect(input).toHaveValue("Lose this receipt");
+          await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+          await browserExpect(input).toHaveValue("");
           await browserExpect.poll(() => controlled.stats.turns).toBe(1);
-          await browserExpect(
-            page.getByText("Disconnected — reconnecting.", { exact: false }),
-          ).toBeVisible();
-          await browserExpect(
-            page.getByRole("button", { name: "I checked the server state" }),
-          ).toBeDisabled();
-          expect(controlled.stats.turns).toBe(1);
+          await browserExpect(page.getByText("Reconnecting…")).toBeVisible();
           allowReconnect = true;
-          // A live socket and retained draft must not silently become a second prompt.
-          await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
           await page.reload();
-          await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toBeVisible();
           // Phone page entry starts at Cake Chat with navigation collapsed.
           await browserExpect(page.locator('[data-slot="shell-workspace-toggle"]')).toHaveAttribute(
             "aria-expanded",
@@ -177,24 +158,18 @@ it("retains a lost-receipt draft but blocks resending until browser delivery is 
           );
           await openBrowserSession(page, controlled.existingId);
           const restoredInput = page.locator('[data-slot="workspace"] textarea').first();
-          await browserExpect(restoredInput).toHaveValue("Lose this receipt");
+          await browserExpect(restoredInput).toHaveValue("");
           controlled.finish(controlled.existingId);
           await browserExpect(page.getByText("Completed answer 1", { exact: true })).toBeVisible();
+          await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+          await browserExpect(page.getByRole("alert")).toHaveCount(0);
+          expect(controlled.stats.turns).toBe(1);
+          await restoredInput.fill("Lose this receipt");
           const send = page.getByRole("button", { name: "Send", exact: true });
-          await browserExpect(send).toBeDisabled();
+          await browserExpect(send).toBeEnabled();
           const sendBox = await send.boundingBox();
           assert.ok(sendBox);
           expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(844);
-          expect(controlled.stats.turns).toBe(1);
-          const dock = page.locator('[data-slot="composer-dock"]');
-          await browserExpect(
-            dock.getByText("The connection was lost during sessionChats.prompt", { exact: false }),
-          ).toBeVisible();
-          await dock.getByRole("button", { name: "Continue" }).click();
-          await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toHaveCount(
-            0,
-          );
-          await browserExpect(send).toBeEnabled();
           await send.click();
           await browserExpect.poll(() => controlled.stats.turns).toBe(2);
         } finally {
@@ -251,31 +226,27 @@ it("mobile draft checkpoints cannot restore accepted prompts while persistence t
           let releaseReceipt: (() => void) | undefined;
           let promptId: string | undefined;
           let promptRequests = 0;
+          const frames = rpcFrames();
           await page.routeWebSocket("**/rpc", (socket) => {
+            const { fromPage, fromServer } = frames.connection();
             const server = socket.connectToServer();
             socket.onMessage((message) => {
-              const decoded = JSON.parse(String(message));
-              if (decoded.tag === "sessionChats.prompt") {
-                promptId = String(decoded.id);
+              const prompt = fromPage(message).find(({ tag }) => tag === "sessionChats.prompt");
+              if (prompt) {
+                promptId = String(prompt.id);
                 promptRequests++;
               }
               server.send(message);
             });
             server.onMessage((message) => {
-              const decoded = JSON.parse(String(message));
-              if (
-                dropReceipt &&
-                String(decoded.requestId) === promptId &&
-                decoded._tag === "Exit"
-              ) {
+              const receipt = fromServer(message).some(
+                ({ _tag, requestId }) => _tag === "Exit" && String(requestId) === promptId,
+              );
+              if (dropReceipt && receipt) {
                 dropReceipt = false;
                 server.close();
                 socket.close();
-              } else if (
-                holdReceipt &&
-                String(decoded.requestId) === promptId &&
-                decoded._tag === "Exit"
-              ) {
+              } else if (holdReceipt && receipt) {
                 holdReceipt = false;
                 releaseReceipt = () => socket.send(message);
               } else socket.send(message);
@@ -370,28 +341,24 @@ it("mobile draft checkpoints cannot restore accepted prompts while persistence t
           expect(controlled.stats.turns).toBe(2);
           expect(promptRequests).toBe(2);
 
-          // A lost receipt is not confirmed rejection: retain recoverable input
-          // and the uncertainty gate, including across entry, without replay.
+          // A lost receipt repeats the request, which the server recognises. The draft is
+          // submitted either way, so no page may offer it again.
           controlled.finish(controlled.existingId);
           await browserExpect(page.getByText("Completed answer 2", { exact: true })).toBeVisible();
           dropReceipt = true;
           await page.getByRole("button", { name: "Send", exact: true }).click();
-          await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toBeVisible();
-          await browserExpect(input).toHaveValue("Genuinely unsent next draft");
+          await browserExpect.poll(() => promptRequests).toBe(4);
+          await browserExpect(input).toHaveValue("");
+          await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
+          expect(controlled.stats.turns).toBe(3);
+          expect(await saved()).not.toContain("UNSENT_ATTACHMENT");
+          await page.reload();
+          await openBrowserSession(page, controlled.existingId);
+          await browserExpect(input).toHaveValue("");
           await browserExpect(
             page.getByRole("button", { name: /^Remove Pasted text/ }),
-          ).toHaveCount(1);
-          expect(await saved()).toContain("UNSENT_ATTACHMENT");
-          expect(promptRequests).toBe(3);
-          expect(controlled.stats.turns).toBe(3);
-          await page.reload();
-          await browserExpect(page.getByText("Delivery uncertain", { exact: false })).toBeVisible();
-          await openBrowserSession(page, controlled.existingId);
-          await browserExpect(input).toHaveValue("Genuinely unsent next draft");
-          await browserExpect(
-            page.getByRole("button", { name: "Send", exact: true }),
-          ).toBeDisabled();
-          expect(promptRequests).toBe(3);
+          ).toHaveCount(0);
+          expect(promptRequests).toBe(4);
           expect(controlled.stats.turns).toBe(3);
         } finally {
           controlled.finish(controlled.existingId);

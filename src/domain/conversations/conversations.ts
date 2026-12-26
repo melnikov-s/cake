@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option, Predicate, Sink, Stream } from "effect";
+import { Array as Arr, Effect, Option, Predicate, Sink, Stream, type Schema } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { pendingIncomingParts } from "./pendingIncoming";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -461,7 +461,7 @@ const isTranscriptState = ({ _tag }: ConversationEvent) =>
   _tag === "PartRemoved" ||
   _tag === "UsageUpdated";
 
-const partId = (part: unknown) =>
+const partId = (part: Schema.Json) =>
   Predicate.hasProperty(part, "id") && Predicate.isString(part.id) ? part.id : undefined;
 
 const observeAll = (handle: CakeSessionHandle) =>

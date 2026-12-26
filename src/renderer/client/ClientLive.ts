@@ -17,7 +17,11 @@ import { deliveryOf } from "./command-delivery-policy";
 import { makeMessageSenders, type MessageInputs, type MessageResults } from "./message-senders";
 import type { MessageOperation, OutboxStorage } from "../persistence/outbox-storage";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { MessageOutboxStore, type OutgoingMessage } from "../stores/MessageOutboxStore";
+import {
+  MessageOutboxStore,
+  type MessageAnswer,
+  type OutgoingMessage,
+} from "../stores/MessageOutboxStore";
 import type { HostConnection } from "../stores/context/HostConnectionContext";
 import type { Runtime } from "../runtime";
 import { ClientError, type Client, type ClientCommandOptions } from "./Client";
@@ -367,7 +371,7 @@ export function makeClient(
           // SAFETY: `sender` below pairs each operation with its own input.
           const send = senders[operation] as (
             input: OutgoingMessage["input"],
-          ) => Effect.Effect<unknown, unknown, CakeIpcClient>;
+          ) => Effect.Effect<MessageAnswer, unknown, CakeIpcClient>;
           return runtime
             .execute(
               send({ ...input, clientId: id }).pipe(

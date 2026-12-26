@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { makeCakeChatHandlers } from "../../../src/ipc/server/CakeChatHandlers";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -303,6 +305,13 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
           ),
         ),
       ),
+    cakeChats: makeCakeChatHandlers(cakeChatLocations.configuration(options)),
+    /** As if Cake had stopped between accepting its messages and recording them. */
+    forgetDeliveries: () => {
+      const database = new DatabaseSync(join(paths.state, "delivered-messages.sqlite"));
+      database.exec("DELETE FROM messages");
+      database.close();
+    },
     /** Stops the backend. The returned function starts it again on the same data. */
     stop: async () => {
       await run(Scope.close(backend.scope, Exit.void));

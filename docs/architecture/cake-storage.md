@@ -22,6 +22,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── application.json
 │   ├── builtin-integrations.json   # IDs of built-in integrations the user turned on
 │   ├── todo-archive.sqlite         # ApplicationStorage; completed to-dos
+│   ├── delivered-messages.sqlite   # DeliveredMessages; IDs of messages Cake took in, no text
 │   ├── scheduled-messages.json
 │   ├── worktrees.json
 │   ├── session-metadata/
@@ -456,8 +457,13 @@ framework or an exactly-once guarantee:
 | Permanent chats                                                          | Chat memory, the current session, and a recovery record of unfinished inputs                                                            | Startup offers unfinished inputs again. See [permanent chats](#running-a-permanent-chat-on-ordinary-sessions).                                                                                                                                                        |
 
 Surviving a client disconnect is not the same as surviving a backend restart.
-A lost acceptance receipt is uncertainty, not proof that an operation failed;
-network reconnection restores observations without automatically replaying mutations.
+A lost acceptance receipt is uncertainty, not proof that an operation failed.
+Messages resolve it by their sender's ID: `state/delivered-messages.sqlite`, owned by
+`DeliveredMessages`, records the ID, chat, operation and result of each message Cake took in,
+never its text, for 60 days. A message the sender took back is recorded without a result, so a
+late copy is refused. The record is written just after the agent accepts a message; for a stop in
+between, the agent's own input receipts and chat memory answer instead. If the file cannot be
+opened, repeats are recognised until Cake restarts. Other mutations are never repeated.
 The focused contracts own the detailed recovery policies and limitations.
 
 ## Renderer snapshots

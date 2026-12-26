@@ -56,6 +56,8 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
           { operation: "cakeChats.start", ...input },
           { result: TurnId, withdrawn: startError },
           Effect.gen(function* () {
+            const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
+            if (received) return received;
             const admitted = yield* admitTurnAttachments(input).pipe(
               Effect.mapError((error) => startError(error.message)),
             );

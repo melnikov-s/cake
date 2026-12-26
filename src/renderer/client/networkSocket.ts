@@ -1,4 +1,4 @@
-import { Deferred, Effect, Predicate, Scope } from "effect";
+import { Deferred, Effect, Predicate } from "effect";
 import { Socket } from "effect/socket";
 import { KEPT, KeptPieces, PIECES_PROTOCOL, pieceJoiner } from "../../ipc/transport/socketPieces";
 
@@ -7,12 +7,12 @@ const PING_MS = 10_000;
 /** Without a single byte for this long, in either direction, the connection is gone. */
 export const SILENT_MS = 20_000;
 /** A phone that wakes up may hold a connection that ended while it slept. */
-export const WAKE_SILENT_MS = 5_000;
+const WAKE_SILENT_MS = 5_000;
 const OPENING_MS = 2_500;
 const RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
 /** Close code for a connection that stopped answering, for the server's log. */
-export const UNRESPONSIVE_CODE = 4000;
+const UNRESPONSIVE_CODE = 4000;
 
 type Create = (address: string, protocols: string[]) => WebSocket;
 
@@ -140,7 +140,7 @@ export function makeNetworkSocket(
   });
 
   return {
-    socket: socket as Effect.Effect<Socket.Socket, never, Scope.Scope>,
+    socket,
     /** The page is visible or online again: find out now whether the connection survived. */
     wake: () => {
       failures = 0;
