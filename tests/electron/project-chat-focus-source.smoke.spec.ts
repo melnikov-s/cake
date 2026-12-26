@@ -101,7 +101,9 @@ test("Project Chat Focus shows an exact original from a linked Project Session a
     await expect(focused).not.toContainText(
       /sessions\.send|resultDelivery|Never include reasoning/,
     );
-    await expect(focused.getByText("Original message, assistant", { exact: true })).toBeVisible();
+    await expect(
+      focused.getByText("Original message from assistant", { exact: true }),
+    ).toBeVisible();
     await expect(pane.getByText(neighbor, { exact: true })).toHaveCount(0);
     await expect(pane.getByText("No messages tagged to this to-do.")).toHaveCount(0);
     await expect(pane.getByText("The command menu.", { exact: true })).toHaveCount(0);
