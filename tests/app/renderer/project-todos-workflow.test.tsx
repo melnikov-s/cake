@@ -592,7 +592,7 @@ it("orders Ready to Merge between attention and Active, preserves collapse, and 
     ),
   ).toBeNull();
   expect(fixture.autoMergeChanges).toEqual([]);
-  await fixture.user.click(screen.getByRole("button", { name: "Ready to Merge (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Ready to Merge 1" }));
   expect(screen.queryByRole("list", { name: "Ready to Merge to-dos" })).toBeNull();
   expect(toggle()).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Search to-dos" });
@@ -601,9 +601,9 @@ it("orders Ready to Merge between attention and Active, preserves collapse, and 
   expect(toggle()).toBeNull();
   await fixture.user.clear(search);
   expect(
-    screen.getByRole("button", { name: "Ready to Merge (1)" }).getAttribute("aria-expanded"),
+    screen.getByRole("button", { name: "Ready to Merge 1" }).getAttribute("aria-expanded"),
   ).toBe("false");
-  await fixture.user.click(screen.getByRole("button", { name: "Ready to Merge (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Ready to Merge 1" }));
   expect(screen.getByRole("button", { name: ready.title })).toBeDefined();
   await fixture.updateTodos(emptyProjectTodos());
   expect(todoRegions()).toHaveLength(0);
@@ -957,14 +957,14 @@ it("counts accepted declarations while waiting for completion or idle, independe
       mergeRequest("second", { message: "Waiting for session to become idle" }),
     ],
   });
-  expect(screen.getByRole("button", { name: "Ready to Merge (2)" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Ready to Merge 2" })).toBeDefined();
   await fixture.user.click(screen.getByRole("button", { name: "Show 1 link for Task 249" }));
   await fixture.user.click(screen.getByRole("button", { name: "Show 1 link for Task 250" }));
   expect(screen.getByLabelText("Merge status for second").textContent).toContain(
     "Waiting for session to become idle",
   );
   await fixture.updateSessions(sessions.map((session) => ({ ...session, unread: false })));
-  expect(screen.getByRole("button", { name: "Ready to Merge (2)" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Ready to Merge 2" })).toBeDefined();
   expect(screen.getByLabelText("Merge status for first").textContent).toContain(
     "Waiting for task completion",
   );
@@ -990,9 +990,9 @@ it("renders only nonempty categories with separators between visible sections an
   expect(screen.getByRole("heading", { name: "Needs attention 1" })).toBeDefined();
   for (const category of categories.slice(1)) {
     expect(screen.getByRole("region", { name: category }).className).toContain("border-t");
-    expect(screen.getByRole("button", { name: `${category} (1)` })).toBeDefined();
+    expect(screen.getByRole("button", { name: `${category} 1` })).toBeDefined();
   }
-  await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Active 1" }));
   const search = screen.getByRole("searchbox", { name: "Search to-dos" });
   for (const [index, category] of categories.entries()) {
     await fixture.user.clear(search);
@@ -1009,11 +1009,11 @@ it("renders only nonempty categories with separators between visible sections an
   expect(screen.getByRole("status").textContent).toBe("No matching to-dos.");
   await fixture.user.clear(search);
   expect(visibleCategories()).toEqual(categories);
-  expect(screen.getByRole("button", { name: "Active (1)" }).getAttribute("aria-expanded")).toBe(
+  expect(screen.getByRole("button", { name: "Active 1" }).getAttribute("aria-expanded")).toBe(
     "false",
   );
   expect(screen.queryByRole("list", { name: "Active to-dos" })).toBeNull();
-  await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Active 1" }));
   expect(screen.getByRole("button", { name: items[1]!.title })).toBeDefined();
   expect(fixture.todos().items).toEqual(items);
   expect(fixture.mutations).toEqual([]);
@@ -1128,9 +1128,9 @@ it("shows action-first requests, dismisses without selection/lifecycle effects, 
   await fixture.user.click(screen.getByRole("menuitem", { name: "Restore needs attention" }));
   expect(todoSection("Current to-dos").getByText(item.attentionReason)).toBeDefined();
   expect(fixture.todos().selectedId).toBe(selection);
-  await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Active 1" }));
   await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
-  expect(screen.getByRole("button", { name: "Snoozed (1)" }).getAttribute("aria-expanded")).toBe(
+  expect(screen.getByRole("button", { name: "Snoozed 1" }).getAttribute("aria-expanded")).toBe(
     "true",
   );
   expect(todoSection("Current to-dos").getByText(item.attentionReason)).toBeDefined();
@@ -1360,10 +1360,10 @@ it("keeps thousands of completed tasks out of the projection and pages only by e
   expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("2");
   expect(fixture.store.value?.items).toHaveLength(1);
   expect(fixture.history.archive).not.toHaveBeenCalled();
-  await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Active 1" }));
   expect(pane.querySelectorAll('[data-todo-section="Active"]')).toHaveLength(0);
   expect(pane.querySelector("[aria-setsize]")?.getAttribute("aria-setsize")).toBe("1");
-  await fixture.user.click(screen.getByRole("button", { name: "Active (1)" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Active 1" }));
   await fixture.user.click(screen.getByRole("button", { name: "Show completed" }));
   expect(screen.getByText("1–20 of 5000")).toBeDefined();
   expect(fixture.history.archive.mock.calls.map(([args]) => args)).toEqual([

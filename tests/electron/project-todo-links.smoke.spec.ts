@@ -150,7 +150,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(navigation).toBeFocused();
       await page.keyboard.press("Shift");
       await page.keyboard.press("Shift+Tab");
-      await expect(panel.getByRole("button", { name: "Active (1)", exact: true })).toBeFocused();
+      await expect(panel.getByRole("button", { name: "Active 1", exact: true })).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       for (const [index, [title, href]] of [...destinations].reverse().entries()) {
         if (index > 0) await page.keyboard.press("Shift+Tab");

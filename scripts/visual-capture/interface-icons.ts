@@ -227,7 +227,7 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
           expect(box!.width).toBe(12);
           expect(box!.height).toBe(12);
         }
-        await expectGlyph(workspace.getByRole("button", { name: "Active (1)", exact: true }), 12);
+        await expectGlyph(workspace.getByRole("button", { name: "Active 1", exact: true }), 12);
         await expectGlyph(page.getByRole("button", { name: "All messages", exact: true }), 12);
         // The leading status indicator replaced the separate status-text dot (fd47599d).
         const indicator = page

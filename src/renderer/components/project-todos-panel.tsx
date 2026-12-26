@@ -403,7 +403,13 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
               {row.section.toggle ? (
                 <DisclosureTrigger
                   className="[&_svg]:size-3"
-                  title={`${row.section.title} (${row.section.items.length})`}
+                  title={row.section.title}
+                  subtitle={
+                    <>
+                      {" "}
+                      <span className="tabular-nums">{row.section.items.length}</span>
+                    </>
+                  }
                   open={row.section.open}
                   onClick={row.section.toggle}
                 />

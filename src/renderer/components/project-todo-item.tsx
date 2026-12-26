@@ -381,6 +381,10 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         )}
         <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+            {/* First, because the picker of an unlabelled to-do is invisible but keeps its place. */}
+            {statusParts.length > 0 && (
+              <MetaList className="items-center gap-y-0.5" items={statusParts} />
+            )}
             <ProjectTodoLabelPicker
               item={item}
               store={store}
@@ -388,9 +392,6 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               className="max-w-44"
               unlabelledClassName={hoverActionClassName}
             />
-            {statusParts.length > 0 && (
-              <MetaList className="items-center gap-y-0.5" items={statusParts} />
-            )}
           </div>
           {totalLinks > 0 && (
             <Button

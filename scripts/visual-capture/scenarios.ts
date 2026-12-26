@@ -3884,8 +3884,8 @@ const projectChatAttention: VisualCaptureScenario = {
     await projectChatTodos.prepare(page, "open");
     const panel = page.getByRole("complementary", { name: "To-do", exact: true });
     await expect(panel.getByRole("heading", { name: "Needs attention 1" })).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Active (1)" })).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Snoozed (1)" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Active 1" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Snoozed 1" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Show completed" })).toBeVisible();
     if (state === "reason-editor") {
       await panel

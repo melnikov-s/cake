@@ -124,7 +124,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(pane.locator('[data-todo-section="Done"]')).toHaveCount(0);
       expect((await metrics()).scrollTop).toBe(0);
       await search.fill("");
-      await expect(panel.getByRole("button", { name: "Active (1000)", exact: true })).toBeVisible();
+      await expect(panel.getByRole("button", { name: "Active 1000", exact: true })).toBeVisible();
       await expect.poll(async () => (await metrics()).scrollHeight).toBeGreaterThan(40_000);
       await expect.poll(async () => (await metrics()).mounted).toBeGreaterThan(4);
 
