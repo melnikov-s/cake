@@ -55,6 +55,10 @@ export const SessionRuntimeQuery = Schema.Struct({
   cakeChatSessionId: Schema.optionalKey(Schema.String),
 });
 export interface SessionRuntimeQuery extends Schema.Schema.Type<typeof SessionRuntimeQuery> {}
+export type SessionIdentityLocation = Pick<
+  SessionRuntimeQuery,
+  "workingDirectory" | "sessionDirectory"
+>;
 
 export const SessionRuntimeTarget = Schema.Struct({
   workingDirectory: Schema.String,
@@ -418,6 +422,11 @@ export class CakeSessionRuntimes extends Context.Service<
       SessionRuntimeError
     >;
     readonly sessionIds: (query: SessionRuntimeQuery) => Stream.Stream<string, SessionRuntimeError>;
+    /** `sessionIds` for many locations, in the order given. Asking for each location separately
+     * costs seconds with thousands of old worktrees. */
+    readonly sessionIdsAt: (
+      locations: ReadonlyArray<SessionIdentityLocation>,
+    ) => Effect.Effect<ReadonlyArray<ReadonlyArray<string>>, SessionRuntimeError>;
     readonly catalog: (
       query: SessionRuntimeQuery,
     ) => Stream.Stream<PiSessionSummary, SessionRuntimeError>;

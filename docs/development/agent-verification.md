@@ -256,7 +256,10 @@ Operational logs live under `$CAKE_HOME/logs` (default `~/.cake/logs`):
 
 These are JSON Lines, readable directly with the file tools. For a slow Cake tool,
 search the current file and backups for `Slow Cake operation`, `Slow Cake tool
-execution`, `Slow workflow session list`, and `Slow storage read`. Match the hashed
+execution`, `Slow workflow session list`, `Slow session lookup`, `Session list timings`,
+and `Slow storage read`. `Slow session lookup` (250 ms or more) splits the search for known
+sessions, which to-dos, short session IDs and Workboard results wait for, into phases, with
+the number of locations searched. One operation can do several. Match the hashed
 `call` field between gateway and SDK timing records when present. Workflow/storage
 records describe nested backend work, not SDK admission or renderer delivery;
 these times overlap, so do not add them together as end-to-end latency.
@@ -527,6 +530,10 @@ To profile instead:
 - Prefer the repository harnesses, which launch isolated instances with generated
   state: `pnpm perf:collect` (renderer CPU profile and trace; see
   `docs/development/user-performance.md`) and `pnpm measure:session-switch`.
+- `pnpm measure:worktree-scale` times to-do, session-list and Workboard calls with
+  2,023 generated worktree records, by phase and with filesystem lookup counts. It runs
+  the backend services without Electron. `--baseline-ref REV` runs the same workload on
+  that revision; equal `answers` digests mean that both gave the same results.
 - For ad hoc main-process inspection, launch your own instance with its own state
   and the inspector enabled from the start, on a non-default port:
 

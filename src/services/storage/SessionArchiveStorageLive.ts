@@ -19,6 +19,8 @@ import {
   findSessionFilesByIds,
   findSessionFileById,
   findSessionFileMetadataById,
+  fileVersions,
+  makeSessionRouter,
   sessionDirectoryPath,
   sessionDirectoryVersion,
   sessionRouting,
@@ -461,15 +463,15 @@ export const makeSessionArchiveStorageLive = (
         },
       );
 
-      const migrationKey = (location: SessionArchiveLocation) =>
+      const migrationKey = (location: SessionArchiveLocation, route = makeSessionRouter()) =>
         Object.freeze({
           cwd: path.resolve(location.cwd),
           activeRoot: path.resolve(location.activeRoot),
           resolvedRoot: path.resolve(location.resolvedRoot),
           direct: location.direct ?? false,
           // Pi's custom-directory routing can change while the backend lives.
-          activeDirectory: sessionDirectoryPath(directoryInput(location, false)),
-          resolvedDirectory: sessionDirectoryPath(directoryInput(location, true)),
+          activeDirectory: route(directoryInput(location, false)).directory,
+          resolvedDirectory: route(directoryInput(location, true)).directory,
         });
 
       // Normal resolve/restore never writes legacy roots. V1 root rebinding above
@@ -483,8 +485,8 @@ export const makeSessionArchiveStorageLive = (
       });
       const migrateLocation = Effect.fn("SessionArchiveStorage.migrateLocation")((
         location: SessionArchiveLocation,
+        key = migrationKey(location),
       ) => {
-        const key = migrationKey(location);
         return Cache.get(migratedLocations, key).pipe(
           // The pinned Cache can retain an interrupted lookup. Never replay a
           // cancelled migration to a later caller as initialization state.
@@ -497,6 +499,23 @@ export const makeSessionArchiveStorageLive = (
       ) {
         yield* migrateLocation(location);
         return yield* readResolvedIds(location);
+      });
+
+      const resolvedIdsAt = Effect.fn("SessionArchiveStorage.resolvedIdsAt")(function* (
+        locations: ReadonlyArray<SessionArchiveLocation>,
+      ) {
+        const route = makeSessionRouter();
+        const keys = locations.map((location) => migrationKey(location, route));
+        const migrated = yield* Effect.forEach(locations, (location, index) =>
+          migrateLocation(location, keys[index]).pipe(
+            Effect.as(true),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+        );
+        const { directories } = yield* readIndex();
+        return keys.map(({ activeDirectory }, index) =>
+          migrated[index] ? new Set(directories[activeDirectory] ?? []) : undefined,
+        );
       });
 
       const existsAt = Effect.fn("SessionArchiveStorage.existsAt")(function* (
@@ -981,50 +1000,77 @@ export const makeSessionArchiveStorageLive = (
           ),
       );
 
+      // Decoded entries, by project directory and then file name. Every listing checks each
+      // file's version, so an entry is used only while its file is the one that was read. Atomic
+      // writes change the inode, and edits in place change ctime.
+      const decodedEntries = new Map<
+        string,
+        ReadonlyMap<string, { version: string; entry: ProjectSessionArchiveMetadata }>
+      >();
+
       /** Authoritative entries currently owned by this project, resolved or not. */
-      const projectEntries = (projectPath: string) =>
-        Stream.unwrap(
-          fileSystem.exists(projectDirectory(projectPath)).pipe(
-            Effect.mapError((cause) => archiveError("resolvedProjects", "", cause)),
-            Effect.flatMap((exists) =>
-              exists
-                ? fileSystem
-                    .readDirectory(projectDirectory(projectPath))
-                    .pipe(Effect.mapError((cause) => archiveError("resolvedProjects", "", cause)))
-                : Effect.succeed([]),
+      const projectEntries = Effect.fn("SessionArchiveStorage.projectEntries")(function* (
+        projectPath: string,
+      ) {
+        const directory = projectDirectory(projectPath);
+        const listingError = (cause: unknown) => archiveError("resolvedProjects", "", cause);
+        const exists = yield* fileSystem.exists(directory).pipe(Effect.mapError(listingError));
+        const items = exists
+          ? yield* fileSystem.readDirectory(directory).pipe(Effect.mapError(listingError))
+          : [];
+        const names = items.filter((item) => item.endsWith(".json"));
+        const versions = yield* Effect.tryPromise({
+          try: (signal) =>
+            fileVersions(
+              names.map((name) => path.join(directory, name)),
+              signal,
             ),
-            Effect.map((items) =>
-              Stream.fromIterable(items.filter((item) => item.endsWith(".json"))).pipe(
-                Stream.mapEffect((item) =>
-                  readDocument(
-                    "resolvedProjects",
-                    "",
-                    path.join(projectDirectory(projectPath), item),
-                    StoredProjectSessionArchiveMetadata,
-                  ).pipe(
-                    Effect.flatMap((entry) =>
-                      entry?.version === 1
-                        ? withUpdateLock(
-                            locatorPath(entry.sessionId),
-                            readProjectEntry("resolvedProjects", entry.sessionId),
-                          )
-                        : Effect.succeed(entry),
-                    ),
-                  ),
-                ),
-                Stream.filter(
-                  (entry): entry is ProjectSessionArchiveMetadata =>
-                    entry !== undefined && entry.projectPath === projectPath,
-                ),
-              ),
-            ),
-          ),
+          catch: listingError,
+        });
+        const known = decodedEntries.get(directory);
+        const current = new Map<
+          string,
+          { version: string; entry: ProjectSessionArchiveMetadata }
+        >();
+        const entries = yield* Effect.forEach(
+          names.map((name, index) => ({ name, version: versions[index] })),
+          ({ name, version }) => {
+            const cached = known?.get(name);
+            if (cached !== undefined && cached.version === version) {
+              current.set(name, cached);
+              return Effect.succeed(cached.entry);
+            }
+            return readDocument(
+              "resolvedProjects",
+              "",
+              path.join(directory, name),
+              StoredProjectSessionArchiveMetadata,
+            ).pipe(
+              Effect.flatMap((entry) => {
+                if (entry?.version === 1)
+                  return withUpdateLock(
+                    locatorPath(entry.sessionId),
+                    readProjectEntry("resolvedProjects", entry.sessionId),
+                  );
+                if (entry && version !== undefined)
+                  current.set(name, { version, entry: Object.freeze(entry) });
+                return Effect.succeed(entry);
+              }),
+            );
+          },
+          { concurrency: 16 },
         );
+        // Entries of removed files go with the previous listing.
+        decodedEntries.set(directory, current);
+        return entries.filter(
+          (entry): entry is ProjectSessionArchiveMetadata =>
+            entry !== undefined && entry.projectPath === projectPath,
+        );
+      });
 
       const resolvedProjects = (projectPath: string) =>
         Stream.unwrap(
           projectEntries(projectPath).pipe(
-            Stream.runCollect,
             Effect.flatMap((entries) =>
               Effect.gen(function* () {
                 // Many entries share a worktree: migrate each location once, then read
@@ -1039,15 +1085,21 @@ export const makeSessionArchiveStorageLive = (
                       resolvedRoot: entry.resolvedRoot,
                     },
                   );
-                for (const location of locations.values()) yield* migrateLocation(location);
+                const route = makeSessionRouter();
+                const migrations = Array.from(locations.values(), (location) => ({
+                  location,
+                  key: migrationKey(location, route),
+                }));
+                for (const { location, key } of migrations) yield* migrateLocation(location, key);
                 const index = yield* readIndex();
+                const currentRoute = makeSessionRouter();
                 return Stream.fromIterable(
                   entries.filter((entry) =>
                     index.directories[
-                      sessionDirectoryPath({
+                      currentRoute({
                         workingDirectory: entry.workingDirectory,
                         root: entry.activeRoot,
-                      })
+                      }).directory
                     ]?.includes(entry.sessionId),
                   ),
                 );
@@ -1343,6 +1395,7 @@ export const makeSessionArchiveStorageLive = (
         locateAcross,
         locateMany,
         resolutionSnapshot: readIndex,
+        resolvedIdsAt,
         resolvedIds,
         recordedResolvedIds: readResolvedIds,
         resolved,

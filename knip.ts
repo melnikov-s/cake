@@ -15,6 +15,7 @@ export default {
     "scripts/performance/session-references.ts",
     "scripts/performance/session-list.mjs",
     "scripts/performance/backend-amplification.mjs",
+    "scripts/performance/worktree-scale.ts",
     "tests/integration/fixtures/headless-backend.ts",
     // Bundled dynamically by the scripted integration tests.
     "tests/integration/fixtures/integration-acceptance-backend.ts",

@@ -24,6 +24,11 @@ const neutralSessionArchiveStorage = (): Service => ({
   resolutionSnapshot: () => Effect.succeed({ version: 1 as const, directories: {} }),
   recordedResolvedIds: () => Effect.succeed(new Set<string>()),
   resolvedIds: () => Effect.succeed(new Set<string>()),
+  resolvedIdsAt(locations) {
+    return Effect.forEach(locations, (location) =>
+      this.resolvedIds(location).pipe(Effect.catch(() => Effect.succeed(undefined))),
+    );
+  },
   resolved: () => Stream.empty,
   resolvedEntry: () => Effect.succeed(undefined),
   resolveProject: () => Effect.succeed(false),

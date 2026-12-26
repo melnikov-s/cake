@@ -1,4 +1,4 @@
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { isCakeChatSideChatId } from "../../contracts/cake-chats/cake-chat-identity";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
@@ -18,6 +18,7 @@ import { sessionDirectoryPath } from "../../services/storage/session-files";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { familyMemberIds } from "../../contracts/session-families/session-family-document";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
+import { logSlowPhases } from "../../utils/slow-phases";
 import * as locations from "../project-sessions/projectSessionLocations";
 import * as todos from "./projectTodos";
 
@@ -38,72 +39,83 @@ const joinReferences = Effect.fn("ProjectTodos.joinResolution")(
   ) {
     if (!items.some((item) => workReferences(item).length))
       return items.map((item) => ({ item, sessions: [] }));
-    const families = (yield* (yield* SessionFamilyStorage).state()).families;
-    const configuration = yield* ProjectSessionConfiguration;
-    const index = yield* (yield* SessionArchiveStorage).resolutionSnapshot();
-    const resolvedIds = new Set(Object.values(index.directories).flat());
-    const runtimes = yield* CakeSessionRuntimes;
-    const allLocations = yield* locations.locations({ includeInactive: true });
-    const present = yield* Effect.forEach(allLocations, (location) =>
-      Stream.runCollect(
-        runtimes.sessionIds({
-          workingDirectory: location.workingDirectory,
-          sessionDirectory: location.sessionDirectory,
-        }),
-      ),
-    );
-    const sideChats = new Map(
-      yield* Effect.forEach(
-        [...new Set(items.flatMap(workReferences))].filter((id) => isCakeChatSideChatId(id)),
-        (sessionId) =>
-          discussionSessionReferences.lookup(sessionId).pipe(
-            Effect.map(({ reference }) => [sessionId, reference] as const),
-            Effect.catchTag("DiscussionSessionError", () =>
-              Effect.succeed([sessionId, undefined] as const),
-            ),
+    return yield* logSlowPhases("projectTodos.joinReferences", "families", (timer) =>
+      Effect.gen(function* () {
+        const families = (yield* (yield* SessionFamilyStorage).state()).families;
+        const configuration = yield* ProjectSessionConfiguration;
+        timer.enter("resolution");
+        const index = yield* (yield* SessionArchiveStorage).resolutionSnapshot();
+        const resolvedIds = new Set(Object.values(index.directories).flat());
+        timer.enter("locations");
+        const allLocations = yield* locations.locations({ includeInactive: true });
+        timer.enter("sessionIds");
+        const present = yield* (yield* CakeSessionRuntimes).sessionIdsAt(allLocations);
+        timer.enter("sideChats");
+        const sideChats = new Map(
+          yield* Effect.forEach(
+            [...new Set(items.flatMap(workReferences))].filter((id) => isCakeChatSideChatId(id)),
+            (sessionId) =>
+              discussionSessionReferences.lookup(sessionId).pipe(
+                Effect.map(({ reference }) => [sessionId, reference] as const),
+                Effect.catchTag("DiscussionSessionError", () =>
+                  Effect.succeed([sessionId, undefined] as const),
+                ),
+              ),
           ),
-      ),
-    );
-    const roster = [
-      ...new Set([...resolvedIds, ...present.flat(), ...families.flatMap(familyMemberIds)]),
-    ];
-    return items.map((item) => ({
-      item,
-      sessions: workReferences(item)
-        .map((reference) => {
-          if (sideChats.has(reference)) {
-            const discussion = sideChats.get(reference);
-            return discussion && (isCakeChatTodoScope(scope) || discussion.projectPath === scope)
-              ? { sessionId: reference, resolved: discussion.resolved }
-              : {
+        );
+        const roster = [
+          ...new Set([...resolvedIds, ...present.flat(), ...families.flatMap(familyMemberIds)]),
+        ];
+        timer.enter("match");
+        timer.count({
+          items: items.length,
+          locations: allLocations.length,
+          identities: roster.length,
+        });
+        return items.map((item) => ({
+          item,
+          sessions: workReferences(item)
+            .map((reference) => {
+              if (sideChats.has(reference)) {
+                const discussion = sideChats.get(reference);
+                return discussion &&
+                  (isCakeChatTodoScope(scope) || discussion.projectPath === scope)
+                  ? { sessionId: reference, resolved: discussion.resolved }
+                  : {
+                      sessionId: reference,
+                      resolved: null,
+                      reason: "Unknown or out-of-project Side Chat",
+                    };
+              }
+              const identity = resolveSessionReference(reference, roster);
+              if (!identity.ok || !roster.includes(identity.sessionId))
+                return {
                   sessionId: reference,
                   resolved: null,
-                  reason: "Unknown or out-of-project Side Chat",
+                  reason: "Unknown or ambiguous session",
                 };
-          }
-          const identity = resolveSessionReference(reference, roster);
-          if (!identity.ok || !roster.includes(identity.sessionId))
-            return { sessionId: reference, resolved: null, reason: "Unknown or ambiguous session" };
-          const sessionId = identity.sessionId;
-          const family = families.find((family) => familyMemberIds(family).includes(sessionId));
-          const resolved = family
-            ? (isCakeChatTodoScope(scope) || family.projectPath === scope) &&
-              (
-                index.directories[
-                  sessionDirectoryPath({
-                    workingDirectory: family.workingDirectory,
-                    root: configuration.sessionDirectory,
-                  })
-                ] ?? []
-              ).includes(family.parentSessionId)
-            : resolvedIds.has(sessionId);
-          return { sessionId, resolved };
-        })
-        .filter(
-          (session, index, sessions) =>
-            sessions.findIndex((other) => other.sessionId === session.sessionId) === index,
-        ),
-    }));
+              const sessionId = identity.sessionId;
+              const family = families.find((family) => familyMemberIds(family).includes(sessionId));
+              const resolved = family
+                ? (isCakeChatTodoScope(scope) || family.projectPath === scope) &&
+                  (
+                    index.directories[
+                      sessionDirectoryPath({
+                        workingDirectory: family.workingDirectory,
+                        root: configuration.sessionDirectory,
+                      })
+                    ] ?? []
+                  ).includes(family.parentSessionId)
+                : resolvedIds.has(sessionId);
+              return { sessionId, resolved };
+            })
+            .filter(
+              (session, index, sessions) =>
+                sessions.findIndex((other) => other.sessionId === session.sessionId) === index,
+            ),
+        }));
+      }),
+    );
   },
   Effect.mapError(
     (cause) => new ProjectError({ operation: "todoResolution", message: cause.message }),

@@ -136,6 +136,10 @@ export const validationCommands = {
     steps: [["node", "scripts/measure-session-references.mjs"]],
   },
   "measure:session-list": { priority: 2, steps: [["node", "scripts/measure-session-list.mjs"]] },
+  "measure:worktree-scale": {
+    priority: 2,
+    steps: [["node", "scripts/measure-worktree-scale.mjs"]],
+  },
   "measure:backend-amplification": {
     priority: 2,
     steps: [["node", "scripts/measure-backend-amplification.mjs"]],

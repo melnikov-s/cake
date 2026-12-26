@@ -633,6 +633,13 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
       location.resolvedSessionDirectory,
     ]);
   const knownLocations = new Map(discovery.locations.map((location) => [key(location), location]));
+  const checkouts = new Map<string, ProjectSessionLocation>();
+  const checkoutKey = (projectPath: string, workingDirectory: string) =>
+    JSON.stringify([projectPath, workingDirectory]);
+  for (const location of discovery.locations) {
+    const checkout = checkoutKey(location.projectPath, location.workingDirectory);
+    if (!checkouts.has(checkout)) checkouts.set(checkout, location);
+  }
   const groups = new Map<string, { location: ProjectSessionLocation; ids: Set<string> }>();
   const resolutionLocations = new Map<string, ProjectSessionLocation>();
   const routes = new Map<string, ProjectSessionLocation>();
@@ -646,11 +653,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
     const location = entry
       ? archivedLocation(entry)
       : family && member
-        ? (discovery.locations.find(
-            (candidate) =>
-              candidate.workingDirectory === member.workingDirectory &&
-              candidate.projectPath === family.projectPath,
-          ) ?? {
+        ? (checkouts.get(checkoutKey(family.projectPath, member.workingDirectory)) ?? {
             projectPath: family.projectPath,
             projectName:
               state.projects.find((project) => project.path === family.projectPath)?.name ??
@@ -678,10 +681,11 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
     resolutionLocations.set(key(resolutionLocation), resolutionLocation);
   }
   const resolutions = new Map<string, ReadonlySet<string>>();
-  for (const [routeKey, location] of resolutionLocations) {
-    const resolved = yield* archive
-      .resolvedIds(archiveLocation(location))
-      .pipe(Effect.catch(() => Effect.succeed(undefined)));
+  const recorded = yield* archive
+    .resolvedIdsAt(Array.from(resolutionLocations.values(), archiveLocation))
+    .pipe(Effect.catch(() => Effect.succeed([])));
+  for (const [index, [routeKey, location]] of [...resolutionLocations].entries()) {
+    const resolved = recorded[index];
     if (!resolved) continue;
     const knownLocation = knownLocations.get(routeKey);
     const ids = knownLocation ? discovery.idsByLocation.get(knownLocation) : undefined;
@@ -700,6 +704,11 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
   const contexts = new Map<string, PiSessionSummary["contextMetadata"]>();
   const sessionFiles = new Map<string, string>();
   const resolvedSessionIds = new Set<string>();
+  const toRead: Array<{
+    readonly location: ProjectSessionLocation;
+    readonly eligibleIds: ReadonlySet<string>;
+    readonly excludedSessionIds: readonly string[];
+  }> = [];
   for (const [routeKey, { location, ids }] of groups) {
     const eligibleIds = new Set<string>();
     for (const sessionId of ids) {
@@ -720,15 +729,29 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
     if (eligibleIds.size === 0) continue;
     const knownLocation = knownLocations.get(routeKey);
     const knownIds = knownLocation && discovery.idsByLocation.get(knownLocation);
-    const items = yield* Stream.runCollect(
-      runtimes.catalog({
-        workingDirectory: location.workingDirectory,
-        sessionDirectory: location.sessionDirectory,
-        excludedSessionIds: [...new Set([...(knownIds ?? []), ...ids])].filter(
-          (id) => !eligibleIds.has(id),
-        ),
-      }),
-    ).pipe(Effect.catch(() => Effect.succeed<PiSessionSummary[]>([])));
+    toRead.push({
+      location,
+      eligibleIds,
+      excludedSessionIds: [...new Set([...(knownIds ?? []), ...ids])].filter(
+        (id) => !eligibleIds.has(id),
+      ),
+    });
+  }
+  // Reading titles is the only slow step, and no location depends on another.
+  const catalogs = yield* Effect.forEach(
+    toRead,
+    ({ location, excludedSessionIds }) =>
+      Stream.runCollect(
+        runtimes.catalog({
+          workingDirectory: location.workingDirectory,
+          sessionDirectory: location.sessionDirectory,
+          excludedSessionIds,
+        }),
+      ).pipe(Effect.catch(() => Effect.succeed<PiSessionSummary[]>([]))),
+    { concurrency: ACTIVE_CATALOG_LOCATION_CONCURRENCY },
+  );
+  for (const [index, { location, eligibleIds }] of toRead.entries()) {
+    const items = catalogs[index] ?? [];
     const byId = new Map(items.map((item) => [item.id, item]));
     const seen = new Set<string>();
     const duplicates = new Set<string>();

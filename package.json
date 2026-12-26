@@ -54,6 +54,7 @@
     "measure:session-churn": "node scripts/validation-run.mjs measure:session-churn",
     "measure:session-references": "node scripts/validation-run.mjs measure:session-references",
     "measure:session-list": "node scripts/validation-run.mjs measure:session-list",
+    "measure:worktree-scale": "node scripts/validation-run.mjs measure:worktree-scale",
     "measure:backend-amplification": "node scripts/validation-run.mjs measure:backend-amplification",
     "typecheck": "node scripts/validation-run.mjs typecheck",
     "visual:capture": "node scripts/validation-run.mjs visual:capture"

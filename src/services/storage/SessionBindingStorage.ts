@@ -92,6 +92,7 @@ export class SessionBindingStorage extends Context.Service<
       sessionId: string,
     ) => Effect.Effect<SessionBinding | undefined, SessionBindingError>;
     readonly resolve: (sessionId: string) => Effect.Effect<SessionOwner, SessionBindingError>;
+    /** Returns the same array until a binding changes, so that callers can keep an index of it. */
     readonly list: () => Effect.Effect<readonly SessionBinding[], SessionBindingError>;
     readonly bind: (binding: SessionBinding) => Effect.Effect<void, SessionBindingError>;
     /** The active or restorable (not deleted) Cake session already attached to this key. */
@@ -276,13 +277,22 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         yield* records.update(created);
         return created;
       }, writes.withPermit);
+      let selectable:
+        | { readonly records: readonly SessionBinding[]; readonly rows: readonly SessionBinding[] }
+        | undefined;
+      const list = Effect.fn("SessionBindingStorage.list")(function* () {
+        const all = yield* records.list();
+        if (selectable?.records !== all)
+          selectable = {
+            records: all,
+            rows: all.filter((row) => !isCakeChatSessionId(row.sessionId)),
+          };
+        return selectable.rows;
+      });
       return SessionBindingStorage.of({
         get,
         resolve,
-        list: () =>
-          records
-            .list()
-            .pipe(Effect.map((rows) => rows.filter((row) => !isCakeChatSessionId(row.sessionId)))),
+        list,
         bind,
         findAttached,
         bindUnique,

@@ -1,5 +1,5 @@
 import type * as fsPromises from "node:fs/promises";
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,9 @@ import {
   hasSessionFileById,
   findSessionFileById,
   findSessionFileMetadataById,
+  sessionDirectoryPath,
+  sessionFileIdsAt,
+  streamSessionFileIds,
   streamSessionFiles,
 } from "../../../../src/services/storage/session-files";
 import { streamWorkspaceSessions } from "../../../../src/services/pi/runtime/session-discovery";
@@ -228,5 +231,138 @@ describe("exact session file lookups remain fresh", () => {
     await expect(findSessionFileById("session", { ...input, root: file })).rejects.toThrow(
       "ENOTDIR",
     );
+  });
+});
+
+describe("session IDs of many Working Directories", () => {
+  const signal = () => new AbortController().signal;
+  const add = async (workingDirectory: string, root: string, id: string) => {
+    const directory = sessionDirectoryPath({ workingDirectory, root });
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, filename(id)), "");
+  };
+  const oneAtATime = (workingDirectory: string, root: string) =>
+    Effect.runPromise(streamSessionFileIds({ workingDirectory, root }).pipe(Stream.runCollect));
+
+  it("answers in the given order, including paths that share a directory or differ in case", async () => {
+    const { root } = await fixture();
+    const sessions = join(root, "sessions");
+    const paths = ["one/two", "one-two", "three", "Three", "four", "fünf", "six"].map((name) =>
+      join(root, name),
+    );
+    await add(paths[0]!, sessions, "shared");
+    await add(paths[2]!, sessions, "lower");
+    await add(paths[5]!, sessions, "umlaut");
+    const locations = paths.map((workingDirectory) => ({ workingDirectory, root: sessions }));
+    const found = await sessionFileIdsAt(locations, signal());
+    expect(found).toEqual(await Promise.all(paths.map((path) => oneAtATime(path, sessions))));
+    expect(found[0]).toEqual(["shared"]);
+    expect(found[1]).toEqual(["shared"]);
+    expect(found[2]).toEqual(["lower"]);
+    expect(found[4]).toEqual([]);
+    expect(found[5]).toEqual(["umlaut"]);
+  });
+
+  it("finds nothing without a session root, and new sessions on the next call", async () => {
+    const { root } = await fixture();
+    const sessions = join(root, "sessions");
+    const locations = ["one", "two"].map((name) => ({
+      workingDirectory: join(root, name),
+      root: sessions,
+    }));
+    expect(await sessionFileIdsAt(locations, signal())).toEqual([[], []]);
+    await add(join(root, "two"), sessions, "created");
+    expect(await sessionFileIdsAt(locations, signal())).toEqual([[], ["created"]]);
+  });
+
+  describe("repeated calls", () => {
+    // Directories count as settled once the clock is well past their last change.
+    const settle = () => vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    const listed = async (locations: Parameters<typeof sessionFileIdsAt>[0]) => {
+      vi.mocked(readdir).mockClear();
+      const ids = await sessionFileIdsAt(locations, signal());
+      const directories = vi.mocked(readdir).mock.calls.map(([path]) => String(path));
+      return { ids, relisted: directories.filter((path) => path !== locations[0]?.root) };
+    };
+    const twoLocations = async () => {
+      const { root } = await fixture();
+      const sessions = join(root, "sessions");
+      const [one, two] = [join(root, "one"), join(root, "two")];
+      await add(one, sessions, "first");
+      await add(two, sessions, "second");
+      return {
+        one,
+        two,
+        sessions,
+        locations: [one, two].map((workingDirectory) => ({ workingDirectory, root: sessions })),
+        directory: sessionDirectoryPath({ workingDirectory: one, root: sessions }),
+      };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("lists only the directories that changed", async () => {
+      const { one, sessions, locations, directory } = await twoLocations();
+      settle();
+      expect((await listed(locations)).relisted).toHaveLength(2);
+      expect(await listed(locations)).toEqual({ ids: [["first"], ["second"]], relisted: [] });
+
+      await add(one, sessions, "added");
+      const added = await listed(locations);
+      expect(added.relisted).toEqual([directory]);
+      expect(added.ids.map((ids) => ids.toSorted())).toEqual([["added", "first"], ["second"]]);
+
+      await rm(join(directory, filename("first")));
+      expect(await listed(locations)).toEqual({
+        ids: [["added"], ["second"]],
+        relisted: [directory],
+      });
+
+      await rename(join(directory, filename("added")), join(directory, filename("renamed")));
+      expect((await listed(locations)).ids).toEqual([["renamed"], ["second"]]);
+    });
+
+    it("follows a directory that is removed, recreated or replaced", async () => {
+      const { one, sessions, locations, directory } = await twoLocations();
+      settle();
+      await listed(locations);
+      await rename(directory, `${directory}-moved`);
+      expect((await listed(locations)).ids).toEqual([[], ["second"]]);
+      await add(one, sessions, "recreated");
+      expect((await listed(locations)).ids).toEqual([["recreated"], ["second"]]);
+      await rm(directory, { recursive: true });
+      await rename(`${directory}-moved`, directory);
+      expect((await listed(locations)).ids).toEqual([["first"], ["second"]]);
+    });
+
+    it("notices a change even when the modification time is put back", async () => {
+      const { one, sessions, locations, directory } = await twoLocations();
+      await utimes(directory, modifiedAt, modifiedAt);
+      settle();
+      await listed(locations);
+      await add(one, sessions, "added");
+      await utimes(directory, modifiedAt, modifiedAt);
+      expect((await listed(locations)).ids[0]?.toSorted()).toEqual(["added", "first"]);
+    });
+
+    it("lists a directory again while its last change is recent", async () => {
+      const { locations } = await twoLocations();
+      expect((await listed(locations)).relisted).toHaveLength(2);
+      expect((await listed(locations)).relisted).toHaveLength(2);
+    });
+  });
+
+  it("fails when an existing directory cannot be read, rather than leaving out its sessions", async () => {
+    const { root } = await fixture();
+    const sessions = join(root, "sessions");
+    const locations = ["one", "two"].map((name) => ({
+      workingDirectory: join(root, name),
+      root: sessions,
+    }));
+    await add(join(root, "one"), sessions, "readable");
+    await writeFile(
+      sessionDirectoryPath({ workingDirectory: join(root, "two"), root: sessions }),
+      "not a directory",
+    );
+    await expect(sessionFileIdsAt(locations, signal())).rejects.toMatchObject({ code: "ENOTDIR" });
   });
 });

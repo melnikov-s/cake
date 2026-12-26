@@ -35,6 +35,7 @@ import { SessionArchiveStorage } from "../../src/services/storage/SessionArchive
 import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
 import { makeSessionFamilyStorageLive } from "../../src/services/storage/SessionFamilyStorage";
 import {
+  sessionFileIdsAt,
   snapshotSessionFiles,
   workingDirectorySessionPath,
 } from "../../src/services/storage/session-files";
@@ -298,6 +299,21 @@ async function sessionCases() {
             ),
             Stream.mapError((cause) => failure("ids", cause)),
           ),
+        sessionIdsAt: (locations) =>
+          measured(
+            "idDirectories",
+            Effect.tryPromise({
+              try: (signal) =>
+                sessionFileIdsAt(
+                  locations.map(({ workingDirectory, sessionDirectory: root }) => ({
+                    workingDirectory,
+                    root,
+                  })),
+                  signal,
+                ),
+              catch: (cause) => failure("ids", cause),
+            }),
+          ),
         catalog: (query) =>
           streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory, query).pipe(
             Stream.mapError((cause) => failure("catalog", cause)),
@@ -328,6 +344,7 @@ async function sessionCases() {
             ),
           ),
         currentStatus: () => Effect.succeed(undefined),
+        contextMetadata: () => Effect.succeed(undefined),
       }),
     ),
   );

@@ -23,6 +23,7 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import type { ProjectSessionArchiveMetadata } from "../../services/storage/SessionArchiveStorage";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
+import { logSlowPhases } from "../../utils/slow-phases";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as discussionReferences from "../discussion-sessions/discussionSessionReferences";
 import * as projectSessionLocations from "./projectSessionLocations";
@@ -71,70 +72,78 @@ export function labelIn(sessionId: string, roster: readonly SessionReferenceEntr
  * metadata also retains identities whose worktree no longer exists. Never acquire runtimes here.
  */
 export const discover = Effect.fn("SessionReferences.discover")(
-  function* (projectPath?: string) {
-    const sessions = yield* CakeSessionRuntimes;
-    const archive = yield* SessionArchiveStorage;
-    const families = yield* SessionFamilyStorage;
-    const application = yield* ApplicationState;
-    const locations = (yield* projectSessionLocations.locations({ includeInactive: true })).filter(
-      (location) => projectPath === undefined || location.projectPath === projectPath,
-    );
-    const projects = application
-      .snapshot()
-      .projects.filter((project) => projectPath === undefined || project.path === projectPath);
-    const roster = new Map<string, SessionReferenceEntry>();
-    const allFamilies = yield* families.state();
-    const familyState = {
-      ...allFamilies,
-      families: allFamilies.families.filter(
-        (family) => projectPath === undefined || family.projectPath === projectPath,
-      ),
-    };
-    const archives = new Map<string, ProjectSessionArchiveMetadata>();
-    const routes = new Map<string, ProjectSessionLocation[]>();
-    const idsByLocation = new Map<ProjectSessionLocation, ReadonlySet<string>>();
-    for (const project of projects) {
-      const sessionId = projectChatSessionId(project.path);
-      roster.set(sessionId, { sessionId, title: `${project.name} / Project Chat` });
-    }
-    for (const family of familyState.families)
-      for (const sessionId of familyMemberIds(family)) roster.set(sessionId, { sessionId });
-    for (const project of projects)
-      for (const entry of yield* Stream.runCollect(archive.resolvedProjects(project.path))) {
-        roster.set(entry.sessionId, { sessionId: entry.sessionId });
-        archives.set(entry.sessionId, entry);
-      }
-    for (const location of locations) {
-      const ids = yield* Stream.runCollect(
-        sessions.sessionIds({
-          workingDirectory: location.workingDirectory,
-          sessionDirectory: location.sessionDirectory,
-        }),
-      );
-      idsByLocation.set(location, new Set(ids));
-      for (const sessionId of ids) {
-        roster.set(sessionId, { sessionId });
-        const candidates = routes.get(sessionId) ?? [];
-        candidates.push(location);
-        routes.set(sessionId, candidates);
-      }
-    }
-    const storage = yield* Effect.serviceOption(SavedDraftStorage);
-    const drafts = (Option.isSome(storage) ? yield* storage.value.list() : []).filter(
-      (draft) => projectPath === undefined || draft.projectPath === projectPath,
-    );
-    for (const draft of drafts)
-      roster.set(draft.sessionId, { sessionId: draft.sessionId, title: draft.title });
-    return {
-      roster: [...roster.values()],
-      locations,
-      familyState,
-      archives,
-      routes,
-      idsByLocation,
-      drafts,
-    };
-  },
+  (projectPath?: string) =>
+    logSlowPhases("sessionReferences.discover", "locations", (timer) =>
+      Effect.gen(function* () {
+        const sessions = yield* CakeSessionRuntimes;
+        const archive = yield* SessionArchiveStorage;
+        const families = yield* SessionFamilyStorage;
+        const application = yield* ApplicationState;
+        const locations = (yield* projectSessionLocations.locations({
+          includeInactive: true,
+        })).filter((location) => projectPath === undefined || location.projectPath === projectPath);
+        const projects = application
+          .snapshot()
+          .projects.filter((project) => projectPath === undefined || project.path === projectPath);
+        const roster = new Map<string, SessionReferenceEntry>();
+        timer.enter("families");
+        const allFamilies = yield* families.state();
+        const familyState = {
+          ...allFamilies,
+          families: allFamilies.families.filter(
+            (family) => projectPath === undefined || family.projectPath === projectPath,
+          ),
+        };
+        const archives = new Map<string, ProjectSessionArchiveMetadata>();
+        const routes = new Map<string, ProjectSessionLocation[]>();
+        const idsByLocation = new Map<ProjectSessionLocation, ReadonlySet<string>>();
+        for (const project of projects) {
+          const sessionId = projectChatSessionId(project.path);
+          roster.set(sessionId, { sessionId, title: `${project.name} / Project Chat` });
+        }
+        for (const family of familyState.families)
+          for (const sessionId of familyMemberIds(family)) roster.set(sessionId, { sessionId });
+        timer.enter("archives");
+        for (const project of projects)
+          for (const entry of yield* Stream.runCollect(archive.resolvedProjects(project.path))) {
+            roster.set(entry.sessionId, { sessionId: entry.sessionId });
+            archives.set(entry.sessionId, entry);
+          }
+        timer.enter("sessionIds");
+        const found = yield* sessions.sessionIdsAt(locations);
+        for (const [index, location] of locations.entries()) {
+          const ids = found[index] ?? [];
+          idsByLocation.set(location, new Set(ids));
+          for (const sessionId of ids) {
+            roster.set(sessionId, { sessionId });
+            const candidates = routes.get(sessionId) ?? [];
+            candidates.push(location);
+            routes.set(sessionId, candidates);
+          }
+        }
+        timer.enter("drafts");
+        const storage = yield* Effect.serviceOption(SavedDraftStorage);
+        const drafts = (Option.isSome(storage) ? yield* storage.value.list() : []).filter(
+          (draft) => projectPath === undefined || draft.projectPath === projectPath,
+        );
+        for (const draft of drafts)
+          roster.set(draft.sessionId, { sessionId: draft.sessionId, title: draft.title });
+        timer.count({
+          locations: locations.length,
+          archives: archives.size,
+          identities: roster.size,
+        });
+        return {
+          roster: [...roster.values()],
+          locations,
+          familyState,
+          archives,
+          routes,
+          idsByLocation,
+          drafts,
+        };
+      }),
+    ),
   (effect, _projectPath?: string) =>
     effect.pipe(
       Effect.mapError(

@@ -18,6 +18,7 @@ import {
 } from "../../src/services/pi/runtime/session-discovery";
 import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../src/services/storage/ApplicationState";
+import { sessionFileIdsAt } from "../../src/services/storage/session-files";
 import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
@@ -96,6 +97,19 @@ try {
       resolved: () => Stream.empty,
     }),
     Layer.mock(CakeSessionRuntimes, {
+      sessionIdsAt: (locations) =>
+        Effect.tryPromise({
+          try: (signal) =>
+            sessionFileIdsAt(
+              locations.map(({ workingDirectory, sessionDirectory }) => ({
+                workingDirectory,
+                root: sessionDirectory,
+              })),
+              signal,
+            ),
+          catch: (cause) =>
+            new SessionRuntimeError({ operation: "sessionIds", message: String(cause) }),
+        }),
       catalog: (query) =>
         streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory).pipe(
           Stream.mapError(

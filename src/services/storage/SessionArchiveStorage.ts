@@ -112,6 +112,11 @@ export class SessionArchiveStorage extends Context.Service<
     readonly resolvedIds: (
       location: SessionArchiveLocation,
     ) => Effect.Effect<ReadonlySet<string>, SessionArchiveStorageError>;
+    /** `resolvedIds` for many locations, in the order given, with one index read. A location
+     * whose legacy files cannot be migrated is undefined. */
+    readonly resolvedIdsAt: (
+      locations: ReadonlyArray<SessionArchiveLocation>,
+    ) => Effect.Effect<ReadonlyArray<ReadonlySet<string> | undefined>, SessionArchiveStorageError>;
     readonly resolved: (
       location: SessionArchiveLocation,
     ) => Stream.Stream<PiSessionSummary, SessionArchiveStorageError>;

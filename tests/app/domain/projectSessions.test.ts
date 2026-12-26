@@ -831,6 +831,11 @@ const makeLayer = (
               ...(hooks.resolvedProjectEntries ?? []).map((entry) => entry.sessionId),
             ]),
           ),
+        resolvedIdsAt(locations) {
+          return Effect.forEach(locations, (location) =>
+            this.resolvedIds(location).pipe(Effect.catch(() => Effect.succeed(undefined))),
+          );
+        },
         resolved: (location) => {
           hooks.onResolvedCatalog?.(location.cwd);
           if (hooks.resolvedCatalog) return hooks.resolvedCatalog(location.cwd);

@@ -8,7 +8,7 @@ import {
 import { constants, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { Option, Schema } from "effect";
@@ -25,8 +25,9 @@ const absolute = (value: string, cwd: string) =>
 /** Any rewrite of a settings file changes its inode, size or nanosecond modification time. */
 const settingsFileVersion = (path: string) => {
   try {
-    const { ino, size, mtimeNs } = statSync(path, { bigint: true });
-    return `${ino}:${size}:${mtimeNs}`;
+    // Most checkouts have no settings. An exception for each of them costs more than the check.
+    const info = statSync(path, { bigint: true, throwIfNoEntry: false });
+    return info ? `${info.ino}:${info.size}:${info.mtimeNs}` : "absent";
   } catch {
     return "absent";
   }
@@ -39,14 +40,11 @@ const configuredSessionDirectories = new Map<
 
 /** Routing runs for every stored session, so parse Pi settings (under Pi's file lock) only
  * after one of the two settings files changes, not on every lookup. */
-function configuredSessionDirectory(cwd: string, agentDir: string) {
-  const key = `${agentDir}\0${resolve(cwd)}`;
-  const version = [
-    join(agentDir, "settings.json"),
-    join(resolve(cwd), CONFIG_DIR_NAME, "settings.json"),
-  ]
-    .map(settingsFileVersion)
-    .join("|");
+function configuredSessionDirectory(cwd: string, agentDir: string, agentVersion: string) {
+  const directory = resolve(cwd);
+  const key = `${agentDir}\0${directory}`;
+  const settings = `${directory}${sep}${CONFIG_DIR_NAME}${sep}settings.json`;
+  const version = `${agentVersion}|${settingsFileVersion(settings)}`;
   const cached = configuredSessionDirectories.get(key);
   if (cached?.version === version) return cached.sessionDir;
   // Like Pi CLI's startup selector, read project routing before runtime trust.
@@ -56,19 +54,29 @@ function configuredSessionDirectory(cwd: string, agentDir: string) {
   return sessionDir;
 }
 
-/** Read-only session routing, matching Pi CLI precedence before project trust. */
-export function piProjectSessionDirectory(cwd: string, root: string) {
+/** Read-only session routing, matching Pi CLI precedence before project trust. It checks Pi's
+ * global settings once, so route every directory in the same synchronous pass and then drop it. */
+export function piSessionDirectoryRouter(root: string) {
   const agentDir = piAgentDirectory();
-  if (resolve(root) === join(agentDir, "sessions")) {
-    const configured =
-      process.env.PI_CODING_AGENT_SESSION_DIR || configuredSessionDirectory(cwd, agentDir);
-    if (configured) return { directory: absolute(configured, cwd), shared: true };
-  }
-  // Pi does not export its directory encoder from the public SDK.
-  const normalized = resolve(cwd);
-  const encoded = `--${normalized.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
-  return { directory: join(resolve(root), encoded), shared: false };
+  const sessionRoot = resolve(root);
+  const configurable = sessionRoot === join(agentDir, "sessions");
+  const override = process.env.PI_CODING_AGENT_SESSION_DIR;
+  const agentVersion =
+    configurable && !override ? settingsFileVersion(join(agentDir, "settings.json")) : "";
+  return (cwd: string) => {
+    if (configurable) {
+      const configured = override || configuredSessionDirectory(cwd, agentDir, agentVersion);
+      if (configured) return { directory: absolute(configured, cwd), shared: true };
+    }
+    // Pi does not export its directory encoder from the public SDK.
+    const normalized = resolve(cwd);
+    const encoded = `--${normalized.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+    return { directory: `${sessionRoot}${sep}${encoded}`, shared: false };
+  };
 }
+
+export const piProjectSessionDirectory = (cwd: string, root: string) =>
+  piSessionDirectoryRouter(root)(cwd);
 
 /** One SDK-owned discovery pass; the ID set lives only for this enumeration. */
 export async function piSessionIdsForWorkingDirectory(

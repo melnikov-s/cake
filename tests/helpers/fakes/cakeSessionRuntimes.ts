@@ -5,7 +5,7 @@ import { unstubbed } from "./unstubbed";
 type Service = CakeSessionRuntimes["Service"];
 
 /** No sessions and no live runtimes. Acquiring or inspecting a session is unstubbed. */
-const neutralCakeSessionRuntimes = (): Service => ({
+const neutralCakeSessionRuntimes = (): Omit<Service, "sessionIdsAt"> => ({
   sessionIds: () => Stream.empty,
   catalog: () => Stream.empty,
   catalogSnapshot: (query) =>
@@ -41,8 +41,14 @@ const neutralCakeSessionRuntimes = (): Service => ({
   durableArtifactReferences: () => Effect.succeed({ sessionIds: [], lineageIds: [] }),
 });
 
-export const fakeCakeSessionRuntimes = (overrides: Partial<Service> = {}) =>
-  Layer.succeed(
+export const fakeCakeSessionRuntimes = (overrides: Partial<Service> = {}) => {
+  const service = { ...neutralCakeSessionRuntimes(), ...overrides };
+  return Layer.succeed(
     CakeSessionRuntimes,
-    CakeSessionRuntimes.of({ ...neutralCakeSessionRuntimes(), ...overrides }),
+    CakeSessionRuntimes.of({
+      sessionIdsAt: (locations) =>
+        Effect.forEach(locations, (location) => Stream.runCollect(service.sessionIds(location))),
+      ...service,
+    }),
   );
+};

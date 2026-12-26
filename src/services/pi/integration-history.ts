@@ -7,9 +7,11 @@ import {
 } from "../../contracts/conversations/message-reference";
 import type {
   CakeSessionRuntimes,
+  SessionIdentityLocation,
   SessionRuntimeQuery,
   SessionRuntimeTarget,
 } from "../integrations/CakeSessionRuntimes";
+import { sessionFileIdsAt } from "../storage/session-files";
 import { piAgentDirectory } from "./PiPaths";
 import * as originals from "./PiMessageHistory";
 import { piMessages, piJson, piOptions } from "./integration-projection";
@@ -161,6 +163,20 @@ export function makePiHistory(
   };
   return {
     ...history,
+    identitiesAt(
+      locations: ReadonlyArray<SessionIdentityLocation>,
+      signal: AbortSignal,
+    ): Promise<ReadonlyArray<ReadonlyArray<string>>> {
+      return native
+        ? Effect.runPromise(native.sessionIdsAt(locations), { signal })
+        : sessionFileIdsAt(
+            locations.map(({ workingDirectory, sessionDirectory: root }) => ({
+              workingDirectory,
+              root,
+            })),
+            signal,
+          );
+    },
     forDirectory(directory: SessionRuntimeQuery): IntegrationHistory {
       return makePiHistory(native, directory.sessionDirectory, { directory });
     },

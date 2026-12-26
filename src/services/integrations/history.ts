@@ -6,6 +6,7 @@ import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import {
   SessionRuntimeError as SessionError,
   type CakeSessionRuntimes,
+  type SessionIdentityLocation,
 } from "../integrations/CakeSessionRuntimes";
 import {
   SessionBindingStorage,
@@ -20,6 +21,7 @@ import { loadSessionCards, withCardWarning } from "./cards";
 type ColdHistory = Pick<
   CakeSessionRuntimes["Service"],
   | "sessionIds"
+  | "sessionIdsAt"
   | "catalog"
   | "catalogEntry"
   | "inspect"
@@ -36,6 +38,10 @@ type InspectOptions = Parameters<ColdHistory["inspect"]>[1];
 /** The embedded integration can scope its SDK implementation to a local read (including
  * the one-use history handoff). No runtime, native manager or private data in the SDK. */
 interface ScopedHistory extends IntegrationHistory {
+  identitiesAt?(
+    locations: ReadonlyArray<SessionIdentityLocation>,
+    signal: AbortSignal,
+  ): Promise<ReadonlyArray<ReadonlyArray<string>>>;
   forDirectory?(query: Query): IntegrationHistory;
   forTarget?(
     target: HistoryTarget,
@@ -73,6 +79,23 @@ const atLocation = (row: StoredBinding, query: Query) =>
   !row.deleted &&
   row.workingDirectory === query.workingDirectory &&
   row.sessionDirectory === query.sessionDirectory;
+
+const locationKey = ({ workingDirectory, sessionDirectory }: SessionIdentityLocation) =>
+  JSON.stringify([workingDirectory, sessionDirectory]);
+
+/** Sessions that an integration owns, by location. `reserved` also has deleted ones: a Cake ID
+ * stays taken even if its integration is absent, or the session is deleted or elsewhere. */
+function indexBindings(rows: readonly StoredBinding[]) {
+  const owned = rows.filter((row) => row.integration !== "pi" || row.deleted);
+  return {
+    rows,
+    reserved: new Set(owned.map((row) => row.sessionId)),
+    byLocation: Map.groupBy(
+      owned.filter((row) => !row.deleted),
+      locationKey,
+    ),
+  };
+}
 
 /** An opaque reference may be unique only inside its original workspace. */
 export const historyBinding = Effect.fn("Integrations.history.binding")(function* (
@@ -218,19 +241,20 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
   const storage = yield* SessionBindingStorage;
   const cardStorage = yield* SessionCardStorage;
   const registry = yield* IntegrationRegistry;
+  // Storage returns a new array after any binding changes, which replaces this index.
+  let indexed: ReturnType<typeof indexBindings> | undefined;
+  const bindingIndex = Effect.fn("Integrations.history.bindingIndex")(function* () {
+    const rows = yield* storage.list();
+    if (indexed?.rows !== rows) indexed = indexBindings(rows);
+    return indexed;
+  });
   const rowsFor = Effect.fn("Integrations.history.rowsFor")(
     function* (query: Query) {
+      if (query.cakeChatSessionId || query.direct) return { rows: [], reserved: new Set<string>() };
+      const { byLocation, reserved } = yield* bindingIndex();
       const excluded = new Set(query.excludedSessionIds);
-      const rows: StoredBinding[] = [];
-      if (!query.cakeChatSessionId && !query.direct) {
-        for (const row of yield* storage.list()) {
-          if (row.integration === "pi" && !row.deleted) continue;
-          if (atLocation(row, query) && !excluded.has(row.sessionId)) rows.push(row);
-          // Reserve the Cake ID even if this integration is absent, deleted or in another workspace.
-          excluded.add(row.sessionId);
-        }
-      }
-      return { rows, query: { ...query, excludedSessionIds: [...excluded] } };
+      const rows = byLocation.get(locationKey(query)) ?? [];
+      return { rows: rows.filter((row) => !excluded.has(row.sessionId)), reserved };
     },
     Effect.mapError(historyError("catalog")),
   );
@@ -352,7 +376,7 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
     },
     Effect.mapError(historyError("contextMetadata")),
   );
-  const discover = (query: Query, identitiesOnly: boolean) =>
+  const discover = (query: Query, identitiesOnly: boolean, reserved: ReadonlySet<string>) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const builtin: ScopedHistory | undefined = (yield* registry.get()).history;
@@ -366,7 +390,26 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
           historyError("discover"),
         );
       }).pipe(Effect.mapError(historyError("discover"))),
-    );
+    ).pipe(Stream.filter((entry) => !reserved.has(entry.nativeRef)));
+  const discoverIdentities = Effect.fn("Integrations.history.discoverIdentities")(function* (
+    locations: ReadonlyArray<SessionIdentityLocation>,
+    reserved: ReadonlySet<string>,
+  ) {
+    const builtin: ScopedHistory | undefined = (yield* registry.get()).history;
+    const identitiesAt = builtin?.identitiesAt?.bind(builtin);
+    if (!identitiesAt)
+      return yield* Effect.forEach(locations, (location) =>
+        discover(location, true, reserved).pipe(
+          Stream.map((entry) => entry.nativeRef),
+          Stream.runCollect,
+        ),
+      );
+    const found = yield* Effect.tryPromise({
+      try: (signal) => identitiesAt(locations, signal),
+      catch: historyError("discover"),
+    });
+    return found.map((ids) => ids.filter((id) => !reserved.has(id)));
+  });
   const result: ColdHistory = {
     catalogSnapshot: native.catalogSnapshot,
     // A custom session has no Pi transcript to scan, but its artifacts are just as reachable.
@@ -392,19 +435,30 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
     sessionIds: (query) =>
       Stream.unwrap(
         rowsFor(query).pipe(
-          Effect.map(({ rows, query }) =>
-            discover(query, true).pipe(
+          Effect.map(({ rows, reserved }) =>
+            discover(query, true, reserved).pipe(
               Stream.map((entry) => entry.nativeRef),
               Stream.concat(Stream.fromIterable(rows.map((row) => row.sessionId))),
             ),
           ),
         ),
       ),
+    sessionIdsAt: Effect.fn("Integrations.history.sessionIdsAt")(
+      function* (locations: ReadonlyArray<SessionIdentityLocation>) {
+        const { byLocation, reserved } = yield* bindingIndex();
+        const discovered = yield* discoverIdentities(locations, reserved);
+        return locations.map((location, index) => [
+          ...(discovered[index] ?? []),
+          ...(byLocation.get(locationKey(location)) ?? []).map((row) => row.sessionId),
+        ]);
+      },
+      Effect.mapError(historyError("catalog")),
+    ),
     catalog: (query) =>
       Stream.unwrap(
         rowsFor(query).pipe(
-          Effect.map(({ rows, query }) =>
-            discover(query, false).pipe(
+          Effect.map(({ rows, reserved }) =>
+            discover(query, false, reserved).pipe(
               Stream.mapEffect(
                 Effect.fn("Integrations.history.discoveryEntry")(
                   function* (entry) {

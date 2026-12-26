@@ -8,6 +8,7 @@ import { piProjectSessionDirectory } from "../../../../src/services/pi/PiPaths";
 import {
   findSessionFileById,
   findSessionFileMetadataById,
+  sessionFileIdsAt,
   streamSessionFileIds,
   streamSessionFiles,
   workingDirectorySessionPath,
@@ -113,6 +114,13 @@ describe("Shared Pi session routing", () => {
       Stream.runCollect(streamWorkspaceSessions(f.cwd, f.sessionsRoot)),
     );
     expect(sessions.map((session) => session.id)).toEqual(["own"]);
+    const paths = [f.cwd, join(f.root, "other-project"), join(f.root, "without-sessions")];
+    expect(
+      await sessionFileIdsAt(
+        paths.map((workingDirectory) => ({ workingDirectory, root: f.sessionsRoot })),
+        new AbortController().signal,
+      ),
+    ).toEqual([["own"], ["other"], []]);
     const excluded = await Effect.runPromise(
       Stream.runCollect(
         streamWorkspaceSessions(f.cwd, f.sessionsRoot, { excludedSessionIds: ["own"] }),

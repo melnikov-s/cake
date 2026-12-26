@@ -8,6 +8,7 @@ import {
 import { stat } from "node:fs/promises";
 import {
   hasSessionFileById,
+  sessionFileIdsAt,
   snapshotSessionFiles,
   type SessionFileSnapshot,
 } from "../storage/session-files";
@@ -45,6 +46,7 @@ import {
   SessionRuntimeQuery,
   SessionRuntimeTarget,
   SessionRuntimeError,
+  type SessionIdentityLocation,
   type CakeSessionRuntimeSetup,
   type CakeSessionRuntimeAcquireOptions,
   CakeSessionRuntimes,
@@ -52,6 +54,10 @@ import {
 import { SessionHistoryHandoff } from "./runtime/session-history";
 export interface CakeSessionRuntimesAdapter {
   readonly sessionIds: (query: SessionRuntimeQuery) => Stream.Stream<string, unknown>;
+  /** Without it, each location is asked separately. */
+  readonly sessionIdsAt?: (
+    locations: ReadonlyArray<SessionIdentityLocation>,
+  ) => Effect.Effect<ReadonlyArray<ReadonlyArray<string>>, unknown>;
   readonly catalog: (query: SessionRuntimeQuery) => Stream.Stream<PiSessionSummary, unknown>;
   readonly catalogEntry: (
     query: SessionRuntimeQuery,
@@ -231,6 +237,14 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             ),
           ),
         );
+
+      const sessionIdsAt = Effect.fn("CakeSessionRuntimes.sessionIdsAt")(function* (
+        locations: ReadonlyArray<SessionIdentityLocation>,
+      ) {
+        return adapter.sessionIdsAt
+          ? yield* adapter.sessionIdsAt(locations).pipe(sessionError("sessionIds"))
+          : yield* Effect.forEach(locations, (location) => Stream.runCollect(sessionIds(location)));
+      });
 
       const catalog = (query: SessionRuntimeQuery) =>
         Stream.unwrap(
@@ -649,6 +663,7 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
             .withPermit(recoveryStorage.remove(sessionId))
             .pipe(sessionError("forgetRecovery")),
         sessionIds,
+        sessionIdsAt,
         catalog,
         catalogEntry,
         catalogSnapshot,
@@ -695,6 +710,18 @@ export const makeCakeSessionRuntimesLive = (
           streamWorkspaceSessionIds(query.workingDirectory, query.sessionDirectory, {
             direct: query.direct,
             excludedSessionIds: query.excludedSessionIds,
+          }),
+        sessionIdsAt: (locations) =>
+          Effect.tryPromise({
+            try: (signal) =>
+              sessionFileIdsAt(
+                locations.map(({ workingDirectory, sessionDirectory }) => ({
+                  workingDirectory,
+                  root: sessionDirectory,
+                })),
+                signal,
+              ),
+            catch: (cause) => cause,
           }),
         catalog: (query) =>
           streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory, {

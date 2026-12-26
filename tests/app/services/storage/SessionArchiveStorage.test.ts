@@ -400,11 +400,15 @@ describe("SessionArchiveStorage", () => {
       Effect.gen(function* () {
         const metadataRoot = yield* makeMetadataRoot();
         const location = yield* makeFixture();
-        const originalDirectoryPath = sessionFiles.sessionDirectoryPath;
+        const originalRouter = sessionFiles.makeSessionRouter;
         let routingVersion = "";
-        vi.spyOn(sessionFiles, "sessionDirectoryPath").mockImplementation(
-          (input) => `${originalDirectoryPath(input)}${routingVersion}`,
-        );
+        vi.spyOn(sessionFiles, "makeSessionRouter").mockImplementation(() => {
+          const route = originalRouter();
+          return (input) => ({
+            ...route(input),
+            directory: `${route(input).directory}${routingVersion}`,
+          });
+        });
         const scans = vi.spyOn(sessionFiles, "streamSessionFiles");
         yield* runArchive(metadataRoot, (storage) =>
           Effect.gen(function* () {

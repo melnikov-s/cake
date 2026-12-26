@@ -1,9 +1,10 @@
 import type { Dirent } from "node:fs";
 import { lstat, opendir, readdir, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Effect, Stream } from "effect";
 import {
   piProjectSessionDirectory,
+  piSessionDirectoryRouter,
   piSessionIdsForWorkingDirectory,
   piSessionFileMatchesWorkingDirectory,
 } from "../pi/PiPaths";
@@ -22,14 +23,32 @@ export function workingDirectorySessionPath(workingDirectory: string, root: stri
   return piProjectSessionDirectory(workingDirectory, root).directory;
 }
 
-export const sessionRouting = (input: {
+interface SessionRoute {
   readonly workingDirectory: string;
   readonly root: string;
   readonly direct?: boolean;
-}) =>
-  input.direct
-    ? { directory: resolve(input.root), shared: false }
-    : piProjectSessionDirectory(input.workingDirectory, input.root);
+}
+
+/** Routes many locations with one settings check for each. Like Pi's settings, a route can
+ * change at any time, so make a new router for every synchronous pass. */
+export function makeSessionRouter() {
+  const roots = new Map<string, (workingDirectory: string) => SessionDirectory>();
+  const known = new Map<string, SessionDirectory>();
+  return ({ workingDirectory, root, direct }: SessionRoute): SessionDirectory => {
+    if (direct) return { directory: resolve(root), shared: false };
+    const key = `${root}\0${workingDirectory}`;
+    const existing = known.get(key);
+    if (existing) return existing;
+    const route = roots.get(root) ?? piSessionDirectoryRouter(root);
+    roots.set(root, route);
+    const directory = route(workingDirectory);
+    known.set(key, directory);
+    return directory;
+  };
+}
+type SessionDirectory = ReturnType<ReturnType<typeof piSessionDirectoryRouter>>;
+
+export const sessionRouting = (input: SessionRoute) => makeSessionRouter()(input);
 
 export function sessionDirectoryPath(input: {
   readonly workingDirectory: string;
@@ -142,6 +161,118 @@ export function streamSessionFileIds(input: {
     shared ? input.workingDirectory : undefined,
     (id) => id,
   );
+}
+
+const isMissing = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
+
+/** Plain promises: thousands of small reads cost more in fibers than in the filesystem. */
+async function forEachConcurrently<A>(
+  items: readonly A[],
+  signal: AbortSignal,
+  use: (item: A, index: number) => Promise<void>,
+) {
+  const remaining = items.entries();
+  const worker = async () => {
+    for (const [index, item] of remaining) {
+      signal.throwIfAborted();
+      await use(item, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(32, items.length) }, worker));
+}
+
+/** Leaves out directories that their parent does not list. Most old worktrees have none.
+ * Names are compared without case, like the default macOS and Windows filesystems do. A name
+ * that is not ASCII may match in more ways, so it is never left out. */
+async function listedDirectories(directories: ReadonlySet<string>): Promise<readonly string[]> {
+  const byParent = Map.groupBy(directories, dirname);
+  const present: string[] = [];
+  for (const [parent, children] of byParent) {
+    if (children.length === 1) {
+      present.push(...children);
+      continue;
+    }
+    let names: ReadonlySet<string>;
+    try {
+      names = new Set((await readdir(parent)).map((name) => name.toLowerCase()));
+    } catch (error) {
+      // A parent that cannot be listed says nothing about its children.
+      if (!isMissing(error)) present.push(...children);
+      continue;
+    }
+    for (const child of children) {
+      const name = basename(child);
+      if (/[^ -~]/.test(name) || names.has(name.toLowerCase())) present.push(child);
+    }
+  }
+  return present;
+}
+
+/** Session IDs by directory, each with the directory version they were read at. The version is
+ * checked on every call: adding, removing or renaming a file changes it. Checking is cheap, while
+ * listing a thousand directories is slow whenever the OS has dropped them from its cache. */
+const listedSessionIds = new Map<
+  string,
+  { readonly version: string; readonly ids: readonly string[] }
+>();
+
+/** A later change could carry the same timestamp as a very recent one, so the IDs of a directory
+ * that changed this recently are not kept. */
+const SETTLED_DIRECTORY_MS = 2_000;
+
+async function directorySessionIds(directory: string): Promise<readonly string[]> {
+  try {
+    // Read before listing: a change during the listing then fails the next check.
+    const { dev, ino, mtimeNs, ctimeNs, ctimeMs } = await stat(directory, { bigint: true });
+    const version = `${dev}:${ino}:${mtimeNs}:${ctimeNs}`;
+    const settled = Date.now() - Number(ctimeMs) > SETTLED_DIRECTORY_MS;
+    const known = listedSessionIds.get(directory);
+    if (known?.version === version) return known.ids;
+    const ids: string[] = [];
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const identity = entry.isFile() ? identityFromFilename(entry.name) : undefined;
+      if (identity) ids.push(identity.id);
+    }
+    if (settled) listedSessionIds.set(directory, { version, ids });
+    else listedSessionIds.delete(directory);
+    return ids;
+  } catch (error) {
+    listedSessionIds.delete(directory);
+    if (!isMissing(error)) throw error;
+    return [];
+  }
+}
+
+/** The session IDs of many Working Directories, in the order given, as `streamSessionFileIds`
+ * finds them one at a time. It lists the session root once, then only looks at directories that
+ * exist and lists those that changed since the last call. */
+export async function sessionFileIdsAt(
+  locations: ReadonlyArray<{ readonly workingDirectory: string; readonly root: string }>,
+  signal: AbortSignal,
+): Promise<ReadonlyArray<ReadonlyArray<string>>> {
+  const route = makeSessionRouter();
+  const routes = locations.map((location) => ({ ...location, ...route(location) }));
+  const directories = new Set(routes.map((route) => route.directory));
+  const pending = new Set(await listedDirectories(directories));
+  for (const directory of directories)
+    if (!pending.has(directory)) listedSessionIds.delete(directory);
+  const idsByDirectory = new Map<string, readonly string[]>();
+  await forEachConcurrently([...pending], signal, async (directory) => {
+    idsByDirectory.set(directory, await directorySessionIds(directory));
+  });
+  const result: (readonly string[])[] = [];
+  for (const { workingDirectory, directory, shared } of routes) {
+    signal.throwIfAborted();
+    const ids = idsByDirectory.get(directory) ?? [];
+    if (!shared || ids.length === 0) {
+      result.push(ids);
+      continue;
+    }
+    const allowed = await piSessionIdsForWorkingDirectory(workingDirectory, directory, signal);
+    result.push(ids.filter((id) => allowed.has(id)));
+  }
+  return result;
 }
 
 /** Filesystem metadata, with SDK transcript discovery only for custom shared directories. */
@@ -261,6 +392,24 @@ export async function sessionDirectoryVersion(directory: string): Promise<string
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+/** Each file's version, or undefined for a missing one. Replacing or editing a file changes it. */
+export async function fileVersions(
+  paths: readonly string[],
+  signal: AbortSignal,
+): Promise<ReadonlyArray<string | undefined>> {
+  const versions: (string | undefined)[] = [];
+  await forEachConcurrently(paths, signal, async (path, index) => {
+    try {
+      const { dev, ino, size, mtimeNs, ctimeNs } = await stat(path, { bigint: true });
+      versions[index] = `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      versions[index] = undefined;
+    }
+  });
+  return versions;
 }
 
 /** Directory membership only. Shared-directory cwd authority is checked by Pi at lookup. */

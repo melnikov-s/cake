@@ -24,6 +24,12 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
   const lock = yield* Semaphore.make(1);
   const committed = new Map<string, Option.Option<A>>();
   const loaded = yield* Ref.make(false);
+  // Every committed change drops this, so an unchanged list is also the same array.
+  let listed: ReadonlyArray<A> | undefined;
+  const commit = (file: string, value: Option.Option<A>) => {
+    committed.set(file, value);
+    listed = undefined;
+  };
   const fileFor = (id: string) => path.join(options.directory, recoveryRecordFileName(id));
   const failure = (operation: string, file: string) => (cause: unknown) =>
     options.onError(operation, file, cause);
@@ -42,7 +48,7 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
         options.onError("decode", file, "Record identity does not match its filename"),
       );
     const value = Option.some(record);
-    committed.set(file, value);
+    commit(file, value);
     return value;
   });
   const get = Effect.fn("RecoveryRecordFiles.get")((id: string) =>
@@ -74,9 +80,10 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
           }
           yield* Ref.set(loaded, true);
         }
-        return [...committed.values()].flatMap((value) =>
+        listed ??= [...committed.values()].flatMap((value) =>
           Option.isSome(value) ? [value.value] : [],
         );
+        return listed;
       }),
     ),
   );
@@ -92,7 +99,7 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
         yield* atomicWriteFile(fs, path, file, content, (operation, cause) =>
           options.onError(operation, file, cause),
         );
-        committed.set(file, Option.some(record));
+        commit(file, Option.some(record));
       }).pipe(Effect.uninterruptible),
     ),
   );
@@ -102,7 +109,7 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
         const file = fileFor(id);
         if (Option.isNone(yield* read(file))) return;
         yield* fs.remove(file).pipe(Effect.mapError(failure("remove", file)));
-        committed.set(file, Option.none());
+        commit(file, Option.none());
       }).pipe(Effect.uninterruptible),
     ),
   );
@@ -112,7 +119,7 @@ export const makeRecoveryRecordFiles = Effect.fn("RecoveryRecordFiles.make")(fun
       Effect.gen(function* () {
         const file = fileFor(id);
         yield* fs.remove(file, { force: true }).pipe(Effect.mapError(failure("remove", file)));
-        committed.set(file, Option.none());
+        commit(file, Option.none());
       }).pipe(Effect.uninterruptible),
     ),
   );

@@ -27,7 +27,7 @@ import { SessionArchiveStorage } from "../../src/services/storage/SessionArchive
 import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
 import { makeSessionFamilyStorageLive } from "../../src/services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
-import { workingDirectorySessionPath } from "../../src/services/storage/session-files";
+import * as sessionFiles from "../../src/services/storage/session-files";
 
 const historyKiB = Number(process.argv[2]);
 if (!Number.isInteger(historyKiB) || historyKiB < 0 || historyKiB > 1024)
@@ -100,7 +100,7 @@ try {
       index < 47
         ? locations[index === 0 ? 0 : 2 + (index - 1) * 2]
         : locations[index % locations.length];
-    const directory = workingDirectorySessionPath(location.cwd, sessionRoot);
+    const directory = sessionFiles.workingDirectorySessionPath(location.cwd, sessionRoot);
     await mkdir(directory, { recursive: true });
     const file = join(directory, `2026-01-01T00-00-00-000Z_${id}.jsonl`);
     const title = index < 8 ? `parity ${index}` : index < 47 ? `audit ${index}` : `Other ${index}`;
@@ -206,6 +206,7 @@ try {
         ...storage,
         locate: (...args) => timed("routeProbes", storage.locate(...args)),
         resolvedIds: (...args) => timed("resolutionSnapshots", storage.resolvedIds(...args)),
+        resolvedIdsAt: (...args) => timed("resolutionSnapshots", storage.resolvedIdsAt(...args)),
       });
     }),
   ).pipe(Layer.provide(archive));
@@ -232,6 +233,16 @@ try {
           "idDirectories",
           streamWorkspaceSessionIds(query.workingDirectory, query.sessionDirectory),
         ).pipe(Stream.mapError((cause) => failure("ids", cause))),
+      sessionIdsAt: (locations) =>
+        promise("idDirectories", () =>
+          sessionFiles.sessionFileIdsAt(
+            locations.map(({ workingDirectory, sessionDirectory: root }) => ({
+              workingDirectory,
+              root,
+            })),
+            new AbortController().signal,
+          ),
+        ),
       catalog: (query) =>
         stream(
           "titleDirectories",
@@ -252,6 +263,7 @@ try {
           ),
         ),
       currentStatus: () => Effect.succeed(undefined),
+      contextMetadata: () => Effect.succeed(undefined),
     }),
   );
   const results = await Effect.runPromise(

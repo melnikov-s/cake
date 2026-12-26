@@ -764,12 +764,14 @@ export const invoke: (
             { concurrency: 8 },
           );
           // Numeric, request-local diagnostics only: no paths, titles, queries, or transcript data.
-          yield* Effect.logDebug("Session list timings", {
+          const finishedAt = yield* Clock.currentTimeMillis;
+          const log = finishedAt - startedAt < 1_000 ? Effect.logDebug : Effect.logWarning;
+          yield* log("Session list timings", {
             scopeAndDiscoveryMs: discoveredAt - startedAt,
             summariesMs: summarizedAt - discoveredAt,
             chatsAndRedactionMs: selectingAt - summarizedAt,
             selectionMs: now - selectingAt,
-            contextMs: (yield* Clock.currentTimeMillis) - now,
+            contextMs: finishedAt - now,
             locations: discovery.locations.length,
             identities: roster.length,
             matched: selected.length,
