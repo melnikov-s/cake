@@ -233,14 +233,16 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
         const selection = window.getSelection()!;
         const range = selection.getRangeAt(0);
         const bounds = range.getBoundingClientRect();
+        const lines = range.getClientRects();
         return {
           text: selection.toString(),
-          lines: range.getClientRects().length,
+          lines: lines.length,
           clear: rect.top > bounds.bottom || rect.bottom < bounds.top,
           onScreen:
             rect.left > 0 && rect.right < innerWidth && rect.top > 0 && rect.bottom < innerHeight,
           right: rect.right,
-          expectedRight: Math.min(innerWidth - 8, bounds.right + rect.width / 2),
+          // Centred on the end of the last selected line, which can be shorter than the others.
+          expectedRight: Math.min(innerWidth - 8, lines[lines.length - 1]!.right + rect.width / 2),
         };
       });
       expect(selected.lines).toBeGreaterThan(1);

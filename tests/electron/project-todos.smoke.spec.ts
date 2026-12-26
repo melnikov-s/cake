@@ -365,6 +365,9 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       page.locator('[data-slot="context-pill"]').filter({ hasText: "To-do ·" }),
     ).toHaveCount(0);
     expect(requests.length).toBe(requestsBeforeSelection);
+    // Choosing the open conversation again leaves it (889d0003).
+    await reviewFocus.press("Space");
+    await expect(reviewFocus).toHaveAttribute("aria-pressed", "false");
     await reviewFocus.press("Space");
     await expect(reviewFocus).toHaveAttribute("aria-pressed", "true");
     await input.click();
