@@ -1,31 +1,50 @@
 import { observer } from "r-state-tree/react";
+import type { ReactNode } from "react";
+import {
+  localSpeechEngines,
+  type LocalSpeechEngine,
+} from "../../contracts/speech/local-speech-data";
 import type { SpeechSettingsStore } from "../stores/SpeechSettingsStore";
 import { SettingsRow } from "./settings/settings-row";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
+
+const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
+const label = (engine: LocalSpeechEngine) =>
+  `${localSpeechEngines[engine].name}, English, ${localSpeechEngines[engine].voice.name} voice`;
 
 export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechSection({
   speech,
 }: {
   speech: SpeechSettingsStore;
 }) {
-  const model = speech.localModel;
-  const size = model ? `${Math.round(model.totalBytes / 1_000_000)} MB` : "model data";
-  const downloaded = ((model?.downloadedBytes ?? 0) / 1_000_000).toFixed(1);
+  const state = speech.localModel;
+  const preferred = speech.preferredModel;
+  if (!state || !preferred) return null;
+  const { name } = localSpeechEngines[preferred.engine];
+  const older = speech.olderModels;
+  const standIn = !preferred.installed && older[0];
+  const status = (children: ReactNode) => (
+    <span role="status" className="tabular-nums">
+      {children}
+    </span>
+  );
   return (
     <>
       <SettingsRow
-        label="Pocket TTS, English, Alba voice"
+        label={label(preferred.engine)}
         description={
-          speech.installing ? (
-            <span role="status" className="tabular-nums">
-              Downloading Pocket TTS… {downloaded} / {size}
-            </span>
-          ) : model?.installed ? (
-            <span role="status">Installed. Needs no API key.</span>
-          ) : (
-            "Runs on this Mac. Needs no API key."
-          )
+          speech.installing
+            ? status(
+                state.downloadedBytes < preferred.totalBytes
+                  ? `Downloading ${name}… ${(state.downloadedBytes / 1_000_000).toFixed(1)} / ${megabytes(preferred.totalBytes)}`
+                  : `Starting ${name} for the first time…`,
+              )
+            : preferred.installed
+              ? status("Installed. Needs no API key.")
+              : standIn
+                ? `Cake's new local voice. ${localSpeechEngines[standIn.engine].name} speaks until you download it.`
+                : "Runs on this Mac. Needs no API key."
         }
         control="fit"
       >
@@ -35,33 +54,52 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
               Cancel download
             </Button>
           )
-        ) : model?.installed ? (
+        ) : preferred.installed ? (
           <Button
             variant="outline"
             size="sm"
             disabled={speech.busy}
-            onClick={() => void speech.removeLocalModel()}
+            onClick={() => void speech.removeLocalModel(preferred.engine)}
           >
-            Remove local model
+            Remove {name}
           </Button>
         ) : (
           <Button
             size="sm"
-            disabled={speech.busy || !model?.supported || !model.engineAvailable}
+            disabled={speech.busy || !state.engineAvailable}
             onClick={() => void speech.downloadLocalModel()}
           >
-            Download Pocket TTS ({size})
+            Download {name} ({megabytes(preferred.totalBytes)})
           </Button>
         )}
       </SettingsRow>
-      {model?.supported && !model.engineAvailable && (
+      {older.map(({ engine, totalBytes }) => (
+        <SettingsRow
+          key={engine}
+          label={label(engine)}
+          description={
+            preferred.installed ? `No longer used. ${name} speaks instead.` : "Speaks for now."
+          }
+          control="fit"
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={speech.busy || speech.installing}
+            onClick={() => void speech.removeLocalModel(engine)}
+          >
+            Remove {localSpeechEngines[engine].name} ({megabytes(totalBytes)})
+          </Button>
+        </SettingsRow>
+      ))}
+      {!state.engineAvailable && (
         <Callout variant="error" className="m-3">
           Cake's bundled speech engine is missing. Reinstall or update Cake.
         </Callout>
       )}
-      {model?.message && (
+      {state.message && (
         <Callout variant="error" className="m-3">
-          {model.message}
+          {state.message}
         </Callout>
       )}
     </>

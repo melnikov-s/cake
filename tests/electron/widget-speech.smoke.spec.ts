@@ -1,14 +1,16 @@
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Page } from "@playwright/test";
 import { widgetSpeechScenario } from "../../scripts/visual-capture/scenarios";
 import { openSettings } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
-/** Opt-in real audio: copy only the installed model, not anyone's speech preferences. */
-const pocketTts = process.env.CAKE_TEST_POCKET_TTS_DIR;
+/** Opt-in real audio: a staged native helper and a directory that holds an installed `model`.
+ * Only the model is copied, not anyone's speech preferences. */
+const speechHelper = process.env.CAKE_SPEECH_TEST_HELPER;
+const phonon = process.env.CAKE_TEST_PHONON_DIR;
 
 async function launch(seedSpeech?: string) {
   const root = await mkdtemp(join(tmpdir(), "cake-widget-speech-"));
@@ -19,7 +21,7 @@ async function launch(seedSpeech?: string) {
   };
   await widgetSpeechScenario.seed(paths, "light");
   if (seedSpeech) {
-    const installation = join(paths.userData, "speech-output", "pocket-tts");
+    const installation = join(paths.userData, "speech-output", "phonon");
     await mkdir(installation, { recursive: true });
     await cp(join(seedSpeech, "model"), join(installation, "model"), { recursive: true });
   }
@@ -29,6 +31,10 @@ async function launch(seedSpeech?: string) {
     env: {
       ...process.env,
       CAKE_ELECTRON_SMOKE: "1",
+      // Cake looks for the speech helper beside the dictation helper.
+      ...(speechHelper
+        ? { CAKE_SMOKE_DICTATION_HELPER: join(dirname(speechHelper), "cake-dictation") }
+        : null),
       CAKE_ELECTRON_USER_DATA: paths.userData,
       CAKE_HOME: paths.cakeHome,
       PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
@@ -45,8 +51,8 @@ async function launch(seedSpeech?: string) {
     await openSettings(page);
     await page.getByRole("button", { name: /Voice & Dictation/ }).click();
     const provider = page.getByLabel("Speech provider");
-    await provider.selectOption("pocket-tts");
-    await expect(provider).toHaveValue("pocket-tts");
+    await provider.selectOption("local");
+    await expect(provider).toHaveValue("local");
     await expect(page.getByText("Installed. Needs no API key.")).toBeVisible();
     await page.getByRole("button", { name: "Back to chat", exact: true }).click();
   }
@@ -81,9 +87,12 @@ test("artifact widgets and attached widgets reach Cake speech and show its confi
 });
 
 test("reads aloud with pause, resume, stop and one speaker at a time", async () => {
-  test.skip(!pocketTts, "Set CAKE_TEST_POCKET_TTS_DIR to an installed Pocket TTS directory");
+  test.skip(
+    !phonon || !speechHelper,
+    "Set CAKE_TEST_PHONON_DIR and CAKE_SPEECH_TEST_HELPER to use real local speech",
+  );
   test.setTimeout(120_000);
-  await using cake = await launch(pocketTts);
+  await using cake = await launch(phonon);
   const { artifact, plugin } = await readers(cake.page);
   const status = artifact.locator("#status");
 

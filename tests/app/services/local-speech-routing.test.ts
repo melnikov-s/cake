@@ -9,12 +9,13 @@ import {
   type SpeechOutputAudio,
 } from "../../../src/contracts/speech/speech-output-data";
 import { ElevenLabsSpeech } from "../../../src/services/speech/ElevenLabsSpeech";
-import { PocketTts } from "../../../src/services/speech/PocketTts";
-import { pocketTtsState } from "../../helpers/speech-output";
+import { speakingEngine } from "../../../src/contracts/speech/local-speech-data";
+import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
+import { localSpeechState } from "../../helpers/speech-output";
 
 const pcm: SpeechOutputAudio = { encoding: "pcm_s16le", sampleRate: 24_000, pcm: "AAA=" };
 const fixture = Effect.fn("SpeechRoutingTest.fixture")(function* () {
-  const local = yield* SubscriptionRef.make(pocketTtsState({ installed: true }));
+  const local = yield* SubscriptionRef.make(localSpeechState({ installed: ["phonon"] }));
   const cloud = yield* SubscriptionRef.make<ElevenLabsSpeechSettings>({
     keyConfigured: true,
     modelId: "eleven_flash_v2_5",
@@ -30,21 +31,21 @@ const fixture = Effect.fn("SpeechRoutingTest.fixture")(function* () {
   };
   const layer = Layer.merge(
     Layer.succeed(
-      PocketTts,
-      PocketTts.of({
+      LocalSpeech,
+      LocalSpeech.of({
         observeState: () => SubscriptionRef.changes(local),
         getState: () => SubscriptionRef.get(local),
         select: (selected) => SubscriptionRef.update(local, (state) => ({ ...state, selected })),
-        install: () => SubscriptionRef.update(local, (state) => ({ ...state, installed: true })),
-        remove: () => SubscriptionRef.update(local, (state) => ({ ...state, installed: false })),
+        install: () => Effect.void,
+        remove: () => Effect.void,
         setSpeed: (speed) => SubscriptionRef.update(local, (state) => ({ ...state, speed })),
         synthesize: (request) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              if (!(yield* SubscriptionRef.get(local)).installed)
+              if (!speakingEngine(yield* SubscriptionRef.get(local)))
                 return yield* new SpeechOutputError({
                   kind: "not-configured",
-                  message: "Download Pocket TTS first",
+                  message: "Download Phonon first",
                 });
               calls.local.push(request.text);
               calls.localSpeeds.push((yield* SubscriptionRef.get(local)).speed);
@@ -96,18 +97,20 @@ describe("speech provider routing", () => {
             voiceId: "saved-cloud-voice",
             speed: 1.15,
           });
-          yield* speechOutput.setProvider("pocket-tts");
+          yield* speechOutput.setProvider("local");
           expect(yield* current()).toMatchObject({
-            provider: "pocket-tts",
-            modelId: "pocket-tts-coreml",
-            voiceId: "alba",
+            provider: "local",
+            modelId: "phonon-31m-en",
+            voiceId: "en_us_Everly",
             speed: 1,
-            localModel: { selected: true, installed: true },
+            localModel: { selected: true },
           });
-          expect(yield* speechOutput.listVoices()).toEqual([{ id: "alba", name: "Alba" }]);
-          yield* speechOutput.setVoice("alba");
+          expect(yield* speechOutput.listVoices()).toEqual([
+            { id: "en_us_Everly", name: "Everly" },
+          ]);
+          yield* speechOutput.setVoice("en_us_Everly");
           yield* speechOutput.setSpeed(2);
-          expect(yield* current()).toMatchObject({ provider: "pocket-tts", speed: 2 });
+          expect(yield* current()).toMatchObject({ provider: "local", speed: 2 });
           yield* speechOutput.setProvider("elevenlabs");
           expect(yield* current()).toMatchObject({
             provider: "elevenlabs",
@@ -115,19 +118,44 @@ describe("speech provider routing", () => {
             speed: 1.15,
           });
           yield* speechOutput.setSpeed(1.1);
-          yield* speechOutput.setProvider("pocket-tts");
-          expect(yield* current()).toMatchObject({ provider: "pocket-tts", speed: 2 });
+          yield* speechOutput.setProvider("local");
+          expect(yield* current()).toMatchObject({ provider: "local", speed: 2 });
           expect((yield* SubscriptionRef.get(f.cloud)).speed).toBe(1.1);
           expect(f.calls.refreshCloud).toBe(0);
         }).pipe(Effect.provide(f.layer));
       }),
   );
 
+  it.effect("names the engine that speaks: the best installed one, or the one to download", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* Effect.gen(function* () {
+        const pocket = { modelId: "pocket-tts-coreml", voiceId: "alba" };
+        const phonon = { modelId: "phonon-31m-en", voiceId: "en_us_Everly" };
+        for (const [state, expected] of [
+          [{ installed: ["pocket-tts"] }, pocket],
+          [{ installed: ["phonon", "pocket-tts"] }, phonon],
+          [{ installed: [] }, phonon],
+          [{ installed: [], engines: ["pocket-tts"] }, pocket],
+        ] as const) {
+          yield* SubscriptionRef.set(f.local, localSpeechState({ ...state, selected: true }));
+          expect(yield* current()).toMatchObject({ provider: "local", ...expected });
+          expect(yield* speechOutput.listVoices()).toMatchObject([{ id: expected.voiceId }]);
+        }
+        const other = yield* speechOutput.setVoice("en_us_Everly").pipe(Effect.result);
+        expect(other).toMatchObject({ failure: { message: "Pocket TTS has one voice, Alba." } });
+        // Settings copied to a Mac without local speech must not turn into cloud requests.
+        yield* SubscriptionRef.set(f.local, localSpeechState({ engines: [], selected: true }));
+        expect(yield* current()).toMatchObject({ provider: "local" });
+      }).pipe(Effect.provide(f.layer));
+    }),
+  );
+
   it.effect("uses only the selected provider and never falls back to a billed cloud request", () =>
     Effect.gen(function* () {
       const f = yield* fixture();
       yield* Effect.gen(function* () {
-        yield* speechOutput.setProvider("pocket-tts");
+        yield* speechOutput.setProvider("local");
         expect(
           yield* speechOutput.synthesize({ text: "Local reply." }).pipe(Stream.runCollect),
         ).toEqual([pcm]);
@@ -135,7 +163,9 @@ describe("speech provider routing", () => {
         yield* speechOutput.setSpeed(2);
         yield* speechOutput.synthesize({ text: "Faster local reply." }).pipe(Stream.runDrain);
         expect(f.calls.localSpeeds).toEqual([1, 2]);
-        yield* SubscriptionRef.update(f.local, (state) => ({ ...state, installed: false }));
+        yield* SubscriptionRef.update(f.local, (state) => ({
+          ...localSpeechState({ selected: state.selected, speed: state.speed }),
+        }));
         const failure = yield* speechOutput
           .synthesize({ text: "Unready local reply." })
           .pipe(Stream.runCollect, Effect.result);
@@ -155,7 +185,7 @@ describe("speech provider routing", () => {
       Effect.gen(function* () {
         const f = yield* fixture();
         yield* Effect.gen(function* () {
-          yield* speechOutput.setProvider("pocket-tts");
+          yield* speechOutput.setProvider("local");
           const snapshots = yield* Queue.unbounded<SpeechOutputSettings>();
           yield* speechOutput.observeSettings().pipe(
             Stream.runForEach((value) => Queue.offer(snapshots, value)),
@@ -164,23 +194,22 @@ describe("speech provider routing", () => {
           expect(yield* Queue.take(snapshots)).toMatchObject({ localModel: { installing: false } });
           yield* SubscriptionRef.update(f.local, (state) => ({
             ...state,
-            installed: false,
+            models: localSpeechState().models,
             installing: true,
             downloadedBytes: 10_000_000,
           }));
           expect(yield* Queue.take(snapshots)).toMatchObject({
-            provider: "pocket-tts",
-            localModel: { installed: false, installing: true, downloadedBytes: 10_000_000 },
+            provider: "local",
+            localModel: { installing: true, downloadedBytes: 10_000_000 },
           });
           yield* SubscriptionRef.update(f.local, (state) => ({
             ...state,
-            installed: true,
+            models: localSpeechState({ installed: ["phonon"] }).models,
             installing: false,
-            downloadedBytes: state.totalBytes,
           }));
           expect(yield* Queue.take(snapshots)).toMatchObject({
-            provider: "pocket-tts",
-            localModel: { installed: true, installing: false },
+            provider: "local",
+            localModel: { models: [{ installed: true }, {}], installing: false },
           });
         }).pipe(Effect.provide(f.layer));
       }),

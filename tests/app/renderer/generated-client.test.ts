@@ -343,6 +343,7 @@ describe("generated renderer command adaptation", () => {
       expect(await test.client.application.getHomeDirectory(options)).toBe("/home/test");
       await test.client.speechOutput.installLocal(options);
       expect(await test.client.savedDrafts.list(options)).toEqual([]);
+      await test.client.speechOutput.removeLocal("pocket-tts", options);
       await test.client.speechOutput.setSpeed(1.1, options);
       await test.client.modelPresets.setDefault(undefined, options);
       await test.client.modelPresets.setDefault(presetId, options);
@@ -358,6 +359,7 @@ describe("generated renderer command adaptation", () => {
         { tag: "application.getHomeDirectory", payload: null },
         { tag: "speechOutput.installLocal", payload: null },
         { tag: "savedDrafts.list", payload: {} },
+        { tag: "speechOutput.removeLocal", payload: { engine: "pocket-tts" } },
         { tag: "speechOutput.setSpeed", payload: { speed: 1.1 } },
         { tag: "modelPresets.setDefault", payload: { id: null } },
         { tag: "modelPresets.setDefault", payload: { id: presetId } },

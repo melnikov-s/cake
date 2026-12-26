@@ -45,8 +45,8 @@ import { ApplicationStorage } from "../../../src/services/storage/ApplicationSto
 import { modelPresetPromptsTestLayer } from "../helpers/modelPresetPrompts";
 import { unusedEndpointServices } from "./rpc-endpoint-test-backend";
 import { ElevenLabsSpeech } from "../../../src/services/speech/ElevenLabsSpeech";
-import { PocketTts } from "../../../src/services/speech/PocketTts";
-import { pocketTtsState } from "../../helpers/speech-output";
+import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
+import { localSpeechState } from "../../helpers/speech-output";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 
@@ -109,10 +109,10 @@ const makeBackend = Effect.fn("RpcEndpoint.test.makeBackend")(function* (
       ClientWorkspacesLive,
       unusedEndpointServices,
       Layer.succeed(
-        PocketTts,
-        PocketTts.of({
-          observeState: () => Stream.make(pocketTtsState()),
-          getState: () => Effect.succeed(pocketTtsState()),
+        LocalSpeech,
+        LocalSpeech.of({
+          observeState: () => Stream.make(localSpeechState()),
+          getState: () => Effect.succeed(localSpeechState()),
           select: () => Effect.void,
           setSpeed: () => Effect.void,
           install: () => Effect.void,

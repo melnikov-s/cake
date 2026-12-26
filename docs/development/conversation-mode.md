@@ -10,7 +10,7 @@ conversational LLM.
    [dictation requirements](dictation.md). Apple Silicon and macOS 14+ are required;
    models do not download automatically. Voice mode does not require the Dictation
    preference to be enabled.
-2. Under **Speech output**, select either [Pocket TTS (local)](local-speech-output.md)
+2. Under **Speech output**, select either the [local voice](local-speech-output.md)
    and download its model, or **ElevenLabs**, supplying your own API key and selecting
    a voice. Each provider retains its speed setting; there is no automatic fallback.
 3. Enter conversation mode in an existing Project Session or in Cake Chat and wait for
@@ -115,7 +115,7 @@ Microphone audio and Parakeet recognition stay local. Accepted text becomes norm
 input and follows the selected chat provider's policy. Utility cleanup may separately
 send the spoken insertion to the configured utility provider and incur costs.
 
-Pocket TTS synthesis is offline after installation. ElevenLabs receives selected assistant
+Local synthesis is offline after installation. ElevenLabs receives selected assistant
 prose, not microphone audio, reasoning, tool logs or the full transcript. Retention and
 quota depend on the account plan; free-tier access is not unlimited use or a commercial
 license. Cake does not silently switch providers or automatically retry billed synthesis.

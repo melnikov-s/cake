@@ -309,9 +309,10 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords: "dictation voice speech instructions summarize rambling post processing",
           },
           {
-            label: "ElevenLabs key and voice",
+            label: "Speaking voice: local or ElevenLabs",
             targetId: "speech-output-title",
-            keywords: "conversation hands-free Flash speech audio microphone quota billing",
+            keywords:
+              "conversation hands-free Flash speech audio microphone quota billing key Phonon Everly Pocket TTS Alba offline download remove model",
           },
           {
             label: "Speech detection sensitivity",

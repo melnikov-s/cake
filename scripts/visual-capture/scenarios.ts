@@ -1200,7 +1200,19 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
   description:
     "Actual Speech output Settings with ElevenLabs credentials or local pitch-preserving speed",
   states: ["default", "faster", "configured", "local"],
-  seed: conversationEntryScenario.seed,
+  // Slim builds have no speech engine, and Settings selects the local voice only with one.
+  environment: (paths) => ({
+    CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "native", "cake-dictation"),
+  }),
+  async seed(paths, theme) {
+    await conversationEntryScenario.seed(paths, theme);
+    const native = join(paths.userData, "native");
+    await mkdir(native, { recursive: true });
+    await writeFile(join(native, "cake-speech"), "#!/bin/sh\n");
+    await chmod(join(native, "cake-speech"), 0o755);
+    for (const engine of ["phonon", "pocket-tts"])
+      await writeFile(join(native, `${engine}-manifest.json`), "{}");
+  },
   async prepare(page, state, application) {
     await conversationEntryScenario.prepare(page, "default", application);
     if (!application) throw new Error("Speech settings capture requires Electron");
@@ -1229,8 +1241,8 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
     const slider = page.getByRole("slider", { name: "Speaking speed" });
     await expect(slider).toBeVisible();
     if (state === "local") {
-      await page.getByLabel("Speech provider").selectOption("pocket-tts");
-      await expect(page.getByText(/Speaking speed is adjusted locally/)).toBeVisible();
+      await page.getByLabel("Speech provider").selectOption("local");
+      await expect(page.getByText(/Phonon, English, Everly voice/)).toBeVisible();
     }
     if (state === "faster" || state === "local") {
       await slider.focus();

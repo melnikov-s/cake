@@ -18,6 +18,10 @@ export const cakeIpcAdapters = {
       rpc: Generated["speechOutput"],
       provider: Payload<"speechOutput.setProvider">["provider"],
     ) => rpc.setProvider({ provider }),
+    removeLocal: (
+      rpc: Generated["speechOutput"],
+      engine: Payload<"speechOutput.removeLocal">["engine"],
+    ) => rpc.removeLocal({ engine }),
     setApiKey: (rpc: Generated["speechOutput"], key: Payload<"speechOutput.setApiKey">["key"]) =>
       rpc.setApiKey({ key }),
     setVoice: (

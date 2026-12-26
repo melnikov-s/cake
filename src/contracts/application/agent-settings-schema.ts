@@ -37,7 +37,9 @@ import { DesktopSharingInput, DesktopSharingState } from "../desktop/desktop-sha
 import { DesktopHostSelection } from "../desktop/desktop-host-data";
 import { NativeMcpConfigEdit } from "../pi/mcp-config-validation";
 import { TurnId } from "../conversations/conversation-data";
+import { LocalSpeechEngine, SpeechOutputProvider } from "../speech/local-speech-data";
 import { SpeechOutputSettings, SpeechOutputVoice } from "../speech/speech-output-data";
+import { SpeechOutputSpeed } from "../speech/speech-output-speed";
 import { AgentListInput } from "../agent/agent-list-data";
 import {
   SettingsGetInput,
@@ -118,6 +120,7 @@ const modelsView = Schema.Struct({
   utilityModel: Schema.NullOr(UtilityModel),
   nonChatPreferences: NonChatModelPreferences,
 });
+const speechView = Schema.Struct({ ...SpeechOutputSettings.fields, enabled: Schema.Boolean });
 const dictationView = Schema.Struct({
   state: Schema.NullOr(DictationState),
   enabled: Schema.Boolean,
@@ -518,7 +521,26 @@ export const agentSettingsOperations = [
     empty,
     "Read desktop speech settings, provider, local installation state and selected provider's voice list; never credentials. No provider requests.",
     {},
-    SpeechOutputSettings,
+    speechView,
+    [
+      "localModel.models lists the local engines this Mac can run, best first: phonon (macOS 15 or later), then pocket-tts. The first installed one speaks, and modelId and voiceId name it.",
+    ],
+  ),
+  setting(
+    "settings.speech.update",
+    Schema.Union([
+      Schema.Struct({ action: Schema.Literal("enable"), enabled: Schema.Boolean }),
+      Schema.Struct({ action: Schema.Literal("provider"), provider: SpeechOutputProvider }),
+      Schema.Struct({ action: Schema.Literal("speed"), speed: SpeechOutputSpeed }),
+      Schema.Struct({ action: Schema.Literals(["install", "cancel-install"]) }),
+      Schema.Struct({ action: Schema.Literal("remove"), engine: LocalSpeechEngine }),
+    ]),
+    "Change the originating desktop's speech output with the same controls as Settings → Voice & Dictation: speech on or off, provider, speaking speed, and the local voice's model.",
+    { action: "provider", provider: "local" },
+    speechView,
+    [
+      "Speed is 1 to 2 for the local voice and 1 to 1.2 for ElevenLabs. install downloads the first engine in localModel.models (134 MB for phonon) and returns when it can speak; an older installed engine speaks until then. remove deletes one engine's model from this Mac: do it only when the user asks. Without another installed engine, local speech stops until the next install.",
+    ],
   ),
   setting(
     "settings.speech.refresh-voices",

@@ -1,0 +1,96 @@
+{
+  "name": "Phonon 31M Core ML",
+  "license": "Apache-2.0",
+  "voice": "en_us_Everly",
+  "repository": "FluidInference/pocket-tts-coreml",
+  "revision": "c2e998e269e4d4b51f74061faddb8450cd8f9a9a",
+  "remoteDirectory": "phonon/phonon-31m-en",
+  "modelDirectory": "phonon-31m-en",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "arch.json",
+      "bytes": 811,
+      "sha256": "15f402005db3f2cf2274cfa6173c3661ee906111b2a7722d967af30e188e32d8"
+    },
+    {
+      "path": "constants_bin/bos_emb.bin",
+      "bytes": 128,
+      "sha256": "1010476e005ac8b08a2fb3d73d853327148d818ec09e4df99611840233081fac"
+    },
+    {
+      "path": "constants_bin/input_bias.bin",
+      "bytes": 2048,
+      "sha256": "413a43837805c4c2aecb37743799c7773b21a7decd9edd5d3c065600846a3871"
+    },
+    {
+      "path": "constants_bin/speaker_proj_weight.bin",
+      "bytes": 1048576,
+      "sha256": "0f5d6b5433ce622fcb9b93885c5cab82ba1537ef6cea60de56a811f2b6f1c79c"
+    },
+    {
+      "path": "constants_bin/text_embed_table.bin",
+      "bytes": 8194048,
+      "sha256": "4a41cf481b98ddad78ec6f50dda7eca2a5033ea75cd1fa54d7381231d65818e7"
+    },
+    {
+      "path": "constants_bin/tokenizer.model",
+      "bytes": 65045,
+      "sha256": "82e4572006d64d483317074c22c368e87779640b6f3a9dcd07b7caae32b030ce"
+    },
+    {
+      "path": "mimi_decoder.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "12f9e3aea28056a789b9a35c7ffcb6eeb53a607d8358998c1d25a41fdc49ee17"
+    },
+    {
+      "path": "mimi_decoder.mlmodelc/coremldata.bin",
+      "bytes": 1852,
+      "sha256": "89525846d461c4dbc7a593c9719bfee18a7284b8d11f464d8860f37199dc875a"
+    },
+    {
+      "path": "mimi_decoder.mlmodelc/model.mil",
+      "bytes": 95070,
+      "sha256": "f6ca7ee07fe0cacb6fea7558a1f5c8b10ed80e8e94f965585946326f731db830"
+    },
+    {
+      "path": "mimi_decoder.mlmodelc/weights/weight.bin",
+      "bytes": 44897216,
+      "sha256": "fc998dd13becc51a05e74b2f7efd4bc0f05defafdc6baefe0a424ee6f7427e5a"
+    },
+    {
+      "path": "pocket_state.json",
+      "bytes": 2918,
+      "sha256": "9675b15fd9d221ea935df8f9ed60698735e14a5855693c65de2a125efab3b62c"
+    },
+    {
+      "path": "pocket_state.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "931c1ec027815fbcfd55c4757a3d21c3c46ad12586a366ec24b16ed64e8439ef"
+    },
+    {
+      "path": "pocket_state.mlmodelc/coremldata.bin",
+      "bytes": 4771,
+      "sha256": "10091f1e21e7be6ad7be9f7509697b8ff075cdce3806f2eef3f582f5d45556c2"
+    },
+    {
+      "path": "pocket_state.mlmodelc/model.mil",
+      "bytes": 744313,
+      "sha256": "70df3c50476ba5c9526bfc3e5a9f8a2d2912652bb8d4a41f91904f45a1d23070"
+    },
+    {
+      "path": "pocket_state.mlmodelc/weights/weight.bin",
+      "bytes": 79068864,
+      "sha256": "cbe7fe8d1843021a9ad2995fda682ef85f949290ef65a58b8976b2c2e2a64502"
+    },
+    {
+      "path": "voices/en_us_Everly.safetensors",
+      "bytes": 256208,
+      "sha256": "64c37adead347b6b4c5acfc3e5883341bcdcd94538a146e521a1f9ec0fad1d6b"
+    }
+  ]
+}

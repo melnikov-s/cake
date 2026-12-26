@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { PocketTtsState, SpeechOutputProvider } from "./pocket-tts-data";
+import { LocalSpeechState, SpeechOutputProvider } from "./local-speech-data";
 import { ElevenLabsSpeechSpeed, SpeechOutputSpeed } from "./speech-output-speed";
 
 const voiceId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -28,9 +28,9 @@ export interface ElevenLabsSpeechSettings extends Schema.Schema.Type<
 export const SpeechOutputSettings = ElevenLabsSpeechSettings.pipe(
   Schema.fieldsAssign({
     provider: SpeechOutputProvider,
-    modelId: Schema.Literals(["eleven_flash_v2_5", "pocket-tts-coreml"]),
+    modelId: Schema.Literals(["eleven_flash_v2_5", "phonon-31m-en", "pocket-tts-coreml"]),
     speed: SpeechOutputSpeed,
-    localModel: PocketTtsState,
+    localModel: LocalSpeechState,
   }),
 );
 export interface SpeechOutputSettings extends Schema.Schema.Type<typeof SpeechOutputSettings> {}

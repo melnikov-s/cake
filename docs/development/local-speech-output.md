@@ -1,38 +1,64 @@
 # Local speech output
 
-Pocket TTS is an optional offline output provider for desktop
-[conversation mode](conversation-mode.md). It requires Apple Silicon and macOS 14+.
-Installed users need no Python, Swift, Xcode or API key.
+Cake can speak on this Mac for [conversation mode](conversation-mode.md) and read-aloud
+widgets. It needs Apple Silicon and macOS 14 or later. Installed users need no Python,
+Swift, Xcode or API key.
+
+| Engine     | Needs    | Voice           | Model                                                        |
+| ---------- | -------- | --------------- | ------------------------------------------------------------ |
+| Phonon 31M | macOS 15 | Everly, English | [134 MB](../../src/services/speech/phonon-manifest.json)     |
+| Pocket TTS | macOS 14 | Alba, English   | [370 MB](../../src/services/speech/pocket-tts-manifest.json) |
+
+Phonon keeps its state in Core ML, which macOS 14 cannot do. `supportedLocalSpeech` lists the
+engines a Mac can run, best first. The first installed one speaks, and downloads get the first
+one. There is no setting for the engine.
 
 ## Installation and privacy
 
-In **Settings → Voice & Dictation → Speech output**, select **Pocket TTS (local)**
-and explicitly download its English Core ML model and Alba voice. The model download
-is approximately 370 MB; use the [pinned manifest](../../src/services/speech/pocket-tts-manifest.json)
-for exact files, revision, sizes and SHA-256 digests. There is no automatic download
-or cloud fallback.
+In **Settings → Voice & Dictation → Speech output**, select **Local voice (on this Mac)** and
+download the model. Agents use `settings.speech.get` and `settings.speech.update`. There is no
+automatic download or cloud fallback. The manifests pin exact files, revision, sizes and
+SHA-256 digests.
 
-Managed data is under `<Electron userData>/speech-output/pocket-tts/model/`.
-Downloads are staged and verified before replacing an installation; cancellation
-preserves existing data. Removal affects only managed model data. Local settings
-are separate from cloud credentials and survive switching providers.
+A download is staged and verified. Cake then starts the engine once on the model in its final
+place, and only a model that starts counts as installed. Do not move a model after that start:
+macOS prepares Phonon for the Neural Engine again for a new path, which took about 4 seconds.
+
+On macOS 15 and later, an installed Pocket TTS speaks until Phonon has been downloaded and
+started, also during the download. After that Settings offers to remove the Pocket TTS model.
+Cake never removes a model by itself. If Phonon is removed first, Pocket TTS speaks again.
+
+Managed models are under `<Electron userData>/speech-output/<engine>/model/`. The selection and
+speed are in `speech-output/pocket-tts/settings.json`, where they were before Phonon, and apply
+to both engines. `installation.sha256` is a hash of the manifest: any edit to
+`pocket-tts-manifest.json` makes existing installations count as missing.
 
 Synthesis is offline after installation. Chat and optional utility cleanup still
 follow their selected providers' network/billing policies. Faster speech can sound
 less natural even when pitch is preserved; evaluate it by listening.
 
-Attribution ships in `ATTRIBUTION.txt`: Pocket TTS by Kyutai, Core ML conversion by
-FluidInference, and Alba voice by Alba MacKenna, under CC BY 4.0. See
-[Alba's source/license](https://huggingface.co/kyutai/tts-voices#alba-mackenna).
+Attribution ships in each model's `ATTRIBUTION.txt`:
+
+- Phonon 31M and the Everly voice by Gradium, Core ML conversion by FluidInference, under
+  Apache 2.0. The license comes with the model, and
+  [the notice](../../native/speech/Phonon-NOTICE.txt) with the helper. FluidInference's
+  repository as a whole is tagged CC BY 4.0, but the Phonon folder has its own license. Larger
+  Phonon models are non-commercial; do not use them.
+- Pocket TTS by Kyutai, Core ML conversion by FluidInference, and Alba voice by Alba MacKenna,
+  under CC BY 4.0. See
+  [Alba's source/license](https://huggingface.co/kyutai/tts-voices#alba-mackenna).
 
 ## Build and distribution
 
 `pnpm build:speech` builds [`native/speech/`](../../native/speech/) with its checked-in
-dependency resolution and stages the helper, resources, manifest and licenses in
+dependency resolution and stages the helper, resources, manifests and licenses in
 `out/main/native`. Full builds include native speech; ordinary agent/UI work uses
 `pnpm build:slim`, which omits it without compiling Swift or downloading native assets.
 See [native build caching](dictation.md#native-build-and-distribution) for source-build
 requirements, cache invalidation and explicit bypass.
+
+Speech and dictation pin FluidAudio separately. In 0.18, FluidAudio's `.english` Pocket TTS
+moved to newer weights; the helper asks for `.english2026Apr`, which the pinned model is.
 
 Package native assets outside ASAR and sign/notarize the helper along with Cake.
 No Python or developer toolchain is required on the installed user's machine.
@@ -43,14 +69,29 @@ No Python or developer toolchain is required on the installed user's machine.
 pnpm validation:run -- swift run --package-path native/speech SpeechTempoTests
 helper_dir="$(mktemp -d)"
 pnpm build:speech "$helper_dir"
-CAKE_SPEECH_TEST_HELPER="$helper_dir/cake-speech" \
-  CAKE_SPEECH_TEST_MODEL=/path/to/pocket-tts/model \
-  pnpm test:integration tests/integration/pocket-tts-native.test.ts
+export CAKE_SPEECH_TEST_HELPER="$helper_dir/cake-speech"
+CAKE_SPEECH_TEST_PHONON_MODEL=/path/to/phonon/model \
+  CAKE_SPEECH_TEST_POCKET_TTS_MODEL=/path/to/pocket-tts/model \
+  pnpm test:integration tests/integration/local-speech-native.test.ts
 ```
 
 Integration setup replaces `out/` with a slim build, so stage the helper outside `out/`.
-Native inference is opt-in with explicitly supplied pinned assets. It downloads
-nothing and uses no microphone or billed provider. Numerical checks and ASR do not
-prove naturalness: pronunciation, punctuation prosody and faster-speed quality need
-listening. Signing/notarization and minimum-supported macOS validation are separate
-release checks. Record test results and listening evaluations in artifacts, not here.
+Native inference is opt-in with explicitly supplied pinned assets. These tests download
+nothing and use no microphone or billed provider.
+
+Two Electron tests use the same helper with muted output. `CAKE_TEST_POCKET_TTS_DIR` and
+`CAKE_TEST_PHONON_DIR` each name a directory that holds an installed `model`:
+
+```sh
+CAKE_TEST_POCKET_TTS_DIR=/path/to/pocket-tts pnpm test:electron:run \
+  tests/electron/conversation-mode.smoke.spec.ts -g "moves from an installed Pocket TTS"
+CAKE_TEST_PHONON_DIR=/path/to/phonon pnpm test:electron:run \
+  tests/electron/widget-speech.smoke.spec.ts
+```
+
+The first one downloads Phonon and saves screenshots and the played audio in its test output.
+
+Numerical checks and ASR do not prove naturalness: pronunciation, punctuation prosody and
+faster-speed quality need listening. Signing/notarization and minimum-supported macOS
+validation are separate release checks. Record test results and listening evaluations in
+artifacts, not here.

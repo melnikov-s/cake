@@ -5,7 +5,7 @@ let package = Package(
     name: "CakeSpeech",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.4", traits: []),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: ["TTS"]),
     ],
     targets: [
         .target(name: "SpeechTempo"),

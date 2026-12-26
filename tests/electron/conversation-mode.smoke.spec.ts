@@ -1,5 +1,6 @@
-import { chmod, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import phononManifest from "../../src/services/speech/phonon-manifest.json" with { type: "json" };
 import pocketManifest from "../../src/services/speech/pocket-tts-manifest.json" with { type: "json" };
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -29,6 +30,7 @@ async function launch({
   secondSession = false,
   foreground = false,
   localInstalled = false,
+  nativeSpeech,
   postProcessedText,
   holdFirstRecognition = false,
 }: {
@@ -39,6 +41,8 @@ async function launch({
   secondSession?: boolean;
   foreground?: boolean;
   localInstalled?: boolean;
+  /** The real speech helper, and an installed Pocket TTS `model` to start with. */
+  nativeSpeech?: { helper: string; pocketTts: string };
   postProcessedText?: string;
   holdFirstRecognition?: boolean;
 } = {}) {
@@ -168,7 +172,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   // Fake only the external native inference/model assets, keeping real installation
   // inspection, provider selection, RPC, Store, Chat, capture and playback.
   const speechHelper = join(directory, "cake-speech");
-  const localRequests = join(directory, "pocket-requests.jsonl");
+  const localRequests = join(directory, "local-requests.jsonl");
   await writeFile(localRequests, "");
   await writeFile(
     speechHelper,
@@ -185,11 +189,18 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `,
   );
   await chmod(speechHelper, 0o755);
+  await writeFile(join(directory, "phonon-manifest.json"), JSON.stringify(phononManifest));
   await writeFile(join(directory, "pocket-tts-manifest.json"), JSON.stringify(pocketManifest));
+  if (nativeSpeech) {
+    await cp(nativeSpeech.helper, speechHelper);
+    await cp(nativeSpeech.pocketTts, join(userData, "speech-output", "pocket-tts", "model"), {
+      recursive: true,
+    });
+  }
   if (localInstalled) {
-    const localModel = join(userData, "speech-output", "pocket-tts", "model");
-    for (const file of pocketManifest.files) {
-      const path = join(localModel, pocketManifest.modelDirectory, file.path);
+    const localModel = join(userData, "speech-output", "phonon", "model");
+    for (const file of phononManifest.files) {
+      const path = join(localModel, phononManifest.modelDirectory, file.path);
       await mkdir(dirname(path), { recursive: true });
       const handle = await open(path, "w");
       await handle.truncate(file.bytes);
@@ -197,7 +208,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     await writeFile(
       join(localModel, "installation.sha256"),
-      createHash("sha256").update(JSON.stringify(pocketManifest)).digest("hex"),
+      createHash("sha256").update(JSON.stringify(phononManifest)).digest("hex"),
     );
   }
   // Silence keeps the real worklet/capture path active without artificially barging into output.
@@ -1251,8 +1262,8 @@ test("local speech provider uses native selection, persists, and speaks without 
     await expect(f.page.getByText(/Will be encrypted/)).toBeVisible();
     const provider = f.page.getByLabel("Speech provider");
     await provider.focus();
-    await provider.selectOption("pocket-tts");
-    await expect(provider).toHaveValue("pocket-tts");
+    await provider.selectOption("local");
+    await expect(provider).toHaveValue("local");
     const slider = f.page.getByRole("slider", { name: "Speaking speed" });
     await slider.focus();
     await slider.press("End");
@@ -1280,7 +1291,7 @@ test("local speech provider uses native selection, persists, and speaks without 
             .speed,
       )
       .toBe(1.2);
-    await provider.selectOption("pocket-tts");
+    await provider.selectOption("local");
     await expect(slider).toHaveValue("2");
     await expect(f.page.getByText("Installed. Needs no API key.")).toBeVisible();
     await expect
@@ -1311,7 +1322,7 @@ test("local speech provider uses native selection, persists, and speaks without 
     await expect(f.page.getByText(reply, { exact: true })).toBeVisible();
     await expect
       .poll(async () => (await readFile(f.localRequests, "utf8")).trim())
-      .toBe(JSON.stringify({ text: reply, voice: "alba", speed: 2 }));
+      .toBe(JSON.stringify({ text: reply, voice: "en_us_Everly", speed: 2 }));
     await expect
       .poll(() =>
         f.page.evaluate(
@@ -1331,21 +1342,118 @@ test("local speech provider uses native selection, persists, and speaks without 
   }
 });
 
+/** Opt-in: real engines, a real 134 MB download and muted output. See local-speech-output.md. */
+test("moves from an installed Pocket TTS to Phonon and answers with it in voice mode", async ({}, testInfo) => {
+  const helper = process.env.CAKE_SPEECH_TEST_HELPER;
+  const pocketTts = process.env.CAKE_TEST_POCKET_TTS_DIR;
+  test.skip(
+    !helper || !pocketTts,
+    "Set CAKE_SPEECH_TEST_HELPER and CAKE_TEST_POCKET_TTS_DIR to use real local speech",
+  );
+  if (!helper || !pocketTts) return;
+  test.setTimeout(600_000);
+  const f = await launch({ nativeSpeech: { helper, pocketTts: join(pocketTts, "model") } });
+  const settings = async () => {
+    await openSettings(f.page);
+    await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
+  };
+  const screenshot = async (name: string) => {
+    await f.page.getByRole("button", { name: /voice diagnostics/ }).scrollIntoViewIfNeeded();
+    await f.page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
+  };
+  const voiceMode = async () => {
+    await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
+    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
+  };
+  /** Sends a message, streams `reply`, waits until it has played, and keeps what was played. */
+  const answer = async (name: string, reply: string) => {
+    const before = await f.page.evaluate(
+      () => Reflect.get(globalThis, "conversationAudioFixture").endedNodes.length as number,
+    );
+    const turn = f.responses.length;
+    const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
+    await composer.click();
+    await composer.pressSequentially(`Ask for ${name}`);
+    await f.page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => f.responses.length).toBe(turn + 1);
+    f.sendText(reply, true);
+    const played = () =>
+      f.page.evaluate((from) => {
+        const { nodes, endedNodes } = Reflect.get(globalThis, "conversationAudioFixture") as {
+          nodes: AudioBufferSourceNode[];
+          endedNodes: AudioBufferSourceNode[];
+        };
+        if (endedNodes.length <= from || endedNodes.length < nodes.length) return null;
+        return nodes
+          .slice(from)
+          .flatMap((node) => [...(node.buffer?.getChannelData(0) ?? [])])
+          .map((sample) => Math.round(sample * 32_767));
+      }, before);
+    await expect.poll(async () => (await played()) !== null, { timeout: 60_000 }).toBe(true);
+    // A later phrase can still be on its way when the first one ends.
+    await f.page.waitForTimeout(1_500);
+    const samples = (await played()) ?? [];
+    await writeFile(
+      testInfo.outputPath(`${name}.s16le`),
+      Buffer.from(Int16Array.from(samples).buffer),
+    );
+    expect(samples.some((sample) => Math.abs(sample) > 1_000)).toBe(true);
+  };
+  try {
+    await f.application.evaluate(({ webContents }) => {
+      for (const contents of webContents.getAllWebContents()) contents.setAudioMuted(true);
+    });
+    await settings();
+    await f.page.getByLabel("Speech provider").selectOption("local");
+    const download = f.page.getByRole("button", { name: "Download Phonon (134 MB)" });
+    await expect(download).toBeEnabled();
+    await screenshot("1-pocket-tts-installed");
+    await download.click();
+    await expect(f.page.getByText(/^Downloading Phonon…/)).toBeVisible();
+    await screenshot("2-downloading");
+    await voiceMode();
+    await answer("during-download", "Pocket TTS is still speaking.");
+    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+
+    await settings();
+    await expect(f.page.getByText("No longer used. Phonon speaks instead.")).toBeVisible({
+      timeout: 480_000,
+    });
+    await screenshot("3-phonon-installed");
+    await voiceMode();
+    await answer("phonon-short", "Found it.");
+    await answer("phonon-long", "Two of the three checks passed. The last one is still running.");
+    expect(await speechHttpRequests(f.application)).toEqual([]);
+    await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
+
+    await settings();
+    await f.page.getByRole("button", { name: "Remove Pocket TTS (370 MB)" }).click();
+    await expect(f.page.getByText(/Pocket TTS/)).toHaveCount(0);
+    await expect(
+      readFile(join(f.userData, "speech-output", "pocket-tts", "model", "installation.sha256")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await screenshot("4-only-phonon");
+    await voiceMode();
+    await answer("phonon-after-removal", "All set.");
+  } finally {
+    await f.close();
+  }
+});
+
 test("uninstalled local output offers one download button and never falls back to configured cloud speech", async () => {
   const f = await launch();
   try {
     await f.configure();
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    await f.page.getByLabel("Speech provider").selectOption("pocket-tts");
-    await expect(
-      f.page.getByRole("button", { name: "Download Pocket TTS (370 MB)" }),
-    ).toBeEnabled();
+    await f.page.getByLabel("Speech provider").selectOption("local");
+    await expect(f.page.getByRole("button", { name: "Download Phonon (134 MB)" })).toBeEnabled();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
     await expect(
       f.page.getByText(
-        "Download Pocket TTS in Settings → Voice & Dictation before entering voice mode.",
+        "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
       ),
     ).toBeVisible();
     expect(await speechHttpRequests(f.application)).toEqual([]);

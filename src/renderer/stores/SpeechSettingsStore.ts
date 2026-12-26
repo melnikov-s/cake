@@ -1,4 +1,5 @@
 import { snapshot, Store } from "r-state-tree";
+import type { LocalSpeechEngine } from "../../contracts/speech/local-speech-data";
 import type {
   SpeechOutputSettings,
   SpeechOutputVoice,
@@ -41,10 +42,18 @@ export class SpeechSettingsStore extends Store<{
   downloading = false;
   private download: AbortController | undefined;
   get localSelected(): boolean {
-    return this.settings?.provider === "pocket-tts";
+    return this.settings?.provider === "local";
   }
   get localModel() {
     return this.settings?.localModel;
+  }
+  /** The engine this Mac should speak with; downloads get it. */
+  get preferredModel() {
+    return this.localModel?.models[0];
+  }
+  /** Installed engines that the preferred one replaces, or stands in for until it is there. */
+  get olderModels() {
+    return this.localModel?.models.slice(1).filter((model) => model.installed) ?? [];
   }
   get installing(): boolean {
     return this.downloading || this.localModel?.installing === true;
@@ -83,7 +92,7 @@ export class SpeechSettingsStore extends Store<{
     }
   }
   async selectProvider(provider: string): Promise<void> {
-    if (provider !== "elevenlabs" && provider !== "pocket-tts") return;
+    if (provider !== "elevenlabs" && provider !== "local") return;
     if (this.installing) return;
     await this.mutate(() => this.props.client.setProvider(provider, { signal: this.signal }));
   }
@@ -99,7 +108,7 @@ export class SpeechSettingsStore extends Store<{
       });
     } catch (error) {
       if (!this.signal.aborted && !controller.signal.aborted)
-        this.error = error instanceof Error ? error.message : "Could not download Pocket TTS";
+        this.error = error instanceof Error ? error.message : "Could not download the local voice";
     } finally {
       this.download = undefined;
       this.downloading = false;
@@ -108,9 +117,9 @@ export class SpeechSettingsStore extends Store<{
   cancelDownload(): void {
     this.download?.abort();
   }
-  async removeLocalModel(): Promise<void> {
+  async removeLocalModel(engine: LocalSpeechEngine): Promise<void> {
     if (this.installing) return;
-    await this.mutate(() => this.props.client.removeLocal({ signal: this.signal }));
+    await this.mutate(() => this.props.client.removeLocal(engine, { signal: this.signal }));
   }
   async saveApiKey(): Promise<void> {
     const key = this.apiKeyDraft.trim();

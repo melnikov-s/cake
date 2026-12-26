@@ -7,7 +7,8 @@ import { speechKeyEncryption } from "./speech-key-encryption";
 import { SpeechOutputRpc } from "../ipc/protocol/SpeechOutputRpc";
 import { speechOutputHandlers } from "../ipc/server/SpeechOutputHandlers";
 import { dirname, join } from "node:path";
-import { makePocketTtsLive } from "../services/speech/PocketTtsLive";
+import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
+import { supportedLocalSpeech } from "../services/speech/local-speech-model";
 import { DictationRpc } from "../ipc/protocol/DictationRpc";
 import { dictationHandlers } from "../ipc/server/DictationHandlers";
 import { makeDictationLive } from "../services/dictation/DictationLive";
@@ -76,11 +77,9 @@ export const makeRemoteMainLive = (
     Clients,
     RendererRequestCoordinatorLive.pipe(Layer.provide(Clients)),
     Native,
-    makePocketTtsLive(
-      join(options.userData, "speech-output", "pocket-tts"),
-      process.platform === "darwin" &&
-        process.arch === "arm64" &&
-        Number.parseInt(release(), 10) >= 23,
+    makeLocalSpeechLive(
+      join(options.userData, "speech-output"),
+      supportedLocalSpeech(process.platform, process.arch, release()),
       join(dirname(options.dictationHelperPath), "cake-speech"),
     ),
     ElevenLabsSpeechLive.pipe(

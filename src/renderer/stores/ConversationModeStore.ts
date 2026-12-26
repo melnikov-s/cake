@@ -5,6 +5,7 @@ import type {
   SpeechOutputAudio,
   SpeechOutputSettings,
 } from "../../contracts/speech/speech-output-data";
+import { localSpeechEngines, speakingEngine } from "../../contracts/speech/local-speech-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
 import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
 import { openSpeechCapture } from "../dictation/speech-capture";
@@ -495,6 +496,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       const settings = this.props.settings();
       recordVoiceDiagnostic("enter", {
         provider: settings?.provider,
+        model: settings?.modelId,
         phase: this.phase,
         // The shared preference object also holds private dictation phrases,
         // filters and speaker IDs. Only numeric tuning and the toggle are safe.
@@ -503,16 +505,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           shortCommands: this.preferences.shortCommands,
         },
       });
-      if (settings?.provider === "pocket-tts") {
-        if (!settings.localModel.supported)
-          throw new Error("Local Pocket TTS requires Apple Silicon and macOS 14 or later.");
-        if (
-          !settings.localModel.engineAvailable ||
-          !settings.localModel.installed ||
-          settings.localModel.installing
-        )
+      if (settings?.provider === "local") {
+        const preferred = settings.localModel.models[0];
+        if (!preferred)
+          throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
+        if (!settings.localModel.engineAvailable || !speakingEngine(settings.localModel))
           throw new Error(
-            "Download Pocket TTS in Settings → Voice & Dictation before entering voice mode.",
+            `Download ${localSpeechEngines[preferred.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
           );
       } else if (!settings?.keyConfigured || !settings.voiceId) {
         throw new Error("Configure an ElevenLabs key and voice in Settings → Voice & Dictation.");

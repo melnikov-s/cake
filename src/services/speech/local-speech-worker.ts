@@ -2,6 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { Schema } from "effect";
+import {
+  localSpeechEngines,
+  type LocalSpeechEngine,
+} from "../../contracts/speech/local-speech-data";
 import { SpeechOutputAudio } from "../../contracts/speech/speech-output-data";
 import { trackNativeHelper } from "../diagnostics/native-helpers";
 
@@ -15,7 +19,7 @@ const Reply = Schema.Union([
 /** One request at a time, enforced by the owning Service. No shell, Python or runtime download.
  * Cancellation kills the process instead of leaving a queued/background generation running.
  */
-export class PocketTtsWorker {
+export class LocalSpeechWorker {
   private readonly process: ChildProcessWithoutNullStreams;
   private pending:
     | {
@@ -29,10 +33,14 @@ export class PocketTtsWorker {
   private readonly tracked: ReturnType<typeof trackNativeHelper>;
   readonly ready: Promise<void>;
 
-  constructor(executable: string, modelPath: string) {
+  constructor(
+    executable: string,
+    readonly engine: LocalSpeechEngine,
+    modelPath: string,
+  ) {
     this.process = spawn(
       executable,
-      [modelPath, join(dirname(executable), "pocket-tts-manifest.json")],
+      [engine, modelPath, join(dirname(executable), `${engine}-manifest.json`)],
       { stdio: "pipe" },
     );
     this.tracked = trackNativeHelper(this.process, "Speech");
@@ -113,7 +121,8 @@ export class PocketTtsWorker {
     signal.addEventListener("abort", cancel, { once: true });
     try {
       const done = this.response(audio);
-      this.process.stdin.write(`${JSON.stringify({ text, voice: "alba", speed })}\n`);
+      const voice = localSpeechEngines[this.engine].voice.id;
+      this.process.stdin.write(`${JSON.stringify({ text, voice, speed })}\n`);
       await done;
     } finally {
       signal.removeEventListener("abort", cancel);

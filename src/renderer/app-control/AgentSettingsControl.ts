@@ -53,6 +53,10 @@ async function executeAgentSettings(
     desktop();
     return settings.dictation;
   };
+  const speechView = () => {
+    if (!settings.speech.settings) throw new Error("Speech settings are still loading. Try again.");
+    return { ...settings.speech.settings, enabled: settings.speech.enabled };
+  };
   const dictationView = () => {
     const store = dictation();
     return {
@@ -181,11 +185,42 @@ async function executeAgentSettings(
       if (connection.error) throw new Error(connection.error);
       return { selectionRequested: true, receiptMayBeLost: true };
     }
-    case "settings.speech.get": {
+    case "settings.speech.get":
       desktop();
-      if (!settings.speech.settings)
-        throw new Error("Speech settings are still loading. Try again.");
-      return settings.speech.settings;
+      return speechView();
+    case "settings.speech.update": {
+      desktop();
+      const store = settings.speech;
+      const input = invocation.arguments;
+      speechView();
+      if (input.action !== "enable" && input.action !== "cancel-install") {
+        if (store.busy || store.installing)
+          throw new Error("Speech settings are busy; wait or cancel the install.");
+        store.error = undefined;
+      }
+      switch (input.action) {
+        case "enable":
+          store.setEnabled(input.enabled);
+          return speechView();
+        case "provider":
+          await store.selectProvider(input.provider);
+          break;
+        case "speed":
+          store.speedDraft = input.speed;
+          await store.saveSpeed();
+          break;
+        case "install":
+          await store.downloadLocalModel();
+          break;
+        case "cancel-install":
+          store.cancelDownload();
+          return speechView();
+        case "remove":
+          await store.removeLocalModel(input.engine);
+          break;
+      }
+      if (store.error) throw new Error(store.error);
+      return speechView();
     }
     case "settings.speech.refresh-voices": {
       desktop();

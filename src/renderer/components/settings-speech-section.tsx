@@ -31,7 +31,7 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
           controlId="speech-provider"
           label="Speech provider"
           description={
-            speech.localModel && !speech.localModel.supported
+            speech.localModel && !speech.preferredModel
               ? "Local output requires Apple Silicon and macOS 14 or later."
               : speech.localSelected
                 ? "Runs on this Mac."
@@ -46,8 +46,8 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
               onChange={(event) => void speech.selectProvider(event.target.value)}
             >
               <option value="elevenlabs">ElevenLabs (cloud)</option>
-              <option value="pocket-tts" disabled={!speech.localModel?.supported}>
-                Pocket TTS (on this Mac)
+              <option value="local" disabled={!speech.preferredModel}>
+                Local voice (on this Mac)
               </option>
             </Select>
           )}

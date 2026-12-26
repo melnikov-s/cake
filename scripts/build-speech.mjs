@@ -10,6 +10,8 @@ import { nativeBuildMode } from "./native-build-mode.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(process.argv[2] ?? join(root, "out", "main", "native"));
 const packagePath = join(root, "native", "speech");
+const manifests = ["phonon-manifest.json", "pocket-tts-manifest.json"];
+const manifestPath = (name) => join(root, "src", "services", "speech", name);
 const run = (command, args) =>
   new Promise((resolveRun, reject) => {
     const child = spawn(command, args, { stdio: ["inherit", "inherit", "pipe"] });
@@ -33,7 +35,8 @@ if (nativeBuildMode() === "slim") {
       join(packagePath, "Sources"),
       join(packagePath, "Package.swift"),
       join(packagePath, "Package.resolved"),
-      join(root, "src", "services", "speech", "pocket-tts-manifest.json"),
+      join(packagePath, "Phonon-NOTICE.txt"),
+      ...manifests.map(manifestPath),
       fileURLToPath(import.meta.url),
       join(root, "scripts", "native-build-cache.mjs"),
       join(root, "scripts", "swift-build-diagnostics.mjs"),
@@ -63,10 +66,7 @@ if (nativeBuildMode() === "slim") {
         if (entry.endsWith(".bundle"))
           await cp(join(release, entry), join(output, entry), { recursive: true });
       }
-      await cp(
-        join(root, "src", "services", "speech", "pocket-tts-manifest.json"),
-        join(output, "pocket-tts-manifest.json"),
-      );
+      for (const name of manifests) await cp(manifestPath(name), join(output, name));
       const fluid = join(scratch, "checkouts", "FluidAudio");
       const notices = join(output, "SpeechThirdPartyLicenses");
       await rm(notices, { recursive: true, force: true });
@@ -75,10 +75,11 @@ if (nativeBuildMode() === "slim") {
       await cp(join(fluid, "ThirdPartyLicenses"), join(notices, "ThirdPartyLicenses"), {
         recursive: true,
       });
+      await cp(join(packagePath, "Phonon-NOTICE.txt"), join(notices, "Phonon-NOTICE.txt"));
     },
   });
-  console.log("[cake] Bundled FluidAudio/Core ML streaming Pocket TTS engine");
+  console.log("[cake] Bundled FluidAudio/Core ML streaming Phonon and Pocket TTS engine");
 } else {
-  for (const file of ["cake-speech", "pocket-tts-manifest.json", "SpeechThirdPartyLicenses"])
+  for (const file of ["cake-speech", ...manifests, "SpeechThirdPartyLicenses"])
     await rm(join(output, file), { recursive: true, force: true });
 }

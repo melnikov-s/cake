@@ -48,7 +48,7 @@ vi.mock("../../../src/services/electron/DesktopHostLive", () => ({
   makeDesktopHostLive: vi.fn(() => Layer.empty),
 }));
 for (const path of [
-  "../../../src/services/speech/PocketTtsLive",
+  "../../../src/services/speech/LocalSpeechLive",
   "../../../src/services/speech/ElevenLabsSpeechLive",
   "../../../src/services/speech/SpeechOutputDiagnosticsLive",
   "../../../src/services/speech/SpeechOutputStorageLive",

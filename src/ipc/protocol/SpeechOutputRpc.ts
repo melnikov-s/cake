@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { SpeechOutputProvider } from "../../contracts/speech/pocket-tts-data";
+import { LocalSpeechEngine, SpeechOutputProvider } from "../../contracts/speech/local-speech-data";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   SpeechOutputAudio,
@@ -29,6 +29,7 @@ export const SpeechOutputRpc = RpcGroup.make(
     error: SpeechOutputError,
   }),
   Rpc.make("speechOutput.removeLocal", {
+    payload: { engine: LocalSpeechEngine },
     success: Schema.Void,
     error: SpeechOutputError,
   }),

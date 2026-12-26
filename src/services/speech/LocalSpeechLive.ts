@@ -1,22 +1,27 @@
 import { access, constants, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Effect, Layer, Queue, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
-import type { PocketTtsState } from "../../contracts/speech/pocket-tts-data";
+import {
+  localSpeechEngines,
+  speakingEngine,
+  type LocalSpeechEngine,
+  type LocalSpeechState,
+} from "../../contracts/speech/local-speech-data";
 import {
   SpeechOutputError,
   SpeechOutputRequest,
   type SpeechOutputAudio,
 } from "../../contracts/speech/speech-output-data";
 import { SpeechOutputSpeed } from "../../contracts/speech/speech-output-speed";
-import { PocketTts } from "./PocketTts";
+import { LocalSpeech } from "./LocalSpeech";
 import {
-  installPocketTts,
-  pocketTtsBytes,
-  pocketTtsInstalled,
-  removePocketTts,
-  type PocketTtsInstallProgress,
-} from "./pocket-tts-model";
-import { PocketTtsWorker } from "./pocket-tts-worker";
+  installLocalSpeech,
+  localSpeechBytes,
+  localSpeechInstalled,
+  localSpeechModelDirectory,
+  removeLocalSpeech,
+} from "./local-speech-model";
+import { LocalSpeechWorker } from "./local-speech-worker";
 
 // Selected-only persisted records predate provider-specific speed; they load at 1×.
 const preferences = Schema.fromJsonString(
@@ -33,25 +38,36 @@ const failure = (error: unknown) =>
   });
 
 /** Acquisition only inspects local data. No subprocess or download until an explicit operation.
- * Main owns warm inference for its Scope; install/removal/selection/inference serialize.
+ * Main owns warm inference for its Scope. `engines` are the ones this Mac can run, best first.
+ * Changes to model files serialize, and so do inference and selection. A download therefore never
+ * holds up the voice that is already installed.
  */
-export const makePocketTtsLive = (root: string, supported: boolean, helperPath: string) =>
+export const makeLocalSpeechLive = (
+  root: string,
+  engines: readonly LocalSpeechEngine[],
+  helperPath: string,
+) =>
   Layer.effect(
-    PocketTts,
+    LocalSpeech,
     Effect.gen(function* () {
-      const modelPath = join(root, "model");
-      const state = yield* SubscriptionRef.make<PocketTtsState>({
-        supported,
+      const preferred = engines[0];
+      // These preferences predate Phonon, so they stay beside the first engine's model.
+      const settingsPath = join(root, "pocket-tts", "settings.json");
+      const state = yield* SubscriptionRef.make<LocalSpeechState>({
         engineAvailable: false,
         selected: false,
         speed: 1,
-        installed: false,
+        models: engines.map((engine) => ({
+          engine,
+          installed: false,
+          totalBytes: localSpeechBytes(engine),
+        })),
         installing: false,
         downloadedBytes: 0,
-        totalBytes: pocketTtsBytes,
       });
       const lock = yield* Semaphore.make(1);
-      let worker: PocketTtsWorker | undefined;
+      const modelLock = yield* Semaphore.make(1);
+      let worker: LocalSpeechWorker | undefined;
       const stop = () => {
         worker?.close();
         worker = undefined;
@@ -59,7 +75,7 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
       yield* Effect.addFinalizer(() => Effect.sync(stop));
       const native = <A>(run: (signal: AbortSignal) => Promise<A>) =>
         Effect.tryPromise({ try: run, catch: failure });
-      const patch = (value: Partial<PocketTtsState>) =>
+      const patch = (value: Partial<LocalSpeechState>) =>
         SubscriptionRef.update(state, (previous) => {
           const next = { ...previous, ...value };
           // optionalKey is omission, not a present undefined value, at the RPC boundary.
@@ -69,7 +85,8 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
       const available = async () => {
         try {
           await access(helperPath, constants.X_OK);
-          await access(join(dirname(helperPath), "pocket-tts-manifest.json"), constants.R_OK);
+          for (const engine of engines)
+            await access(join(dirname(helperPath), `${engine}-manifest.json`), constants.R_OK);
           return true;
         } catch (error) {
           if (
@@ -81,15 +98,23 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
           throw error;
         }
       };
-      const refresh = Effect.fn("PocketTts.refresh")(function* () {
-        const engineAvailable = supported && (yield* native(available));
-        const installed = yield* native(() => pocketTtsInstalled(modelPath));
-        yield* patch({ engineAvailable, installed, installing: false, message: undefined });
+      const refresh = Effect.fn("LocalSpeech.refresh")(function* () {
+        const engineAvailable = preferred !== undefined && (yield* native(available));
+        const models = yield* native(() =>
+          Promise.all(
+            engines.map(async (engine) => ({
+              engine,
+              installed: await localSpeechInstalled(root, engine),
+              totalBytes: localSpeechBytes(engine),
+            })),
+          ),
+        );
+        yield* patch({ engineAvailable, models, installing: false, message: undefined });
       });
-      const loadPreferences = Effect.fn("PocketTts.loadPreferences")(function* () {
+      const loadPreferences = Effect.fn("LocalSpeech.loadPreferences")(function* () {
         const raw = yield* native(async () => {
           try {
-            return await readFile(join(root, "settings.json"), "utf8");
+            return await readFile(settingsPath, "utf8");
           } catch (error) {
             if (error instanceof Error && "code" in error && error.code === "ENOENT")
               return undefined;
@@ -111,11 +136,11 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
       });
       yield* refresh().pipe(Effect.catch((error) => patch({ message: error.message })));
       yield* loadPreferences().pipe(Effect.catch((error) => patch({ message: error.message })));
-      const requireEngine = Effect.fn("PocketTts.requireEngine")(function* () {
-        if (!supported)
+      const requireEngine = Effect.fn("LocalSpeech.requireEngine")(function* () {
+        if (!preferred)
           return yield* new SpeechOutputError({
             kind: "not-configured",
-            message: "Local Pocket TTS requires Apple Silicon and macOS 14 or later.",
+            message: "Local speech requires Apple Silicon and macOS 14 or later.",
           });
         if (!(yield* native(available)))
           return yield* new SpeechOutputError({
@@ -123,20 +148,44 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
             message:
               "Cake's bundled local speech engine is missing. Rebuild, update or reinstall Cake.",
           });
+        return preferred;
       });
-      const progress = yield* Queue.unbounded<PocketTtsInstallProgress>();
+      const progress = yield* Queue.unbounded<number>();
       yield* Stream.fromQueue(progress).pipe(
-        Stream.runForEach((value) =>
+        Stream.runForEach((downloadedBytes) =>
           SubscriptionRef.update(state, (previous) =>
-            previous.installing ? { ...previous, ...value } : previous,
+            previous.installing ? { ...previous, downloadedBytes } : previous,
           ),
         ),
         Effect.forkScoped,
       );
-      const install = Effect.fn("PocketTts.install")(function* () {
-        yield* requireEngine();
-        stop();
+      const ready = async (next: LocalSpeechWorker, signal: AbortSignal) => {
+        const cancel = () => next.close();
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          signal.throwIfAborted();
+          await next.ready;
+        } finally {
+          signal.removeEventListener("abort", cancel);
+        }
+      };
+      const install = Effect.fn("LocalSpeech.install")(function* () {
+        const engine = yield* requireEngine();
+        if (yield* native(() => localSpeechInstalled(root, engine))) return yield* refresh();
         yield* patch({ installing: true, downloadedBytes: 0, message: undefined });
+        const load = async (directory: string, signal: AbortSignal) => {
+          const trial = new LocalSpeechWorker(helperPath, engine, directory);
+          try {
+            await ready(trial, signal);
+          } catch (cause) {
+            throw new Error(
+              `${localSpeechEngines[engine].name} was downloaded but could not start on this Mac. Try the download again.`,
+              { cause },
+            );
+          } finally {
+            trial.close();
+          }
+        };
         // Wait for imperative download cleanup before releasing the installation lock.
         // Effect.tryPromise alone interrupts waiting, not the underlying filesystem work.
         yield* Effect.acquireUseRelease(
@@ -144,9 +193,11 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
             const controller = new AbortController();
             return {
               controller,
-              done: installPocketTts(root, controller.signal, (value) =>
-                Queue.offerUnsafe(progress, value),
-              ),
+              done: installLocalSpeech(root, engine, {
+                signal: controller.signal,
+                progress: (bytes) => Queue.offerUnsafe(progress, bytes),
+                load,
+              }),
             };
           }),
           (download) => native(() => download.done),
@@ -166,65 +217,69 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
           ),
         );
         yield* refresh();
-        yield* patch({ downloadedBytes: pocketTtsBytes });
-      }, lock.withPermit);
-      const savePreferences = Effect.fn("PocketTts.savePreferences")(function* (next: {
+        yield* patch({ downloadedBytes: localSpeechBytes(engine) });
+        // The next phrase starts the new engine. Free the old one's memory after its last phrase.
+        yield* Effect.sync(() => {
+          if (worker?.engine !== engine) stop();
+        }).pipe(lock.withPermit);
+      }, modelLock.withPermit);
+      const savePreferences = Effect.fn("LocalSpeech.savePreferences")(function* (next: {
         selected: boolean;
         speed: number;
       }) {
         yield* native(async () => {
-          await mkdir(root, { recursive: true, mode: 0o700 });
-          await writeFile(join(root, "settings.json.tmp"), JSON.stringify(next), {
-            mode: 0o600,
-          });
-          await rename(join(root, "settings.json.tmp"), join(root, "settings.json"));
+          await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
+          await writeFile(`${settingsPath}.tmp`, JSON.stringify(next), { mode: 0o600 });
+          await rename(`${settingsPath}.tmp`, settingsPath);
         }).pipe(Effect.andThen(patch(next)), Effect.uninterruptible);
       });
-      const select = Effect.fn("PocketTts.select")(function* (selected: boolean) {
+      const select = Effect.fn("LocalSpeech.select")(function* (selected: boolean) {
         if (selected) yield* requireEngine();
         const current = yield* SubscriptionRef.get(state);
         yield* savePreferences({ selected, speed: current.speed });
         if (!selected) stop();
       }, lock.withPermit);
-      const setSpeed = Effect.fn("PocketTts.setSpeed")(function* (speed: number) {
+      const setSpeed = Effect.fn("LocalSpeech.setSpeed")(function* (speed: number) {
         yield* Schema.decodeUnknownEffect(SpeechOutputSpeed)(speed).pipe(Effect.mapError(failure));
         const current = yield* SubscriptionRef.get(state);
         yield* savePreferences({ selected: current.selected, speed });
       }, lock.withPermit);
-      const remove = Effect.fn("PocketTts.remove")(function* () {
-        stop();
-        yield* native(() => removePocketTts(root)).pipe(
-          Effect.andThen(refresh()),
-          Effect.uninterruptible,
-        );
-      }, lock.withPermit);
+      const remove = Effect.fn("LocalSpeech.remove")(
+        function* (engine: LocalSpeechEngine) {
+          if (worker?.engine === engine) stop();
+          yield* native(() => removeLocalSpeech(root, engine)).pipe(
+            Effect.andThen(refresh()),
+            Effect.uninterruptible,
+          );
+        },
+        lock.withPermit,
+        modelLock.withPermit,
+      );
       const synthesize = (request: SpeechOutputRequest) =>
         Stream.callback<SpeechOutputAudio, SpeechOutputError>(
-          Effect.fn("PocketTts.synthesize")(
+          Effect.fn("LocalSpeech.synthesize")(
             function* (queue) {
               yield* Effect.acquireRelease(lock.take(1), () => lock.release(1));
-              yield* requireEngine();
+              const best = yield* requireEngine();
               yield* Schema.decodeUnknownEffect(SpeechOutputRequest)(request).pipe(
                 Effect.mapError(failure),
               );
               const current = yield* SubscriptionRef.get(state);
-              if (!current.installed)
+              const engine = speakingEngine(current);
+              if (!engine)
                 return yield* new SpeechOutputError({
                   kind: "not-configured",
-                  message: "Download Pocket TTS in Settings → Speech output first.",
+                  message: `Download ${localSpeechEngines[best].name} in Settings → Speech output first.`,
                 });
-              if (!worker) {
-                const next = new PocketTtsWorker(helperPath, modelPath);
+              if (worker?.engine !== engine) {
+                stop();
+                const next = new LocalSpeechWorker(
+                  helperPath,
+                  engine,
+                  localSpeechModelDirectory(root, engine),
+                );
                 worker = next;
-                yield* native(async (signal) => {
-                  const cancel = () => next.close();
-                  signal.addEventListener("abort", cancel, { once: true });
-                  try {
-                    await next.ready;
-                  } finally {
-                    signal.removeEventListener("abort", cancel);
-                  }
-                });
+                yield* native((signal) => ready(next, signal));
               }
               const active = worker;
               yield* native((signal) =>
@@ -246,7 +301,7 @@ export const makePocketTtsLive = (root: string, supported: boolean, helperPath: 
               ),
           ),
         );
-      return PocketTts.of({
+      return LocalSpeech.of({
         observeState: () => SubscriptionRef.changes(state),
         getState: () => SubscriptionRef.get(state),
         select,

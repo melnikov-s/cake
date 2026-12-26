@@ -23,7 +23,7 @@ import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import { Chat } from "../../../src/renderer/components/chat";
 import { SettingsSpeechSection } from "../../../src/renderer/components/settings-speech-section";
 import { SettingsSpeechInputSection } from "../../../src/renderer/components/settings-speech-input-section";
-import { speechOutputSettings, pocketTtsState } from "../../helpers/speech-output";
+import { speechOutputSettings, localSpeechState } from "../../helpers/speech-output";
 import { SettingsDictationSection } from "../../../src/renderer/components/settings-dictation-section";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -2225,12 +2225,12 @@ describe("Project Session conversation mode", () => {
     act(() =>
       f.root.speechSettingsStore.applySettings(
         speechOutputSettings({
-          provider: "pocket-tts",
-          modelId: "pocket-tts-coreml",
+          provider: "local",
+          modelId: "phonon-31m-en",
           keyConfigured: false,
-          voiceId: "alba",
-          voices: [{ id: "alba", name: "Alba" }],
-          localModel: pocketTtsState({ selected: true, installed: true }),
+          voiceId: "en_us_Everly",
+          voices: [{ id: "en_us_Everly", name: "Everly" }],
+          localModel: localSpeechState({ selected: true, installed: ["phonon"] }),
         }),
       ),
     );
@@ -2241,22 +2241,40 @@ describe("Project Session conversation mode", () => {
     expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
     expect(f.setApiKey).not.toHaveBeenCalled();
   });
+  it("keeps voice mode available with the installed voice while its replacement downloads", async () => {
+    using f = fixture();
+    act(() =>
+      f.root.speechSettingsStore.applySettings(
+        speechOutputSettings({
+          provider: "local",
+          localModel: localSpeechState({
+            selected: true,
+            installed: ["pocket-tts"],
+            installing: true,
+          }),
+        }),
+      ),
+    );
+    await f.enter();
+    f.publish([consumed(), assistant("Still speaking. ")]);
+    await waitFor(() => expect(f.synthesize).toHaveBeenCalledTimes(1));
+  });
   it.each([
     { name: "not installed", installed: false, engineAvailable: true, installing: false },
     { name: "engine missing", installed: true, engineAvailable: false, installing: false },
-    { name: "installation in progress", installed: true, engineAvailable: true, installing: true },
+    { name: "first download", installed: false, engineAvailable: true, installing: true },
   ])("blocks unready local output ($name) even when the cloud key is configured", async (model) => {
     using f = fixture();
     act(() =>
       f.root.speechSettingsStore.applySettings(
         speechOutputSettings({
-          provider: "pocket-tts",
-          modelId: "pocket-tts-coreml",
+          provider: "local",
+          modelId: "phonon-31m-en",
           keyConfigured: true,
-          voiceId: "alba",
-          localModel: pocketTtsState({
+          voiceId: "en_us_Everly",
+          localModel: localSpeechState({
             selected: true,
-            installed: model.installed,
+            installed: model.installed ? ["phonon"] : [],
             engineAvailable: model.engineAvailable,
             installing: model.installing,
           }),
@@ -2265,7 +2283,7 @@ describe("Project Session conversation mode", () => {
     );
     await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
     await screen.findByText(
-      "Download Pocket TTS in Settings → Voice & Dictation before entering voice mode.",
+      "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
     );
     expect(f.synthesize).not.toHaveBeenCalled();
     expect(f.playback.start).not.toHaveBeenCalled();
@@ -2274,26 +2292,26 @@ describe("Project Session conversation mode", () => {
       false,
     );
   });
-  it.each(["elevenlabs", "pocket-tts"] as const)(
+  it.each(["elevenlabs", "local"] as const)(
     "the %s speed slider commits through the service and reflects its authoritative projection",
     async (provider) => {
       using f = fixture();
-      if (provider === "pocket-tts")
+      if (provider === "local")
         act(() =>
           f.root.speechSettingsStore.applySettings(
             speechOutputSettings({
               provider,
-              modelId: "pocket-tts-coreml",
+              modelId: "phonon-31m-en",
               keyConfigured: false,
-              voiceId: "alba",
-              localModel: pocketTtsState({ selected: true, installed: true }),
+              voiceId: "en_us_Everly",
+              localModel: localSpeechState({ selected: true, installed: ["phonon"] }),
             }),
           ),
         );
       render(<SettingsSpeechSection speech={f.root.speechSettingsStore} />);
       const slider = screen.getByRole("slider", { name: "Speaking speed" });
       expect(slider.getAttribute("min")).toBe("1");
-      expect(slider.getAttribute("max")).toBe(provider === "pocket-tts" ? "2" : "1.2");
+      expect(slider.getAttribute("max")).toBe(provider === "local" ? "2" : "1.2");
       fireEvent.change(slider, { target: { value: "1.15" } });
       expect(screen.getByText("1.15×")).toBeDefined();
       fireEvent.pointerUp(slider);

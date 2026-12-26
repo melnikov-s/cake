@@ -14,7 +14,7 @@ import {
   listVocabulary,
 } from "../../../src/contracts/dictation/vocabulary";
 import { createTestClient } from "./test-client";
-import { speechOutputSettings } from "../../helpers/speech-output";
+import { localSpeechState, speechOutputSettings } from "../../helpers/speech-output";
 import {
   defaultApplicationState,
   type ApplicationState as ApplicationValue,
@@ -1134,6 +1134,70 @@ describe("Agent Settings through the real application-control/Client/domain boun
     });
     expect(words.entries).toEqual([]);
     expect(origin.root.dictationStore.textProcessingMode).toBe("raw");
+  });
+
+  it("changes every speech output control through the originating desktop", async () => {
+    const completed = async () => {};
+    const setProvider = vi.fn<Client["speechOutput"]["setProvider"]>(completed);
+    const setSpeed = vi.fn<Client["speechOutput"]["setSpeed"]>(completed);
+    const removeLocal = vi.fn<Client["speechOutput"]["removeLocal"]>(completed);
+    const installLocal = vi.fn<Client["speechOutput"]["installLocal"]>(completed);
+    const boundary = {
+      desktopHost: { current: async () => ({ kind: "local" as const }) },
+      speechOutput: { setProvider, setSpeed, removeLocal, installLocal },
+    };
+    const client = createTestClient(boundary);
+    const connection = mount(
+      createStore(DesktopConnectionStore, {
+        host: { kind: "local" },
+        client: () => client,
+        connect: async () => {},
+      }),
+    );
+    using origin = createRendererStoreFixture({ client: boundary, desktopConnection: connection });
+    const store = origin.root.speechSettingsStore;
+    const call = (args: JsonObject) =>
+      origin.root.applicationControlStore.invoke({
+        name: "settings.speech.update",
+        arguments: args,
+      });
+    await expect(call({ action: "provider", provider: "local" })).rejects.toThrow("still loading");
+    store.applySettings(
+      speechOutputSettings({
+        provider: "local",
+        localModel: localSpeechState({ selected: true, installed: ["pocket-tts"] }),
+      }),
+    );
+    expect(await call({ action: "enable", enabled: false })).toMatchObject({
+      value: {
+        enabled: false,
+        localModel: { models: [{ engine: "phonon" }, { installed: true }] },
+      },
+    });
+    await call({ action: "provider", provider: "elevenlabs" });
+    expect(setProvider).toHaveBeenCalledWith("elevenlabs", expect.any(Object));
+    await call({ action: "speed", speed: 1.5 });
+    expect(setSpeed).toHaveBeenCalledWith(1.5, expect.any(Object));
+    await call({ action: "install" });
+    expect(installLocal).toHaveBeenCalledTimes(1);
+    await call({ action: "remove", engine: "pocket-tts" });
+    expect(removeLocal).toHaveBeenCalledWith("pocket-tts", expect.any(Object));
+
+    installLocal.mockRejectedValueOnce(new Error("Phonon checksum did not match"));
+    await expect(call({ action: "install" })).rejects.toThrow("Phonon checksum did not match");
+    installLocal.mockImplementationOnce(
+      (options) =>
+        new Promise((_resolve, reject) =>
+          options?.signal?.addEventListener("abort", () => reject(new Error("Cancelled"))),
+        ),
+    );
+    const install = call({ action: "install" });
+    await vi.waitFor(() => expect(store.installing).toBe(true));
+    await expect(call({ action: "remove", engine: "phonon" })).rejects.toThrow("busy");
+    await call({ action: "cancel-install" });
+    await install;
+    expect(store.installing).toBe(false);
+    expect(removeLocal).toHaveBeenCalledTimes(1);
   });
 
   it("targets native settings at the originating desktop and reuses its single-flight sharing and dictation controls", async () => {
