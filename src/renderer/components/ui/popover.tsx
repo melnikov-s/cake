@@ -309,8 +309,8 @@ export function PopoverContent({
       prevOpenRef.current = false;
       return;
     }
-    // The first portal commit is hidden until its position is measured; hidden
-    // descendants cannot receive DOM focus. Wait for that visible commit.
+    // The first portal commit is transparent until its position is measured. Wait for
+    // the placed commit.
     if (!position.ready || !focusOnOpen || preview) return;
     if (!prevOpenRef.current) {
       prevOpenRef.current = true;
@@ -450,7 +450,9 @@ export function PopoverContent({
         maxHeight: position.maxHeight ?? style?.maxHeight,
         transformOrigin:
           motion === "bouncy" ? `${position.originX}px ${position.originY}px` : undefined,
-        visibility: position.ready ? "visible" : "hidden",
+        // Not visibility: a child that transitions all properties would still count as
+        // hidden when the popup is placed, and could not take focus.
+        opacity: position.ready ? style?.opacity : 0,
       }}
     >
       {children}

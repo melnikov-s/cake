@@ -233,7 +233,9 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     await expect(activityScroll).toContainText("src/app.ts");
     expect(await diffScroll.evaluate((element) => element.scrollTop)).toBe(diffScrollTop);
 
-    await activityScroll.evaluate((element) => element.scrollTo({ top: 0 }));
+    // A reader's own gesture; content still settling may undo a scripted scroll.
+    await activityScroll.hover();
+    await page.mouse.wheel(0, -5_000);
     await expect.poll(() => activityScroll.evaluate((element) => element.scrollTop)).toBe(0);
     await content.getByRole("button", { name: /Hide steps/ }).click();
     await expect(log.locator('[data-slot="tool"]')).toHaveCount(0);
@@ -278,8 +280,8 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     await expect.poll(() => log.locator('[data-slot="tool"]').count()).toBeGreaterThan(0);
     await expect(log.locator('[data-slot="tool"] [aria-expanded="true"]')).toHaveCount(0);
 
-    // The restored two-icon control sits immediately after Terminal.
-    const trigger = page.getByRole("button", { name: "Work log display options", exact: true });
+    // The display options live in the menu immediately after Terminal (b51e457a).
+    const trigger = page.getByRole("button", { name: "Conversation options", exact: true });
     const terminalBounds = await page
       .getByRole("button", { name: "Terminal", exact: true })
       .boundingBox();
@@ -291,9 +293,9 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     const openOptions = async () => {
       await trigger.focus();
       await page.keyboard.press("Enter");
-      const controls = page.getByRole("dialog", { name: "Work log display options" });
+      const controls = page.getByRole("dialog", { name: "Conversation options" });
       await expect(controls).toBeVisible();
-      await expect(controls.getByRole("button", { name: "Auto view mode" })).toBeFocused();
+      await expect(controls.getByRole("button").first()).toBeFocused();
       return controls;
     };
     const closeOptions = async () => {
