@@ -5,6 +5,7 @@ import { DesktopHost } from "../../../src/services/electron/DesktopHost";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import { Effect, Layer } from "effect";
+import { ClientReports } from "../../../src/services/diagnostics/ClientReports";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
@@ -65,6 +66,7 @@ const unexpectedCapability = (): never => {
 export const unusedEndpointServices = Layer.mergeAll(
   unusedAutomationEndpointCapabilities,
   ClientConnectionsLive,
+  ClientReports.layer.pipe(Layer.provide(ClientConnectionsLive)),
   Layer.mock(DesktopHost, { current: () => ({ kind: "local" }) }),
   Layer.mock(DesktopSharing, { keepsProcessAlive: () => false }),
   Layer.mock(Dictation, {}),

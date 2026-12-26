@@ -1,6 +1,7 @@
 import { Effect, Stream } from "effect";
 import { listActivity } from "../../domain/application/activityHistory";
 import { readResourceIncident, readResourceUse } from "../../domain/application/resourceUse";
+import { ClientReports } from "../../services/diagnostics/ClientReports";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
@@ -24,6 +25,12 @@ export const applicationStateHandlers = ApplicationRpc.of({
   "application.listActivity": listActivity,
   "application.readResourceUse": () => readResourceUse(),
   "application.readResourceIncident": ({ id }) => readResourceIncident(id),
+  "application.reportProblem": Effect.fn("ApplicationStateHandlers.reportProblem")(
+    function* (report) {
+      const { connectionId } = yield* RendererConnection;
+      yield* (yield* ClientReports).record(connectionId, report);
+    },
+  ),
   "application.recordActivityNotice": (notice) =>
     recordActivity({ ...notice, id: `window:${notice.id}`.slice(0, 1_024) }),
   "application.respondWindowControl": ({ controlRequestId, result }) =>

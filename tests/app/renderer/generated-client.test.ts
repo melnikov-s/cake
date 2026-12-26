@@ -34,7 +34,10 @@ function harness(
 }
 
 const requests = (messages: FromClientEncoded[]) =>
-  messages.filter((message): message is RequestEncoded => message._tag === "Request");
+  messages.filter(
+    (message): message is RequestEncoded =>
+      message._tag === "Request" && message.tag !== "application.reportProblem",
+  );
 
 const presetId = "00000000-0000-4000-8000-000000000001";
 

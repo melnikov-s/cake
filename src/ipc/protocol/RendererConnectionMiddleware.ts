@@ -1,6 +1,7 @@
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { RpcMiddleware } from "effect/rpc";
 import { Headers } from "effect/http";
+import { userActionHeader } from "./user-action-header";
 import { BackendRecovery } from "../../services/startup/BackendRecovery";
 
 export const rendererConnectionHeader = "x-cake-renderer-connection";
@@ -38,16 +39,21 @@ const rendererConnectionMiddleware: RendererConnectionMiddleware["Service"] = (e
   );
   if (!Number.isSafeInteger(connectionId) || connectionId < 1)
     return Effect.die("RPC request is missing its trusted renderer connection identity");
-  return effect.pipe(
+  const { payload } = options;
+  // Only the request's own span is described; the operations inside share its trace.
+  return Effect.annotateCurrentSpan({
+    "cake.rpc.connection_id": connectionId,
+    "cake.rpc.correlation_id": correlationId,
+    "cake.action": Option.getOrUndefined(Headers.get(options.headers, userActionHeader)),
+    sessionId:
+      Predicate.isObject(payload) && "sessionId" in payload ? payload.sessionId : undefined,
+  }).pipe(
+    Effect.andThen(effect),
     Effect.provideService(RendererConnection, { connectionId, correlationId }),
     Effect.annotateLogs({
       "cake.rpc.connection_id": connectionId,
       "cake.rpc.correlation_id": correlationId,
       "cake.rpc.method": options.rpc._tag,
-    }),
-    Effect.annotateSpans({
-      "cake.rpc.connection_id": connectionId,
-      "cake.rpc.correlation_id": correlationId,
     }),
   );
 };

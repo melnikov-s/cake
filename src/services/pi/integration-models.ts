@@ -7,6 +7,7 @@ import type {
 } from "../../integration-sdk";
 import type { CakeSessionRuntimes } from "../integrations/CakeSessionRuntimes";
 import { PiModels } from "./PiModels";
+import { runInOperation } from "../../utils/promise-operation";
 
 /** Capturing the service opens neither the model runtime nor provider credentials. */
 export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
@@ -55,8 +56,7 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
     } satisfies IntegrationCatalog;
   });
   const api: IntegrationModels = {
-    catalog: (request) =>
-      Effect.runPromise(catalog(!!request?.refresh), { signal: request?.signal }),
+    catalog: (request) => runInOperation(catalog(!!request?.refresh), { signal: request?.signal }),
     async validate({ provider, modelId, options }, signal, snapshot) {
       const thinkingLevel = options?.thinkingLevel ?? "off";
       const fastMode = options?.fastMode ?? false;
@@ -67,7 +67,7 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
         !Schema.is(Schema.Boolean)(fastMode)
       )
         throw new Error("Choose a Pi model and supported thinking level.");
-      await Effect.runPromise(
+      await runInOperation(
         pi.resolve(
           { provider, modelId, thinkingLevel, fastMode },
           snapshot ? catalogRows("pi", snapshot) : undefined,
@@ -80,13 +80,13 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
     async authenticate({ provider, action, authType, interaction, signal }) {
       if (action === "login" && (!interaction || !authType))
         throw new Error("Interactive login required");
-      await Effect.runPromise(
+      await runInOperation(
         action === "login" && authType && interaction
           ? pi.login(provider, authType, interaction)
           : pi.logout(provider),
         { signal },
       );
-      await Effect.runPromise(native.refreshModels());
+      await runInOperation(native.refreshModels());
     },
     inherit: async (selection) => selection,
   };

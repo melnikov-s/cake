@@ -92,6 +92,7 @@ import * as projectSessions from "../project-sessions/projectSessionOperations";
 import * as agentSessionResolution from "../project-sessions/agentSessionResolution";
 import * as sessionCompaction from "../project-sessions/sessionCompaction";
 import * as savedDrafts from "../project-sessions/savedDrafts";
+import { searchDiagnostics } from "../diagnostics/searchDiagnostics";
 import * as projects from "../projects/projects";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
@@ -279,6 +280,7 @@ export const invoke: (
 ) => Effect.Effect<JsonValue | undefined, AgentControlError, AgentControlServices | Scope.Scope> =
   Effect.fn("AgentControl.invoke")(
     function* (command, input, caller, windowConnectionId) {
+      yield* Effect.annotateCurrentSpan({ command, sessionId: caller?.sessionId });
       if (widgetAttachmentContracts.some((entry) => entry.command === command))
         return yield* widgetAttachments.invoke(command, input);
       if (command === "artifacts.commands") {
@@ -334,6 +336,12 @@ export const invoke: (
         case "automations.notes":
         case "automations.read-note":
           return yield* automationControl.invoke(invocation.name, input, caller?.sessionId);
+        case "diagnostics.search": {
+          const result = yield* searchDiagnostics(invocation.arguments).pipe(Effect.result);
+          return Result.isFailure(result)
+            ? fail(result.failure.message)
+            : toJsonValue({ ok: true, command, value: result.success });
+        }
         case "projects.list":
           return toJsonValue({
             ok: true,

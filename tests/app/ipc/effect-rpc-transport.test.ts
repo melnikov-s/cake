@@ -48,4 +48,29 @@ describe("Electron Effect RPC transport envelopes", () => {
       true,
     );
   });
+
+  it("keeps a request's trace only when its IDs have Effect's own format", () => {
+    const trace = (traceId: string, spanId: string) =>
+      Result.getOrThrow(
+        parseRendererRpcMessage({
+          _tag: "Request",
+          id: 1,
+          tag: "application.getHomeDirectory",
+          payload: undefined,
+          headers: [],
+          traceId,
+          spanId,
+          sampled: true,
+        }),
+      );
+    expect(trace("ab".repeat(16), "cd".repeat(8))).toMatchObject({ traceId: "ab".repeat(16) });
+    for (const message of [trace("words from a chat", "cd".repeat(8)), trace("ab".repeat(16), "")])
+      expect(message).toEqual({
+        _tag: "Request",
+        id: 1,
+        tag: "application.getHomeDirectory",
+        payload: undefined,
+        headers: [],
+      });
+  });
 });

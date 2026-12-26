@@ -64,6 +64,11 @@ const cakeTopics = [
     guide: "application.md",
   },
   {
+    name: "diagnostics",
+    summary: "What Cake was doing when it failed or was slow",
+    guide: "diagnostics.md",
+  },
+  {
     name: "automations",
     summary: "Saved background tasks",
   },

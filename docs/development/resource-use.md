@@ -99,14 +99,15 @@ alert reaches only Activity history, the log and Settings.
 the alert goes out. `ResourceIncidents` writes it to `state/resource-incidents.json`, which keeps the
 newest 20 with at most 48,000 characters of evidence each. A record holds what is lost otherwise:
 
-| Entry          | Holds                                                                                          |
-| -------------- | ---------------------------------------------------------------------------------------------- |
-| `numbers`      | The reading that crossed the limit                                                             |
-| `history`      | Memory and CPU by part: the last hour by minute, the day by hour. Not for disk writes          |
-| `activity`     | Uptime, counts of projects, sessions and subagents, IDs of working sessions                    |
-| `recentEvents` | Slow operations, renderer freezes and merges of the last hour, from the end of the log         |
-| `mainProcess`  | CPU: a 10-second profile. Memory: heap statistics and 60 seconds of allocations that were kept |
-| `windows`      | The same for each Cake window, with counts of mounted chats, message parts and page elements   |
+| Entry          | Holds                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `numbers`      | The reading that crossed the limit                                                                 |
+| `history`      | Memory and CPU by part: the last hour by minute, the day by hour. Not for disk writes              |
+| `activity`     | Uptime, counts of projects, sessions and subagents, IDs of working sessions                        |
+| `recentEvents` | Slow operations, renderer freezes and merges of the last hour, from the end of the log             |
+| `operations`   | What ran longest and most often in the last minutes, and the ID of a [saved trace](diagnostics.md) |
+| `mainProcess`  | CPU: a 10-second profile. Memory: heap statistics and 60 seconds of allocations that were kept     |
+| `windows`      | The same for each Cake window, with counts of mounted chats, message parts and page elements       |
 
 Profiles hold function names, code locations and sizes, never chat text or file contents. Heap
 snapshots are never taken: they freeze Cake and contain chats. Sampling is five times (CPU) and four
@@ -116,12 +117,16 @@ entry to `recordIncident`.
 **Investigate**, on the alert and in Settings, opens a new session with the record in its message
 field. The user picks the project and sends it.
 
-A record cannot explain:
+What a profile cannot explain, and whether `operations` helps:
 
-- a thread that is completely blocked: it cannot be profiled, and the entry says so
-- memory outside the JavaScript heap, such as buffers: the size is recorded, not the code
-- a leak that stopped growing before the limit was crossed
-- the inside of Graphics, native helpers, widgets and worker threads
+- **A thread that is completely blocked** cannot be profiled. The operations that were open when it
+  blocked are listed, so the culprit is among them. A loop outside any named operation is not.
+- **Memory outside the JavaScript heap**, such as buffers: the size is recorded. Operations that ran
+  unusually often are a lead, not proof.
+- **A leak that stopped growing before the limit was crossed**: only if it grew in the last five
+  minutes. Older operations are gone.
+- **The inside of Graphics, native helpers, widgets and worker threads**: no. Only Cake's requests
+  to them are operations.
 
 ## Disk writes
 

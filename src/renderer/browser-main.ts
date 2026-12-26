@@ -13,6 +13,8 @@ import { BrowserMenuStore } from "./stores/BrowserMenuStore";
 import { ContextActionMenu } from "./components/ui/context-action-menu";
 import { RootProjection } from "./models/RootProjection";
 import { RendererRoot } from "./components/renderer-root";
+import { observeWindowErrors, problemReports } from "./diagnostics/problem-reports";
+import { observeUserActions } from "./diagnostics/user-actions";
 import { mountRootStore } from "./bootstrap/mount-root-store";
 import { browserInitialSnapshot } from "./bootstrap/browser-initial-snapshot";
 import { observeBrowserThemeColor } from "./lib/browser-theme-color";
@@ -27,6 +29,8 @@ import { extractSavedDrafts } from "../contracts/project-sessions/saved-draft-ex
 import "streamdown/styles.css";
 import "./styles.css";
 
+observeUserActions(window);
+observeWindowErrors(window, problemReports);
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Browser entry root is missing");
 const root = createRoot(rootElement);

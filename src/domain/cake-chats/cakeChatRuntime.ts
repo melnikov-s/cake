@@ -240,6 +240,7 @@ const CAKE_CHAT_OPERATIONS = [
   "session-labels.list",
   "sessions.set-labels",
   "sessions.set-purpose",
+  "diagnostics.search",
   "projects.list",
   "projects.info",
   "projects.add",

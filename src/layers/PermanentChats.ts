@@ -58,6 +58,7 @@ import { SessionBindingStorage } from "../services/storage/SessionBindingStorage
 import { toJsonValue } from "../utils/to-json-value";
 import { coordinatorCakeOperations } from "./AgentOperations";
 import { nativeOnly } from "./IntegrationTools";
+import { runInOperationWith } from "../utils/promise-operation";
 
 /** The chat keeps the queue, so it works the same on every integration. */
 const capabilities: IntegrationCapabilities = {
@@ -237,8 +238,7 @@ export const PermanentChatsLive = Layer.effect(
               return temporaryAgentRunner(runtime)(task);
             },
             executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
-            run: (effect, { signal }) =>
-              Effect.runPromiseWith(context)(provided(effect), { signal }),
+            run: (effect, { signal }) => runInOperationWith(context)(provided(effect), { signal }),
           }),
         },
       };
@@ -293,7 +293,7 @@ export const PermanentChatsLive = Layer.effect(
           name: "Permanent chat",
           capabilities,
           open: async ({ emit }) => {
-            running = await Effect.runPromiseWith(context)(
+            running = await runInOperationWith(context)(
               permanentChat
                 .open({
                   chat,

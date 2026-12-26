@@ -47,6 +47,7 @@ import { makeTaskInputStorageLive } from "../../../src/services/storage/TaskInpu
 import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { ClientReports } from "../../../src/services/diagnostics/ClientReports";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
@@ -233,7 +234,12 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       }),
     ),
   ).pipe(Layer.provide(ClientEventsLive.pipe(Layer.provide(activity))));
-  const clients = Layer.mergeAll(ClientConnectionsLive, observedEvents, ClientWorkspacesLive);
+  const clients = Layer.mergeAll(
+    ClientConnectionsLive,
+    observedEvents,
+    ClientWorkspacesLive,
+    ClientReports.layer.pipe(Layer.provide(ClientConnectionsLive)),
+  );
   const worktrees = fakeManagedWorktrees();
   const access = Layer.effect(
     ProjectAccess,

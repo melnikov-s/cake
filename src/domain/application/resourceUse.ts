@@ -10,6 +10,7 @@ import { ClientEvents } from "../../services/clients/ClientEvents";
 import { DiskWrites } from "../../services/diagnostics/DiskWrites";
 import type { HostProcesses } from "../../services/diagnostics/HostProcesses";
 import { inspectMainProcess } from "../../services/diagnostics/main-process-evidence";
+import { OperationTraces } from "../../services/diagnostics/OperationTraces";
 import { ProcessUse } from "../../services/diagnostics/ProcessUse";
 import { recentLogEvents } from "../../services/diagnostics/recent-log-events";
 import {
@@ -156,6 +157,7 @@ const recordIncident = Effect.fn("ResourceUse.recordIncident")(function* (
       numbers: Effect.succeed(evidence),
       history: Effect.succeed(history),
       activity: readActivity(),
+      operations: (yield* OperationTraces).saveForResource(resource),
       recentEvents: recentLogEvents(logFile, at.valueOf() - HOUR),
       mainProcess: inspect((signal) => inspectMain(resource, signal)),
       windows: inspect((signal) => host.inspectWindows(resource, signal)),

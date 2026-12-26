@@ -12,6 +12,7 @@ import {
 import { LocalMcpServer, type LocalMcpEndpoint } from "../../services/local-mcp/LocalMcpServer";
 import { LocalMcpSettings, type LocalMcpDocument } from "../../services/storage/LocalMcpSettings";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
+import { runInOperationWith } from "../../utils/promise-operation";
 
 /** MCP invokes the canonical Cake definitions with full control, not a second API. */
 const call = Effect.fn("LocalMcp.call")(function* (
@@ -46,7 +47,7 @@ const endpoint = Effect.fn("LocalMcp.endpoint")(function* () {
     ],
     call: async (_name, input, signal) => {
       // Enter the existing backend Context and its canonical Cake operation implementations.
-      const result = await Effect.runPromiseWith(context)(
+      const result = await runInOperationWith(context)(
         Effect.scoped(Effect.andThen(admit, call(input))).pipe(Effect.result),
         { signal },
       );

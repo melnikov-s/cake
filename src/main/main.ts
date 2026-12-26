@@ -42,10 +42,11 @@ import { piAgentDirectory } from "../services/pi/PiPaths";
 import { MainApplication } from "./MainApplication";
 import { makeMainLive } from "./MainLive";
 import { BootstrapLive } from "./BootstrapLive";
-import {
-  makeBackendLoggingLive,
-  makeShutdownLogWriter,
-} from "../services/diagnostics/BackendLoggingLive";
+import { CakeRpc } from "../ipc/protocol/CakeRpc";
+import { streamOperations } from "../ipc/protocol/stream-operations";
+import { makeShutdownLogWriter } from "../services/diagnostics/BackendLoggingLive";
+import { makeDiagnosticsLive } from "../services/diagnostics/DiagnosticsLive";
+import { isLongOperation } from "../services/diagnostics/long-operations";
 import { shutdownDiagnostics } from "../services/diagnostics/shutdown-diagnostics";
 import { builtinIntegrationSmokeFixture } from "./builtin-integration-smoke-fixture";
 import { installLandingSmokeFixture } from "./landing-smoke-fixture";
@@ -141,10 +142,12 @@ function startMain() {
       : undefined;
 
   bootstrapTiming.mark("graphConstructedMs");
-  const LoggingLive = Layer.unwrap(
+  const DiagnosticsLive = Layer.unwrap(
     Effect.sync(() => {
       bootstrapTiming.mark("loggingStartedMs");
-      return makeBackendLoggingLive(paths.logs, "desktop").pipe(
+      return makeDiagnosticsLive(paths.logs, "desktop", {
+        isLong: isLongOperation(streamOperations(CakeRpc)),
+      }).pipe(
         Layer.provide(BootstrapLive),
         Layer.tap(() => Effect.sync(() => bootstrapTiming.mark("loggingCompletedMs"))),
       );
@@ -157,7 +160,7 @@ function startMain() {
       ).pipe(
         Effect.andThen(Effect.sync(() => startupDiagnostics.layer("desktop-graph", MainLive))),
       ),
-    ).pipe(Layer.provideMerge(LoggingLive)),
+    ).pipe(Layer.provideMerge(DiagnosticsLive)),
   );
   const mainProgram = startupDiagnostics
     .measure(

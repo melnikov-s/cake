@@ -231,6 +231,11 @@ it.live("reports steady growth once, with one record that names the part and how
     const rose = (extra.record!.evidence.history as { byMinute: { megabytes: Use } }).byMinute
       .megabytes[WINDOWS] as unknown as number[];
     expect(rose.at(0)!).toBeLessThan(rose.at(-1)! - 1_000);
+    // What Cake was running at that moment is one more entry.
+    expect(extra.record!.evidence.operations).toMatchObject({
+      running: expect.any(Array),
+      busiest: expect.any(Array),
+    });
     expect(extra.report.prompt).toContain('"byMinute"');
     expect(extra.report.prompt).toContain(extra.summary.message);
     // A restart with the same problem stays quiet.

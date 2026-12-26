@@ -1,7 +1,20 @@
-import { Cause, Effect, FileSystem, Logger, Path, Semaphore } from "effect";
+import {
+  Array as Arr,
+  Cause,
+  Context,
+  Effect,
+  FileSystem,
+  Formatter,
+  Logger,
+  Path,
+  Predicate,
+  Semaphore,
+  Tracer,
+} from "effect";
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { countDiskWrite } from "./disk-write-ledger";
+import { loggedFailure, type OperationRecorder } from "./operation-recorder";
 import type { ShutdownRecord } from "./shutdown-diagnostics";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -55,6 +68,29 @@ export const makeShutdownLogWriter = (
   };
 };
 
+/**
+ * Adds what can be searched and shown without quoting anything: Cake's own fixed text, the
+ * operation and trace it was logged in, and the error without its message.
+ */
+const makeRecordLogger = (recorder: OperationRecorder | undefined) =>
+  Logger.make<unknown, string>((event) => {
+    const span = Context.getOrUndefined(event.fiber.context, Tracer.ParentSpan);
+    const first = Arr.ensure(event.message)[0];
+    const error = loggedFailure(event.cause, event.message);
+    if (
+      (event.logLevel === "Error" || event.logLevel === "Fatal") &&
+      !Cause.hasInterruptsOnly(event.cause)
+    )
+      recorder?.loggedError(span, error);
+    return Formatter.formatJson({
+      ...Logger.formatStructured.log(event),
+      ...(Predicate.isString(first) ? { event: first } : null),
+      ...(span ? { trace: span.traceId } : null),
+      ...(span?._tag === "Span" ? { operation: span.name } : null),
+      ...(error ? { error } : null),
+    });
+  });
+
 /** Host-owned operational logs, separate from Pi's transcript authority. */
 export const makeBackendLoggingLive = (
   directory: string,
@@ -62,6 +98,7 @@ export const makeBackendLoggingLive = (
   options?: {
     readonly console?: Pick<Console, "warn">;
     readonly maxFileBytes?: number;
+    readonly recorder?: OperationRecorder;
   },
 ) => {
   const target = options?.console ?? console;
@@ -108,7 +145,7 @@ export const makeBackendLoggingLive = (
     );
     // Disk I/O is asynchronous and batched, not part of the caller's hot path.
     // Logger.batched flushes pending records when its owning runtime closes.
-    const batched = yield* Logger.batched(Logger.formatJson, {
+    const batched = yield* Logger.batched(makeRecordLogger(options?.recorder), {
       window: "250 millis",
       flush: write,
     });

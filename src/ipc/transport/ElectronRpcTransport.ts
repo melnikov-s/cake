@@ -1,4 +1,4 @@
-import { Result, Schema } from "effect";
+import { Result, Schema, Struct } from "effect";
 import type { FromClientEncoded, FromServerEncoded } from "effect/rpc/RpcMessage";
 
 const requestId = Schema.Union([Schema.String, Schema.Number]);
@@ -38,9 +38,17 @@ const FromMainRpcMessage = Schema.Union([
 const decodeRendererMessage = Schema.decodeUnknownResult(FromRendererRpcMessage);
 const decodeMainMessage = Schema.decodeUnknownResult(FromMainRpcMessage);
 
+/** Trace IDs from a client end up in Cake's log. Anything but Effect's own format is dropped. */
+const isTraceContext = (traceId: string | undefined, spanId: string | undefined) =>
+  /^[0-9a-f]{32}$/.test(traceId ?? "") && /^[0-9a-f]{16}$/.test(spanId ?? "");
+
 export const parseRendererRpcMessage = (input: unknown) =>
   decodeRendererMessage(input).pipe(
-    Result.map((message) => {
+    Result.map((decoded) => {
+      const message =
+        decoded._tag === "Request" && !isTraceContext(decoded.traceId, decoded.spanId)
+          ? Struct.omit(decoded, ["traceId", "spanId", "sampled"])
+          : decoded;
       // SAFETY: Effect's internal RpcMessage types do not export Schemas; the
       // mirror Schema above has validated every encoded client field.
       return message as FromClientEncoded;

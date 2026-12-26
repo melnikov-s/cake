@@ -127,6 +127,19 @@ export default defineConfig({
       },
     },
     {
+      // These decide what may be kept of values that can be anything: thrown errors, span
+      // annotations and log data. Nothing upstream can parse them.
+      files: [
+        "src/services/diagnostics/operation-recorder.ts",
+        "src/services/diagnostics/safe-fields.ts",
+        "src/utils/safe-error.ts",
+      ],
+      rules: {
+        "anti-slop/no-object-parameters": "off",
+        "anti-slop/no-unknown-parameters": "off",
+      },
+    },
+    {
       // Electron smoke tests intentionally probe for properties that must not
       // exist on sandboxed globals.
       files: ["tests/electron/**/*.{ts,tsx}"],

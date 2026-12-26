@@ -37,6 +37,8 @@ import { observeDesktopSharing } from "./observers/desktop-sharing";
 import { observeSavedDrafts } from "./observers/saved-drafts";
 import { RootProjection } from "./models/RootProjection";
 import { installStaleAssetRecovery } from "./lib/stale-asset-recovery";
+import { observeWindowErrors, problemReports } from "./diagnostics/problem-reports";
+import { observeUserActions } from "./diagnostics/user-actions";
 import { mountRootStore } from "./bootstrap/mount-root-store";
 import { storeSnapshotSchema } from "./persistence/StoreSnapshot";
 import { WindowStatePersistence } from "./persistence/WindowStatePersistence";
@@ -45,6 +47,8 @@ import "streamdown/styles.css";
 import "./styles.css";
 
 rendererStartupTiming("renderer-entry");
+observeUserActions(window);
+observeWindowErrors(window, problemReports);
 const root = createRoot(document.getElementById("root")!);
 const disposeStaleAssetRecovery = installStaleAssetRecovery();
 interface PersistenceRef {
@@ -94,6 +98,7 @@ else if (new URLSearchParams(window.location.search).get("screenCapture") === "1
     new URLSearchParams(window.location.search).get(CAKE_CHAT_OVERLAY_QUERY) === "1",
   ).catch((error: unknown) => {
     console.error("[cake] Startup failed", error);
+    problemReports.report(error, { kind: "startup" });
     root.render(createElement(StartupError, { error }));
   });
 

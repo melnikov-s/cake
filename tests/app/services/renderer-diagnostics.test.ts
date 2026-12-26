@@ -34,3 +34,29 @@ it("ignores console messages delivered after the window is destroyed", () => {
   expect(timing).toHaveBeenCalledTimes(1);
   expect(error).toHaveBeenCalledTimes(1);
 });
+
+it("reports where a window crashed, not what the error says", () => {
+  const mainFrame = {};
+  const window = {
+    isDestroyed: () => false,
+    contentView: { children: [] },
+    show: () => undefined,
+    moveTop: () => undefined,
+    webContents: Object.assign(new EventEmitter(), { id: 7, mainFrame }),
+  };
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const crashed = vi.fn<(crash: object) => void>();
+  // SAFETY: diagnostics read only these members for an ordinary console message.
+  installRendererDiagnostics(window as unknown as BrowserWindow, crashed);
+  window.webContents.emit("console-message", {
+    frame: mainFrame,
+    level: "error",
+    message:
+      "[cake] Startup failed Error: private words\n    at start (file:///Applications/Cake.app/out/renderer/assets/index-1a.js:3:14)",
+    sourceId: "a",
+    lineNumber: 1,
+  });
+  expect(crashed.mock.calls).toEqual([
+    [{ phase: "startup", at: "start out/renderer/assets/index-1a.js:3:14" }],
+  ]);
+});

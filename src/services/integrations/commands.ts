@@ -12,6 +12,7 @@ import { SessionModelSwitchStatus } from "../../contracts/conversations/session-
 import { QueuedSessionCommandReceipt } from "../../contracts/conversations/session-query-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { SessionRuntimeError, type CakeSessionHandle } from "../integrations/CakeSessionRuntimes";
+import { carryOperation } from "../../utils/promise-operation";
 import { toJsonValue } from "../../utils/to-json-value";
 import type {
   IntegrationSession,
@@ -32,7 +33,12 @@ export function runtimeError(operation: string, cause: unknown) {
       });
 }
 export function run<A>(operation: string, f: (signal: AbortSignal) => Promise<A>) {
-  return Effect.tryPromise({ try: f, catch: (error) => runtimeError(operation, error) });
+  return Effect.flatMap(carryOperation, (carry) =>
+    Effect.tryPromise({
+      try: (signal) => carry(() => f(signal)),
+      catch: (error) => runtimeError(operation, error),
+    }),
+  );
 }
 export const unsupported = (operation: string) =>
   Effect.fail(runtimeError(operation, `This integration does not support ${operation}`));

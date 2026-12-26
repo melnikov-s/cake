@@ -7,6 +7,7 @@ import { TaskInputReference } from "../conversations/task-input";
 import { MessageListResult } from "../conversations/message-reference";
 import type { JsonValue } from "../serialization/json-contract";
 import { IntegrationOption } from "../models/integration-model-data";
+import { DiagnosticsSearchOutput, type DiagnosticDetail } from "../diagnostics/diagnostics-search";
 import { SettingsListOutput } from "../application/settings-catalog";
 import { memoryResultText } from "../cake-chats/memory-result-text";
 import { cell, row, type Cell } from "./text-table";
@@ -153,6 +154,28 @@ const optionList = (options: readonly (typeof IntegrationOption.Type)[]) =>
     })
     .join("; ");
 
+/** Sections of plain lines, because a timeline is read from top to bottom. */
+function diagnosticText(found: DiagnosticDetail): string {
+  const section = (title: string, lines: readonly string[] | undefined) =>
+    lines?.length ? [`${title}:`, ...lines] : [];
+  return [
+    `${found.at} ${found.kind} ${found.summary}`,
+    ...(found.sessionId ? [`session ${found.sessionId}`] : []),
+    ...(found.trace ? [`trace ${found.trace}`] : []),
+    ...(found.fields ? [`fields ${JSON.stringify(found.fields)}`] : []),
+    ...(found.error ? [`error ${JSON.stringify(found.error)}`] : []),
+    ...section("timeline (start, duration, operation)", found.timeline),
+    ...section("own time", found.ownTime),
+    ...section("alongside", found.alongside),
+    ...section(
+      "log",
+      found.log?.map(({ at, summary, id }) => `${at} ${summary} ${id}`),
+    ),
+    ...(found.evidence ? [`evidence ${JSON.stringify(found.evidence)}`] : []),
+    ...(found.notes ?? []),
+  ].join("\n");
+}
+
 /** Opt-in discovery text only, after authorization/redaction and identity projection.
  * The registry retains the original validated result for details and typed callers.
  * Non-discovery operations and error objects keep their existing presentation. */
@@ -215,6 +238,23 @@ export function discoveryResultText(command: string, value: JsonValue): string |
           ];
         }),
       );
+    }
+    case "diagnostics.search": {
+      const { value: found } = Schema.decodeUnknownSync(DiagnosticsSearchOutput)(value);
+      return "entries" in found
+        ? table(
+            `${heading("entries", found)} since ${found.since}`,
+            ["at", "kind", "summary", "session", "trace", "id"],
+            found.entries.map((item) => [
+              item.at,
+              item.kind,
+              item.summary,
+              item.sessionId,
+              item.trace === item.id ? undefined : item.trace,
+              item.id,
+            ]),
+          )
+        : diagnosticText(found);
     }
     case "projects.list": {
       const result = Schema.decodeUnknownSync(projects)(value);

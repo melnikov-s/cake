@@ -21,6 +21,7 @@ import { piActions } from "./integration-actions";
 import { makePiHistory } from "./integration-history";
 import { makePiModels } from "./integration-models";
 import { piMessages, piOptions, piSnapshot } from "./integration-projection";
+import { runInOperation } from "../../utils/promise-operation";
 
 const decodeInput = Schema.decodeUnknownSync(RuntimeRecoveryInput);
 function nativeInput(input: IntegrationInput) {
@@ -36,7 +37,7 @@ function nativeInput(input: IntegrationInput) {
 
 /** Use the native edit gate and receipt journal. Never mirror the inbox in Cake. */
 function piQueue(handle: CakeSessionHandle): IntegrationQueue {
-  const pending = async () => (await Effect.runPromise(handle.pendingMessages(true))).items;
+  const pending = async () => (await runInOperation(handle.pendingMessages(true))).items;
   const matches = (row: Awaited<ReturnType<typeof pending>>[number], id: string) =>
     row.inputId === id || row.itemId === id || row.partId === id || row.turnId === id;
   const find = async (turnId: string) => {
@@ -68,11 +69,11 @@ function piQueue(handle: CakeSessionHandle): IntegrationQueue {
       }));
     },
     async remove(id) {
-      await Effect.runPromise(handle.removeQueuedMessage(await part(id)));
+      await runInOperation(handle.removeQueuedMessage(await part(id)));
     },
-    pause: (paused) => Effect.runPromise(handle.setQueuePaused(paused)),
+    pause: (paused) => runInOperation(handle.setQueuePaused(paused)),
     async edit(id, text) {
-      await Effect.runPromise(handle.updateQueuedMessage(await part(id), text));
+      await runInOperation(handle.updateQueuedMessage(await part(id), text));
     },
     async move(id, before) {
       const { item, items } = await find(id);
@@ -81,12 +82,12 @@ function piQueue(handle: CakeSessionHandle): IntegrationQueue {
       const index =
         before === undefined ? lane.length : lane.findIndex((row) => matches(row, before));
       if (index < 0) throw new Error("Queue destination is not in this lane");
-      await Effect.runPromise(
+      await runInOperation(
         handle.reorderPendingMessage({ itemId: item.itemId, position: index + 1 }),
       );
     },
     async sendNow(id) {
-      await Effect.runPromise(handle.sendQueuedMessageNow(await part(id)));
+      await runInOperation(handle.sendQueuedMessageNow(await part(id)));
     },
   };
 }
@@ -124,11 +125,11 @@ function observe(handle: CakeSessionHandle, channel: "updates" | "lifecycle", si
 function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): IntegrationSession {
   return {
     async snapshot() {
-      return piSnapshot(await Effect.runPromise(handle.snapshot()));
+      return piSnapshot(await runInOperation(handle.snapshot()));
     },
     observe: (channel, signal) => observe(handle, channel, signal),
     async submit(input, signal) {
-      return Effect.runPromise(
+      return runInOperation(
         handle.submit({
           ...nativeInput(input),
           resumeQueue: input.metadata?.resumeQueue === true,
@@ -138,17 +139,17 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
       );
     },
     async stop(reason) {
-      await Effect.runPromise(
+      await runInOperation(
         handle.abort(reason === undefined ? undefined : Schema.decodeUnknownSync(TurnStop)(reason)),
       );
     },
-    close: () => Effect.runPromise(Scope.close(lease, Exit.void)),
+    close: () => runInOperation(Scope.close(lease, Exit.void)),
     queue: piQueue(handle),
     async receipt(turnId) {
-      return handle.inputReceipt ? Effect.runPromise(handle.inputReceipt(turnId)) : undefined;
+      return handle.inputReceipt ? runInOperation(handle.inputReceipt(turnId)) : undefined;
     },
     async recover(inputs, paused) {
-      await Effect.runPromise(handle.recover(inputs.map(nativeInput), paused));
+      await runInOperation(handle.recover(inputs.map(nativeInput), paused));
     },
     async configure({ provider, modelId, options }) {
       const configuration = Schema.decodeUnknownSync(SessionChatConfiguration)({
@@ -156,11 +157,11 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
         provider,
         modelId,
       });
-      await Effect.runPromise(handle.applyConfiguration(configuration));
+      await runInOperation(handle.applyConfiguration(configuration));
     },
     async history(cursor) {
       if (!handle.history) throw new Error("This conversation does not paginate history");
-      const page = await Effect.runPromise(handle.history(cursor));
+      const page = await runInOperation(handle.history(cursor));
       return {
         messages: piMessages(page.parts),
         parts: page.parts,
@@ -170,7 +171,7 @@ function piSession(handle: CakeSessionHandle, lease: Scope.Closeable): Integrati
       };
     },
     async fork(messageId, title) {
-      const fork = await Effect.runPromise(handle.fork(messageId, title));
+      const fork = await runInOperation(handle.fork(messageId, title));
       return {
         nativeRef: fork.sessionId,
         location: fork.sessionFile,
@@ -235,9 +236,9 @@ export const makePiIntegration = Effect.fn("PiIntegration.make")(function* (
               options.runtime.sessionId !== request.nativeRef)
           )
             throw new Error("Pi session binding mismatch");
-          const lease = await Effect.runPromise(Scope.fork(scope));
+          const lease = await runInOperation(Scope.fork(scope));
           try {
-            const handle = await Effect.runPromise(
+            const handle = await runInOperation(
               native
                 .acquire({
                   ...options,
@@ -247,7 +248,7 @@ export const makePiIntegration = Effect.fn("PiIntegration.make")(function* (
             );
             return piSession(handle, lease);
           } catch (error) {
-            await Effect.runPromise(Scope.close(lease, Exit.void));
+            await runInOperation(Scope.close(lease, Exit.void));
             throw error;
           }
         },

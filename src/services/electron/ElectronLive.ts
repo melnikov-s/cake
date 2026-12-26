@@ -72,6 +72,7 @@ const makeElectronService = (
   connections: ClientConnections["Service"],
   reportStartup: (phase: string, fields?: Readonly<Record<string, string | number>>) => void,
   reportWindow: (record: WindowDiagnostic) => void,
+  reportCrash: (crash: { readonly window: number; readonly phase: string }) => void,
   history: ActivityHistory["Service"] | undefined,
 ) => {
   let startupWindowCreated = false;
@@ -400,7 +401,8 @@ const makeElectronService = (
     installWindowResponsivenessDiagnostics(window, ownerId, reportWindow);
     installRendererDiagnostics(
       window,
-      () => {
+      (crash) => {
+        reportCrash({ window: ownerId, ...crash });
         failedRenderers.add(ownerId);
         for (const listener of fullscreenSurfaceListeners)
           listener({ connectionId: ownerId, open: true });
@@ -1003,6 +1005,8 @@ export const makeElectronLive = (options: ElectronLiveOptions) =>
               : Effect.logInfo("Cake renderer lifecycle", fields),
           );
         },
+        // Also when the window failed before it could connect and report by itself.
+        (crash) => runDiagnostic(Effect.logWarning("Window shows its error screen", crash)),
         Option.getOrUndefined(history),
       );
       return yield* Effect.acquireRelease(Effect.succeed(service), () => service.stop());

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reportMainFailure } from "../../../src/main/report-main-failure";
-import { makeBackendLoggingLive } from "../../../src/services/diagnostics/BackendLoggingLive";
+import { makeDiagnosticsLive } from "../../../src/services/diagnostics/DiagnosticsLive";
 
 const fixture = vi.hoisted(() => ({
   events: [] as string[],
@@ -66,8 +66,10 @@ vi.mock("../../../src/config/CakePaths", () => ({
   resolveCakePaths: vi.fn(() => ({ logs: "/isolated/logs" })),
 }));
 vi.mock("../../../src/services/diagnostics/BackendLoggingLive", () => ({
-  makeBackendLoggingLive: vi.fn(() => Layer.empty),
   makeShutdownLogWriter: vi.fn(() => vi.fn()),
+}));
+vi.mock("../../../src/services/diagnostics/DiagnosticsLive", () => ({
+  makeDiagnosticsLive: vi.fn(() => Layer.empty),
 }));
 vi.mock("../../../src/services/pi/PiPaths", () => ({
   piAgentDirectory: vi.fn(() => "/isolated/pi"),
@@ -143,7 +145,9 @@ describe("production Electron startup", () => {
       "exit:0",
     ]);
     expect(application.requestSingleInstanceLock).toHaveBeenCalledOnce();
-    expect(makeBackendLoggingLive).toHaveBeenCalledExactlyOnceWith("/isolated/logs", "desktop");
+    expect(makeDiagnosticsLive).toHaveBeenCalledExactlyOnceWith("/isolated/logs", "desktop", {
+      isLong: expect.any(Function),
+    });
   });
 
   it.each(["local", "remote"] as const)(
@@ -165,7 +169,7 @@ describe("production Electron startup", () => {
         expect(await launch()).toBe(0);
         expect(fixture.events).toEqual(["userData", "lock", "exit:0"]);
         expect(application.whenReady).not.toHaveBeenCalled();
-        expect(makeBackendLoggingLive).not.toHaveBeenCalled();
+        expect(makeDiagnosticsLive).not.toHaveBeenCalled();
         expect(await readFile(upload, "utf8")).toBe("primary upload in progress");
       } finally {
         application.whenReady.mockReset().mockImplementation(async () => {

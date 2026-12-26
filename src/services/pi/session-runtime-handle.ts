@@ -51,6 +51,7 @@ import {
   cancellableRuntimeOperation,
   stoppedSubagentParent,
 } from "./session-runtime-operations";
+import { carryOperation } from "../../utils/promise-operation";
 
 type MutableModelSwitchReceipt = {
   -readonly [K in keyof SessionModelSwitchStatus]: SessionModelSwitchStatus[K];
@@ -117,12 +118,13 @@ export function createSessionRuntimeHandle(input: {
     operation: string,
     evaluate: (runtime: CakeSessionRuntime) => Promise<A>,
   ) {
+    const carry = yield* carryOperation;
     const pending = yield* shared.queueEdits.withPermit(
       checkExecution.pipe(
         Effect.andThen(
           Effect.try({
             try: () => {
-              const promise = evaluate(shared.runtime);
+              const promise = carry(() => evaluate(shared.runtime));
               shared.executions.add(promise);
               const settled = () => {
                 shared.executions.delete(promise);
@@ -475,36 +477,36 @@ export function createSessionRuntimeHandle(input: {
     const finished = yield* Deferred.make<void, SessionRuntimeError>();
     // Input the user withdrew (abort, removed queue row, cleared queue) is a
     // cancellation of accepted work, not a failure of the session.
-    const run = Effect.tryPromise({
-      try: () => {
-        retained.startingInputs.delete(turnId);
-        return paused && retained.runtime.restoreInput
-          ? retained.runtime.restoreInput(
-              recovered ?? {
-                turnId,
-                text,
-                delivery,
-                attachments: [...attachments],
-                markdown,
-              },
-            )
-          : recovered && retained.runtime.recoverInput
-            ? retained.runtime.recoverInput(recovered)
-            : retained.runtime.prompt(
-                text,
-                delivery,
-                [...attachments],
-                markdown,
-                turnId,
-                presentationMode,
-                automaticTitle,
-                responseMode,
-                internal,
-                resumeQueue,
-              );
-      },
-      catch: (cause) => cause,
-    }).pipe(
+    const startRun = () => {
+      retained.startingInputs.delete(turnId);
+      return paused && retained.runtime.restoreInput
+        ? retained.runtime.restoreInput(
+            recovered ?? {
+              turnId,
+              text,
+              delivery,
+              attachments: [...attachments],
+              markdown,
+            },
+          )
+        : recovered && retained.runtime.recoverInput
+          ? retained.runtime.recoverInput(recovered)
+          : retained.runtime.prompt(
+              text,
+              delivery,
+              [...attachments],
+              markdown,
+              turnId,
+              presentationMode,
+              automaticTitle,
+              responseMode,
+              internal,
+              resumeQueue,
+            );
+    };
+    const run = Effect.flatMap(carryOperation, (carry) =>
+      Effect.tryPromise({ try: () => carry(startRun), catch: (cause) => cause }),
+    ).pipe(
       Effect.matchEffect({
         onSuccess: () => settle("complete"),
         onFailure: (cause) =>

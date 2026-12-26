@@ -36,6 +36,7 @@ import { promptFilesSchema } from "../conversations/prompt-files";
 import { messageRefsSchema } from "../conversations/message-reference";
 import { confirmSharedRunField } from "../conversations/shared-run";
 import { jsonObjectSchema } from "../serialization/json-contract";
+import { DiagnosticsSearchInput } from "../diagnostics/diagnostics-search";
 import { AgentListInput } from "../agent/agent-list-data";
 import { AgentSessionListInput } from "../project-sessions/agent-session-list";
 import { AgentProjectInfoInput } from "../projects/agent-projects";
@@ -78,6 +79,7 @@ export const AgentSessionAbortInput = Schema.Struct({
 /** Shared decoding for backend-owned application controls. Window selection/layout is deliberately absent. */
 export const BackendAgentInvocation = Schema.Union([
   ...AutomationAgentInvocation.members,
+  operation("diagnostics.search", DiagnosticsSearchInput),
   operation("projects.list", AgentListInput),
   operation("projects.info", AgentProjectInfoInput),
   operation("project.settings.get", CurrentProjectSettingsGetInput),
@@ -173,6 +175,7 @@ export type BackendAgentInvocation = Schema.Schema.Type<typeof BackendAgentInvoc
 
 export const backendAgentCommands: ReadonlySet<string> = new Set([
   ...automationToolDescriptions.map((item) => item.command),
+  "diagnostics.search",
   "projects.list",
   "projects.info",
   "project.settings.get",

@@ -6,6 +6,7 @@ import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
 import { LocalMcpError } from "../../contracts/mcp/local-mcp";
 import type { LocalMcpEndpoint } from "./LocalMcpServer";
+import { carryOperation } from "../../utils/promise-operation";
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -19,8 +20,9 @@ const register = Effect.fn("LocalMcpServer.register")(function* (endpoint: Local
       handle: (payload: Schema.Json | undefined) =>
         Effect.gen(function* () {
           const input = yield* Schema.decodeUnknownEffect(jsonObjectSchema)(payload ?? {});
+          const carry = yield* carryOperation;
           const value = yield* Effect.tryPromise({
-            try: (signal) => endpoint.call(tool.name, input, signal),
+            try: (signal) => carry(() => endpoint.call(tool.name, input, signal)),
             catch: (cause) => cause,
           });
           const content = value.content.map((part) =>

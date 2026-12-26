@@ -20,6 +20,7 @@ Read only the relevant guide or section. Each guide keeps common rules near the 
 | Images, file links, existing artifacts, highlighted text | [Presentation](presentation.md)   |
 | Static HTML, interactive widgets, requirements forms     | [Interactions](interactions.md)   |
 | Model presets, integrations, images, classification      | [Models](models.md)               |
+| Why Cake itself failed, was slow or got stuck            | [Diagnostics](diagnostics.md)     |
 
 [Cake Chat overview](cake-chat.md) covers permanent-chat boundaries.
 

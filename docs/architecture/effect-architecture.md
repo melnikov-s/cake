@@ -1267,3 +1267,8 @@ Domain operations and service calls use named Effects and tracing annotations
 such as Project ID, Cake Session kind, Pi Session ID, Managed Worktree ID,
 Terminal ID, RPC request ID, and subscription ID. Expected failures remain typed
 Effect failures; defects are handled and logged at application boundaries.
+
+Every named Effect is recorded for a few minutes, and saved when it fails
+unexpectedly or is unusually slow. See [diagnostics](../development/diagnostics.md)
+for what counts as unexpected, which annotations are kept, and how to keep an
+operation connected across Promise code.

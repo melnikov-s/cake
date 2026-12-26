@@ -10,6 +10,7 @@ import {
   ResourceIncidentReport,
   ResourceUse,
 } from "../../contracts/application/resource-use";
+import { ClientReport } from "../../contracts/diagnostics/client-report";
 import { WindowControlResponse } from "../../contracts/application/window-control";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -41,6 +42,7 @@ export const ApplicationRpc = RpcGroup.make(
     success: ResourceIncidentReport,
     error: ResourceIncidentError,
   }),
+  Rpc.make("application.reportProblem", { payload: ClientReport, success: Schema.Void }),
   Rpc.make("application.recordActivityNotice", { payload: ActivityNotice, success: Schema.Void }),
   Rpc.make("application.respondWindowControl", {
     payload: { controlRequestId: Schema.String, result: WindowControlResponse },

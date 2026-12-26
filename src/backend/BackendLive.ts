@@ -111,6 +111,7 @@ import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { resourceLogFile, runResourceMonitor } from "../domain/application/resourceUse";
 import { makeDiskWritesLive } from "../services/diagnostics/DiskWrites";
 import { noHostProcesses, type HostProcesses } from "../services/diagnostics/HostProcesses";
+import { ClientReports } from "../services/diagnostics/ClientReports";
 import { makeProcessMeterLive, ProcessMeter } from "../services/diagnostics/ProcessMeter";
 import { makeProcessUseLive, type ProcessLimits } from "../services/diagnostics/ProcessUse";
 import { makeResourceIncidentsLive } from "../services/diagnostics/ResourceIncidents";
@@ -277,6 +278,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ClientConnectionsLive,
     ClientEventsLive.pipe(Layer.provide(StorageLive)),
     ClientWorkspacesLive,
+    ClientReports.layer.pipe(Layer.provide(ClientConnectionsLive)),
   );
   const WidgetRunGateLive = WidgetRunGate.layer.pipe(Layer.provide(StorageLive));
   // Shared composites need their own memoization boundary: leaf Services alone

@@ -285,6 +285,9 @@ part or file. Its `incident` is the ID of the full record. See [resource use](re
 the limits and budget tests; run those tests when you add or change something that saves a file
 or runs repeatedly.
 
+To search the log together with saved traces, recent operations and resource incidents, use the
+`diagnostics.search` command. See [diagnostics](diagnostics.md).
+
 ### Renderer responsiveness and landing diagnostics
 
 New hosts retain `Cake renderer lifecycle`, `Cake landing` and `Cake landing phase`

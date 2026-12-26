@@ -1,0 +1,390 @@
+import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import { it } from "@effect/vitest";
+import { Effect, FileSystem, Layer, Path, Schema, Tracer } from "effect";
+import { TestClock } from "effect/testing";
+import { expect } from "vitest";
+import type { DiagnosticsSearchInput } from "../../../../src/contracts/diagnostics/diagnostics-search";
+import { ClientReport } from "../../../../src/contracts/diagnostics/client-report";
+import { searchDiagnostics } from "../../../../src/domain/diagnostics/searchDiagnostics";
+import {
+  ClientConnections,
+  ClientConnectionsLive,
+} from "../../../../src/services/clients/ClientConnections";
+import { ClientReports } from "../../../../src/services/diagnostics/ClientReports";
+import { makeDiagnosticsLive } from "../../../../src/services/diagnostics/DiagnosticsLive";
+import { isLongOperation } from "../../../../src/services/diagnostics/long-operations";
+import { OperationTraces } from "../../../../src/services/diagnostics/OperationTraces";
+import { ResourceIncidents } from "../../../../src/services/diagnostics/ResourceIncidents";
+
+const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
+const START = Date.parse("2026-12-26T10:00:00Z");
+const SECRET =
+  "sk-live-SECRET words from a chat /Users/someone/private.txt https://x.test/?token=SECRET";
+
+class ThingStorageError extends Schema.TaggedError<ThingStorageError>()("ThingStorageError", {
+  operation: Schema.String,
+  message: Schema.String,
+}) {}
+
+const incidents = Layer.succeed(ResourceIncidents, {
+  list: () => Effect.succeed([]),
+  get: () => Effect.undefined,
+  add: () => Effect.void,
+});
+
+/** One run of Cake's diagnostics over a log directory. */
+const cake = (directory: string) =>
+  Layer.mergeAll(
+    incidents,
+    ClientReports.layer.pipe(Layer.provideMerge(ClientConnectionsLive)),
+  ).pipe(
+    Layer.provideMerge(
+      makeDiagnosticsLive(directory, "desktop", { isLong: isLongOperation(new Set()) }).pipe(
+        Layer.provide(platform),
+      ),
+    ),
+  );
+
+/** Lets the saving fiber and the log's batch finish real file access. */
+const settle = TestClock.adjust("1 second").pipe(
+  Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))),
+  Effect.repeat({ times: 2 }),
+);
+const temporary = Effect.gen(function* () {
+  yield* TestClock.setTime(START);
+  return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "cake-traces-" });
+});
+const everythingWritten = Effect.fn(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const names = yield* fs.readDirectory(directory, { recursive: true });
+  const files = names.filter((name) => /\.(?:json|log)$/.test(name));
+  return (yield* Effect.forEach(files, (name) =>
+    fs.readFileString(path.join(directory, name)),
+  )).join("\n");
+});
+const savedFiles = Effect.fn(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fs
+    .readDirectory(path.join(directory, "traces"))
+    .pipe(Effect.orElseSucceed((): string[] => []));
+});
+const fail = (operation: string) =>
+  Effect.fail(new ThingStorageError({ operation: "save", message: SECRET })).pipe(
+    Effect.withSpan(operation),
+    Effect.exit,
+  );
+const page = Effect.fn(function* (input: DiagnosticsSearchInput) {
+  const found = yield* searchDiagnostics(input);
+  if (!("entries" in found)) throw new Error("Expected a list");
+  return found;
+});
+
+it.effect("saves a repeated failure once an hour with a count, also across restarts", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      yield* fail("Things.save").pipe(Effect.repeat({ times: 999 }));
+      yield* settle;
+      expect(yield* savedFiles(directory)).toHaveLength(1);
+      yield* TestClock.adjust("50 minutes");
+      yield* fail("Things.save");
+      yield* settle;
+      expect(yield* savedFiles(directory)).toHaveLength(1);
+      yield* TestClock.adjust("11 minutes");
+      yield* fail("Things.save");
+      yield* settle;
+      expect(yield* savedFiles(directory)).toHaveLength(2);
+      const { entries } = yield* page({ since: "2h", kinds: ["trace"] });
+      expect(entries[0]!.summary).toMatch(/repeated \d+ times before/);
+    }).pipe(Effect.provide(cake(directory)));
+    yield* Effect.gen(function* () {
+      yield* fail("Things.save");
+      yield* settle;
+    }).pipe(Effect.provide(cake(directory)));
+    expect(yield* savedFiles(directory)).toHaveLength(2);
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect(
+  "limits how many different failures are saved in an hour and a day",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* temporary;
+      yield* Effect.gen(function* () {
+        for (let hour = 0; hour < 8; hour++) {
+          for (let index = 0; index < 20; index++) {
+            yield* fail(`Things.save${hour}x${index}`);
+            yield* settle;
+          }
+          if (hour === 0) expect(yield* savedFiles(directory)).toHaveLength(12);
+          yield* TestClock.adjust("1 hour");
+        }
+        expect(yield* savedFiles(directory)).toHaveLength(48);
+      }).pipe(Effect.provide(cake(directory)));
+    }).pipe(Effect.provide(platform)),
+  60_000,
+);
+
+it.effect("never writes or shows what attributes, errors and log data say", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      yield* Effect.annotateCurrentSpan({
+        sessionId: SECRET,
+        prompt: SECRET,
+        command: SECRET,
+        "cake.action": `click ${SECRET}`,
+        token: "SECRET",
+        attempts: 3,
+      }).pipe(
+        Effect.andThen(
+          Effect.fail(Object.assign(new Error(SECRET), { code: SECRET, operation: SECRET })),
+        ),
+        Effect.withSpan("Chat.send"),
+        Effect.exit,
+      );
+      const stack = new Error(`${SECRET}\n    at SECRET (file:///Users/me/out/SECRET.js:1:1)`);
+      yield* Effect.die(stack).pipe(Effect.withSpan("Chat.other"), Effect.exit);
+      yield* settle;
+      const files = yield* savedFiles(directory);
+      expect(files).toHaveLength(2);
+      const written = yield* everythingWritten(directory);
+      expect(written).toContain("Chat.send");
+      expect(written).toContain('"attempts":3');
+      expect(written).not.toMatch(/SECRET|someone|words|x\.test/);
+
+      // Cake's log keeps what its callers give it. The command does not pass it on.
+      yield* Effect.logWarning("Could not send", { prompt: SECRET, note: "SECRET", tries: 2 });
+      yield* Effect.logWarning(new Error(SECRET));
+      yield* settle;
+      const { entries } = yield* page({ kinds: ["log"] });
+      expect(entries.map(({ summary }) => summary)).toEqual([
+        expect.stringMatching(/^warning: \(no fixed text\) Error/),
+        "warning: Could not send tries=2",
+      ]);
+      for (const { id } of entries) {
+        const shown = JSON.stringify(yield* searchDiagnostics({ id }));
+        expect(shown).not.toMatch(/SECRET|someone|words|x\.test/);
+      }
+      expect(yield* searchDiagnostics({ id: entries[1]!.id })).toMatchObject({
+        fields: { tries: 2 },
+        notes: [expect.stringContaining("2 values of this line are only in")],
+      });
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("finds a failure by time, session, operation and error, then shows its cause", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    const sessionId = "3f0c8f6e-6f0e-4a53-8d5a-111111111111";
+    const trace = "ab".repeat(16);
+    yield* Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        yield* Effect.annotateCurrentSpan({ sessionId, "cake.action": "click button" });
+        yield* Effect.logInfo("Saving a thing", { attempt: 1 });
+        return yield* fail("Things.write").pipe(Effect.flatten);
+      }).pipe(
+        Effect.withSpan("CakeRpcServer.things.save", {
+          parent: Tracer.externalSpan({ traceId: trace, spanId: "0".repeat(16) }),
+        }),
+        Effect.exit,
+      );
+      yield* Effect.logInfo("Unrelated");
+      yield* settle;
+      const matches = Effect.fn(function* (input: DiagnosticsSearchInput) {
+        return (yield* page({ kinds: ["trace"], ...input })).total;
+      });
+      expect(yield* matches({})).toBe(1);
+      expect(yield* matches({ sessionId, operation: "things.WRITE", error: "storage" })).toBe(1);
+      expect(yield* matches({ sessionId: "other" })).toBe(0);
+      expect(yield* matches({ operation: "Other" })).toBe(0);
+      expect(yield* matches({ error: "TypeError" })).toBe(0);
+      expect(yield* matches({ until: "5m" })).toBe(0);
+      expect((yield* page({ kinds: ["operation"] })).entries).toMatchObject([
+        { kind: "operation", trace, summary: expect.stringContaining("things.save") },
+      ]);
+      const { entries } = yield* page({ trace });
+      expect(entries.map(({ kind }) => kind).toSorted()).toEqual([
+        "log",
+        "log",
+        "operation",
+        "operation",
+        "trace",
+      ]);
+      const saved = entries.find(({ kind }) => kind === "trace")!;
+      expect(saved.summary).toMatch(
+        /^failed: CakeRpcServer\.things\.save after \S+ ms action="click button" in Things\.write ThingStorageError/,
+      );
+      expect(yield* searchDiagnostics({ id: saved.id })).toMatchObject({
+        sessionId,
+        timeline: [
+          expect.stringContaining("CakeRpcServer.things.save [failed ThingStorageError"),
+          expect.stringMatching(/^ {2}\+.*Things\.write \[failed ThingStorageError/),
+        ],
+        log: [
+          { summary: "info: Saving a thing attempt=1" },
+          { summary: expect.stringContaining("Saved an operation trace") },
+        ],
+      });
+      expect(yield* searchDiagnostics({ id: trace })).toMatchObject({
+        timeline: [expect.anything(), expect.anything()],
+        notes: [`Saved as ${saved.id}`],
+      });
+      expect(yield* Effect.flip(searchDiagnostics({ id: "gone" }))).toMatchObject({
+        message: expect.stringContaining("Nothing is recorded"),
+      });
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("an error that a boundary logged is saved; an expected warning is not", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      yield* Effect.logWarning("Will retry").pipe(Effect.withSpan("Worker.first"));
+      yield* Effect.fail("nope").pipe(
+        Effect.catch((error) => Effect.logError("Pass failed", error)),
+        Effect.withSpan("Worker.second"),
+      );
+      yield* settle;
+      const { entries } = yield* page({ kinds: ["trace"] });
+      expect(entries.map(({ summary }) => summary)).toEqual([
+        expect.stringMatching(/^logged-error: Worker\.second/),
+      ]);
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("a directory that cannot be written costs nothing but the trace", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* temporary;
+    yield* fs.writeFileString(path.join(directory, "traces"), "a file, not a directory");
+    yield* Effect.gen(function* () {
+      expect(yield* fail("Things.save")).toMatchObject({ _tag: "Failure" });
+      yield* settle;
+      expect((yield* page({ kinds: ["log"] })).entries[0]!.summary).toContain(
+        "Could not save an operation trace",
+      );
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("adds what Cake was busy with to a resource incident", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      yield* Effect.void.pipe(Effect.withSpan("Worker.pass"), Effect.repeat({ times: 299 }));
+      const snapshot = yield* (yield* OperationTraces).saveForResource("cpu");
+      expect(snapshot.busiest[0]).toMatchObject({ name: "Worker.pass", count: 300 });
+      expect(yield* (yield* OperationTraces).read(snapshot.savedTrace!)).toMatchObject({
+        reason: "resource",
+        operation: "cpu",
+      });
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("limits what a browser can write, apart from what a desktop window can", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      const connections = yield* ClientConnections;
+      const reports = yield* ClientReports;
+      const report: ClientReport = { kind: "error", error: { type: "TypeError" }, agoMs: 0 };
+      const browser = connections.socket();
+      yield* reports.record(browser, report).pipe(Effect.repeat({ times: 499 }));
+      // A new connection does not get a new allowance.
+      yield* reports.record(connections.socket(), report);
+      yield* settle;
+      expect((yield* page({ operation: "Window error" })).total).toBe(20);
+      yield* reports.record(connections.desktop(1), report);
+      yield* settle;
+      const { total, entries } = yield* page({ operation: "Window error" });
+      expect(total).toBe(21);
+      expect(entries[0]!.summary).toContain("Window error TypeError source=desktop");
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it("accepts only fixed forms from a browser", () => {
+  const accepts = Schema.is(ClientReport);
+  const valid = { kind: "request", error: { type: "ClientError" }, agoMs: 5 };
+  expect(accepts({ ...valid, request: "sessionChats.prompt", action: "click button" })).toBe(true);
+  for (const change of [
+    { error: { type: "Some words from a chat" } },
+    { error: { type: "Error", at: ["https://x.test/a.js?token=1:1:1"] } },
+    { error: { type: "Error", at: Array.from({ length: 9 }, () => "out/a.js:1:1") } },
+    { error: { type: "Error", hint: "x".repeat(61) } },
+    { request: "a sentence" },
+    { action: "click Buy milk" },
+    { trace: "../../etc" },
+    { started: Array.from({ length: 9 }, () => "a.b") },
+    { agoMs: -1 },
+  ])
+    expect(accepts({ ...valid, ...change })).toBe(false);
+});
+
+it.effect("a number that JSON cannot hold does not make the whole trace unreadable", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      yield* Effect.annotateCurrentSpan({ ratio: 0 / 0, limit: 1 / 0, attempts: 3 }).pipe(
+        Effect.andThen(fail("Things.write")),
+        Effect.andThen(Effect.die(new Error("broken"))),
+        Effect.withSpan("Things.save"),
+        Effect.exit,
+      );
+      yield* settle;
+      const [saved] = yield* (yield* OperationTraces).saved(0);
+      expect(saved).toMatchObject({ operation: "Things.save", fields: { attempts: 3 } });
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("logs a saved trace that it cannot read", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const id = "20261226T095900000Z-1a2b3c4d-9f3e";
+    yield* fs.makeDirectory(path.join(directory, "traces"));
+    yield* fs.writeFileString(path.join(directory, "traces", `${id}.json`), "{}");
+    yield* Effect.gen(function* () {
+      expect(yield* (yield* OperationTraces).saved(0)).toEqual([]);
+      yield* settle;
+      const { entries } = yield* page({ kinds: ["log"] });
+      expect(entries[0]!.summary).toMatch(
+        new RegExp(`Could not read a saved trace SchemaError .*savedTrace=${id}`),
+      );
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);
+
+it.effect("leaves out the quickest operations of a long timeline, not the last ones", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary;
+    yield* Effect.gen(function* () {
+      const quick = Effect.sleep("3 millis").pipe(Effect.withSpan("Quick.read"));
+      yield* Effect.repeat(quick, { times: 199 }).pipe(
+        Effect.andThen(Effect.sleep("40 millis").pipe(Effect.withSpan("Late.step"))),
+        Effect.withSpan("Whole.start"),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("2 seconds");
+      const { entries } = yield* page({ kinds: ["operation"], operation: "Whole.start" });
+      expect(yield* searchDiagnostics({ id: entries[0]!.id })).toMatchObject({
+        timeline: [
+          "+0 ms 640 ms Whole.start",
+          "  +600 ms 40 ms Late.step",
+          "200 quicker operations left out",
+        ],
+        ownTime: ["600 ms Quick.read ×200", "40 ms Late.step"],
+      });
+    }).pipe(Effect.provide(cake(directory)));
+  }).pipe(Effect.provide(platform)),
+);

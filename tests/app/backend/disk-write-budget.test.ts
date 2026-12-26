@@ -7,6 +7,7 @@ import { expect } from "vitest";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { BootstrapLive } from "../../../src/main/BootstrapLive";
+import { makeDiagnosticsLive } from "../../../src/services/diagnostics/DiagnosticsLive";
 import { diskWriteLedger } from "../../../src/services/diagnostics/disk-write-ledger";
 import { atomicWriteFile } from "../../../src/services/storage/internal/atomicFile";
 import { largeFamilyDocument } from "../../fixtures/large-profile";
@@ -30,6 +31,10 @@ const idleBackend = Effect.fn("test.idleBackend")(function* (
         )
       : Layer.empty,
   );
+  // This clock runs 200 times faster than real file access, so every duration would look slow.
+  const diagnostics = makeDiagnosticsLive(paths.logs, "server", { isLong: () => true }).pipe(
+    Layer.provide(BootstrapLive),
+  );
   /** Lets every worker that came due finish its file access before the next second. */
   const seconds = (count: number) =>
     TestClock.adjust("1 second").pipe(
@@ -45,7 +50,7 @@ const idleBackend = Effect.fn("test.idleBackend")(function* (
       { bytes: 64_000, writesPerFile: 3 },
       [],
     );
-  }).pipe(Effect.provide(backend));
+  }).pipe(Effect.provide(backend.pipe(Layer.provideMerge(diagnostics))));
 });
 
 it.effect(

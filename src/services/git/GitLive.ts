@@ -32,18 +32,22 @@ export const makeGitLive = (runner?: GitRunner): Layer.Layer<Git> => {
 
   const service = Git.of({
     run: Effect.fn("Git.run")((workingDirectory, arguments_, options) =>
-      Effect.tryPromise({
-        try: () =>
-          shutdownDiagnostics.promise("git.run", shutdownResource(workingDirectory), () =>
-            runUnsafe(workingDirectory, arguments_, options),
-          ),
-        catch: (cause) =>
-          new GitError({
-            operation: `git ${arguments_.join(" ")}`,
-            workingDirectory,
-            message: cause instanceof Error ? cause.message : String(cause),
+      Effect.annotateCurrentSpan("git", arguments_[0]).pipe(
+        Effect.andThen(
+          Effect.tryPromise({
+            try: () =>
+              shutdownDiagnostics.promise("git.run", shutdownResource(workingDirectory), () =>
+                runUnsafe(workingDirectory, arguments_, options),
+              ),
+            catch: (cause) =>
+              new GitError({
+                operation: `git ${arguments_.join(" ")}`,
+                workingDirectory,
+                message: cause instanceof Error ? cause.message : String(cause),
+              }),
           }),
-      }),
+        ),
+      ),
     ),
   });
 

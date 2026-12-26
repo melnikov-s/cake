@@ -20,6 +20,7 @@ import type { ChatSourceRuntime } from "../services/integrations/chat-source";
 import type { OpenSessionCards } from "../services/integrations/cards";
 import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperations";
 import { createIntegrationTools, type IntegrationToolOptions } from "./IntegrationTools";
+import { runInOperationWith } from "../utils/promise-operation";
 
 interface HostOptions extends IntegrationToolOptions, AgentResourceOptions {
   initialConfiguration?: ChatConfiguration;
@@ -35,7 +36,7 @@ const localWorkspace = Effect.fn("IntegrationHost.localWorkspace")(function* (
 ) {
   const git = yield* Effect.serviceOption(Git);
   if (Option.isNone(git)) return { workingDirectory };
-  const execute = Effect.runPromiseWith(yield* Effect.context<never>());
+  const execute = runInOperationWith(yield* Effect.context<never>());
   const run = (args: string[]) => {
     signal.throwIfAborted();
     return execute(git.value.run(workingDirectory, args), { signal });
@@ -69,7 +70,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
           ? undefined
           : yield* localWorkspace(runtime.cwd, lifetime);
   let current = runtime.initialConfiguration;
-  const execute = Effect.runPromiseWith(yield* Effect.context<never>());
+  const execute = runInOperationWith(yield* Effect.context<never>());
   const load = yield* Effect.cached(
     Effect.tryPromise(() =>
       prepareAgentResources(

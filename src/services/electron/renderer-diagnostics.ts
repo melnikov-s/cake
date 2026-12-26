@@ -1,9 +1,10 @@
 import { WebContentsView, type BrowserWindow } from "electron";
+import { codeLocations } from "../../utils/safe-error";
 
 /** Console output remains in DevTools; mirror errors to stderr without depending on backend RPC. */
 export function installRendererDiagnostics(
   window: BrowserWindow,
-  onCrash: () => void,
+  onCrash: (crash: { readonly phase: string; readonly at?: string }) => void,
   onStartupTiming?: (message: string) => void,
 ) {
   window.webContents.on("console-message", (event) => {
@@ -21,7 +22,12 @@ export function installRendererDiagnostics(
       !event.message.startsWith("[cake] Startup failed")
     )
       return;
-    onCrash();
+    // The message quotes the error, so only the place in Cake's code goes to the log.
+    const at = codeLocations(event.message)[0];
+    onCrash({
+      phase: event.message.startsWith("[cake] Startup") ? "startup" : "render",
+      ...(at ? { at } : null),
+    });
     // Native WebContentsViews paint above the renderer, including its HTML top layer.
     for (const child of window.contentView.children)
       if (child instanceof WebContentsView && child.webContents !== window.webContents)

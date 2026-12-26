@@ -5,6 +5,7 @@ import { promptFilesGuidance } from "../conversations/prompt-files";
 import { sessionModelSwitchDefinitions } from "../conversations/session-model-switch";
 import { sessionCompactionDefinitions } from "../project-sessions/session-compaction";
 import { sessionResolveDefinition } from "../project-sessions/session-resolve-control";
+import { diagnosticsSearchDefinition } from "../diagnostics/diagnostics-search";
 import { sessionPurposeSetDefinition } from "../project-sessions/session-purpose-control";
 import { resultDeliveryGuidance } from "../conversations/result-delivery";
 import { compactDiscoveryGuidance } from "../agent/discovery-result-text";
@@ -47,6 +48,17 @@ const definitions = [
       discovery: { topic, summary, guidance, examples, result },
     }),
   ),
+  {
+    command: diagnosticsSearchDefinition.command,
+    scope: "global",
+    discovery: {
+      topic: diagnosticsSearchDefinition.topic,
+      summary: diagnosticsSearchDefinition.summary,
+      guidance: diagnosticsSearchDefinition.guidance,
+      examples: diagnosticsSearchDefinition.examples,
+      result: diagnosticsSearchDefinition.result,
+    },
+  },
   { command: "projects.list", scope: "internal" },
   { command: "projects.info", scope: "internal" },
   {

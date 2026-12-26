@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Effect, Schema, Stream } from "effect";
+import { Schema, Stream } from "effect";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import {
   MessageListInput,
@@ -23,6 +23,7 @@ import {
   streamWorkspaceSessions,
   type WorkspacePiSessionPreviewOptions,
 } from "./runtime/session-discovery";
+import { runInOperation } from "../../utils/promise-operation";
 
 const listQuery = Schema.Struct({
   ...MessageListInput.fields,
@@ -57,7 +58,7 @@ export function makePiHistory(
     async inspect(binding, workingDirectory) {
       const target = targetFor(binding, workingDirectory);
       const preview = native
-        ? await Effect.runPromise(native.inspect(target, context?.options), {
+        ? await runInOperation(native.inspect(target, context?.options), {
             signal: context?.signal,
           })
         : await loadWorkspacePiSessionPreview(
@@ -120,16 +121,15 @@ export function makePiHistory(
       const target = targetFor(binding, workingDirectory);
       const input = Schema.decodeUnknownSync(listQuery)({ ...query, sessionId: target.sessionId });
       return piJson(
-        await Effect.runPromise(originals.list(target, input), { signal: context?.signal }),
+        await runInOperation(originals.list(target, input), { signal: context?.signal }),
       );
     },
     async readMessage(binding, workingDirectory, query) {
       const target = targetFor(binding, workingDirectory);
       return piJson(
-        await Effect.runPromise(
-          originals.read(target, Schema.decodeUnknownSync(readQuery)(query)),
-          { signal: context?.signal },
-        ),
+        await runInOperation(originals.read(target, Schema.decodeUnknownSync(readQuery)(query)), {
+          signal: context?.signal,
+        }),
       );
     },
     async fork(
@@ -168,7 +168,7 @@ export function makePiHistory(
       signal: AbortSignal,
     ): Promise<ReadonlyArray<ReadonlyArray<string>>> {
       return native
-        ? Effect.runPromise(native.sessionIdsAt(locations), { signal })
+        ? runInOperation(native.sessionIdsAt(locations), { signal })
         : sessionFileIdsAt(
             locations.map(({ workingDirectory, sessionDirectory: root }) => ({
               workingDirectory,

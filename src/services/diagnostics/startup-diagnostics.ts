@@ -13,6 +13,7 @@ export const makeStartupDiagnostics = (run: string, now: () => number) => {
     effect: Effect.Effect<A, E, R>,
   ) {
     const started = now();
+    yield* Effect.annotateCurrentSpan({ phase });
     yield* mark(phase, { status: "started" });
     return yield* effect.pipe(
       Effect.onExit((exit) =>

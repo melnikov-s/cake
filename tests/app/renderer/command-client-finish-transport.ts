@@ -8,17 +8,19 @@ export function commandClientFinishTransport(
   afterResponse?: () => void,
 ) {
   const messages: FromClientEncoded[] = [];
+  /** What the window sends by itself, apart from the commands under test. */
+  const background = (message: RequestEncoded) =>
+    message.tag === "vscodeViews.observeThemes" || message.tag === "application.reportProblem";
   const listeners = new Set<Parameters<ElectronRpcTransport["subscribe"]>[0]>();
   const runtime = makeRuntime({
     send(message) {
       messages.push(message);
       if (message._tag !== "Request") return;
-      const exit =
-        message.tag === "vscodeViews.observeThemes"
-          ? { _tag: "Success" as const, value: null }
-          : respond(message);
+      const exit = background(message)
+        ? { _tag: "Success" as const, value: null }
+        : respond(message);
       for (const listener of listeners) listener({ _tag: "Exit", requestId: message.id, exit });
-      if (message.tag !== "vscodeViews.observeThemes") afterResponse?.();
+      if (!background(message)) afterResponse?.();
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -29,8 +31,7 @@ export function commandClientFinishTransport(
     runtime,
     requests() {
       return messages.filter(
-        (message): message is RequestEncoded =>
-          message._tag === "Request" && message.tag !== "vscodeViews.observeThemes",
+        (message): message is RequestEncoded => message._tag === "Request" && !background(message),
       );
     },
     async [Symbol.asyncDispose]() {

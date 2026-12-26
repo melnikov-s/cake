@@ -13,6 +13,7 @@ import type { IntegrationSession, Json } from "../../integration-sdk";
 import type { IntegrationAction } from "../integrations/actions";
 import type { CakeSessionHandle, SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import { piJson } from "./integration-projection";
+import { runInOperation } from "../../utils/promise-operation";
 
 const string = Schema.decodeUnknownSync(Schema.String);
 const boolean = Schema.decodeUnknownSync(Schema.Boolean);
@@ -102,7 +103,7 @@ export function piActions(handle: CakeSessionHandle) {
     const action: Action | undefined = isAction(operation) ? actions[operation] : undefined;
     const effect = action?.(args);
     if (!effect) throw new Error(`Unavailable Pi action: ${operation}`);
-    const result = await Effect.runPromise(effect, { signal });
+    const result = await runInOperation(effect, { signal });
     return result === undefined ? undefined : piJson(result);
   };
   return { invoke, extensions: Object.keys(actions) };

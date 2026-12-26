@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { problemReports } from "../diagnostics/problem-reports";
 import { Button } from "./ui/button";
 import { CopyErrorDetailsButton } from "./copy-error-details-button";
 import { FatalErrorSurface } from "./ui/fatal-error-surface";
@@ -36,6 +37,7 @@ export class RendererErrorBoundary extends Component<
   componentDidCatch(error: Error, info: ErrorInfo) {
     const details = errorDetails(error, info.componentStack ?? undefined);
     console.error("[cake] Renderer crashed:", details);
+    problemReports.report(error, { kind: "render" });
     this.setState({ componentStack: info.componentStack ?? undefined });
   }
 

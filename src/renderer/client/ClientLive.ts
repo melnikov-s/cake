@@ -1,10 +1,14 @@
-import { Effect, Predicate, Schema, Stream } from "effect";
+import { Effect, identity, Predicate, Schema, Stream, Tracer } from "effect";
+import { RpcClient } from "effect/rpc";
 import { ProjectSessionResolutionDomainFailure } from "../../contracts/project-sessions/project-session-resolution";
 import {
   CakeIpcClient,
   type CakeIpcClientService,
   type CakeOperation,
 } from "../../ipc/client/CakeIpcClient";
+import { userActionHeader } from "../../ipc/protocol/user-action-header";
+import { problemReports } from "../diagnostics/problem-reports";
+import { newSpanId, resumeAction, startRequest } from "../diagnostics/user-actions";
 import { makeClientCapabilities } from "./ClientCapabilities";
 import { makeCommandGroup } from "./command-group";
 import { requiresDeliveryReview } from "./command-delivery-policy";
@@ -125,13 +129,10 @@ const clientError = (operation: string, error: unknown, signal?: AbortSignal): C
     });
   const tag = errorTag(error);
   const kind = tag?.includes("RpcClient") ? "transport" : tag ? "rejected" : "unexpected";
-  return new ClientError(
-    kind,
-    operation,
-    errorMessage(error),
-    errorDetails(error),
-    error instanceof Error ? (keepSharedRun(error) ?? undefined) : undefined,
-  );
+  return new ClientError(kind, operation, errorMessage(error), errorDetails(error), {
+    cause: error,
+    ...(error instanceof Error ? keepSharedRun(error) : null),
+  });
 };
 
 /** Builds the Promise command adapter over the window's single renderer runtime. */
@@ -253,7 +254,7 @@ export function makeClient(
     operation: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,
   ): Effect.Effect<Success, Failure, CakeIpcClient> => Effect.flatMap(CakeIpcClient, operation);
 
-  const run = <Success, Failure>(
+  const attempt = <Success, Failure>(
     operation: CakeOperation,
     effect: Effect.Effect<Success, Failure, CakeIpcClient>,
     options?: ClientCommandOptions,
@@ -334,6 +335,44 @@ export function makeClient(
       throw failure;
     });
   };
+  /** Every request carries the user action it belongs to, and says so when it fails. */
+  const run = <Success, Failure>(
+    operation: CakeOperation,
+    effect: Effect.Effect<Success, Failure, CakeIpcClient>,
+    options?: ClientCommandOptions,
+  ): Promise<Success> => {
+    const action = startRequest(operation);
+    const traced = effect.pipe(
+      Effect.withParentSpan(
+        Tracer.externalSpan({ traceId: action.trace, spanId: newSpanId(), sampled: true }),
+      ),
+      action.label ? RpcClient.withHeaders({ [userActionHeader]: action.label }) : identity,
+    );
+    return attempt(operation, traced, options).then(
+      (success) => {
+        resumeAction(action);
+        return success;
+      },
+      (failure: ClientError) => {
+        resumeAction(action);
+        if (failure.kind !== "interrupted" && failure.kind !== "unsupported")
+          problemReports.report(
+            failure,
+            { kind: "request", request: operation, failure: failure.kind },
+            action,
+          );
+        throw failure;
+      },
+    );
+  };
+  problemReports.connect((report) => {
+    if (host && !host.connected()) return Promise.resolve(false);
+    return runtime.execute(withClient((client) => client.application.reportProblem(report))).then(
+      () => true,
+      // Only a lost connection is worth another try.
+      (error: unknown) => errorTag(error) !== "RpcClientError",
+    );
+  });
   const execute = <Success, Failure>(
     operation: CakeOperation,
     command: (client: CakeIpcClientService) => Effect.Effect<Success, Failure>,

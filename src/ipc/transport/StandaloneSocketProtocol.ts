@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Effect, Layer, Queue, Result } from "effect";
 import { releaseConnectionResources } from "../../domain/clients/clientConnectionResources";
 import { RpcServer } from "effect/rpc";
@@ -8,6 +9,10 @@ import {
   rendererConnectionHeader,
 } from "../protocol/RendererConnectionMiddleware";
 import { parseRendererRpcMessage } from "./ElectronRpcTransport";
+
+/** The correlation ID is written to the log, and a client chooses its request IDs. */
+const loggableId = (id: string) =>
+  /^\w{1,40}$/.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 16);
 
 /** Effect's endpoint-local socket IDs are mapped to the shared process client authority. */
 export const StandaloneSocketProtocolLive = Layer.effect(
@@ -63,7 +68,7 @@ export const StandaloneSocketProtocolLive = Layer.effect(
             headers: [
               ...headers,
               [rendererConnectionHeader, String(connectionId)],
-              [correlationIdHeader, `${connectionId}:${String(message.id)}`],
+              [correlationIdHeader, `${connectionId}:${loggableId(String(message.id))}`],
             ],
           });
         }),

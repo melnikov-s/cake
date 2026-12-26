@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
+import { carryOperation } from "../../utils/promise-operation";
 
 export const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
@@ -23,9 +24,12 @@ export const sessionErrorValue = (operation: string) => (cause: unknown) =>
   new SessionRuntimeError({ operation, message: messageOf(cause) });
 
 export const runtimeOperation = <A>(operation: string, evaluate: () => Promise<A>) =>
-  Effect.tryPromise({ try: evaluate, catch: (cause) => cause }).pipe(sessionError(operation));
+  cancellableRuntimeOperation(operation, evaluate);
 
 export const cancellableRuntimeOperation = <A>(
   operation: string,
   evaluate: (signal: AbortSignal) => Promise<A>,
-) => Effect.tryPromise({ try: evaluate, catch: (cause) => cause }).pipe(sessionError(operation));
+) =>
+  Effect.flatMap(carryOperation, (carry) =>
+    Effect.tryPromise({ try: (signal) => carry(() => evaluate(signal)), catch: (cause) => cause }),
+  ).pipe(sessionError(operation));

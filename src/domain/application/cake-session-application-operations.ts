@@ -12,6 +12,11 @@ import {
 
 import { SessionLabelColor } from "../../contracts/application/application-data";
 import { SessionLabelListInput } from "../../contracts/application/backend-agent-control";
+import {
+  diagnosticsSearchDefinition,
+  DiagnosticsSearchInput,
+  DiagnosticsSearchOutput,
+} from "../../contracts/diagnostics/diagnostics-search";
 import { AgentListInput } from "../../contracts/agent/agent-list-data";
 import { AgentProjectInfoInput } from "../../contracts/projects/agent-projects";
 
@@ -50,6 +55,18 @@ export function createSessionApplicationOperations(
       result:
         "Selection/focused conversation, current workspace, counts and workspaceView (browser location without credentials/query/fragment, or visible VS Code paths/groups). Hidden/loading/unavailable views do not imply current files. Canonical session IDs avoid global discovery; use projects.list/sessions.list for collections.",
       execute: (_input, context) => api().invokeAppControl("app.state", {}, context.signal),
+    },
+    {
+      ...diagnosticsSearchDefinition,
+      requires: "invokeAppControl",
+      guidance: [...diagnosticsSearchDefinition.guidance],
+      examples: [...diagnosticsSearchDefinition.examples],
+      inputSchema: DiagnosticsSearchInput,
+      outputSchema: Schema.Union([
+        DiagnosticsSearchOutput,
+        Schema.Struct({ ok: Schema.Literal(false), command: Schema.String, error: Schema.String }),
+      ]),
+      execute: invokeAppControl(diagnosticsSearchDefinition.command),
     },
     {
       command: "projects.list",

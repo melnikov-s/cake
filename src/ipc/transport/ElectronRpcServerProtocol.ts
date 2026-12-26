@@ -7,13 +7,13 @@ import {
 } from "electron";
 import { RpcServer, RpcSerialization } from "effect/rpc";
 import type { FromClientEncoded } from "effect/rpc/RpcMessage";
-import { isStreamSchema } from "effect/rpc/RpcSchema";
 import { ClientConnections } from "../../services/clients/ClientConnections";
 import {
   RendererDocumentLifetime,
   correlationIdHeader,
   rendererConnectionHeader,
 } from "../protocol/RendererConnectionMiddleware";
+import { streamOperations } from "../protocol/stream-operations";
 import { rpcRequestChannel, rpcResponseChannel } from "./ElectronRpcChannels";
 import { parseRendererRpcMessage } from "./ElectronRpcTransport";
 
@@ -69,11 +69,7 @@ export const makeElectronRpcServerProtocolLive = (group: {
       const incoming = yield* Queue.unbounded<IncomingMessage>();
       const disconnects = yield* Queue.unbounded<number>();
       const connectionIds = new Set<number>();
-      const streamTags = new Set(
-        Array.from(group.requests)
-          .filter(([, rpc]) => isStreamSchema(rpc.successSchema))
-          .map(([tag]) => tag),
-      );
+      const streamTags = streamOperations(group);
       const watchedConnections = new Map<number, ReturnType<typeof watchDocument>>();
 
       function watchDocument(connectionId: number, contents: WebContents) {
