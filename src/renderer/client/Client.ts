@@ -21,6 +21,7 @@ import type {
   PreparedFileLocation,
 } from "../../contracts/filesystem/file-location";
 import type { CommandGroup } from "./command-group";
+import type { ComposerInputElement } from "../lib/composer-input-element";
 import type { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
 import type {
   BoardDescriptionPage,
@@ -206,7 +207,8 @@ interface ElectronCommands {
       canInsertSession: boolean;
       canMoveDraft: boolean;
     },
-    options?: ClientCommandOptions,
+    /** The browser menu edits `field` itself; the desktop's native menu edits what has focus. */
+    options?: ClientCommandOptions & { readonly field?: ComposerInputElement },
   ): Promise<"insert-model" | "insert-session" | "move-draft" | undefined>;
   showSessionContextMenu(
     input: {

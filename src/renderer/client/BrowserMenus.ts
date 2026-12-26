@@ -1,6 +1,6 @@
 import { sessionReviewMenuItems } from "../../contracts/application/session-review";
 import type { Client } from "./Client";
-import type { ComposerInputElement } from "../lib/composer-input-element";
+import { applyInputEdit, inputSelection } from "../lib/input-edit";
 import { selectedText } from "../lib/selected-text";
 import type { BrowserMenuStore, BrowserMenuItem } from "../stores/BrowserMenuStore";
 
@@ -59,31 +59,26 @@ export function browserMenus(
       ]);
       return action === "add-annotation" || action === "chat-about-selection" ? action : undefined;
     },
-    showComposerContextMenu: async (input) => {
-      const target = document.activeElement;
-      // SAFETY: only the native textarea and Cake's value-bearing contenteditable expose this editing API.
-      const composer =
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLElement && target.isContentEditable && "value" in target)
-          ? (target as ComposerInputElement)
-          : undefined;
+    showComposerContextMenu: async (input, options) => {
+      const field = options?.field;
+      // The composer blurs while the menu is open, which can lose its selection.
+      const selection = field && inputSelection(field);
       const replace = (text: string) => {
-        if (!composer) return;
-        const start = composer.selectionStart;
-        const end = composer.selectionEnd;
-        const value = composer.value.slice(0, start) + text + composer.value.slice(end);
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-        if (composer instanceof HTMLTextAreaElement) setter?.call(composer, value);
-        else composer.value = value;
-        composer.dispatchEvent(new Event("input", { bubbles: true }));
-        composer.focus();
-        composer.setSelectionRange(start + text.length, start + text.length);
+        if (!field || !selection) return;
+        const cursor = selection.start + text.length;
+        applyInputEdit(field, {
+          value: field.value.slice(0, selection.start) + text + field.value.slice(selection.end),
+          start: cursor,
+          end: cursor,
+          direction: "none",
+        });
+        field.focus();
       };
       const action = await store.show("Composer", [
-        copy("Copy", input.selection),
+        { ...copy("Copy", input.selection), disabled: !input.selection },
         {
           label: "Cut",
-          disabled: !composer || !navigator.clipboard?.writeText,
+          disabled: !field || !input.selection || !navigator.clipboard?.writeText,
           run: async () => {
             await navigator.clipboard.writeText(input.selection);
             replace("");
@@ -91,7 +86,7 @@ export function browserMenus(
         },
         {
           label: "Paste",
-          disabled: !composer || !navigator.clipboard?.readText,
+          disabled: !field || !navigator.clipboard?.readText,
           run: async () => replace(await navigator.clipboard.readText()),
         },
         {
@@ -108,8 +103,8 @@ export function browserMenus(
         {
           label: "Select all",
           run: () => {
-            composer?.focus();
-            composer?.setSelectionRange(0, composer.value.length);
+            field?.focus();
+            field?.setSelectionRange(0, field.value.length);
           },
         },
       ]);

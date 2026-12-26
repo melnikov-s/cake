@@ -190,6 +190,20 @@ it.each([320, 360, 384, 390, 412])(
             await page.keyboard.press("Escape");
             await browserExpect(page.getByRole("dialog")).toHaveCount(0);
             await browserExpect(input).toHaveValue("Draft from my phone");
+            await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+            const chooseMessageOption = async (name: string) => {
+              await page.getByRole("button", { name: "Message options", exact: true }).tap();
+              await page
+                .getByRole("dialog", { name: "Composer", exact: true })
+                .getByRole("button", { name, exact: true })
+                .tap();
+              await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+            };
+            await chooseMessageOption("Select all");
+            await chooseMessageOption("Cut");
+            await browserExpect(input).toHaveValue("");
+            await chooseMessageOption("Paste");
+            await browserExpect(input).toHaveValue("Draft from my phone");
             const longDraft = Array.from(
               { length: 20 },
               (_, index) => `Line ${index}: a retained multiline mobile draft`,

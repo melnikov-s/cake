@@ -177,7 +177,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       if (menuOpen) inputRef.current?.blur();
     });
     void store
-      .showComposerContextMenu(selection.text, x, y)
+      .showComposerContextMenu(selection.text, x, y, input)
       .finally(() => {
         menuOpen = false;
       })

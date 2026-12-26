@@ -6,6 +6,7 @@ import type { CaptureDestination } from "../../contracts/desktop/screen-capture-
 import { CaptureDestinationPickerStore } from "./CaptureDestinationPickerStore";
 import { SentMessageContext } from "./context/SentMessageContext";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
+import type { ComposerInputElement } from "../lib/composer-input-element";
 import { splitComposerReferences } from "../lib/composer-references";
 import { ClientContext } from "./context/ClientContext";
 import type { SubmitProblem } from "./SubmitProblem";
@@ -856,7 +857,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       });
   }
 
-  showComposerContextMenu(selection: string, x: number, y: number) {
+  showComposerContextMenu(selection: string, x: number, y: number, field: ComposerInputElement) {
     return ClientContext.consume(this)!.electron.showComposerContextMenu(
       {
         selection,
@@ -866,7 +867,7 @@ export class ChatStore extends Store<ChatStoreProps> {
         canInsertSession: Boolean(this.sessionReferencePicker),
         canMoveDraft: this.canMoveDraft,
       },
-      { signal: this.signal },
+      { signal: this.signal, field },
     );
   }
 

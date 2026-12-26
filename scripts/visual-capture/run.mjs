@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { serverBuildOptions } from "../build-server.mjs";
 import { queueElectronEntrypoint } from "../electron-run-queue.mjs";
 
 await queueElectronEntrypoint();
@@ -20,6 +21,8 @@ try {
     // Keep the queue shim's import.meta.url anchored in scripts/, not this bundled CLI.
     external: ["../queued-electron.mjs"],
     format: "esm",
+    // The harness imports backend source, which uses Vite's `?raw` and `?inline`.
+    plugins: serverBuildOptions.plugins,
     logLevel: "silent",
   });
   await import(pathToFileURL(output).href);
