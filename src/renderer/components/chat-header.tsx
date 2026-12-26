@@ -33,7 +33,7 @@ export function ChatHeader({ children }: { children: ReactNode }) {
       // The inset matches the transcript's mirrored scrollbar gutters (see .transcript).
       className="pointer-events-none absolute inset-x-[21px] top-0 z-10 bg-background/88 pb-3 backdrop-blur-md in-data-heading-pinned:bg-transparent in-data-heading-pinned:backdrop-blur-none"
     >
-      <div className="mx-auto w-full max-w-[75rem] min-w-0 px-6 pe-12 max-[620px]:ps-4 in-[.chat-layout-compact]:pe-4">
+      <div className="mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4">
         <div className="mx-auto flex h-[calc(2.25rem+1px)] w-full max-w-3xl min-w-0 items-start border-b border-hairline in-data-heading-pinned:border-transparent">
           <div
             ref={identityRef}

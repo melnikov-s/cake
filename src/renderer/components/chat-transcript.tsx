@@ -1163,7 +1163,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             data-transcript-selection-owner={selectionOwnerId}
             data-transcript-loaded-parts={parts.length}
             className={scrollerClassName}
-            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 pe-12 max-[620px]:ps-4 in-[.chat-layout-compact]:pe-4"
+            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4"
             data={rows}
             // The list retains the actual header node, not a second overlay. Its
             // sticky origin is the transcript scrollport, below the workspace chrome.

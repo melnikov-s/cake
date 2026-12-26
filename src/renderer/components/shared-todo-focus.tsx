@@ -201,7 +201,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
       >
         <div
           ref={content}
-          className="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-6 ps-9 max-[620px]:pe-4 in-[.chat-layout-compact]:pe-3"
+          className="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4"
         >
           {error && !pages.length && (
             <div className="mx-auto max-w-3xl py-4">
