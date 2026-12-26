@@ -29,7 +29,7 @@ const pages: Array<{ page: SettingsPageId; title: string; introduction?: string 
   {
     page: "runtime",
     title: "Execution & resources",
-    introduction: "Pi in the terminal uses these settings too.",
+    introduction: "Pi in the terminal uses these settings too, except Sleep.",
   },
   {
     page: "network",

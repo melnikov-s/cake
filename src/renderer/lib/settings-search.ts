@@ -163,7 +163,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       {
         page: "runtime",
         label: "Execution & resources",
-        introduction: sharedWithTerminal,
+        introduction: "Pi in the terminal uses these settings too, except Sleep.",
         settings: [
           {
             label: keepAwakeText.label,
