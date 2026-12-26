@@ -360,8 +360,12 @@ export class ClaudeCode {
       upToMessageId: messageId,
       title,
     });
-    const { instructions } = await sessionNotes(dataDir, source).read();
-    if (instructions) await sessionNotes(dataDir, nativeRef).write({ instructions });
+    const { instructions, givenAgain } = await sessionNotes(dataDir, source).read();
+    if (instructions || givenAgain)
+      await sessionNotes(dataDir, nativeRef).write({
+        ...(instructions ? { instructions } : null),
+        ...(givenAgain ? { givenAgain } : null),
+      });
     return { nativeRef };
   }
 

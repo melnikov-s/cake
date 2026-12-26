@@ -57,6 +57,7 @@ import {
   type CakeSessionRuntimeAcquireOptions,
   type SessionRuntimeUpdate,
 } from "../../services/integrations/CakeSessionRuntimes";
+import { isCrossSessionInput } from "../../services/integrations/input-context";
 import { trackSendStep } from "../../services/integrations/send-step";
 import { piSnapshot } from "../../services/pi/integration-projection";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
@@ -281,8 +282,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   const opening = trackSendStep();
   let current: Current | undefined;
+  /** One with the delivery `steer` was given to the agent, which stopped before it read it. */
   let queue: IntegrationInput[] = [];
   let paused = false;
+  /** Messages at the front that go out although the queue is paused. */
+  let released: ReadonlySet<string> = new Set();
   let closed = false;
   /** Why the next message could not start. The queue stays paused until the user acts. */
   let problem: string | undefined;
@@ -965,7 +969,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const next: Effect.Effect<void, never, Services> = gate.withPermit(
     Effect.gen(function* () {
       yield* untilIdle;
-      if (closed || paused || running.size > 0) return;
+      if (closed || running.size > 0) return;
+      if (paused && !released.has(queue[0]?.turnId ?? "")) return;
       const item = queue.shift();
       if (!item) return;
       yield* begin(item).pipe(
@@ -974,6 +979,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             // Nothing is lost: it waits at the front until the user fixes the cause and resumes.
             queue.unshift(item);
             paused = true;
+            released = new Set();
             problem = error(cause).message;
             yield* Effect.logError("A permanent chat could not start its next message", cause);
             yield* publish;
@@ -1258,12 +1264,23 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       Effect.map((steers) => steers.find(({ input }) => input.turnId === turnId)?.row),
     );
   const takeBackSteers = Effect.fn("PermanentChat.takeBackSteers")(function* () {
+    if (!current) return;
+    const { handle, source } = current;
     for (const { row, input: item } of (yield* waitingSteers()).toReversed()) {
-      if (!current) return;
+      // Pi would go on with one after the stop. Other integrations tell its sender that it failed.
+      if (source.integration !== "pi" && isCrossSessionInput(item)) continue;
       takenBack.add(item.turnId);
+      const removed = yield* handle.removeQueuedMessage(row).pipe(
+        Effect.as(true),
+        // The agent read it just now, so it belongs to the reply.
+        Effect.catch(() => Effect.succeed(false)),
+      );
+      if (!removed) {
+        takenBack.delete(item.turnId);
+        continue;
+      }
       running.delete(item.turnId);
-      queue.unshift({ ...item, delivery: "follow-up" });
-      yield* current.handle.removeQueuedMessage(row);
+      queue.unshift(item);
       yield* memory.forget(chatId, [item.turnId]);
     }
   });
@@ -1275,6 +1292,23 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       return yield* give(input, true);
     const resumed = paused && wantsResume(input);
     if (resumed) paused = false;
+    // The agent stopped before it read these. They are older than what the user says now.
+    const unread = queue.filter(({ delivery }) => delivery === "steer");
+    if (
+      unread.length &&
+      running.size === 0 &&
+      input.delivery !== "follow-up" &&
+      isDialogue(yield* originalInput(input))
+    ) {
+      const rest = queue.filter(({ delivery }) => delivery !== "steer");
+      const together = [...unread, { ...input, delivery: "follow-up" as const }];
+      queue = [...together, ...rest];
+      released = new Set(together.map(({ turnId }) => turnId));
+      // Without anything else that waits, there is no queue left to hold.
+      if (!rest.length) paused = false;
+      spawn(next);
+      return yield* publish;
+    }
     if (running.size > 0 || (input.delivery === "follow-up" && (paused || queue.length > 0))) {
       const item = { ...input, delivery: "follow-up" as const };
       queue = resumed ? [item, ...queue] : [...queue, item];
@@ -1292,12 +1326,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   const stop = Effect.fn("PermanentChat.stop")(function* (reason: TurnStop | undefined) {
     if (queue.length) paused = true;
+    released = new Set();
     yield* takeBackSteers();
     if (queue.length) paused = true;
     const waiting = continuing;
     continuing = undefined;
     if (waiting) abandoned = waiting.open;
     if (current) yield* current.handle.abort(reason);
+    // A session can also find out only now that the agent had not read one.
+    yield* takeBackSteers();
+    if (queue.length) paused = true;
     // The reply had already ended in the old session, which therefore has nothing to stop.
     for (const turnId of waiting?.turnIds ?? []) finish(turnId, "aborted");
     yield* publish;
@@ -1351,7 +1389,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     },
     receipt: (turnId) => promise(receipt(turnId)),
     recover: async (inputs, pause) => {
-      queue.push(...inputs.map((input) => ({ ...input, delivery: "follow-up" as const })));
+      queue.push(
+        ...inputs.map((input) => ({
+          ...input,
+          delivery:
+            pause && input.delivery === "steer" ? ("steer" as const) : ("follow-up" as const),
+        })),
+      );
       paused = pause;
       if (!pause) spawn(next);
     },
@@ -1434,11 +1478,21 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       sendNow: (turnId) =>
         promise(
           Effect.gen(function* () {
-            queue.unshift(take(turnId));
+            const all = [...queue, ...(yield* waitingSteers()).map(({ input }) => input)];
+            const isUnread = ({ delivery }: IntegrationInput) => delivery === "steer";
+            if (!all.some((item) => item.turnId === turnId && isUnread(item)))
+              queue.unshift(take(turnId));
             yield* stop(undefined);
+            // Older than what the user sends now.
+            queue = [...queue.filter(isUnread), ...queue.filter((item) => !isUnread(item))];
+            const read = !queue.some((item) => item.turnId === turnId);
             paused = false;
             problem = undefined;
             spawn(next);
+            if (read)
+              return yield* Effect.fail(
+                new Error("The agent read that message just before it stopped."),
+              );
           }),
         ),
     },

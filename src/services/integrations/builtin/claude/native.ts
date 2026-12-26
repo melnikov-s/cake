@@ -130,6 +130,8 @@ export interface NativeEntry {
   readonly stopReason?: string | null;
   /** Read by a turn that was already running. */
   readonly steered?: boolean;
+  /** Read together with the message after it, which the same reply answers. */
+  readonly together?: boolean;
   readonly report?: ToolReport;
   readonly tokensBefore?: number;
   /** The tool call whose subagent wrote this. */

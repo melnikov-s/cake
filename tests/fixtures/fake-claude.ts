@@ -55,6 +55,15 @@ export interface FakeClaudeState {
   requestNotes?: "none" | "unknown";
   /** Never answer when it is given settings. */
   ignoresSettings?: boolean;
+  /** How long it takes to begin a turn, in milliseconds. A Stop before that cancels the message,
+   * and no result follows. */
+  beginsAfter?: number;
+  /** What it does when it is interrupted, other than to stop at once: read the waiting messages
+   * at that very moment, `listed` if it reports them as cancelled all the same. Or give no answer
+   * and go on, or refuse. Read again for every interrupt. */
+  onInterrupt?: "reads" | "reads-listed" | "hangs" | "refuses";
+  /** Say nothing about when it reads a message, like an older version. */
+  silentAboutReading?: boolean;
 }
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Fields = Record<string, any>;
@@ -142,6 +151,11 @@ log({
   apiKey: process.env.ANTHROPIC_API_KEY ?? null,
   backgroundMcp: process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS ?? null,
 });
+
+/** What the model has in its context from the user, in order. */
+const known: string[] = context.flatMap(({ role, content }) =>
+  role === "user" ? plain(content) || [] : [],
+);
 
 const send = (message: Fields) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const save = (entry: Fields) => {
@@ -297,6 +311,10 @@ interface Turn {
 }
 let turn: Turn | undefined;
 const queued: Fields[] = [];
+/** Every message ID it was given. It drops a second message with the same one without a word. */
+const seen = new Set<string>();
+/** The message whose turn has not begun, so that a Stop can still take it out. */
+let beginning: string | undefined;
 let cost = 0;
 let turns = 0;
 const interruptedText = "[Request interrupted by user]";
@@ -456,9 +474,22 @@ async function afterStep() {
   for (const message of turn?.unread?.splice(0) ?? []) fold(message);
   beforeRequest();
 }
+const lifecycle = (command_uuid: string, state: string) => {
+  if (!limits.silentAboutReading)
+    send({
+      type: "command_lifecycle",
+      command_uuid,
+      state,
+      uuid: randomUUID(),
+      session_id: sessionId,
+    });
+};
+const queueOperation = (operation: string, fields: Fields = {}) =>
+  record({ type: "queue-operation", operation, timestamp: new Date().toISOString(), ...fields });
 /** The running turn reads a steering message. */
 function fold(message: Fields) {
   turn?.consumed.push(message.uuid);
+  known.push(plain(message.message.content));
   save({
     type: "attachment",
     attachment: {
@@ -468,6 +499,11 @@ function fold(message: Fields) {
       commandMode: "prompt",
     },
   });
+  queueOperation("remove", {
+    reason: "absorbed_mid_turn",
+    content: plain(message.message.content),
+  });
+  lifecycle(message.uuid, "started");
 }
 function compact(trigger: "auto" | "manual", preTokens: number) {
   log({ event: "compacted", trigger, session: sessionId });
@@ -758,6 +794,25 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     result(id, "done");
     await say(text(`Changed course: ${steered}`));
   },
+  /** A long command. Claude reads a steering message when it has ended, at the signal `command`. */
+  async "Run the long command"(current) {
+    current.unread = [];
+    const id = `toolu_${randomUUID().slice(0, 12)}`;
+    const input = { command: "pnpm test" };
+    assistant(messageId(), { type: "tool_use", id, name: "Bash", input }, {}, "tool_use");
+    await Promise.race([
+      signal("command"),
+      new Promise((_, reject) => {
+        current.controller.signal.addEventListener("abort", () => {
+          result(id, "[Request interrupted by user for tool use]", {}, true);
+          reject(new Error("interrupted"));
+        });
+      }),
+    ]);
+    result(id, "128 passed");
+    await afterStep();
+    await say(text(`Read: ${known.join(" | ")}`));
+  },
   /** A long file: its text is saved, but the call that writes it never finishes. */
   async "Write a long file"({ controller }) {
     const id = messageId();
@@ -923,13 +978,14 @@ async function finishTask(current: Turn) {
   await say(text("The change is committed and checked."));
 }
 
-const plain = (content: Json) =>
-  typeof content === "string"
+function plain(content: Json) {
+  return typeof content === "string"
     ? content
-    : (content as Fields[])
+    : ((content as Fields[])
         .filter((block) => block.type === "text")
-        .map((block) => block.text)
-        .at(-1);
+        .map((block) => block.text as string)
+        .at(-1) ?? "");
+}
 
 /** Lines about the conversation that are not part of it. The real program writes many. */
 const record = (entry: Fields) => {
@@ -1034,7 +1090,7 @@ function contextUsage(total: number) {
 }
 let noted = resumed !== undefined;
 function read_(message: Fields) {
-  record({ type: "queue-operation", operation: "enqueue", timestamp: new Date().toISOString() });
+  known.push(plain(message.message.content));
   save({ type: "user", uuid: message.uuid, message: message.message });
   save({ type: "attachment", attachment: { type: "environment" } });
   if (!noted) noteRequest();
@@ -1044,6 +1100,23 @@ function read_(message: Fields) {
   record({ type: "last-prompt", lastPrompt: plain(message.message.content), leafUuid: parent });
 }
 async function run(message: Fields) {
+  queueOperation("dequeue");
+  // Only the transcript gets it. The model reads it with the next message.
+  if (message.shouldQuery === false) {
+    lifecycle(message.uuid, "started");
+    read_(message);
+    endTurn({
+      result: "",
+      num_turns: 0,
+      terminal_reason: undefined,
+      modelUsage: {},
+      user_message_uuids: [message.uuid],
+    });
+    lifecycle(message.uuid, "completed");
+    const next = queued.shift();
+    if (next) void run(next);
+    return;
+  }
   const current: Turn = {
     uuid: message.uuid,
     text: plain(message.message.content),
@@ -1052,8 +1125,20 @@ async function run(message: Fields) {
     consumed: [message.uuid],
   };
   turn = current;
-  startTurn();
   limits = read(process.env.FAKE_CLAUDE_STATE);
+  if (limits.beginsAfter) {
+    beginning = message.uuid;
+    await pause(limits.beginsAfter);
+    beginning = undefined;
+    if (current.controller.signal.aborted) {
+      turn = undefined;
+      const next = queued.shift();
+      if (next) void run(next);
+      return;
+    }
+  }
+  lifecycle(message.uuid, "started");
+  startTurn();
   const script = scripts[current.text];
   const [, steps, stepTokens] = /^Work in (\d+) steps of (\d+) tokens$/.exec(current.text) ?? [];
   const [, held] = /^Fill up to (\d+) tokens$/.exec(current.text) ?? [];
@@ -1062,6 +1147,7 @@ async function run(message: Fields) {
     : 0;
   // The real program saves a message when it starts to answer, so a crash can lose it.
   if (current.text !== "Crash") read_(message);
+  log({ event: "answering", knows: [...known] });
   let failure: Error | undefined;
   try {
     if (held) used = Number(held);
@@ -1081,7 +1167,7 @@ async function run(message: Fields) {
   }
   const stopped = current.controller.signal.aborted;
   if (stopped) save({ type: "user", message: { role: "user", content: [text(interruptedText)] } });
-  if (!stopped) queued.unshift(...(current.unread ?? []));
+  queued.unshift(...(current.unread?.splice(0) ?? []));
   turn = undefined;
   endTurn({
     ...(failure instanceof HookStopped
@@ -1102,6 +1188,7 @@ async function run(message: Fields) {
     user_message_uuid: current.consumed.at(-1),
     user_message_uuids: current.consumed,
   });
+  for (const uuid of current.consumed) lifecycle(uuid, stopped ? "cancelled" : "completed");
   const next = queued.shift();
   if (next) void run(next);
 }
@@ -1117,6 +1204,11 @@ function startTurn() {
     session_id: sessionId,
     model,
     claude_code_version: version,
+    capabilities: [
+      "interrupt_receipt_v1",
+      "interrupt_cancel_queued_v1",
+      ...(limits.silentAboutReading ? [] : ["msg_lifecycle_v1"]),
+    ],
     cwd,
     tools: [],
     mcp_servers: [],
@@ -1179,10 +1271,33 @@ function control(request_id: string, request: Fields): Fields | undefined {
         ...(request.settings ? { settings_applied: true } : {}),
       };
     case "interrupt": {
-      const cancelled = request.cancel_queued
-        ? queued.splice(0).map((message) => message.uuid)
-        : [];
-      return { still_queued: queued.map((message) => message.uuid), cancelled };
+      const { onInterrupt } = read(process.env.FAKE_CLAUDE_STATE);
+      const listed: string[] = [];
+      if (onInterrupt?.startsWith("reads"))
+        for (const message of turn?.unread?.splice(0) ?? []) {
+          fold(message);
+          if (onInterrupt === "reads-listed") listed.push(message.uuid);
+        }
+      if (!request.cancel_queued)
+        return { still_queued: [...(turn?.unread ?? []), ...queued].map(({ uuid }) => uuid) };
+      const dropped = [...(turn?.unread?.splice(0) ?? []), ...queued.splice(0)].map(
+        ({ uuid }) => uuid,
+      );
+      for (const _ of dropped) queueOperation("remove", { reason: "cleared_on_cancel" });
+      if (beginning) dropped.unshift(beginning);
+      for (const uuid of dropped) lifecycle(uuid, "cancelled");
+      return { still_queued: [], cancelled: [...listed, ...dropped] };
+    }
+    case "cancel_async_message": {
+      const from = [turn?.unread ?? [], queued].find((list) =>
+        list.some(({ uuid }) => uuid === request.message_uuid),
+      );
+      const at = from?.findIndex(({ uuid }) => uuid === request.message_uuid) ?? -1;
+      if (!from || at < 0) return { cancelled: false };
+      from.splice(at, 1);
+      queueOperation("remove");
+      lifecycle(request.message_uuid, "cancelled");
+      return { cancelled: true };
     }
     case "set_model":
       model = request.model ?? "claude-opus-5-5";
@@ -1250,6 +1365,18 @@ input.on("line", (line) => {
   switch (message.type) {
     case "control_request": {
       const { request_id } = message;
+      if (message.request.subtype === "interrupt") {
+        const { onInterrupt } = read(process.env.FAKE_CLAUDE_STATE);
+        if (onInterrupt === "hangs" || onInterrupt === "refuses") {
+          log({ event: "control", request: message.request });
+          if (onInterrupt === "refuses")
+            send({
+              type: "control_response",
+              response: { subtype: "error", request_id, error: "Not now" },
+            });
+          return;
+        }
+      }
       const response = control(request_id, message.request);
       const delays: Record<string, number | undefined> = {
         initialize: state.startsAfter,
@@ -1280,6 +1407,10 @@ input.on("line", (line) => {
     }
     case "user": {
       log({ event: "user", message });
+      if (seen.has(message.uuid)) return;
+      seen.add(message.uuid);
+      queueOperation("enqueue");
+      lifecycle(message.uuid, "queued");
       if (!turn) return void run(message);
       if (message.priority === "next" && turn.unread) return void turn.unread.push(message);
       if (message.priority !== "next" || !turn.steered) return void queued.push(message);

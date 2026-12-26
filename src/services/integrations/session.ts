@@ -622,7 +622,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             running.has(input.turnId) ? [] : [[input.turnId, input] as const],
           ),
         );
-        const waiting = listed.flatMap(({ turnId }) => inputs.get(turnId) ?? []);
+        // Whether the agent was given a message before is what decides when it goes out again.
+        const waiting = listed.flatMap(({ turnId, delivery }) => {
+          const input = inputs.get(turnId);
+          if (!input) return [];
+          const same = (input.delivery === "steer") === (delivery === "steer");
+          return [same ? input : { ...input, delivery }];
+        });
         const queued = new Set(waiting.map(({ turnId }) => turnId));
         const next = waiting.values();
         const ordered = [
@@ -644,6 +650,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       if (unsavedEdits.get(turnId) === text) unsavedEdits.delete(turnId);
   });
   let queuedIds: readonly string[] = [];
+  let queuedLanes = "";
   /** Running and queued messages, and the pause, when they were last saved. */
   let journaledOrder = "";
   /** The row the warning follows: the last one shown when this session opened. */
@@ -651,6 +658,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const projectLive = async (value: IntegrationSnapshot) => {
     const queued = await queue?.list();
     queuedIds = (queued ?? []).map((item) => item.turnId);
+    queuedLanes = (queued ?? []).map((item) => item.delivery).join(" ");
     runningTurns.queue(queuedIds);
     noteWork();
     const projected = project(value, queued);
@@ -716,7 +724,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         });
         // An integration can also change the order by itself.
         const pause = event.snapshot.queuePaused === true ? "paused" : "";
-        const order = [...executingIds, pause, ...queuedIds].join("\n");
+        const order = [...executingIds, pause, ...queuedIds, queuedLanes].join("\n");
         if (order !== journaledOrder) {
           journaledOrder = order;
           yield* journalSafely(journalQueue(), "Could not save the queue order for restart");
@@ -1064,9 +1072,17 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         );
       });
     if (!retain) return (yield* Effect.uninterruptibleMask(accept)) ?? turnId;
-    if (turns.has(turnId) || outcomes.has(turnId)) return turnId;
     const checkReceipt = () => run("receipt", async () => session.receipt?.(turnId));
-    if (!input.human && session.receipt && (yield* checkReceipt())) return turnId;
+    // A permanent chat can take a message back and give it again. First that has to settle.
+    const again = runtime.chatSource !== undefined && (yield* checkReceipt()) === "canceled";
+    if (again) {
+      yield* Effect.sleep("10 millis").pipe(
+        Effect.repeat({ while: () => !closed && turns.has(turnId) }),
+      );
+      outcomes.delete(turnId);
+    }
+    if (turns.has(turnId) || outcomes.has(turnId)) return turnId;
+    if (!again && !input.human && session.receipt && (yield* checkReceipt())) return turnId;
     const sender = parseCrossSessionMessage(text)?.metadata.sender.sessionId;
     const lease = yield* Scope.make();
     let accepted = false;

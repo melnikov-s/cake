@@ -45,6 +45,19 @@ const Notes = Schema.Struct({
   ),
   /** The error that ended this session's part of a reply, which another session finished. */
   exceeded: Schema.optionalKey(Schema.String),
+  /** Messages that Claude was given again after a Stop, by the ID it then had for each. Claude Code
+   * drops a second message with the same ID. */
+  givenAgain: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        /** The ID that it would have had. */
+        id: Schema.String,
+        /** Claude read it together with the message after it. */
+        together: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  ),
   /** Claude Code deleted an earlier conversation in this session. */
   lost: Schema.optionalKey(Schema.Boolean),
 });

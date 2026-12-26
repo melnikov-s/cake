@@ -250,6 +250,16 @@ export class Conversation {
     return this.#parts.delete(id) ? [id] : [];
   }
 
+  /** Moves a message to where Claude read it, which is after what it did in the meantime. */
+  read(uuid: string) {
+    for (const id of this.#inputs.get(uuid) ?? []) {
+      const part = this.#parts.get(id);
+      if (!part) continue;
+      this.#parts.delete(id);
+      this.#parts.set(id, part);
+    }
+  }
+
   /** Takes back a message that Claude Code never received. What followed it stays. */
   withdraw(uuid: string, turnId: string) {
     for (const id of this.#inputs.get(uuid) ?? []) this.#parts.delete(id);
@@ -265,8 +275,12 @@ export class Conversation {
   static from(entries: readonly NativeEntry[], completed?: string, first?: Notice) {
     const conversation = new Conversation();
     if (first) conversation.notice(first);
+    let together = false;
     for (const entry of entries) {
-      if (conversation.#startsTurn(entry)) conversation.endTurn();
+      if (conversation.#startsTurn(entry)) {
+        if (!together) conversation.endTurn();
+        together = entry.together === true;
+      }
       conversation.add(entry);
     }
     const finished =

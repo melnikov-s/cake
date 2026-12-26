@@ -68,6 +68,25 @@ async function withOriginal(
   };
 }
 
+/** Names messages that Claude was given again as Cake does. */
+function givenAgain<A extends Pick<Transcript, "entries" | "hasInput">>(
+  { givenAgain: given }: Notes,
+  saved: A,
+): Pick<Transcript, "entries" | "hasInput"> {
+  if (!given) return saved;
+  return {
+    entries: saved.entries.map((entry) => {
+      const again = entry.role === "user" ? given[entry.copyOf ?? entry.uuid] : undefined;
+      return again
+        ? { ...entry, copyOf: again.id, ...(again.together ? { together: true } : null) }
+        : entry;
+    }),
+    hasInput: (uuid) =>
+      saved.hasInput(uuid) ||
+      Object.entries(given).some(([current, { id }]) => id === uuid && saved.hasInput(current)),
+  };
+}
+
 export interface SavedConversation {
   readonly conversation: Conversation;
   readonly notes: Notes;
@@ -95,10 +114,11 @@ export async function loadConversation(
   ]);
   // Claude Code had a file once Claude answered anything.
   const lost = notes.lost === true || (!transcript && (existing || notes.turn !== undefined));
-  const all = transcript && (await withOriginal(env, dataDir, nativeRef, notes, transcript));
+  const all =
+    transcript && givenAgain(notes, await withOriginal(env, dataDir, nativeRef, notes, transcript));
   const conversation = Conversation.from(
     all?.entries.filter(({ uuid }) => uuid !== notes.exceeded) ?? [],
-    notes.turn?.complete ? notes.turn.uuid : undefined,
+    notes.turn?.complete ? (notes.givenAgain?.[notes.turn.uuid]?.id ?? notes.turn.uuid) : undefined,
     lost ? deleted : undefined,
   );
   if (transcript && !transcript.whole) conversation.notice(damaged(transcript.path));

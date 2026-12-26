@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { toolPruneCommand } from "../../contracts/project-sessions/session-compaction";
 import type {
   InputReceipt,
@@ -48,6 +50,15 @@ async function unlessAborted<A>(work: Promise<A>, signal: AbortSignal | undefine
 const isPruneInput = ({ text, displayText = text }: IntegrationInput) =>
   displayText.trim() === toolPruneCommand;
 
+const FromUser = Schema.Struct({
+  internal: Schema.optional(Schema.Struct({ _tag: Schema.Literal("UserWithReminders") })),
+});
+/** Whether the user sent this now, and not Cake, a schedule or another session. */
+const isFromUser = ({ text, metadata = {} }: IntegrationInput) =>
+  Schema.is(FromUser)(metadata) &&
+  !isCrossSessionInput({ text }) &&
+  parseScheduledMessage(text) === undefined;
+
 type QueuePruneResult =
   | { readonly outcome: "complete"; readonly result?: string }
   | { readonly outcome: "failed"; readonly message: string };
@@ -55,7 +66,12 @@ type QueuePruneResult =
 type SessionQueueDispatch<Prepared> =
   | {
       readonly prepare: (isStopped: () => boolean) => Promise<Prepared>;
-      readonly send: (prepared: Prepared, input: IntegrationInput) => void | Promise<void>;
+      /** `earlier` are messages that the agent has to read together with this one, before it. */
+      readonly send: (
+        prepared: Prepared,
+        input: IntegrationInput,
+        earlier: readonly IntegrationInput[],
+      ) => void | Promise<void>;
     }
   | {
       readonly prepare?: undefined;
@@ -72,6 +88,12 @@ type SessionQueueHooks<Prepared = void> = SessionQueueDispatch<Prepared> & {
   readonly validateInput?: (text: string) => void;
   readonly canSteer?: () => boolean;
   readonly steer?: (input: IntegrationInput, signal?: AbortSignal) => void | Promise<void>;
+  /** Steering messages that the agent has, but has not read yet. */
+  readonly unread?: () => readonly IntegrationInput[];
+  /** Takes one of those back from the agent. False if the agent read it first. */
+  readonly recall?: (turnId: string) => Promise<boolean>;
+  /** `send` can give the agent several messages to answer at once. */
+  readonly readsTogether?: boolean;
   readonly interrupt: (reason?: Options, run?: Pick<IntegrationRun, "id">) => Promise<void>;
   readonly runPrune?: (input: IntegrationInput) => Promise<QueuePruneResult>;
   readonly isConsumed: (turnId: string) => boolean | Promise<boolean>;
@@ -86,13 +108,19 @@ type SessionQueueHooks<Prepared = void> = SessionQueueDispatch<Prepared> & {
  * and host-managed custom integrations: serialization, pause/resume, edit/move/remove, sendNow,
  * mid-turn steer, stop-pauses-queue, failure-pauses-human-queue, cross-session immediate failure,
  * queued `/toolprune`, and restart recovery.
+ *
+ * A waiting message with the delivery `steer` is one that the agent was given but never read. It
+ * goes out with whatever the user sends next, ahead of it. One that the user queued does not.
  */
 export class SessionQueue<Prepared = void> {
   readonly #hooks: SessionQueueHooks<Prepared>;
   readonly #pending: IntegrationInput[] = [];
   readonly #canceled = new Set<string>();
   #paused = false;
-  #released: string | undefined;
+  /** Messages at the front that go out although the queue is paused. */
+  #released: ReadonlySet<string> = new Set();
+  /** What the user sent since a Stop that is still under way, if nothing waited before it. */
+  #sentWhileStopping: string[] | undefined;
   #sending = false;
   #interrupting = false;
   #pruning: string | undefined;
@@ -103,32 +131,42 @@ export class SessionQueue<Prepared = void> {
   constructor(hooks: SessionQueueHooks<Prepared>) {
     this.#hooks = hooks;
     this.queue = {
-      list: async () => [...this.#pending],
+      list: async () => [...this.#unread(), ...this.#pending],
       remove: async (turnId) => {
         this.#refuseWhilePruning(turnId);
+        await this.#recall(turnId);
         this.#take(turnId);
-        if (this.#released === turnId) this.#released = undefined;
         this.#canceled.add(turnId);
         await this.#hooks.publish();
         this.#hooks.emit({ type: "settled", turnId, outcome: "aborted" });
       },
       edit: async (turnId, text) => {
         this.#refuseWhilePruning(turnId);
+        this.#hooks.validateInput?.(text.trim());
+        const recalled = await this.#recall(turnId);
         const index = this.#pending.findIndex((item) => item.turnId === turnId);
         const item = this.#pending[index];
         if (!item) throw new Error("That message is no longer queued");
-        this.#hooks.validateInput?.(text.trim());
-        this.#pending[index] = { ...item, text, displayText: text };
+        const edited = { ...item, text, displayText: text };
+        this.#pending[index] = edited;
+        if (!recalled) return;
+        if (!this.#canSteer()) return void this.advance();
+        this.#take(turnId);
+        await this.#steer(edited, index);
       },
       move: async (turnId, beforeTurnId) => {
         this.#refuseWhilePruning(turnId, beforeTurnId);
+        if (this.#unread().some((item) => item.turnId === turnId))
+          throw new Error(
+            `${this.#hooks.name} reads steering messages in the order you sent them.`,
+          );
         const item = this.#take(turnId);
         const index = this.#pending.findIndex((other) => other.turnId === beforeTurnId);
         this.#pending.splice(index < 0 ? this.#pending.length : index, 0, item);
       },
       pause: async (paused) => {
         this.#paused = paused;
-        if (paused) this.#released = undefined;
+        if (paused) this.#released = new Set();
         await this.#hooks.publish();
         // Not awaited so callers can pause or reorder again while the agent starts.
         if (!paused) void this.advance();
@@ -142,49 +180,44 @@ export class SessionQueue<Prepared = void> {
               if (!item) throw new Error("That message is no longer queued");
               if (this.#asksToPrune(item))
                 throw new Error("Tool Prune can only run between turns.");
-              const steerable = this.#hooks.canSteer
-                ? this.#hooks.canSteer()
-                : this.#hooks.hasActive();
-              if (!steerable)
+              if (!this.#canSteer())
                 throw new Error(
                   `${this.#hooks.name} isn’t working now. The message is still queued.`,
                 );
-              this.#pending.splice(index, 1);
-              if (this.#released === turnId) this.#released = undefined;
-              try {
-                await this.#hooks.steer!({ ...item, delivery: "steer" });
-              } catch (error) {
-                if (!(await this.#hooks.isConsumed(turnId)))
-                  this.#pending.splice(Math.min(index, this.#pending.length), 0, item);
-                throw error;
-              }
+              this.#take(turnId);
+              await this.#steer(item, index);
             },
           }
         : null),
       sendNow: async (turnId, run) => {
         this.#refuseWhilePruning(turnId);
-        const index = this.#pending.findIndex((item) => item.turnId === turnId);
-        if (index < 0) throw new Error("That message is no longer queued");
+        const wasUnread = this.#unread().some((item) => item.turnId === turnId);
+        if (!wasUnread && !this.#pending.some((item) => item.turnId === turnId))
+          throw new Error("That message is no longer queued");
+        const before = this.#pending.map((item) => item.turnId);
         const wasReleased = this.#released;
-        const item = this.#take(turnId);
-        this.#pending.unshift(item);
-        this.#released = turnId;
+        this.#release([turnId]);
         this.#interrupting = true;
         try {
           await this.#hooks.interrupt(undefined, run);
         } catch (error) {
-          const currentIndex = this.#pending.findIndex((other) => other.turnId === turnId);
-          if (currentIndex >= 0) {
-            this.#pending.splice(currentIndex, 1);
-            this.#pending.splice(Math.min(index, this.#pending.length), 0, item);
-          }
+          const place = (item: IntegrationInput) => {
+            const index = before.indexOf(item.turnId);
+            return index < 0 ? before.length : index;
+          };
+          this.#pending.sort((left, right) => place(left) - place(right));
           this.#released = wasReleased;
           throw error;
         } finally {
           this.#interrupting = false;
         }
         if (this.#closed) return;
+        const wasRead = wasUnread && !this.#pending.some((item) => item.turnId === turnId);
         await this.advance();
+        if (wasRead)
+          throw new Error(
+            `${this.#hooks.name} read that message just before it stopped. Send another one to go on.`,
+          );
       },
     };
   }
@@ -218,12 +251,71 @@ export class SessionQueue<Prepared = void> {
     const index = this.#pending.findIndex((item) => item.turnId === turnId);
     const [item] = index < 0 ? [] : this.#pending.splice(index, 1);
     if (!item) throw new Error("That message is no longer queued");
+    this.#released = new Set([...this.#released].filter((id) => id !== turnId));
     return item;
+  }
+
+  #canSteer() {
+    return this.#hooks.canSteer ? this.#hooks.canSteer() : this.#hooks.hasActive();
+  }
+
+  async #steer(item: IntegrationInput, index: number) {
+    try {
+      await this.#hooks.steer!({ ...item, delivery: "steer" });
+    } catch (error) {
+      if (!(await this.#hooks.isConsumed(item.turnId)))
+        this.#pending.splice(Math.min(index, this.#pending.length), 0, item);
+      throw error;
+    }
+  }
+
+  #unread() {
+    return this.#hooks.unread?.() ?? [];
+  }
+
+  /** Takes a message that the agent has not read back from it, to change it like a queued one. */
+  async #recall(turnId: string): Promise<boolean> {
+    const input = this.#unread().find((item) => item.turnId === turnId);
+    if (!input) return false;
+    if (!(await this.#hooks.recall?.(turnId)))
+      throw new Error(`${this.#hooks.name} has just read that message.`);
+    this.#pending.unshift({ ...input, delivery: "steer" });
+    return true;
+  }
+
+  /** Lets messages go out next, after those that the agent was given earlier and never read. */
+  #release(turnIds: Iterable<string>) {
+    const chosen = new Set(turnIds);
+    const unread = this.#pending.filter((item) => item.delivery === "steer");
+    const sent = this.#pending.filter(
+      (item) => item.delivery !== "steer" && chosen.has(item.turnId),
+    );
+    const next = [...unread, ...sent];
+    this.#pending.splice(
+      0,
+      this.#pending.length,
+      ...next,
+      ...this.#pending.filter((item) => !next.includes(item)),
+    );
+    this.#released = new Set(next.map((item) => item.turnId));
   }
 
   #nextUp(): IntegrationInput | undefined {
     const [first] = this.#pending;
-    return this.#paused && first?.turnId !== this.#released ? undefined : first;
+    return first && this.#paused && !this.#released.has(first.turnId) ? undefined : first;
+  }
+
+  /** Takes what goes out next: one message, or those that were released together. */
+  #takeNext(first: IntegrationInput) {
+    const end = this.#pending.findIndex(
+      (item) => !this.#released.has(item.turnId) || this.#asksToPrune(item),
+    );
+    const together = this.#hooks.readsTogether
+      ? this.#pending.slice(0, end < 0 ? this.#pending.length : end)
+      : [];
+    const batch = together.length ? together : [first];
+    for (const { turnId } of batch) this.#take(turnId);
+    return batch;
   }
 
   /** Between the last look at `signal` and the send nothing waits, so an aborted input never goes out. */
@@ -231,23 +323,38 @@ export class SessionQueue<Prepared = void> {
     const { turnId, text, displayText = text, delivery } = input;
     const stopToken = this.#stops;
     const isStopped = () => this.#stops !== stopToken;
-    if ((await this.receipt(turnId)) !== undefined) return;
+    const receipt = await this.receipt(turnId);
+    if (receipt !== undefined && receipt !== "canceled") return;
     signal?.throwIfAborted();
     this.#hooks.validateInput?.(displayText.trim());
 
     const prunes = this.#asksToPrune(input);
-    const steerable = this.#hooks.canSteer ? this.#hooks.canSteer() : this.#hooks.hasActive();
-    if (delivery === "steer" && !prunes && this.#hooks.steer && steerable) {
+    this.#canceled.delete(turnId);
+    if (delivery === "steer" && !prunes && this.#hooks.steer && this.#canSteer()) {
       await this.#hooks.steer(input, signal);
       return;
     }
 
+    const busy = this.#hooks.hasActive() || this.#sending;
+    if (busy && !prunes && isFromUser(input)) this.#sentWhileStopping?.push(turnId);
     if (
-      this.#hooks.hasActive() ||
-      this.#sending ||
-      prunes ||
-      (this.#paused && delivery !== "prompt")
+      !busy &&
+      !prunes &&
+      delivery !== "follow-up" &&
+      isFromUser(input) &&
+      this.#pending.some((item) => item.delivery === "steer")
     ) {
+      this.#pending.push({ ...input, delivery: "follow-up" });
+      this.#release([turnId]);
+      // Without anything else that waits, there is no queue left to hold.
+      if (input.metadata?.resumeQueue === true || this.#released.size === this.#pending.length)
+        this.#paused = false;
+      await this.#hooks.publish();
+      void this.advance();
+      return;
+    }
+
+    if (busy || prunes || (this.#paused && delivery !== "prompt")) {
       this.#pending.push({ ...input, delivery: "follow-up" });
       await this.#hooks.publish();
       if (prunes) void this.advance();
@@ -265,7 +372,7 @@ export class SessionQueue<Prepared = void> {
           return;
         }
         this.#hooks.onUnsentNotice?.(undefined);
-        await this.#hooks.send(prepared, input);
+        await this.#hooks.send(prepared, input, []);
       } else {
         this.#hooks.onUnsentNotice?.(undefined);
         await this.#hooks.send({ input, signal });
@@ -293,21 +400,21 @@ export class SessionQueue<Prepared = void> {
     const stopToken = this.#stops;
     const isStopped = () => this.#stops !== stopToken;
     let next: IntegrationInput | undefined;
+    let batch: readonly IntegrationInput[] = [];
     try {
       if (this.#hooks.prepare) {
         const prepared = await this.#hooks.prepare(isStopped);
         if (isStopped()) throw new QueueStopped(`Stopped before ${this.#hooks.name} started`);
         if (!this.#hooks.hasActive()) next = this.#nextUp();
         if (next && !this.#asksToPrune(next)) {
-          this.#take(next.turnId);
-          if (this.#released === next.turnId) this.#released = undefined;
+          batch = this.#takeNext(next);
           this.#hooks.onUnsentNotice?.(undefined);
-          await this.#hooks.send(prepared, next);
+          await this.#hooks.send(prepared, batch.at(-1) ?? next, batch.slice(0, -1));
           return;
         }
       } else {
         next = this.#take(first.turnId);
-        if (this.#released === next.turnId) this.#released = undefined;
+        batch = [next];
         this.#hooks.onUnsentNotice?.(undefined);
         await this.#hooks.send({ input: next });
         return;
@@ -316,8 +423,9 @@ export class SessionQueue<Prepared = void> {
       if (!this.#closed) {
         const consumed = next ? await this.#hooks.isConsumed(next.turnId) : false;
         if (!consumed) {
-          if (next && !this.#pending.some((item) => item.turnId === next!.turnId))
-            this.#pending.unshift(next);
+          this.#pending.unshift(
+            ...batch.filter(({ turnId }) => !this.#pending.some((item) => item.turnId === turnId)),
+          );
           await this.failQueued(error, next, isStopped() || error instanceof QueueStopped);
         }
       }
@@ -344,7 +452,6 @@ export class SessionQueue<Prepared = void> {
     }
     if (this.#closed) return;
     this.#take(input.turnId);
-    if (this.#released === input.turnId) this.#released = undefined;
     await this.#hooks.publish();
     this.#hooks.emit({ type: "settled", turnId: input.turnId, ...settled });
     await this.advance();
@@ -359,7 +466,7 @@ export class SessionQueue<Prepared = void> {
     const reason = messageOf(error);
     const undelivered = stopped ? [] : (next ? [next] : this.#pending).filter(isCrossSessionInput);
     for (const { turnId } of undelivered) this.#take(turnId);
-    this.#released = undefined;
+    this.#released = new Set();
     this.#paused = this.#pending.length > 0;
     if (!stopped) {
       this.#hooks.onUnsentNotice?.({
@@ -385,21 +492,35 @@ export class SessionQueue<Prepared = void> {
     }
   }
 
-  /** Puts unsaved human inputs back at the front of the queue; returns cross-session ones to fail. */
-  putBack(inputs: readonly IntegrationInput[]) {
+  /**
+   * Puts unsaved human inputs back at the front of the queue; returns cross-session ones to fail.
+   * Those that a stop came before wait as `steer`, for what the user sends next.
+   */
+  putBack(
+    inputs: readonly IntegrationInput[],
+    delivery: Exclude<IntegrationInput["delivery"], "prompt"> = "follow-up",
+  ) {
     const human: IntegrationInput[] = [];
     const undelivered: IntegrationInput[] = [];
     for (const input of inputs) {
       if (isCrossSessionInput(input)) undelivered.push(input);
-      else human.push({ ...input, delivery: "follow-up" });
+      else human.push({ ...input, delivery });
     }
-    this.#pending.unshift(...human);
+    // Behind those that an earlier stop returned, which are older.
+    const older = this.#pending.findLastIndex((item) => item.delivery === "steer") + 1;
+    this.#pending.splice(delivery === "steer" ? older : 0, 0, ...human);
+    if (human.length && delivery === "steer") {
+      const next = this.#sentWhileStopping?.slice(0, 1) ?? [];
+      if (this.#interrupting) this.#release(this.#released);
+      else if (next.length) this.#release(next);
+      else this.#paused = true;
+    }
     return { returned: human.length, undelivered };
   }
 
   /** Call when an active turn fails: clears release and pauses if any human message is waiting. */
   onTurnFailed(): boolean {
-    this.#released = undefined;
+    this.#released = new Set();
     if (!this.#paused && this.#pending.some((item) => !isCrossSessionInput(item))) {
       this.#paused = true;
       return true;
@@ -422,21 +543,25 @@ export class SessionQueue<Prepared = void> {
     const wasReleased = this.#released;
     const hadPending = this.#pending.length > 0;
     this.#stops += 1;
-    this.#released = undefined;
+    this.#released = new Set();
     if (hadPending) this.#paused = true;
+    else this.#sentWhileStopping = [];
     try {
       await this.#hooks.interrupt(reason, run);
     } catch (error) {
       this.#paused = wasPaused;
       this.#released = wasReleased;
       throw error;
+    } finally {
+      this.#sentWhileStopping = undefined;
     }
-    if (hadPending && !wasPaused) await this.#hooks.publish();
+    if (this.#paused && !wasPaused) await this.#hooks.publish();
   }
 
   async receipt(turnId: string): Promise<InputReceipt | undefined> {
     if (this.#canceled.has(turnId)) return "canceled";
-    if (this.#pending.some((item) => item.turnId === turnId)) return "pending";
+    if ([...this.#unread(), ...this.#pending].some((item) => item.turnId === turnId))
+      return "pending";
     return (await this.#hooks.isConsumed(turnId)) ? "consumed" : undefined;
   }
 
@@ -456,7 +581,8 @@ export class SessionQueue<Prepared = void> {
     for (const input of inputs) {
       const waits = options.whole || options.paused || !isCrossSessionInput(input);
       if (!options.isSaved(input.turnId) && waits) {
-        this.#pending.push({ ...input, delivery: "follow-up" });
+        const unread = options.paused && input.delivery === "steer";
+        this.#pending.push({ ...input, delivery: unread ? "steer" : "follow-up" });
       } else {
         reconcile.push(input);
       }

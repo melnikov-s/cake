@@ -8,7 +8,7 @@ import type {
   SDKResultMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Option, type Schema } from "effect";
+import { Option, Schema } from "effect";
 import type {
   InputReceipt,
   IntegrationContextOutline,
@@ -142,6 +142,8 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 interface Live {
   readonly query: Query;
   readonly inbox: Inbox;
+  /** Every message it was given. It would drop another one with the same ID without a word. */
+  readonly given: Set<string>;
 }
 /** Claude Code, and Cake's instructions as they are now. */
 interface Ready {
@@ -155,7 +157,32 @@ interface Active {
   readonly input?: IntegrationInput;
   /** Fingerprint of the changed Cake instructions that travel with it. */
   readonly instructions?: string;
+  /** It steers a turn. Claude reads it after the step it is in. */
+  readonly steers?: boolean;
+  /** The message after it, which Claude answers together with this one. */
+  readonly together?: string;
 }
+/** How a turn ended that was asked to stop. */
+interface Ended {
+  readonly outcome: Outcome;
+  readonly text?: string;
+  /** The messages it had read, as far as Claude Code says. */
+  readonly read: readonly string[];
+}
+
+/** Claude Code reports these, but the SDK's types leave them out. */
+const isLifecycle = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("command_lifecycle"),
+    command_uuid: Schema.String,
+    state: Schema.String,
+  }),
+);
+/** This method too. It answers whether the message was still waiting. */
+const canRecall = (
+  query: Query,
+): query is Query & { readonly cancelAsyncMessage: (uuid: string) => Promise<boolean> } =>
+  "cancelAsyncMessage" in query;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -197,13 +224,18 @@ export class ClaudeSession implements IntegrationSession {
   startingSince: number | undefined;
   /** What Claude Code is answering, by its ID for each message. */
   readonly #active = new Map<string, Active>();
+  /** Messages in there that Claude has begun to read. */
+  readonly #read = new Set<string>();
+  /** Claude Code says when it reads a message. */
+  #tellsReads = false;
   /** Claude is working by itself, for example after a background command finished. */
   #autonomous = false;
   /** An agent that Claude started in the background is running, with or without a turn. */
   #backgroundAgents = false;
   /** So is anything else in the background, such as a shell command. */
   #backgroundCommands = false;
-  #stopping = false;
+  /** Resolves when the turn that is asked to stop has ended. */
+  #stopping: PromiseWithResolvers<Ended> | undefined;
   /** The chat finishes the running reply in another session. */
   #leaving = false;
   /** A steering message was sent that Claude reads after the step it is in. */
@@ -212,7 +244,6 @@ export class ClaudeSession implements IntegrationSession {
   #refusal: string | undefined;
   /** Ends the Cake tool calls and questions of the turn that is stopped. */
   #calls = new AbortController();
-  #idle: (() => void)[] = [];
   #compactedFrom: number | undefined;
   #signedOut = false;
   #explained = false;
@@ -246,19 +277,24 @@ export class ClaudeSession implements IntegrationSession {
       isAutonomous: () => this.#autonomous,
       validateInput: refuseCommand,
       prepare: (isStopped) => this.#ready(isStopped),
-      send: (ready, input) => this.#send(ready, input, false),
+      send: (ready, input, earlier) => this.#send(ready, input, { earlier }),
+      readsTogether: true,
       canSteer: () => Boolean(this.#steerable()),
       steer: (input) => {
         const running = this.#steerable();
         if (!running) throw new Error("Claude isn’t working now. The message is still queued.");
-        this.#send(running, input, true);
+        this.#send(running, input, { steer: true });
       },
+      unread: () => this.#unread().map(({ input }) => ({ ...input, delivery: "steer" })),
+      recall: (turnId) => this.#recall(turnId),
       interrupt: () => this.#interrupt(),
       runPrune: () => this.#pruneInTurn(),
       isConsumed: (turnId) => {
-        const uuid = nativeId(turnId);
+        const uuid = this.#givenId(turnId);
         return (
-          this.#active.has(uuid) || this.#conversation.hasInput(uuid) || this.#saved.hasInput(uuid)
+          this.#active.has(uuid) ||
+          this.#conversation.hasInput(uuid) ||
+          this.#saved.hasInput(nativeId(turnId))
         );
       },
       publish: () => this.#publish(),
@@ -329,7 +365,9 @@ export class ClaudeSession implements IntegrationSession {
       messages: this.#conversation.messages,
       ...pageOf(this.#conversation.parts),
       streaming: running,
-      activeTurnIds: [...this.#active.values()].flatMap(({ turnIds }) => turnIds),
+      activeTurnIds: [...this.#active].flatMap(([uuid, { turnIds }]) =>
+        this.#waits(uuid) ? [] : turnIds,
+      ),
       backgroundWork: this.#backgroundAgents,
       backgroundCommand: this.#backgroundCommands,
       queuePaused: this.#queue.paused,
@@ -417,34 +455,131 @@ export class ClaudeSession implements IntegrationSession {
     return live && { live, instructions: "" };
   }
 
-  /** Sends at once, so nothing can come between. A message that fails here stays in the queue. */
-  #send({ live, instructions }: Ready, input: IntegrationInput, steer = false) {
-    const { turnId, metadata } = input;
+  /**
+   * Sends at once, so nothing can come between. A message that fails here stays in the queue.
+   * Claude reads `earlier` messages together with this one, and answers them all in one turn.
+   */
+  #send(
+    { live, instructions }: Ready,
+    input: IntegrationInput,
+    {
+      steer = false,
+      earlier = [],
+    }: { readonly steer?: boolean; readonly earlier?: readonly IntegrationInput[] },
+  ) {
     const current = fingerprint(instructions);
     // A fork goes on with the prompt it was copied with. Its first message says what is new.
     const updated =
       !steer && !this.#request.fork && instructions !== "" && current !== this.#notes.instructions;
-    const message = claudeMessage(input, updated ? [changedInstructions(instructions)] : [], steer);
-    const uuid = nativeId(turnId);
-    this.#active.set(uuid, {
-      turnIds: [turnId],
-      input,
-      ...(updated ? { instructions: current } : null),
-    });
+    const uuid = this.#nextId(live, input.turnId);
+    const messages = [
+      ...earlier.map((item) => ({
+        item,
+        message: {
+          ...claudeMessage(item, [], false),
+          uuid: this.#nextId(live, item.turnId),
+          // Claude Code adds it to the conversation without starting a turn.
+          shouldQuery: false,
+        },
+        active: { together: uuid },
+      })),
+      {
+        item: input,
+        message: {
+          ...claudeMessage(input, updated ? [changedInstructions(instructions)] : [], steer),
+          uuid,
+        },
+        active: { steers: steer, ...(updated ? { instructions: current } : null) },
+      },
+    ];
+    this.#noteGiven(
+      messages.map(({ item, message, active }) => ({
+        turnId: item.turnId,
+        uuid: message.uuid,
+        together: "together" in active,
+      })),
+    );
     this.#explained = false;
     this.#conversation.clearNotice(queueUnsentNoticeId);
-    this.#conversation.addUser(
-      {
-        uuid,
-        content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
-        timestamp: Date.now(),
-      },
-      turnId,
-      metadata?.markdown === true,
-    );
+    for (const { item, message, active } of messages) {
+      const { turnId, metadata } = item;
+      live.given.add(message.uuid);
+      this.#active.set(message.uuid, { turnIds: [turnId], input: item, ...active });
+      this.#conversation.addUser(
+        {
+          uuid: message.uuid,
+          content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+          timestamp: Date.now(),
+        },
+        turnId,
+        metadata?.markdown === true,
+      );
+    }
     this.#publish();
     if (steer) this.#steered = true;
-    live.inbox.push(message);
+    for (const { message } of messages) live.inbox.push(message);
+  }
+
+  /** What to call a message that Claude Code gets now. */
+  #nextId(live: Live, turnId: string) {
+    const uuid = nativeId(turnId);
+    return live.given.has(uuid) ? randomUUID() : uuid;
+  }
+
+  /** What a message was called when Claude Code last got it. */
+  #givenId(turnId: string): string {
+    const uuid = nativeId(turnId);
+    const again = Object.entries(this.#notes.givenAgain ?? {}).findLast(
+      ([, { id }]) => id === uuid,
+    );
+    return again?.[0] ?? uuid;
+  }
+
+  #noteGiven(
+    given: readonly {
+      readonly turnId: string;
+      readonly uuid: string;
+      readonly together: boolean;
+    }[],
+  ) {
+    const ids = new Set<string>(given.map(({ turnId }) => nativeId(turnId)));
+    const known = Object.entries(this.#notes.givenAgain ?? {});
+    // Claude never read what it was given before under another ID.
+    const others = known.filter(([, { id }]) => !ids.has(id));
+    const again = given.flatMap(({ turnId, uuid, together }) => {
+      const id = nativeId(turnId);
+      return uuid === id && !together
+        ? []
+        : [[uuid, { id, ...(together ? { together } : null) }] as const];
+    });
+    if (again.length || others.length < known.length)
+      this.#note({ givenAgain: Object.fromEntries([...others, ...again]) });
+  }
+
+  /** A steering message that Claude has not read, as far as Claude Code says when it does. */
+  #waits(uuid: string) {
+    return this.#tellsReads && this.#active.get(uuid)?.steers === true && !this.#read.has(uuid);
+  }
+
+  #unread() {
+    return [...this.#active].flatMap(([uuid, { input }]) =>
+      input && this.#waits(uuid) ? [{ uuid, input }] : [],
+    );
+  }
+
+  async #recall(turnId: string) {
+    const live = this.#live;
+    const waiting = this.#unread().find(({ input }) => input.turnId === turnId);
+    if (!live || !waiting || !canRecall(live.query)) return false;
+    if (!(await live.query.cancelAsyncMessage(waiting.uuid))) return false;
+    this.#forget(waiting.uuid);
+    this.#conversation.withdraw(waiting.uuid, turnId);
+    return true;
+  }
+
+  #forget(uuid: string) {
+    this.#active.delete(uuid);
+    this.#read.delete(uuid);
   }
 
   /** Claude has these messages now, and with them any changed instructions. */
@@ -460,7 +595,7 @@ export class ClaudeSession implements IntegrationSession {
    * Returns those from other sessions. They fail instead, because their senders would neither
    * know to wait nor learn that a message they gave up on was sent later.
    */
-  #putBack(uuids: readonly string[]) {
+  #putBack(uuids: readonly string[], delivery?: "steer") {
     const inputs: IntegrationInput[] = [];
     const byTurnId = new Map<string, string>();
     for (const uuid of uuids) {
@@ -469,7 +604,7 @@ export class ClaudeSession implements IntegrationSession {
       inputs.push(input);
       byTurnId.set(input.turnId, uuid);
     }
-    const { returned, undelivered } = this.#queue.putBack(inputs);
+    const { returned, undelivered } = this.#queue.putBack(inputs, delivery);
     const undeliveredIds = new Set(undelivered.map(({ turnId }) => turnId));
     const undeliveredUuids: string[] = [];
     for (const input of inputs) {
@@ -477,7 +612,7 @@ export class ClaudeSession implements IntegrationSession {
       if (undeliveredIds.has(input.turnId)) {
         undeliveredUuids.push(uuid);
       } else {
-        this.#active.delete(uuid);
+        this.#forget(uuid);
         this.#conversation.withdraw(uuid, input.turnId);
       }
     }
@@ -581,7 +716,7 @@ export class ClaudeSession implements IntegrationSession {
     }
     this.#checkAccount(report.account);
     this.#commands = slashCommands(report);
-    const live = { query, inbox };
+    const live = { query, inbox, given: new Set<string>() };
     if (this.#closed) {
       this.#end(live);
       throw new Error("The session was closed");
@@ -628,11 +763,11 @@ export class ClaudeSession implements IntegrationSession {
     this.#end(live);
     this.#autonomous = false;
     this.#setStatus(undefined);
+    if (this.#stopping) return this.#stopping.resolve({ outcome: "aborted", read: [] });
     if (!this.#active.size) {
       this.#publish();
       return void this.#queue.advance();
     }
-    if (this.#stopping) return this.#settle([...this.#active.keys()], "aborted");
     // Claude goes on from its transcript, so it would never see a message that is not there.
     const sent = [...this.#active.keys()];
     const saved = await this.#queue.hold(() =>
@@ -724,13 +859,27 @@ export class ClaudeSession implements IntegrationSession {
         return this.#receiveSystem(message);
       case "result":
         return this.#finishTurn(live, message);
-      default:
+      default: {
+        const other: unknown = message;
+        if (isLifecycle(other) && other.state === "started") this.#beginReading(other.command_uuid);
+      }
     }
+  }
+
+  #beginReading(uuid: string) {
+    if (!this.#active.has(uuid)) return;
+    const waited = this.#waits(uuid);
+    this.#read.add(uuid);
+    if (!waited) return;
+    this.#conversation.read(uuid);
+    this.#publish();
   }
 
   #receiveSystem(message: Extract<SDKMessage, { type: "system" }>) {
     switch (message.subtype) {
       case "init":
+        this.#tellsReads = message.capabilities?.includes("msg_lifecycle_v1") === true;
+        if (this.#unread().length) this.#publish();
         // The start of every turn. The model can take a while to say its first word.
         return this.#working();
       case "compact_boundary":
@@ -774,9 +923,10 @@ export class ClaudeSession implements IntegrationSession {
 
   /** Remembered so that a transcript which later disappears is not taken for an empty one. */
   #began() {
-    const turnId = [...this.#active.values()].at(-1)?.turnIds.at(-1);
-    if (turnId === undefined || this.#notes.turn?.uuid === nativeId(turnId)) return;
-    this.#note({ turn: { uuid: nativeId(turnId), complete: false } });
+    const latest = [...this.#active].findLast(([uuid]) => !this.#waits(uuid))?.[1].turnIds.at(-1);
+    const uuid = latest === undefined ? undefined : this.#givenId(latest);
+    if (uuid === undefined || this.#notes.turn?.uuid === uuid) return;
+    this.#note({ turn: { uuid, complete: false } });
   }
 
   /**
@@ -821,26 +971,40 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   #finishTurn(live: Live, message: SDKResultMessage) {
+    const { user_message_uuid: last, user_message_uuids: all, origin } = message;
+    const named = all ?? (last ? [last] : undefined);
+    // Each message that Claude gets together with the next one has an empty result of its own.
+    if (named?.length && named.every((uuid) => this.#active.get(uuid)?.together !== undefined))
+      return;
     this.#leaving = false;
     this.#steered = false;
     const refusal = this.#refusal;
     this.#refusal = undefined;
     this.#count(live, message);
     void this.#readInUse(live);
-    const { user_message_uuid: last, user_message_uuids: all, origin } = message;
-    const named = all ?? (last ? [last] : undefined);
+    const succeeded = message.subtype === "success" && !message.is_error;
+    // What the turn had not read is sorted out once Claude Code has also answered the Stop.
+    if (this.#stopping) {
+      this.#autonomous = false;
+      return this.#stopping.resolve({
+        ...(succeeded ? { outcome: "complete", text: message.result } : { outcome: "aborted" }),
+        read: named ?? [],
+      });
+    }
     // A background task or another Claude session can have a turn while a message waits.
     const other = !named && origin !== undefined && origin.kind !== "human";
     const finished =
-      this.#stopping || (!all && !other)
+      !all && !other
         ? [...this.#active.keys()]
-        : (all ?? []).filter((uuid) => this.#active.has(uuid));
+        : [...this.#active].flatMap(([uuid, { together = uuid }]) =>
+            all?.includes(uuid) || all?.includes(together) ? [uuid] : [],
+          );
     this.#autonomous = false;
     this.#received(finished);
-    if (message.subtype === "success" && !message.is_error)
+    if (message.subtype === "success" && succeeded)
       return this.#settle(finished, "complete", message.result);
-    const stopped = this.#stopping || message.terminal_reason?.startsWith("aborted") === true;
-    if (stopped) return this.#settle(finished, "aborted");
+    if (message.terminal_reason?.startsWith("aborted") === true)
+      return this.#settle(finished, "aborted");
     if (finished.length && this.#leavesFull(message, refusal))
       return this.#settle(finished, "complete");
     const reason = this.#signedOut
@@ -878,8 +1042,8 @@ export class ClaudeSession implements IntegrationSession {
     const complete = outcome === "complete";
     const answer = this.#conversation.endTurn(turnIds, complete);
     const last = turnIds.at(-1);
-    if (last !== undefined) this.#note({ turn: { uuid: nativeId(last), complete } });
-    for (const uuid of finished) this.#active.delete(uuid);
+    if (last !== undefined) this.#note({ turn: { uuid: this.#givenId(last), complete } });
+    for (const uuid of finished) this.#forget(uuid);
     if (!this.#active.size && !this.#autonomous) this.#show(this.#conversation.interrupt());
     this.#publish();
     for (const turnId of turnIds)
@@ -889,9 +1053,7 @@ export class ClaudeSession implements IntegrationSession {
         outcome,
         ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
       });
-    if (this.#active.size) return;
-    for (const resolve of this.#idle.splice(0)) resolve();
-    void this.#queue.advance();
+    if (!this.#active.size) void this.#queue.advance();
   }
 
   #count({ query }: Live, message: SDKResultMessage) {
@@ -972,29 +1134,79 @@ export class ClaudeSession implements IntegrationSession {
     this.#calls = new AbortController();
     const live = this.#live;
     if (!live || (!this.#active.size && !this.#autonomous)) return;
-    this.#stopping = true;
-    const idle = this.#active.size
-      ? new Promise<void>((resolve) => {
-          this.#idle.push(resolve);
-        })
-      : Promise.resolve();
-    // Messages sent to steer this turn stop with it. The SDK's types leave the option out.
+    const stopping = Promise.withResolvers<Ended>();
+    this.#stopping = stopping;
+    // What waits in Claude Code is cancelled too, so that nothing starts another turn. The answer
+    // lists it. The SDK's types leave the option out.
     const interrupt: (options: {
       readonly cancelQueued: boolean;
     }) => ReturnType<Query["interrupt"]> = live.query.interrupt.bind(live.query);
-    const stopped = await within(
+    const answer = await within(
       stopTimeout,
       interrupt({ cancelQueued: true }).then(
-        () => idle.then(() => true),
-        () => false,
+        async (receipt) => {
+          const cancelled = receipt?.cancelled ?? [];
+          // Without a message of the user's, there is no turn whose end has to be awaited. Claude
+          // Code reports none for a message that it cancels before it begins with it.
+          const running = [...this.#active].some(
+            ([uuid, { together = uuid }]) =>
+              !cancelled.includes(uuid) && !cancelled.includes(together),
+          );
+          return { cancelled, ended: running ? await stopping.promise : undefined };
+        },
+        () => undefined,
       ),
     );
-    if (!stopped) {
-      this.#end(live);
-      this.#autonomous = false;
-      this.#settle([...this.#active.keys()], "aborted");
-    }
-    this.#stopping = false;
+    if (!answer) this.#end(live);
+    const unread = await this.#neverRead(answer);
+    // Anything else that Claude Code still holds would start a turn later.
+    if (unread.some((uuid) => !answer?.cancelled.includes(uuid))) this.#end(live);
+    this.#stopping = undefined;
+    if (this.#closed) return;
+    if (this.#live !== live) this.#autonomous = false;
+    const { undelivered } = this.#putBack(unread, "steer");
+    if (undelivered.length)
+      this.#conversation.notice({
+        id: randomUUID(),
+        tone: "warning",
+        title: "Claude stopped before it read everything",
+        detail: notDeliveredNotice(undelivered.length),
+      });
+    const read = [...this.#active.keys()].filter((uuid) => !undelivered.includes(uuid));
+    this.#received(read);
+    // The turn can have finished by itself just before.
+    const ended = answer?.ended;
+    const finished =
+      ended?.outcome === "complete" ? read.filter((uuid) => ended.read.includes(uuid)) : [];
+    if (finished.length) this.#settle(finished, "complete", ended?.text);
+    this.#settle(
+      read.filter((uuid) => !finished.includes(uuid)),
+      "aborted",
+    );
+    this.#giveUp(undelivered, "The turn was stopped first.");
+  }
+
+  /**
+   * What Claude never read, after a Stop. Claude Code's list of cancelled messages is not enough:
+   * Claude can have read one just then. It goes on from its transcript, so what is in there was
+   * read. A program that had to be ended says nothing else.
+   */
+  async #neverRead(
+    answer:
+      | { readonly cancelled: readonly string[]; readonly ended?: Ended | undefined }
+      | undefined,
+  ) {
+    const unsure = [...this.#active].flatMap(([uuid, { input }]) => {
+      if (!input || answer?.ended?.read.includes(uuid)) return [];
+      return answer && this.#read.has(uuid) && !answer.cancelled.includes(uuid) ? [] : [uuid];
+    });
+    if (!unsure.length) return [];
+    const saved = await readTranscript(this.#claude.env, this.#nativeRef).catch(() => null);
+    return unsure.filter((uuid) =>
+      saved === null
+        ? !this.#read.has(uuid) && (answer?.cancelled.includes(uuid) || this.#waits(uuid))
+        : !saved?.hasInput(uuid),
+    );
   }
 
   // Pruning
@@ -1024,11 +1236,12 @@ export class ClaudeSession implements IntegrationSession {
     const to = randomUUID();
     const through = await writePruned(this.#claude.env, from, to, this.#latest());
     if (through === undefined) return "unchanged";
-    const { usage, instructions, turn } = this.#notes;
+    const { usage, instructions, turn, givenAgain } = this.#notes;
     const spent = usage && { tokens: usage.tokens, cost: usage.cost };
     const notes: Notes = {
       ...(instructions === undefined ? null : { instructions }),
       ...(turn ? { turn } : null),
+      ...(givenAgain ? { givenAgain } : null),
       // The window is as large as before. How full it is now is measured below.
       ...(spent
         ? {

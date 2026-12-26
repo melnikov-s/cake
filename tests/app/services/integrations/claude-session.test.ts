@@ -1946,10 +1946,14 @@ it.live("warns when a session is not billed to the plan, although Settings shows
   }),
 );
 
+/** The first line after the user's first message. */
+const afterFirst = (lines: readonly string[]) =>
+  lines.findIndex((line) => line.includes('"type":"user"')) + 1;
 /** What can happen to Claude Code's file between two starts of Cake. */
 const damages: Record<string, (lines: string[]) => string[] | undefined> = {
-  "a line is damaged": (lines) => lines.with(2, lines[2]!.slice(0, 40)),
-  "a line is missing": (lines) => lines.toSpliced(2, 1),
+  "a line is damaged": (lines) =>
+    lines.with(afterFirst(lines), lines[afterFirst(lines)]!.slice(0, 40)),
+  "a line is missing": (lines) => lines.toSpliced(afterFirst(lines), 1),
   "its format changed": (lines) =>
     lines.map((line) => line.replaceAll('"message":', '"payload":').replaceAll('"type":', '"t":')),
   "the format of its messages changed": (lines) =>

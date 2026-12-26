@@ -2299,6 +2299,51 @@ const claudeLimit = Effect.gen(function* () {
   yield* stopping(ending);
   step("claude: stop during the move");
 
+  // Claude stops before it reads a steering message. It waits, and goes out before what is said next.
+  const said = () =>
+    events("user").map(({ message: { message } }) =>
+      (message.content.at(-1).text ?? message.content).split("\n\n").at(-1),
+    );
+  const stopLongCommand = Effect.fnUntraced(function* (steering: string) {
+    const asked = said().length;
+    yield* chat.prompt("Run the long command");
+    yield* until("the command", chat.snapshot(), ({ parts }) =>
+      parts.some((part) => part.kind === "tool" && part.state === "running"),
+    );
+    yield* chat.steer(steering);
+    yield* until("the steering message", Effect.sync(said), (all) => all.length === asked + 2);
+    yield* chat.abort({ by: "user" });
+    yield* until("stopped", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+    yield* Effect.sleep("300 millis");
+    assert.equal(said().length, asked + 2);
+    const { items } = yield* chat.pendingMessages();
+    assert.deepEqual(
+      items.map(({ text }) => text),
+      [steering],
+    );
+    return items[0]?.partId;
+  });
+  fake.set({ window: million });
+  yield* stopLongCommand("Mind the changelog");
+  yield* send(chat, "continue");
+  assert.deepEqual(said().slice(-2), ["Mind the changelog", "continue"]);
+  assert.equal((yield* saved).filter(({ text }) => text === "Mind the changelog").length, 1);
+  assert.equal((yield* chat.snapshot()).queuePaused, false);
+  const returned = yield* stopLongCommand("Mind the version");
+  yield* chat.sendQueuedMessageNow(returned);
+  yield* idle;
+  assert.equal(said().at(-1), "Mind the version");
+  assert.equal((yield* saved).filter(({ text }) => text === "Mind the version").length, 1);
+  yield* stopLongCommand("Mind the license");
+  yield* chat.followUp("Then publish");
+  const queuedNow = (yield* chat.pendingMessages()).items.find(
+    ({ text }) => text === "Then publish",
+  );
+  yield* chat.sendQueuedMessageNow(queuedNow?.partId);
+  yield* idle;
+  assert.deepEqual(said().slice(-2), ["Mind the license", "Then publish"]);
+  step("claude: an unread steering message");
+
   // Every session had the setting, and none compacted.
   const settings = events("control").filter(
     ({ request: { subtype, settings } }) =>
