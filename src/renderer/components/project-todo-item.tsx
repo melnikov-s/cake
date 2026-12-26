@@ -32,7 +32,7 @@ const descriptionClassName =
   "space-y-2 [&_:is(h1,h2,h3,h4,h5,h6)]:mt-2 [&_:is(h1,h2,h3,h4,h5,h6)]:mb-1 [&_:is(h1,h2,h3,h4,h5,h6)]:text-xs [&_:is(h1,h2,h3,h4,h5,h6)]:leading-4 [&_:is(ul,ol)]:my-1 [&_code]:py-0 [&_code]:text-xs [&_code]:leading-4";
 
 const hoverActionClassName =
-  "opacity-0 disabled:opacity-0 group-hover/nav-item:opacity-100 group-hover/nav-item:disabled:opacity-30 group-has-[:focus-visible]/nav-item:opacity-100 group-has-[:focus-visible]/nav-item:disabled:opacity-30 [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:disabled:opacity-30";
+  "opacity-0 disabled:opacity-0 group-hover/nav-item:opacity-100 group-hover/nav-item:disabled:opacity-30 group-has-[:focus-visible]/nav-item:opacity-100 group-has-[:focus-visible]/nav-item:disabled:opacity-30 touch:opacity-100 touch:disabled:opacity-30";
 
 export const ProjectTodoItem = observer(function ProjectTodoItem({
   item,
@@ -229,8 +229,8 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
       }}
       onClick={() => (selected ? store.leaveConversation(item) : store.openConversation(item))}
       className={cn(
-        "relative -mx-2 grid w-[calc(100%+1rem)] items-start gap-x-2.5 gap-y-0 rounded-lg px-2 py-2 text-sm leading-5 [&>button:first-child]:col-start-2 [&>button:first-child]:row-start-1 [&>button:first-child]:items-start [@media(pointer:coarse)]:[&>button:first-child]:pt-3 [&>[data-slot=nav-trailing]]:col-start-1 [&>[data-slot=nav-trailing]]:row-start-1 [&_a>svg]:hidden",
-        "grid-cols-[auto_minmax(0,1fr)] [@media(pointer:coarse)]:grid-cols-[auto_minmax(0,1fr)_auto]",
+        "relative -mx-2 grid w-[calc(100%+1rem)] items-start gap-x-2.5 gap-y-0 rounded-lg px-2 py-2 text-sm leading-5 [&>button:first-child]:col-start-2 [&>button:first-child]:row-start-1 [&>button:first-child]:items-start touch:[&>button:first-child]:pt-3 phone:[&>button:first-child]:pt-0 [&>[data-slot=nav-trailing]]:col-start-1 [&>[data-slot=nav-trailing]]:row-start-1 [&_a>svg]:hidden",
+        "grid-cols-[auto_minmax(0,1fr)] touch:grid-cols-[auto_minmax(0,1fr)_auto] phone:grid-cols-[auto_minmax(0,1fr)]",
       )}
       label={
         <span
@@ -287,19 +287,20 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         />
       )}
       {/* Float the hover/focus action pill over the top-right corner so titles use full width
-          without wrapping at rest or reflowing on hover; touch devices keep a dedicated column. */}
-      <div className="pointer-events-none absolute top-[3px] right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:static [@media(pointer:coarse)]:col-start-3 [@media(pointer:coarse)]:row-start-1 [@media(pointer:coarse)]:-mt-[5px]">
+          without wrapping at rest or reflowing on hover; tablets keep a dedicated column and
+          phones a row below the text. */}
+      <div className="pointer-events-none absolute top-[3px] right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto touch:pointer-events-auto touch:static touch:col-start-3 touch:row-start-1 touch:-mt-[5px] phone:col-start-2 phone:row-start-3 phone:mt-0 phone:justify-start">
         <div
           data-slot="todo-actions"
           className={cn(
-            "flex items-center gap-0.5 rounded-md border border-hairline bg-card/95 p-0.5 shadow-xs backdrop-blur-sm transition-opacity",
+            "flex items-center gap-0.5 rounded-md border border-hairline bg-card/95 p-0.5 shadow-xs backdrop-blur-sm transition-opacity phone:-ml-3 phone:border-0 phone:bg-transparent phone:p-0 phone:shadow-none phone:backdrop-blur-none",
             hoverActionClassName,
           )}
         >
           <IconButton
             data-slot="todo-disclosure"
             iconSize="inline"
-            className={cn("size-6 [@media(pointer:coarse)]:size-11", hoverActionClassName)}
+            className={cn("size-6 touch:size-11", hoverActionClassName)}
             tooltip={`Details: ${item.title}`}
             wrapTooltip
             aria-expanded={expanded}
@@ -313,11 +314,11 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
             title={item.title}
             done={item.state === "done"}
             store={store}
-            className={cn("size-6 [@media(pointer:coarse)]:size-11", hoverActionClassName)}
+            className={cn("size-6 touch:size-11", hoverActionClassName)}
           />
           <IconButton
             iconSize="inline"
-            className={cn("size-6 [@media(pointer:coarse)]:size-11", hoverActionClassName)}
+            className={cn("size-6 touch:size-11", hoverActionClassName)}
             tooltip={`Attach to-do as context: ${item.title}`}
             onClick={(event) => {
               event.stopPropagation();
@@ -329,7 +330,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
           {(selected || attention) && (
             <IconButton
               iconSize="inline"
-              className={cn("size-6 [@media(pointer:coarse)]:size-11", hoverActionClassName)}
+              className={cn("size-6 touch:size-11", hoverActionClassName)}
               tooltip={`${selected ? "All messages" : "Dismiss attention"}: ${item.title}`}
               disabled={!selected && store.busy}
               onClick={(event) => {
@@ -345,7 +346,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
       </div>
       <div
         id={detailsId}
-        className="@container/todo-update col-start-2 min-w-0 [@media(pointer:coarse)]:col-span-2"
+        className="@container/todo-update col-start-2 min-w-0 touch:col-span-2 phone:[grid-column:2]"
       >
         {latestUpdate && (
           <div
@@ -402,7 +403,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               aria-label={`${linksExpanded ? "Hide" : "Show"} ${totalLinks} ${totalLinks === 1 ? "link" : "links"} for ${item.title}`}
               title={`${totalLinks} linked ${totalLinks === 1 ? "item" : "items"}`}
               className={cn(
-                "h-5 shrink-0 gap-1 rounded-full px-1.5 text-xs font-normal tabular-nums text-muted-foreground",
+                "h-5 shrink-0 gap-1 rounded-full px-1.5 text-xs font-normal tabular-nums text-muted-foreground phone:min-w-11",
                 linksExpanded && "bg-accent/15 text-accent hover:bg-accent/20 hover:text-accent",
               )}
               onClick={(event) => {
@@ -449,6 +450,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
   );
   return (
     <li
+      className="list-none"
       data-todo-id={item.id}
       data-animated-list-key={item.id}
       data-todo-section={section}

@@ -27,6 +27,25 @@ it("follows keyboard-sized visual viewport and removes listeners on disposal", (
   expect(callbacks.reconnect).not.toHaveBeenCalled();
 });
 
+it("lays out for the keyboard but not for pinch zoom", () => {
+  vi.stubGlobal("innerHeight", 844);
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+  vi.stubGlobal("visualViewport", viewport);
+  const element = document.createElement("div");
+  const callbacks = { persist: vi.fn(), reconnect: vi.fn(), dispose: vi.fn() };
+  const stop = observeBrowserPageLifecycle(element, callbacks);
+  Object.assign(viewport, { height: 422, offsetTop: 200, scale: 2 });
+  viewport.dispatchEvent(new Event("resize"));
+  expect(element.style.height).toBe("844px");
+  expect(element.style.top).toBe("0px");
+  expect(element.hasAttribute("data-keyboard-open")).toBe(false);
+  Object.assign(viewport, { height: 508, offsetTop: 0, scale: 1 });
+  viewport.dispatchEvent(new Event("resize"));
+  expect(element.style.height).toBe("508px");
+  expect(element.hasAttribute("data-keyboard-open")).toBe(true);
+  stop();
+});
+
 it("refreshes transport on foreground/online, preserves bfcache state, and only disposes a departing document", () => {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   const callbacks = { persist: vi.fn(), reconnect: vi.fn(), dispose: vi.fn() };

@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 const visualCaptureThemes = ["light", "dark"] as const;
 const visualCaptureModes = ["region", "window", "native"] as const;
 
+const visualCaptureEngines = ["chromium", "webkit"] as const;
+
 export type VisualCaptureTheme = (typeof visualCaptureThemes)[number];
 type VisualCaptureMode = (typeof visualCaptureModes)[number];
 
@@ -13,6 +15,10 @@ export interface VisualCaptureOptions {
   readonly width: number;
   readonly height: number;
   readonly capture: VisualCaptureMode;
+  /** Browser scenarios only. */
+  readonly engine: (typeof visualCaptureEngines)[number];
+  /** Browser scenarios only: emulate a phone's touch screen at phone sizes. */
+  readonly touch: boolean;
   readonly output?: string;
   readonly outputDirectory: string;
   readonly build: boolean;
@@ -26,6 +32,8 @@ const defaultOptions: VisualCaptureOptions = {
   width: 1280,
   height: 900,
   capture: "region",
+  engine: "chromium",
+  touch: true,
   outputDirectory: resolve(".visual-captures"),
   build: true,
   help: false,
@@ -46,6 +54,7 @@ export function parseVisualCaptureArguments(
     if (argument === "--help" || argument === "-h") options = { ...options, help: true };
     else if (argument === "--list") options = { ...options, list: true };
     else if (argument === "--no-build") options = { ...options, build: false };
+    else if (argument === "--no-touch") options = { ...options, touch: false };
     else if (argument.startsWith("--")) {
       const equal = argument.indexOf("=");
       const name = equal < 0 ? argument : argument.slice(0, equal);
@@ -90,6 +99,11 @@ function applyOption(
       if (!isVisualCaptureMode(value))
         throw new Error(`--capture must be one of: ${visualCaptureModes.join(", ")}`);
       return { ...options, capture: value };
+    case "--engine": {
+      const engine = visualCaptureEngines.find((engine) => engine === value);
+      if (!engine) throw new Error(`--engine must be one of: ${visualCaptureEngines.join(", ")}`);
+      return { ...options, engine };
+    }
     case "--output":
       return { ...options, output: resolve(cwd, value) };
     case "--output-dir":

@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
+import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { seedArtifact } from "./scenarios.ts";
 
 interface BrowserPaths {
@@ -52,6 +54,7 @@ export const browserVisualScenarios = [
     description: "Shared browser narrow-screen Network & privacy settings",
     states: ["default"],
   },
+  phoneScreensScenario,
   {
     name: "browser-vscode",
     description:
@@ -252,6 +255,10 @@ function workspaceSessionDirectory(workingDirectory: string, root: string) {
 
 export async function prepareBrowserVisual(page: Page, scenario: string, state = "default") {
   page.setDefaultTimeout(20_000);
+  if (scenario === phoneScreensScenario.name) {
+    await preparePhoneScreen(page, state);
+    return;
+  }
   if (scenario === "browser-sidebar-defaults") {
     await prepareSidebarDefaults(page, state);
     return;
@@ -293,7 +300,7 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (scenario === "browser-phone-navigation") await showSessions(page);
   if (scenario === "browser-phone-settings") {
-    await rail(page).getByRole("button", { name: "Settings", exact: true }).click();
+    await (await browserRail(page)).getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("combobox", { name: "Settings section" }).selectOption("network");
     await expect(page.getByRole("heading", { name: "Network & privacy" })).toBeVisible();
   }
@@ -361,7 +368,11 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
       await page.getByRole("button", { name: "Session tree", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Session tree", exact: true })).toBeVisible();
     } else if (state === "cake-chat" || state === "inspector") {
-      await rail(page).getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+      await (
+        await browserRail(page)
+      )
+        .getByRole("button", { name: "Open Cake Chat", exact: true })
+        .click();
       await expect(
         page.getByRole("heading", { name: "What can I help you find or do?" }),
       ).toBeVisible();
@@ -370,11 +381,17 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
         await expect(page.getByRole("dialog")).toBeVisible();
       }
     } else if (state === "new-session") {
-      await rail(page).getByRole("button", { name: "New session", exact: true }).click();
+      await (
+        await browserRail(page)
+      )
+        .getByRole("button", { name: "New session", exact: true })
+        .click();
       await expect(page.getByRole("dialog")).toBeVisible();
     } else if (state === "project-settings") {
       // The browser host opens project actions as an in-page dialog, not a native menu.
-      await rail(page)
+      await (
+        await browserRail(page)
+      )
         .getByRole("button", { name: /^Open Project Chat for / })
         .first()
         .click({ button: "right" });
@@ -387,10 +404,14 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (state === "recent-session-menu" || state === "recent-project-menu") {
     const project = state === "recent-project-menu";
-    await rail(page)
+    await (
+      await browserRail(page)
+    )
       .getByRole("button", { name: "Open Project Chat for Browser experience", exact: true })
       .click();
-    await rail(page)
+    await (
+      await browserRail(page)
+    )
       .getByRole("region", { name: "Recents", exact: true })
       .getByRole("button", {
         name: project ? /^Open Project Chat for / : / in Browser experience$/,
@@ -423,10 +444,6 @@ async function prepareSessionMenu(page: Page) {
       .getByRole("button", { name: "Move to Delegated", exact: true }),
   ).toBeVisible();
   await page.waitForFunction(() => document.fonts.status === "loaded");
-}
-
-function rail(page: Page) {
-  return page.getByRole("navigation", { name: "Projects and global utilities" });
 }
 
 /** Opens the Workspace accessory's Sessions source list through the real shell controls. */
@@ -485,7 +502,11 @@ async function prepareSidebarDefaults(page: Page, state: string) {
     if (state === "restored-closed" && (await toggle.getAttribute("aria-expanded")) === "true")
       await toggle.click();
     if (state === "restored-settings") {
-      await rail(page).getByRole("button", { name: "Settings", exact: true }).click();
+      await (
+        await browserRail(page)
+      )
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
       await expect(page.getByRole("button", { name: "Back to chat", exact: true })).toBeVisible();
     }
     await page.reload();
@@ -508,7 +529,7 @@ async function prepareSidebarDefaults(page: Page, state: string) {
     await expect(editor).toBeVisible();
     await expect(terminal).toBeVisible();
   }
-  await rail(page).getByRole("button", { name: "Settings", exact: true }).click();
+  await (await browserRail(page)).getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();
   await expect(input).toBeVisible();
   await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute(

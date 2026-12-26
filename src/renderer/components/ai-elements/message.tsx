@@ -55,7 +55,7 @@ export function MessageContent({ className, ...props }: ComponentProps<"div">) {
     <div
       data-slot="message-content"
       className={cn(
-        "min-w-0 max-w-full overflow-hidden rounded-[14px] border border-hairline bg-card px-5 py-4 text-[0.94rem] leading-7 shadow-[inset_0_1px_0_var(--surface-rim),var(--card-shadow)] [contain:paint]",
+        "min-w-0 max-w-full overflow-hidden rounded-[14px] border border-hairline bg-card px-5 py-4 text-[0.94rem] leading-7 phone:text-sm phone:leading-[1.6] shadow-[inset_0_1px_0_var(--surface-rim),var(--card-shadow)] [contain:paint]",
         className,
       )}
       {...props}

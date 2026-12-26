@@ -174,6 +174,28 @@ splitters rather than heavy margins or nested card boxes. Keep dense lists
 compact and reading surfaces comfortable. Preserve flexible widths, independent
 scroll regions, and composer access as panes resize or the window narrows.
 
+### Phones
+
+The browser app has a phone layout. Size alone selects it (`phone:` in
+[styles.css](src/renderer/styles.css), `isPhoneLayout()` in
+[phone-layout.ts](src/renderer/lib/phone-layout.ts)), so it also applies without
+touch. A narrow window of the desktop app never gets it. Use `phone:` for phone
+sizes and `touch:` for hit areas that tablets need too; don't add other breakpoints
+for phones.
+
+- One surface at a time, at full width. Chats and the composer keep 8–12px side
+  margins. Projects and global utilities open in a drawer from the menu button; the
+  Workspace panel, or a tool's companion chat, covers the conversation.
+- Text steps up by overriding the type tokens: prose and labels are 16px, secondary
+  text 15px. Fields are at least 16px, because iOS zooms into smaller ones. Never
+  disable pinch zoom.
+- Controls have a target of 44px, or 40px inside a group. Set this in the shared
+  component. Actions that desktop reveals on hover stay visible.
+- The page never scrolls sideways. Wide tables scroll inside themselves.
+- The composer and Send stay above the keyboard. When little height is left, the
+  conversation title moves into the title bar. Opening a conversation doesn't focus
+  the composer, since that would open the keyboard.
+
 ## Elevation & Depth
 
 Model depth after macOS desktop materials:

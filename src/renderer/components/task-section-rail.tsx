@@ -57,7 +57,7 @@ export const TaskSectionRail = observer(function TaskSectionRail({
             done={item.state === "done"}
             store={todos}
             notifyOnError
-            className="opacity-0 disabled:opacity-0 group-hover/task-heading:opacity-100 group-hover/task-heading:disabled:opacity-30 group-has-[:focus-visible]/task-heading:opacity-100 group-has-[:focus-visible]/task-heading:disabled:opacity-30 [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:disabled:opacity-30"
+            className="opacity-0 disabled:opacity-0 group-hover/task-heading:opacity-100 group-hover/task-heading:disabled:opacity-30 group-has-[:focus-visible]/task-heading:opacity-100 group-has-[:focus-visible]/task-heading:disabled:opacity-30 touch:opacity-100 touch:disabled:opacity-30"
           />
         )
       }

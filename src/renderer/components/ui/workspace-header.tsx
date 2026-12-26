@@ -9,6 +9,8 @@ export const WorkspaceChromeContext = createContext<
       actions: HTMLElement | null;
       /** The main chat names its conversation, so pane headers beside it do not. */
       titleInChat?: boolean;
+      /** Low phone screens, such as beside an open keyboard, have no height for a second bar. */
+      title?: HTMLElement | null;
     }
   | undefined
 >(undefined);
@@ -31,7 +33,7 @@ export function WorkspaceActions({
     <div
       data-slot="workspace-actions"
       className={cn(
-        "flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [app-region:no-drag]",
+        "flex min-w-0 items-center gap-1 phone:gap-0 overflow-x-auto [scrollbar-width:none] [app-region:no-drag]",
         (!chrome || compact) && "max-w-[70%] shrink-0",
       )}
     >
@@ -55,13 +57,34 @@ export function WorkspaceHeader({
   titleHidden?: boolean;
   children: ReactNode;
 }) {
+  const titleTarget = useContext(WorkspaceChromeContext)?.title;
   if (titleHidden) return <WorkspaceActions>{children}</WorkspaceActions>;
+  if (titleTarget && !compact)
+    return (
+      <>
+        {createPortal(
+          <>
+            {titleLeading}
+            <div
+              data-slot="workspace-title"
+              className="flex h-full min-w-0 flex-1 items-center @max-[10rem]/shell-title:invisible"
+            >
+              {title}
+            </div>
+          </>,
+          titleTarget,
+        )}
+        <WorkspaceActions>{children}</WorkspaceActions>
+      </>
+    );
   return (
     <header
       data-slot="workspace-header"
       className={cn(
         "flex min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-hairline-subtle",
-        compact ? "box-content h-title-bar gap-3 px-5 [app-region:drag]" : "h-11 px-3.5",
+        compact
+          ? "box-content h-title-bar gap-3 px-5 [app-region:drag]"
+          : "h-11 px-3.5 phone:gap-0 phone:px-2",
       )}
     >
       {titleLeading}

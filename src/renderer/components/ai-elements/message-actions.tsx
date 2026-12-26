@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { usePhoneLayout } from "@/lib/phone-layout";
 import { IconSizeProvider } from "../ui/icon-size";
 import {
   messageActionPlacement,
@@ -22,6 +23,7 @@ export function MessageActions({
   inline?: boolean;
   children: ReactNode;
 }) {
+  const phone = usePhoneLayout();
   const clearanceRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -30,7 +32,7 @@ export function MessageActions({
   const [clearanceHeight, setClearanceHeight] = useState(28);
 
   useLayoutEffect(() => {
-    if (inline) return;
+    if (inline || phone) return;
     const slot = slotRef.current;
     const toolbar = toolbarRef.current;
     const message = slot?.parentElement;
@@ -149,7 +151,7 @@ export function MessageActions({
       layout?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [align, children, inline]);
+  }, [align, children, inline, phone]);
 
   if (inline)
     return (
@@ -160,6 +162,25 @@ export function MessageActions({
         className="flex shrink-0 items-center gap-1"
       >
         <IconSizeProvider size="inline">{children}</IconSizeProvider>
+      </div>
+    );
+
+  // Without hover there is nothing to reveal the actions, so they stay in a quiet row
+  // below the message and need no room above it.
+  if (phone)
+    return (
+      <div
+        data-slot="message-actions"
+        className={cn("-mx-3 -mt-1 -mb-2 flex", align === "end" && "justify-end")}
+      >
+        <div
+          data-slot="message-action-toolbar"
+          data-placement="footer"
+          aria-label="Message actions"
+          className="flex flex-wrap items-center opacity-70"
+        >
+          <IconSizeProvider size="inline">{children}</IconSizeProvider>
+        </div>
       </div>
     );
 

@@ -52,7 +52,7 @@ export const WidgetTabHost = observer(function WidgetTabHost({
           data-slot="widget-tab-host"
           className={cn(
             // At phone widths the main Workspace pane is itself a z-30 overlay.
-            "fixed z-20 min-h-0 min-w-0 overflow-hidden bg-sidebar text-sidebar-foreground max-[700px]:z-[31]",
+            "fixed z-20 min-h-0 min-w-0 overflow-hidden bg-sidebar text-sidebar-foreground narrow:z-[31]",
             (!target || !bounds || !selected) && "hidden",
           )}
           style={bounds}

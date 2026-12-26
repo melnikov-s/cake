@@ -7,9 +7,9 @@ const selectVariants = cva(
   {
     variants: {
       size: {
-        default: "h-8 px-2.5 text-xs",
-        sm: "h-7 px-2 text-xs",
-        lg: "h-9 px-3 text-sm",
+        default: "h-8 px-2.5 text-xs phone:min-h-11",
+        sm: "h-7 px-2 text-xs phone:min-h-11",
+        lg: "h-9 px-3 text-sm phone:min-h-11",
       },
     },
     defaultVariants: {

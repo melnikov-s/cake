@@ -60,7 +60,9 @@ export function WorkspaceChatLayout({
   // the splitter. Reading surfaces can reserve more without changing the preferred width.
   const primaryReserve = dedicatedChatSidebar?.minWorkspaceWidth ?? (inset ? 13 : 5);
   const chatSidebarMax = Math.max(0, width - primaryReserve);
-  const sidebarClassName = "w-[var(--workspace-chat-sidebar-width)] shrink-0";
+  // A phone shows the tool or its companion, never a slice of each.
+  const sidebarClassName =
+    "w-[var(--workspace-chat-sidebar-width)] shrink-0 phone:absolute phone:inset-0 phone:z-20 phone:w-full";
   const visibleChatSidebarWidth = Math.min(chatSidebarWidth, chatSidebarMax);
   const workspaceStyle: CSSProperties & Record<"--workspace-chat-sidebar-width", string> = {
     "--workspace-chat-sidebar-width": `${visibleChatSidebarWidth}px`,
@@ -80,15 +82,13 @@ export function WorkspaceChatLayout({
       style={workspaceStyle}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div
-          className={cn("relative flex min-h-0 min-w-0 flex-1", inset && "gap-2 max-[700px]:gap-0")}
-        >
+        <div className={cn("relative flex min-h-0 min-w-0 flex-1", inset && "gap-2 narrow:gap-0")}>
           {/* Clip a very narrow tool surface so its toolbar never intercepts the companion's tabs. */}
           <section
             className={cn(
               "flex min-w-0 flex-1 flex-col overflow-hidden",
               inset &&
-                "rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[700px]:rounded-none max-[700px]:border-0 max-[700px]:shadow-none",
+                "rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
             )}
             aria-label={workspaceLabel}
           >
@@ -101,7 +101,7 @@ export function WorkspaceChatLayout({
             <>
               <ResizeHandle
                 className={cn(
-                  "right-[calc(var(--workspace-chat-sidebar-width)-5px)]",
+                  "right-[calc(var(--workspace-chat-sidebar-width)-5px)] phone:hidden",
                   inset && "min-[701px]:right-[calc(var(--workspace-chat-sidebar-width)-1px)]",
                 )}
                 label={
@@ -133,7 +133,7 @@ export function WorkspaceChatLayout({
                     "@container/session-pane flex min-w-0 flex-col bg-background",
                     sidebarClassName,
                     inset
-                      ? "overflow-hidden rounded-[10px] border border-hairline max-[700px]:rounded-none max-[700px]:border-0"
+                      ? "overflow-hidden rounded-[10px] border border-hairline narrow:rounded-none narrow:border-0"
                       : "border-l border-hairline",
                   )}
                 >

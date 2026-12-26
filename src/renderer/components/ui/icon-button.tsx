@@ -86,7 +86,7 @@ const ObservedIconButton = observer(function ObservedIconButton({
       ref={buttonRef}
       type={type}
       className={cn(
-        "icon-button grid shrink-0 touch-manipulation size-7 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted/85 hover:text-foreground active:bg-muted disabled:opacity-30 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground [app-region:no-drag]",
+        "icon-button grid shrink-0 touch-manipulation size-7 touch:min-h-11 touch:min-w-11 phone:[&_svg[width='12']]:size-4 place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted/85 hover:text-foreground active:bg-muted disabled:opacity-30 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground [app-region:no-drag]",
         visibleLabel !== undefined && "h-9 w-full grid-cols-[2.75rem_minmax(0,1fr)] gap-1",
         !viewFocused &&
           (pressedAppearance === "solid"

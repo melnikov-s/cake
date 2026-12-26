@@ -3,6 +3,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { cn } from "../lib/utils";
+import { usePhoneLayout } from "../lib/phone-layout";
 import { describeError } from "../lib/error-details";
 import { sessionActivityWithInheritedWorking } from "../lib/session-activity";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
@@ -209,11 +210,12 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
   const projects = root.projectCatalogStore;
   const preferences = root.settingsStore.appearance.leftToolbar.preferences;
   const hide = autoHide ?? preferences.autoHide;
+  const drawer = usePhoneLayout();
   const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
   useLayoutEffect(() => {
     root.projectRailStore.setRevealed(false);
     return () => root.projectRailStore.setRevealed(false);
-  }, [root, hide, preferences.layout]);
+  }, [root, hide, drawer, preferences.layout]);
   const [action, setAction] = useState<{ path: string; kind: ProjectAction }>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -230,6 +232,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
     } finally {
       setNativeMenuOpen(false);
     }
+    if (selected && drawer) root.projectRailStore.setRevealed(false);
     if (selected === "settings") root.projectSettingsStore.open(path);
     else if (selected === "remove-from-recents" && recentSessionId)
       root.appShellStore.removeRecent(recentSessionId);
@@ -356,7 +359,8 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
       <NavigationRail
         label="Projects and global utilities"
         autoHide={hide}
-        layout={preferences.layout}
+        drawer={drawer}
+        layout={drawer ? "full" : preferences.layout}
         retained={nativeMenuOpen}
         revealed={root.projectRailStore.revealed}
         onRevealChange={setRevealed}

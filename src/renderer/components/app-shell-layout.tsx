@@ -7,6 +7,9 @@ import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { ActivityHistoryDialog } from "./activity-history-dialog";
 import { ProjectRail } from "./project-rail";
+import { usePhoneLayout } from "../lib/phone-layout";
+import { IconButton } from "./ui/icon-button";
+import { MenuIcon } from "./ui/icons";
 import { SidebarNavigationControls } from "./sidebar-navigation-controls";
 import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
@@ -34,7 +37,9 @@ export const AppShellLayout = observer(function AppShellLayout({
 }) {
   const root = useStore(RootStore);
   const toolbar = root.settingsStore.appearance.leftToolbar.preferences;
-  const autoHideRail = toolbar.autoHide;
+  // On phones the rail is a drawer, whatever the saved toolbar preference.
+  const phone = usePhoneLayout();
+  const autoHideRail = phone || toolbar.autoHide;
   const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   const store = root.projectWorkbenchStore;
   const shell = root.appShellStore;
@@ -50,6 +55,10 @@ export const AppShellLayout = observer(function AppShellLayout({
   const [resizingPanel, setResizingPanel] = useState(false);
   const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
+  const [titleTarget, setTitleTarget] = useState<HTMLDivElement | null>(null);
+  // Measured, because the iOS keyboard shrinks the shell without changing any media query.
+  const [low, setLow] = useState(false);
+  const titleInBar = phone && low && conversationPaneVisible;
   const measureRef = useRef<HTMLDivElement>(null);
   const [fullscreenViewport, setFullscreenViewport] = useState<HTMLDivElement | null>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
@@ -59,10 +68,14 @@ export const AppShellLayout = observer(function AppShellLayout({
   useLayoutEffect(() => {
     const element = measureRef.current;
     if (!element) return;
-    const measure = () => setWorkspaceWidth(element.getBoundingClientRect().width);
+    const measure = () => {
+      setWorkspaceWidth(element.getBoundingClientRect().width);
+      setLow((shellRef.current?.clientHeight ?? Infinity) < 500);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    if (shellRef.current) observer.observe(shellRef.current);
     return () => observer.disconnect();
   }, []);
   const commandReserve = commandVisible
@@ -74,12 +87,23 @@ export const AppShellLayout = observer(function AppShellLayout({
   const accessoryMax = mainWorkspacePanelMaxWidth(workspaceWidth - commandReserve);
   const accessoryWidth = Math.min(navigator.widthFor("normal"), accessoryMax);
   const commandMax = Math.max(320, workspaceWidth - (navigatorVisible ? accessoryWidth : 0) - 360);
-  const shellStyle: CSSProperties & Record<"--navigator-width" | "--command-width", string> = {
+  const shellStyle: CSSProperties &
+    Record<"--navigator-width" | "--command-width", string> & {
+      "--conversation-header-height"?: string;
+    } = {
+    ...(titleInBar && { "--conversation-header-height": "0px" }),
     "--navigator-width": navigatorVisible ? `${accessoryWidth}px` : "0px",
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
   return (
-    <WorkspaceChromeContext value={{ mode: modeTarget, actions: actionTarget, titleInChat }}>
+    <WorkspaceChromeContext
+      value={{
+        mode: modeTarget,
+        actions: actionTarget,
+        titleInChat,
+        title: titleInBar ? titleTarget : undefined,
+      }}
+    >
       <main
         ref={shellRef}
         onMouseUp={(event) => {
@@ -94,15 +118,15 @@ export const AppShellLayout = observer(function AppShellLayout({
           root.commands.execute(event.button === 3 ? "history-back" : "history-forward");
         }}
         className={cn(
-          "relative grid h-full w-full max-w-[100vw] grid-rows-[auto_minmax(0,1fr)] grid-cols-[var(--project-rail-width)_minmax(0,1fr)_var(--navigator-width)_var(--command-width)] overflow-hidden text-foreground [--project-rail-width:54px] max-[700px]:grid-cols-[var(--project-rail-width)_minmax(0,1fr)_0px_0px] max-[700px]:[--project-rail-width:44px]",
+          "relative grid h-full w-full max-w-[100vw] grid-rows-[auto_minmax(0,1fr)] grid-cols-[var(--project-rail-width)_minmax(0,1fr)_var(--navigator-width)_var(--command-width)] overflow-hidden text-foreground [--project-rail-width:54px] narrow:grid-cols-[var(--project-rail-width)_minmax(0,1fr)_0px_0px] narrow:[--project-rail-width:44px]",
           applicationView ? "bg-background" : "bg-chassis",
           applicationView &&
-            "grid-cols-[0px_minmax(0,1fr)_0px_var(--command-width)] [--project-rail-width:0px] max-[700px]:grid-cols-[0px_minmax(0,1fr)_0px_0px] max-[700px]:[--project-rail-width:0px]",
+            "grid-cols-[0px_minmax(0,1fr)_0px_var(--command-width)] [--project-rail-width:0px] narrow:grid-cols-[0px_minmax(0,1fr)_0px_0px] narrow:[--project-rail-width:0px]",
           !applicationView &&
             !autoHideRail &&
             toolbar.layout === "full" &&
-            "[--project-rail-width:15rem] max-[700px]:[--project-rail-width:15rem]",
-          autoHideRail && "[--project-rail-width:0px] max-[700px]:[--project-rail-width:0px]",
+            "[--project-rail-width:15rem] narrow:[--project-rail-width:15rem]",
+          autoHideRail && "[--project-rail-width:0px] narrow:[--project-rail-width:0px]",
           nativeWindowControls && nativeWindowControlsInset,
           resizingPanel && "cursor-col-resize select-none",
         )}
@@ -120,11 +144,12 @@ export const AppShellLayout = observer(function AppShellLayout({
           <div
             data-slot="workspace-native-header"
             // The mode switcher is centered on the window until a side needs the room.
-            className="relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)] items-center border-b border-transparent [app-region:drag]"
+            className="relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)] phone:grid-cols-[minmax(0,1fr)_max-content_max-content] items-center border-b border-transparent [app-region:drag]"
           >
             <div
               data-slot="header-safe-inset"
-              className="w-[max(0.5rem,var(--window-controls-width,0px))]"
+              ref={setTitleTarget}
+              className="w-[max(0.5rem,var(--window-controls-width,0px))] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-13"
             />
             <div
               ref={setModeTarget}
@@ -133,7 +158,7 @@ export const AppShellLayout = observer(function AppShellLayout({
             />
             <div
               ref={setActionTarget}
-              className="flex h-full min-w-0 max-w-[50vw] items-center justify-end pr-14"
+              className="flex h-full min-w-0 max-w-[50vw] items-center justify-end pr-14 phone:max-w-none phone:pr-13"
             />
           </div>
         )}
@@ -147,7 +172,7 @@ export const AppShellLayout = observer(function AppShellLayout({
               : "grid-rows-[auto_minmax(0,1fr)_auto]",
             !applicationView &&
               cn(
-                "bg-chassis pb-2 max-[700px]:p-0",
+                "bg-chassis pb-2 narrow:p-0",
                 autoHideRail ? "pl-2" : "pl-0.5",
                 navigatorVisible || commandVisible ? "pr-1" : "pr-2",
               ),
@@ -163,7 +188,7 @@ export const AppShellLayout = observer(function AppShellLayout({
                   "flex h-full min-h-0 min-w-0 flex-col",
                   !applicationView &&
                     !workspaceMode &&
-                    "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[700px]:rounded-none max-[700px]:border-0 max-[700px]:shadow-none",
+                    "overflow-hidden rounded-[10px] border border-hairline bg-background shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
                 )}
               >
                 <div className="min-h-0 min-w-0 flex-1">{children}</div>
@@ -175,14 +200,14 @@ export const AppShellLayout = observer(function AppShellLayout({
           )}
         </section>
         {navigatorVisible && (
-          <div className="col-start-3 row-start-2 min-h-0 min-w-0 max-[700px]:absolute max-[700px]:col-auto max-[700px]:row-auto max-[700px]:bottom-0 max-[700px]:top-[calc(var(--title-bar-height)+1px)] max-[700px]:left-[var(--project-rail-width)] max-[700px]:right-0 max-[700px]:z-30">
+          <div className="col-start-3 row-start-2 min-h-0 min-w-0 narrow:absolute narrow:col-auto narrow:row-auto narrow:bottom-0 narrow:top-[calc(var(--title-bar-height)+1px)] narrow:left-[var(--project-rail-width)] narrow:right-0 narrow:z-30">
             <WorkspaceNavigator />
           </div>
         )}
         {navigatorVisible && (
           <ResizeHandle
             className={cn(
-              "right-[calc(var(--command-width)+var(--navigator-width)-5px)] max-[700px]:hidden",
+              "right-[calc(var(--command-width)+var(--navigator-width)-5px)] narrow:hidden",
               conversationPaneVisible && "top-[calc(var(--title-bar-height)+1px)]",
             )}
             label="Resize Workspace"
@@ -206,7 +231,7 @@ export const AppShellLayout = observer(function AppShellLayout({
         {commandVisible && (
           <ResizeHandle
             className={cn(
-              "right-[calc(var(--command-width)-5px)] max-[700px]:hidden",
+              "right-[calc(var(--command-width)-5px)] narrow:hidden",
               conversationPaneVisible && "top-[calc(var(--title-bar-height)+1px)]",
             )}
             label="Resize command pane"
@@ -219,15 +244,30 @@ export const AppShellLayout = observer(function AppShellLayout({
             onResizeEnd={() => setResizingPanel(false)}
           />
         )}
+        {phone && !applicationView && (
+          <div
+            data-slot="shell-navigation-controls"
+            className="absolute left-1 top-0 z-40 flex h-title-bar items-center"
+          >
+            <IconButton
+              data-slot="shell-navigation-toggle"
+              tooltip="Open navigation"
+              aria-expanded={root.projectRailStore.revealed}
+              onClick={() => root.projectRailStore.setRevealed(true)}
+            >
+              <MenuIcon />
+            </IconButton>
+          </div>
+        )}
         {!applicationView && !shell.applicationSurface && (
           <div
             data-slot="shell-workspace-controls"
-            className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 [app-region:no-drag]"
+            className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 phone:right-1 [app-region:no-drag]"
           >
             <span
               aria-hidden="true"
               data-slot="workspace-tools-divider"
-              className="mx-1 h-4 w-px shrink-0 bg-hairline"
+              className="mx-1 h-4 w-px shrink-0 bg-hairline phone:hidden"
             />
             <SidebarNavigationControls />
           </div>

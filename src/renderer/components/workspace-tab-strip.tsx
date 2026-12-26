@@ -29,8 +29,8 @@ const measuredStages: readonly MeasuredWorkspaceTabStage[] = ["full", "widget-ic
 
 const tabClassName = (active: boolean, iconOnly: boolean) =>
   cn(
-    "inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border text-xs whitespace-nowrap transition-colors outline-none select-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
-    iconOnly ? "gap-0.5 px-1" : "px-2.5",
+    "inline-flex h-7 phone:h-10 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border text-xs whitespace-nowrap transition-colors outline-none select-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
+    iconOnly ? "gap-0.5 px-1 phone:px-3" : "px-2.5",
     active
       ? "border-accent/35 bg-accent/15 font-semibold text-accent"
       : "border-transparent font-medium text-muted-foreground hover:bg-foreground/[0.055] hover:text-foreground",

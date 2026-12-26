@@ -131,8 +131,8 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
       aria-label={companion ? "Current conversation companion" : "Workspace"}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-col bg-chassis",
-        !companion && "pb-2 pl-1 max-[700px]:p-0",
-        !companion && (commandVisible ? "pr-1" : "pr-2"),
+        !companion && "pb-2 pl-1 narrow:p-0",
+        !companion && (commandVisible ? "pr-1" : "pr-2 narrow:pr-0"),
         className,
       )}
     >
@@ -146,11 +146,11 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
         }}
         data-slot="workspace-navigator-surface"
         className={cn(
-          "@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector text-sidebar-foreground shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] max-[700px]:rounded-none max-[700px]:border-0 max-[700px]:shadow-none",
+          "@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[10px] border border-hairline bg-inspector text-sidebar-foreground shadow-[inset_0_1px_0_var(--surface-rim),var(--pane-shadow)] narrow:rounded-none narrow:border-0 narrow:shadow-none",
           !chatActive && "select-none",
         )}
       >
-        <header className="flex h-11 shrink-0 items-center border-b border-hairline-subtle px-3.5 select-none @max-[260px]:px-1.5">
+        <header className="flex h-11 phone:h-13 phone:px-2 shrink-0 items-center border-b border-hairline-subtle px-3.5 select-none @max-[260px]:px-1.5">
           <WorkspaceTabStrip
             label={companion ? "Companion content" : "Workspace content"}
             tabs={tabs}

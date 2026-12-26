@@ -198,7 +198,7 @@ export const ChatTextMessage = forwardRef<
           : assistant
             ? "rounded-none border-0 bg-transparent px-0.5 py-0.5 text-foreground shadow-none"
             : cn(
-                "rounded-[16px] border-0 px-4 py-2.5 text-[0.9375rem] leading-[1.55] shadow-[inset_0_1px_0_var(--surface-rim)]",
+                "rounded-[16px] border-0 px-4 py-2.5 text-[0.9375rem] leading-[1.55] phone:text-sm phone:leading-normal shadow-[inset_0_1px_0_var(--surface-rim)]",
                 colleague
                   ? "rounded-bl-[5px] bg-muted text-foreground"
                   : "rounded-br-[5px] bg-user-message text-user-message-foreground",

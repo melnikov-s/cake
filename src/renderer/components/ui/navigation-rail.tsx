@@ -24,6 +24,7 @@ export function NavigationRail({
   children,
   onOverlayRightChange,
   autoHide = false,
+  drawer = false,
   layout = "dynamic",
   revealed = false,
   onRevealChange,
@@ -31,6 +32,8 @@ export function NavigationRail({
 }: {
   label: string;
   autoHide?: boolean;
+  /** With `autoHide`: a modal drawer that only `revealed` opens, never hover or focus. */
+  drawer?: boolean;
   layout?: LeftToolbarLayout;
   revealed?: boolean;
   retained?: boolean;
@@ -69,7 +72,7 @@ export function NavigationRail({
   }, []);
   const menuOpen = retained || owners.size > 0;
   const active = (canHover && hovered) || focused || interacting || dragging || menuOpen;
-  const visible = !autoHide || revealed || active;
+  const visible = drawer ? revealed : !autoHide || revealed || active;
   const expanded =
     layout === "full" || (layout === "dynamic" && (active || (autoHide && revealed)));
   const labelsVisible = visible && expanded;
@@ -91,7 +94,7 @@ export function NavigationRail({
       setHovered(false);
       setInteracting(false);
       setDragging(false);
-      onRevealChange?.(false);
+      if (!drawer) onRevealChange?.(false);
     };
     window.addEventListener("pointerover", pointerOver);
     window.addEventListener("pointerup", endPointer);
@@ -107,7 +110,7 @@ export function NavigationRail({
       window.removeEventListener("drop", endDrag);
       window.removeEventListener("blur", blur);
     };
-  }, [onRevealChange]);
+  }, [drawer, onRevealChange]);
 
   useEffect(() => {
     // Claim Escape only to collapse a revealed or expanded rail. A resting Dynamic rail must
@@ -135,7 +138,10 @@ export function NavigationRail({
     if (!element) return;
     const measure = () => {
       const rect = element.getBoundingClientRect();
-      onOverlayRightChange(rect.width > 0 && (autoHide || rect.width > 54) ? rect.right : 0);
+      // A drawer covers the screen for a moment; nothing lays itself out beside it.
+      onOverlayRightChange(
+        !drawer && rect.width > 0 && (autoHide || rect.width > 54) ? rect.right : 0,
+      );
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -144,12 +150,20 @@ export function NavigationRail({
       observer.disconnect();
       onOverlayRightChange(0);
     };
-  }, [onOverlayRightChange, autoHide]);
+  }, [onOverlayRightChange, autoHide, drawer]);
 
   return (
     <NavigationRailLabelsContext.Provider value={labelsVisible}>
       <NavigationRailContext.Provider value={context}>
-        {autoHide && (
+        {drawer && visible && (
+          <div
+            aria-hidden="true"
+            data-slot="project-rail-scrim"
+            className="absolute inset-0 z-50 bg-black/25 motion-safe:animate-fade-in dark:bg-black/45"
+            onClick={() => onRevealChange?.(false)}
+          />
+        )}
+        {autoHide && !drawer && (
           <div
             aria-hidden="true"
             data-slot="project-rail-edge"
@@ -172,6 +186,8 @@ export function NavigationRail({
           aria-label={label}
           data-slot="project-rail"
           data-auto-hide={autoHide}
+          data-drawer={drawer || undefined}
+          inert={drawer && !visible}
           data-revealed={autoHide && visible}
           data-expanded={expanded}
           data-labels-visible={labelsVisible}
@@ -183,7 +199,13 @@ export function NavigationRail({
           }}
           onPointerLeave={() => {
             setHovered(false);
-            onRevealChange?.(false);
+            // Lifting a finger also leaves the rail.
+            if (!drawer) onRevealChange?.(false);
+          }}
+          // Every control here opens another view or a dialog.
+          onClick={(event) => {
+            if (drawer && event.target instanceof Element && event.target.closest("button"))
+              onRevealChange?.(false);
           }}
           onPointerDown={() => {
             pointerFocus.current = true;
@@ -214,15 +236,24 @@ export function NavigationRail({
             if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
           }}
           className={cn(
-            "absolute bottom-0 left-0 top-title-bar z-50 flex max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-hidden border-r border-transparent bg-chassis pt-2 text-sidebar-foreground transition-[width,box-shadow,background-color,border-color] duration-150 select-none motion-reduce:transition-none",
-            expanded
-              ? "w-60 [&_[data-slot=icon-button-label]]:visible"
-              : "w-[54px] max-[700px]:w-11 [&_[data-slot=icon-button-label]]:invisible",
+            "absolute bottom-0 left-0 z-50 flex max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-hidden border-r border-transparent bg-chassis pt-2 text-sidebar-foreground transition-[width,box-shadow,background-color,border-color] duration-150 select-none motion-reduce:transition-none",
+            !drawer && "top-title-bar",
+            drawer &&
+              "top-0 w-[min(20rem,calc(100vw-3.5rem))] transition-[translate,visibility] duration-200 [&_[data-slot=icon-button-label]]:text-sm",
+            // Too low for three separate scroll areas, a phone on its side scrolls the whole drawer.
+            drawer &&
+              "[@media(max-height:500px)]:overflow-y-auto [@media(max-height:500px)]:[&>div]:max-h-none [@media(max-height:500px)]:[&>div]:flex-none",
+            drawer && !visible && "invisible -translate-x-full",
+            drawer
+              ? undefined
+              : expanded
+                ? "w-60 [&_[data-slot=icon-button-label]]:visible"
+                : "w-[54px] narrow:w-11 [&_[data-slot=icon-button-label]]:invisible",
             visible &&
               expanded &&
               (autoHide || layout === "dynamic") &&
               "rounded-r-[10px] border-hairline bg-inspector shadow-xl",
-            !visible && "w-0 max-[700px]:w-0 border-r-0",
+            !drawer && !visible && "w-0 narrow:w-0 border-r-0",
           )}
         >
           <div className="flex max-h-[30%] shrink-0 flex-col">

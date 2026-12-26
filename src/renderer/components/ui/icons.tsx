@@ -462,6 +462,11 @@ export const SidebarIcon = ({ size = 16 }: { size?: number }) => (
     <path d="M9 4v16" />
   </Icon>
 );
+export const MenuIcon = ({ size = 16 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Icon>
+);
 export const ChatSidebarIcon = ({ size = 16 }: { size?: number }) => (
   <Icon size={size}>
     <rect x="3.5" y="4" width="17" height="16" rx="3" />

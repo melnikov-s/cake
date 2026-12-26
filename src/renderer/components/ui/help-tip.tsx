@@ -23,10 +23,7 @@ export function HelpTip({
         ariaLabel={`About ${subject}`}
         aria-description={text}
         iconSize="inline"
-        className={cn(
-          "size-5 [@media(pointer:coarse)]:min-h-7 [@media(pointer:coarse)]:min-w-7",
-          className,
-        )}
+        className={cn("size-5 touch:min-h-7 touch:min-w-7", className)}
         onMouseEnter={(event) => show(event.currentTarget)}
         onMouseLeave={hide}
         onFocus={(event) => {

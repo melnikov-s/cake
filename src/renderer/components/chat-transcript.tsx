@@ -1157,7 +1157,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             data-transcript-selection-owner={selectionOwnerId}
             data-transcript-loaded-parts={parts.length}
             className={scrollerClassName}
-            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4"
+            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4 phone:px-3"
             data={rows}
             // The list retains the actual header node, not a second overlay. Its
             // sticky origin is the transcript scrollport, below the workspace chrome.
@@ -1202,7 +1202,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
                 {earlierEdge}
                 <div
                   aria-hidden
-                  className={belowHeader ? "h-3" : "h-[42px] in-[.chat-layout-compact]:h-5"}
+                  className={
+                    belowHeader ? "h-3" : "h-[42px] in-[.chat-layout-compact]:h-5 phone:h-5"
+                  }
                   data-slot="transcript-top-space"
                 />
               </>
@@ -1239,7 +1241,10 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           {headerSpace}
           {earlierEdge}
           <Conversation
-            className={cn("px-6 pb-[210px] max-[620px]:px-4", belowHeader ? "pt-3" : "pt-[42px]")}
+            className={cn(
+              "px-6 pb-[210px] max-[620px]:px-4 phone:px-3",
+              belowHeader ? "pt-3" : "pt-[42px] phone:pt-5",
+            )}
           >
             {focused ? (
               <>

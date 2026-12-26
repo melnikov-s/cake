@@ -7,7 +7,7 @@ export function IconIndicator({ label, children }: { label: string; children: Re
       role="img"
       aria-label={label}
       title={label}
-      className="grid size-7 shrink-0 place-items-center text-muted-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+      className="grid size-7 shrink-0 place-items-center text-muted-foreground touch:min-h-11 touch:min-w-11"
     >
       {children}
     </span>

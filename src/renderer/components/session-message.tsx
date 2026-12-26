@@ -149,7 +149,7 @@ export const SessionMessage = observer(function SessionMessage({
         <div className="flex min-h-10 min-w-0 items-center gap-1 p-1">
           <div
             data-slot="response-header"
-            className="relative flex h-8 min-w-0 flex-1 items-center"
+            className="relative flex h-8 min-w-0 flex-1 items-center phone:h-11"
           >
             <Button
               variant="ghost"
@@ -173,19 +173,24 @@ export const SessionMessage = observer(function SessionMessage({
               <span
                 className={cn(
                   "min-w-0 shrink text-sm font-medium",
-                  !open && summary && "max-w-[45%]",
+                  !open && summary && "max-w-[45%] phone:max-w-none",
                 )}
               >
                 <span className="block truncate">{title}</span>
               </span>
               {!open && summary && (
-                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground phone:hidden">
                   {summary}
                 </span>
               )}
             </div>
           </div>
-          {!open && <MessageActions inline>{messageToolbar}</MessageActions>}
+          {!open && (
+            // Opening the card shows the same actions; on a phone its title needs the room.
+            <div className="contents phone:hidden">
+              <MessageActions inline>{messageToolbar}</MessageActions>
+            </div>
+          )}
           {badges.length > 0 && (
             <div
               data-slot="session-message-badges"
@@ -212,7 +217,7 @@ export const SessionMessage = observer(function SessionMessage({
           <>
             <div
               id={contentId}
-              className="flex min-w-0 flex-col gap-3 border-t border-hairline-subtle px-5 pt-3.5 pb-4"
+              className="flex min-w-0 flex-col gap-3 border-t border-hairline-subtle px-5 pt-3.5 pb-4 phone:px-3.5"
             >
               {children}
               {sources.map((store) => (

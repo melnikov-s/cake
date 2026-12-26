@@ -7,8 +7,13 @@ export function observeBrowserPageLifecycle(
   const resize = () => {
     // dvh alone does not follow the iOS keyboard. Keep the whole shell (including
     // the connection banner) inside the visual viewport without disabling zoom.
-    element.style.height = `${viewport?.height ?? window.innerHeight}px`;
-    element.style.top = `${viewport?.offsetTop ?? 0}px`;
+    // Pinch zoom also shrinks and moves the visual viewport; it must not lay the app out again.
+    const scale = viewport?.scale ?? 1;
+    const height = (viewport?.height ?? window.innerHeight) * scale;
+    element.style.height = `${height}px`;
+    if (scale <= 1.01) element.style.top = `${viewport?.offsetTop ?? 0}px`;
+    // The home indicator's inset is behind the keyboard, not above it.
+    element.toggleAttribute("data-keyboard-open", window.innerHeight - height > 120);
   };
   const resume = () => {
     if (document.visibilityState === "visible") callbacks.reconnect();

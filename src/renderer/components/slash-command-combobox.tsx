@@ -27,6 +27,7 @@ import { NavItem } from "./ui/nav-item";
 
 import { ComposerReferenceInput } from "./ui/composer-reference-input";
 import { splitComposerReferences, type ComposerReferenceSegment } from "../lib/composer-references";
+import { isPhoneLayout } from "../lib/phone-layout";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 
 type SlashCommand = ConversationSnapshot["commands"][number];
@@ -200,6 +201,8 @@ export function SlashCommandCombobox({
   const requestFocus = useCallback(() => {
     const input = inputRef.current;
     if (!focusEnabledRef.current || !input?.isConnected) return false;
+    // On a phone, focus opens the keyboard over the conversation. Leave that to a tap.
+    if (isPhoneLayout()) return document.activeElement === input;
     // Read current intent at execution time, including after async submit/animation frames.
     // Phase is deliberately irrelevant: enabled + unmuted can start listening on focus.
     // The live preference decides whether that should suppress convenience refocusing.

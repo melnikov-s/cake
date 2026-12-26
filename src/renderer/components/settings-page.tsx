@@ -131,7 +131,7 @@ export const SettingsPage = observer(function SettingsPage({
         <Select
           aria-label="Settings section"
           value={activePage}
-          className="[@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-base"
+          className="touch:h-11 touch:text-base"
           onChange={(event) => {
             const page = SETTINGS_NAV_GROUPS.flatMap((group) => group.items).find(
               (item) => item.page === event.target.value,

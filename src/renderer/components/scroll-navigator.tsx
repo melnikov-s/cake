@@ -280,7 +280,8 @@ export const ScrollNavigator = observer(function ScrollNavigator({
         event.preventDefault();
         moveWindow(next, true);
       }}
-      className="pointer-events-none absolute inset-e-6 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
+      // Its marks are too small to tap and its gutter belongs to the text on phones.
+      className="phone:hidden pointer-events-none absolute inset-e-6 top-14 bottom-[calc(var(--composer-dock-height,0px)+0.5rem)] z-10 flex w-6 flex-col in-[.chat-layout-compact]:top-7"
     >
       <ScrollNavigatorEdge side="top" more={moreAbove} />
       <div

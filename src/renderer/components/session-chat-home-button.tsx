@@ -19,7 +19,7 @@ function SessionBackButton({
     <IconButton
       ref={ref}
       data-slot="session-chat-home"
-      className="rounded-full bg-sidebar/80 ring-1 ring-border/65"
+      className="rounded-full bg-sidebar/80 ring-1 ring-border/65 phone:bg-transparent phone:ring-0"
       tooltip={`Back to ${destination}`}
       aria-disabled={pending || undefined}
       onClick={onClick}

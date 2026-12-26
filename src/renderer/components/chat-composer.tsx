@@ -91,12 +91,12 @@ export const ChatComposer = observer(function ChatComposer({
               data-slot="composer-toolbar"
               separated={!inline && toolbarSeparated}
               className={cn(
-                "flex min-w-0 items-center justify-between gap-x-3 gap-y-1 px-1.5 py-1",
+                "flex min-w-0 items-center justify-between gap-x-3 gap-y-1 px-1.5 py-1 phone:flex-nowrap phone:gap-x-1 phone:px-0 phone:pb-0",
                 inline && "flex-none p-0",
               )}
             >
               {!inline && (
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 phone:flex-1 phone:flex-nowrap">
                   {dictationNode}
                   {toolbarLeading}
                   {accessoryNode}

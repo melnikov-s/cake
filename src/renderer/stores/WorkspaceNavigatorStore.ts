@@ -1,5 +1,5 @@
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
-import { workspaceAccessoryOverlays } from "../lib/phone-layout";
+import { isPhoneLayout, workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { Store, snapshot } from "r-state-tree";
 import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
@@ -83,7 +83,7 @@ export class WorkspaceNavigatorStore extends Store<{
           current.mode !== "normal" &&
           (current.sessionId !== previous?.sessionId || current.mode !== previous?.mode)
         )
-          this.showChat();
+          this.enterCompanion();
       },
     );
     // My Sessions has no tab while it is empty. Move the selection rather than derive it,
@@ -153,6 +153,14 @@ export class WorkspaceNavigatorStore extends Store<{
   selectCompanionChat() {
     this.widgetActive = false;
     this.companionTab = "chat";
+  }
+
+  private enterCompanion() {
+    if (!isPhoneLayout()) return this.showChat();
+    // On a phone the companion would cover the tool that was just opened.
+    this.selectCompanionChat();
+    const session = this.props.companionSession();
+    if (session?.workspaceChatSidebarVisible) session.toggleWorkspaceChatSidebar();
   }
 
   showChat() {

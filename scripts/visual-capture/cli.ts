@@ -21,6 +21,8 @@ Options:
                                Electron scenario region, full app content, or the macOS window as
                                drawn on screen (traffic lights included; shown without focus);
                                browser always captures full page
+  --engine <chromium|webkit>   Browser scenarios only (default: chromium)
+  --no-touch                   Browser scenarios only: a phone-sized window without touch emulation
   --output <file.png>          Exact output file
   --output-dir <directory>     Output directory (default: .visual-captures)
   --no-build                   Use existing compiled out/ assets (browser needs out/server and out/browser)

@@ -340,7 +340,7 @@ export const Chat = observer(function Chat({
         "@container/composer-dock",
         embedded
           ? "min-w-0"
-          : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full min-w-0 pointer-events-none bg-gradient-to-b from-transparent to-background/28 px-6 pb-4 pt-5 max-[620px]:px-2.5",
+          : "absolute inset-x-0 bottom-0 z-10 w-full max-w-full min-w-0 pointer-events-none bg-gradient-to-b from-transparent to-background/28 px-6 pb-4 pt-5 max-[620px]:px-2.5 phone:px-2 phone:pb-2",
       )}
     >
       <div
@@ -350,7 +350,8 @@ export const Chat = observer(function Chat({
           // Pane composers keep a stable gutter for Scroll to bottom on the right and a matching
           // one on the left, so the composer itself stays centered under the transcript.
           // Embedded popover composers are narrow and reserve the right gutter only while shown.
-          embedded ? bottomNavigation?.conversationId === store.id && "pr-12" : "px-12",
+          // Phones give the composer that width; the button floats above it instead.
+          embedded ? bottomNavigation?.conversationId === store.id && "pr-12" : "px-12 phone:px-0",
           embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
         )}
       >
@@ -497,7 +498,11 @@ export const Chat = observer(function Chat({
             tooltip="Scroll to bottom"
             hotkey="scroll-to-bottom"
             data-chat-scroll-to-bottom
-            className="pointer-events-auto absolute right-0 bottom-2 size-9 rounded-full hover:bg-muted/85 focus-visible:ring-3 focus-visible:ring-ring/25 motion-reduce:transition-none"
+            className={cn(
+              "pointer-events-auto absolute right-0 bottom-2 size-9 rounded-full hover:bg-muted/85 focus-visible:ring-3 focus-visible:ring-ring/25 motion-reduce:transition-none",
+              !embedded &&
+                "phone:right-1 phone:bottom-full phone:mb-2 phone:border phone:border-hairline phone:bg-popover phone:text-foreground phone:shadow-md phone:hover:bg-muted",
+            )}
             onClick={() => bottomNavigation.jumpToBottom()}
           >
             <ArrowDownIcon />

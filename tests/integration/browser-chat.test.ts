@@ -447,9 +447,22 @@ it("real Chromium uses the shared navigation, project chat and Cake Chat without
           });
           await page.goto(url);
           await openBrowserSession(page, controlled.existingId);
-          // Fine-pointer desktop retains its header and editor/console controls,
-          // including at phone and intermediate breakpoint boundaries.
-          for (const width of [619, 620, 621, 820, 821, 1000, 1001, 1280, 1440]) {
+          // Size alone decides: up to 620px a fine pointer gets the phone layout too.
+          for (const width of [619, 620]) {
+            await page.setViewportSize({ width, height: 900 });
+            await browserExpect(
+              page.getByRole("button", { name: "Open navigation", exact: true }),
+            ).toBeVisible();
+            await browserExpect(
+              page.getByRole("button", { name: "VS Code", exact: true }),
+            ).toHaveCount(0);
+            await browserExpect(
+              page.getByRole("button", { name: "Terminal", exact: true }),
+            ).toHaveCount(0);
+          }
+          // Above it the browser retains its header and editor/console controls,
+          // including at intermediate breakpoint boundaries.
+          for (const width of [621, 820, 821, 1000, 1001, 1280, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await browserExpect(page.locator('[data-slot="workspace-header"]')).toHaveCSS(
               "height",

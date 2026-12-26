@@ -19,9 +19,9 @@ export const buttonVariants = cva(
         ghost: "text-muted-foreground hover:bg-muted/80 hover:text-foreground active:bg-muted",
       },
       size: {
-        default: "h-8 px-3 text-xs",
-        sm: "h-7 px-2.5 text-xs",
-        lg: "h-9 px-4 text-sm",
+        default: "h-8 px-3 text-xs phone:min-h-11",
+        sm: "h-7 px-2.5 text-xs phone:min-h-11",
+        lg: "h-9 px-4 text-sm phone:min-h-11",
         inline: "h-auto rounded-xs p-0 whitespace-normal [overflow-wrap:anywhere]",
       },
     },

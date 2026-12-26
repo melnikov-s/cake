@@ -1,14 +1,37 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { chromium, devices, expect as browserExpect } from "@playwright/test";
+import { chromium, devices, expect as browserExpect, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
-import { openBrowserSession } from "./fixtures/browser-navigation";
+import {
+  browserRail,
+  openBrowserSession,
+  phoneLayoutProblems,
+} from "./fixtures/browser-navigation";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
+
+/** The conversation fills the phone, stays inside it, and every control is big enough to tap. */
+async function expectPhoneChat(page: Page, width: number) {
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const composer = page.locator('[data-slot="workspace"] form').filter({ has: send });
+  await browserExpect
+    .poll(async () => (await composer.boundingBox())?.width ?? 0)
+    .toBeGreaterThanOrEqual(width - 24);
+  const prose = page.locator('.transcript [data-slot="message-content"]').last();
+  const box = await prose.boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(width - 40);
+  expect(
+    await prose
+      .locator("p")
+      .first()
+      .evaluate((element) => parseFloat(getComputedStyle(element).fontSize)),
+  ).toBeGreaterThanOrEqual(16);
+  expect(await phoneLayoutProblems(page)).toEqual([]);
+}
 
 it.each([320, 360, 384, 390, 412])(
   "touch browser at %ipx navigates, types and recovers without replay",
@@ -108,9 +131,11 @@ it.each([320, 360, 384, 390, 412])(
             // Choosing a session from the overlay reveals that conversation.
             await openBrowserSession(page, controlled.existingId, { tap: true });
             await browserExpect(workspace).toHaveCount(0);
-            await browserExpect(
-              page.locator('[data-slot="workspace"] textarea').first(),
-            ).toBeVisible();
+            const composer = page.locator('[data-slot="workspace"] textarea').first();
+            await browserExpect(composer).toBeVisible();
+            // Opening a conversation leaves the keyboard closed until the reader asks for it.
+            await browserExpect(composer).not.toBeFocused();
+            await expectPhoneChat(page, width);
             await browserExpect(
               page.getByRole("button", { name: "Open settings", exact: true }),
             ).toHaveCount(0);
@@ -210,7 +235,8 @@ it.each([320, 360, 384, 390, 412])(
             const treeBounds = await tree.boundingBox();
             expect(treeBounds?.x).toBe(0);
             expect(treeBounds?.width).toBe(width);
-            expect(treeBounds?.y).toBe(96);
+            // Below the shell's title bar and the conversation header.
+            expect(treeBounds?.y).toBe(93);
             expect((treeBounds?.y ?? 0) + (treeBounds?.height ?? 0)).toBeLessThanOrEqual(844);
             await tree.getByRole("button", { name: "Close Session tree" }).tap();
             await input.fill("Draft from my phone");
@@ -344,8 +370,24 @@ it.each([320, 360, 384, 390, 412])(
               page.getByText("Completed answer 1", { exact: true }),
             ).toBeVisible();
             expect(controlled.stats.turns).toBe(1);
-            const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
-            await rail.getByRole("button", { name: "Open Cake Chat", exact: true }).tap();
+            // Navigation takes no width until the menu button opens it.
+            const rail = page.getByRole("navigation", {
+              name: "Projects and global utilities",
+              includeHidden: true,
+            });
+            await browserExpect(rail).toBeHidden();
+            await browserRail(page, { tap: true });
+            await browserExpect(rail).toBeVisible();
+            expect(await phoneLayoutProblems(page)).toEqual([]);
+            // A tap beside the drawer closes it.
+            await page.touchscreen.tap(width - 10, 400);
+            await browserExpect(rail).toBeHidden();
+            await (
+              await browserRail(page, { tap: true })
+            )
+              .getByRole("button", { name: "Open Cake Chat", exact: true })
+              .tap();
+            await browserExpect(rail).toBeHidden();
             await browserExpect(workspace).toHaveCount(0);
             await browserExpect(page.locator('[data-slot="workspace"]')).toHaveAttribute(
               "data-session-id",
@@ -364,7 +406,9 @@ it.each([320, 360, 384, 390, 412])(
             await inspector.getByRole("button", { name: "Close context", exact: true }).tap();
             await page.setViewportSize({ width, height: 844 });
             // A touch long-press delivers contextmenu, which opens the browser project actions.
-            await rail
+            await (
+              await browserRail(page, { tap: true })
+            )
               .getByRole("button", { name: /^Open Project Chat for / })
               .click({ button: "right" });
             await page
@@ -377,11 +421,16 @@ it.each([320, 360, 384, 390, 412])(
             const cancelBounds = await cancel.boundingBox();
             expect((cancelBounds?.y ?? 0) + (cancelBounds?.height ?? 0)).toBeLessThanOrEqual(844);
             await cancel.tap();
-            await rail.getByRole("button", { name: "Settings", exact: true }).tap();
+            await (
+              await browserRail(page, { tap: true })
+            )
+              .getByRole("button", { name: "Settings", exact: true })
+              .tap();
             await page.getByRole("combobox", { name: "Settings section" }).selectOption("network");
             await browserExpect(
               page.getByRole("heading", { name: "Network & privacy" }),
             ).toBeVisible();
+            expect(await phoneLayoutProblems(page)).toEqual([]);
             await browserExpect(
               page
                 .getByRole("combobox", { name: "Settings section" })
@@ -407,3 +456,90 @@ it.each([320, 360, 384, 390, 412])(
   },
   60_000,
 );
+
+it("uses the phone layout at phone size without touch, and the desktop layout above it", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const controlled = browserBackendAdapter("/project", true, [
+        {
+          id: "answer",
+          kind: "text" as const,
+          role: "assistant" as const,
+          status: "complete" as const,
+          text: `${"Retained transcript content. ".repeat(20)}
+
+| Basket | Requests before | Requests after | Settled before | Settled after |
+| --- | --- | --- | --- | --- |
+| 40 items | 46 | 4 | 6.2 s | 1.1 s |`,
+        },
+      ]);
+      const backend = yield* makeNetworkTestBackend({
+        adapter: controlled.adapter,
+        models: [browserTestModel],
+      });
+      const listener = yield* openNetworkListener(
+        { port: 0, browserAssetsDirectory: resolve("out/browser") },
+        {
+          homeDirectory: "/home/test",
+          cakeChat: {
+            agentDirectory: "/agent",
+            location: cakeChatLocations.make({
+              homeDirectory: "/home/test",
+              sessionDirectory: "/chat",
+            }),
+          },
+        },
+      ).pipe(Effect.provideContext(backend.context));
+      assert.equal(listener.address._tag, "InetAddressV4");
+      const url = `http://127.0.0.1:${listener.address.port}`;
+      yield* Effect.promise(async () => {
+        const browser = await chromium.launch({ channel: "chromium-headless-shell" });
+        try {
+          const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+          page.setDefaultTimeout(15_000);
+          await page.goto(url);
+          expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(false);
+          await openBrowserSession(page, controlled.existingId);
+          await expectPhoneChat(page, 390);
+          // A wide table scrolls inside itself.
+          const table = page.locator('.transcript [data-streamdown="table"]').locator("..");
+          expect(
+            await table.evaluate((element) => element.scrollWidth - element.clientWidth),
+          ).toBeGreaterThan(0);
+          // iOS zooms into a focused field below 16px.
+          await browserExpect(page.locator('[data-slot="workspace"] textarea').first()).toHaveCSS(
+            "font-size",
+            "16px",
+          );
+          const menu = page.getByRole("button", { name: "Open navigation", exact: true });
+          await menu.click();
+          const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
+          await browserExpect(rail).toBeVisible();
+          await page.keyboard.press("Escape");
+          await browserExpect(rail).toBeHidden();
+          // Canvas opens uncovered; its chat then takes the whole width.
+          await menu.click();
+          await rail.getByRole("button", { name: /^Open Project Chat for / }).click();
+          await page.getByRole("button", { name: "Project Canvas", exact: true }).click();
+          await browserExpect(
+            page.getByRole("region", { name: "Project Canvas workspace" }),
+          ).toBeVisible();
+          const companion = page.locator("#workspace-companion");
+          await browserExpect(companion).toHaveCount(0);
+          await page.locator('[data-slot="shell-workspace-toggle"]').click();
+          await browserExpect(companion).toHaveCSS("width", "390px");
+
+          await page.setViewportSize({ width: 1280, height: 900 });
+          await browserExpect(menu).toHaveCount(0);
+          await browserExpect(rail).toBeVisible();
+          await browserExpect(page.locator('[data-slot="workspace-header"]')).toHaveCSS(
+            "height",
+            "44px",
+          );
+        } finally {
+          await browser.close();
+        }
+      });
+    }).pipe(Effect.scoped),
+  );
+}, 60_000);

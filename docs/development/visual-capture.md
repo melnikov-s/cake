@@ -51,12 +51,19 @@ bar; `link` and `link-hover` show its marker as a link to the session's web page
 `worktree` show statuses without a cloud workspace. Use `--width 760` for the narrowest pane
 and `--capture window` for a tooltip that extends past it.
 
+`browser-phone-screens` shows every main screen of the browser app with realistic content; capture it at
+390x844, and the chat also at 320x640, 430x932 and 844x390. `keyboard` shortens the viewport to the space above
+an iPhone keyboard; it is not a real keyboard. Set `CAKE_VISUAL_PHONE_AUDIT=1` to print controls that are too
+small to tap, cut off, or a page that scrolls sideways.
+
 Useful deterministic controls include:
 
 - `--theme light|dark`
 - `--width` and `--height` for the Electron renderer or Chromium browser viewport
 - `--capture region|window` for Electron's scenario-owned region or full app content (browser scenarios always capture the full viewport). Full-window Electron captures composite the real captures of visible native WebContentsViews at their actual bounds and paint order, so embedded VS Code and Browser Mode are included.
 - `--capture native` (macOS) shows the separate capture window without focus and records it with `screencapture`, at display scale, including the native traffic lights that page captures omit. `title-bar-alignment` uses it to measure the shared title-bar center line; every state also asserts the mode switcher is centered on the window (±1px) and every title-bar control is a 28px square on that line. `title-bar-side-chats` shows the always-present Side chats menu empty (`empty`) and with an open side chat (`items`).
+- `--engine chromium|webkit` for browser scenarios. `CAKE_VISUAL_WEBKIT` names the `pw_run.sh` of an installed Playwright WebKit when this version's is missing.
+- `--no-touch` for a phone-sized browser scenario without a touch device profile
 - `--output <file.png>` or `--output-dir <directory>`
 
 By default, PNGs are written beneath `.visual-captures/`, which is ignored by Git. Use a tracked location only when intentionally creating a reviewed fixture or baseline.

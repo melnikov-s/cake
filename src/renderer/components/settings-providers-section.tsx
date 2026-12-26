@@ -65,10 +65,10 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
             const operation = providers.providerOperation(provider.key);
             return (
               <article
-                className="flex flex-wrap items-center justify-between gap-4 px-3.5 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-4 px-3.5 py-2.5 phone:gap-y-2"
                 key={provider.key}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3 phone:basis-full">
                   <span className="grid size-7 shrink-0 place-items-center rounded-sm border border-border bg-card text-xs font-bold text-accent">
                     {provider.name.slice(0, 1).toUpperCase()}
                   </span>
@@ -89,7 +89,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                     </small>
                   </span>
                 </div>
-                <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground phone:min-h-11 phone:min-w-0 phone:flex-1 phone:break-words">
                   <StatusDot
                     status={operation ? "running" : authenticated ? "complete" : "pending"}
                   />
@@ -103,7 +103,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                           : "Not connected"}
                   </span>
                 </span>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 phone:has-[small]:basis-full">
                   {authenticated ? (
                     authSource === "stored" || authSource === "runtime" ? (
                       <Button
@@ -117,7 +117,7 @@ export const SettingsProvidersSection = observer(function SettingsProvidersSecti
                       </Button>
                     ) : (
                       <small
-                        className="max-w-48 text-right text-xs text-muted-foreground"
+                        className="max-w-48 text-right text-xs text-muted-foreground phone:max-w-none phone:text-left"
                         title="Remove this credential from its environment or configuration source, then restart Cake."
                       >
                         Remove externally, then restart

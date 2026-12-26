@@ -4,13 +4,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { _electron as electron } from "../queued-electron.mjs";
-import { chromium, devices, type ElectronApplication } from "@playwright/test";
+import { chromium, devices, webkit, type ElectronApplication } from "@playwright/test";
 import {
   findBrowserVisualScenario,
   prepareBrowserVisual,
   seedBrowserVisual,
 } from "./browser-scenarios.ts";
 import type { VisualCaptureOptions } from "./arguments.ts";
+import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
 import { findVisualCaptureScenario } from "./scenarios.ts";
 
@@ -69,7 +70,8 @@ export async function captureVisual(
 
   try {
     if (browserScenario) {
-      await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
+      if (browserScenario.name === phoneScreensScenario.name) await seedPhoneScreens(paths);
+      else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);
       await mkdir(dirname(outputPath), { recursive: true });
       await writeFile(outputPath, png);
@@ -270,14 +272,20 @@ async function captureBrowserPage(
       );
       server.once("error", fail);
     });
-    const browser = await chromium.launch({ channel: "chromium-headless-shell" });
+    const browser =
+      options.engine === "webkit"
+        ? // An installed WebKit of another Playwright version, when this one's is missing.
+          await webkit.launch({ executablePath: process.env.CAKE_VISUAL_WEBKIT })
+        : await chromium.launch({ channel: "chromium-headless-shell" });
     try {
-      // Use a maintained Android profile, not a desktop UA with a narrow window.
+      // Use a maintained phone profile, not a desktop UA with a narrow window.
       // Overridden dimensions are CSS-pixel layout probes, not a claim about a physical S22.
       const phone = options.width <= 620 || (options.width <= 1000 && options.height <= 500);
       const context = await browser.newContext({
-        ...(phone
-          ? devices[options.width > options.height ? "Galaxy S24 landscape" : "Galaxy S24"]
+        ...(phone && options.touch
+          ? devices[
+              `${options.engine === "webkit" ? "iPhone 15" : "Galaxy S24"}${options.width > options.height ? " landscape" : ""}`
+            ]
           : {}),
         viewport: { width: options.width, height: options.height },
         colorScheme: options.theme,
