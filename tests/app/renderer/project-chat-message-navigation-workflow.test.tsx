@@ -75,6 +75,7 @@ it("jumps from Markdown in Project Chat to its exact assistant entry on an earli
         openSession={openSession}
         openExternalUrl={openExternalUrl}
         openSubagent={vi.fn()}
+        openTodo={vi.fn()}
       />,
     ),
   );
@@ -165,6 +166,7 @@ it("links a legacy reply without preview text to its original and keeps ordinary
         openSession={openSession}
         openExternalUrl={vi.fn()}
         openSubagent={vi.fn()}
+        openTodo={vi.fn()}
       />,
     ),
   );

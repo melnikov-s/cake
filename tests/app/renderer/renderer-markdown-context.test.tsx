@@ -76,6 +76,7 @@ function mountRoot(client: TestClientOverrides = {}) {
     openExternalUrl: vi.fn(),
     openSession: vi.fn(),
     openSubagent: vi.fn(),
+    openTodo: vi.fn(),
   };
   const view = render(<RendererRoot rootStore={fixture.root} variant="app" {...callbacks} />);
   return {
@@ -287,6 +288,7 @@ it("publishes intentional navigation capability changes instead of retaining sta
     openExternalUrl: vi.fn(),
     openSession: vi.fn(),
     openSubagent: vi.fn(),
+    openTodo: vi.fn(),
   };
   fixture.view.rerender(<RendererRoot rootStore={fixture.root} {...callbacks} />);
   expect(currentActions).not.toBe(actions);

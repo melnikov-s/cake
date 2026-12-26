@@ -47,6 +47,7 @@ function renderHintOverlayFinish() {
       openSubagent={(parent, handle, message) =>
         void fixture.root.navigationStore.openSubagentLink(parent, handle, message)
       }
+      openTodo={(id) => void fixture.root.navigationStore.openTodoLink(id)}
       openExternalUrl={(url) => void fixture.root.openExternalUrl(url)}
       openSession={(id, messageId, attachmentId) =>
         void fixture.root.navigationStore.openSessionLink(id, messageId, attachmentId)

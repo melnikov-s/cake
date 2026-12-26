@@ -356,6 +356,7 @@ const firstRun = Effect.gen(function* () {
       })),
     }),
   );
+  say("See [the item](cake://task/9).");
   yield* send(chat, "And a second one");
   const next = request();
   assertPrefix(hello, next);
@@ -367,6 +368,9 @@ const firstRun = Effect.gen(function* () {
   yield* chat.setThinkingLevel("high");
   yield* send(chat, "Think harder");
   assertPrefix(next, request());
+  // The user saw only the label, so the agent hears about the link once.
+  assert.match(lastUser(request()), /open nothing: "cake:\/\/task\/9"[\s\S]*Think harder$/);
+  assert.doesNotMatch(words((yield* chat.snapshot()).parts).join(), /open nothing/);
   assert.equal((yield* sources).length, 1);
   assert.equal((yield* chat.snapshot()).thinkingLevel, "high");
   step("reasoning keeps the session");
@@ -382,6 +386,7 @@ const firstRun = Effect.gen(function* () {
   const filed = (yield* saved).find(({ turnId, role }) => turnId === filedTurn && role === "user");
   const memory = yield* ChatMemoryStorage;
   assert.ok(filed);
+  assert.doesNotMatch(lastUser(request()), /open nothing/);
   const [topic] = yield* memory.subjects([filed.subjectId]);
   assert.equal(topic?.title, "Naming the release", JSON.stringify(request().messages.at(-1)));
   yield* reported;

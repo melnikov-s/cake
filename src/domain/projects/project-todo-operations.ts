@@ -22,6 +22,7 @@ import {
   projectTodoCompletionSummary,
   type ProjectTodoControl,
 } from "../../contracts/projects/project-todos";
+import { todoLink } from "../../contracts/conversations/cake-link";
 
 export function createProjectTodoRecommendationOperation(
   recommend: (
@@ -95,9 +96,10 @@ export function createProjectTodoOperations(
     input: Partial<ProjectTodoUpdate>,
     includeDetail: boolean | undefined,
     signal: AbortSignal,
-    created = false,
+    { created, linked = created }: { created?: boolean; linked?: boolean } = {},
   ) => ({
     ...(created ? { id: item.id } : null),
+    ...(linked ? { deepLink: todoLink(item.id) } : null),
     revision: item.revision,
     committed: true as const,
     needsAttention: Boolean(item.needsAttention),
@@ -151,12 +153,17 @@ export function createProjectTodoOperations(
       outputSchema: ProjectTodoList,
       examples: [{ input: {} }, { input: { state: "open", view: "reconciliation", limit: 50 } }],
       result:
-        "Bounded id/title/state/revision rows with attention flag/retained reason and pagination; reconciliation adds required work session lifecycle only.",
-      execute: async (input, context) =>
-        control.list(
-          await Schema.decodeUnknownPromise(ProjectTodoListInput)(input),
-          context.signal,
-        ),
+        "Bounded id/deepLink/title/state/revision rows with attention flag/retained reason and pagination; reconciliation adds required work session lifecycle only, without deepLink.",
+      async execute(input, context) {
+        const request = await Schema.decodeUnknownPromise(ProjectTodoListInput)(input);
+        const page = await control.list(request, context.signal);
+        // Reconciliation pages are long and for bookkeeping, not for showing to the user.
+        if (request.view === "reconciliation") return page;
+        return {
+          ...page,
+          items: page.items.map((item) => ({ ...item, deepLink: todoLink(item.id) })),
+        };
+      },
     },
     {
       command: "todos.read",
@@ -170,12 +177,12 @@ export function createProjectTodoOperations(
       outputSchema: ProjectTodoDetail,
       examples: [{ input: { id: "00000000-0000-4000-8000-000000000001" } }],
       result:
-        "Exact Latest update (description), stored status, attention, links, revision and canonical work session IDs with effective resolution.",
+        "deepLink, exact Latest update (description), stored status, attention, links, revision and canonical work session IDs with effective resolution.",
       async execute(input, context) {
         const { id } = await Schema.decodeUnknownPromise(
           Schema.Struct({ id: ProjectTodo.fields.id }),
         )(input);
-        return control.read(id, context.signal);
+        return { ...(await control.read(id, context.signal)), deepLink: todoLink(id) };
       },
     },
     {
@@ -202,7 +209,7 @@ export function createProjectTodoOperations(
           },
         },
       ],
-      result: "Committed new id/revision; detail only when requested.",
+      result: "Committed new id/deepLink/revision; detail only when requested.",
       async execute(input, context) {
         const parsed = await Schema.decodeUnknownPromise(
           Schema.Struct({ ...ProjectTodoCreate.fields, detail }),
@@ -212,7 +219,7 @@ export function createProjectTodoOperations(
           parsed,
           parsed.detail,
           context.signal,
-          true,
+          { created: true },
         );
       },
     },
@@ -236,7 +243,7 @@ export function createProjectTodoOperations(
         },
       ],
       result:
-        "Compact committed new revision, plus canonicalized or unexpected changes. Stale updates fail.",
+        "Compact committed new revision and deepLink, plus canonicalized or unexpected changes. Stale updates fail.",
       async execute(input, context) {
         const parsed = await Schema.decodeUnknownPromise(
           Schema.Struct({ ...ProjectTodoUpdate.fields, detail }),
@@ -246,6 +253,7 @@ export function createProjectTodoOperations(
           parsed,
           parsed.detail,
           context.signal,
+          { linked: true },
         );
       },
     },

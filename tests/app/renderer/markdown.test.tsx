@@ -141,6 +141,58 @@ describe("Markdown rendering integration", () => {
     );
   });
 
+  const todoId = "ed7e3267-19ed-4e44-8a9b-3c44dd8f790c";
+
+  it("opens a to-do link and shows a wrong Cake link as its plain label", async () => {
+    const openTodo = vi.fn();
+    using fixture = renderMarkdown(
+      [
+        `See [a to-do](cake://todo/${todoId}).`,
+        "Also [an **unknown** type](cake://task/9), [a short ID](cake://todo/ed7e3267), [`code`](cake:oops) and [a [nested] label](cake://task/9).",
+        "![A picture](cake://nowhere/1)",
+      ].join("\n\n"),
+      { actions: { openTodo } },
+    );
+    const link = screen.getByRole("link", { name: "a to-do" });
+    expect(link.getAttribute("href")).toBe(`cake://todo/${todoId}`);
+    await fixture.user.click(link);
+    expect(openTodo).toHaveBeenCalledExactlyOnceWith(todoId);
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(fixture.container.querySelector("img, [title^='Blocked']")).toBeNull();
+    expect(fixture.container.textContent).toContain(
+      "Also an unknown type, a short ID, code and a [nested] label.",
+    );
+    expect(fixture.container.textContent).toContain("A picture");
+    expect(fixture.container.textContent).not.toMatch(/blocked/i);
+  });
+
+  it("never shows a link as blocked while its address is still streaming", async () => {
+    const source = `See [a to-do](cake://todo/${todoId}) and [a site](https://example.com).`;
+    using fixture = renderMarkdown("See", { props: { streaming: true } });
+    for (let end = 4; end <= source.length; end++) {
+      await fixture.update(source.slice(0, end), { streaming: true });
+      expect(fixture.container.textContent, source.slice(0, end)).not.toMatch(/blocked/i);
+      const todo = screen.queryByRole("link", { name: "a to-do" });
+      expect(todo !== null, source.slice(0, end)).toBe(end > source.indexOf(") and"));
+    }
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("still refuses unsafe and unknown schemes, and says so", () => {
+    using fixture = renderMarkdown(
+      [
+        "[Script](javascript:alert%281%29)",
+        "[File](file:///private/notes.txt)",
+        "[Data](data:text/html,unsafe)",
+        "[Custom](custom:thing)",
+        "[Lookalike](cakes://todo/1)",
+      ].join("\n\n"),
+    );
+    expect(screen.queryAllByRole("link")).toEqual([]);
+    for (const label of ["Script", "File", "Data", "Custom", "Lookalike"])
+      expect(fixture.container.textContent).toContain(`${label} [blocked]`);
+  });
+
   it.each(["https", "http"])(
     "routes %s website links through the typed desktop boundary",
     async (scheme) => {

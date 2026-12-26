@@ -444,7 +444,10 @@ const ProjectTodoWorkSession = Schema.Struct({
   resolved: Schema.NullOr(Schema.Boolean),
   reason: Schema.optionalKey(Schema.String),
 });
+/** The `cake://todo/<id>` link that opens the item. */
+const deepLink = Schema.optionalKey(Schema.String);
 const ProjectTodoSummary = Schema.Struct({
+  deepLink,
   remainingWork: ProjectTodo.fields.remainingWork,
   id: identity,
   title: ProjectTodo.fields.title,
@@ -468,6 +471,7 @@ export const ProjectTodoList = Schema.Struct({
 export interface ProjectTodoList extends Schema.Schema.Type<typeof ProjectTodoList> {}
 export const ProjectTodoDetail = Schema.Struct({
   ...ProjectTodo.fields,
+  deepLink,
   sessions: Schema.Array(ProjectTodoWorkSession),
 });
 export interface ProjectTodoDetail extends Schema.Schema.Type<typeof ProjectTodoDetail> {}
@@ -480,6 +484,7 @@ export const ProjectTodoUpdates = Schema.Array(ProjectTodoUpdate).check(
 );
 export const ProjectTodoReceipt = Schema.Struct({
   id: Schema.optionalKey(identity),
+  deepLink,
   state: Schema.optionalKey(ProjectTodo.fields.state),
   revision,
   committed: Schema.Literal(true),

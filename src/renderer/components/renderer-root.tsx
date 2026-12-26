@@ -28,6 +28,7 @@ interface RendererRootProps {
   openExternalUrl(url: string): void;
   openSession(sessionId: string, messageId?: string, attachmentId?: string): void;
   openSubagent(parentSessionId: string, handleId: string, messageId?: string): void;
+  openTodo(todoId: string): void;
 }
 
 export const RendererRoot = observer(function RendererRoot({
@@ -37,6 +38,7 @@ export const RendererRoot = observer(function RendererRoot({
   openExternalUrl,
   openSession,
   openSubagent,
+  openTodo,
 }: RendererRootProps) {
   // Window capabilities stay stable; navigation/catalog state is read when used,
   // not observed here and broadcast through every conversation's Markdown context.
@@ -56,6 +58,7 @@ export const RendererRoot = observer(function RendererRoot({
       },
       openSession,
       openSubagent,
+      openTodo,
       sessionIds: () => [
         ...rootStore.sessionCatalogStore.authoritativeSessionIds,
         ...rootStore.props.projection.automations.unresolvedSessions.map((item) => item.sessionId),
@@ -89,7 +92,7 @@ export const RendererRoot = observer(function RendererRoot({
         />
       ),
     };
-  }, [rootStore, openExternalUrl, openSession, openSubagent]);
+  }, [rootStore, openExternalUrl, openSession, openSubagent, openTodo]);
   const filesystem = rootStore.client.filesystem;
   const inlineArtifacts = rootStore.inlineArtifactPreviewStore;
   const inlineWidgets = rootStore.inlineWidgetStore;

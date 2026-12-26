@@ -169,8 +169,14 @@ describe("Pele diagram boundary", () => {
     "//host/path",
     "https:\\evil.test",
     "java\nscript:bad",
+    "cake://task/9",
+    "cake://todo/9",
   ])("blocks navigation to %s", (href) => {
     expect(isDiagramHref(href)).toBe(false);
+  });
+
+  it("allows navigation to a to-do", () => {
+    expect(isDiagramHref("cake://todo/ed7e3267-19ed-4e44-8a9b-3c44dd8f790c")).toBe(true);
   });
 
   it("enforces source and edge limits", async () => {

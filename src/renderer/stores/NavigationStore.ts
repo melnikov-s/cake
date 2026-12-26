@@ -639,6 +639,28 @@ export class NavigationStore extends Store<{
     }
   }
 
+  /** A to-do link names no list. It opens where a click on that to-do's row would. */
+  async openTodoLink(todoId: string) {
+    const revision = ++this.sessionLinkRevision;
+    const home = this.props.cakeChat().registry.load(CAKE_CHAT_SESSION_ID);
+    const found = await home.todos.find(todoId);
+    // The user went elsewhere during the lookup.
+    if (this.signal.aborted || this.sessionLinkRevision !== revision) return;
+    if (!found) throw new Error("This to-do no longer exists.");
+    const { scope, item } = found;
+    // Cake Chat shows every list, so its reader stays there.
+    if (
+      !isCakeChatTodoScope(scope) &&
+      this.props.shell.activeConversation?.sessionId !== CAKE_CHAT_SESSION_ID
+    ) {
+      await this.openProjectChat(scope, todoId);
+      return;
+    }
+    home.todos.selectConversation(todoId, item, scope);
+    await this.openGlobalChat();
+    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+  }
+
   private reportChatOpenError(error: unknown, title: string, retry: () => Promise<boolean | void>) {
     if (this.signal.aborted) return;
     const described = describeError(error);

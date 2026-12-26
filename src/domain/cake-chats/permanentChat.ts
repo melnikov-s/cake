@@ -37,6 +37,7 @@ import {
   withChatContext,
   type ChatGuidance,
 } from "../../contracts/cake-chats/chat-context";
+import { brokenCakeLinks, brokenCakeLinksNote } from "../../contracts/conversations/cake-link";
 import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
 import {
   cakeDefaultModelConfiguration,
@@ -294,6 +295,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   let abandoned: ReadonlySet<string> = new Set();
   let contextWindow: number | undefined;
   const results = new Map<string, PiTurnResult>();
+  /** Links in replies that opened nothing for the user. The agent hears with the next message. */
+  const brokenLinks = new Set<string>();
   /** Sessions opened for this chat, including one that is still closing. */
   const sourceIds = new Set<string>();
   let wanted = yield* memory.chosenConfiguration(memoryScope);
@@ -764,6 +767,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         ...(changed ? [changed] : []),
         chatSubjectNote(view, yield* clock),
         ...(pending.length ? [chatNotesText(pending)] : []),
+        ...(brokenLinks.size ? [brokenCakeLinksNote([...brokenLinks])] : []),
       ],
       keys: pending.map(({ key }) => key),
     };
@@ -913,6 +917,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           yield* memory.saveGuidance(source.sessionId, added.told);
         }
         if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, item.turnId);
+        if (added.texts.length) brokenLinks.clear();
       }
       yield* Effect.tryPromise({
         try: async (signal) => runtime.onCakeChatInputConsumed?.(input.text, signal),
@@ -1034,6 +1039,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // Until here a stop ends the reply itself, because the new session may still be starting.
     if (continuing === reply) continuing = undefined;
     if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, turnId);
+    if (added.texts.length) brokenLinks.clear();
     yield* publish;
   }).pipe(
     Effect.catch((cause) =>
@@ -1204,6 +1210,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     continuing = undefined;
     // Text of an aborted reply counts only if the session handed it over on purpose.
     const result = outcome === "aborted" && !event.handedOver ? undefined : saved;
+    const broken = brokenCakeLinks(result?.text ?? "");
+    if (broken.length) {
+      for (const link of broken) brokenLinks.add(link);
+      yield* Effect.logWarning("A reply had Cake links that open nothing", {
+        address,
+        links: broken,
+      });
+    }
     const joined = [...running].flatMap(([id, item]) => (item.with === turnId ? [id] : []));
     for (const id of [turnId, ...joined]) {
       if (result) results.set(id, result);

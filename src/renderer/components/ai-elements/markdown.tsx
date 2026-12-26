@@ -30,20 +30,22 @@ import { supportsSyntaxHighlightLanguage, syntaxHighlighter } from "@/lib/syntax
 import { useEditorColorTheme } from "@/lib/resolved-color-theme";
 import { cn } from "@/lib/utils";
 import type { SourceLocation } from "../../../contracts/editor/source-location";
-import { parseSubagentLink, subagentLink } from "../../../contracts/subagents/subagent-reference";
+import { subagentLink } from "../../../contracts/subagents/subagent-reference";
 import {
   canvasLink,
   parseCanvasLink,
   type CanvasTarget,
 } from "../../../contracts/project-canvas/canvas-link";
-import { parseSessionLink, sessionLink } from "../../../contracts/conversations/message-reference";
+import { sessionLink } from "../../../contracts/conversations/message-reference";
+import { isCakeHref, parseCakeLink, todoLink } from "../../../contracts/conversations/cake-link";
+import { openCakeLink } from "../../lib/open-cake-link";
 import { parseSourceLocation } from "../../../utils/source-location";
 import { resolveSessionLinkReference } from "../../../contracts/project-sessions/session-reference";
 import { sessionDisplayId } from "../../lib/session-display-id";
 import { Link, type LinkProps } from "../ui/link";
 import { MarkdownTable } from "../ui/markdown-table";
 import { ModelReferenceChip, modelReferenceChipClassName } from "../ui/model-reference-chip";
-import { LinkIcon } from "../ui/icons";
+import { LinkIcon, TodoIcon } from "../ui/icons";
 import type { SessionPurpose } from "../../../contracts/project-sessions/session-purpose";
 import { SessionPurposeIndicator } from "../ui/session-purpose-indicator";
 import type { ModelReferenceSelection } from "../../../contracts/model-presets/cake-model-selection";
@@ -53,23 +55,13 @@ import { PeleDiagram } from "../pele-diagram";
 import { MarkdownImage } from "../markdown-image";
 import { MarkdownCodeBlock, streamingCodeMarker } from "./markdown-code-block";
 
-/** Matches web-style hrefs that must never be treated as workspace file paths. */
-const canvasPathPrefix = "/__cake_canvas__/";
-const canvasTargetFromHref = (href: string) =>
-  parseCanvasLink(
-    href.startsWith(canvasPathPrefix)
-      ? `cake://canvas/${href.slice(canvasPathPrefix.length)}`
-      : href,
-  );
-const canvasHref = (ref: string) => canvasPathPrefix + ref.slice("cake://canvas/".length);
 const bareCanvasReference =
   /(^|[\s(])(cake:\/\/canvas\/project-chat:[a-f0-9]{64}\/[a-f0-9-]{36}(?:@r[1-9][0-9]*)?)(?=$|[\s),.;!?])/g;
 
+/** Matches web-style hrefs that must never be treated as workspace file paths. */
 const nonPathHref = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const workspacePathPrefix = "/__cake_workspace__/";
-const sessionPathPrefix = "/__cake_session__/";
-const artifactPathPrefix = "/__cake_artifact__/";
-const subagentPathPrefix = "/__cake_subagent__/";
+const cakeLinkPathPrefix = "/__cake_link__/";
 const modelReferencePathPrefix = "/__cake_model_reference__/";
 const protectedMarkdown = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|!?\[[^\]]*\]\([^)]+\))/g;
 const bareSourceReference =
@@ -89,6 +81,7 @@ type MarkdownLinkActions = {
   openCanvas?(target: CanvasTarget): void;
   openSession(sessionId: string, messageId?: string, attachmentId?: string): void;
   openSubagent?(parentSessionId: string, handleId: string, messageId?: string): void;
+  openTodo?(todoId: string): void;
   sessionTitle?(sessionId: string): string | undefined;
   /** Exact source metadata, requested by structured cards only, not prose links. */
   lookupSessionSource?(
@@ -126,20 +119,54 @@ export function MarkdownLinkProvider({
   return <MarkdownLinkContext value={actions}>{children}</MarkdownLinkContext>;
 }
 
-function sessionTargetFromHref(href: string) {
-  return parseSessionLink(
-    href.startsWith(sessionPathPrefix)
-      ? `cake://session/${href.slice(sessionPathPrefix.length)}`
-      : href,
-  );
+function cakeLinkFromHref(href: string) {
+  if (!href.startsWith(cakeLinkPathPrefix)) return parseCakeLink(href);
+  try {
+    return parseCakeLink(decodeURIComponent(href.slice(cakeLinkPathPrefix.length)));
+  } catch {
+    return undefined;
+  }
 }
 
-function subagentTargetFromHref(href: string) {
-  return parseSubagentLink(
-    href.startsWith(subagentPathPrefix)
-      ? `cake://subagent/${href.slice(subagentPathPrefix.length)}`
-      : href,
-  );
+function artifactReferenceFromHref(href: string) {
+  const link = cakeLinkFromHref(href);
+  return link?.type === "artifact" ? link.reference : undefined;
+}
+
+type HtmlElement = NonNullable<ExtraProps["node"]>;
+
+/**
+ * Runs before the sanitizer, which refuses every `cake:` address. Links that open something pass
+ * it as an opaque path. A wrong Cake link is an agent's mistake, not a danger, so it becomes its
+ * label. So does a link whose address is still streaming. Other schemes stay with the sanitizer.
+ */
+function resolveCakeLinks() {
+  const resolve = (parent: Pick<HtmlElement, "children">) => {
+    parent.children = parent.children.map((node) => {
+      if (node.type !== "element") return node;
+      resolve(node);
+      const image = node.tagName === "img";
+      if (!image && node.tagName !== "a") return node;
+      const target = String(node.properties[image ? "src" : "href"] ?? "");
+      if (target !== "streamdown:incomplete-link") {
+        if (!isCakeHref(target)) return node;
+        if (parseCakeLink(target)) {
+          node.properties[image ? "src" : "href"] =
+            `${cakeLinkPathPrefix}${encodeURIComponent(target)}`;
+          return node;
+        }
+      }
+      return {
+        type: "element",
+        tagName: "span",
+        properties: {},
+        children: image
+          ? [{ type: "text", value: String(node.properties.alt || "Image") }]
+          : node.children,
+      } satisfies HtmlElement;
+    });
+  };
+  return resolve;
 }
 
 function sourceHref(reference: string) {
@@ -166,25 +193,6 @@ function workspaceImagePathFromSrc(src: string) {
     : undefined;
 }
 
-function artifactReferenceFromHref(href: string) {
-  try {
-    if (href.startsWith(artifactPathPrefix)) {
-      const reference = decodeURIComponent(href.slice(artifactPathPrefix.length));
-      return /^cake:\/\/artifact\/[A-Za-z0-9][A-Za-z0-9._:-]*(?:@r[1-9][0-9]*)?$/.test(reference)
-        ? reference
-        : undefined;
-    }
-    const url = new URL(href);
-    if (url.protocol !== "cake:" || url.hostname !== "artifact") return undefined;
-    const id = decodeURIComponent(url.pathname.slice(1));
-    return /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:@r[1-9][0-9]*)?$/.test(id)
-      ? `cake://artifact/${id}`
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** `file:///tmp/a.png` becomes `/tmp/a.png`; other targets are returned unchanged. */
 function localPathFromFileUrl(target: string) {
   if (!/^file:\/\//i.test(target)) return target;
@@ -198,7 +206,7 @@ function localPathFromFileUrl(target: string) {
   }
 }
 
-/** Makes Cake session links and workspace source references parseable and clickable. */
+/** Makes bare Cake references and workspace source references parseable and clickable. */
 function prepareMarkdownLinks(markdown: string, sourceLinks: boolean, workspaceImages: boolean) {
   return markdown
     .split(protectedMarkdown)
@@ -208,16 +216,7 @@ function prepareMarkdownLinks(markdown: string, sourceLinks: boolean, workspaceI
           /\]\(([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)$/,
           (match, target: string) => {
             if (target.startsWith(modelReferencePathPrefix)) return match;
-            if (canvasTargetFromHref(target)) return `](${canvasHref(target)})`;
-            const subagent = subagentTargetFromHref(target);
-            if (subagent)
-              return `](${subagentPathPrefix}${subagentLink(subagent.parentSessionId, subagent.handleId, subagent.messageId).slice("cake://subagent/".length)})`;
-            const session = sessionTargetFromHref(target);
-            if (session)
-              return `](${sessionPathPrefix}${sessionLink(session.sessionId, session.messageId, session.attachmentId).slice("cake://session/".length)})`;
-            const artifactReference = artifactReferenceFromHref(target);
-            if (artifactReference)
-              return `](${artifactPathPrefix}${encodeURIComponent(artifactReference)})`;
+            if (isCakeHref(target)) return match;
             // Streamdown blocks bare relative image URLs before our renderer sees
             // them. Rewrite local paths, including file: URLs for images, so
             // Cake's image reader can load them from anywhere on this host.
@@ -231,14 +230,11 @@ function prepareMarkdownLinks(markdown: string, sourceLinks: boolean, workspaceI
       }
       const withArtifacts = segment
         .replace(bareCanvasReference, (match, prefix: string, reference: string) =>
-          parseCanvasLink(reference)
-            ? `${prefix}[Project Canvas](${canvasHref(reference)})`
-            : match,
+          parseCanvasLink(reference) ? `${prefix}[Project Canvas](${reference})` : match,
         )
         .replace(
           bareArtifactReference,
-          (_match, prefix: string, reference: string) =>
-            `${prefix}[${reference}](${artifactPathPrefix}${encodeURIComponent(reference)})`,
+          (_match, prefix: string, reference: string) => `${prefix}[${reference}](${reference})`,
         );
       if (!sourceLinks) return withArtifacts;
       return withArtifacts.replace(
@@ -350,19 +346,19 @@ function linkAnchor(
   };
   delete props.node;
   const href = props.href;
-  const canvasTarget = href ? canvasTargetFromHref(href) : undefined;
-  if (canvasTarget)
+  const link = href ? cakeLinkFromHref(href) : undefined;
+  if (link?.type === "canvas")
     return (
       <Link
         {...props}
-        href={canvasLink(canvasTarget)}
+        href={canvasLink(link)}
         onClick={(event) => {
           event.preventDefault();
-          actions?.openCanvas?.(canvasTarget);
+          actions?.openCanvas?.(link);
         }}
       />
     );
-  const artifactReference = href ? artifactReferenceFromHref(href) : undefined;
+  const artifactReference = link?.type === "artifact" ? link.reference : undefined;
   // An icon action keeps its label and toolbar styling; the prose chip would add a second glyph.
   if (artifactReference && presentation === "icon" && actions?.openArtifact) {
     const { openArtifact } = actions;
@@ -382,9 +378,8 @@ function linkAnchor(
       artifactReference,
       props.children === artifactReference ? undefined : props.children,
     );
-  const subagent = href ? subagentTargetFromHref(href) : undefined;
-  if (subagent) {
-    const reference = subagentLink(subagent.parentSessionId, subagent.handleId, subagent.messageId);
+  if (link?.type === "subagent") {
+    const reference = subagentLink(link.parentSessionId, link.handleId, link.messageId);
     return (
       <Link
         {...props}
@@ -392,7 +387,7 @@ function linkAnchor(
         title={presentation === "icon" ? (props.title ?? reference) : reference}
         onClick={(event) => {
           event.preventDefault();
-          actions?.openSubagent?.(subagent.parentSessionId, subagent.handleId, subagent.messageId);
+          actions?.openSubagent?.(link.parentSessionId, link.handleId, link.messageId);
         }}
         showIcon={false}
       >
@@ -405,8 +400,55 @@ function linkAnchor(
       </Link>
     );
   }
-  const session = href ? sessionTargetFromHref(href) : undefined;
-  if (session) {
+  const chip = presentation === "chip";
+  const conversationClass = cn(
+    chip
+      ? [
+          modelReferenceChipClassName,
+          "mx-0.5 gap-1 align-[-0.125em] no-underline hover:bg-accent/20",
+        ]
+      : presentation === "icon"
+        ? undefined
+        : "block min-w-0 font-normal no-underline hover:underline",
+    props.className,
+  );
+  const conversationLabel = (label: ReactNode) =>
+    presentation === "icon" ? (
+      label
+    ) : (
+      <span className={chip ? "min-w-0 truncate" : "line-clamp-2 [overflow-wrap:anywhere]"}>
+        {label}
+      </span>
+    );
+  if (link?.type === "todo") {
+    const reference = todoLink(link.todoId);
+    return (
+      <Link
+        {...props}
+        href={reference}
+        title={
+          (presentation === "icon" ? props.title : undefined) ??
+          `${linkLabelText(props.children)}\n${reference}`
+        }
+        showIcon={false}
+        data-slot="todo-reference"
+        className={conversationClass}
+        onClick={(event) => {
+          event.preventDefault();
+          actions?.openTodo?.(link.todoId);
+        }}
+      >
+        {chip && (
+          <span className="inline-flex shrink-0 text-muted-foreground">
+            <TodoIcon size={12} />
+          </span>
+        )}
+        {conversationLabel(props.children)}
+      </Link>
+    );
+  }
+  if (link?.type === "session") {
+    const session = link;
     const ids = actions?.sessionIds?.() ?? [];
     const resolved = resolveSessionLinkReference(session.sessionId, ids);
     const sessionId = resolved.ok ? resolved.sessionId : session.sessionId;
@@ -432,7 +474,6 @@ function linkAnchor(
     const label = children.length === 1 ? displayLabel(children[0]) : props.children;
     const reference = sessionLink(sessionId, session.messageId, session.attachmentId);
     const labelText = linkLabelText(label);
-    const chip = presentation === "chip";
     // An icon link is an action whose glyph is its only label; a purpose glyph would be a second icon.
     const purpose =
       showSessionPurpose && presentation !== "icon"
@@ -448,17 +489,7 @@ function linkAnchor(
         }
         showIcon={false}
         data-slot="session-reference"
-        className={cn(
-          chip
-            ? [
-                modelReferenceChipClassName,
-                "mx-0.5 gap-1 align-[-0.125em] no-underline hover:bg-accent/20",
-              ]
-            : presentation === "icon"
-              ? undefined
-              : "block min-w-0 font-normal no-underline hover:underline",
-          props.className,
-        )}
+        className={conversationClass}
         onClick={(event) => {
           event.preventDefault();
           if (session.attachmentId)
@@ -472,13 +503,7 @@ function linkAnchor(
         ) : chip ? (
           <LinkIcon className="size-3 shrink-0 text-muted-foreground" />
         ) : null}
-        {presentation === "icon" ? (
-          label
-        ) : (
-          <span className={chip ? "min-w-0 truncate" : "line-clamp-2 [overflow-wrap:anywhere]"}>
-            {label}
-          </span>
-        )}
+        {conversationLabel(label)}
       </Link>
     );
   }
@@ -522,6 +547,7 @@ export const MarkdownLink = observer(function MarkdownLink({
     !onOpenSourceLocation ||
     !href ||
     !location ||
+    cakeLinkFromHref(href) ||
     (nonPathHref.test(href) && !href.startsWith(workspacePathPrefix))
   )
     return linkAnchor(allProps, actions, presentation, showSessionPurpose);
@@ -547,10 +573,10 @@ const configuredPlugins = {
 
 const codeLanguagePattern = /language-([^\s]+)/;
 const inlineElements = ["a", "code", "strong", "em", "del"];
+const { raw: htmlPlugin, ...safetyPlugins } = defaultRehypePlugins;
 // Without rehype-raw, authored HTML stays literal text.
-const htmlFreeRehypePlugins = Object.entries(defaultRehypePlugins)
-  .filter(([name]) => name !== "raw")
-  .map(([, plugin]) => plugin);
+const htmlFreeRehypePlugins = [resolveCakeLinks, ...Object.values(safetyPlugins)];
+const rehypePlugins = [...(htmlPlugin ? [htmlPlugin] : []), ...htmlFreeRehypePlugins];
 
 /**
  * Own fenced renderers here rather than through Streamdown's MarkdownCode:
@@ -810,31 +836,9 @@ function MarkdownRenderer({
     : deferredRenderedSource;
   const navigateDiagram = useCallback(
     (href: string) => {
-      const artifact = artifactReferenceFromHref(href);
-      if (artifact) {
-        linkActions?.openArtifact?.(artifact);
-        return;
-      }
-      const session = sessionTargetFromHref(href);
-      if (session) {
-        const resolved = resolveSessionLinkReference(
-          session.sessionId,
-          linkActions?.sessionIds?.() ?? [],
-        );
-        linkActions?.openSession(
-          resolved.ok ? resolved.sessionId : session.sessionId,
-          session.messageId,
-          session.attachmentId,
-        );
-        return;
-      }
-      const subagent = subagentTargetFromHref(href);
-      if (subagent) {
-        linkActions?.openSubagent?.(
-          subagent.parentSessionId,
-          subagent.handleId,
-          subagent.messageId,
-        );
+      const link = parseCakeLink(href);
+      if (link) {
+        if (linkActions) openCakeLink(link, linkActions);
         return;
       }
       const location = sourceReferenceFromHref(href);
@@ -910,10 +914,11 @@ function MarkdownRenderer({
         const src = props.src;
         const artifactReference = src ? artifactReferenceFromHref(src) : undefined;
         const workspacePath = src ? workspaceImagePathFromSrc(src) : undefined;
-        const attachment = src ? sessionTargetFromHref(src) : undefined;
-        const attachmentReference = attachment?.attachmentId
-          ? sessionLink(attachment.sessionId, undefined, attachment.attachmentId)
-          : undefined;
+        const link = src ? cakeLinkFromHref(src) : undefined;
+        const attachmentReference =
+          link?.type === "session" && link.attachmentId
+            ? sessionLink(link.sessionId, undefined, link.attachmentId)
+            : undefined;
         return (
           <MarkdownImage
             {...props}
@@ -948,7 +953,7 @@ function MarkdownRenderer({
           // One static block keeps the line breaks between flattened blocks as spaces.
           mode={inline ? "static" : "streaming"}
           {...(inline && { allowedElements: inlineElements, unwrapDisallowed: true })}
-          {...(omitHtml && { rehypePlugins: htmlFreeRehypePlugins })}
+          rehypePlugins={omitHtml ? htmlFreeRehypePlugins : rehypePlugins}
           parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocks}
           plugins={plugins}
           skipHtml

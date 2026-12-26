@@ -18,6 +18,7 @@ import { materializeBuiltinSkills } from "./builtin-skills";
 import { detectGitWorktree, worktreeSystemPrompt } from "./worktree-system-prompt";
 import { renderPromptTemplate } from "./prompt-template";
 import projectPromptTemplate from "./prompts/project.md?raw";
+import { cakeLinkForms } from "../../../contracts/conversations/cake-link";
 import commonPromptTemplate from "./prompts/common.md?raw";
 
 export interface AgentResourceOptions {
@@ -67,6 +68,7 @@ export async function prepareAgentResources(
       docs &&
         renderPromptTemplate(projectPromptTemplate, {
           commonPrompt: renderPromptTemplate(commonPromptTemplate, {
+            cakeLinkForms,
             settingsFilePolicy: "Never edit settings files.",
           }),
           cakeDocsDirectory: docs,

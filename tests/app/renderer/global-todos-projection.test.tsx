@@ -453,3 +453,44 @@ it("routes projected actions to the same original item and scope, including glob
     mutation: { _tag: "SetState", id: beta.id, expectedRevision: 4, state: "open" },
   });
 });
+
+it("opens to-do links where a click on the to-do would, open or done, and says when one is gone", async () => {
+  using f = setup();
+  const id = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+  const { navigationStore, appShellStore, cakeChatCollectionStore } = f.root;
+  const opened = () => appShellStore.activeConversation?.sessionId;
+
+  // Cake Chat shows every list, so its reader stays there.
+  for (const [index, title] of [
+    [2, "Improve navigation"],
+    [3, "Plan my week"],
+    [4, "Shipped"],
+  ] as const) {
+    await act(() => navigationStore.openTodoLink(id(index)));
+    expect(opened()).toBe(CAKE_CHAT_SESSION_ID);
+    await waitFor(() => expect(f.store.focusedItems.map((item) => item.title)).toEqual([title]));
+  }
+
+  await act(async () => {
+    await expect(navigationStore.openTodoLink(id(99))).rejects.toThrow(
+      "This to-do no longer exists.",
+    );
+  });
+  expect(f.store.focusedItems.map((item) => item.title)).toEqual(["Shipped"]);
+
+  // Another conversation goes to the chat that owns the to-do.
+  const projectTodos = cakeChatCollectionStore.registry.load(projectChat).todos;
+  act(() => navigationStore.selectProjectSession("alpha-session"));
+  await act(() => navigationStore.openTodoLink(id(1)));
+  expect(opened()).toBe(projectChat);
+  expect(projectTodos.focusedItems.map((item) => item.title)).toEqual(["Investigate startup"]);
+  await act(() => navigationStore.openTodoLink(id(3)));
+  expect(opened()).toBe(CAKE_CHAT_SESSION_ID);
+  expect(f.store.focusedItems.map((item) => item.title)).toEqual(["Plan my week"]);
+
+  // A list that cannot be read may hold it.
+  f.history.lookup.mockRejectedValueOnce(new Error("The archive is locked"));
+  await act(async () => {
+    await expect(navigationStore.openTodoLink(id(99))).rejects.toThrow("The archive is locked");
+  });
+});

@@ -203,6 +203,9 @@ export function renderArtifactReferences(
         openSubagent={() => {
           throw new Error("Unexpected subagent navigation");
         }}
+        openTodo={() => {
+          throw new Error("Unexpected to-do navigation");
+        }}
       />
     </>,
   );

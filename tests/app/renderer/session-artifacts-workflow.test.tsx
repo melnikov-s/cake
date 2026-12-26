@@ -192,6 +192,7 @@ function renderSessionArtifacts(
           openSubagent={(parent, handle, message) =>
             void fixture.root.navigationStore.openSubagentLink(parent, handle, message)
           }
+          openTodo={(id) => void fixture.root.navigationStore.openTodoLink(id)}
           openExternalUrl={(url) => void fixture.root.openExternalUrl(url)}
           openSession={(id, message, attachment) =>
             void fixture.root.navigationStore.openSessionLink(id, message, attachment)
@@ -997,6 +998,7 @@ it("does not load artifacts for unhydrated session identities restored from wind
       openSubagent={(parent, handle, message) =>
         void fixture.root.navigationStore.openSubagentLink(parent, handle, message)
       }
+      openTodo={(id) => void fixture.root.navigationStore.openTodoLink(id)}
       openExternalUrl={(url) => void fixture.root.openExternalUrl(url)}
       openSession={(id, message, attachment) =>
         void fixture.root.navigationStore.openSessionLink(id, message, attachment)

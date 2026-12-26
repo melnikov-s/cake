@@ -116,6 +116,7 @@ function renderResources(
         openExternalUrl={vi.fn()}
         openSession={vi.fn()}
         openSubagent={vi.fn()}
+        openTodo={vi.fn()}
       />
     </>,
   );

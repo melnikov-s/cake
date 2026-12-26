@@ -114,3 +114,40 @@ it("exposes and enforces actionable title limits on every title mutation tool", 
       );
   }
 });
+
+it("returns the link that opens a to-do, but not on long reconciliation pages", async () => {
+  const item = { ...fullProjectTodos().items[0]!, needsAttention: false };
+  const page = { items: [item], total: 1, offset: 0, nextOffset: null };
+  const todos = new CakeOperationRegistry(
+    createProjectTodoOperations({
+      select: unused,
+      list: async () => page,
+      read: async () => ({ ...item, sessions: [] }),
+      create: async () => item,
+      update: async () => item,
+      updateMany: async () => [item],
+    }),
+  );
+  const context = {
+    signal: new AbortController().signal,
+    toolCallId: "links",
+    runtime: {} as never,
+  };
+  const run = (command: string, input: object) =>
+    todos
+      .definitions()
+      .find((operation) => operation.command === command)!
+      .execute(input, context);
+  const deepLink = `cake://todo/${item.id}`;
+  const edit = { id: item.id, expectedRevision: 0 };
+  expect(await run("todos.create", { title: "New", description: "" })).toMatchObject({ deepLink });
+  expect(await run("todos.read", { id: item.id })).toMatchObject({ deepLink });
+  expect(await run("todos.update", edit)).toMatchObject({ deepLink });
+  expect(await run("todos.list", {})).toMatchObject({ items: [{ deepLink }] });
+  expect(JSON.stringify(await run("todos.list", { view: "reconciliation" }))).not.toContain(
+    deepLink,
+  );
+  expect(JSON.stringify(await run("todos.update-many", { updates: [edit] }))).not.toContain(
+    deepLink,
+  );
+});

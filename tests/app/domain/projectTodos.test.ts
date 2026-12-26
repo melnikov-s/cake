@@ -1056,6 +1056,7 @@ it("explains redundant state in compact update receipts", async () => {
     associations: [{ kind: "session", sessionId: "d857f23c", title: "Merge" }],
     completion: { revision: 1, by: "sessions" },
   };
+  const deepLink = `cake://todo/${done.id}`;
   const unused = async () => {
     throw new Error("Unused");
   };
@@ -1083,6 +1084,7 @@ it("explains redundant state in compact update receipts", async () => {
       context,
     ),
   ).toEqual({
+    deepLink,
     revision: 2,
     committed: true,
     needsAttention: false,
@@ -1091,6 +1093,7 @@ it("explains redundant state in compact update receipts", async () => {
   expect(
     await update?.execute({ id: done.id, expectedRevision: 0, state: "done" }, context),
   ).toEqual({
+    deepLink,
     revision: 1,
     committed: true,
     needsAttention: false,
@@ -1101,6 +1104,6 @@ it("explains redundant state in compact update receipts", async () => {
       { id: done.id, expectedRevision: 0, state: "done", title: "Agent completes" },
       context,
     ),
-  ).toEqual({ revision: 1, committed: true, needsAttention: false });
+  ).toEqual({ deepLink, revision: 1, committed: true, needsAttention: false });
   expect(update?.guidance?.join(" ")).toContain(PROJECT_TODO_AUTO_COMPLETION_RULE);
 });

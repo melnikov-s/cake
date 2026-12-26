@@ -309,6 +309,9 @@ async function mountDesktop(
             .openSubagentLink(parentSessionId, handleId, messageId)
             .catch(reportLinkError);
         },
+        openTodo: (todoId) => {
+          void rootStore.navigationStore.openTodoLink(todoId).catch(reportLinkError);
+        },
         openSession: (sessionId, messageId, attachmentId) => {
           void rootStore.navigationStore
             .openSessionLink(sessionId, messageId, attachmentId)

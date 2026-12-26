@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { parseCakeLink } from "../../contracts/conversations/cake-link";
 import {
   diagramSourceLimit,
   diagramTimeoutMs,
@@ -70,7 +71,8 @@ export function sanitizeDiagram(svg: string): string {
       "set",
       "use",
     ],
-    ALLOWED_URI_REGEXP: /^(?:https?:|cake:\/\/(?:session|subagent|artifact)\/|[^:]*$)/i,
+    // isDiagramHref below keeps only the Cake links that open something.
+    ALLOWED_URI_REGEXP: /^(?:https?:|cake:|[^:]*$)/i,
   });
   for (const element of fragment.querySelectorAll("*")) {
     for (const attribute of Array.from(element.attributes)) {
@@ -123,6 +125,7 @@ export function isDiagramHref(href: string) {
     !Array.from(href).some((character) => character.charCodeAt(0) <= 32 || character === "\\") &&
     !href.startsWith("//") &&
     (!/^[a-z][a-z0-9+.-]*:/i.test(href) ||
-      /^(?:https?:|cake:\/\/(?:session|subagent|artifact)\/)/i.test(href))
+      /^https?:/i.test(href) ||
+      parseCakeLink(href) !== undefined)
   );
 }

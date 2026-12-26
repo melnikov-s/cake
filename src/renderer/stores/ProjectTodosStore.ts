@@ -206,6 +206,27 @@ export class ProjectTodosStore extends Store<{
     const source = this.source;
     return [...(this.props.registeredLists?.() ?? []), ...(source ? [source] : [])];
   }
+  /** Finds a to-do, open or done, in every list this chat can show. */
+  async find(id: string): Promise<{ scope: string; item: ProjectTodo } | undefined> {
+    for (const { scope, owner } of this.allSources) {
+      const item = owner.todos.items.find((candidate) => candidate.id === id);
+      if (item) return { scope, item };
+    }
+    const client = ClientContext.consume(this)!.projectTodos;
+    const archives = await Promise.allSettled(
+      this.allSources
+        .filter(({ owner }) => owner.todos.archiveRevision)
+        .map(async ({ scope }) => {
+          const [item] = await client.lookup({ scope, ids: [id] }, { signal: this.signal });
+          return item && { scope, item };
+        }),
+    );
+    for (const result of archives)
+      if (result.status === "fulfilled" && result.value) return result.value;
+    // One unreadable list may hold it, so do not report it as gone.
+    for (const result of archives) if (result.status === "rejected") throw result.reason;
+    return undefined;
+  }
   get paneSources() {
     return this.allSources.filter(
       ({ owner }) => owner.todos.items.length > 0 || owner.todos.pendingReopens?.length,

@@ -5,6 +5,7 @@ import { createWorkspacePanelGeometryScenario } from "./workspace-panel-geometry
 import { createTodoResponseFocusScenario } from "./todo-response-focus";
 import { createTodoFocusDescriptionScenario } from "./todo-focus-description";
 import { createTodoInlineLabelsScenario } from "./todo-inline-labels";
+import { createTodoLinksScenario } from "./todo-links";
 import { createTodoResolvedSessionScenario } from "./todo-resolved-session";
 import { createServer } from "node:net";
 import { sideChatTabsScenario } from "./side-chat-tabs";
@@ -10792,6 +10793,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   globalChatTodos,
   createTodoResolvedSessionScenario(projectChatTodos),
   createInterfaceIconsScenario(projectChatTodos),
+  createTodoLinksScenario(projectChatTodos),
   projectChatAttention,
   projectChatAttentionResults,
   projectChatTaskRails,

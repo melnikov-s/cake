@@ -1,5 +1,6 @@
 import cakeChatPromptTemplate from "./prompts/cake-chat.md?raw";
 import commonPromptTemplate from "./prompts/common.md?raw";
+import { cakeLinkForms } from "../../../contracts/conversations/cake-link";
 import { renderPromptTemplate } from "./prompt-template";
 
 export const coordinatorSystemPrompt = (
@@ -9,6 +10,7 @@ export const coordinatorSystemPrompt = (
   global = false,
 ) => {
   const common = renderPromptTemplate(commonPromptTemplate, {
+    cakeLinkForms,
     settingsFilePolicy: global
       ? "Never edit Cake/Pi managed settings files or credentials; use supported controls. Ordinary external user configuration needs an explicit task and exact target authorization."
       : "Never edit settings files.",

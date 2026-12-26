@@ -219,6 +219,8 @@ root.render(
         void rootStore.navigationStore
           .openSubagentLink(parentSessionId, handleId, messageId)
           .catch(reportLinkError),
+      openTodo: (todoId) =>
+        void rootStore.navigationStore.openTodoLink(todoId).catch(reportLinkError),
       openSession: (id, messageId, attachmentId) =>
         void rootStore.navigationStore
           .openSessionLink(id, messageId, attachmentId)

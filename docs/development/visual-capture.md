@@ -38,6 +38,8 @@ Named scenarios define their own fixture, readiness checks, allowed states, inte
 message/attachment links in prose. Its `default`/`hover` states show link presentation;
 `message` reveals and marks an exact visible message, `original` opens a previous-branch
 Pi original, and `attachment` opens authorized vault text without adding it to agent context.
+`todo-links` shows to-do links in a Project Chat reply beside links that open nothing; its `open`, `done`
+and `missing` states follow them.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
 scripted turns. It shows the open topics (`default`), linked originals (`opened`), and closed topics (`resolved`).
 `topic-headings` replays a reply that left out its topic label: the named heading (`default`), its Scroll Navigator

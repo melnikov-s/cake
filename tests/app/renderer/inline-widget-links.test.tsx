@@ -15,6 +15,7 @@ function setup() {
     openArtifact: vi.fn(),
     openSession: vi.fn(),
     openSubagent: vi.fn(),
+    openTodo: vi.fn(),
     sessionIds: () => ["session-full-id"],
   };
   const content = (activeToken: string) => (
@@ -99,12 +100,16 @@ describe("inline widget link host binding", () => {
     expect(actions.openExternalUrl).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps Cake artifact, session, message and attachment navigation in the hosting view", () => {
+  it("keeps Cake artifact, to-do, session, message and attachment navigation in the hosting view", () => {
     const { actions, post, request } = setup();
     post(request("cake://artifact/report@r2"));
     post(request("cake://session/session-full-id?message=entry"));
+    post(request("cake://todo/ed7e3267-19ed-4e44-8a9b-3c44dd8f790c"));
     post(request("cake://session/session-full-id?attachment=00000000-0000-4000-8000-000000000003"));
     expect(actions.openArtifact).toHaveBeenCalledExactlyOnceWith("cake://artifact/report@r2");
+    expect(actions.openTodo).toHaveBeenCalledExactlyOnceWith(
+      "ed7e3267-19ed-4e44-8a9b-3c44dd8f790c",
+    );
     expect(actions.openSession.mock.calls).toEqual([
       ["session-full-id", "entry", undefined],
       ["session-full-id", undefined, "00000000-0000-4000-8000-000000000003"],
