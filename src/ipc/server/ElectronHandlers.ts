@@ -84,6 +84,10 @@ export const electronHandlers = ElectronRpc.of({
     withConnection((connectionId) =>
       Effect.flatMap(Electron, (service) => service.showProjectContextMenu(connectionId, request)),
     ),
+  "electron.show-browser-menu": (request) =>
+    withConnection((connectionId) =>
+      Effect.flatMap(Electron, (service) => service.showBrowserMenu(connectionId, request)),
+    ),
   "electron.set-fullscreen-surface-open": (request) =>
     withConnection((connectionId) =>
       Effect.flatMap(Electron, (service) =>

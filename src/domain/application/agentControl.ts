@@ -1,4 +1,5 @@
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
+import { canonicalBrowserFavorites } from "../../contracts/browser/browser-preferences";
 import { compareSessionPurposes } from "../../utils/session-summary-order";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import {
@@ -367,7 +368,13 @@ export const invoke: (
             return fail("Project path was not selected by the user");
           let settingsChanges: Partial<ProjectSettings> | undefined;
           if (changes) {
-            const { iconPath, ...rest } = changes;
+            const { iconPath, browserFavorites, ...plain } = changes;
+            const rest = {
+              ...plain,
+              ...(browserFavorites && {
+                browserFavorites: canonicalBrowserFavorites(browserFavorites),
+              }),
+            };
             if (iconPath === undefined) settingsChanges = rest;
             else {
               const icon = yield* readProjectIconFile(iconPath).pipe(Effect.result);
@@ -397,10 +404,12 @@ export const invoke: (
             command,
             scope: "project",
             projectPath: project.path,
-            settings: summarizeProjectIconSettings(
-              owner.snapshot().projects.find((item) => item.path === project.path)?.settings ??
-                defaultProjectSettings(),
-            ),
+            settings: summarizeProjectIconSettings({
+              browserDefaultUrl: "",
+              browserFavorites: [],
+              ...(owner.snapshot().projects.find((item) => item.path === project.path)?.settings ??
+                defaultProjectSettings()),
+            }),
           });
         }
         case "session-labels.list": {

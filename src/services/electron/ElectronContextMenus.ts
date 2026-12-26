@@ -10,6 +10,7 @@ import {
   type WebContents,
 } from "electron";
 import type { cakeRpcSuccessSchemas } from "../../contracts/application/cake-rpc-contract";
+import { browserMenuGroups } from "../../contracts/browser/browser-menu";
 import { sessionReviewMenuItems } from "../../contracts/application/session-review";
 import { ElectronError } from "../../contracts/desktop/electron-errors";
 import type { ElectronService } from "./Electron";
@@ -85,6 +86,7 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
     | "showComposerContextMenu"
     | "showSessionContextMenu"
     | "showProjectContextMenu"
+    | "showBrowserMenu"
   > = {
     showTranscriptSelectionContextMenu: Effect.fn("Electron.showTranscriptSelectionContextMenu")(
       function* (connectionId, request) {
@@ -365,6 +367,37 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
         });
       },
     ),
+    showBrowserMenu: Effect.fn("Electron.showBrowserMenu")(function* (connectionId, request) {
+      const sender = yield* Effect.try({
+        try: () => options.requireRendererConnection(connectionId),
+        catch: electronError,
+      });
+      const owner = BrowserWindow.fromWebContents(sender);
+      if (!owner) return {};
+      return yield* Effect.tryPromise({
+        try: () =>
+          new Promise<SuccessBrowserMenu>((resolve) => {
+            const template = browserMenuGroups(request.menu, request.projectName).flatMap(
+              (group, index): MenuItemConstructorOptions[] => [
+                ...(index ? [{ type: "separator" as const }] : []),
+                ...group.map(({ label, action, checked, disabled }) => ({
+                  label,
+                  enabled: !disabled,
+                  ...(checked === undefined ? null : { type: "checkbox" as const, checked }),
+                  click: () => resolve({ action }),
+                })),
+              ],
+            );
+            Menu.buildFromTemplate(template).popup({
+              window: owner,
+              x: request.x,
+              y: request.y,
+              callback: () => resolve({}),
+            });
+          }),
+        catch: electronError,
+      });
+    }),
   };
   return {
     operations,
@@ -434,4 +467,5 @@ type SuccessComposerMenu = {
   readonly action?: "insert-model" | "insert-session" | "move-draft";
 };
 type SuccessSessionMenu = (typeof cakeRpcSuccessSchemas)["show-session-context-menu"]["Type"];
+type SuccessBrowserMenu = (typeof cakeRpcSuccessSchemas)["show-browser-menu"]["Type"];
 type SuccessProjectMenu = (typeof cakeRpcSuccessSchemas)["show-project-context-menu"]["Type"];

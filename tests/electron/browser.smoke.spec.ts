@@ -190,7 +190,7 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     // Configure the project through the actual controlled Settings input before
     // creating a page, so no external network is needed for startup verification.
     await openProjectSettings(application, page, /^Open Project Chat for project$/);
-    const defaultUrl = page.getByRole("textbox", { name: "Browser default URL" });
+    const defaultUrl = page.getByRole("textbox", { name: "Home page" });
     await expect(defaultUrl).toHaveValue("");
     await defaultUrl.fill(origin);
     await expect(defaultUrl).toHaveValue(origin);
@@ -545,7 +545,7 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await expect(restoredAddress).toBeHidden();
     await expect.poll(browserState(`${origin}/changed-default`)).toBeUndefined();
     await openProjectSettings(application, restoredPage, /^Open Project Chat for project$/);
-    await expect(restoredPage.getByRole("textbox", { name: "Browser default URL" })).toHaveValue(
+    await expect(restoredPage.getByRole("textbox", { name: "Home page" })).toHaveValue(
       `${origin}/changed-default`,
     );
   } finally {

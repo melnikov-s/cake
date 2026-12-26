@@ -90,7 +90,7 @@ import { ProjectSessionConfiguration } from "../../services/project-sessions/Pro
 import * as projectSessionLifecycle from "./projectSessionLifecycle";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { browserStartupUrl } from "../../contracts/browser/browser-default-url";
+import { browserHomeUrl } from "../../contracts/browser/browser-address";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { MessageBoardStorage } from "../../services/storage/MessageBoardStorage";
@@ -1029,11 +1029,12 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
                 browser.value.enterProjectBrowser(
                   sessionId,
                   location.workingDirectory,
-                  browserStartupUrl(
+                  browserHomeUrl(
                     application
                       .snapshot()
                       .projects.find((project) => project.path === location.projectPath)?.settings
                       ?.browserDefaultUrl,
+                    application.snapshot().browserHomeUrl,
                   ),
                 ),
                 { signal },

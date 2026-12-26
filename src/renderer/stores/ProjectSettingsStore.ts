@@ -9,6 +9,8 @@ import { ProjectIdentityStore } from "./ProjectIdentityStore";
 import { validateSessionLabelName } from "../../utils/session-label-name";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
+import { browserHomeProblem, browserHomeUrl } from "../../contracts/browser/browser-address";
+import { BrowserPreferencesContext } from "./context/BrowserPreferencesContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 
 /** Owns the project-settings dialog draft and its serialized save workflow. */
@@ -51,10 +53,28 @@ export class ProjectSettingsStore extends Store {
     return Number.isInteger(seconds) && seconds >= 0 && seconds <= 86_400 ? seconds : undefined;
   }
 
+  private get savedHomeUrl() {
+    return (
+      (this.projectPath && this.projects.find(this.projectPath)?.settings.browserDefaultUrl) || ""
+    );
+  }
+
+  /** An address saved before addresses were checked stays until it is edited. */
+  get browserHomeProblem() {
+    const url = this.browserDefaultUrl.trim();
+    return url === this.savedHomeUrl ? undefined : browserHomeProblem(url);
+  }
+
+  /** What a blank home page uses. */
+  get inheritedHomeUrl() {
+    return browserHomeUrl(undefined, BrowserPreferencesContext.consume(this)!.homeUrl);
+  }
+
   get canSave() {
     return Boolean(
       this.projectPath &&
       this.worktreeCommandTimeoutSeconds !== undefined &&
+      !this.browserHomeProblem &&
       !this.saving &&
       this.identity.valid &&
       !this.identity.busy,

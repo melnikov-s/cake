@@ -30,6 +30,7 @@ import { CakeChatSettingsStore } from "./CakeChatSettingsStore";
 import { CakeChatOverlaySettingsStore } from "./CakeChatOverlaySettingsStore";
 import { CakePromptSettingsStore } from "./CakePromptSettingsStore";
 import { TodoListLayoutSettingsStore } from "./TodoListLayoutSettingsStore";
+import { BrowserPreferencesStore } from "./BrowserPreferencesStore";
 import { KeepAwakeSettingsStore } from "./KeepAwakeSettingsStore";
 import { SpeechCleanupSettingsStore } from "./SpeechCleanupSettingsStore";
 import { GlobalInstructionsStore } from "./GlobalInstructionsStore";
@@ -132,6 +133,9 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   }
   @child get todoList(): TodoListLayoutSettingsStore {
     return createStore(TodoListLayoutSettingsStore);
+  }
+  @child get browser(): BrowserPreferencesStore {
+    return createStore(BrowserPreferencesStore);
   }
   @child get keepAwake(): KeepAwakeSettingsStore {
     return createStore(KeepAwakeSettingsStore);
@@ -324,6 +328,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   applyApplicationState(revision: number, state: ApplicationState) {
     this.appearance.leftToolbar.applyApplicationState(revision, state);
     this.todoList.applyApplicationState(state);
+    this.browser.applyApplicationState(state);
     this.keepAwake.applyApplicationState(state);
     this.utilityModel.applyApplicationState(revision, state);
     this.nonChatModels.applyApplicationState(revision, state);

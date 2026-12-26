@@ -105,6 +105,7 @@ import { SubagentStorage } from "../../services/storage/SubagentStorage";
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import type { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
+import { browserHomeUrl } from "../../contracts/browser/browser-address";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
@@ -454,6 +455,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const browserRequest = async (
     operation: "enter" | "cdp" | "events",
     fields: {
+      startupUrl?: string;
       method?: string;
       params?: JsonObject;
       timeoutMs?: number;
@@ -481,9 +483,16 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     if (decoded.status === "failed") throw new Error(decoded.message);
     return decoded;
   };
+  const homeUrl = () => {
+    const state = application.snapshot();
+    return browserHomeUrl(
+      state.projects.find(({ path }) => path === project?.path)?.settings?.browserDefaultUrl,
+      state.browserHomeUrl,
+    );
+  };
   const browserControl: BrowserControl = {
     enter: async (signal) => {
-      const result = await browserRequest("enter", {}, signal);
+      const result = await browserRequest("enter", { startupUrl: homeUrl() }, signal);
       if (result.status !== "completed") throw new Error("Browser Mode is unavailable");
     },
     cdp: (method, params, signal, timeoutMs) =>

@@ -219,7 +219,9 @@ variants. Compose existing primitives before adding a genuinely new pattern.
   `default` heights with tactile active press feedback and subtle `shadow-2xs`
   elevation on solid and outline variants) and `IconButton` (28px square toolbar
   target) for icon-only actions with an accessible name and tooltip. Destructive
-  styling communicates a destructive operation, not general prominence.
+  styling communicates a destructive operation, not general prominence. A native
+  browser page paints over HTML: beside one, set `tooltipPlacement="above"`, use
+  native menus, and expand content in place rather than in a popover.
 - **Navigation:** Use `NavItem` and `SessionListItem` for macOS source-list rows
   with compact vertical rhythm, persistent selection fill (`sidebar-active`),
   subtle hover highlights (`sidebar-hover`), metadata, and trailing actions.

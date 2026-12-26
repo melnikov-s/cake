@@ -18,6 +18,7 @@ import { keepAwakeText } from "../../../src/contracts/application/keep-awake";
 import type { CakeEvent } from "../../../src/contracts/application/cake-rpc-contract";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
 import * as application from "../../../src/domain/application/application";
+import * as browserPreferences from "../../../src/domain/browser/browserPreferences";
 import * as backendSettings from "../../../src/domain/application/agentSettings";
 import { createCakeSettingsOperations } from "../../../src/domain/application/cake-settings-operations";
 import { withChatContextLimit } from "../../../src/domain/cake-chats/cake-chat-context-limit-setting";
@@ -104,6 +105,8 @@ async function fixture() {
           runtime.runPromise(application.setTodoListLayout(layout), options),
         setPostProcessPromptsOnSend: (enabled, options) =>
           runtime.runPromise(application.setPostProcessPromptsOnSend(enabled), options),
+        changeBrowserPreferences: (change, options) =>
+          runtime.runPromise(browserPreferences.change(change), options),
         setKeepAwakeWhileAgentsWork: (enabled, options) =>
           runtime.runPromise(application.setKeepAwakeWhileAgentsWork(enabled), options),
         setDictationCleanupMinimumCharacters: (minimum, options) =>
@@ -253,6 +256,45 @@ describe("settings catalog through the cake tool", () => {
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     expect(await h.call("settings.get", { key })).toMatchObject({ value: true });
     await expect(h.call("settings.update", { key, value: "off" })).rejects.toThrow();
+  });
+
+  it("shares the browser home page and favorites between tools, Settings and open windows", async () => {
+    await using h = await fixture();
+    const home = "browser.homePage";
+    const favorites = "browser.favorites";
+    expect(await h.call("settings.get", { key: home })).toMatchObject({ value: "", default: "" });
+    expect(await h.call("settings.get", { key: favorites })).toMatchObject({ value: [] });
+    render(<SettingsPage settings={h.settings} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "favorites");
+    await user.click(screen.getByRole("button", { name: "Home page" }));
+    const input = screen.getByRole("textbox", { name: "Home page" });
+    await h.call("settings.update", { key: home, value: "https://tool.example/" });
+    await waitFor(() => expect(input).toHaveProperty("value", "https://tool.example/"));
+
+    await user.clear(input);
+    await user.type(input, "javascript:alert(1){Enter}");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The browser cannot open javascript: links.",
+    );
+    expect(h.saved().browserHomeUrl).toBe("https://tool.example/");
+    await user.clear(input);
+    await user.type(input, "localhost:3000{Enter}");
+    await waitFor(() => expect(h.saved().browserHomeUrl).toBe("localhost:3000"));
+    expect(await h.call("settings.get", { key: home })).toMatchObject({ value: "localhost:3000" });
+
+    const value = [{ name: "Excalidraw", url: "https://excalidraw.com/" }];
+    await h.call("settings.update", { key: favorites, value });
+    await waitFor(() => expect(h.settings.browser.favorites).toEqual(value));
+    expect(await h.call("settings.get", { key: favorites })).toMatchObject({ value });
+    for (const invalid of [
+      [{ name: "", url: "https://excalidraw.com/" }],
+      [{ name: "Script", url: "javascript:alert(1)" }],
+      [...value, { name: "Again", url: "https://excalidraw.com" }],
+    ])
+      await expect(h.call("settings.update", { key: favorites, value: invalid })).rejects.toThrow();
+    await expect(h.call("settings.update", { key: home, value: "foo://bar" })).rejects.toThrow();
+    expect(h.saved()).toMatchObject({ browserFavorites: value, browserHomeUrl: "localhost:3000" });
   });
 
   it("shares the cleanup minimum between tools, UI and persistence without changing the prompt", async () => {

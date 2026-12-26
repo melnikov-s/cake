@@ -47,7 +47,7 @@ import {
   defaultApplicationState,
   defaultProjectSettings,
 } from "../../../../src/contracts/application/application-data";
-import { browserStartupUrl } from "../../../../src/contracts/browser/browser-default-url";
+import { browserHomeUrl } from "../../../../src/contracts/browser/browser-address";
 import { ApplicationState } from "../../../../src/services/storage/ApplicationState";
 import { defaultCakeChatPreferences } from "../../../../src/contracts/cake-chats/cake-chat-preferences";
 import { updateNonChatModelPreference } from "../../../../src/domain/model-preferences/non-chat-model-preferences";
@@ -375,8 +375,9 @@ describe("ApplicationStorage", () => {
             "http://localhost:5173/",
           );
           assert.equal(
-            browserStartupUrl(
+            browserHomeUrl(
               restored.find((p) => p.path === "/unset")?.settings?.browserDefaultUrl,
+              undefined,
             ),
             "https://www.google.com/",
           );
@@ -390,7 +391,10 @@ describe("ApplicationStorage", () => {
           const cleared = yield* readAfterRestart.pipe(Effect.provide(owner, { local: true }));
           assert.equal(cleared.find((p) => p.path === "/one")?.settings?.browserDefaultUrl, "");
           assert.equal(
-            browserStartupUrl(cleared.find((p) => p.path === "/one")?.settings?.browserDefaultUrl),
+            browserHomeUrl(
+              cleared.find((p) => p.path === "/one")?.settings?.browserDefaultUrl,
+              undefined,
+            ),
             "https://www.google.com/",
           );
           assert.equal(
@@ -422,6 +426,8 @@ describe("ApplicationStorage", () => {
               worktreeLanding: "pull-request",
               customInstructions: "Coding session guidance.",
               projectChatInstructions: "Project Chat guidance.",
+              browserDefaultUrl: "https://project.example/",
+              browserFavorites: [{ name: "Local app", url: "http://localhost:5173/" }],
               icon: { mimeType: "image/png", data: "aWNvbg==" },
             });
             yield* projectChatInstructions.update({
@@ -445,6 +451,12 @@ describe("ApplicationStorage", () => {
             const preset = presets.presets[0];
             assert.ok(preset);
             const updates: SettingsUpdateInput[] = [
+              { key: "execution.keepAwakeWhileAgentsWork", value: false },
+              { key: "browser.homePage", value: "localhost:3000" },
+              {
+                key: "browser.favorites",
+                value: [{ name: "Excalidraw", url: "https://excalidraw.com/" }],
+              },
               { key: "appearance.todoListLayout", value: "project" },
               { key: "appearance.leftToolbar.autoHide", value: true },
               { key: "appearance.leftToolbar.layout", value: "slim" },

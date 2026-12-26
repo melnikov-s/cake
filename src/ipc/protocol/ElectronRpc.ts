@@ -27,6 +27,7 @@ type ElectronOperation = keyof Pick<
   | "show-composer-context-menu"
   | "show-session-context-menu"
   | "show-project-context-menu"
+  | "show-browser-menu"
   | "set-fullscreen-surface-open"
 >;
 
@@ -57,6 +58,7 @@ export const ElectronRpc = RpcGroup.make(
   electronRpc("show-composer-context-menu"),
   electronRpc("show-session-context-menu"),
   electronRpc("show-project-context-menu"),
+  electronRpc("show-browser-menu"),
   electronRpc("set-fullscreen-surface-open"),
   Rpc.make("electron.observeSurfaceEvents", { success: surfaceEventSchema, stream: true }),
 );

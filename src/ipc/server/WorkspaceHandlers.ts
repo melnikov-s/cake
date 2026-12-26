@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { ApplicationState } from "../../contracts/application/application-data";
 import { ProjectError } from "../../contracts/projects/project-error";
 import * as application from "../../domain/application/application";
+import * as browserPreferences from "../../domain/browser/browserPreferences";
 import { postProcessPrompt } from "../../domain/application/postProcessPrompt";
 import { postProcessDictation } from "../../domain/dictation/post-process";
 import * as projects from "../../domain/projects/projects";
@@ -41,6 +42,8 @@ export const workspaceHandlers = WorkspaceRpc.of({
       "setDictationCleanupMinimumCharacters",
       application.setDictationCleanupMinimumCharacters(minimumCharacters),
     ),
+  "workspaces.change-browser-preferences": ({ change }) =>
+    settingsResult("changeBrowserPreferences", browserPreferences.change(change)),
   "workspaces.set-todo-list-layout": ({ layout }) =>
     settingsResult("setTodoListLayout", application.setTodoListLayout(layout)),
   "workspaces.set-left-toolbar-preferences": (change) =>

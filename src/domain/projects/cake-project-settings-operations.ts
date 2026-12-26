@@ -3,6 +3,7 @@ import { type JsonObject } from "../../contracts/serialization/json-contract";
 import {
   CurrentProjectSettingsGetInput,
   CurrentProjectSettingsUpdateInput,
+  projectBrowserGuidance,
   projectIconPathGuidance,
 } from "../../contracts/projects/project-settings-schema";
 
@@ -41,6 +42,7 @@ export function createAgentProjectSettingsOperations(
         "Call project.settings.get before updating the Project. Unspecified settings remain unchanged.",
         "customInstructions: coding sessions. projectChatInstructions: permanent chat. Never move text without authorization; verify afterward.",
         projectIconPathGuidance,
+        projectBrowserGuidance,
         "For Project Chat guidance prefer settings.project-chat.get/update: explicit registered project identity, exact expectedInstructions, and conflict-safe persistence. Never fall back silently to shared settings.cake-chat.update.",
         "This singular project.* operation always targets the calling Project and never accepts a project path.",
       ],

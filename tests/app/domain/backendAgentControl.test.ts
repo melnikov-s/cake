@@ -2508,6 +2508,27 @@ it.effect("executes settings, label lifecycle, and authoritative inspection with
         projectChatInstructions: "Chat-owned",
       },
     });
+    expect(yield* f.call("project.settings.get", {})).toMatchObject({
+      settings: { browserDefaultUrl: "", browserFavorites: [] },
+    });
+    yield* f.call("project.settings.update", {
+      changes: {
+        browserDefaultUrl: "localhost:3000",
+        browserFavorites: [{ name: "Excalidraw", url: "excalidraw.com" }],
+      },
+    });
+    for (const [setting, value] of [
+      ["browserDefaultUrl", "javascript:alert(1)"],
+      ["browserFavorites", [{ name: "Mail", url: "mailto:me@example.com" }]],
+    ] as const)
+      yield* Effect.flip(f.direct("project.settings.update", { changes: { [setting]: value } }));
+    expect(yield* f.call("project.settings.get", {})).toMatchObject({
+      settings: {
+        browserDefaultUrl: "localhost:3000",
+        browserFavorites: [{ name: "Excalidraw", url: "http://excalidraw.com/" }],
+        customInstructions: "Updated coding only",
+      },
+    });
     // Cake Chat's explicitly targeted writer accepts every worktree setting and patches only them.
     yield* f.call("projects.settings.update", {
       projectPath: "/project",

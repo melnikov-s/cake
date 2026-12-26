@@ -1,7 +1,13 @@
 /** @vitest-environment jsdom */
-import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+  type ApplicationState,
+  type ProjectSettings,
+} from "../../../src/contracts/application/application-data";
+import type { BrowserMenuAction } from "../../../src/contracts/browser/browser-menu";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -104,6 +110,21 @@ function renderBrowser(
       // Native events enter the same real workbench routing used by application-events.ts.
       act(() => fixture.root.projectWorkbenchStore.receive(event));
     },
+    /** State the window follows, as after a change here, in another window or by an agent. */
+    applyPreferences(preferences: Pick<ApplicationState, "browserHomeUrl" | "browserFavorites">) {
+      act(() =>
+        fixture.root.settingsStore.applyApplicationState(1, {
+          ...defaultApplicationState(),
+          ...preferences,
+        }),
+      );
+    },
+    setProjectSettings(settings: Partial<ProjectSettings>) {
+      act(() => {
+        const project = fixture.root.projectCatalogStore.find("/project")!;
+        project.settings = { ...project.settings, ...settings };
+      });
+    },
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();
@@ -144,6 +165,151 @@ describe("Browser workspace workflow", () => {
     await waitFor(() => expect(address().value).toBe(ready.url));
     expect(open).toHaveBeenCalledTimes(2);
     expect(open.mock.calls.every(([, url]) => url === undefined)).toBe(true);
+  });
+
+  it("starts at the home page for all projects unless the project has its own, and Home returns there", async () => {
+    const open = vi.fn<Client["browser"]["open"]>(async () => ready);
+    const navigate = vi.fn<Client["browser"]["navigate"]>(async (_id, url) => ({ ...ready, url }));
+    using fixture = renderBrowser({ browser: { open, navigate } });
+    fixture.applyPreferences({ browserHomeUrl: "https://all.example/" });
+    await fixture.user.click(screen.getByRole("button", { name: "Browser" }));
+    await waitFor(() => expect(address().value).toBe(ready.url));
+    expect(open).toHaveBeenLastCalledWith(
+      sessionId,
+      undefined,
+      expect.objectContaining({ startupUrl: "https://all.example/" }),
+    );
+    await fixture.user.click(screen.getByRole("button", { name: "Home" }));
+    await waitFor(() => expect(address().value).toBe("https://all.example/"));
+    fixture.setProjectSettings({ browserDefaultUrl: "https://project.example/" });
+    // Changing the home page leaves the open page alone.
+    expect(navigate).toHaveBeenCalledTimes(1);
+    await fixture.user.click(screen.getByRole("button", { name: "Home" }));
+    await waitFor(() => expect(address().value).toBe("https://project.example/"));
+  });
+
+  it("adds the page to a list, opens favorites from both, and renames, moves and removes them", async () => {
+    const navigate = vi.fn<Client["browser"]["navigate"]>(async (_id, url) => ({ ...ready, url }));
+    const change = vi.fn<Client["workspaces"]["changeBrowserPreferences"]>(async () =>
+      defaultApplicationState(),
+    );
+    const menu = vi.fn<Client["electron"]["showBrowserMenu"]>();
+    using fixture = renderBrowser({
+      browser: { navigate },
+      workspaces: { changeBrowserPreferences: change },
+      electron: { showBrowserMenu: menu },
+    });
+    await fixture.user.click(screen.getByRole("button", { name: "Browser" }));
+    await waitFor(() => expect(address().value).toBe(ready.url));
+    expect(screen.queryByRole("list", { name: "Favorites" })).toBeNull();
+
+    menu.mockResolvedValueOnce("favorite-project");
+    await fixture.user.click(
+      screen.getByRole("button", { name: "Add to favorites or set as home page" }),
+    );
+    expect(menu.mock.calls[0]![0]).toMatchObject({
+      projectName: "Project",
+      menu: { _tag: "Page", favorite: { allProjects: false, project: false } },
+    });
+    await waitFor(() =>
+      expect(change.mock.calls[0]?.[0]).toEqual({
+        _tag: "AddFavorite",
+        scope: "/project",
+        favorite: { name: "Local app", url: ready.url },
+      }),
+    );
+
+    fixture.applyPreferences({
+      browserFavorites: [
+        { name: "Excalidraw", url: "https://excalidraw.com/" },
+        { name: "Docs", url: "https://docs.example/" },
+      ],
+    });
+    fixture.setProjectSettings({ browserFavorites: [{ name: "Local app", url: ready.url }] });
+    const bar = within(screen.getByRole("list", { name: "Favorites" }));
+    expect(bar.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Excalidraw, All projects",
+      "Docs, All projects",
+      "Local app, Project",
+    ]);
+    menu.mockResolvedValueOnce("home-all-projects");
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Home" }));
+    await waitFor(() =>
+      expect(change.mock.calls[1]?.[0]).toEqual({ _tag: "SetHome", scope: null, url: ready.url }),
+    );
+    await fixture.user.click(bar.getByRole("button", { name: "Excalidraw, All projects" }));
+    await waitFor(() => expect(address().value).toBe("https://excalidraw.com/"));
+
+    const choose = async (name: string, action: BrowserMenuAction) => {
+      menu.mockResolvedValueOnce(action);
+      fireEvent.contextMenu(bar.getByRole("button", { name }));
+      await act(async () => undefined);
+    };
+    await choose("Excalidraw, All projects", "move-scope");
+    expect(change.mock.lastCall?.[0]).toEqual({
+      _tag: "MoveFavorite",
+      scope: null,
+      url: "https://excalidraw.com/",
+      to: "/project",
+      index: 1,
+    });
+    await choose("Docs, All projects", "move-left");
+    expect(change.mock.lastCall?.[0]).toMatchObject({ _tag: "MoveFavorite", to: null, index: 0 });
+    await choose("Local app, Project", "remove");
+    expect(change.mock.lastCall?.[0]).toMatchObject({ _tag: "RemoveFavorite", scope: "/project" });
+    await choose("Docs, All projects", "rename");
+    const name = await screen.findByRole("textbox", { name: "Name for Docs" });
+    await fixture.user.clear(name);
+    await fixture.user.type(name, "Handbook{Enter}");
+    expect(change.mock.lastCall?.[0]).toEqual({
+      _tag: "RenameFavorite",
+      scope: null,
+      url: "https://docs.example/",
+      name: "Handbook",
+    });
+    expect(screen.queryByRole("textbox", { name: "Name for Docs" })).toBeNull();
+  });
+
+  it("opens a favorite after the home page could not load", async () => {
+    const open = vi
+      .fn<Client["browser"]["open"]>()
+      .mockRejectedValueOnce(new Error("ERR_CONNECTION_REFUSED"))
+      .mockImplementationOnce(async (_id, url) => ({ ...ready, url: url! }));
+    const updateBounds = async () => ({ ...ready, url: "https://docs.example/" });
+    using fixture = renderBrowser({ browser: { open, updateBounds } });
+    fixture.applyPreferences({
+      browserFavorites: [{ name: "Docs", url: "https://docs.example/" }],
+    });
+    await fixture.user.click(screen.getByRole("button", { name: "Browser" }));
+    expect(await screen.findByText("ERR_CONNECTION_REFUSED")).toBeDefined();
+    await fixture.user.click(screen.getByRole("button", { name: "Docs, All projects" }));
+    await waitFor(() => expect(address().value).toBe("https://docs.example/"));
+    expect(screen.queryByText("ERR_CONNECTION_REFUSED")).toBeNull();
+  });
+
+  it("saves a backend preview by its lasting address", async () => {
+    const navigate = vi.fn<Client["browser"]["navigate"]>(async (_id, url) => ({ ...ready, url }));
+    const change = vi.fn<Client["workspaces"]["changeBrowserPreferences"]>(async () =>
+      defaultApplicationState(),
+    );
+    using fixture = renderBrowser({
+      browser: { navigate, preview: async () => "http://preview-1.localhost:4500/" },
+      workspaces: { changeBrowserPreferences: change },
+      electron: { showBrowserMenu: async () => "favorite-all-projects" },
+    });
+    await fixture.user.click(screen.getByRole("button", { name: "Browser" }));
+    await waitFor(() => expect(address().value).toBe(ready.url));
+    await fixture.user.clear(address());
+    await fixture.user.type(address(), "backend://localhost:5173/settings{Enter}");
+    await waitFor(() => expect(address().value).toBe("http://preview-1.localhost:4500/settings"));
+    await fixture.user.click(
+      screen.getByRole("button", { name: "Add to favorites or set as home page" }),
+    );
+    await waitFor(() =>
+      expect(change.mock.calls[0]?.[0]).toMatchObject({
+        favorite: { url: "backend://localhost:5173/settings" },
+      }),
+    );
   });
 
   it("uses each selected project's own default URL", async () => {

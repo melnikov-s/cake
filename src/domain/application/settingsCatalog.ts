@@ -52,6 +52,8 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { PiSettings } from "../../services/pi/PiSettings";
 import { toJsonValue } from "../../utils/to-json-value";
 import * as application from "./application";
+import * as browserPreferences from "../browser/browserPreferences";
+import { BrowserFavorites, BrowserHomeAddress } from "../../contracts/browser/browser-preferences";
 import * as piSettings from "./piSettings";
 import * as modelPresets from "../model-presets/modelPresets";
 import { updateNonChatModelPreference } from "../model-preferences/non-chat-model-preferences";
@@ -100,6 +102,10 @@ function applicationValue(state: ApplicationStateValue, key: string) {
   switch (key) {
     case "execution.keepAwakeWhileAgentsWork":
       return state.keepAwakeWhileAgentsWork;
+    case "browser.homePage":
+      return state.browserHomeUrl ?? "";
+    case "browser.favorites":
+      return state.browserFavorites ?? [];
     case "appearance.todoListLayout":
       return state.todoListLayout ?? DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
@@ -148,6 +154,10 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
   switch (key) {
     case "execution.keepAwakeWhileAgentsWork":
       return true;
+    case "browser.homePage":
+      return "";
+    case "browser.favorites":
+      return [];
     case "appearance.todoListLayout":
       return DEFAULT_TODO_LIST_LAYOUT;
     case "appearance.leftToolbar.autoHide":
@@ -296,6 +306,16 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
   switch (key) {
     case "execution.keepAwakeWhileAgentsWork":
       yield* application.setKeepAwakeWhileAgentsWork(yield* typed(Schema.Boolean, key, value));
+      return;
+    case "browser.homePage":
+      yield* browserPreferences.change({
+        _tag: "SetHome",
+        scope: null,
+        url: yield* typed(BrowserHomeAddress, key, value),
+      });
+      return;
+    case "browser.favorites":
+      yield* browserPreferences.setFavorites(yield* typed(BrowserFavorites, key, value));
       return;
     case "appearance.todoListLayout":
       yield* application.setTodoListLayout(yield* typed(TodoListLayout, key, value));

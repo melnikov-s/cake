@@ -12,6 +12,7 @@ import {
 import {
   ProjectSettingsGetInput,
   ProjectSettingsUpdateInput,
+  projectBrowserGuidance,
   projectIconPathGuidance,
 } from "../../contracts/projects/project-settings-schema";
 
@@ -150,6 +151,7 @@ export function createCakeChatProjectOperations(
         "worktreeCreateCommand checks out {branchName}; setup commands run afterward. Empty create/remove uses git worktree. Timeout 0 waits indefinitely. worktreeLanding: merge or pull-request.",
         "customInstructions is for coding sessions; projectChatInstructions for permanent Project Chat. Never move or swap text without authorization. Use settings.project-chat.get/update for expectedInstructions checks.",
         projectIconPathGuidance,
+        projectBrowserGuidance,
         projectSettingsScope,
       ],
       inputSchema: ProjectSettingsUpdateInput,

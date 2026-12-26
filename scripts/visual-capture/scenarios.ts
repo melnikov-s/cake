@@ -20,6 +20,7 @@ import { createConversationHistoryScenario } from "./conversation-history.ts";
 import { createSidebarSurfacesScenario } from "./sidebar-surfaces.ts";
 import { sidebarSessionGroupsScenarios } from "./sidebar-session-groups.ts";
 import { createInterfaceIconsScenario, createProjectThumbnailsScenario } from "./interface-icons";
+import { browserFavoritesScenario } from "./browser-favorites.ts";
 import { projectSetupScenario } from "./project-setup.ts";
 import { attachSessionScenario } from "./attach-session.ts";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference.ts";
@@ -9034,9 +9035,7 @@ const projectCustomInstructionsScenario: VisualCaptureScenario = {
     await page.getByRole("dialog", { name: /settings/ }).waitFor({ state: "visible" });
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "browser") {
-      await page
-        .getByRole("textbox", { name: "Browser default URL", exact: true })
-        .scrollIntoViewIfNeeded();
+      await page.getByRole("textbox", { name: "Home page", exact: true }).scrollIntoViewIfNeeded();
     }
   },
   region(page) {
@@ -10752,6 +10751,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   importedColorThemeScenario,
   themeGalleryScenario,
   bundledColorThemeScenario,
+  browserFavoritesScenario,
   browserSharingScenario,
   browserSharingQrScenario,
   projectCustomInstructionsScenario,

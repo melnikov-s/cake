@@ -40,6 +40,7 @@ import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { SessionRegistryContext } from "./context/SessionRegistryContext";
 import { ToastContext } from "./context/ToastContext";
 import { ProjectIdentityContext } from "./context/ProjectIdentityContext";
+import { BrowserPreferencesContext } from "./context/BrowserPreferencesContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { ProjectRailStore } from "./ProjectRailStore";
 import { RecentNavigationStore } from "./RecentNavigationStore";
@@ -379,6 +380,10 @@ export class RootStore extends Store<{
 
   [ProjectCatalogContext.provide]() {
     return this.projectCatalogStore;
+  }
+
+  [BrowserPreferencesContext.provide]() {
+    return this.settingsStore.browser;
   }
 
   [ProjectRailInsetContext.provide]() {

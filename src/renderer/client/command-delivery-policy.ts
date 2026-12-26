@@ -253,6 +253,7 @@ const deliveries = {
   "widgets.open-widget-browser": "routine",
   "widgets.release": "routine",
   "widgets.respond-widget-capture": "routine",
+  "workspaces.change-browser-preferences": "action",
   "workspaces.delete-session": "action",
   "workspaces.generate-project-icon": "action",
   "workspaces.generate-session-title": "read",

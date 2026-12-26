@@ -5,6 +5,8 @@ import type {
   WidgetUpdate,
 } from "../../contracts/widgets/widget-updates";
 import type { TodoListLayout } from "../../contracts/application/application-data";
+import type { BrowserMenu, BrowserMenuAction } from "../../contracts/browser/browser-menu";
+import type { BrowserPreferencesChange } from "../../contracts/browser/browser-preferences";
 import type { LeftToolbarChange } from "../../utils/left-toolbar-preferences";
 import type { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
 import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
@@ -245,6 +247,10 @@ interface ElectronCommands {
     | "remove-from-recents"
     | undefined
   >;
+  showBrowserMenu(
+    input: { menu: BrowserMenu; projectName?: string; x: number; y: number },
+    options?: ClientCommandOptions,
+  ): Promise<BrowserMenuAction | undefined>;
   setFullscreenSurfaceOpen(
     surfaceId: string,
     open: boolean,
@@ -338,6 +344,10 @@ interface WorkspaceCommands {
   ): Promise<ApplicationState>;
   setTodoListLayout(
     layout: TodoListLayout,
+    options?: ClientCommandOptions,
+  ): Promise<ApplicationState>;
+  changeBrowserPreferences(
+    change: BrowserPreferencesChange,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
   setLeftToolbarPreferences(

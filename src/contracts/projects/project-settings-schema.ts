@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
 import { PROJECT_ICON_FILE_MAX_BYTES, ProjectSettings } from "../application/application-data";
 import { ProjectChatInstructions } from "./project-chat-instructions";
 
@@ -6,8 +7,13 @@ const boundedProjectPath = Schema.String.check(Schema.isMinLength(1), Schema.isM
 
 export const projectIconPathGuidance = `Set the icon with iconPath: an absolute or ~/ path to a local PNG, JPEG, GIF or WebP file of at most ${PROJECT_ICON_FILE_MAX_BYTES.toLocaleString("en-US")} bytes. Cake reads and stores the image; never send image bytes. Transparency is preserved. Results report the icon as { mimeType, sizeBytes }.`;
 
+/** Shared by both project settings operations. */
+export const projectBrowserGuidance =
+  "browserDefaultUrl: this project's browser home page; empty uses settings key browser.homePage. browserFavorites: [{name,url}], this project's favorites in bar order; the list is replaced, so include the ones to keep. Favorites for all projects: settings key browser.favorites.";
+
 const ProjectSettingsChanges = Schema.Struct({
-  browserDefaultUrl: ProjectSettings.fields.browserDefaultUrl,
+  browserDefaultUrl: Schema.optionalKey(BrowserHomeAddress),
+  browserFavorites: Schema.optionalKey(BrowserFavorites),
   worktreeCreateCommand: Schema.optionalKey(ProjectSettings.fields.worktreeCreateCommand),
   worktreeSetupCommands: Schema.optionalKey(ProjectSettings.fields.worktreeSetupCommands),
   worktreeSetupInstructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),

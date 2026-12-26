@@ -57,7 +57,7 @@ describe("Project settings workflow", () => {
         { workspaces: { setProjectSettings: save } },
         persisted,
       );
-      const input = screen.getByRole("textbox", { name: "Browser default URL" });
+      const input = screen.getByRole("textbox", { name: "Home page" });
       expect(input).toHaveProperty("value", "http://localhost:5173/");
       await fixture.user.clear(input);
       await fixture.user.type(input, "  https://example.com/start  ");
@@ -72,14 +72,36 @@ describe("Project settings workflow", () => {
         { workspaces: { setProjectSettings: save } },
         persisted,
       );
-      const input = screen.getByRole("textbox", { name: "Browser default URL" });
+      const input = screen.getByRole("textbox", { name: "Home page" });
       expect(input).toHaveProperty("value", "https://example.com/start");
       await fixture.user.clear(input);
-      expect(input).toHaveProperty("placeholder", "localhost:3000");
+      expect(input).toHaveProperty("placeholder", "https://www.google.com/");
       await fixture.user.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(persisted.browserDefaultUrl).toBe("");
     }
+  });
+
+  it("shows the home page for all projects while blank and rejects an address the browser cannot open", async () => {
+    const save = setProjectSettings();
+    using fixture = renderProjectSettings({ workspaces: { setProjectSettings: save } });
+    act(() =>
+      fixture.root.settingsStore.applyApplicationState(1, {
+        ...defaultApplicationState(),
+        browserHomeUrl: "https://all.example/",
+      }),
+    );
+    const input = screen.getByRole("textbox", { name: "Home page" });
+    expect(input).toHaveProperty("placeholder", "https://all.example/");
+    await fixture.user.type(input, "mailto:me@example.com");
+    expect(screen.getByRole("alert").textContent).toBe("The browser cannot open mailto: links.");
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveProperty("disabled", true);
+    await fixture.user.clear(input);
+    await fixture.user.type(input, "localhost:3000");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await fixture.user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0]![1].browserDefaultUrl).toBe("localhost:3000");
   });
 
   it("saves edited Project Session instructions and closes the dialog", async () => {

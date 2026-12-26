@@ -12,6 +12,7 @@ import {
   RecentConversationCount,
 } from "./application-data";
 import { keepAwakeText } from "./keep-awake";
+import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
 import { CAKE_CHAT_CONTEXT_LIMIT_CHOICES } from "../cake-chats/cake-chat-preferences";
 
 /**
@@ -34,6 +35,7 @@ export const settingsCategories = [
   "Instructions & prompts",
   "Pi terminal",
   "Appearance",
+  "Browser",
 ] as const;
 type SettingsCategory = (typeof settingsCategories)[number];
 
@@ -278,6 +280,24 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     description:
       "Show up to 10 recently visited conversations above Projects. Set to 0 to hide Recents.",
     value: RecentConversationCount,
+  }),
+  setting({
+    key: "browser.homePage",
+    category: "Browser",
+    label: "Home page",
+    description:
+      "Address the Home button and new browser pages open in projects without their own home page, and in global Cake Chat. Empty uses Google. One project's home page is browserDefaultUrl in its project settings.",
+    value: BrowserHomeAddress,
+    type: "address",
+  }),
+  setting({
+    key: "browser.favorites",
+    category: "Browser",
+    label: "Favorites for all projects",
+    description:
+      "Favorites bar entries shown in every project and in global Cake Chat, in order. Writes replace the whole list, so include the ones to keep. One project's favorites are browserFavorites in its project settings.",
+    value: BrowserFavorites,
+    type: "[{name,url}]",
   }),
   setting({
     key: "cakeChat.contextLimitTokens",

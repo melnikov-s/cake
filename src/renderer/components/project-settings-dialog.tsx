@@ -74,23 +74,29 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
             <SettingsSection titleId="project-browser-title" title="Browser">
               <SettingsGroup className="overflow-hidden">
                 <label className="grid gap-1.5 px-3.5 py-3">
-                  <span className="text-xs font-medium text-foreground">Browser default URL</span>
+                  <span className="text-xs font-medium text-foreground">Home page</span>
                   <Input
-                    aria-label="Browser default URL"
+                    aria-label="Home page"
                     maxLength={16_384}
                     spellCheck={false}
-                    placeholder="localhost:3000"
+                    placeholder={store.inheritedHomeUrl}
                     value={store.browserDefaultUrl}
                     onChange={(event) => store.setBrowserDefaultUrl(event.target.value)}
+                    aria-invalid={Boolean(store.browserHomeProblem)}
                     aria-describedby="project-browser-url-help"
                   />
                   <span
                     id="project-browser-url-help"
                     className="text-xs leading-relaxed text-muted-foreground"
                   >
-                    Opens when this project’s browser has no page yet. Defaults to
-                    https://www.google.com/.
+                    Opens in this project’s new browser pages and from the Home button. Leave blank
+                    to use the home page for all projects.
                   </span>
+                  {store.browserHomeProblem && (
+                    <span role="alert" className="text-xs text-destructive">
+                      {store.browserHomeProblem}
+                    </span>
+                  )}
                 </label>
               </SettingsGroup>
             </SettingsSection>

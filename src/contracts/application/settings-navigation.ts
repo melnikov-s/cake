@@ -19,6 +19,7 @@ export const SettingsPageId = Schema.Literals([
   "voice",
   "screen-capture",
   "resources",
+  "browser",
 ]);
 export type SettingsPageId = typeof SettingsPageId.Type;
 

@@ -20,6 +20,7 @@ import {
   type TodoListLayout,
   type CakeChatPreferences,
 } from "../../contracts/application/application-data";
+import { browserHomeProblem } from "../../contracts/browser/browser-address";
 import { validateSessionLabelName } from "../../utils/session-label-name";
 import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
 import type { CakeChatInstructionsUpdate } from "../../contracts/cake-chats/cake-chat-instructions";
@@ -207,14 +208,29 @@ export const setProjectSettings = Effect.fn("Application.setProjectSettings")(fu
   settings: ProjectSettings,
   name?: string,
 ) {
-  return yield* update((current) => ({
-    ...current,
-    projects: current.projects.map((project) =>
-      project.path === path
-        ? { ...project, settings, ...(name?.trim() ? { name: name.trim() } : undefined) }
-        : project,
-    ),
-  }));
+  const owner = yield* ApplicationStateOwner;
+  return yield* owner.transact((current) => {
+    const saved = current.projects.find((project) => project.path === path)?.settings;
+    const home = settings.browserDefaultUrl ?? "";
+    // An address saved before addresses were checked must not block other changes.
+    const problem =
+      home === (saved?.browserDefaultUrl ?? "") ? undefined : browserHomeProblem(home);
+    if (problem) return Effect.fail(new ApplicationPolicyError({ message: problem }));
+    // Project settings has no favorites control, so it leaves them out and keeps the saved list.
+    const browserFavorites = settings.browserFavorites ?? saved?.browserFavorites;
+    return validate({
+      ...current,
+      projects: current.projects.map((project) =>
+        project.path === path
+          ? {
+              ...project,
+              settings: { ...settings, ...(browserFavorites && { browserFavorites }) },
+              ...(name?.trim() ? { name: name.trim() } : undefined),
+            }
+          : project,
+      ),
+    });
+  });
 });
 
 const mutateWorkflowValue = Effect.fn("Application.mutateWorkflowValue")(function* (

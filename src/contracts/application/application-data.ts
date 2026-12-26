@@ -1,3 +1,4 @@
+import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
 import { Effect, Schema } from "effect";
 import { ProjectTodoRecommendation, ProjectTodos } from "../projects/project-todos";
 import { WidgetAttachment } from "../widgets/widget-attachment";
@@ -118,8 +119,10 @@ export const ProjectIcon = Schema.Struct({
 export interface ProjectIcon extends Schema.Schema.Type<typeof ProjectIcon> {}
 
 export const ProjectSettings = Schema.Struct({
-  /** Empty or absent uses Google when creating a browser page. */
+  /** This project's home page. Empty or absent uses the one for all projects. Older saved values
+   * were not checked, so writers validate a new one with BrowserHomeAddress. */
   browserDefaultUrl: Schema.optionalKey(boundedString(16_384)),
+  browserFavorites: Schema.optionalKey(BrowserFavorites),
   /** Checks out the Cake-created `{branchName}` in a new worktree. Empty runs `git worktree add`. */
   worktreeCreateCommand: boundedString(16_384),
   worktreeSetupCommands: boundedString(65_536),
@@ -290,6 +293,10 @@ const RendererApplicationFields = {
   leftToolbar: Schema.optionalKey(LeftToolbarPreferences),
   todoListLayout: Schema.optionalKey(TodoListLayout),
   vscodeServerPath: Schema.optionalKey(boundedString(4_096)),
+  /** The home page for all projects. Empty or absent uses Google. */
+  browserHomeUrl: Schema.optionalKey(BrowserHomeAddress),
+  /** Favorites shown in every project. */
+  browserFavorites: Schema.optionalKey(BrowserFavorites),
   modelPresets: boundedArray(ModelPreset, 100),
   /** The go-to default. Temporary defaults apply before it. */
   defaultModelPresetId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),

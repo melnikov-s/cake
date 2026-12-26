@@ -1,3 +1,5 @@
+import { BrowserMenu, BrowserMenuAction } from "../browser/browser-menu";
+import { BrowserPreferencesChange } from "../browser/browser-preferences";
 import { ProjectIconArtwork } from "../projects/project-icon-generation";
 import { CakeModelChoice } from "../model-presets/cake-model-selection";
 import { EditorDiffSelection } from "../editor/editor-selection";
@@ -568,6 +570,12 @@ export const cakeRpcPayloadSchemas = {
     canAttachSession: Schema.optionalKey(Schema.Boolean),
     recent: Schema.optionalKey(Schema.Boolean),
   }),
+  "show-browser-menu": Schema.Struct({
+    menu: BrowserMenu,
+    projectName: Schema.optionalKey(bounded(1, 512)),
+    x: coordinate,
+    y: coordinate,
+  }),
   "open-terminal": Schema.Struct({
     ...requestBase,
     target: terminalTarget,
@@ -758,6 +766,7 @@ export const cakeRpcPayloadSchemas = {
     minimumCharacters: DictationCleanupMinimumCharacters,
   }),
   "set-left-toolbar-preferences": LeftToolbarChange,
+  "change-browser-preferences": Schema.Struct({ change: BrowserPreferencesChange }),
   "set-todo-list-layout": Schema.Struct({ layout: TodoListLayout }),
   "set-cake-chat-preferences": Schema.Struct({
     preferences: CakeChatPreferences,
@@ -1014,6 +1023,7 @@ export const cakeRpcSuccessSchemas = {
   "show-composer-context-menu": cakeRpcResultSchemas["composer-context-menu-closed"],
   "show-session-context-menu": cakeRpcResultSchemas["session-context-menu-closed"],
   "show-project-context-menu": cakeRpcResultSchemas["project-context-menu-closed"],
+  "show-browser-menu": Schema.Struct({ action: Schema.optionalKey(BrowserMenuAction) }),
   "set-fullscreen-surface-open": cakeRpcResultSchemas.accepted,
   "choose-attachments": cakeRpcResultSchemas["attachments-chosen"],
   "read-selected-file": cakeRpcResultSchemas["selected-file"],
@@ -1033,6 +1043,7 @@ export const cakeRpcSuccessSchemas = {
   "set-utility-model": cakeRpcResultSchemas["application-state-updated"],
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],
   "set-left-toolbar-preferences": cakeRpcResultSchemas["application-state-updated"],
+  "change-browser-preferences": cakeRpcResultSchemas["application-state-updated"],
   "set-todo-list-layout": cakeRpcResultSchemas["application-state-updated"],
   "set-cake-chat-preferences": cakeRpcResultSchemas["application-state-updated"],
   "set-cake-prompts": cakeRpcResultSchemas["application-state-updated"],

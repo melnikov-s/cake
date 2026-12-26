@@ -45,6 +45,8 @@ export type IconButtonProps = Omit<
   viewFocused?: boolean;
   /** Wrap a long tooltip instead of truncating it, for labels whose full text matters. */
   wrapTooltip?: boolean;
+  /** Use "above" where a native view directly below would cover the tooltip. */
+  tooltipPlacement?: "above" | "below";
 } & ({ tooltip: string; ariaLabel?: string } | { tooltip?: undefined; ariaLabel: string });
 
 /** Square transparent button for a single icon; tooltips show quickly by default. */
@@ -59,6 +61,7 @@ const ObservedIconButton = observer(function ObservedIconButton({
   pressedAppearance = "solid",
   viewFocused = false,
   wrapTooltip = false,
+  tooltipPlacement,
   children,
   onMouseEnter,
   onMouseLeave,
@@ -144,7 +147,12 @@ const ObservedIconButton = observer(function ObservedIconButton({
         </span>
       )}
       {!redundantTooltip && label && anchor && (
-        <TooltipBubble label={label} anchor={anchor} wrap={wrapTooltip || Boolean(binding)} />
+        <TooltipBubble
+          label={label}
+          anchor={anchor}
+          placement={tooltipPlacement}
+          wrap={wrapTooltip || Boolean(binding)}
+        />
       )}
     </button>
   );

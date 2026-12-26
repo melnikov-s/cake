@@ -4,6 +4,7 @@ import { SettingsCakeChatSection } from "./settings-cake-chat-section";
 import { SettingsCakeChatOverlaySection } from "./settings-cake-chat-overlay-section";
 import { SettingsMcpSection } from "./settings-mcp-section";
 import { SettingsLocalMcpSection } from "./settings-local-mcp-section";
+import { SettingsBrowserSection } from "./settings-browser-section";
 import { SettingsResourceUseSection } from "./settings-resource-use-section";
 import { SettingsWidgetPackagesSection } from "./settings-widget-packages-section";
 import { SettingsDictationSection } from "./settings-dictation-section";
@@ -321,6 +322,7 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "widget-packages" && (
             <SettingsWidgetPackagesSection settings={settings.widgetPackages} />
           )}
+          {activePage === "browser" && <SettingsBrowserSection preferences={settings.browser} />}
           {activePage === "resources" && (
             <SettingsResourceUseSection store={settings.resourceUse} />
           )}

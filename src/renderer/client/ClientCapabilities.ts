@@ -159,6 +159,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.electron["show-project-context-menu"]({ ...input }),
           options,
         ).then((response) => response.action),
+      showBrowserMenu: (input, options) =>
+        execute(
+          "electron.show-browser-menu",
+          (client) => client.electron["show-browser-menu"](input),
+          options,
+        ).then((response) => response.action),
       setFullscreenSurfaceOpen: (surfaceId, open, options) => {
         const requestId = crypto.randomUUID();
         return accepted(
@@ -258,6 +264,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
         execute(
           "workspaces.set-todo-list-layout",
           (client) => client.workspaces["set-todo-list-layout"]({ layout }),
+          options,
+        ).then((response) => response.state),
+      changeBrowserPreferences: (change, options) =>
+        execute(
+          "workspaces.change-browser-preferences",
+          (client) => client.workspaces["change-browser-preferences"]({ change }),
           options,
         ).then((response) => response.state),
       setLeftToolbarPreferences: (change, options) =>

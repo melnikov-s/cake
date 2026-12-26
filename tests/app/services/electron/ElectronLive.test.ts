@@ -589,6 +589,39 @@ describe("ElectronLive client state", () => {
         ).toEqual(result);
       }),
   );
+  it.effect("native Browser menu marks where the page is saved and returns one choice", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(live);
+      const electron = Context.get(context, Electron);
+      const connectionId = Context.get(context, ClientConnections).desktop(42);
+      native.fromId.mockReturnValue({ id: 42, isDestroyed: () => false });
+      native.fromWebContents.mockReturnValue({ id: 1 });
+      native.popup.mockImplementation(({ callback }) => {
+        const item = native.template.find((entry) => entry.label === "Home Page for cake");
+        if (item?.click) Reflect.apply(item.click, undefined, []);
+        callback?.();
+      });
+      const result = yield* electron.showBrowserMenu(connectionId, {
+        menu: {
+          _tag: "Page",
+          favorite: { allProjects: true, project: false },
+          home: { allProjects: false, project: false },
+        },
+        projectName: "cake",
+        x: 24,
+        y: 48,
+      });
+      expect(result).toEqual({ action: "home-project" });
+      expect(native.template.map(({ label, type, checked }) => label ?? type ?? checked)).toEqual([
+        "Favorite for All Projects",
+        "Favorite for cake",
+        "separator",
+        "Home Page for All Projects",
+        "Home Page for cake",
+      ]);
+      expect(native.template[0]).toMatchObject({ type: "checkbox", checked: true });
+    }),
+  );
   it.effect.each([true, false])(
     "native Project menu offers Attach Session only when an integration can attach (%s)",
     (canAttachSession) =>

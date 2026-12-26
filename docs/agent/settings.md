@@ -11,6 +11,7 @@ Left toolbar preferences are shared across windows: `appearance.leftToolbar.auto
 are layouts, not OS fullscreen. Dynamic requires Auto-hide off; enabling Auto-hide remembers
 it and reveals Full. Disabling Auto-hide restores the prior layout. Hover/focus is never saved.
 `execution.keepAwakeWhileAgentsWork` (Execution & resources): no idle sleep while agents work, on battery too. Never promise work with a closed lid. Only the desktop app does this, not a standalone server.
+Browser Mode: `browser.homePage` and `browser.favorites` (Browser) apply to all projects; a project's own are browserDefaultUrl and browserFavorites in its project settings. "Add this to my favorites": read the open page's address and title, ask which list only if unclear, then write the list back with the entry added. To move one, add it to the other list before removing it here. Changes never navigate an open page.
 settings.resources.get: what Cake itself uses, now disk writes in the last hour and day by file. Read it for questions about SSD wear or heavy writing; commands agents run are not in it.
 settings.open: navigate, not change; user-owned navigation permission applies. No window means explain the limit, not bypass it.
 [Voice and dictation](settings-voice.md): voice-submit matching, discard filters, recognition tuning and navigation identities.

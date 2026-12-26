@@ -13,9 +13,9 @@ import {
 import type { BrowserAction, BrowserBounds, BrowserState } from "./Browser";
 
 import {
-  browserStartupUrl,
   DEFAULT_BROWSER_URL,
-} from "../../contracts/browser/browser-default-url";
+  normalizeBrowserAddress,
+} from "../../contracts/browser/browser-address";
 const inspectedElementSchema = Schema.Struct({
   tagName: Schema.String,
   selector: Schema.String,
@@ -92,8 +92,8 @@ export class BrowserRuntime {
         this.options.allowOwnerTransfer === false
       )
         throw new Error("Browser view belongs to another window");
-      const target = normalizeUrl(
-        url ?? (retiredOwner === undefined ? browserStartupUrl(startupUrl) : BLANK_PAGE),
+      const target = normalizeBrowserAddress(
+        url ?? (retiredOwner === undefined ? (startupUrl ?? "") : BLANK_PAGE),
       );
       const view = new WebContentsView({
         webPreferences: {
@@ -163,12 +163,12 @@ export class BrowserRuntime {
       entry.ownerId = ownerId;
       entry.window = window;
     } else if (
-      (url && normalizeUrl(url) !== entry.view.webContents.getURL()) ||
+      (url && normalizeBrowserAddress(url) !== entry.view.webContents.getURL()) ||
       (!entry.view.webContents.getURL() && !entry.view.webContents.isLoading())
     ) {
       // A default is not a navigation request. In particular, about:blank is an
       // existing location and must survive mode changes just like any other page.
-      await this.load(entry, url ?? browserStartupUrl(startupUrl), signal);
+      await this.load(entry, url ?? startupUrl ?? "", signal);
       signal?.throwIfAborted();
     }
 
@@ -291,7 +291,7 @@ export class BrowserRuntime {
       signal,
       start: () => {
         if (entry.ready) entry.recreatableBlank = false;
-        return contents.loadURL(normalizeUrl(url));
+        return contents.loadURL(normalizeBrowserAddress(url));
       },
       cancel: () => contents.stop(),
     });
@@ -514,13 +514,6 @@ export class BrowserRuntime {
 
 function hasGeometry(bounds: BrowserBounds) {
   return bounds.width > 0 && bounds.height > 0;
-}
-
-function normalizeUrl(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) return DEFAULT_BROWSER_URL;
-  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) return trimmed;
-  return `http://${trimmed}`;
 }
 
 function detach(window: BrowserWindow, view: WebContentsView) {

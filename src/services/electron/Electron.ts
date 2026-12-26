@@ -112,6 +112,11 @@ export interface ElectronService {
     connectionId: number,
     request: Payload<"show-project-context-menu">,
   ) => Effect.Effect<Success<"show-project-context-menu">, ElectronError>;
+  /** Native, because Browser Mode's page paints above any menu the renderer draws. */
+  readonly showBrowserMenu: (
+    connectionId: number,
+    request: Payload<"show-browser-menu">,
+  ) => Effect.Effect<Success<"show-browser-menu">, ElectronError>;
   readonly setFullscreenSurfaceOpen: (
     connectionId: number,
     request: Payload<"set-fullscreen-surface-open">,

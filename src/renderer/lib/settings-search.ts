@@ -242,6 +242,18 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         ],
       },
       {
+        page: "browser",
+        label: "Browser",
+        keywords: "Home page",
+        settings: [
+          {
+            label: "Home page",
+            targetId: "setting-browser-home",
+            keywords: "browser default start url address favorites google",
+          },
+        ],
+      },
+      {
         page: "voice",
         label: "Voice & Dictation",
         keywords: "Speech input, cleanup, and output",

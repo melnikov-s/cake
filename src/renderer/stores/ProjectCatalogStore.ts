@@ -1,5 +1,4 @@
 import { Store, observable, snapshot } from "r-state-tree";
-import { browserStartupUrl } from "../../contracts/browser/browser-default-url";
 import type { ProjectCatalog } from "../models/ProjectCatalog";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 
@@ -18,9 +17,9 @@ export class ProjectCatalogStore extends Store<{
     return this.props.model.find(path);
   }
 
-  browserDefaultUrl(workingDirectory: string) {
-    const projectPath = this.props.sessions.projectPathFor(workingDirectory);
-    return browserStartupUrl(this.find(projectPath)?.settings.browserDefaultUrl);
+  /** The registered Project that owns a directory, such as a managed worktree. */
+  owning(workingDirectory: string) {
+    return this.find(this.props.sessions.projectPathFor(workingDirectory));
   }
 
   nameFromPath(path: string) {

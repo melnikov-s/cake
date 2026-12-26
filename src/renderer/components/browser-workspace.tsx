@@ -13,7 +13,18 @@ import { WorkspaceHeader } from "./ui/workspace-header";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
-import { BackIcon, CloseIcon, ForwardIcon, InspectIcon, ReloadIcon, StopIcon } from "./ui/icons";
+import {
+  BackIcon,
+  CloseIcon,
+  ForwardIcon,
+  HomeIcon,
+  InspectIcon,
+  ReloadIcon,
+  StarIcon,
+  StopIcon,
+} from "./ui/icons";
+import { BrowserFavoritesBar } from "./browser-favorites-bar";
+import { cn } from "../lib/utils";
 
 /** Browser Mode workspace with native Chromium viewport and the authoritative project chat. */
 export const BrowserWorkspace = observer(function BrowserWorkspace({
@@ -107,6 +118,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border/65 bg-background/95 px-2.5">
         <div className="flex shrink-0 items-center gap-0.5">
           <IconButton
+            tooltipPlacement="above"
             tooltip="Back"
             disabled={!browser.canGoBack}
             onClick={() => void browser.action("back")}
@@ -114,6 +126,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
             <BackIcon />
           </IconButton>
           <IconButton
+            tooltipPlacement="above"
             tooltip="Forward"
             disabled={!browser.canGoForward}
             onClick={() => void browser.action("forward")}
@@ -121,25 +134,64 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
             <ForwardIcon />
           </IconButton>
           <IconButton
+            tooltipPlacement="above"
             tooltip={browser.loading ? "Stop loading" : "Reload"}
             onClick={() => void browser.action(browser.loading ? "stop" : "reload")}
           >
             {browser.loading ? <StopIcon /> : <ReloadIcon />}
           </IconButton>
+          <IconButton
+            tooltipPlacement="above"
+            tooltip="Home"
+            aria-keyshortcuts="Shift+F10"
+            onClick={() => void browser.goHome()}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              void browser.showHomeMenu(event.clientX, event.clientY);
+            }}
+            onKeyDown={(event) => {
+              if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+                event.preventDefault();
+                const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                void browser.showHomeMenu(left, bottom);
+              }
+            }}
+          >
+            <HomeIcon />
+          </IconButton>
         </div>
-        <Input
-          className="h-7 flex-1 rounded-md border-border/70 bg-muted/55 px-3 font-mono text-xs transition-colors hover:bg-muted/80 focus-visible:bg-card [-webkit-app-region:no-drag]"
-          aria-label="Browser address"
-          value={browser.address}
-          onFocus={() => browser.beginAddressEditing()}
-          onBlur={() => browser.endAddressEditing()}
-          onChange={(event) => browser.setAddress(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") void browser.navigate(event.currentTarget.value);
-          }}
-        />
+        <div className="relative min-w-0 flex-1 [-webkit-app-region:no-drag]">
+          <Input
+            className="h-7 rounded-md border-border/70 bg-muted/55 pr-8 pl-3 font-mono text-xs transition-colors hover:bg-muted/80 focus-visible:bg-card"
+            aria-label="Browser address"
+            value={browser.address}
+            onFocus={() => browser.beginAddressEditing()}
+            onBlur={() => browser.endAddressEditing()}
+            onChange={(event) => browser.setAddress(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void browser.navigate(event.currentTarget.value);
+            }}
+          />
+          <IconButton
+            className="absolute top-0.5 right-0.5 size-6"
+            iconSize="inline"
+            tooltipPlacement="above"
+            tooltip="Add to favorites or set as home page"
+            aria-haspopup="menu"
+            disabled={!browser.pageAddress}
+            onClick={(event) => {
+              const { left, bottom } = event.currentTarget.getBoundingClientRect();
+              void browser.showPageMenu(left, bottom + 2);
+            }}
+          >
+            <span className={cn(browser.pageIsFavorite && "text-accent")}>
+              <StarIcon filled={browser.pageIsFavorite} />
+            </span>
+          </IconButton>
+        </div>
         <div className="flex items-center gap-1 [-webkit-app-region:no-drag]">
           <IconButton
+            tooltipPlacement="above"
             tooltip="Select an element"
             aria-pressed={browser.inspecting}
             onClick={() => void browser.inspect()}
@@ -147,6 +199,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
             <InspectIcon />
           </IconButton>
           <IconButton
+            tooltipPlacement="above"
             tooltip="Close browser page"
             disabled={!browser.hasOpenPage}
             aria-expanded={confirming}
@@ -156,6 +209,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
           </IconButton>
         </div>
       </div>
+      <BrowserFavoritesBar browser={browser} />
       {confirming && (
         <div
           className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/65 px-3 py-2 text-xs"

@@ -51,7 +51,7 @@ test("roundtrips browser, separate Project Chat, coding instructions and worktre
   try {
     const page = await application.firstWindow();
     await openProjectSettings(application, page, /^Open Project Chat for /);
-    const browserUrl = page.getByRole("textbox", { name: "Browser default URL", exact: true });
+    const browserUrl = page.getByRole("textbox", { name: "Home page", exact: true });
     await expect(browserUrl).toHaveValue("");
     await browserUrl.fill("http://localhost:3000/");
     const customInstructions = page.getByRole("textbox", { name: /^Project Session instructions/ });
