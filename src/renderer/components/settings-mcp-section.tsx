@@ -89,7 +89,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
             >
               <option value="backend">Backend-wide (personal)</option>
               <option value="project" disabled={!settings.projectPath}>
-                Current Project / Working Directory
+                Current project
               </option>
             </Select>
           )}

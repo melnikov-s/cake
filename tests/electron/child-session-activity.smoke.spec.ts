@@ -388,7 +388,7 @@ test("delegated family children show working but never unread activity on rows o
 
     childResponse!.end(chunk({}, "stop") + "data: [DONE]\n\n");
     await expect(childRow.locator('[aria-label="Running"]')).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Activity ·/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Activity,/ })).toHaveCount(0);
     await expect(
       projectRailButton.getByRole("img", { name: "Work running in project" }),
     ).toHaveCount(0);

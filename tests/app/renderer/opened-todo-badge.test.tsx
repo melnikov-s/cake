@@ -27,10 +27,10 @@ it("shows an opened attention item as a badge in the user's place, with its reas
     parts: [opened({ openedFrom: "attention", openedReason: "Choose a page" }), answer],
   });
   const row = document.querySelector('[data-slot="task-discussion"]')!;
-  expect(row.textContent).toBe("You opened Needs attention · Fix login");
+  expect(row.textContent).toBe("You opened Needs attention: Fix login");
   expect(row.className).toContain("justify-end");
   expect(row.querySelector(".text-attention-ink svg")).not.toBeNull();
-  expect(row.querySelector("[title]")!.getAttribute("title")).toBe("Fix login — Choose a page");
+  expect(row.querySelector("[title]")!.getAttribute("title")).toBe("Fix login: Choose a page");
   // Nothing was typed, so there is no message to copy or edit.
   expect(row.closest('[data-slot="transcript-item"]')!.querySelector("button")).toBeNull();
 });
@@ -46,7 +46,7 @@ it("shows Recommended next and an older opened to-do without the attention icon"
   });
   const rows = [...document.querySelectorAll('[data-slot="task-discussion"]')];
   expect(rows.map(({ textContent }) => textContent)).toEqual([
-    "You opened Recommended next · Fix login",
+    "You opened Recommended next: Fix login",
     "You opened a to-do",
   ]);
   expect(document.querySelector(".text-attention-ink")).toBeNull();

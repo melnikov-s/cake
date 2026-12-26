@@ -52,7 +52,7 @@ export async function plainSettings(page: Page, phase: "before" | "removed") {
     .filter({ has: page.getByText("fixture", { exact: true }) });
   await expect(fixture.getByText("1 model", { exact: true })).toBeVisible();
   await expect(providers).not.toContainText(
-    /permanent chat|sessions only|Rich fixture|Report provider|Pi ·/i,
+    /permanent chat|sessions only|Rich fixture|Report provider|Pi\s*Non-chat/i,
   );
   await capture(page, `${phase}-providers`);
   await page.getByRole("button", { name: "Back to chat", exact: true }).click();

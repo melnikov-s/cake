@@ -251,7 +251,7 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     const expectBadge = async (view: Locator) => {
       await expect(view.getByText("Both dates work. Which one do you want?")).toBeVisible();
       const badge = view.locator('[data-slot="task-discussion"]');
-      await expect(badge).toHaveText(`You opened Needs attention · ${attentionTitle}`);
+      await expect(badge).toHaveText(`You opened Needs attention: ${attentionTitle}`);
       await expect(badge).toBeInViewport();
       await expect(view.getByText("The user opened")).toHaveCount(0);
     };

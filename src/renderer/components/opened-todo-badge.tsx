@@ -16,7 +16,7 @@ export function OpenedTodoBadge({
     <div data-slot="task-discussion" className="flex w-full min-w-0 justify-end">
       <Badge
         className="max-w-[min(85%,40rem)] min-w-0"
-        title={[title, part.openedReason].filter(Boolean).join(" — ") || undefined}
+        title={[title, part.openedReason].filter(Boolean).join(": ") || undefined}
       >
         <span aria-hidden="true" className={attention ? "shrink-0 text-attention-ink" : "shrink-0"}>
           <IconSizeProvider size="inline">
@@ -27,7 +27,7 @@ export function OpenedTodoBadge({
           {part.title}
           {title && (
             <>
-              {" · "}
+              {": "}
               <span className="text-foreground">{title}</span>
             </>
           )}

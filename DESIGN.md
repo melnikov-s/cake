@@ -259,8 +259,7 @@ State each fact once on a page. Separate facts with space in a layout and with
 commas in a tooltip, native option, or accessible name, never with a dot or slash
 between them.
 
-Chat history loads as the user scrolls. Any other long list shows its first items
-and a "Show more" button.
+Chat history loads as the user scrolls.
 
 ## Do's and Don'ts
 

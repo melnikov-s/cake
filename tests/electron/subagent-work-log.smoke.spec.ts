@@ -373,7 +373,7 @@ test("opens retained historical subagent conversations at exact original respons
     await backToSource.click();
     await expect(original).toHaveCount(0);
 
-    await expect(page.getByRole("button", { name: /^Activity ·/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Activity,/ })).toHaveCount(0);
     await openProjectChat(page, "project");
     // To-dos live in the Workspace accessory (582d0fc7).
     const todos = page.getByRole("complementary", { name: "Workspace", exact: true });

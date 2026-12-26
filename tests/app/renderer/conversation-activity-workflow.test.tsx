@@ -202,9 +202,9 @@ it.each(["project", "cake-chat"] as const)(
   "%s composer cap shows running but not queued subagents, inspects their chat, and disappears on release",
   async (kind) => {
     using view = renderActivity(kind);
-    expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
     view.publishWorker("queued");
-    expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
     view.publishWorker("running");
     const trigger = screen.getByRole("button", { name: "Activity, 1 running" });
     expect(trigger.closest(".workbench-composer")).not.toBeNull();
@@ -227,7 +227,7 @@ it.each(["project", "cake-chat"] as const)(
     const panel = screen.getByRole("complementary", { name: "Subagent" });
     expect(within(panel).getByText("Inspecting now")).toBeTruthy();
     view.publishWorker("running", true);
-    expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
     expect(within(panel).getByText("Inspecting now")).toBeTruthy();
   },
 );
@@ -357,7 +357,7 @@ it("keeps worktree tools beneath the activity band when workers appear and finis
   expect(within(worktree).getByRole("button", { name: "Merge" })).toBeTruthy();
   await view.user.click(trigger);
   view.publishWorker("complete");
-  expect(within(worktree).queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(within(worktree).queryByRole("button", { name: /^Activity,/ })).toBeNull();
   expect(within(worktree).getByRole("button", { name: "Merge" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
 });
@@ -482,7 +482,7 @@ it.each(
       within(menu).getAllByRole("button", { name: /^(Open session|Inspect subagent):/ }),
     ).toHaveLength(1);
     view.publishWorker("complete");
-    expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
     expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
   },
 );
@@ -528,11 +528,11 @@ it.each(
       },
     }),
   ]);
-  expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
   view.publishWorker("running");
   expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
   view.publishWorker("complete");
-  expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
 });
 
 it.each(["complete", "aborted", "error"] as const)(
@@ -540,21 +540,21 @@ it.each(["complete", "aborted", "error"] as const)(
   (status) => {
     using view = renderActivity("project");
     view.publishWorker(status);
-    expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
     view.publishWorker("running");
     expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
     view.publishWorker(status);
-    expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
   },
 );
 
 it("an idle child alone does not keep Activity visible, and resolving active children removes their activity", async () => {
   using view = renderActivity("project", [child({ running: false })]);
-  expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
   view.publishSessions([child()]);
   expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
   view.publishSessions([child({ resolved: true })]);
-  expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
 });
 
 it("does not show another conversation's running activity in the focused Session", () => {
@@ -564,7 +564,7 @@ it("does not show another conversation's running activity in the focused Session
     otherId,
   );
   view.publishWorker("running");
-  expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
 });
 
 it("workers belonging to another conversation do not appear in this session's activity", () => {
@@ -583,5 +583,5 @@ it("workers belonging to another conversation do not appear in this session's ac
       },
     ),
   );
-  expect(screen.queryByRole("button", { name: /^Activity ·/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
 });

@@ -2856,7 +2856,7 @@ const cakePromptsSettingsScenario: VisualCaptureScenario = {
 const mcpSettingsScenario: VisualCaptureScenario = {
   name: "mcp-settings",
   description: "Backend-owned native MCP configuration and masked advanced editor",
-  states: ["default", "editor"],
+  states: ["default", "editor", "project"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
     await mkdir(join(paths.cakeHome, "pi"), { recursive: true });
@@ -2875,6 +2875,21 @@ const mcpSettingsScenario: VisualCaptureScenario = {
         },
       }),
     );
+    // A project's own servers appear only in project scope, beside the user's.
+    await mkdir(join(paths.project, ".pi"), { recursive: true });
+    await writeFile(
+      join(paths.project, ".pi", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "design-tokens": {
+            command: "never-launch-this-fixture",
+            enabled: false,
+            description: "Read this project's design tokens",
+            exposure: "codemode",
+          },
+        },
+      }),
+    );
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
@@ -2887,6 +2902,14 @@ const mcpSettingsScenario: VisualCaptureScenario = {
       await page
         .getByRole("textbox", { name: "MCP advanced configuration", exact: true })
         .scrollIntoViewIfNeeded();
+    }
+    if (state === "project") {
+      await page
+        .getByRole("combobox", { name: "MCP configuration scope", exact: true })
+        .selectOption("project");
+      await page
+        .getByRole("button", { name: "Edit design-tokens", exact: true })
+        .waitFor({ state: "visible", timeout: 20_000 });
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
@@ -2918,7 +2941,7 @@ const localMcpSettingsScenario: VisualCaptureScenario = {
 
 const mcpSettingsLayoutScenario: VisualCaptureScenario = {
   name: "mcp-settings-layout",
-  description: "Long MCP descriptions and six actions in a resizable settings pane",
+  description: "Long MCP descriptions and their actions in a resizable settings pane",
   states: ["default"],
   async seed(paths, theme) {
     await cakePromptsSettingsScenario.seed(paths, theme);
