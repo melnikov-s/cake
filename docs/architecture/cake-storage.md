@@ -459,8 +459,8 @@ framework or an exactly-once guarantee:
 Surviving a client disconnect is not the same as surviving a backend restart.
 A lost acceptance receipt is uncertainty, not proof that an operation failed.
 Messages resolve it by their sender's ID: `state/delivered-messages.sqlite`, owned by
-`DeliveredMessages`, records the ID, chat, operation and result of each message Cake took in,
-never its text, for 60 days. A message the sender took back is recorded without a result, so a
+`DeliveredMessages`, records the ID, chat, operation and turn ID of each message Cake took in,
+never its text, for 60 days. A message the sender took back is recorded without a turn ID, so a
 late copy is refused. The record is written just after the agent accepts a message; for a stop in
 between, the agent's own input receipts and chat memory answer instead. If the file cannot be
 opened, repeats are recognised until Cake restarts. Other mutations are never repeated.

@@ -254,5 +254,10 @@ export interface ProjectSessionAttachResult extends Schema.Schema.Type<
 
 export class ProjectSessionError extends Schema.TaggedError<ProjectSessionError>()(
   "ProjectSessionError",
-  { operation: Schema.String, message: Schema.String },
+  {
+    operation: Schema.String,
+    message: Schema.String,
+    /** Set when no session has this ID, so a caller can say so in its own words. */
+    missing: Schema.optional(Schema.Literal(true)),
+  },
 ) {}

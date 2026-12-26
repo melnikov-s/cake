@@ -10,6 +10,7 @@ import { Chat } from "../../../src/renderer/components/chat";
 import type { MessageOperation } from "../../../src/renderer/persistence/outbox-storage";
 import {
   MessageOutboxStore,
+  type MessageOutboxStoreProps,
   type OutgoingMessage,
 } from "../../../src/renderer/stores/MessageOutboxStore";
 import { browserStorage } from "../../helpers/browserStorage";
@@ -17,12 +18,13 @@ import { hostConnection } from "../../helpers/hostConnection";
 import { renderConversationSession } from "./conversation-session-workflow-fixture";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import type { TestClientOverrides } from "./test-client";
 
 const never = () => new Promise<never>(() => undefined);
 afterEach(cleanup);
 
 /** One page of a browser. The next page starts with what this one left in its storage. */
-function openPage(browser = browserStorage()) {
+function openPage(browser = browserStorage(), server: Partial<MessageOutboxStoreProps> = {}) {
   const sent: OutgoingMessage[] = [];
   const outbox = mount(
     createStore(MessageOutboxStore, {
@@ -35,6 +37,7 @@ function openPage(browser = browserStorage()) {
       check: async () => "unknown",
       withdraw: async () => "withdrawn",
       connectionLost: () => false,
+      ...server,
     }),
   );
   const deliver =
@@ -144,7 +147,7 @@ it("does not send a message later that was cancelled while its session was loadi
 
 /** A session that nobody has written to yet, and that gets a new worktree. */
 function renderNewSession(
-  page: ReturnType<typeof openPage>,
+  page: { readonly client: TestClientOverrides },
   create: Client["managedWorktrees"]["create"],
 ) {
   const fixture = createRendererStoreFixture({
@@ -170,6 +173,9 @@ function renderNewSession(
     inputLabel: "Message",
     user: userEvent.setup(),
     draft: conversationSessionStore.composerStore.draftStore,
+    delivery: conversationSessionStore.composerStore.deliveryStore,
+    /** Another chat takes the screen, and this one stays loaded. */
+    leave: () => view.unmount(),
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();
@@ -190,24 +196,157 @@ it("gives back a first message when the page closes while its worktree is create
   expect(next.sent).toEqual([]);
 });
 
-it("sends two messages in order that waited for the same new worktree", async () => {
-  const page = openPage();
+/** A worktree that is created once `finish` is called. */
+function slowWorktree() {
   let created!: (record: WorktreeRecord) => void;
   const create = vi.fn(() => new Promise<WorktreeRecord>((resolve) => (created = resolve)));
+  const finish = () =>
+    act(async () =>
+      created({
+        projectPath: "/project",
+        worktreePath: "/worktrees/new",
+        branch: "agent/new",
+        baseBranch: "main",
+        state: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+  return { create, finish };
+}
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+it("does not send a first message that was cancelled while its worktree was created", async () => {
+  const page = openPage();
+  const { create, finish } = slowWorktree();
+  using fixture = renderNewSession(page, create);
+  await sendText(fixture, "cancelled work");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  await act(() => fixture.delivery.takeBack(fixture.delivery.activeOperations[0]!));
+  expect(fixture.draft.text).toBe("cancelled work");
+  await finish();
+  await settle();
+  expect(page.sent).toEqual([]);
+  expect(page.outbox.waiting).toBe(0);
+  // The worktree is there now, and the message can still be sent once.
+  await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(page.sent.map(({ input }) => input.text)).toEqual(["cancelled work"]));
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("sends a second message although the first one that wanted the worktree was cancelled", async () => {
+  const page = openPage();
+  const { create, finish } = slowWorktree();
+  using fixture = renderNewSession(page, create);
+  await sendText(fixture, "cancelled work");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  await sendText(fixture, "wanted work");
+  await act(() => fixture.delivery.takeBack(fixture.delivery.activeOperations[0]!));
+  await finish();
+  await waitFor(() => expect(page.sent.map(({ input }) => input.text)).toEqual(["wanted work"]));
+  await settle();
+  expect(page.sent).toHaveLength(1);
+  expect(fixture.draft.text).toBe("cancelled work");
+});
+
+it("does not send a cancelled first message from the desktop app, which has no outbox", async () => {
+  const { create, finish } = slowWorktree();
+  const start = vi.fn(async ({ clientId }: { clientId?: string }) => TurnId.make(clientId!));
+  using fixture = renderNewSession(
+    {
+      client: {
+        projectSessions: { start },
+        sessionChats: { withdrawMessage: async () => "withdrawn" },
+      },
+    },
+    create,
+  );
+  const { user, inputLabel } = fixture;
+  await user.type(screen.getByRole("combobox", { name: inputLabel }), "cancelled work");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  await act(() => fixture.delivery.takeBack(fixture.delivery.activeOperations[0]!));
+  expect(fixture.draft.text).toBe("cancelled work");
+  await finish();
+  await settle();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["returned", "withdrawn", "started work"],
+  ["sent", "delivered", ""],
+] as const)(
+  "leaves a first message only %s when it is cancelled after its start request left",
+  async (_result, status, draft) => {
+    const requests: string[] = [];
+    let answer!: (id: TurnId) => void;
+    const page = openPage(browserStorage(), {
+      send: (id) => {
+        requests.push(id);
+        return new Promise((resolve) => (answer = resolve));
+      },
+      withdraw: async () => status,
+    });
+    const { create, finish } = slowWorktree();
+    using fixture = renderNewSession(page, create);
+    await sendText(fixture, "started work");
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await finish();
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(() => fixture.delivery.takeBack(requests[0]!));
+    expect(fixture.draft.text).toBe(draft);
+    if (status === "delivered") await act(async () => answer(TurnId.make(requests[0]!)));
+    await settle();
+    expect(fixture.draft.text).toBe(draft);
+    expect(requests).toHaveLength(1);
+    expect(page.outbox.waiting).toBe(0);
+  },
+);
+
+it("keeps a refused message in the notice while its chat is loaded but not on screen", async () => {
+  const browser = browserStorage();
+  let refuse!: (error: Error) => void;
+  const page = openPage(browser, {
+    send: () => new Promise((_resolve, reject) => (refuse = reject)),
+  });
+  using fixture = renderConversationSession("project", page.client, [], "Unobserved");
+  fixture.publish({ streaming: false });
+  await sendText(fixture, "refused words");
+  await waitFor(() => expect(refuse).toBeDefined());
+  fixture.leave();
+  await act(async () => refuse(new Error("Model unavailable")));
+  const returned = [{ text: "refused words", refusal: "Model unavailable" }];
+  await waitFor(() => expect(page.outbox.returned).toMatchObject(returned));
+  expect(fixture.composer.draftStore.text).toBe("");
+  // The phone closes the app: only the outbox's own storage survives.
+  expect(browser.saved()).toMatchObject([{ input: { text: "refused words" } }]);
+  fixture.showAgain();
+  await waitFor(() => expect(fixture.composer.draftStore.text).toBe("refused words"));
+  expect(fixture.composer.error).toBe("Model unavailable");
+  expect(page.outbox.returned).toEqual([]);
+  expect(browser.saved()).toEqual([]);
+});
+
+it("keeps a message that could not be prepared while its chat is not on screen", async () => {
+  const page = openPage();
+  let fail!: (error: Error) => void;
+  const create = vi.fn(() => new Promise<never>((_resolve, reject) => (fail = reject)));
+  using fixture = renderNewSession(page, create);
+  await sendText(fixture, "stranded work");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  fixture.leave();
+  await act(async () => fail(new Error("No space left")));
+  await waitFor(() => expect(page.outbox.returned).toMatchObject([{ text: "stranded work" }]));
+  expect(fixture.draft.text).toBe("");
+});
+
+it("sends two messages in order that waited for the same new worktree", async () => {
+  const page = openPage();
+  const { create, finish } = slowWorktree();
   using fixture = renderNewSession(page, create);
   await sendText(fixture, "first work");
   await sendText(fixture, "second work");
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
-  await act(async () =>
-    created({
-      projectPath: "/project",
-      worktreePath: "/worktrees/new",
-      branch: "agent/new",
-      baseBranch: "main",
-      state: "active",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    }),
-  );
+  await finish();
   const start = (text: string) => ({
     operation: "projectSessions.start",
     input: { text, workingDirectory: "/worktrees/new" },

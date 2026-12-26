@@ -4,7 +4,7 @@ import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { StatusDot } from "./ui/status-dot";
 
-/** Text Cake refused while its chat was closed or gone. Opening the chat puts it in its composer. */
+/** Text that was not sent while its chat was not on screen. Opening the chat puts it in its composer. */
 export const ReturnedMessages = observer(function ReturnedMessages({
   outbox,
 }: {

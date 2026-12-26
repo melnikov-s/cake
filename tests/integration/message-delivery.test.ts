@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { findLocation } from "../../src/domain/project-sessions/projectSessionMetadata";
+import { acquireMaintenanceTarget } from "../../src/domain/project-sessions/projectSessionOperations";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
 import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
 import { sessionChatHandlers } from "../../src/ipc/server/SessionChatHandlers";
@@ -114,16 +118,21 @@ describe("Messages that reach Cake more than once", () => {
     "starts one side chat for a first message that is sent again after a crash",
     withCake(async (cake) => {
       const { sessionId } = await startSession(cake, "parent");
+      const selectedText = "A quoted passage";
       const input = {
         parentSessionId: sessionId,
         workingDirectory: cake.project,
-        anchor: sessionAnchor,
+        anchor: { ...sessionAnchor, selectedText },
         text: "Question aside",
         clientId: randomUUID(),
       };
       const send = () => cake.request(discussionHandlers["discussionSessions.start"](input));
       const first = await send();
       expect(first.turnId).toBe(input.clientId);
+      const repeated = await send();
+      expect(repeated.turnId).toBe(first.turnId);
+      expect(repeated.thread.id).toBe(first.thread.id);
+      expect(cake.recordedDeliveries()).not.toContain(selectedText);
       await crash(cake);
       const second = await send();
       expect(second.turnId).toBe(input.clientId);
@@ -141,9 +150,10 @@ describe("Messages that reach Cake more than once", () => {
       await cake.request(sessionChatHandlers["sessionChats.prompt"](opening));
       await answered(cake, CAKE_CHAT_SESSION_ID, "opening");
       const branched = await branch();
+      expect((await branch()).thread.id).toBe(branched.thread.id);
       await crash(cake);
-      const repeated = await branch();
-      expect(repeated.thread.id).toBe(branched.thread.id);
+      const again = await branch();
+      expect(again.thread.id).toBe(branched.thread.id);
       expect(await questions(cake, branched.thread.sidecarSessionId!)).toEqual(
         expect.arrayContaining(["branch"]),
       );
@@ -189,6 +199,85 @@ describe("Messages that reach Cake more than once", () => {
       expect(await check(unsent)).toBe("unknown");
       expect(await takeBack(unsent)).toBe("withdrawn");
       expect(await resolved()).toBe(true);
+    }),
+    60_000,
+  );
+
+  it(
+    "restores a resolved session for a message or an edit, also while it is open to read",
+    withCake(async (cake) => {
+      const { sessionId } = await startSession(cake, "first");
+      const isResolved = async () =>
+        (await cake.request(projectSessionHandlers["projectSessions.lookup"]({ sessionId })))
+          .resolved;
+      const resolve = async () => {
+        await cake.request(projectSessionHandlers["projectSessions.resolve"]({ sessionId }));
+        expect(await isResolved()).toBe(true);
+      };
+      const whileOpenToRead = (send: () => Promise<unknown>) =>
+        cake.request(
+          Effect.gen(function* () {
+            yield* acquireMaintenanceTarget(yield* findLocation({ sessionId }), sessionId);
+            return yield* Effect.promise(send);
+          }),
+        );
+      for (const [question, open] of [
+        ["closed", (send: () => Promise<unknown>) => send()],
+        ["open", whileOpenToRead],
+      ] as const) {
+        await resolve();
+        const prompt = message(`${question}prompt`, sessionId);
+        const send = () => cake.request(sessionChatHandlers["sessionChats.prompt"](prompt));
+        expect(await open(send)).toBe(prompt.clientId);
+        expect(await isResolved()).toBe(false);
+        await answered(cake, sessionId, `${question}prompt`);
+
+        const entryId = await cake.lastUserEntry(sessionId);
+        await resolve();
+        const edit = { ...message(`${question}edit`, sessionId), entryId };
+        const sendEdit = () => cake.request(sessionChatHandlers["sessionChats.editMessage"](edit));
+        expect(await open(sendEdit)).toBe(edit.clientId);
+        expect(await isResolved()).toBe(false);
+        await answered(cake, sessionId, `${question}edit`);
+      }
+      expect(await questions(cake, sessionId)).toEqual(["first", "closededit", "openedit"]);
+    }),
+    60_000,
+  );
+
+  it(
+    "says in plain words that the session of a message no longer exists",
+    withCake(async (cake) => {
+      const prompt = message("lost");
+      await expect(
+        cake.request(sessionChatHandlers["sessionChats.prompt"](prompt)),
+      ).rejects.toThrow(/^This session no longer exists\.$/);
+      const edit = { ...message("lost"), entryId: "entry" };
+      await expect(
+        cake.request(sessionChatHandlers["sessionChats.editMessage"](edit)),
+      ).rejects.toThrow(/^This session no longer exists\.$/);
+    }),
+    60_000,
+  );
+
+  it(
+    "sends an edit to the model as text, also when it looks like a command",
+    withCake(async (cake) => {
+      const { sessionId } = await startSession(cake, "original");
+      for (const [question, text] of [
+        ["shell", "!touch ran-by-edit # Question shell"],
+        ["compact", "/compact Question compact"],
+      ] as const) {
+        const entryId = await cake.lastUserEntry(sessionId);
+        const edit = { ...message(question, sessionId), text, entryId };
+        expect(await cake.request(sessionChatHandlers["sessionChats.editMessage"](edit))).toBe(
+          edit.clientId,
+        );
+        await answered(cake, sessionId, question);
+        const asked = (await cake.transcript(sessionId)).filter(({ role }) => role === "user");
+        expect(asked.map((item) => item.text)).toEqual([text]);
+      }
+      expect(existsSync(join(cake.project, "ran-by-edit"))).toBe(false);
     }),
     60_000,
   );

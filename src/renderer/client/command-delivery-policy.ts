@@ -14,7 +14,7 @@ type BackendOperation = Unary<RpcGroup.Rpcs<typeof BackendRpc>>;
  * - `routine`: nothing. Cake sends it by itself for this window's views, leases, markers and
  *   replies, or it only opens, stops or cancels something whose state the user can see.
  * - `action`: it fails where it was asked for. It may or may not have happened, so Cake never
- *   repeats it. To make one a `message`, the server has to remember its ID and result. */
+ *   repeats it. To make one a `message`, the server has to remember its ID. */
 type Delivery = "message" | "read" | "routine" | "action";
 
 /** Every backend request is listed, so a new one does not compile until it is classified. */

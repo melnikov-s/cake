@@ -299,6 +299,8 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   }
 
   private readonly preparing = observable(new Map<string, Promise<boolean>>());
+  /** How many messages are starting each session. */
+  private readonly starting = observable(new Map<string, number>());
 
   async start(sessionId: string, input: ComposerDeliveryInput) {
     if (this.pending.savedRecord(sessionId)?.status === "activating")
@@ -308,6 +310,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     const pending = this.request(sessionId);
     if (!pending || pending.needsModelSelection) return false;
     this.pending.projectSubmission(sessionId, input.text);
+    this.starting.set(sessionId, (this.starting.get(sessionId) ?? 0) + 1);
     // This submission owns one transient request. Pi remains the durable title authority.
     // Start before checkout preparation, and never await naming on the prompt's critical path.
     const namingController = new AbortController();
@@ -327,26 +330,21 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
             // Main logs exhausted naming failures; they must not block the first prompt.
             .catch(() => undefined)
         : undefined;
+    /** Ends this submission without a session. Another message may still be starting it. */
+    const stop = () => {
+      namingController.abort();
+      if (!this.signal.aborted && this.starting.get(sessionId) === 1)
+        this.pending.cancelSubmission(sessionId);
+      return false as const;
+    };
     try {
       // A second message waits for the checkout that the first one is creating.
       const preparing = this.preparing.get(sessionId) ?? this.prepare(sessionId, input.text);
       this.preparing.set(sessionId, preparing);
       const ready = await preparing.finally(() => this.preparing.delete(sessionId));
-      if (this.signal.aborted) {
-        namingController.abort();
-        return false;
-      }
-      if (!ready) {
-        namingController.abort();
-        this.pending.cancelSubmission(sessionId);
-        return false;
-      }
+      if (this.signal.aborted || input.signal?.aborted || !ready) return stop();
       const prepared = this.request(sessionId);
-      if (!prepared || prepared.needsModelSelection) {
-        namingController.abort();
-        this.pending.cancelSubmission(sessionId);
-        return false;
-      }
+      if (!prepared || prepared.needsModelSelection) return stop();
       const labelIds = this.pending.conversation(sessionId)?.labelIds ?? [];
       const startInput: ProjectSessionStartInput = {
         sessionId,
@@ -367,11 +365,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       };
       const pi = (prepared.configuration?.integration ?? "pi") === "pi";
       const skill = pi && firstSkillCommand(input.text);
-      if (skill && !(await this.validateFirstSkill(sessionId, prepared.path, skill))) {
-        namingController.abort();
-        this.pending.cancelSubmission(sessionId);
-        return false;
-      }
+      if (skill && !(await this.validateFirstSkill(sessionId, prepared.path, skill))) return stop();
       // Pi extension commands can complete without ever writing a transcript.
       // Attach the scoped observation first, rather than relying on the turn's
       // temporary lease to survive the start RPC / renderer promotion handoff.
@@ -379,22 +373,15 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       if (pi && input.text.startsWith("/") && !skill) {
         this.registry.observationRetention.materialize(sessionId);
         const runtimeReady = await this.waitForRuntime(sessionId);
-        if (this.signal.aborted) {
-          namingController.abort();
-          return false;
-        }
         if (!runtimeReady) {
-          namingController.abort();
-          this.pending.cancelSubmission(sessionId);
-          this.registry.observationRetention.remove(sessionId);
-          return false;
+          if (!this.signal.aborted) this.registry.observationRetention.remove(sessionId);
+          return stop();
         }
       }
-      await this.client.projectSessions.start(startInput, { signal: this.signal });
-      if (this.signal.aborted) {
-        namingController.abort();
-        return false;
-      }
+      await this.client.projectSessions.start(startInput, {
+        signal: input.signal ? AbortSignal.any([this.signal, input.signal]) : this.signal,
+      });
+      if (this.signal.aborted) return stop();
       const latestName = this.pending.conversation(sessionId)?.name;
       // Another message that waited with this one may have started the session already.
       if (this.pending.isTemporary(sessionId))
@@ -417,13 +404,12 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       });
       return true;
     } catch (error) {
-      namingController.abort();
-      if (!this.signal.aborted) {
-        this.pending.cancelSubmission(sessionId);
-        if (this.pending.isTemporary(sessionId))
-          this.registry.observationRetention.remove(sessionId);
-      }
+      stop();
+      if (!this.signal.aborted && this.pending.isTemporary(sessionId))
+        this.registry.observationRetention.remove(sessionId);
       throw error;
+    } finally {
+      this.starting.set(sessionId, this.starting.get(sessionId)! - 1);
     }
   }
 

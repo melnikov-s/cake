@@ -323,7 +323,12 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         else outbox?.release(heldId);
       });
       if (!pruned) {
-        if (!this.signal.aborted) this.draftStore.restoreAfterFailure(text, attachments);
+        if (!this.signal.aborted && sessionId)
+          this.deliveryStore.giveBack(heldId, {
+            operation: "sessionChats.prompt",
+            sessionId,
+            input: { text, attachments },
+          });
         return { handled: true, result: false };
       }
       if (this.signal.aborted) return { handled: true, result: false };

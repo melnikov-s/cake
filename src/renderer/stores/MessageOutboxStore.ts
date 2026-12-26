@@ -28,10 +28,12 @@ export interface OutgoingMessage {
   };
 }
 
+const takenBack = "The message was taken back.";
+
 /** The message was taken back before Cake received it. */
 export class MessageTakenBack extends Error {
   constructor() {
-    super("The message was taken back.");
+    super(takenBack);
     this.name = "MessageTakenBack";
   }
 }
@@ -86,6 +88,10 @@ export interface MessageOutboxStoreProps {
  */
 export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   private readonly entries: Entry[] = observable([]);
+  /** Every ID this page has kept. One that is gone was sent, taken back or forgotten. */
+  private readonly known = observable(new Set<string>());
+  /** Those that must not be kept again: the person signed out, or another page has them. */
+  private readonly forgotten = observable(new Set<string>());
   /** Messages Cake has now that no chat was waiting for. What sent them is gone. */
   readonly sentUnattended: OutgoingMessage[] = observable([]);
   private readonly lanes = observable(new Map<string, Promise<void>>());
@@ -101,15 +107,19 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     });
   }
 
-  /** Messages that no chat shows yet, from before this page was loaded or from a closed chat. */
+  /**
+   * Messages that no chat shows yet, from before this page was loaded or from a closed chat. One
+   * with a refusal belongs in its composer once the person can see it.
+   */
   restoredFor(sessionId: string) {
     return this.entries
       .filter(
         (entry) => entry.unattended && !entry.loading && entry.message.sessionId === sessionId,
       )
-      .map(({ id, message, filesMissing }) => ({
+      .map(({ id, message, filesMissing, refusal }) => ({
         id,
         ...message,
+        refusal,
         input: filesMissing
           ? {
               ...message.input,
@@ -124,7 +134,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     return Math.max(this.props.storage?.waiting() ?? 0, this.entries.length);
   }
 
-  /** Messages Cake refused that no open chat has taken back, for example because it is gone. */
+  /** Messages that were not sent and that no chat on screen has taken back. */
   get returned() {
     return this.entries.flatMap(({ id, message, unattended, refusal }) =>
       unattended && refusal !== undefined ? [{ id, text: message.input.text, refusal }] : [],
@@ -155,6 +165,18 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       this.settle(entry, () => entry.reject(new MessageTakenBack()));
   }
 
+  /** Keeps a message that was not sent while nobody could see its chat. */
+  refuse(id: string, message: OutgoingMessage, refusal: string) {
+    if (this.signal.aborted || this.forgotten.has(id)) return;
+    const entry = this.find(id) ?? this.add({ id, message, left: false, recalled: false });
+    entry.message = message;
+    entry.refusal = refusal;
+    entry.unattended = true;
+    delete entry.held;
+    this.save(entry);
+    this.keepFiles(id, message);
+  }
+
   /** The chat was closed while it still prepared a message. */
   abandon(id: string) {
     const entry = this.find(id);
@@ -174,6 +196,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     if (entry?.held) {
       entry.message = message;
       delete entry.held;
+    } else if (this.known.has(id)) {
+      // It was forgotten or taken back while its chat still prepared it.
+      return Promise.reject(new MessageDropped());
     } else {
       entry = this.add({ id, message, left: false, recalled: false });
       this.keepFiles(id, message);
@@ -190,7 +215,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     entry.unattended = false;
     if (entry.refusal !== undefined) {
       this.remove(entry);
-      return Promise.reject(new Error(entry.refusal));
+      return Promise.reject(
+        entry.refusal === takenBack ? new MessageTakenBack() : new Error(entry.refusal),
+      );
     }
     return this.whileOpen(entry, signal);
   }
@@ -231,12 +258,22 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
         throw error;
       }
     }
-    this.settle(entry, () => entry.reject(new MessageTakenBack()));
+    if (entry.unattended) {
+      // No chat has its text, so it waits for one.
+      entry.recalled = false;
+      entry.reject(new MessageTakenBack());
+      this.refuse(id, entry.message, takenBack);
+    } else this.settle(entry, () => entry.reject(new MessageTakenBack()));
     return "withdrawn";
   }
 
   private find(id: string) {
     return this.entries.find((entry) => entry.id === id);
+  }
+
+  /** False once it was sent, dropped or returned. */
+  private sending(entry: Entry) {
+    return this.find(entry.id) === entry && entry.refusal === undefined;
   }
 
   private add(
@@ -253,6 +290,9 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
     const at = values.at ?? Math.max(Date.now(), (this.entries.at(-1)?.at ?? 0) + 1);
     const entry: Entry = observable({ ...values, at, unattended: false, answer, resolve, reject });
     this.entries.push(entry);
+    this.known.add(values.id);
+    // A page that takes a message over again keeps it again.
+    this.forgotten.delete(values.id);
     return entry;
   }
 
@@ -337,7 +377,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
       const answer = await this.withConnection(() => this.attempt(entry));
       if (answer) this.settle(entry, () => entry.resolve(answer));
     } catch (error) {
-      if (this.signal.aborted || !this.find(entry.id)) return;
+      if (this.signal.aborted || !this.sending(entry)) return;
       if (!entry.unattended) return this.settle(entry, () => entry.reject(error));
       // Nobody is looking at this chat. Keep the message until it opens.
       entry.refusal = error instanceof Error ? error.message : String(error);
@@ -349,7 +389,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
   /** Sends a message once. Undefined if it was taken back or dropped in the meantime. */
   private async attempt(entry: Entry): Promise<MessageAnswer | undefined> {
     await entry.loading;
-    if (!this.find(entry.id)) return undefined;
+    if (!this.sending(entry)) return undefined;
     // `takeBack` asks the server first. It then settles this message, or clears the flag.
     if (entry.recalled) throw new WaitForTakeBack();
     let { message } = entry;
@@ -360,7 +400,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
         // Only the recorded answer names the new side chat. Cake does not read the request again.
         const { attachments: _files, ...input } = message.input;
         message = { ...message, input };
-      } else if (!this.find(entry.id)) return undefined;
+      } else if (!this.sending(entry)) return undefined;
     }
     if (entry.filesMissing && message.input.attachments?.some(hasContent))
       throw new Error("The page was reloaded before the attachment was saved. Add it again.");
@@ -405,6 +445,7 @@ export class MessageOutboxStore extends Store<MessageOutboxStoreProps> {
 
   /** Forgets a message here, but leaves its storage to whoever has it now. */
   private drop(entry: Entry) {
+    this.forgotten.add(entry.id);
     this.entries.splice(this.entries.indexOf(entry), 1);
     entry.reject(new MessageDropped());
   }

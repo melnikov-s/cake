@@ -3,7 +3,7 @@ import * as sessionChats from "../../domain/conversations/sessionChats";
 import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { SessionChatRpc } from "../protocol/SessionChatRpc";
-import { SessionChatError, TurnId } from "../../contracts/conversations/conversation-data";
+import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { admitTurnAttachments } from "./AttachmentUploadHandlers";
 
 const deliverError = (message: string) => new SessionChatError({ operation: "deliver", message });
@@ -18,7 +18,7 @@ const deliverFromRenderer = (
   Effect.flatMap(RendererConnection, ({ connectionId }) =>
     messageDelivery.deliverOnce(
       { operation: delivery, ...input },
-      { result: TurnId, withdrawn: deliverError },
+      deliverError,
       Effect.gen(function* () {
         const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
         if (received) return received;
@@ -67,7 +67,7 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.editMessage": (input) =>
     messageDelivery.deliverOnce(
       { operation: "edit", ...input },
-      { result: TurnId, withdrawn: deliverError },
+      deliverError,
       Effect.gen(function* () {
         const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
         if (received) return received;

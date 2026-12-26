@@ -273,8 +273,9 @@ connection is back and starts from a fresh snapshot. `ConnectionStore` alone rep
 connection. `command-delivery-policy.ts` classifies each command: `MessageOutboxStore` keeps a
 message until the backend confirms its ID and sends it again under that ID, reads are repeated,
 and every other command is sent at most once. The backend's `DeliveredMessages` records each
-message ID with its result, so a repeat gets the first answer. To let another action join the
-outbox, record its ID and result there first. The outbox holds a message from the moment its
+message ID with its turn ID, so a repeat gets the first answer; a side chat is found again by the
+message ID. To let another action join the outbox, record its ID there first and rebuild its answer
+on a repeat. The outbox holds a message from the moment its
 composer clears, and `outbox-storage.ts` keeps it for the browser's other pages; a Web Lock per page
 tells which messages were left behind. The browser Client rejects
 unsupported native/window/auth operations before dispatch and routes external links

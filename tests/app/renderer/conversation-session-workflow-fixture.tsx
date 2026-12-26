@@ -111,7 +111,7 @@ export function renderConversationSession(
   session.conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition({
     kind: "top",
   });
-  const view = render(
+  const chat = (
     <StoreProvider store={fixture.root}>
       // Deterministic virtual-list dimensions let jsdom mount the real transcript controls; // this
       does not replace the Chat implementation or claim native geometry/focus proof.
@@ -122,8 +122,9 @@ export function renderConversationSession(
           composerFocusEnabled={false}
         />
       </>
-    </StoreProvider>,
+    </StoreProvider>
   );
+  let view = render(chat);
   const event = (event: ConversationEvent) => {
     act(() => applyConversationUpdate(model, { _tag: "Event", revision: ++revision, event }));
   };
@@ -158,6 +159,9 @@ export function renderConversationSession(
         model.observationError = message;
       });
     },
+    /** Another chat takes the screen, and this one stays loaded. */
+    leave: () => view.unmount(),
+    showAgain: () => void (view = render(chat)),
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();

@@ -340,6 +340,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ChatStore, {
       id: () => this.sessionId,
       retainTranscript: () => this.model.retainTranscript(),
+      retainComposer: () => this.composerStore.deliveryStore.retainComposer(),
       parts: () =>
         capabilities.leadingParts
           ? [...capabilities.leadingParts(), ...this.composerStore.parts]

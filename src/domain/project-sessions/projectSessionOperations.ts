@@ -475,7 +475,8 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
   );
 });
 
-const restoreIfResolved = Effect.fn("ProjectSessions.restoreIfResolved")(function* (
+/** Restores a resolved standalone session. A resolved Session Family is only restored explicitly. */
+export const restoreIfResolved = Effect.fn("ProjectSessions.restoreIfResolved")(function* (
   target: ProjectSessionTarget,
 ) {
   const location = yield* findLocation(target);

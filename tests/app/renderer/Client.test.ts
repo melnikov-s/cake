@@ -5,6 +5,8 @@ import { BrowserMenuStore } from "../../../src/renderer/stores/BrowserMenuStore"
 import { browserMenus } from "../../../src/renderer/client/BrowserMenus";
 import { makeClient } from "../../../src/renderer/client/ClientLive";
 import { ClientError } from "../../../src/renderer/client/Client";
+import { ConnectionLostError } from "../../../src/renderer/client/command-connection";
+import { problemReports } from "../../../src/renderer/diagnostics/problem-reports";
 import type { EditorLease } from "../../../src/contracts/vscode/editor-endpoint";
 import { commandClientFinishTransport } from "./command-client-finish-transport";
 import { hostConnection } from "../../helpers/hostConnection";
@@ -320,6 +322,41 @@ describe("Client transport and device integration", () => {
     connection.connectionChanged(true);
     await expect(sent).rejects.toMatchObject({ kind: "rejected", message: "Model unavailable" });
     expect(transport.requests()).toMatchObject([{ tag: "sessionChats.prompt", payload: input }]);
+  });
+
+  it("reports a Stop that a lost connection cut off, but not a message it sends again", async () => {
+    await using transport = commandClientFinishTransport(() => ({
+      _tag: "Success",
+      value: "00000000-0000-4000-8000-000000000001",
+    }));
+    using devices = browserDevices();
+    const report = vi.spyOn(problemReports, "report");
+    const execute = vi
+      .spyOn(transport.runtime, "execute")
+      .mockRejectedValueOnce(new ConnectionLostError("request", "The connection ended"));
+    const client = makeClient(transport.runtime, {
+      kind: "browser",
+      connection: hostConnection(),
+      openExternalUrl: async () => undefined,
+      ...devices,
+    });
+    const reported = () => report.mock.calls.map(([, source]) => source);
+    const target = { sessionId: "session" };
+    await client.sessionChats.prompt({
+      ...target,
+      text: "Hello",
+      attachments: [],
+      renderUserMessageAsMarkdown: false,
+      clientId: "00000000-0000-4000-8000-000000000001",
+    });
+    expect(execute.mock.calls.length).toBeGreaterThan(1);
+    expect(reported()).toEqual([]);
+    execute.mockRejectedValueOnce(new ConnectionLostError("request", "The connection ended"));
+    await expect(
+      client.sessionChats.abort({ ...target, stop: { by: "user" } }),
+    ).rejects.toBeInstanceOf(ConnectionLostError);
+    expect(reported()).toMatchObject([{ kind: "request", request: "sessionChats.abort" }]);
+    report.mockRestore();
   });
 
   it("asks again when the server stops while it takes a message back", async () => {

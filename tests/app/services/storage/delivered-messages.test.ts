@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import {
   DeliveredMessages,
   makeDeliveredMessagesLive,
@@ -10,10 +10,14 @@ import {
 import { inMemoryDeliveredMessages } from "../../../helpers/deliveredMessages";
 
 const message = { id: crypto.randomUUID(), sessionId: "chat", operation: "prompt" };
-const options = { result: Schema.String, withdrawn: () => "withdrawn" };
+const options = {
+  withdrawn: () => "withdrawn",
+  turnId: (turnId: string) => turnId,
+  repeated: (turnId: string) => Effect.succeed(turnId),
+};
 
 const deliver = Effect.fnUntraced(function* <E>(effect: Effect.Effect<string, E>, id = message.id) {
-  return yield* (yield* DeliveredMessages).once<string, string, E | string, never>(
+  return yield* (yield* DeliveredMessages).once<string, E | string, never, never>(
     { ...message, id },
     options,
     effect,

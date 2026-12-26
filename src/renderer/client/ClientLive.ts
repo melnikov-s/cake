@@ -13,7 +13,6 @@ import { newSpanId, resumeAction, startRequest } from "../diagnostics/user-actio
 import { makeClientCapabilities } from "./ClientCapabilities";
 import { makeCommandGroup } from "./command-group";
 import { isConnectionLoss, overConnection, ConnectionLostError } from "./command-connection";
-import { deliveryOf } from "./command-delivery-policy";
 import { makeMessageSenders, type MessageInputs, type MessageResults } from "./message-senders";
 import type { MessageOperation, OutboxStorage } from "../persistence/outbox-storage";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
@@ -306,11 +305,15 @@ export function makeClient(
     if (!host || native || operation === "backendConnection.connect") return attempt();
     return overConnection(host.connection, operation, attempt, options?.signal);
   };
-  /** Every request carries the user action it belongs to, and says so when it fails. */
+  /**
+   * Every request carries the user action it belongs to, and says so when it fails. With
+   * `sentAgain`, a lost connection is no failure, because the outbox repeats the request.
+   */
   const recorded = <Success, Failure>(
     operation: CakeOperation,
     effect: Effect.Effect<Success, Failure, CakeIpcClient>,
     execute: (effect: Effect.Effect<Success, Failure, CakeIpcClient>) => Promise<Success>,
+    sentAgain = false,
   ): Promise<Success> => {
     const action = startRequest(operation);
     const traced = effect.pipe(
@@ -326,9 +329,7 @@ export function makeClient(
       },
       (failure: ClientError) => {
         resumeAction(action);
-        // Everything but an action is repeated after a lost connection, so nothing failed yet.
-        const repeated =
-          failure instanceof ConnectionLostError && deliveryOf(operation) !== "action";
+        const repeated = sentAgain && failure instanceof ConnectionLostError;
         if (failure.kind !== "interrupted" && failure.kind !== "unsupported" && !repeated)
           problemReports.report(
             failure,
@@ -366,21 +367,25 @@ export function makeClient(
     operation: CakeOperation,
     effect: Effect.Effect<Success, Failure, CakeIpcClient>,
   ) =>
-    recorded(operation, effect, (traced) =>
-      runtime
-        .execute(
-          traced.pipe(
-            // The server stopped before it answered, for example to restart.
-            Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
-              Effect.fail(new ConnectionLostError(operation, "Interrupted by the server")),
+    recorded(
+      operation,
+      effect,
+      (traced) =>
+        runtime
+          .execute(
+            traced.pipe(
+              // The server stopped before it answered, for example to restart.
+              Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
+                Effect.fail(new ConnectionLostError(operation, "Interrupted by the server")),
+              ),
             ),
-          ),
-        )
-        .catch((error: unknown) => {
-          throw isConnectionLoss(error)
-            ? new ConnectionLostError(operation, error)
-            : clientError(operation, error);
-        }),
+          )
+          .catch((error: unknown) => {
+            throw isConnectionLoss(error)
+              ? new ConnectionLostError(operation, error)
+              : clientError(operation, error);
+          }),
+      true,
     );
   const outbox =
     host &&

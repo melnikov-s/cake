@@ -103,6 +103,8 @@ export interface ChatStoreProps {
   projectChatScrollNavigator?: ProjectChatScrollNavigatorStore;
   /** Live projection demand owned by the actual transcript consumer. */
   retainTranscript?(): () => void;
+  /** Tells that the composer is on screen, until the returned function is called. */
+  retainComposer?(): () => void;
   /** Optional disk-history workflow, shared by every chat surface. */
   history?: {
     readonly hasMore: boolean;
@@ -218,6 +220,10 @@ interface EnterContinuation {
 export class ChatStore extends Store<ChatStoreProps> {
   retainTranscript() {
     return this.props.retainTranscript?.();
+  }
+
+  retainComposer() {
+    return this.props.retainComposer?.();
   }
 
   private localInputHistoryRevision = 0;

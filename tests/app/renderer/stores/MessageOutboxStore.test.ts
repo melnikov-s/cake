@@ -313,3 +313,38 @@ it("forgets every waiting message on sign-out", async () => {
   await outbox.deliver(message(B));
   expect(attempts).toEqual([B]);
 });
+
+it("does not send a message that was forgotten while its chat still prepared it", async () => {
+  const { outbox, attempts, tab } = setup();
+  outbox.hold(A, message(A), "send");
+  tab.takenElsewhere(A);
+  await expect(outbox.deliver(message(A))).rejects.toBeInstanceOf(MessageDropped);
+  outbox.hold(B, message(B), "send");
+  await outbox.clear();
+  await expect(outbox.deliver(message(B))).rejects.toBeInstanceOf(MessageDropped);
+  // Its preparation can also fail after that.
+  outbox.refuse(B, message(B), "No space left");
+  expect(attempts).toEqual([]);
+  expect(outbox.waiting).toBe(0);
+  expect(tab.saved()).toEqual([]);
+});
+
+it("keeps the text of an interrupted take-back when no chat is open, and never sends it", async () => {
+  const { connection, network, outbox, tab } = setup();
+  network.loseRequest = true;
+  outbox.deliver(message(A)).catch(() => undefined);
+  await vi.waitFor(() => expect(connection.connected).toBe(false));
+  outbox.takeBack(A).catch(() => undefined);
+  outbox[Symbol.dispose]();
+  const next = setup({ tab });
+  await vi.waitFor(() =>
+    expect(next.outbox.returned).toMatchObject([
+      { text: "Hello", refusal: "The message was taken back." },
+    ]),
+  );
+  // Longer than the pause before a repeated attempt.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(next.attempts).toEqual([]);
+  await expect(next.outbox.adopt(A, open.signal)).rejects.toBeInstanceOf(MessageTakenBack);
+  expect(next.outbox.returned).toEqual([]);
+});

@@ -216,6 +216,10 @@ export const Chat = observer(function Chat({
   const composerMenuRef = useRef<ComposerMenuHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
   const composerVisible = store.composerVisible;
+  useLayoutEffect(
+    () => (composerVisible ? store.retainComposer() : undefined),
+    [composerVisible, store],
+  );
   // The to-do selection bar names the conversation while it is focused on one to-do.
   const showHeader =
     Boolean(header) &&

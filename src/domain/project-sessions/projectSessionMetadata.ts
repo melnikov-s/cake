@@ -1197,6 +1197,7 @@ export const findLocation = Effect.fn("ProjectSessions.findLocation")(function* 
       message: !location
         ? `Cake could not find Project Session ${target.sessionId}`
         : `Project Session ID collision detected: ${target.sessionId}`,
+      ...(location ? null : { missing: true as const }),
     });
   return location;
 });

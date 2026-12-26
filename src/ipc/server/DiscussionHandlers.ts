@@ -3,10 +3,7 @@ import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import * as discussionSessions from "../../domain/discussion-sessions/discussionSessions";
 import * as discussionSessionReferences from "../../domain/discussion-sessions/discussionSessionReferences";
 import * as messageDelivery from "../../domain/conversations/messageDelivery";
-import {
-  DiscussionSessionAcceptedTurn,
-  DiscussionSessionError,
-} from "../../contracts/discussion-sessions/discussion-session-data";
+import { DiscussionSessionError } from "../../contracts/discussion-sessions/discussion-session-data";
 import { DiscussionRpc } from "../protocol/DiscussionRpc";
 
 export const discussionHandlers = DiscussionRpc.of({
@@ -31,16 +28,14 @@ export const discussionHandlers = DiscussionRpc.of({
     ),
   "discussionSessions.start": (input) =>
     Effect.flatMap(RendererConnection, ({ connectionId }) =>
-      messageDelivery.deliverOnce(
+      messageDelivery.startSideChatOnce(
         {
           operation: "discussionSessions.start",
           sessionId: input.parentSessionId,
           clientId: input.clientId,
+          workingDirectory: input.workingDirectory,
         },
-        {
-          result: DiscussionSessionAcceptedTurn,
-          withdrawn: (message) => new DiscussionSessionError({ operation: "start", message }),
-        },
+        (message) => new DiscussionSessionError({ operation: "start", message }),
         discussionSessions.start(input, connectionId),
       ),
     ),

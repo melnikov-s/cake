@@ -501,8 +501,9 @@ paths do not. The editor listener serves only active editor leases, not app asse
 - The browser keeps a message from the moment the composer clears. If the page closes while a
   message is still cleaned up or its session loads, the next page sends it as it was written. The
   first message of a new session comes back instead if its session was not requested yet.
-- A refused message returns to its composer, below newer text. While its chat is closed or gone, a
-  notice shows its text to copy or discard.
+- A refused message returns to its composer, below newer text. While its chat is not on screen, a
+  notice shows its text to copy or discard, and the browser keeps it.
+- Sending to a resolved session restores it. Checking or taking back a message does not.
 - Other changes, such as deleting or merging, wait up to 15 seconds for a connection and are
   never repeated. One whose answer was lost says so where it was started. Nothing else is blocked.
 - An uncertain saved-Draft activation requires transcript inspection and explicit recovery, not

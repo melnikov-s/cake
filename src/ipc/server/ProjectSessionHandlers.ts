@@ -1,5 +1,4 @@
 import { Effect, Option, Stream } from "effect";
-import { TurnId } from "../../contracts/conversations/conversation-data";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import * as automationRuns from "../../domain/automations/automationRuns";
 import type { ProjectSessionTarget } from "../../contracts/project-sessions/project-session-data";
@@ -75,7 +74,7 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
     withConnection((connectionId) =>
       messageDelivery.deliverOnce(
         { operation: "projectSessions.start", ...input },
-        { result: TurnId, withdrawn: startError },
+        startError,
         Effect.gen(function* () {
           const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
           if (received) return received;

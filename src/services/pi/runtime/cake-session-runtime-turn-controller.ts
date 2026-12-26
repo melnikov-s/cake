@@ -69,6 +69,8 @@ export interface CakeSessionRuntimeTurnController {
     responseMode?: ConversationResponseMode,
     internal?: InternalInput,
     resumeQueue?: boolean,
+    /** The model gets the text as it is, also when it looks like a command. */
+    asText?: boolean,
   ) => Promise<void>;
   /** Rewinds to before the last user message, so a new prompt replaces it. */
   readonly beginEdit: (entryId: string, attachments: Attachment[]) => Promise<void>;
@@ -395,6 +397,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     responseMode?: ConversationResponseMode,
     internal?: InternalInput,
     resumeQueue?: boolean,
+    asText = false,
   ) => {
     assertActive();
     assertScheduledInput(turnId);
@@ -413,14 +416,15 @@ export function createCakeSessionRuntimeTurnController(input: {
       !isAutomaticInput(internal)
     )
       pausedAfterRestart = false;
-    const builtin = input.allowInputCommands ? parseBuiltinCommand(text) : undefined;
+    const runsCommands = input.allowInputCommands && !asText;
+    const builtin = runsCommands ? parseBuiltinCommand(text) : undefined;
     if (builtin?.name === "compact") {
       await runCompact(builtin.args || undefined, generation);
       return;
     }
     const shellPrefix = text.startsWith("!!") ? "!!" : text.startsWith("!") ? "!" : undefined;
     const shellCommand = shellPrefix ? text.slice(shellPrefix.length).trim() : "";
-    if (input.allowInputCommands && shellPrefix && attachments.length === 0) {
+    if (runsCommands && shellPrefix && attachments.length === 0) {
       if (!shellCommand) return;
       const partId = `bash-${randomUUID()}`;
       const excludeFromContext = shellPrefix === "!!";

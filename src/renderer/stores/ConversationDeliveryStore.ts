@@ -94,6 +94,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   /** Composer admissions behind prompt post-processing cannot overtake it. */
   private preparingAdmission: Promise<unknown> | undefined;
   private readonly preparingControllers = observable(new Map<string, AbortController>());
+  /** Composers of this chat that are on screen. */
+  private composers = 0;
 
   @child
   get optimisticUserMessages(): OptimisticUserMessagesStore {
@@ -113,9 +115,23 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     super(props);
     this.effect(() => {
       const sessionId = this.props.sessionId();
-      const waiting = sessionId ? this.outbox?.restoredFor(sessionId) : undefined;
+      const waiting = sessionId
+        ? this.outbox
+            ?.restoredFor(sessionId)
+            .filter(({ refusal }) => refusal === undefined || this.composers > 0)
+        : undefined;
       if (waiting?.length) untracked(() => waiting.forEach((message) => void this.adopt(message)));
     });
+  }
+
+  /** Called by a composer on screen. A message that was not sent returns to the chat only then. */
+  retainComposer() {
+    this.composers += 1;
+    let released = false;
+    return () => {
+      if (!released) this.composers -= 1;
+      released = true;
+    };
   }
 
   /** Something is on its way to the agent. A message that waits for a connection is not. */
@@ -134,7 +150,12 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
   }
 
   /** Shows a message that was still waiting when the page was loaded again. */
-  private async adopt({ id, operation, input }: OutgoingMessage & { readonly id: string }) {
+  private async adopt({
+    id,
+    operation,
+    sessionId,
+    input,
+  }: OutgoingMessage & { readonly id: string }) {
     const answer = this.outbox!.adopt(id, this.signal);
     const attachments = [...(input.attachments ?? [])];
     const entryId = "entryId" in input ? String(input.entryId) : undefined;
@@ -160,20 +181,32 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     } catch (error) {
       if (this.signal.aborted) return;
       this.optimisticUserMessages.remove(id);
-      if (error instanceof MessageDropped) return;
-      if (!(error instanceof MessageTakenBack)) this.reportError(error);
-      if (entryId) this.returnEdit(entryId, input.text, attachments);
-      else this.props.restoreDraft(input.text, attachments);
+      this.giveBack(id, { operation, sessionId, input }, error);
     } finally {
       this.finish(id);
     }
   }
 
-  /** The edit goes back to the composer, below whatever the person has typed since. */
-  private returnEdit(entryId: string, text: string, attachments: readonly Attachment[]) {
-    if (this.props.hasDraft()) return this.props.restoreDraft(text, attachments);
+  /**
+   * Returns a message that was not sent. While its chat is not on screen, the outbox keeps it where
+   * the person sees it and a closed app does not lose it.
+   */
+  giveBack(id: string, message: OutgoingMessage, error?: unknown) {
+    if (error instanceof MessageDropped) return;
+    const { outbox } = this;
+    if (outbox && !this.composers)
+      return outbox.refuse(
+        id,
+        message,
+        error === undefined ? "Its session was not ready." : describeError(error).message,
+      );
+    if (error !== undefined && !(error instanceof MessageTakenBack)) this.reportError(error);
+    const { text, attachments = [] } = message.input;
+    // An edit stays an edit, unless the person has typed something else since.
+    if (!("entryId" in message.input) || this.props.hasDraft())
+      return this.props.restoreDraft(text, attachments);
     this.props.replaceDraft(text, attachments);
-    this.editingEntryId = entryId;
+    this.editingEntryId = String(message.input.entryId);
   }
 
   /**
@@ -307,6 +340,18 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     let text = input.text;
     const { attachments } = input;
     const { outbox } = this;
+    const giveBack = (error?: unknown) => {
+      if (!restoreOnError) {
+        if (error !== undefined && !(error instanceof MessageTakenBack)) this.reportError(error);
+        return;
+      }
+      const { message } = this.props.outgoing(input);
+      this.giveBack(
+        operationId,
+        { ...message, input: { ...message.input, text, attachments } },
+        error,
+      );
+    };
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (previous) await previous;
@@ -357,7 +402,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       if (delivered === false) {
         this.optimisticUserMessages.remove(operationId);
         this.finish(operationId);
-        if (restoreOnError) this.props.restoreDraft(text, attachments);
+        giveBack();
         return false;
       }
       // Admission names the input. A slash or shell command does not take the sender's id.
@@ -371,15 +416,9 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         return false;
       }
       this.optimisticUserMessages.remove(operationId);
-      if (error instanceof MessageDropped) {
-        this.finish(operationId);
-        return false;
-      }
-      // A send the person canceled is not a failure; its text simply returns to the composer.
-      if (!controller.signal.aborted && !(error instanceof MessageTakenBack))
-        this.reportError(error);
       this.finish(operationId);
-      if (restoreOnError) this.props.restoreDraft(text, attachments);
+      // A send the person canceled is not a failure; its text simply returns to the composer.
+      giveBack(controller.signal.aborted ? new MessageTakenBack() : error);
       return false;
     } finally {
       if (this.signal.aborted) outbox?.abandon(operationId);
@@ -441,7 +480,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       ...(presentationMode === undefined ? null : { presentationMode }),
     };
     const { outbox } = this;
-    outbox?.hold(operationId, { operation: "sessionChats.editMessage", sessionId, input }, "send");
+    const message = { operation: "sessionChats.editMessage", sessionId, input } as const;
+    outbox?.hold(operationId, message, "send");
     try {
       this.optimisticUserMessages.confirm(operationId, await this.props.editMessage(input));
       this.finish(operationId);
@@ -453,9 +493,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       }
       this.optimisticUserMessages.remove(operationId);
       this.finish(operationId);
-      if (error instanceof MessageDropped) return false;
-      if (!(error instanceof MessageTakenBack)) this.reportError(error);
-      this.returnEdit(entryId, text, attachments);
+      this.giveBack(operationId, message, error);
       return false;
     } finally {
       if (this.signal.aborted) outbox?.abandon(operationId);

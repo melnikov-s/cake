@@ -37,7 +37,8 @@ async function scriptedModel() {
         `data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", model: "test", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       response.writeHead(200, { "content-type": "text/event-stream" });
       const question = /Question (\w+)(?![\s\S]*Question \w+)/.exec(body)?.[1] ?? "none";
-      questions.push(question);
+      // Cake also asks the model to title a side chat, at a time of its own.
+      if (!body.includes("Title this side chat")) questions.push(question);
       response.write(chunk({ role: "assistant", content: `Answering ${question}` }));
       // "long3" answers with numbered words over three seconds.
       const seconds = Number(/^long(\d+)/.exec(question)?.[1] ?? 0);
@@ -66,7 +67,7 @@ async function scriptedModel() {
   assert.ok(address && typeof address !== "string");
   return {
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
-    /** What each request asked last. */
+    /** What each chat request asked last. */
     questions,
     hold: () => {
       holding = true;
@@ -329,6 +330,13 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
         ),
       ),
     cakeChats: makeCakeChatHandlers(cakeChatLocations.configuration(options)),
+    /** Everything the server recorded about the messages it took in. */
+    recordedDeliveries: () => {
+      const database = new DatabaseSync(join(paths.state, "delivered-messages.sqlite"));
+      const rows = JSON.stringify(database.prepare("SELECT * FROM messages").all());
+      database.close();
+      return rows;
+    },
     /** As if Cake had stopped between accepting its messages and recording them. */
     forgetDeliveries: () => {
       const database = new DatabaseSync(join(paths.state, "delivered-messages.sqlite"));

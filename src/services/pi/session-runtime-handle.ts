@@ -317,6 +317,7 @@ export function createSessionRuntimeHandle(input: {
     internal = recovered?.internal,
     resumeQueue?: boolean,
     human = false,
+    asText = false,
   ) {
     const coordination = parseCrossSessionMessage(text);
     const turnId =
@@ -502,6 +503,7 @@ export function createSessionRuntimeHandle(input: {
               responseMode,
               internal,
               resumeQueue,
+              asText,
             );
     };
     const run = Effect.flatMap(carryOperation, (carry) =>
@@ -1147,6 +1149,10 @@ export function createSessionRuntimeHandle(input: {
               undefined,
               false,
               turnId,
+              undefined,
+              undefined,
+              false,
+              true,
             );
           }).pipe(shared.queueEdits.withPermit)
         : Effect.fail(

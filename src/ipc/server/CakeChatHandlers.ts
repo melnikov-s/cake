@@ -1,7 +1,5 @@
 import { Effect, Stream } from "effect";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { TurnId } from "../../contracts/conversations/conversation-data";
-import { DiscussionSessionAcceptedTurn } from "../../contracts/discussion-sessions/discussion-session-data";
 import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import * as locations from "../../domain/cake-chats/cakeChatLocations";
 import * as cakeChatMetadata from "../../domain/cake-chats/cakeChatMetadata";
@@ -54,7 +52,7 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
       withConnection((connectionId) =>
         messageDelivery.deliverOnce(
           { operation: "cakeChats.start", ...input },
-          { result: TurnId, withdrawn: startError },
+          startError,
           Effect.gen(function* () {
             const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
             if (received) return received;
@@ -83,16 +81,14 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
         Effect.flatMap(
           locations.resolve(configuration.location, input.parentSessionId ?? CAKE_CHAT_SESSION_ID),
           (location) =>
-            messageDelivery.deliverOnce(
+            messageDelivery.startSideChatOnce(
               {
                 operation: "cakeChats.startSideChat",
                 sessionId: input.parentSessionId ?? CAKE_CHAT_SESSION_ID,
                 clientId: input.clientId,
+                workingDirectory: location.workingDirectory,
               },
-              {
-                result: DiscussionSessionAcceptedTurn,
-                withdrawn: (message) => new CakeChatError({ operation: "startSideChat", message }),
-              },
+              (message) => new CakeChatError({ operation: "startSideChat", message }),
               cakeChatSideChats.start(input, location, connectionId),
             ),
         ),

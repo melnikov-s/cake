@@ -821,6 +821,25 @@ const earlierThread = Effect.fn("DiscussionSessions.earlierThread")(function* (
   return records.find(({ id }) => id === clientId);
 });
 
+/** The answer to a start that was already delivered, for a sender that lost the first one. */
+export const startedSideChat = Effect.fn("DiscussionSessions.startedSideChat")(function* (
+  workingDirectory: string,
+  parentSessionId: string,
+  clientId: string,
+) {
+  const thread = yield* earlierThread(
+    workingDirectory,
+    cakeChatSideChatParentId(parentSessionId) ?? parentSessionId,
+    clientId,
+  );
+  if (!thread)
+    return yield* new DiscussionSessionError({
+      operation: "start",
+      message: "The side chat of this message no longer exists.",
+    });
+  return { turnId: TurnId.make(clientId), thread: projectThread(thread) };
+});
+
 /** The answer to a start whose first message this thread already has. */
 const receivedStart = Effect.fn("DiscussionSessions.receivedStart")(function* (
   record: DiscussionSessionRecord | undefined,

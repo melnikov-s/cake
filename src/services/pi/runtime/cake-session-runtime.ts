@@ -312,6 +312,7 @@ export interface CakeSessionRuntime {
     responseMode?: ConversationResponseMode,
     internal?: RuntimeRecoveryInput["internal"],
     resumeQueue?: boolean,
+    asText?: boolean,
   ): Promise<void>;
   listQueuedMessages(): Promise<{ steering: string[]; followUp: string[] }>;
   pendingMessages(includeTransport?: boolean): Promise<NativePendingMessages>;
@@ -1057,6 +1058,7 @@ export async function createCakeSessionRuntime(
       responseMode,
       internal,
       resumeQueue,
+      asText,
     ) {
       assertModelAvailable();
       subscription.setAutomaticTitle(automaticTitle);
@@ -1084,6 +1086,7 @@ export async function createCakeSessionRuntime(
         responseMode,
         internal,
         resumeQueue,
+        asText,
       );
     },
     setQueuePaused: native(turnController.setQueuePaused),

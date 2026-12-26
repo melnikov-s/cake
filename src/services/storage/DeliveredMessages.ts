@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Context, Effect, Exit, Fiber, FiberMap, Layer, Option, Schema, Semaphore } from "effect";
+import { Context, Effect, Exit, Fiber, FiberMap, Layer, Option, Semaphore } from "effect";
 import type { MessageDelivery } from "../../contracts/conversations/conversation-data";
 
 /** The sender's own ID for a message, and where it goes. Never its text. */
@@ -20,13 +20,18 @@ export class DeliveredMessages extends Context.Service<
   {
     /**
      * Delivers a message once. It keeps going if its sender disconnects. A failed delivery is not
-     * remembered, so the same ID can be tried again.
+     * remembered, so the same ID can be tried again. Only the turn ID is recorded; `repeated`
+     * answers a later copy from it.
      */
-    readonly once: <A, I, E, R>(
+    readonly once: <A, E, R, R2>(
       message: MessageIdentity,
-      options: { readonly result: Schema.Codec<A, I>; readonly withdrawn: () => E },
+      options: {
+        readonly withdrawn: () => E;
+        readonly turnId: (result: A) => string;
+        readonly repeated: (turnId: string) => Effect.Effect<A, E, R2>;
+      },
       deliver: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E, R>;
+    ) => Effect.Effect<A, E, R | R2>;
     /** Waits for a delivery that is still running, then says how it ended. */
     readonly check: (id: string) => Effect.Effect<MessageDelivery>;
     /** Stops a delivery that is still running. `check` may still find that it got through. */
@@ -64,21 +69,21 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
       );
       db.exec(`CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY, session_id TEXT NOT NULL, operation TEXT NOT NULL,
-        at INTEGER NOT NULL, result TEXT
+        at INTEGER NOT NULL, turn_id TEXT
       );
       CREATE INDEX IF NOT EXISTS messages_at ON messages(at);`);
       db.prepare("DELETE FROM messages WHERE at < ?").run(
         Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000,
       );
-      const select = db.prepare("SELECT result FROM messages WHERE id = ?");
+      const select = db.prepare("SELECT turn_id FROM messages WHERE id = ?");
       const insert = db.prepare("INSERT OR IGNORE INTO messages VALUES (?, ?, ?, ?, ?)");
       /** Null marks a message its sender took back. */
       const recorded = (id: string): string | null | undefined => {
         const row = select.get(id);
-        return row && (row.result === null ? null : String(row.result));
+        return row && (row.turn_id === null ? null : String(row.turn_id));
       };
-      const save = ({ id, sessionId, operation }: MessageIdentity, result: string | null) =>
-        insert.run(id, sessionId, operation, Date.now(), result);
+      const save = ({ id, sessionId, operation }: MessageIdentity, turnId: string | null) =>
+        insert.run(id, sessionId, operation, Date.now(), turnId);
       const running = yield* FiberMap.make<string, unknown, unknown>();
       const stopped = new Set<string>();
       // Looking an ID up and starting its delivery is one step, so it can never start twice.
@@ -102,24 +107,22 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
         }
       });
 
-      const once = Effect.fn("DeliveredMessages.once")(function* <A, I, E, R>(
+      const once = Effect.fn("DeliveredMessages.once")(function* <A, E, R, R2>(
         message: MessageIdentity,
-        options: { readonly result: Schema.Codec<A, I>; readonly withdrawn: () => E },
+        options: {
+          readonly withdrawn: () => E;
+          readonly turnId: (result: A) => string;
+          readonly repeated: (turnId: string) => Effect.Effect<A, E, R2>;
+        },
         deliver: Effect.Effect<A, E, R>,
       ) {
-        const json = Schema.fromJsonString(options.result);
         const outcome = yield* whenSettled(
           message.id,
           Effect.gen(function* () {
             const known = recorded(message.id);
             if (known !== undefined) return { _tag: "Repeated" as const, known };
             const delivery = deliver.pipe(
-              Effect.tap((result) =>
-                Schema.encodeEffect(json)(result).pipe(
-                  Effect.map((encoded) => save(message, encoded)),
-                  Effect.orDie,
-                ),
-              ),
+              Effect.tap((result) => Effect.sync(() => save(message, options.turnId(result)))),
             );
             return {
               _tag: "Started" as const,
@@ -140,7 +143,7 @@ export const makeDeliveredMessagesLayer = (openDatabase: () => Promise<DatabaseS
           first: outcome.known === null ? "withdrawn" : "delivered",
         });
         if (outcome.known === null) return yield* Effect.fail(options.withdrawn());
-        return yield* Schema.decodeEffect(json)(outcome.known).pipe(Effect.orDie);
+        return yield* options.repeated(outcome.known);
       });
 
       const status = (id: string): MessageDelivery => {

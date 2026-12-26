@@ -344,7 +344,7 @@ describe("permanent Cake Chat", () => {
           expect(error).toMatchObject({
             _tag: "SessionChatError",
             operation: "deliver",
-            message: expect.stringContaining("could not find"),
+            message: "This session no longer exists.",
           });
         }),
       ),

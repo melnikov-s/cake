@@ -1,4 +1,5 @@
-import { Effect, Option, type Schema } from "effect";
+import { Effect, Option } from "effect";
+import type { DiscussionSessionAcceptedTurn } from "../../contracts/discussion-sessions/discussion-session-data";
 import {
   isCakeChatSessionId,
   isCakeChatSideChatId,
@@ -16,62 +17,100 @@ import { chatScope } from "../cake-chats/chatTranscript";
 import {
   acquireBySessionId,
   projectSideChatParent,
+  startedSideChat,
 } from "../discussion-sessions/discussionSessions";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 import {
   acquireMaintenanceTarget,
-  prepareAgentCommand,
+  acquireTarget,
+  restoreIfResolved,
 } from "../project-sessions/projectSessionOperations";
 
-const deliverError = (cause: { readonly message: string }) =>
-  new SessionChatError({ operation: "deliver", message: cause.message });
+const deliverError = (cause: { readonly message: string; readonly missing?: true | undefined }) =>
+  new SessionChatError({
+    operation: "deliver",
+    message: cause.missing ? "This session no longer exists." : cause.message,
+  });
+
+interface SentMessage {
+  readonly operation: string;
+  readonly sessionId: string;
+  readonly clientId?: string | undefined;
+}
+
+const takenBack = "This message was taken back before it was sent.";
 
 /**
  * Runs a person's message once per sender ID, however often its request arrives. The delivery
  * outlives the request, so a phone that loses its connection does not cancel it.
  */
-export const deliverOnce = Effect.fn("MessageDelivery.deliverOnce")(function* <A, I, E, R>(
-  message: {
-    readonly operation: string;
-    readonly sessionId: string;
-    readonly clientId?: string | undefined;
-  },
-  options: { readonly result: Schema.Codec<A, I>; readonly withdrawn: (message: string) => E },
-  deliver: Effect.Effect<A, E, R>,
+export const deliverOnce = Effect.fn("MessageDelivery.deliverOnce")(function* <E, R>(
+  { operation, sessionId, clientId }: SentMessage,
+  failure: (message: string) => E,
+  deliver: Effect.Effect<TurnId, E, R>,
 ) {
-  if (message.clientId === undefined) return yield* Effect.scoped(deliver);
+  if (clientId === undefined) return yield* Effect.scoped(deliver);
   return yield* (yield* DeliveredMessages).once(
-    { id: message.clientId, operation: message.operation, sessionId: message.sessionId },
+    { id: clientId, operation, sessionId },
     {
-      result: options.result,
-      withdrawn: () => options.withdrawn("This message was taken back before it was sent."),
+      withdrawn: () => failure(takenBack),
+      turnId: (turnId) => turnId,
+      repeated: (turnId) => Effect.succeed(TurnId.make(turnId)),
     },
     // The request's own scope ends when its connection does.
     Effect.scoped(deliver),
   );
 });
 
+/** `deliverOnce` for the message that starts a side chat. A repeat finds the side chat again. */
+export const startSideChatOnce = Effect.fn("MessageDelivery.startSideChatOnce")(function* <E, R>(
+  message: SentMessage & { readonly workingDirectory: string },
+  failure: (message: string) => E,
+  start: Effect.Effect<typeof DiscussionSessionAcceptedTurn.Type, E, R>,
+) {
+  const { operation, sessionId, clientId, workingDirectory } = message;
+  if (clientId === undefined) return yield* Effect.scoped(start);
+  return yield* (yield* DeliveredMessages).once(
+    { id: clientId, operation, sessionId },
+    {
+      withdrawn: () => failure(takenBack),
+      turnId: ({ turnId }) => turnId,
+      repeated: () =>
+        startedSideChat(workingDirectory, sessionId, clientId).pipe(
+          Effect.mapError((error) => failure(error.message)),
+        ),
+    },
+    Effect.scoped(start),
+  );
+});
+
 /**
  * Opens the chat a message is for. After a reconnect or a backend restart a waiting message can
- * arrive before any view has opened its chat. Sending to a resolved session restores it.
+ * arrive before any view has opened its chat. Sending to a resolved session restores it, also when
+ * something already has it open to read.
  */
 export const openRecipient = Effect.fn("MessageDelivery.openRecipient")(function* (
   sessionId: string,
 ) {
-  const current = yield* openUnresolved(sessionId);
-  return current ?? (yield* prepareAgentCommand({ sessionId }).pipe(Effect.mapError(deliverError)));
-});
+  const chat = yield* openChat(sessionId);
+  if (chat) return chat;
+  const location = yield* findLocation({ sessionId }).pipe(Effect.option);
+  if (Option.isSome(location)) yield* restoreIfResolved({ sessionId });
+  const current = yield* openSession(sessionId);
+  if (current) return current;
+  return yield* acquireTarget(yield* findLocation({ sessionId }), sessionId, false);
+}, Effect.mapError(deliverError));
 
-/** Undefined for a Project Session that is not open here: its archive decides what may happen. */
-const openUnresolved = Effect.fn("MessageDelivery.openUnresolved")(function* (sessionId: string) {
-  if (isCakeChatSessionId(sessionId))
-    return yield* cakeChatTargets.acquireAvailable(sessionId).pipe(Effect.mapError(deliverError));
-  if (
-    isCakeChatSideChatId(sessionId) ||
-    (yield* projectSideChatParent(sessionId).pipe(Effect.mapError(deliverError)))
-  )
-    return yield* acquireBySessionId(sessionId).pipe(Effect.mapError(deliverError));
-  // Subagents and other private sessions have no location, so they stay closed.
+/** Undefined for a session that is no Cake Chat, Project Chat or side chat. */
+const openChat = Effect.fn("MessageDelivery.openChat")(function* (sessionId: string) {
+  if (isCakeChatSessionId(sessionId)) return yield* cakeChatTargets.acquireAvailable(sessionId);
+  if (isCakeChatSideChatId(sessionId) || (yield* projectSideChatParent(sessionId)))
+    return yield* acquireBySessionId(sessionId);
+  return undefined;
+}, Effect.mapError(deliverError));
+
+/** Joins a session that is open. Subagents and other private sessions have no location to open. */
+const openSession = Effect.fn("MessageDelivery.openSession")(function* (sessionId: string) {
   return yield* (yield* CakeSessionRuntimes)
     .acquireSession(sessionId)
     .pipe(Effect.catch(() => Effect.succeed(undefined)));
@@ -79,7 +118,7 @@ const openUnresolved = Effect.fn("MessageDelivery.openUnresolved")(function* (se
 
 /** Opens a chat only to look at it. A resolved session keeps its archive and has no checkout. */
 const openToRead = Effect.fn("MessageDelivery.openToRead")(function* (sessionId: string) {
-  const current = yield* openUnresolved(sessionId);
+  const current = (yield* openChat(sessionId)) ?? (yield* openSession(sessionId));
   if (current) return current;
   return yield* acquireMaintenanceTarget(yield* findLocation({ sessionId }), sessionId);
 }, Effect.mapError(deliverError));
@@ -114,6 +153,8 @@ export const receivedTurn = Effect.fn("MessageDelivery.receivedTurn")(function* 
   if (messageId === undefined) return undefined;
   const received = yield* openToRead(sessionId).pipe(
     Effect.flatMap((handle) => isReceived(handle, sessionId, messageId)),
+    // The delivery that may follow opens the chat for itself.
+    Effect.scoped,
     Effect.option,
   );
   return Option.getOrElse(received, () => false) ? TurnId.make(messageId) : undefined;

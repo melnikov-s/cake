@@ -5,6 +5,7 @@ import { devices, expect as browserExpect, webkit, type Page } from "@playwright
 import { Effect } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
 import { sessionChatHandlers } from "../../src/ipc/server/SessionChatHandlers";
 import { browserRail, openBrowserSession } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
@@ -295,7 +296,11 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await page.reload();
       network.conditions.offline = false;
       const notice = page.getByRole("status").filter({ hasText: "A message was not sent" });
-      await browserExpect(notice).toContainText("Question orphaned", { timeout: 15_000 });
+      await browserExpect(notice).toContainText(
+        "A message was not sent: This session no longer exists.",
+        { timeout: 15_000 },
+      );
+      await browserExpect(notice).toContainText("Question orphaned");
       await page.screenshot({ path: `${shots}/not-sent.png` });
       await page.reload();
       await browserExpect(notice).toContainText("Question orphaned");
@@ -304,6 +309,80 @@ describe(`Cake on a phone with a bad connection (${engine})`, () => {
       await page.reload();
       await browserExpect(composerOf(page)).toBeVisible();
       await browserExpect(notice).toHaveCount(0);
+    }),
+    90_000,
+  );
+
+  it(
+    "shows a refused message while its chat is loaded but not on screen",
+    onPhone(async (setup) => {
+      const { network, page, request } = setup;
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "unseen");
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      const messageId = await page.evaluate(
+        () =>
+          Object.keys(localStorage)
+            .find((key) => key.startsWith("cake.browser.message."))!
+            .split("message.")[1]!,
+      );
+      const rail = await browserRail(page);
+      await rail.getByRole("button", { name: "Settings", exact: true }).click();
+      await browserExpect(composerOf(page)).toHaveCount(0);
+      // The server refuses it from now on.
+      const target = { sessionId: CAKE_CHAT_SESSION_ID, messageId };
+      expect(await request(sessionChatHandlers["sessionChats.withdrawMessage"](target))).toBe(
+        "withdrawn",
+      );
+      network.conditions.offline = false;
+      const notice = page.getByRole("status").filter({ hasText: "A message was not sent" });
+      await browserExpect(notice).toContainText("Question unseen", { timeout: 15_000 });
+      await page.screenshot({ path: `${shots}/not-sent-unseen.png` });
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+      await browserExpect(composerOf(page)).toHaveValue("Question unseen");
+      await browserExpect(notice).toHaveCount(0);
+      expect((await asked(setup)).server).toEqual(["first"]);
+    }),
+    90_000,
+  );
+
+  it(
+    "sends a message to a session that was resolved in the meantime, and restores it",
+    onPhone(async (setup) => {
+      const { network, page, model, request, project, transcript } = setup;
+      const sessionId = randomUUID();
+      await request(
+        projectSessionHandlers["projectSessions.start"]({
+          sessionId,
+          workingDirectory: project,
+          text: "Question opening",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        }),
+      );
+      await openBrowserSession(page, sessionId);
+      await answered(page, "opening");
+      network.conditions.offline = true;
+      network.cut();
+      await send(page, "resolved");
+      await browserExpect(page.getByText("Waiting to send")).toBeVisible();
+      await request(projectSessionHandlers["projectSessions.resolve"]({ sessionId }));
+      network.conditions.offline = false;
+      const questions = async () =>
+        (await transcript(sessionId)).filter(({ role }) => role === "user").map(({ text }) => text);
+      await browserExpect
+        .poll(() => model.questions.includes("resolved"), { timeout: 15_000 })
+        .toBe(true);
+      const { resolved } = await request(
+        projectSessionHandlers["projectSessions.lookup"]({ sessionId }),
+      );
+      expect(resolved).toBe(false);
+      expect(await questions()).toEqual(["Question opening", "Question resolved"]);
+      await browserExpect(page.getByText("A message was not sent")).toHaveCount(0);
+      await openBrowserSession(page, sessionId);
+      await answered(page, "resolved");
+      await browserExpect(composerOf(page)).toHaveValue("");
     }),
     90_000,
   );
