@@ -5155,7 +5155,6 @@ const subagentReportsScenario: VisualCaptureScenario = {
       const log = page.locator('[data-slot="activity-group"]').last();
       await log.locator(":scope > summary").click();
       await expect(log).toContainText("failed to start");
-      await expect(log).toContainText("No worker was created");
       await expect(log.getByRole("button", { name: "Open subagent chat" })).toHaveCount(0);
       await log.scrollIntoViewIfNeeded();
     } else if (state === "side-chat") {
@@ -7404,7 +7403,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
     await expect(batch.locator('footer, [data-slot="result-todo-done"]')).toHaveCount(0);
     await expect(batch).not.toContainText(/Open session|Open source|To-do ·|View to-do/);
     await expect(batch.getByText("Merged and resolved", { exact: true })).toHaveCount(2);
-    await expect(batch.getByText("Merged · resolution failed", { exact: true })).toBeVisible();
+    await expect(batch.getByText("Merged, not resolved", { exact: true })).toBeVisible();
     await expect(batch.getByText("Merge blocked", { exact: true })).toBeVisible();
     await expect(
       batch.getByText("Changes landed, but resolution failed. Review the session before retrying."),

@@ -13,7 +13,8 @@ import { protectedResponseNotice } from "../../contracts/conversations/reference
 
 export interface CrossSessionBadge {
   readonly label: string;
-  readonly tone: "default" | "accent" | "success" | "warning" | "destructive";
+  /** `plain` is the expected outcome, shown as text; the others are badges. */
+  readonly tone: "plain" | "default" | "accent" | "warning" | "destructive";
   readonly description: string;
 }
 
@@ -28,10 +29,10 @@ export interface CrossSessionPresentation {
 }
 
 const outcomeBadges = {
-  result: { label: "Result", tone: "default", description: "The session handed back a result." },
+  result: { label: "Result", tone: "plain", description: "The session handed back a result." },
   completed: {
     label: "Completed",
-    tone: "success",
+    tone: "plain",
     description: "The session reported its task completed.",
   },
   blocked: {

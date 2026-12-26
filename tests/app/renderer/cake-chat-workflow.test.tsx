@@ -294,7 +294,7 @@ it("shows a rejected start's actual error without creating a worker chat, and ke
   if (summary) await userEvent.setup().click(summary);
   expect(await screen.findByText("failed to start")).toBeDefined();
   expect(screen.getByText(rejected.output!, { exact: true })).toBeDefined();
-  expect(screen.getByText(/No worker was created/)).toBeDefined();
+  expect(screen.queryByText(/No worker was created/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Open subagent chat" })).toBeNull();
   expect(chat.subagentActivityStore.chatStores).toHaveLength(0);
   expect(chat.subagentActivityStore.runs[0]?.parts).toEqual([]);

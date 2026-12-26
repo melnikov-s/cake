@@ -52,7 +52,7 @@ for (const theme of ["light", "dark"] as const) {
         "cake://session/success-source?message=report",
       );
       await expect(batch.getByText("Merged and resolved", { exact: true })).toHaveCount(1);
-      await expect(batch.getByText("Merged · resolution failed", { exact: true })).toBeVisible();
+      await expect(batch.getByText("Merged, not resolved", { exact: true })).toBeVisible();
       await expect(batch.getByText("Merge blocked", { exact: true })).toBeVisible();
       await expect(batch.getByText(/Stop the child before resolving/)).toBeVisible();
       await expect(batch.getByText(/Resolve the conflict in the worktree/)).toBeVisible();

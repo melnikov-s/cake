@@ -196,7 +196,9 @@ export const SessionMessage = observer(function SessionMessage({
                   key={badge.label}
                   title={badge.description}
                   className={cn(
-                    badgeVariants({ variant: badge.tone }),
+                    badge.tone === "plain"
+                      ? "px-2 text-xs text-muted-foreground"
+                      : badgeVariants({ variant: badge.tone }),
                     "min-w-0 whitespace-normal text-right",
                   )}
                 >

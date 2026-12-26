@@ -31,7 +31,7 @@ export interface AutoMergeOutcome extends Schema.Schema.Type<typeof AutoMergeOut
 /** Presentation only: never grants landing or resolution authority. */
 export function autoMergeOutcomeLabel(outcome: AutoMergeOutcome): string {
   if (!outcome.merged) return "Merge blocked";
-  return outcome.resolutionSucceeded ? "Merged and resolved" : "Merged · resolution failed";
+  return outcome.resolutionSucceeded ? "Merged and resolved" : "Merged, not resolved";
 }
 
 export const ProjectAutoMerge = Schema.Struct({

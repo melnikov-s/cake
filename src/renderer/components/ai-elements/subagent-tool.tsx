@@ -151,6 +151,7 @@ export const SubagentTool = observer(function SubagentTool({
               )}
             >
               <StatusDot
+                className={cn(run.error && "mt-[5px] self-start")}
                 status={
                   !run.available && (run.status === "running" || run.status === "queued")
                     ? "ready"
@@ -181,15 +182,20 @@ export const SubagentTool = observer(function SubagentTool({
                       !run.handleId || run.failurePhase === "start"
                         ? run.status === "running"
                           ? "Waiting for the start result"
-                          : "No worker was created"
+                          : // The single row above already says that it failed to start.
+                            parallel && "No worker was created"
                         : !run.available && !released && run.parts.length === 0
                           ? "Conversation unavailable — see error"
                           : undefined,
                     ]}
                   />
                 </p>
+                {run.error && (
+                  <p className="mt-0.5 text-xs text-destructive [overflow-wrap:anywhere]">
+                    {run.error}
+                  </p>
+                )}
               </div>
-              {run.error && <p className="text-xs text-destructive">{run.error}</p>}
               {run.handleId && !run.failurePhase && subagents && sideChat && (
                 <IconButton
                   tooltip="Open subagent chat"

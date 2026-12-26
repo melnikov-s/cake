@@ -29,7 +29,7 @@ export function subagentReportHeading(report: SubagentReportOrigin): string {
 export function subagentReportBadge(report: SubagentReportOrigin): CrossSessionBadge {
   switch (report.status) {
     case "complete":
-      return { label: "Completed", tone: "success", description: "The worker finished its task." };
+      return { label: "Completed", tone: "plain", description: "The worker finished its task." };
     case "error":
       return report.failurePhase === "start"
         ? { label: "Failed to start", tone: "destructive", description: "No worker was created." }

@@ -529,7 +529,7 @@ it.effect.each([
           ? "Merge blocked"
           : scenario.resolved
             ? "Merged and resolved"
-            : "Merged · resolution failed",
+            : "Merged, not resolved",
       );
       // This outbox is independent of the now-resolved source and schedules no new wake.
       expect((yield* storage.state()).updateBatches ?? []).toEqual([]);

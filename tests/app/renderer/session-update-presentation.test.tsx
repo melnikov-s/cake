@@ -56,7 +56,7 @@ afterEach(cleanup);
 
 it.each([
   [true, true, "Merged and resolved"],
-  [true, false, "Merged · resolution failed"],
+  [true, false, "Merged, not resolved"],
   [false, false, "Merge blocked"],
   [false, true, "Merge blocked"],
 ] as const)(

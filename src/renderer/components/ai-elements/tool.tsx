@@ -24,9 +24,9 @@ import { CopyFilePathButton } from "@/components/copy-file-path-button";
 import { parseToolInput, toolDisplayTitle, toolPath } from "@/lib/tool-presentation";
 import { cn } from "@/lib/utils";
 
-// A drag over selectable button text must not also navigate or toggle details.
+// A drag over a row's selectable text must not also navigate or toggle details.
 // Keyboard activation (detail === 0) still works with a selection present.
-function selectingText(event: MouseEvent<HTMLButtonElement>) {
+function selectingText(event: MouseEvent<HTMLElement>) {
   const selection = event.currentTarget.ownerDocument.getSelection();
   return (
     event.detail !== 0 &&
@@ -252,11 +252,21 @@ export const Tool = observer(function Tool({
       className={timeline ? "min-w-0" : "rounded-xl border border-border bg-muted/35 px-4 py-3"}
     >
       <div className="flex items-center justify-between gap-3 min-w-0">
-        <div className="group/path flex min-w-0 flex-1 items-center gap-2">
+        <div
+          className={cn(
+            "group/path flex min-w-0 flex-1 items-center gap-2",
+            path && hasDetails && "cursor-pointer",
+          )}
+          // The path sits beside the tool, so the rest of the row also toggles its details.
+          onClick={(event) => {
+            if (path && hasDetails && event.target === event.currentTarget && !selectingText(event))
+              toggleOpen();
+          }}
+        >
           <DisclosureTrigger
             className={cn(
-              "flex-1 select-text",
-              path && "min-w-max",
+              "select-text",
+              path ? "w-auto shrink-0" : "flex-1",
               timeline && "work-log-step-trigger relative disabled:opacity-100",
               bashPreview && "flex-col items-stretch gap-0",
             )}
@@ -289,7 +299,7 @@ export const Tool = observer(function Tool({
             <Button
               variant="ghost"
               size="sm"
-              className="h-auto min-w-0 px-0 py-0 font-mono text-xs select-text"
+              className="h-auto min-w-0 px-0 py-0 font-mono text-xs font-normal text-muted-foreground select-text"
               title={filePath}
               onClick={(event) => {
                 if (!selectingText(event)) void onOpenSourceLocation(location!);
