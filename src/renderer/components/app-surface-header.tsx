@@ -4,6 +4,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { BackIcon, CloseIcon, TerminalIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
+import { SessionChatHomeButton } from "./session-chat-home-button";
 
 export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
   const root = useStore(RootStore);
@@ -19,10 +20,9 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
     <header
       data-slot="workspace-header"
       className={cn(
-        "relative box-content flex h-title-bar w-full max-w-full min-w-0 items-center justify-between overflow-hidden border-b px-5 [app-region:drag] max-[620px]:pl-[88px] phone:pl-[88px]",
-        applicationView
-          ? "border-hairline-subtle pl-[100px]"
-          : "border-transparent pl-[46px] pr-12",
+        // The rail already covers part of the window controls; only the rest needs clearing here.
+        "relative box-content flex h-title-bar min-w-0 items-center justify-between overflow-hidden border-b pr-5 pl-[max(1.25rem,calc(var(--window-controls-width,0px)-var(--project-rail-width,0px)))] [app-region:drag]",
+        applicationView ? "border-hairline-subtle" : "border-transparent pr-12",
       )}
     >
       <div className="flex w-0 min-w-0 flex-1 items-center gap-3">
@@ -35,6 +35,7 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
             <BackIcon size={18} />
           </IconButton>
         )}
+        <SessionChatHomeButton />
         {surface === "workbench" && session && (
           <Avatar
             kind="project"

@@ -12,7 +12,6 @@ import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
-import { SessionChatHomeButton } from "./session-chat-home-button";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import {
@@ -168,7 +167,6 @@ export const AppShellLayout = observer(function AppShellLayout({
                 )}
               >
                 <div className="min-h-0 min-w-0 flex-1">{children}</div>
-                {!conversationPaneVisible && <SessionChatHomeButton floating />}
               </div>
             </ConversationFocusContext.Provider>
           </FullscreenViewportContext>
