@@ -72,9 +72,8 @@ E2E, visual capture, performance collection/checking and measurement scripts.
 starting the long-lived application. Development servers, interactive
 `dev/start/electron:run`, installation hooks, theme-independent metadata
 acceptance (`perf:accept`), and queue-control commands are not validation jobs.
-`theme:build` is gated. Vitest defaults to one worker in both configs;
-Playwright remains one worker. Explicit Vitest worker overrides are allowed;
-compiler/bundler internal threading is not globally bounded.
+`theme:build` is gated. Unit tests use two workers, or one in CI; integration tests
+and Playwright use one. More workers slow every job down when three run at once.
 
 Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
@@ -221,8 +220,10 @@ and console logs from tests are suppressed. Pass `--reporter=default` (`pnpm tes
 --reporter=default`) or `--reporter=list` (Playwright) when full output is needed
 to debug a failure.
 
-Default `pnpm test` runs fast in-process tests, including React workflow integration tests; tests that drive real external
-services (git, Vite/esbuild bundling, the Pi runtime) live in
+Default `pnpm test` runs fast in-process tests, including React workflow integration tests. Files share a
+worker and its loaded modules; `tests/setup.ts` resets timers, globals, environment variables and the page
+between them. Files that mock modules or fake `Worker` get their own (`scripts/vitest-unit-projects.ts`).
+Tests that drive real external services (git, Vite/esbuild bundling, the Pi runtime) live in
 `tests/integration` and run with `pnpm test:integration` — usually in CI or for
 an explicitly requested verification pass, not per change. Its global setup builds
 the slim Electron/browser application and standalone server once before test workers

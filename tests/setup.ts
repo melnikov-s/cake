@@ -1,9 +1,53 @@
+import { afterAll, vi } from "vitest";
+
 // React's test-only `act` export is absent from the production build.
 process.env.NODE_ENV = "test";
 
 // Never start the `claude` or `agy` installed on this computer. A test that needs one names the fake.
 process.env.CAKE_CLAUDE_EXECUTABLE = "/nowhere/claude";
 process.env.CAKE_ANTIGRAVITY_EXECUTABLE = "/nowhere/agy";
+
+// Most files share a worker (scripts/vitest-unit-projects.ts), so whatever a file
+// changes in the process or the page is undone before the next one starts.
+//
+// Vitest restores spies after the hooks below. That puts back a fake timer that a file
+// spied on, so every file also starts by taking the worker's own timers.
+const timers = [
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+  "setImmediate",
+  "clearImmediate",
+  "queueMicrotask",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "Date",
+  "performance",
+].filter((name) => name in globalThis);
+const worker = globalThis as { cakeTestTimers?: Record<string, unknown> };
+worker.cakeTestTimers ??= Object.fromEntries(
+  timers.map((name) => [name, Reflect.get(globalThis, name)]),
+);
+for (const name of timers) Reflect.set(globalThis, name, worker.cakeTestTimers[name]);
+const environment = { ...process.env };
+afterAll(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  for (const name of Object.keys(process.env)) if (!(name in environment)) delete process.env[name];
+  Object.assign(process.env, environment);
+});
+if (typeof document !== "undefined") {
+  const { cleanup } = await import("@testing-library/react");
+  afterAll(() => {
+    cleanup();
+    window.getSelection()?.removeAllRanges();
+    document.body.replaceChildren();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+}
 
 // jsdom has no modal top layer. Electron tests verify real stacking and focus.
 if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.showModal) {

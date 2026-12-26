@@ -758,8 +758,8 @@ test("all heavy package entrypoints are gated; defaults bound workers and preser
   );
   assert.match(manifest.scripts["build:start:slim"], /pnpm build:slim && pnpm start/);
   assert.deepEqual(validationCommands.typecheck.steps, [["tsc", "--noEmit", "--checkers", "1"]]);
-  for (const config of ["vitest.config.ts", "vitest.integration.config.ts"])
-    assert.match(readFileSync(config, "utf8"), /maxWorkers:\s*1\b/);
+  assert.match(readFileSync("vitest.config.ts", "utf8"), /maxWorkers: process\.env\.CI \? 1 : 2,/);
+  assert.match(readFileSync("vitest.integration.config.ts", "utf8"), /maxWorkers:\s*1\b/);
   assert.match(readFileSync("playwright.config.ts", "utf8"), /workers:\s*1\b/);
   assert.equal(validationPriority("test", []), 2);
   assert.equal(validationPriority("test", ["tests/app/example.test.ts"]), 0);

@@ -41,6 +41,8 @@ export default {
   // these plugins discover browser HTML, test includes, setup and global setup.
   vite: { config: ["vite.config.ts", "vite.browser.config.ts"] },
   vitest: {
+    // vitest.config.ts names its files per project, which Knip does not read.
+    entry: ["tests/{app,integration}/**/*.test.{ts,tsx}"],
     config: [
       "vitest.config.ts",
       "vitest.integration.config.ts",
