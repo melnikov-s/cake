@@ -332,7 +332,8 @@ test("native transcript thumb fades only for transcript scrolling or a scrollbar
     await page.keyboard.press("PageUp");
     await expect(revealed).toHaveCount(1);
     expect(await transcript.evaluate((node) => node.getAnimations().length)).toBe(0);
-    expect(await contrast()).toBeGreaterThan(12);
+    // PageUp still scrolls for a few frames, so the thumb can move before its screenshot.
+    await expect.poll(contrast).toBeGreaterThan(12);
     await idle();
     expect(await contrast()).toBeLessThanOrEqual(1);
     await page.emulateMedia({ forcedColors: "active" });
