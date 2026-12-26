@@ -1,8 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { lastPressWasTouch } from "../lib/last-press";
 import { usePhoneLayout } from "../lib/phone-layout";
 import { AnnotationDraftPopover } from "./annotation-draft-popover";
 import { captureMessageSelection } from "./chat-message";
 import { TextSelectionPill } from "./text-selection-pill";
+import { TouchSelectionActions } from "./touch-selection-actions";
 import type { MessageSelectionAnchor } from "../stores/MessageCommentsStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 
@@ -70,7 +72,7 @@ export function ArtifactSelectionSurface({
       rect: { top: end.top, right: end.right, bottom: end.bottom, left: end.left },
     };
   };
-  // A long press selects text on a phone but opens no context menu on iOS.
+  // Phone layout without touch, such as a narrow browser window.
   const phone = usePhoneLayout();
   const [selected, setSelected] = useState<{
     capture: Capture;
@@ -79,7 +81,8 @@ export function ArtifactSelectionSurface({
   }>();
   const updateSelected = useEffectEvent(() => {
     const browser = window.getSelection();
-    const capture = browser?.anchorNode ? read(browser.anchorNode) : undefined;
+    const capture =
+      browser?.anchorNode && !lastPressWasTouch() ? read(browser.anchorNode) : undefined;
     setSelected(
       browser && capture
         ? {
@@ -105,6 +108,7 @@ export function ArtifactSelectionSurface({
       className={className}
       onContextMenu={(event) => {
         pending.current = undefined;
+        if (lastPressWasTouch()) return;
         const capture = event.target instanceof Node && read(event.target);
         if (!capture) return;
         pending.current = capture;
@@ -123,6 +127,12 @@ export function ArtifactSelectionSurface({
       }}
     >
       {children}
+      <TouchSelectionActions
+        read={read}
+        hidden={Boolean(annotationDraft)}
+        onAnnotate={setAnnotationDraft}
+        onChat={openDraft}
+      />
       {selected && (
         <TextSelectionPill
           range={selected.range}
@@ -142,6 +152,7 @@ export function ArtifactSelectionSurface({
         <AnnotationDraftPopover
           anchor={annotationDraft.rect}
           selection={annotationDraft.selection}
+          content={surface.current ?? undefined}
           onAdd={(annotation) => {
             if (
               !session.conversationSessionStore.composerStore.draftStore.annotationDraft.add(

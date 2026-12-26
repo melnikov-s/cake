@@ -2,16 +2,23 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
 import { ChatComposer } from "@/components/chat-composer";
 import { ComposerInput } from "@/components/ai-elements/composer";
 import { ComposerSubmitButton } from "@/components/ui/composer-submit-button";
-import { useAnnotationDismissal } from "./annotation-dismissal";
+import { IconButton } from "@/components/ui/icon-button";
+import { CloseIcon } from "@/components/ui/icons";
+import { BottomDock } from "@/components/ui/bottom-dock";
+import { lastPressWasTouch } from "@/lib/last-press";
+import { rangeAtOffsets, useMessageHighlights } from "@/lib/message-highlights";
+import { restoreFocus, useAnnotationDismissal } from "./annotation-dismissal";
 import type { Annotation } from "../../contracts/conversations/session-contract";
 import type { MessageSelectionAnchor } from "../stores/MessageCommentsStore";
 import type { MessageCommentAnchorRect } from "./message-comment-anchor";
@@ -29,6 +36,7 @@ export function AnnotationDraftPopover({
   onCancel = onClose,
   submitFocusRef,
   draft,
+  content,
 }: {
   anchor: HTMLElement | MessageCommentAnchorRect;
   onClose(): void;
@@ -36,6 +44,8 @@ export function AnnotationDraftPopover({
   /** Successful submission returns to this surface's composer, not the selection's focus. */
   submitFocusRef?: RefObject<HTMLElement | null>;
   draft?: { value: string; onChange(value: string): void };
+  /** The element the selection's offsets count from. On touch the text stays marked in it. */
+  content?: HTMLElement;
 } & (
   | {
       selection: MessageSelectionAnchor;
@@ -51,6 +61,10 @@ export function AnnotationDraftPopover({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const submittedFocus = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
+  const [docked] = useState(lastPressWasTouch);
+  const contentRef = useMemo(() => ({ current: content ?? null }), [content]);
+  const marked = useMemo(() => (docked && selection ? [selection] : []), [docked, selection]);
+  useMessageHighlights(contentRef, marked, "");
 
   const update = useCallback(() => {
     const rect = anchorRect(anchor);
@@ -74,22 +88,20 @@ export function AnnotationDraftPopover({
   useLayoutEffect(update, [update]);
 
   useEffect(() => {
+    if (docked) return;
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     return () => {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [update]);
+  }, [docked, update]);
 
   useEffect(() => {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => {
-      const target = submittedFocus.current ?? previouslyFocused;
-      if (target?.isConnected) target.focus({ preventScroll: true });
-    };
-  }, []);
+    return () => restoreFocus(submittedFocus.current ?? previouslyFocused, docked);
+  }, [docked]);
 
   const dismissal = useAnnotationDismissal({
     surface: surfaceRef,
@@ -105,42 +117,73 @@ export function AnnotationDraftPopover({
     },
   });
 
+  const surface = (
+    <div
+      ref={surfaceRef}
+      className={cn(
+        "rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl",
+        !docked && "fixed z-50 w-[min(22rem,calc(100vw-24px))]",
+      )}
+      style={docked ? undefined : position}
+      role="dialog"
+      aria-label="Add annotation"
+    >
+      <ChatComposer
+        inline
+        onSubmit={(event) => {
+          event.preventDefault();
+          dismissal.submit();
+        }}
+        input={
+          <ComposerInput
+            ref={textareaRef}
+            data-dictation-submission-owner={dismissal.owner}
+            autoFocus
+            aria-label="Annotation comment"
+            placeholder="Add annotation..."
+            value={comment}
+            onChange={(event) => setComment(event.currentTarget.value)}
+            onKeyDownCapture={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                dismissal.submit();
+              }
+            }}
+          />
+        }
+        toolbarActions={
+          <>
+            {docked && (
+              <IconButton
+                tooltip="Cancel"
+                ariaLabel="Cancel annotation"
+                onClick={() => dismissal.dismiss()}
+              >
+                <CloseIcon />
+              </IconButton>
+            )}
+            <ComposerSubmitButton tooltip="Add annotation" />
+          </>
+        }
+      />
+    </div>
+  );
   return createPortal(
     <>
-      <div
-        ref={surfaceRef}
-        className="fixed z-50 w-[min(22rem,calc(100vw-24px))] rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
-        style={position}
-        role="dialog"
-        aria-label="Add annotation"
-      >
-        <ChatComposer
-          inline
-          onSubmit={(event) => {
-            event.preventDefault();
-            dismissal.submit();
-          }}
-          input={
-            <ComposerInput
-              ref={textareaRef}
-              data-dictation-submission-owner={dismissal.owner}
-              autoFocus
-              aria-label="Annotation comment"
-              placeholder="Add annotation..."
-              value={comment}
-              onChange={(event) => setComment(event.currentTarget.value)}
-              onKeyDownCapture={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  dismissal.submit();
-                }
-              }}
-            />
+      {docked ? (
+        <BottomDock
+          keepVisible={() =>
+            content && selection?.startOffset !== undefined && selection.endOffset !== undefined
+              ? rangeAtOffsets(content, selection.startOffset, selection.endOffset)
+              : undefined
           }
-          toolbarActions={<ComposerSubmitButton tooltip="Add annotation" />}
-        />
-      </div>
+        >
+          {surface}
+        </BottomDock>
+      ) : (
+        surface
+      )}
       {dismissal.confirmation}
     </>,
     document.body,

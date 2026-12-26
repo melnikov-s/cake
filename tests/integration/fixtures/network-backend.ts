@@ -105,6 +105,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
   projectPath?: string;
   vscode?: Partial<VsCodeServer["Service"]>;
   terminal?: Partial<Terminal["Service"]>;
+  artifacts?: Layer.Layer<ArtifactStorage>;
 }) {
   const projectPath = options?.projectPath ?? "/project";
   const savedDraftDirectory = join(tmpdir(), `cake-test-saved-drafts-${randomUUID()}`);
@@ -370,7 +371,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       ...options?.terminal,
     }),
     Layer.mock(SubagentEnvironment, {}),
-    Layer.mock(ArtifactStorage, {}),
+    options?.artifacts ?? Layer.mock(ArtifactStorage, {}),
     Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),
     makeInlineWidgetsLive({ publish: publishInlineWidget, revoke: revokeInlineWidget }).pipe(
       Layer.provide(

@@ -410,6 +410,13 @@
   --safe-bar: min(var(--safe-bottom), max(1.125rem, calc(var(--safe-bottom) * 0.65)));
 }
 
+/* Little room is left above a phone's keyboard; the docked surface takes the composer's place. */
+body:has([data-slot="bottom-dock"]) [data-slot="composer-dock"] {
+  @variant phone {
+    visibility: hidden;
+  }
+}
+
 /* Spacing below the last line of a scroll area, on top of the safe area. */
 @utility pb-safe-* {
   padding-bottom: calc(var(--spacing) * --value(integer) + var(--safe-bottom));

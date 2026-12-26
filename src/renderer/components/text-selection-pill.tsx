@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { selectionActionPosition } from "../lib/selection-action-position";
+import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 
 /** Floating actions beside selected text. The caller decides when a selection qualifies. */
@@ -56,12 +57,39 @@ export function TextSelectionPill({
     };
   }, [range, backwards]);
 
+  return (
+    <SelectionActions
+      ref={(element) => {
+        pill.current = element;
+        if (ref) ref.current = element;
+      }}
+      onAnnotate={onAnnotate}
+      onChat={onChat}
+    />
+  );
+}
+
+/** The actions themselves. The caller sets `left` and `top`. */
+export function SelectionActions({
+  ref,
+  touch = false,
+  onAnnotate,
+  onChat,
+}: {
+  ref: Ref<HTMLDivElement>;
+  touch?: boolean;
+  onAnnotate?(): void;
+  onChat?(): void;
+}) {
   function button(label: string, action: () => void) {
     return (
       <Button
         variant="ghost"
         size="sm"
-        className="rounded-full px-3 text-popover-foreground"
+        className={cn(
+          "rounded-full px-3 text-popover-foreground",
+          touch && "min-h-11 touch-manipulation px-4 text-sm",
+        )}
         onClick={action}
       >
         {label}
@@ -70,10 +98,7 @@ export function TextSelectionPill({
   }
   return createPortal(
     <div
-      ref={(element) => {
-        pill.current = element;
-        if (ref) ref.current = element;
-      }}
+      ref={ref}
       role="group"
       aria-label="Text selection"
       onMouseDown={(event) => event.preventDefault()}

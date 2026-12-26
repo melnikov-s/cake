@@ -880,6 +880,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     <AnnotationDraftPopover
       anchor={annotationDraft.capture.rect}
       selection={annotationDraft.capture.selection}
+      content={annotationDraft.capture.content}
       submitFocusRef={annotationSubmitFocusRef}
       onAdd={(annotation) => {
         if (!annotationDraft.isCurrent()) return false;
@@ -1096,6 +1097,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           store={store}
           ownerId={selectionOwnerId}
           isCurrent={isCurrent}
+          annotating={Boolean(selectionOverlays)}
           showContextMenu={behavior.showSelectionContextMenu}
           onChat={messageComments && sideChat ? openSelectionDraft : undefined}
           onAnnotate={store.canAnnotate ? openAnnotation : undefined}

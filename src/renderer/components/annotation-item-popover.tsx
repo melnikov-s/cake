@@ -11,7 +11,10 @@ import { observer } from "r-state-tree/react";
 import { IconButton } from "@/components/ui/icon-button";
 import { CheckIcon, CloseIcon, EditIcon, TrashIcon } from "@/components/ui/icons";
 import { Textarea } from "@/components/ui/textarea";
-import { useAnnotationDismissal } from "./annotation-dismissal";
+import { BottomDock } from "@/components/ui/bottom-dock";
+import { lastPressWasTouch } from "@/lib/last-press";
+import { cn } from "@/lib/utils";
+import { restoreFocus, useAnnotationDismissal } from "./annotation-dismissal";
 import type { Annotation } from "../../contracts/conversations/session-contract";
 import type { MessageCommentAnchorRect } from "./message-comment-anchor";
 
@@ -37,6 +40,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
+  const [docked] = useState(lastPressWasTouch);
   const dismissalState = useRef({ isEditing, onClose });
   dismissalState.current = { isEditing, onClose };
 
@@ -68,13 +72,14 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
   useLayoutEffect(update, [update, isEditing]);
 
   useEffect(() => {
+    if (docked) return;
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     return () => {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [update]);
+  }, [docked, update]);
 
   useEffect(() => {
     if (isEditing && textareaRef.current) {
@@ -112,9 +117,9 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
     return () => {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", keydown);
-      if (previouslyFocused?.isConnected) previouslyFocused.focus({ preventScroll: true });
+      restoreFocus(previouslyFocused, docked);
     };
-  }, []);
+  }, [docked]);
 
   const dismissal = useAnnotationDismissal({
     surface: surfaceRef,
@@ -131,101 +136,113 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
     },
   });
 
+  const surface = (
+    <div
+      ref={surfaceRef}
+      className={cn(
+        "flex max-h-72 flex-col gap-2 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-2xl",
+        !docked && "fixed z-50 w-[min(22rem,calc(100vw-24px))]",
+      )}
+      style={docked ? undefined : position}
+      role="dialog"
+      aria-label="Annotation details"
+    >
+      {isEditing ? (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            dismissal.submit();
+          }}
+        >
+          <Textarea
+            dictation
+            ref={textareaRef}
+            data-dictation-submission-owner={dismissal.owner}
+            rows={2}
+            aria-label="Edit annotation comment"
+            className="max-h-40 min-h-12 resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30"
+            placeholder="Add annotation..."
+            value={draftComment}
+            onChange={(event) => {
+              setDraftComment(event.currentTarget.value);
+              const el = event.currentTarget;
+              el.style.height = "auto";
+              el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+            }}
+            onKeyDownCapture={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                dismissal.submit();
+              }
+            }}
+          />
+          <div className="flex items-center justify-end gap-1">
+            <IconButton
+              iconSize="inline"
+              type="button"
+              className="size-7"
+              tooltip="Cancel"
+              ariaLabel="Cancel editing"
+              onClick={() => dismissal.dismiss()}
+            >
+              <CloseIcon size={14} />
+            </IconButton>
+            <IconButton
+              iconSize="inline"
+              type="submit"
+              className="size-7 bg-primary text-primary-foreground hover:bg-primary/90"
+              tooltip="Save annotation"
+              ariaLabel="Save annotation"
+            >
+              <CheckIcon />
+            </IconButton>
+          </div>
+        </form>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="max-h-48 overflow-y-auto px-1 py-0.5 text-xs leading-relaxed text-foreground whitespace-pre-wrap">
+            {annotation.comment || (
+              <span className="italic text-muted-foreground">{annotation.selectedText}</span>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-1 border-t border-border/60 pt-1.5">
+            <IconButton
+              iconSize="inline"
+              className="size-7"
+              tooltip="Edit annotation"
+              ariaLabel="Edit annotation"
+              onClick={() => setIsEditing(true)}
+            >
+              <EditIcon />
+            </IconButton>
+            <IconButton
+              iconSize="inline"
+              className="size-7"
+              tooltip="Delete annotation"
+              ariaLabel="Delete annotation"
+              onClick={() => {
+                onRemove();
+                onClose();
+              }}
+            >
+              <TrashIcon size={14} />
+            </IconButton>
+          </div>
+        </div>
+      )}
+    </div>
+  );
   return createPortal(
     <>
-      <div
-        ref={surfaceRef}
-        className="fixed z-50 flex max-h-72 w-[min(22rem,calc(100vw-24px))] flex-col gap-2 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-2xl"
-        style={position}
-        role="dialog"
-        aria-label="Annotation details"
-      >
-        {isEditing ? (
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              dismissal.submit();
-            }}
-          >
-            <Textarea
-              dictation
-              ref={textareaRef}
-              data-dictation-submission-owner={dismissal.owner}
-              rows={2}
-              aria-label="Edit annotation comment"
-              className="max-h-40 min-h-12 resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30"
-              placeholder="Add annotation..."
-              value={draftComment}
-              onChange={(event) => {
-                setDraftComment(event.currentTarget.value);
-                const el = event.currentTarget;
-                el.style.height = "auto";
-                el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-              }}
-              onKeyDownCapture={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  dismissal.submit();
-                }
-              }}
-            />
-            <div className="flex items-center justify-end gap-1">
-              <IconButton
-                iconSize="inline"
-                type="button"
-                className="size-7"
-                tooltip="Cancel"
-                ariaLabel="Cancel editing"
-                onClick={() => dismissal.dismiss()}
-              >
-                <CloseIcon size={14} />
-              </IconButton>
-              <IconButton
-                iconSize="inline"
-                type="submit"
-                className="size-7 bg-primary text-primary-foreground hover:bg-primary/90"
-                tooltip="Save annotation"
-                ariaLabel="Save annotation"
-              >
-                <CheckIcon />
-              </IconButton>
-            </div>
-          </form>
-        ) : (
-          <div className="flex flex-col gap-2">
-            <div className="max-h-48 overflow-y-auto px-1 py-0.5 text-xs leading-relaxed text-foreground whitespace-pre-wrap">
-              {annotation.comment || (
-                <span className="italic text-muted-foreground">{annotation.selectedText}</span>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-1 border-t border-border/60 pt-1.5">
-              <IconButton
-                iconSize="inline"
-                className="size-7"
-                tooltip="Edit annotation"
-                ariaLabel="Edit annotation"
-                onClick={() => setIsEditing(true)}
-              >
-                <EditIcon />
-              </IconButton>
-              <IconButton
-                iconSize="inline"
-                className="size-7"
-                tooltip="Delete annotation"
-                ariaLabel="Delete annotation"
-                onClick={() => {
-                  onRemove();
-                  onClose();
-                }}
-              >
-                <TrashIcon size={14} />
-              </IconButton>
-            </div>
-          </div>
-        )}
-      </div>
+      {docked ? (
+        <BottomDock keepVisible={() => (anchor instanceof HTMLElement ? anchor : undefined)}>
+          {surface}
+        </BottomDock>
+      ) : (
+        surface
+      )}
       {dismissal.confirmation}
     </>,
     document.body,

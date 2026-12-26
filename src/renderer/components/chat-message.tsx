@@ -384,6 +384,8 @@ function selectionEndRect(range: Range) {
 export interface TranscriptSelectionCapture {
   selection: MessageSelectionAnchor;
   rect: MessageCommentAnchorRect;
+  /** The element the selection's offsets count from. */
+  content: HTMLElement;
 }
 
 function elementAt(node: Node) {
@@ -431,7 +433,7 @@ export function captureTranscriptSelection(
     part.kind === "text" ? part.entryId : undefined,
   );
   if (!selection) return undefined;
-  return { selection, rect: plainRect(selectionEndRect(range)) };
+  return { selection, rect: plainRect(selectionEndRect(range)), content: container };
 }
 
 export interface ChatTranscriptBehavior {

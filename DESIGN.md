@@ -194,6 +194,11 @@ for phones.
   component. Actions that desktop reveals on hover stay visible.
 - A context menu needs a visible button, because iOS sends no `contextmenu` event for a
   long press. Use [PhoneActionsButton](src/renderer/components/ui/phone-actions-button.tsx).
+- iOS draws its own menu and handles at selected text, and a page can't turn them off or
+  read their position. Actions for text selected by touch keep clear of both
+  ([touch-selection-position.ts](src/renderer/lib/touch-selection-position.ts)). This and
+  [BottomDock](src/renderer/components/ui/bottom-dock.tsx), which holds a short form above
+  the keyboard, follow the latest press, not the screen size: a tablet can have a mouse.
 - The page never scrolls sideways. Wide tables scroll inside themselves.
 - The composer and Send stay above the keyboard. When little height is left, the
   conversation title moves into the title bar. Opening a conversation doesn't focus

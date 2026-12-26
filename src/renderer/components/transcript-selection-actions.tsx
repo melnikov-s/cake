@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatStore } from "../stores/ChatStore";
 import {
   captureTranscriptSelection,
@@ -6,7 +6,9 @@ import {
   type ChatTranscriptBehavior,
   type TranscriptSelectionCapture,
 } from "./chat-transcript-parts";
+import { lastPressWasTouch } from "../lib/last-press";
 import { TextSelectionPill } from "./text-selection-pill";
+import { TouchSelectionActions } from "./touch-selection-actions";
 
 type SelectionAction = (capture: TranscriptSelectionCapture) => void;
 
@@ -14,6 +16,8 @@ interface Props {
   store: ChatStore;
   ownerId: string;
   isCurrent(): boolean;
+  /** An annotation's comment is being written. */
+  annotating: boolean;
   showContextMenu: NonNullable<ChatTranscriptBehavior["showSelectionContextMenu"]>;
   onChat?: SelectionAction;
   onAnnotate?: SelectionAction;
@@ -23,6 +27,7 @@ export function TranscriptSelectionActions({
   store,
   ownerId,
   isCurrent,
+  annotating,
   showContextMenu,
   onChat,
   onAnnotate,
@@ -37,9 +42,8 @@ export function TranscriptSelectionActions({
     backwards: boolean;
   }>();
 
-  useEffect(() => {
-    if (!onChat && !onAnnotate) return;
-    function read(target: Node) {
+  const read = useCallback(
+    (target: Node) => {
       if (!isCurrent()) return;
       const surface = transcriptSelectionSurface(target);
       if (surface?.dataset.transcriptSelectionOwner !== ownerId || surface.closest("[inert]"))
@@ -53,12 +57,16 @@ export function TranscriptSelectionActions({
         return;
       const capture = captureTranscriptSelection(store.parts, surface);
       if (capture) return { capture, surface };
-    }
+    },
+    [store, ownerId, isCurrent],
+  );
+  useEffect(() => {
+    if (!onChat && !onAnnotate) return;
     function dismiss() {
       setActive(undefined);
     }
     function contextMenu(event: MouseEvent) {
-      if (event.defaultPrevented || !(event.target instanceof Node)) return;
+      if (lastPressWasTouch() || event.defaultPrevented || !(event.target instanceof Node)) return;
       const result = read(event.target);
       if (!result) return;
       event.preventDefault();
@@ -81,6 +89,7 @@ export function TranscriptSelectionActions({
       if (event.target instanceof Node && pill.current?.contains(event.target)) return;
       pendingMenu.current = undefined;
       selecting.current =
+        !lastPressWasTouch() &&
         event.button === 0 &&
         event.target instanceof Node &&
         transcriptSelectionSurface(event.target)?.dataset.transcriptSelectionOwner === ownerId;
@@ -88,6 +97,7 @@ export function TranscriptSelectionActions({
     }
     function update() {
       if (selecting.current || pendingMenu.current) return;
+      if (lastPressWasTouch()) return dismiss();
       const selection = window.getSelection();
       if (!selection?.anchorNode || selection.isCollapsed) return dismiss();
       const result = read(selection.anchorNode);
@@ -115,23 +125,38 @@ export function TranscriptSelectionActions({
       document.removeEventListener("pointercancel", finish, true);
       document.removeEventListener("selectionchange", update);
     };
-  }, [store, ownerId, isCurrent, showContextMenu, onChat, onAnnotate]);
+  }, [ownerId, isCurrent, read, showContextMenu, onChat, onAnnotate]);
 
-  if (!active || (!onChat && !onAnnotate)) return null;
+  const act =
+    (action: SelectionAction) =>
+    ({ capture, surface }: NonNullable<ReturnType<typeof read>>) => {
+      if (surface.isConnected && isCurrent()) action(capture);
+    };
   const choose = (action: SelectionAction | undefined) =>
     action &&
+    active &&
     (() => {
       setActive(undefined);
-      if (active.surface.isConnected && isCurrent()) action(active.capture);
+      act(action)(active);
     });
   return (
-    <TextSelectionPill
-      ref={pill}
-      range={active.range}
-      backwards={active.backwards}
-      onDismiss={() => setActive(undefined)}
-      onAnnotate={choose(onAnnotate)}
-      onChat={choose(onChat)}
-    />
+    <>
+      <TouchSelectionActions
+        read={read}
+        hidden={annotating}
+        onAnnotate={onAnnotate && act(onAnnotate)}
+        onChat={onChat && act(onChat)}
+      />
+      {active && (onChat || onAnnotate) && (
+        <TextSelectionPill
+          ref={pill}
+          range={active.range}
+          backwards={active.backwards}
+          onDismiss={() => setActive(undefined)}
+          onAnnotate={choose(onAnnotate)}
+          onChat={choose(onChat)}
+        />
+      )}
+    </>
   );
 }

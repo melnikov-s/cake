@@ -3,7 +3,16 @@ import { useOptionalStore } from "r-state-tree/react";
 import { DictationStore, type DictationSubmission } from "../stores/DictationStore";
 import { Button } from "./ui/button";
 import { annotationDismissalEvent } from "../lib/annotation-dismissal";
+import { isTouchPress } from "../lib/last-press";
+import { isTextField } from "../lib/text-field";
 import { DialogBackdrop, DialogContent, DialogFooter, DialogTitle } from "./ui/dialog";
+
+/** On touch, returning to a text field would open the keyboard over the text just annotated. */
+export function restoreFocus(target: HTMLElement | null, touch: boolean) {
+  if (!target?.isConnected) return;
+  if (touch && isTextField(target)) return;
+  target.focus({ preventScroll: true });
+}
 
 /** Keep the editor mounted: recognition can still write its final result while we ask. */
 export function useAnnotationDismissal({
@@ -124,13 +133,20 @@ export function useAnnotationDismissal({
   const actions = useRef({ dismiss, keepEditing, hasDraft });
   actions.current = { dismiss, keepEditing, hasDraft };
   useEffect(() => {
+    // The tap that asked is still to send its click, which would land on the question itself.
+    let askedByTap = false;
     const block = (event: Event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     const outside = (event: Event) => {
+      if (event.type === "pointerdown") askedByTap = false;
+      if (askedByTap) return block(event);
       if (!state.current.enabled) return;
       const target = event.target;
+      const touch = isTouchPress(event) && event.type !== "click";
+      // Scrolling also starts with a touch outside. Only a completed tap leaves the draft.
+      if (touch && event.type !== "pointerup" && !state.current.confirming) return;
       if (
         target instanceof Node &&
         (confirmation.current?.contains(target) ||
@@ -139,8 +155,10 @@ export function useAnnotationDismissal({
         return;
       if (actions.current.hasDraft() || state.current.confirming) {
         block(event);
-        if (!state.current.confirming) actions.current.dismiss();
-      } else if (event.type === "pointerdown") state.current.onDismiss();
+        if (state.current.confirming) return;
+        askedByTap = touch;
+        actions.current.dismiss();
+      } else if (event.type === (touch ? "pointerup" : "pointerdown")) state.current.onDismiss();
     };
     const keydown = (event: KeyboardEvent) => {
       if (!state.current.enabled || event.isComposing || event.defaultPrevented) return;
