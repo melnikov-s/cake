@@ -19,6 +19,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { App } from "../../../src/renderer/components/app";
 import { applyAutomationCatalogUpdate } from "../../../src/renderer/reducers/AutomationReducer";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
+import { installHistoryEdges } from "./history-edges";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
 import {
@@ -170,9 +171,12 @@ afterEach(cleanup);
 describe("automation product workflows", () => {
   it("opens the global hub, distinguishes activity counts, and filters project/lifecycle with suspension reasons", async () => {
     using fixture = setup({ second: true });
-    expect(screen.getByLabelText("Automation totals").textContent).toBe(
-      "1 automations running2 active sessions4 queued occurrences",
+    expect(within(table()).getByRole("row", { name: /^Daily review/ }).textContent).toMatch(
+      /Active\s*2 running\s*3 queued/,
     );
+    await fixture.user.click(screen.getByRole("button", { name: "Running 1" }));
+    expect(within(table()).queryByRole("button", { name: "Project review" })).toBeNull();
+    await fixture.user.click(screen.getByRole("button", { name: "All" }));
     await fixture.user.selectOptions(
       screen.getByRole("combobox", { name: "Filter by project" }),
       projectPath,
@@ -598,10 +602,10 @@ describe("automation product workflows", () => {
       },
     });
     await openDefinition(fixture.user);
-    await fixture.user.click(screen.getByRole("button", { name: "Pause automation" }));
-    expect(await screen.findByRole("button", { name: "Resume automation" })).toBeTruthy();
+    await fixture.user.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
     await fixture.user.click(screen.getByRole("button", { name: "Run now" }));
-    expect(await screen.findByText("Occurrence queued")).toBeTruthy();
+    expect(await screen.findByText("Run queued")).toBeTruthy();
     await fixture.user.click(screen.getByRole("button", { name: "Archive" }));
     const dialog = screen.getByRole("dialog", { name: "Archive automation" });
     expect(archive).not.toHaveBeenCalled();
@@ -611,8 +615,8 @@ describe("automation product workflows", () => {
       expect.anything(),
     );
     await fixture.user.click(screen.getByRole("button", { name: "All automations" }));
-    expect(screen.getByLabelText("Automation totals").textContent).toContain(
-      "2 active sessions0 queued occurrences",
+    expect(within(table()).getByRole("row", { name: /^Daily review/ }).textContent).toMatch(
+      /Archived\s*2 running\s*$/,
     );
   });
 
@@ -634,7 +638,7 @@ describe("automation product workflows", () => {
       },
     });
     await fixture.user.click(screen.getByRole("button", { name: "History" }));
-    await fixture.user.click(await screen.findByRole("button", { name: "Open run" }));
+    await fixture.user.click(await screen.findByRole("button", { name: /^Open run/ }));
     const update = conversationUpdate(run.sessionId);
     if (update._tag !== "Snapshot") throw new Error("Expected a conversation snapshot");
     act(() =>
@@ -659,6 +663,7 @@ describe("automation product workflows", () => {
   });
 
   it("pages global provenance then opens and unresolves a real past run without firing or Project lookup", async () => {
+    const edges = installHistoryEdges();
     const run = automationRun({
       status: { _tag: "completed", finishedAt: "2030-01-01T09:01:00.000Z" },
     });
@@ -707,13 +712,17 @@ describe("automation product workflows", () => {
       },
     });
     await fixture.user.click(screen.getByRole("button", { name: "History" }));
-    await screen.findByRole("button", { name: "Open run" });
-    await fixture.user.click(screen.getByRole("button", { name: "Load more occurrences" }));
+    await screen.findByRole("button", { name: /^Open run/ });
+    history.mockRejectedValueOnce(new Error("The backend is restarting"));
+    await edges.reach("earlier");
+    expect(screen.getByRole("alert").textContent).toBe("The backend is restarting");
+    expect(screen.getByRole("button", { name: /^Open run/ })).toBeTruthy();
+    await fixture.user.click(screen.getByRole("button", { name: "Retry loading older runs" }));
     expect(await screen.findByText("Model unavailable")).toBeTruthy();
     expect(history).toHaveBeenNthCalledWith(1, { offset: 0, limit: 20 }, expect.anything());
     expect(history).toHaveBeenLastCalledWith({ offset: 1, limit: 20 }, expect.anything());
-    await fixture.user.click(screen.getByRole("button", { name: "Open run" }));
-    expect(await screen.findByText("Automation Session")).toBeTruthy();
+    await fixture.user.click(screen.getByRole("button", { name: /^Open run/ }));
+    expect(await screen.findByText("Automation run")).toBeTruthy();
     await fixture.user.click(screen.getByRole("button", { name: "Unresolve" }));
     await screen.findByRole("button", { name: "Resolve" });
     const composer = screen.getByRole("combobox", { name: "Message automation run" });

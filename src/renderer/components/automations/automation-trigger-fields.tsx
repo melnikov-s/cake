@@ -6,7 +6,7 @@ import { AutomationScheduleFields } from "./automation-schedule-fields";
 import { AutomationEventFilters } from "./automation-event-filters";
 import { AutomationWebhookFields } from "./automation-webhook-fields";
 
-const eventKinds = [
+export const eventKinds = [
   { value: "user-message-received", label: "User message received" },
   { value: "assistant-response-completed", label: "Assistant response completed" },
   { value: "session-created", label: "Session created" },

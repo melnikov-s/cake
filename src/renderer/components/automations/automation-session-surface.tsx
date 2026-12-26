@@ -5,6 +5,8 @@ import { Button } from "../ui/button";
 import { RepeatIcon } from "../ui/icons";
 import { Callout } from "../ui/callout";
 import { LoadingState } from "../ui/loading-state";
+import { MetaList } from "../ui/meta-list";
+import { AutomationOutcomeStatus } from "./automation-status";
 
 export const AutomationSessionSurface = observer(function AutomationSessionSurface() {
   const root = useStore(RootStore);
@@ -23,17 +25,25 @@ export const AutomationSessionSurface = observer(function AutomationSessionSurfa
     <StoreProvider store={session}>
       <div className="flex h-full min-h-0 flex-col" data-slot="automation-session">
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/65 px-8 py-3 text-xs">
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-2 rounded-full border border-border/75 bg-muted px-2 py-1">
-              <RepeatIcon />
-              Automation Session
-            </span>
-            <span className="text-muted-foreground">
-              {session.identity.context._tag === "Global"
-                ? "Global"
-                : root.projectCatalogStore.nameForPath(session.identity.context.projectPath)}
-            </span>
-            <span>{busy ? "Running" : session.resolved ? "Resolved" : "Needs review"}</span>
+          <div className="flex items-center gap-2 text-muted-foreground">
+            <RepeatIcon />
+            <MetaList
+              items={[
+                <span key="kind" className="font-medium text-foreground">
+                  Automation run
+                </span>,
+                session.identity.context._tag === "Global"
+                  ? "Global"
+                  : root.projectCatalogStore.nameForPath(session.identity.context.projectPath),
+                busy ? (
+                  <AutomationOutcomeStatus outcome="running" />
+                ) : session.resolved ? (
+                  "Resolved"
+                ) : (
+                  "Needs review"
+                ),
+              ]}
+            />
           </div>
           <div className="flex gap-2">
             <Button
@@ -43,16 +53,18 @@ export const AutomationSessionSurface = observer(function AutomationSessionSurfa
                 void root.navigationStore.editAutomation(session.identity.automationId)
               }
             >
-              Automation
+              Open automation
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy || session.lifecyclePending}
-              onClick={() => void session.setResolved(!session.resolved)}
-            >
-              {session.resolved ? "Unresolve" : "Resolve"}
-            </Button>
+            {!busy && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={session.lifecyclePending}
+                onClick={() => void session.setResolved(!session.resolved)}
+              >
+                {session.resolved ? "Unresolve" : "Resolve"}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"

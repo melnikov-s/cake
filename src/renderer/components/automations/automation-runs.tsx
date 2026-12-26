@@ -1,41 +1,89 @@
+import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
+import type { AutomationOccurrence } from "../../../contracts/automations/automation-data";
 import { RootStore } from "../../stores/RootStore";
+import { shortDateTime } from "../../lib/short-date-time";
+import { cn } from "../../lib/utils";
+import { HistoryEdge } from "../history-edge";
 import { Button } from "../ui/button";
 import { Callout } from "../ui/callout";
 import { LoadingState } from "../ui/loading-state";
+import { MetaList } from "../ui/meta-list";
 import { SessionIdLink } from "../ui/session-id-link";
+import { ShortTime } from "../ui/short-time";
 import { SharedRunDialog } from "../shared-run-dialog";
 import { MarkdownLink } from "../ai-elements/markdown";
 import { messageReference } from "../../../contracts/conversations/message-reference";
+import {
+  AutomationOutcomeStatus,
+  rowActionClassName,
+  rowClassName,
+  rowControlClassName,
+  rowHoverClassName,
+} from "./automation-status";
+import { eventKinds } from "./automation-trigger-fields";
+
+/** A schedule that ran on time says nothing the row's own time does not. */
+const lateAfterMs = 60_000;
+
+function sourceLabel({ source, occurredAt }: AutomationOccurrence) {
+  switch (source._tag) {
+    case "Manual":
+      return "Manual";
+    case "Schedule":
+      return Date.parse(occurredAt) - Date.parse(source.scheduledAt) > lateAfterMs
+        ? `Schedule, due ${shortDateTime(source.scheduledAt)}`
+        : "Schedule";
+    case "Webhook":
+      return `GitHub, ${source.data.repository} #${source.data.pullRequest}`;
+    case "Event":
+      return eventKinds.find(({ value }) => value === source.event)?.label ?? source.event;
+  }
+}
+
+function SourceDetail({ source }: Pick<AutomationOccurrence, "source">) {
+  if (source._tag === "Webhook")
+    return <span className="block break-all font-mono">{source.deliveryId}</span>;
+  const link =
+    source._tag === "Event" ? (
+      source.sourceMessageId ? (
+        <MarkdownLink href={messageReference(source.sourceSessionId, source.sourceMessageId)}>
+          Original message
+        </MarkdownLink>
+      ) : (
+        <SessionIdLink sessionId={source.sourceSessionId} />
+      )
+    ) : source._tag === "Manual" && source.requestedBySessionId ? (
+      <SessionIdLink sessionId={source.requestedBySessionId} />
+    ) : null;
+  return link && <span className={cn("inline-block", rowControlClassName)}>{link}</span>;
+}
 
 export const AutomationRuns = observer(function AutomationRuns() {
   const root = useStore(RootStore);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const history = root.automationsStore.history;
   const global = root.automationsStore.globalHistory;
   return (
-    <section className="min-h-0 flex-1 overflow-auto px-8 py-7" aria-label="Automation run history">
-      <header className="mb-6 flex items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-semibold">
-          {global ? "Automation history" : "Run history"}
-        </h2>
-        <Button variant="outline" disabled={history.loading} onClick={() => void history.load()}>
-          Refresh
-        </Button>
-      </header>
+    <section
+      ref={setScroller}
+      className="min-h-0 flex-1 overflow-auto px-8 py-3"
+      aria-label="Automation run history"
+    >
       <SharedRunDialog store={history.sharedRunPrompt} />
-      {history.error && (
-        <Callout variant="error" role="alert">
+      {history.error && !history.readingMore && (
+        <Callout variant="error" role="alert" className="mb-3">
           {history.error}
         </Callout>
       )}
-      {history.loading && <LoadingState label="Reading run history" />}
-      <div className="overflow-auto">
+      {!history.loaded && history.loading && <LoadingState label="Reading run history" />}
+      {history.occurrences.length > 0 && (
         <table className="w-full min-w-[600px] text-left text-xs">
           <thead className="text-muted-foreground">
             <tr>
-              {["Time", ...(global ? ["Automation"] : []), "Source", "Outcome", "Session", ""].map(
+              {["Time", ...(global ? ["Automation"] : []), "Trigger", "Outcome", ""].map(
                 (label) => (
-                  <th key={label} className="border-b border-border/65 pb-3 pr-4 font-normal">
+                  <th key={label} className="border-b border-border/65 py-2 pr-6 font-normal">
                     {label}
                   </th>
                 ),
@@ -44,120 +92,93 @@ export const AutomationRuns = observer(function AutomationRuns() {
           </thead>
           <tbody>
             {history.occurrences.map((occurrence) => {
-              const startedRunId =
-                occurrence.disposition._tag === "started"
-                  ? occurrence.disposition.runId
+              const { definition, disposition } = occurrence;
+              const run =
+                disposition._tag === "started"
+                  ? history.runs.find((run) => run.id === disposition.runId)
                   : undefined;
-              const run = history.runs.find((run) => run.id === startedRunId);
               const summary =
                 run &&
                 root.props.projection.automations.unresolvedSessions.find(
                   (session) => session.sessionId === run.sessionId,
                 );
               const resolved = run && root.automationSessionsStore.isResolved(run.sessionId);
+              const outcome = summary?.running ? "running" : (run?.status._tag ?? disposition._tag);
+              const reason =
+                "reason" in disposition
+                  ? disposition.reason
+                  : run && "reason" in run.status
+                    ? run.status.reason
+                    : undefined;
+              const time = <ShortTime at={occurrence.occurredAt} />;
+              const title = global ? definition.name : time;
+              const primary = run ? (
+                <button
+                  type="button"
+                  className={rowActionClassName}
+                  onClick={() => root.navigationStore.openAutomationRun(run, definition.name)}
+                >
+                  <span className="sr-only">Open run </span>
+                  {title}
+                </button>
+              ) : (
+                <span className="font-medium">{title}</span>
+              );
               return (
-                <tr key={occurrence.id} className="border-b border-border/65">
-                  <td className="py-4 pr-4">{new Date(occurrence.occurredAt).toLocaleString()}</td>
+                <tr key={occurrence.id} className={cn(rowClassName, run && rowHoverClassName)}>
+                  <td className="py-2.5 pr-6 text-muted-foreground">{global ? time : primary}</td>
                   {global && (
-                    <td className="pr-4">
-                      {occurrence.definition.name}
-                      <span className="mt-1 block text-muted-foreground">
-                        {occurrence.definition.context._tag === "Global"
+                    <td className="py-2.5 pr-6">
+                      {primary}
+                      <span className="block text-muted-foreground">
+                        {definition.context._tag === "Global"
                           ? "Global"
-                          : root.projectCatalogStore.nameForPath(
-                              occurrence.definition.context.projectPath,
-                            )}
+                          : root.projectCatalogStore.nameForPath(definition.context.projectPath)}
                       </span>
                     </td>
                   )}
-                  <td className="pr-4">
-                    {occurrence.source._tag === "Manual"
-                      ? "Manual trigger"
-                      : occurrence.source._tag === "Schedule"
-                        ? `Schedule, ${new Date(occurrence.source.scheduledAt).toLocaleString()}`
-                        : occurrence.source._tag === "Webhook"
-                          ? `GitHub, ${occurrence.source.data.repository} #${occurrence.source.data.pullRequest}`
-                          : occurrence.source.event.replaceAll("-", " ")}
-                    <span className="mt-1 block text-muted-foreground">
-                      {occurrence.source._tag === "Event" ? (
-                        occurrence.source.sourceMessageId ? (
-                          <MarkdownLink
-                            href={messageReference(
-                              occurrence.source.sourceSessionId,
-                              occurrence.source.sourceMessageId,
-                            )}
-                          >
-                            Original message
-                          </MarkdownLink>
-                        ) : (
-                          <SessionIdLink sessionId={occurrence.source.sourceSessionId} />
-                        )
-                      ) : occurrence.source._tag === "Webhook" ? (
-                        occurrence.source.deliveryId
-                      ) : occurrence.source._tag === "Manual" &&
-                        occurrence.source.requestedBySessionId ? (
-                        <SessionIdLink sessionId={occurrence.source.requestedBySessionId} />
-                      ) : null}
-                    </span>
+                  <td className="py-2.5 pr-6 text-muted-foreground">
+                    <span className="block">{sourceLabel(occurrence)}</span>
+                    <SourceDetail source={occurrence.source} />
                   </td>
-                  <td className="pr-4">
-                    {summary?.running
-                      ? "running"
-                      : (run?.status._tag ?? occurrence.disposition._tag)}
-                    <span className="mt-1 block max-w-sm text-muted-foreground">
-                      {"reason" in occurrence.disposition
-                        ? occurrence.disposition.reason
-                        : run && "reason" in run.status
-                          ? run.status.reason
-                          : null}
-                    </span>
+                  <td className="py-2.5 pr-6">
+                    <MetaList
+                      className="text-muted-foreground"
+                      items={[
+                        <AutomationOutcomeStatus key="outcome" outcome={outcome} />,
+                        resolved && "Resolved",
+                      ]}
+                    />
+                    {reason && <p className="mt-0.5 max-w-sm text-muted-foreground">{reason}</p>}
                   </td>
-                  <td className="pr-4">
-                    {run ? (resolved ? "Resolved" : "Unresolved") : "Not started"}
-                  </td>
-                  <td>
-                    <div className="flex justify-end gap-2">
-                      {run ? (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              root.navigationStore.openAutomationRun(
-                                run,
-                                occurrence.definition.name,
-                              )
-                            }
-                          >
-                            Open run
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={summary?.running || history.changing}
-                            onClick={() =>
-                              void root.automationSessionsStore
-                                .loadRun(run, occurrence.definition.name)
-                                .setResolved(!resolved)
-                            }
-                          >
-                            {resolved ? "Unresolve" : "Resolve"}
-                          </Button>
-                          {summary?.running && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={history.changing}
-                              onClick={() => void history.cancelRun(run.id)}
-                            >
-                              Stop
-                            </Button>
-                          )}
-                        </>
-                      ) : occurrence.disposition._tag === "queued" ? (
+                  <td className="w-px whitespace-nowrap">
+                    <div className={cn("flex justify-end", rowControlClassName)}>
+                      {run && summary?.running ? (
                         <Button
                           size="sm"
-                          variant="outline"
+                          variant="ghost"
+                          disabled={history.changing}
+                          onClick={() => void history.cancelRun(run.id)}
+                        >
+                          Stop
+                        </Button>
+                      ) : run ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={history.changing}
+                          onClick={() =>
+                            void root.automationSessionsStore
+                              .loadRun(run, definition.name)
+                              .setResolved(!resolved)
+                          }
+                        >
+                          {resolved ? "Unresolve" : "Resolve"}
+                        </Button>
+                      ) : disposition._tag === "queued" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           disabled={history.changing}
                           onClick={() => void history.cancelQueued(occurrence.id)}
                         >
@@ -171,20 +192,20 @@ export const AutomationRuns = observer(function AutomationRuns() {
             })}
           </tbody>
         </table>
-      </div>
+      )}
       {!history.loading && history.loaded && history.occurrences.length === 0 && (
         <p className="py-8 text-sm text-muted-foreground">No runs yet.</p>
       )}
-      {history.nextOffset !== null && (
-        <Button
-          className="mt-5"
-          variant="outline"
-          disabled={history.loading}
-          onClick={() => void history.load(true)}
-        >
-          Load more occurrences
-        </Button>
-      )}
+      <HistoryEdge
+        side="earlier"
+        scroller={scroller}
+        what="older runs"
+        page={history.nextOffset ?? undefined}
+        loading={history.loading && history.readingMore}
+        paused={history.loading}
+        error={history.readingMore ? history.error : undefined}
+        onLoad={() => void history.load(true)}
+      />
     </section>
   );
 });

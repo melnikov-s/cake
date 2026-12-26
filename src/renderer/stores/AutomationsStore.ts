@@ -59,18 +59,6 @@ export class AutomationsStore extends Store<{
   get runningAutomationCount() {
     return this.catalog.automations.filter((item) => item.activity.runningSessions > 0).length;
   }
-  get activeSessionCount() {
-    return this.catalog.automations.reduce(
-      (count, item) => count + item.activity.runningSessions,
-      0,
-    );
-  }
-  get queuedOccurrenceCount() {
-    return this.catalog.automations.reduce(
-      (count, item) => count + item.activity.queuedOccurrences,
-      0,
-    );
-  }
   setProject(project: AutomationContext | undefined) {
     this.project = project;
   }

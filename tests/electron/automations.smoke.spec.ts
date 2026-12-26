@@ -22,7 +22,7 @@ async function openHistoryRun(page: Page, name: string) {
     .getByRole("region", { name: "Automation run history" })
     .getByRole("row")
     .filter({ hasText: name })
-    .getByRole("button", { name: "Open run", exact: true })
+    .getByRole("button", { name: /^Open run/ })
     .first()
     .click();
 }
@@ -173,7 +173,7 @@ test("previews a GitHub webhook without running, then opens the signed delivery 
       },
     });
     expect(response.status).toBe(202);
-    const openRun = page.getByRole("button", { name: "Open run", exact: true });
+    const openRun = page.getByRole("button", { name: /^Open run/ });
     await expect
       .poll(async () => {
         await page.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -278,7 +278,7 @@ test("creates through native inputs and model popover, runs a real Automation Se
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Keep this follow-up in the same run.");
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    await page.getByRole("button", { name: "Automation", exact: true }).click();
+    await page.getByRole("button", { name: "Open automation", exact: true }).click();
     const archive = page.getByRole("button", { name: "Archive", exact: true });
     await archive.click();
     const dialog = page.getByRole("dialog", { name: "Archive automation", exact: true });
@@ -311,13 +311,12 @@ test("browses an exact legacy automation note and its source without starting a 
       .click();
     const notes = page.getByRole("region", { name: "Automation notes" });
     await notes.getByRole("button", { name: /Keep the decision exact/ }).click();
-    await expect(notes).toContainText("Source session: 20000000-0000-4000-8000-000000000001");
-    await expect(notes).not.toContainText("Final line of the retained note.");
+    await expect(notes).toContainText("From session 00000001");
     await info.attach("automation-notes", {
       body: await page.screenshot({ path: info.outputPath("automation-notes.png"), scale: "css" }),
       contentType: "image/png",
     });
-    await notes.getByRole("button", { name: "Load more of note" }).click();
+    await notes.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await expect(notes).toContainText("Final line of the retained note.");
     expect(fixture.modelRequests()).toBe(0);
   } finally {
@@ -340,7 +339,10 @@ test("global history opens real originals; restore is visibility-only and window
     await expect(
       page.getByRole("heading", { name: "Automation history", exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Open run", exact: true }).first().click();
+    await page
+      .getByRole("button", { name: /^Open run/ })
+      .first()
+      .click();
     await expect(
       page.getByText(
         "The review is complete. Recurring decisions and unresolved work are in this run.",
@@ -378,7 +380,7 @@ test("global history opens real originals; restore is visibility-only and window
       process.platform === "darwin" ? "Meta+BracketRight" : "Alt+ArrowRight",
     );
     await expect(page.locator('[data-slot="workspace-header"]')).toContainText("Morning brief");
-    await page.getByRole("button", { name: "Automation", exact: true }).click();
+    await page.getByRole("button", { name: "Open automation", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Morning brief", exact: true })).toBeVisible();
   } finally {
     await fixture.close();

@@ -11,6 +11,8 @@ export class AutomationNotesStore extends Store {
   selected: AutomationNotePage | undefined;
   loading = false;
   error: string | undefined;
+  /** The current or failed read continues the shown list or note. */
+  readingMore = false;
   private request: AbortController | undefined;
 
   constructor(props: AutomationNotesStore["props"]) {
@@ -28,13 +30,17 @@ export class AutomationNotesStore extends Store {
     this.error = undefined;
   }
 
-  private async run(operation: (automationId: AutomationId, signal: AbortSignal) => Promise<void>) {
+  private async run(
+    more: boolean,
+    operation: (automationId: AutomationId, signal: AbortSignal) => Promise<void>,
+  ) {
     if (!this.automationId || this.loading) return;
     const request = new AbortController();
     this.request = request;
     const signal = AbortSignal.any([request.signal, this.signal]);
     this.loading = true;
     this.error = undefined;
+    this.readingMore = more;
     try {
       await operation(this.automationId, signal);
     } catch (error) {
@@ -49,7 +55,7 @@ export class AutomationNotesStore extends Store {
 
   load(more = false) {
     const before = more ? (this.nextBefore ?? undefined) : undefined;
-    return this.run(async (automationId, signal) => {
+    return this.run(more, async (automationId, signal) => {
       const result = await ClientContext.consume(this)!.automations.notes(
         { automationId, ...(before ? { before } : null) },
         { signal },
@@ -62,7 +68,7 @@ export class AutomationNotesStore extends Store {
 
   read(sourceId: string, more = false) {
     const previous = more && this.selected?.sourceId === sourceId ? this.selected : undefined;
-    return this.run(async (automationId, signal) => {
+    return this.run(more, async (automationId, signal) => {
       const result = await ClientContext.consume(this)!.automations.readNote(
         {
           automationId,

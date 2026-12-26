@@ -21,6 +21,8 @@ export class AutomationHistoryStore extends Store {
   loading = false;
   changing = false;
   error: string | undefined;
+  /** The current or failed read is for the next page. */
+  readingMore = false;
   private request: AbortController | undefined;
   private get client() {
     return ClientContext.consume(this)!;
@@ -41,6 +43,7 @@ export class AutomationHistoryStore extends Store {
     this.loaded = false;
     this.loading = false;
     this.error = undefined;
+    this.readingMore = false;
   }
 
   async load(more = false) {
@@ -51,6 +54,7 @@ export class AutomationHistoryStore extends Store {
     this.request = request;
     this.loading = true;
     this.error = undefined;
+    this.readingMore = more;
     try {
       const page = await this.client.automations.history(
         {
@@ -110,6 +114,7 @@ export class AutomationHistoryStore extends Store {
     if (this.changing) return false;
     this.changing = true;
     this.error = undefined;
+    this.readingMore = false;
     try {
       await command();
       if (this.signal.aborted) return false;
