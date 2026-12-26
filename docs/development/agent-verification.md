@@ -18,10 +18,9 @@ Format changed supported files with Oxfmt before final verification, using
 `pnpm validation:run -- oxfmt <paths>` to preserve unrelated worktree changes. Run
 `pnpm format:check` to verify that no formatting changes remain.
 
-Run Oxlint for every source-code change with `pnpm lint:oxlint`. Run `pnpm lint`
-for final lint verification when the task's scope permits; it runs Oxlint and
-Knip's unused-code checks. ESLint and its unsupported rules are intentionally
-removed. Run focused tests and the typecheck or build warranted by the affected
+For source-code changes, run `pnpm lint` (Oxlint and Knip's unused-code checks)
+and any warranted `pnpm typecheck` once, when the work is finished, and again only
+after fixing something. Run focused tests and the build warranted by the affected
 behavior. `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
 command is still named `tsc`), enhanced by `@effect/tsgo` for Effect diagnostics.
 `pnpm install` patches the matching native compiler in `postinstall`; after an
@@ -110,30 +109,27 @@ Raw Playwright still has its existing Electron guard, but that is not this lane.
 Prefer the canonical scripts; wrap unavoidable raw tools with
 `pnpm validation:run -- ...`. Git-linked worktrees share identity even through
 symlinked paths and isolated Cake profiles. Independent clones have different
-Git common directories and are not coordinated. This queue does not intercept
-arbitrary processes or stop already-running validations.
-
+Git common directories and are not coordinated.
 `pnpm test:validation` uses serial Node tests and fake jobs to verify the real
 cross-process boundary without compiling Cake or launching Electron.
 
 ### Verification scope and cadence
 
 - Behavior/state/contract/config changes need checks chosen by affected behavior
-  and risk. Include relevant callers and cross-boundary contracts, not just the
-  edited file. Use `pnpm typecheck` and broader `pnpm test` when their coverage
-  adds necessary evidence; neither is an unconditional readiness gate. A globally
-  clean baseline or completed full suite is not required when task scope is
-  complete and relevant checks pass.
+  and risk. Run the test files for what changed, its callers and the contracts it
+  crosses. Do not run whole directories such as `tests/app/renderer`, or a bare
+  `pnpm test`, unless the task is repository-wide; CI covers the rest. A clean
+  baseline is not required when task scope is complete and relevant checks pass.
 - Presentation-only styling, layout, spacing, icon or copy changes may span files
   and components without triggering the full suite, provided they do not change
   behavior, state or contracts. Keep format/lint, affected focused tests and
   appropriate visual proof. For visible-copy or accessible-name changes, search
   `tests/` for the old string and run every matching test file.
-- During iteration, run focused checks. Batch warranted broad verification once
-  at the end. Rerun a broad check only if subsequent changes could invalidate its
-  evidence; unchanged code or equivalent checks do not need reruns. Choose checks
-  for uncertain scope by identifying affected behavior and risk, not by
-  automatically running the full suite.
+- During iteration, run focused tests only. Rerun a check only if later changes
+  could invalidate its evidence. When scope is uncertain, identify the affected
+  behavior and risk instead of running more tests.
+- Repeat an unreliable Electron test at most about five times, unless making that
+  test reliable is the task. Report how many of the runs failed.
 
 `AGENTS.md` defines the repository baseline. CI runs `format:check`, `lint`,
 `typecheck` and the sharded `test` suite on every PR and push to main as a backstop,
@@ -146,12 +142,13 @@ within the authorized scope. Report unrelated baseline failures and infrastructu
 timeouts as separate validation debt, not automatic readiness blockers. Identify
 the failing check/test and evidence; triage unclassified failures enough to assess
 task relevance, without presuming they are pre-existing or dismissing them by count.
-An incomplete broad run alone does not require another full-suite run.
 
-Call a failure pre-existing only after reproducing the same test failure on the
-base commit, and report the test file, test name and base commit checked. That
-reproduction is necessary for the claim, not a mandatory detour for every
-unclassified failure. Never weaken tests, relabel a failed check as passed, or
+Call a failure pre-existing only if the same test fails with the same error on the
+base commit. Use a result already recorded for exactly that commit, by CI or
+another session, or run only the failing files there, once and together. Results
+from other commits do not count: a fix may have landed in between. Rerun a timeout
+alone first; if it passes, report a timeout. Name the test and the commit. Without
+this evidence, report the failure as unclassified. Never weaken tests, relabel a failed check as passed, or
 claim readiness with known task-relevant failures.
 
 After two failed hypotheses or repair/verification cycles on the same blocker,
@@ -163,9 +160,7 @@ unfinished work. Escalate actual blockers, scope/authorization changes or decisi
 needing human input, stating the unresolved boundary and smallest experiment or
 decision needed to proceed. Cycle count alone is not a reason to abandon work or
 declare completion; a checkpoint changes the approach, not task ownership or
-readiness. These are bounded investigation rules, not a retry budget or global
-wall-clock timeout.
-
+readiness.
 Report implementation, scoped validation, unrelated validation debt and readiness
 separately. Scope complete + relevant checks passed = ready. `validationPassed`
 asserts sufficient task-scoped evidence, not that every repository check passed.
@@ -180,8 +175,7 @@ conflict checks and lifecycle rules remain unchanged.
 ### Workflow and feature test depth
 
 - For renderer workflows, follow `docs/development/renderer-store-testing.md`; `tests/app/renderer/project-settings-dialog.test.tsx` is the React workflow pilot. Start at the real feature UI with real Root/Models/Stores and typed service fakes. Replace overlapping direct Store tests rather than duplicating coverage; existing Store suites are migration backlog.
-- Default to focused integration tests for product features and workflows. Keep
-  the real domain policy, Store behavior, state transitions, and projections in
+- Default to focused integration tests for workflows. Keep the real domain policy, Store behavior, state transitions, and projections in
   the test; replace only external boundaries with deterministic fake Services or
   controlled clients.
 - Do not rely on shallow UI tests with hand-assembled component state as the main
@@ -230,10 +224,8 @@ the slim Electron/browser application and standalone server once before test wor
 start. Individual suites must not rebuild shared `out/` assets while other suites
 are serving them.
 
-Do not run the full e2e suite for every change. Run only the targeted e2e tests
-that could actually be affected by the change (same components, stores, or
-features). Leave full-suite runs to CI or an explicitly requested verification
-pass.
+Run only the e2e tests that the change could affect (same components, stores, or
+features). Leave full-suite runs to an explicitly requested verification pass.
 
 ### Build modes and native speech cost
 
