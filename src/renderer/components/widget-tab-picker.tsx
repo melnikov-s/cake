@@ -4,6 +4,7 @@ import { RootStore } from "../stores/RootStore";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Button } from "./ui/button";
 import { CheckIcon, ChevronIcon, WidgetIcon } from "./ui/icons";
+import { selectOnPress } from "../lib/select-on-press";
 import { cn } from "../lib/utils";
 import type { WorkspaceTabPresentation } from "../lib/workspace-tab-stage";
 
@@ -51,7 +52,8 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
             display === "full" ? "pl-2" : "pl-1.5",
             active && "font-semibold text-accent hover:text-accent",
           )}
-          onClick={measure ? undefined : () => navigator.showWidget(selected?.id ?? widgets[0]?.id)}
+          {...(!measure &&
+            selectOnPress(() => navigator.showWidget(selected?.id ?? widgets[0]?.id)))}
         >
           {display === "full" ? <span>Widgets</span> : <WidgetIcon />}
         </Button>

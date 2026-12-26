@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { WidgetTabPicker } from "./widget-tab-picker";
 import { IconSizeProvider } from "./ui/icon-size";
+import { selectOnPress } from "../lib/select-on-press";
 import { cn } from "../lib/utils";
 import {
   chooseWorkspaceTabStage,
@@ -14,6 +15,7 @@ export interface WorkspaceTab {
   label: string;
   icon: ReactNode;
   active: boolean;
+  /** Must be idempotent: a mouse press calls it on the way down and again on the click. */
   onSelect(): void;
   /** Accessible name in every stage; defaults to the label. */
   ariaLabel?: string;
@@ -69,7 +71,7 @@ function TabRow({
             aria-label={iconOnly ? (tab.ariaLabel ?? tab.label) : tab.ariaLabel}
             title={iconOnly ? (tab.title ?? tab.ariaLabel ?? tab.label) : tab.title}
             tabIndex={measure ? -1 : undefined}
-            onClick={measure ? undefined : tab.onSelect}
+            {...(!measure && selectOnPress(tab.onSelect))}
             className={tabClassName(tab.active, iconOnly)}
           >
             {iconOnly ? (

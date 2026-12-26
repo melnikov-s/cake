@@ -491,3 +491,44 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(strip().getAttribute("data-stage")).toBe("full");
   view.unmount();
 });
+
+// At launch, saved sessions and counts reach the strip while the user may be pressing a tab.
+it("selects the pressed tab even when the strip collapses before the mouse button comes up", async () => {
+  const f = setup();
+  using fixture = f.fixture;
+  using geometry = stubWorkspaceTabGeometry({ full: 420, "widget-icons": 320, icons: 220 });
+  const user = userEvent.setup();
+  const view = renderNavigator(fixture);
+  await waitFor(() => expect(fixture.root.widgetAttachmentStore.artifacts.size).toBe(2));
+  const sessions = () => screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ });
+  const widgetTab = () => screen.getByRole("button", { name: "Widgets" });
+  /** Presses the tab's label, which the collapse replaces, so the browser sends no click. */
+  const pressAcrossCollapse = async (tab: () => HTMLElement) => {
+    geometry.resize(500);
+    const label = tab().querySelector("span")!;
+    const clicked = vi.fn();
+    view.container.addEventListener("click", clicked, true);
+    await user.pointer({ keys: "[MouseLeft>]", target: label });
+    geometry.resize(300);
+    expect(label.isConnected).toBe(false);
+    await user.pointer({ keys: "[/MouseLeft]", target: tab() });
+    view.container.removeEventListener("click", clicked, true);
+    expect(clicked).not.toHaveBeenCalled();
+  };
+
+  expect(sessions().getAttribute("aria-pressed")).toBe("false");
+  await pressAcrossCollapse(sessions);
+  expect(sessions().getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("region", { name: /^(?:Project|All) Sessions$/ })).toBeTruthy();
+
+  await pressAcrossCollapse(widgetTab);
+  expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
+
+  // Only the primary button selects.
+  await user.pointer({ keys: "[MouseRight]", target: sessions() });
+  expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
+  sessions().focus();
+  await user.keyboard("{Enter}");
+  expect(sessions().getAttribute("aria-pressed")).toBe("true");
+  view.unmount();
+});
