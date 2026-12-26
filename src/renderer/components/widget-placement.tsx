@@ -38,16 +38,14 @@ function visibleElement(selector: string) {
 
 function dropTargets(): WidgetDropTarget[] {
   const chat = visibleElement("[data-widget-chat]");
-  const companion = visibleElement('[data-slot="workspace-companion-content"]');
-  const workspace = visibleElement(
-    '[data-slot="workspace-navigator"], [data-slot="workspace-companion-content"]',
+  const companion = visibleElement(
+    '[data-slot="workspace-companion"] [data-slot="workspace-navigator-surface"]',
   );
   // Keep the selected widget/header mounted while offering Chat edge destinations
   // over the companion body. The committed move, not hover, switches it to Chat.
-  const rect =
-    workspace && companion
-      ? workspace.firstElementChild?.getBoundingClientRect()
-      : workspace?.getBoundingClientRect();
+  const rect = companion
+    ? companion.firstElementChild?.getBoundingClientRect()
+    : visibleElement('[data-slot="workspace-navigator"]')?.getBoundingClientRect();
   return [
     ...(chat
       ? chatDropTargets(chat.getBoundingClientRect())
