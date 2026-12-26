@@ -949,25 +949,33 @@ describe("Cake Chat side-chat merge", () => {
   });
 });
 
-it.effect("stops a running side chat without Project Session lookup or a renderer", () => {
-  const fixture = sideChat({ mergeBusy: "source" });
-  return Effect.gen(function* () {
-    yield* discussed;
-    const result = yield* agentControl.invoke(
-      "sessions.abort",
-      { sessionId: sideChatId, reason: "Preserve recovered work" },
-      { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
-    );
-    expect(result).toMatchObject({
-      ok: true,
-      status: "stopping",
-      target: { sessionId: sideChatId },
-    });
-    expect(fixture.queueOperations).toContain(`${sideChatId}:abort`);
-    expect(fixture.record().status).toBe("open");
-    expect(fixture.createdRecords).toEqual([]);
-  }).pipe(inMemory(fixture));
-});
+it.effect.each([
+  ["closed", Effect.void],
+  ["open", Effect.scoped(discussionSessions.acquireBySessionId(sideChatId))],
+] as const)(
+  "stops a running side chat without Project Session lookup or a renderer (%s)",
+  (state) => {
+    const [, open] = state;
+    const fixture = sideChat({ mergeBusy: "source" });
+    return Effect.gen(function* () {
+      yield* discussed;
+      yield* open;
+      const result = yield* agentControl.invoke(
+        "sessions.abort",
+        { sessionId: sideChatId, reason: "Preserve recovered work" },
+        { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        status: "stopping",
+        target: { sessionId: sideChatId },
+      });
+      expect(fixture.queueOperations).toContain(`${sideChatId}:abort`);
+      expect(fixture.record().status).toBe("open");
+      expect(fixture.createdRecords).toEqual([]);
+    }).pipe(inMemory(fixture));
+  },
+);
 
 describe("permanent chat side chats", () => {
   it.effect("starts from a fork of the chat's session, kept beside it", () =>

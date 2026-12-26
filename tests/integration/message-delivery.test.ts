@@ -162,6 +162,72 @@ describe("Messages that reach Cake more than once", () => {
     90_000,
   );
 
+  it.each(["Cake Chat", "Project Chat", "Project Session"] as const)(
+    "delivers later messages to a side chat of a %s once, open or closed",
+    (parent) =>
+      withCake(async (cake) => {
+        const text = "Question aside";
+        let sideChat: { readonly sidecarSessionId?: string | undefined };
+        if (parent === "Project Session") {
+          const { sessionId } = await startSession(cake, "opening");
+          const input = {
+            parentSessionId: sessionId,
+            workingDirectory: cake.project,
+            anchor: sessionAnchor,
+            text,
+            clientId: randomUUID(),
+          };
+          sideChat = (await cake.request(discussionHandlers["discussionSessions.start"](input)))
+            .thread;
+        } else {
+          const parentSessionId =
+            parent === "Cake Chat" ? CAKE_CHAT_SESSION_ID : cake.projectChatId;
+          const opening = { ...message("opening", parentSessionId), newSession: {} };
+          await cake.request(cake.cakeChats["cakeChats.start"](opening));
+          await answered(cake, parentSessionId, "opening");
+          const input = { parentSessionId, anchor: sessionAnchor, text, clientId: randomUUID() };
+          sideChat = (await cake.request(cake.cakeChats["cakeChats.startSideChat"](input))).thread;
+        }
+        const sessionId = sideChat.sidecarSessionId!;
+        await answered(cake, sessionId, "aside");
+        const annotation = {
+          id: randomUUID(),
+          messageId: "reply",
+          selectedText: "Answering aside",
+          startOffset: 0,
+          endOffset: 15,
+          contextBefore: "",
+          contextAfter: "",
+          comment: "Question annotated",
+        };
+        const annotated = {
+          ...message("annotated", sessionId),
+          text: "",
+          attachments: [{ kind: "annotation" as const, annotations: [annotation] }],
+        };
+        const times = (question: string) =>
+          cake.model.questions.filter((item) => item === question).length;
+        const sendOnce = async (input: ReturnType<typeof message>, question: string) => {
+          const send = () => cake.request(sessionChatHandlers["sessionChats.prompt"](input));
+          expect(await send()).toBe(input.clientId);
+          await vi.waitFor(() => expect(times(question)).toBe(1), { timeout: 15_000 });
+          // The agent's own history answers when Cake lost its record.
+          cake.forgetDeliveries();
+          expect(await send()).toBe(input.clientId);
+          expect(times(question)).toBe(1);
+        };
+        await sendOnce(message("second", sessionId), "second");
+        await answered(cake, sessionId, "second");
+        expect(await cake.request(sessionChatHandlers["sessionChats.prompt"](annotated))).toBe(
+          annotated.clientId,
+        );
+        await answered(cake, sessionId, "annotated");
+        await crash(cake);
+        await sendOnce(message("third", sessionId), "third");
+      })(),
+    90_000,
+  );
+
   it(
     "delivers a second message that was sent before the session had started",
     withCake(async (cake) => {

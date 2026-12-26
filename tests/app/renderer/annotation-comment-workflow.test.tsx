@@ -114,7 +114,7 @@ describe("Annotation-only selection comment workflow", () => {
     expect(screen.queryByText("Discussion service unavailable")).toBeNull();
   });
 
-  it("clears and projects before blocked thread creation; a rejection preserves a newer draft and restores notes", async () => {
+  it("clears and projects before blocked thread creation; a rejection returns the comment below a newer draft and restores notes", async () => {
     let reject!: (error: Error) => void;
     const admission = new Promise<typeof accepted>((_resolve, fail) => {
       reject = fail;
@@ -139,7 +139,7 @@ describe("Annotation-only selection comment workflow", () => {
       await admission.catch(() => undefined);
     });
     expect(screen.getByText("Creation rejected")).toBeDefined();
-    expect(input.value).toBe("Newer comment");
+    expect(input.value).toBe("Newer comment\n\nFirst comment");
     expect(fixture.comments.annotationDraft.annotations).toHaveLength(2);
     expect(within(screen.getByLabelText("Conversation")).queryByText("First comment")).toBeNull();
   });

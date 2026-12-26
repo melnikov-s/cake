@@ -208,6 +208,10 @@ const commitResolution = Effect.fn("DiscussionSessions.commitResolution")(functi
   );
 });
 
+/** A permanent chat's side chat runs as the chat itself does, on ordinary sessions. */
+const sideChatProfile = (sessionId: string) =>
+  isMemorySideChatId(sessionId) ? "CakeChatSession" : "DiscussionSession";
+
 const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
   record: DiscussionSessionRecord,
   configuration: SidecarConfiguration,
@@ -250,7 +254,7 @@ const acquireRecord = Effect.fn("DiscussionSessions.acquireRecord")(function* (
       run(rendererRequests.requestInterview(sidecarSessionId, interview, signal)),
   };
   const handle = yield* acquireConversation(sessions, {
-    profile: { _tag: inMemory ? "CakeChatSession" : "DiscussionSession" },
+    profile: { _tag: sideChatProfile(sidecarSessionId) },
     ownerSessionId: record.parentSessionId,
     runtime,
     onTurnActivityChanged: catalogChanges.publish({
@@ -443,7 +447,7 @@ export const acquireBySessionId = Effect.fn("DiscussionSessions.acquireBySession
     asError("acquire"),
   );
   if (current) {
-    if (current.profile !== "DiscussionSession")
+    if (current.profile !== sideChatProfile(sessionId))
       return yield* new DiscussionSessionError({
         operation: "acquire",
         message: "That address is not a Discussion Session",
