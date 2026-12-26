@@ -30,6 +30,7 @@ import {
 } from "./widget-composer-attach";
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
+import { mainScreenScenarios } from "./main-screens";
 import { sessionChangesScenario } from "./session-changes";
 import { semanticReviewHeaderScenario } from "./semantic-review-header";
 import { createSessionChangesToolbarScenario } from "./session-changes-toolbar";
@@ -10639,6 +10640,7 @@ async function openSeededProjectChat(page: Page) {
 }
 
 export const visualCaptureScenarios: VisualCaptureScenario[] = [
+  ...mainScreenScenarios,
   stackedAttentionPrototype,
   userMessageContentOrderScenario,
   projectSetupScenario,

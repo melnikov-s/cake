@@ -117,6 +117,9 @@ export async function captureVisual(
 
     const target = options.capture === "window" ? page : scenario.region(page, options.state);
     await mkdir(dirname(outputPath), { recursive: true });
+    // A hidden window keeps its last painted frame, which can predate the prepared state. A page
+    // screenshot makes Chromium paint the current one for the native capture below.
+    if (options.capture === "window") await page.screenshot({ animations: "disabled" });
     const png =
       options.capture === "native"
         ? await captureNativeWindow(application, temporaryRoot)

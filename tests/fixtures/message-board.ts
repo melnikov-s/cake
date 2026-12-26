@@ -17,7 +17,7 @@ const MESSAGE_BOARD_FIXTURE_PARENT = "visual-workboard-member-1";
 export const seedMessageBoardFixture = async (
   paths: { cakeHome: string; userData: string; project: string },
   theme: "system" | "light" | "dark" = "dark",
-  options: { secondBoard?: boolean } = {},
+  options: { secondBoard?: boolean; entries?: number } = {},
 ) => {
   const timestamp = "2026-01-01T10:00:00.000Z";
   const childId = "visual-workboard-member-2";
@@ -116,6 +116,19 @@ export const seedMessageBoardFixture = async (
       });
       yield* boards.recordIntake(MESSAGE_BOARD_FIXTURE_PARENT, board.lineageId, [1], "notifiedAt");
       yield* boards.recordIntake(childId, board.lineageId, [2], "readAt");
+      const updates = [
+        "Renderer half is finished and rebased",
+        "Session cookies need a separate origin before the editor can load over a shared tunnel",
+        "Question: who owns the retry when the lease expires?",
+        "Lease retry stays with the backend",
+      ];
+      for (let index = 0; index < (options.entries ?? 0); index += 1)
+        yield* boards.append(index % 2 ? MESSAGE_BOARD_FIXTURE_PARENT : childId, {
+          audience: index % 3 === 2 ? [MESSAGE_BOARD_FIXTURE_PARENT] : "workgroup",
+          description: updates[index % updates.length]!,
+          body: "The focused checks passed on the committed changes.",
+          ...(index % 4 === 1 ? { topic: "shared-tunnel" } : null),
+        });
       if (options.secondBoard) {
         const secondFamily = yield* (yield* SessionFamilyStorage).addChild({
           familyId: "visual-switch-board-family",

@@ -31,11 +31,112 @@ export async function openAutomations(page: Page) {
   await automations.click();
 }
 
+const uuid = (prefix: string, index: number) =>
+  `${prefix}0000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+
+/** Every lifecycle state, long names, and enough mixed outcomes for a second history page. */
+function variedAutomations(
+  base: AutomationDefinition,
+  paths: { cakeHome: string; project: string },
+  home: string,
+) {
+  const now = Date.now();
+  const minutes = (count: number) => new Date(now + count * 60_000).toISOString();
+  const project = { _tag: "Project", projectPath: paths.project } as const;
+  const schedule = (startsAt: string, everySeconds: number) =>
+    ({ _tag: "Schedule", schedule: { _tag: "Interval", startsAt, everySeconds } }) as const;
+  const automations: Automation[] = (
+    [
+      {
+        name: "Triage new issues and label anything that blocks the next release",
+        context: project,
+        trigger: schedule(minutes(95), 86_400),
+        state: { _tag: "active" },
+      },
+      {
+        name: "Dependency audit",
+        context: project,
+        trigger: schedule(minutes(60 * 24 * 4), 604_800),
+        state: { _tag: "active" },
+      },
+      {
+        name: "Nightly smoke test",
+        context: project,
+        trigger: schedule(minutes(60 * 9), 86_400),
+        state: {
+          _tag: "suspended",
+          reason:
+            "The model automation-fixture/retired-model is no longer available. Choose another model and retry.",
+        },
+      },
+      {
+        name: "Weekly standup notes",
+        context: { _tag: "Global" },
+        trigger: schedule(minutes(60 * 24 * 6), 604_800),
+        state: { _tag: "archived" },
+      },
+    ] as const
+  ).map(({ state, name, context, trigger }, index) => ({
+    id: AutomationId.make(uuid("1", index + 3)),
+    definition: { ...base, name, context, trigger },
+    state,
+    createdAt: minutes(-60 * 24 * 30),
+    updatedAt: minutes(-60),
+    ...(state._tag === "active" && trigger._tag === "Schedule"
+      ? { nextScheduledAt: trigger.schedule.startsAt }
+      : null),
+  }));
+  const runs: AutomationRun[] = [];
+  const occurrences: AutomationOccurrence[] = [];
+  const triage = automations[0]!;
+  const dependency = automations[1]!;
+  for (let index = 0; index < 44; index += 1) {
+    const automation = index % 5 === 1 ? dependency : triage;
+    const at = -(index + 1) * 60 * 7;
+    const occurrenceId = AutomationOccurrenceId.make(uuid("3", index + 3));
+    const runId = AutomationRunId.make(uuid("2", index + 3));
+    const skipped = index % 9 === 3;
+    if (!skipped)
+      runs.push({
+        id: runId,
+        automationId: automation.id,
+        occurrenceId,
+        sessionId: runId,
+        context: automation.definition.context,
+        workingDirectory: automation.definition.context._tag === "Project" ? paths.project : home,
+        sessionDirectory: join(paths.cakeHome, "pi", "sessions", "automations", automation.id),
+        startedAt: minutes(at),
+        status:
+          index % 9 === 1
+            ? {
+                _tag: "failed",
+                finishedAt: minutes(at + 2),
+                reason: "The provider refused the request: the monthly usage limit is reached.",
+              }
+            : index % 9 === 6
+              ? { _tag: "canceled", finishedAt: minutes(at + 1), reason: "Stopped by the user." }
+              : { _tag: "completed", finishedAt: minutes(at + 4) },
+      });
+    occurrences.push({
+      id: occurrenceId,
+      automationId: automation.id,
+      source: index % 4 === 2 ? { _tag: "Manual" } : { _tag: "Schedule", scheduledAt: minutes(at) },
+      occurredAt: minutes(at),
+      definition: automation.definition,
+      disposition: skipped
+        ? { _tag: "skipped", reason: "The previous run was still in progress." }
+        : { _tag: "started", runId },
+    });
+  }
+  return { automations, runs, occurrences };
+}
+
 /** Real backend records/Pi originals; only the external model is a local deterministic provider. */
 export async function seedAutomationVisualFixture(
   paths: { cakeHome: string; project: string; userData: string },
   theme: "light" | "dark",
   output?: { readonly report: string; readonly reasoning: string },
+  options: { readonly varied?: boolean } = {},
 ) {
   const responses = new Set<ServerResponse>();
   let modelRequests = 0;
@@ -146,9 +247,19 @@ export async function seedAutomationVisualFixture(
       definition: automations[index]!.definition,
       disposition: { _tag: "started", runId: run.id },
     }));
+    const varied = options.varied
+      ? variedAutomations(definition, paths, homedir())
+      : { automations: [], runs: [], occurrences: [] };
     await writeFile(
       join(paths.cakeHome, "state", "automations.json"),
-      JSON.stringify({ version: 1, data: { automations, runs, occurrences } }),
+      JSON.stringify({
+        version: 1,
+        data: {
+          automations: [...automations, ...varied.automations],
+          runs: [...runs, ...varied.runs],
+          occurrences: [...occurrences, ...varied.occurrences],
+        },
+      }),
     );
     await writeFile(
       join(paths.cakeHome, "state", "application.json"),
