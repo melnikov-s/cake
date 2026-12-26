@@ -23,7 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
-import { ChatConversationControls } from "./chat-conversation-controls";
+import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-controls";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
 import { SharedRunDialog } from "@/components/shared-run-dialog";
@@ -408,6 +408,12 @@ export const Chat = observer(function Chat({
           }
         >
           {!activatingDraft && <QueuedPrompts store={store} />}
+          {!activatingDraft && store.conversationMode && (
+            <VoiceStopNotice
+              conversation={store.conversationMode.workflow}
+              target={store.conversationMode.target}
+            />
+          )}
           {!activatingDraft && store.sendStalled && (
             <div
               className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"

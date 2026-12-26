@@ -20,11 +20,29 @@ conversational LLM.
    Resume speaking to reset the countdown, or click the ear during the countdown to
    cancel sending without clearing the draft. Busy conversations queue ordinary follow-up input.
 5. Outside the countdown, the ear mutes input without stopping accepted agent work or
-   speech output. Exit voice mode to return to ordinary text interaction. Window blur
-   or session changes exit automatically; focused-field dictation can resume if enabled.
+   speech output. The button says **Mic on** or **Mic off**. Exit voice mode to return to
+   ordinary text interaction; focused-field dictation can resume if enabled.
+
+Voice mode goes on while another app has focus: Cake keeps listening and speaks answers that
+arrive. macOS shows its orange microphone dot in the menu bar meanwhile. Cake has no indicator
+of its own outside its window.
+
+## When voice mode ends by itself
+
+These end voice mode: switching chats, starting dictation, locking the screen, sleep, closing
+the drop-down Cake Chat, listening in another Cake window, and failures. The chat then shows the
+reason above the composer until the user dismisses it, sends a message or enters voice mode
+again. Lock and sleep come from Electron's `powerMonitor` as `voice-stop-requested`, which goes
+only to this Mac's windows.
+
+A microphone that drops out is opened again after 0.5, 1.5 and 4 seconds, with the same policy
+as dictation. The voice keeps speaking and the button shows **Reconnecting microphone**. A
+speech engine that sends no first audio for 60 seconds or no further audio for 15 seconds, and
+playback that does not move for 15 seconds, end voice mode with an error.
 
 A confirmed spoken interruption stops playback, not Pi/tool work. Short acknowledgments
-may be ignored while the agent speaks. Interrupted answers remain readable. Voice mode
+may be ignored while the agent speaks. Interrupted answers remain readable. If recognition
+then takes the words back, so that no message is sent, the next answer is spoken again. Voice mode
 speaks new assistant prose rather than replaying history, code blocks or tool output.
 
 ## Spoken answers and background work
@@ -32,8 +50,17 @@ speaks new assistant prose rather than replaying history, code blocks or tool ou
 The same response carries the spoken answer and any visual details. After Cake topic
 metadata, a leading `[[cake:answer]]`, `[[cake:ack]]` or `[[cake:result]]` marks a single
 spoken line. A newline ends speech, not the transcript. `[[cake:display]]` is silent.
-The projector removes the prefix, not the answer. Unmarked prose still uses sentence
-streaming and Markdown filtering; model adherence is not guaranteed.
+The projector removes the prefix, not the answer. If a line break follows the marker, the first
+line with text is spoken. A `result` that no background job owns answers the user directly and is
+spoken as an answer. Unmarked prose still uses sentence streaming and Markdown filtering; model
+adherence is not guaranteed.
+
+Code, tables and links are not read aloud. If nothing else is left in the last message of a
+turn, Cake says "The details are in the chat." A backtick that never closes is a plain character,
+and a `|` skips a line only in a real table.
+
+An answer is new if it was requested after voice mode started. Integrations need not report that
+time; then an answer is new if it follows a user message that was sent in voice mode.
 
 In Project Chat, ask a quick question while a longer investigation runs. The coordinator
 chooses tools as usual. A delegated session or investigation launched from an attributable
@@ -47,8 +74,9 @@ drops pending speech, not the work or its report.
 
 Voice mode is runtime-agnostic. It drives the conversation's ordinary composer, so spoken
 input is an ordinary submission that follows that conversation's own queueing rules. Each
-submission carries a response mode (`voice` or `text`); the runtime adds the voice guidance
-reminder only when the mode changes, and the transcript shows it as a context pill.
+submission carries a response mode (`voice` or `text`); Cake adds the voice guidance
+reminder only when the mode changes. It goes after the user's words in the message, not into the
+system prompt, which keeps the prompt cache.
 
 A voice follow-up can also carry a one-input playback observation. It counts complete
 phrases and notes a partial phrase only when a playback buffer ended. Scheduled audio
@@ -59,6 +87,11 @@ submission, not editable text or an inherited preference.
 - **Permanent chats** pass each message to their current session, which records its mode like
   a Project Session does. Worker reports and other sessions' messages keep the current mode
   without adding guidance.
+- **Claude, Antigravity and custom integrations** get the same guidance and playback
+  observation from `src/services/integrations/voice-guidance.ts`. Cake cannot read the mode from
+  their transcripts, so it stores the last mode that the agent read with the session binding. A
+  withdrawn or edited message does not count, and the next one repeats the guidance. The user's
+  own message never shows it. Cake reads and hides the voice markers in their replies.
 
 ## Speech input and text processing
 
@@ -98,6 +131,12 @@ Missing native engines in a slim build are expected: use a full build only when 
 native speech is needed. For microphone permission and model setup, see [dictation](dictation.md).
 After configuration, permission or provider failures, fix the cause and explicitly
 re-enter voice mode. Normal text chat and accepted work remain available.
+
+Cake's desktop log has a `Voice mode` line for each start, end and microphone retry, and for each
+reply. A reply has one outcome: `spoken`, `partly-spoken` or `silent`, with a reason unless all of
+it was spoken. The reasons are in `src/contracts/speech/voice-trace.ts`. The schema accepts only
+fixed words, numbers, flags and random IDs, so text, audio, paths and device names cannot get in.
+When an answer was not spoken, look for its `reply` line first.
 
 Use **Settings → Voice & Dictation → Copy voice diagnostics** after an attempt. Window-local
 metadata is also logged under `[cake.voice]`; it records capture/playback transitions,

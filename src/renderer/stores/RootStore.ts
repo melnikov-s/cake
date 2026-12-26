@@ -1183,6 +1183,7 @@ export class RootStore extends Store<{
       deviceId: () => this.dictationStore.deviceId,
       suspendDictation: async () => this.dictationStore.pauseCapture("voice-mode"),
       canReleaseRecognition: () => !this.dictationStore.enabled,
+      claimCapture: () => this.dictationStore.claimCapture(),
     });
   }
 
@@ -1193,7 +1194,12 @@ export class RootStore extends Store<{
       client: this.client.dictation,
       postProcess: (input, options) => this.client.workspaces.postProcessDictation(input, options),
       microphone: this.props.microphone ?? microphone,
-      beforeCapture: () => this.conversationModeStore.exit(),
+      beforeCapture: () => this.conversationModeStore.exit("dictation-started"),
+      onCaptureTaken: () => {
+        const { phase } = this.conversationModeStore;
+        if (phase === "active" || phase === "preparing")
+          void this.conversationModeStore.exit("other-window");
+      },
       canReleaseRecognition: () =>
         this.conversationModeStore.phase !== "active" &&
         this.conversationModeStore.phase !== "preparing",

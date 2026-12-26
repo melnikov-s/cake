@@ -13,6 +13,17 @@ import type { SpeechPlayback } from "../speech/playback";
 import { speechProjection } from "../speech/speech-projection";
 import { takeSpokenPhrases } from "../speech/spoken-text";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
+import type {
+  VoiceExitReason,
+  VoiceSilenceReason,
+  VoiceTraceEvent,
+} from "../../contracts/speech/voice-trace";
+import {
+  HEALTHY_LISTENING_MS,
+  RECOVERY_DELAYS_MS,
+  recoverableCapture,
+  recoveryCode,
+} from "../dictation/capture-recovery";
 import { VoiceReplyProgress, type VoicePhrase } from "../speech/voice-reply-progress";
 import { recordVoiceDiagnostic, voiceDiagnosticReport, VoiceTrace } from "../speech/diagnostics";
 import { isSpeechInterruption } from "../speech/interruption";
@@ -25,6 +36,8 @@ import {
 
 export interface ConversationModeTarget {
   readonly sessionId: string;
+  /** The integration that runs the conversation. */
+  integration?(): string | undefined;
   parts(): readonly UiPart[];
   busy?(): boolean;
   waiting?(): boolean;
@@ -46,6 +59,7 @@ interface ConversationModeComposer {
  */
 export function conversationModeTarget(input: {
   sessionId: string;
+  integration?(): string | undefined;
   parts(): readonly UiPart[];
   busy?(): boolean;
   waiting?(): boolean;
@@ -54,6 +68,7 @@ export function conversationModeTarget(input: {
 }): ConversationModeTarget {
   return {
     sessionId: input.sessionId,
+    integration: input.integration,
     parts: input.parts,
     busy: input.busy,
     waiting: input.waiting,
@@ -80,17 +95,98 @@ export interface ConversationModeStoreProps {
   deviceId(): string;
   suspendDictation(): Promise<void>;
   canReleaseRecognition(): boolean;
+  /** Tells other Cake windows to stop listening. */
+  claimCapture?(): void;
 }
 export const ConversationModeContext = createContext<ConversationModeStore | undefined>();
 // Microphone PCM is 16 kHz. Preferences are captured once per voice-mode entry.
 // Three 256 ms detector frames keep progressive recognition close to its existing 800 ms cadence.
 const RECOGNITION_BATCH_SAMPLES = 12_288;
+/** A cold local model needs most of a minute before its first sound. */
+const FIRST_AUDIO_LIMIT_MS = 60_000;
+const NEXT_AUDIO_LIMIT_MS = 15_000;
+/** At most 5 seconds of audio are scheduled ahead, so a buffer ends well within this. */
+const PLAYBACK_LIMIT_MS = 15_000;
+const NOTHING_TO_SAY = "The details are in the chat.";
 type TextPart = Extract<UiPart, { kind: "text" }>;
+type FailureReason = Extract<
+  VoiceExitReason,
+  | "microphone"
+  | "recognition"
+  | "message-not-accepted"
+  | "speech-engine"
+  | "speech-engine-stalled"
+  | "playback"
+  | "playback-stalled"
+  | "too-many-phrases"
+  | "setup"
+>;
 
-function speakableText(part: TextPart) {
-  const newline = part.voiceLine ? part.text.indexOf("\n") : -1;
-  return part.text.slice(0, part.speechEnd).slice(0, newline < 0 ? undefined : newline);
+/** Shown in the chat until the user dismisses it. The user's own exits need no explanation. */
+function stopMessage(reason: VoiceExitReason) {
+  switch (reason) {
+    case "chat-changed":
+      return "Voice mode ended because you left the chat.";
+    case "dictation-started":
+      return "Voice mode ended because dictation started.";
+    case "other-window":
+      return "Voice mode ended because another Cake window started listening.";
+    case "window-hidden":
+      return "Voice mode ended because the drop-down chat closed.";
+    case "screen-locked":
+      return "Voice mode ended because the screen was locked.";
+    case "sleep":
+      return "Voice mode ended because the Mac went to sleep.";
+    default:
+      return undefined;
+  }
 }
+
+class VoiceStalledError extends Error {
+  constructor(readonly reason: "speech-engine-stalled" | "playback-stalled") {
+    super(
+      reason === "speech-engine-stalled"
+        ? "The voice stopped responding. Re-enter voice mode to retry."
+        : "Speech playback stopped moving. Check your audio output device and re-enter voice mode.",
+    );
+  }
+}
+
+function retryCode(code: string) {
+  if (code === "microphone-ended") return "ended";
+  if (code === "NotReadableError") return "busy";
+  return code === "transport" || code === "observation" ? "connection" : "engine";
+}
+
+/** The first line that has text, when the agent marked a spoken line. */
+function speakableText(part: TextPart) {
+  const text = part.text.slice(0, part.speechEnd);
+  return part.voiceLine ? (/^\s*[^\n]*/.exec(text)?.[0] ?? "") : text;
+}
+
+/** A result that no background job owns answers the user's own question. */
+function replyKind(part: TextPart) {
+  if (part.voiceLine === "result") return "answer";
+  return part.voiceLine === "ack" || part.voiceLine === "answer" ? part.voiceLine : "prose";
+}
+
+function humanTurn(part: UiPart) {
+  return (
+    part.kind === "skill" ||
+    (part.kind === "text" &&
+      part.role === "user" &&
+      !part.deliveryState &&
+      !part.draft &&
+      !part.crossSession &&
+      !part.agentSource &&
+      !part.subagentReport &&
+      !part.scheduled)
+  );
+}
+const humanKey = (part: UiPart) =>
+  ("renderKey" in part ? part.renderKey : undefined) ??
+  ("entryId" in part ? part.entryId : undefined) ??
+  part.id;
 
 function unfinished(part: TextPart) {
   return part.status !== "complete" || part.incompleteResponse === true;
@@ -100,6 +196,14 @@ function reportSummary(part: TextPart) {
   if (unfinished(part) || part.voiceLine === "ack" || part.voiceLine === "display") return;
   const summary = takeSpokenPhrases(speakableText(part), 0, true).phrases[0];
   return summary && summary.length <= 320 ? summary : undefined;
+}
+
+function silentReport(part: TextPart): VoiceSilenceReason {
+  if (unfinished(part)) return "incomplete";
+  if (part.voiceLine === "ack" || part.voiceLine === "display") return "display-only";
+  return takeSpokenPhrases(speakableText(part), 0, true).phrases.length
+    ? "too-long"
+    : "nothing-to-say";
 }
 
 type ReportPhrase = VoicePhrase & {
@@ -136,7 +240,14 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   speaking = false;
   /** A reply is waiting longer than a moment for its first audio (for example, a cold local model). */
   loadingVoice = false;
+  /** The microphone dropped out and Cake is opening it again. */
+  reconnecting = false;
+  /** Why voice mode last ended, if not by the user. */
+  stopped: { sessionId: string; reason: VoiceExitReason; message: string } | undefined;
   transcript = "";
+  private run = "";
+  private captureAttempts = 0;
+  private captureTimer: ReturnType<typeof setTimeout> | undefined;
   private provisionalText: ProvisionalTextSpan | undefined;
   get provisionalInput(): ProvisionalTextSpan | undefined {
     return this.props.textProcessingMode() !== "raw" &&
@@ -159,6 +270,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   private readonly phrases: (VoicePhrase | ReportPhrase)[] = observable([]);
   private readonly reports: ReportPhrase[] = observable([]);
   private readonly closedReports = observable(new Set<string>());
+  private readonly silentReports = observable(new Set<string>());
   private readonly submissions: VoiceTrace[] = observable([]);
   private submitting: VoiceTrace | undefined;
   private currentTrace: VoiceTrace | undefined;
@@ -171,7 +283,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   // since entry. A settled snapshot can correct the same render key.
   private readonly cursors = observable(new Map<string, { offset: number; background?: string }>());
   private users = observable(new Set<string>());
+  /** The turns that the user started since voice mode is on. */
+  private readonly asked = observable(new Set<string>());
+  /** Replies to the current question, by render key. */
+  private readonly answers = observable(
+    new Map<string, { reply: VoiceReplyProgress; text: string }>(),
+  );
+  /** Replies whose outcome is not recorded yet. */
+  private readonly open = observable(new Set<VoiceReplyProgress>());
   private outputEligible = false;
+  /** Speech stopped the voice, but what the user said is not a message yet. */
+  private held = false;
   /** Wall-clock entry time; assistant messages requested later are new replies, not history. */
   private enteredAt = Number.POSITIVE_INFINITY;
   private utterance: Utterance | undefined;
@@ -189,13 +311,13 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.reaction(
       () => this.props.activeSessionId(),
       () => {
-        void this.exit();
+        void this.exit("chat-changed");
       },
     );
     this.reaction(
       () => this.enabled,
       (enabled) => {
-        if (!enabled) void this.exit();
+        if (!enabled) void this.exit("speech-disabled");
       },
     );
     this.effect(() => {
@@ -206,6 +328,18 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         if (copy && this.phase === "active") this.consumeParts(copy);
       });
     });
+    this.effect(() => {
+      const { target } = this;
+      if (this.phase !== "active" || !target || target.busy?.()) return;
+      // Copied for the same reason as above. The last row can follow the end of its turn.
+      const parts = target.parts().map((part) => ({ ...part }));
+      const timer = setTimeout(() => {
+        if (this.foregroundStreaming) return;
+        this.closeQuestion(parts);
+        void this.pumpOutput();
+      }, 300);
+      return () => clearTimeout(timer);
+    });
     // Only the spoken summary waits. The original report and the visible
     // coordinator response are already in Pi; no second wake or model call.
     this.effect(() => {
@@ -215,7 +349,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         const report = this.reports.shift();
         if (!report) return;
         this.closedReports.add(report.origin);
-        if (report.expires < performance.now()) return;
+        if (report.expires < performance.now()) {
+          this.finish(report.reply, "expired");
+          return;
+        }
         this.phrases.push(report);
         void this.pumpOutput();
       }, 450);
@@ -229,7 +366,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       });
     });
     this.effect(() => () => {
-      void this.exit();
+      void this.exit("window-closed");
     });
   }
   get enabled(): boolean {
@@ -256,8 +393,61 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       !this.props.otherPlayback?.()
     );
   }
+  /** The explanation belongs to the chat it happened in and to the one the user is in now. */
+  stopNotice(sessionId: string): string | undefined {
+    return this.stopped && (this.stopped.sessionId === sessionId || this.isActiveSession(sessionId))
+      ? this.stopped.message
+      : undefined;
+  }
+  dismissStopNotice(): void {
+    this.stopped = undefined;
+  }
+  private trace(describe: (context: Pick<VoiceTraceEvent, "run" | "agent">) => VoiceTraceEvent) {
+    const integration = this.target?.integration?.() ?? "pi";
+    const agent =
+      integration === "pi" || integration === "claude" || integration === "antigravity"
+        ? integration
+        : "custom";
+    const entry = describe({ run: this.run, agent });
+    // Logging never affects voice mode.
+    void Promise.resolve()
+      .then(() => this.props.speech.trace(entry))
+      .catch(() => undefined);
+  }
+  private begin(part: TextPart, kind: VoiceReplyProgress["kind"] = replyKind(part)) {
+    const reply = new VoiceReplyProgress(this.currentTrace ?? new VoiceTrace(), kind);
+    reply.characters = part.text.length;
+    reply.result = part.voiceLine === "result";
+    this.open.add(reply);
+    return reply;
+  }
+  /** Records the one outcome of a reply. */
+  private finish(reply: VoiceReplyProgress, reason?: VoiceSilenceReason) {
+    if (reply.finished) return;
+    reply.finished = true;
+    reply.reason ??= reason;
+    this.open.delete(reply);
+    this.trace((context) => ({
+      ...context,
+      step: "reply",
+      reply: reply.id,
+      kind: reply.kind,
+      outcome: reply.outcome,
+      ...(reply.reason ? { reason: reply.reason } : null),
+      ...(reply.substituted ? { substituted: true } : null),
+      ...(reply.background ? { background: true } : null),
+      characters: reply.characters,
+      phrases: reply.queued,
+      played: reply.completed,
+      elapsedMs: Math.round(performance.now() - reply.startedAt),
+    }));
+  }
+  private finishPlayed(reply: VoiceReplyProgress) {
+    if (reply.queued && reply.played) this.finish(reply);
+  }
   /** Called once when reserving a composer submission, not when reading settings. */
   captureResponseMode(sessionId: string, edit = false): ConversationResponseMode {
+    if (this.stopNotice(sessionId)) this.dismissStopNotice();
     if (this.phase !== "active" || this.sessionId !== sessionId || !this.isActiveSession(sessionId))
       return "text";
     if (edit) return "voice";
@@ -279,9 +469,12 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.sessionId === target.sessionId
     )
       return this.phase === "active";
-    await this.exit();
+    await this.exit("restarted");
     if (this.signal.aborted || !this.enabled) return false;
     const revision = ++this.revision;
+    this.run = crypto.randomUUID();
+    this.stopped = undefined;
+    this.props.claimCapture?.();
     this.phase = "preparing";
     this.enteredAt = Date.now();
     this.sessionId = target.sessionId;
@@ -338,18 +531,24 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       this.phase = "active";
       this.listening = true;
       recordVoiceDiagnostic("active");
+      this.trace((context) => ({ ...context, step: "started" }));
       return true;
     } catch (error) {
-      if (revision === this.revision && !signal.aborted) this.fail(error);
+      if (revision === this.revision && !signal.aborted) this.fail(error, "setup");
       return false;
     }
   }
-  async exit(): Promise<void> {
+  async exit(reason: VoiceExitReason = "user", message = stopMessage(reason)): Promise<void> {
     if (this.phase === "off" && !this.controller && !this.target) {
       await this.cleanup;
       return;
     }
-    recordVoiceDiagnostic("exit", { phase: this.phase });
+    recordVoiceDiagnostic("exit", { phase: this.phase, code: reason });
+    if (this.phase === "active" || this.phase === "preparing") {
+      if (message && this.sessionId) this.stopped = { sessionId: this.sessionId, reason, message };
+      for (const reply of this.open) this.finish(reply, "voice-mode-ended");
+      this.trace((context) => ({ ...context, step: "ended", reason }));
+    }
     this.revision++;
     this.controller?.abort();
     this.controller = undefined;
@@ -357,6 +556,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.stopOutput();
     this.reports.splice(0);
     this.closedReports.clear();
+    this.silentReports.clear();
     this.submissions.splice(0);
     this.replies.clear();
     this.submitting = undefined;
@@ -369,7 +569,11 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.muted = false;
     this.cursors.clear();
     this.users.clear();
+    this.asked.clear();
+    this.answers.clear();
     this.outputEligible = false;
+    this.held = false;
+    this.captureAttempts = 0;
     // Do not use the disposed Store signal: release is resource cleanup, not agent cancellation.
     this.cleanup = this.cleanup
       .catch(() => {})
@@ -385,6 +589,9 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
   }
   private stopInput() {
     this.provisionalText = undefined;
+    clearTimeout(this.captureTimer);
+    this.captureTimer = undefined;
+    this.reconnecting = false;
     if (this.captureController) recordVoiceDiagnostic("capture-stop");
     this.captureController?.abort();
     this.captureController = undefined;
@@ -465,17 +672,66 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.muted = muted;
     recordVoiceDiagnostic("input-mute", { state: muted ? "muted" : "unmuted" });
     this.stopInput();
+    this.captureAttempts = 0;
+    this.releaseHold();
     if (!muted) {
       try {
         // Mute retains the warm recognizer. Preparing again would queue behind
         // stale inference and leave the microphone closed, losing new speech.
         await this.startCapture(this.revision);
       } catch (error) {
-        if (this.phase === "active" && !this.muted) this.fail(error);
+        if (this.phase === "active" && !this.muted) this.captureFailed(error, recoveryCode(error));
       }
     }
   }
-  interrupt(): void {
+  /** Opens a microphone that dropped out again, as dictation does. The voice keeps speaking. */
+  private captureFailed(error: unknown, code: string) {
+    const delay = RECOVERY_DELAYS_MS[this.captureAttempts];
+    // Too much audio is not a dropout: a recognizer that is behind would only fall behind again.
+    const recoverable = code !== "audio-backlog" && recoverableCapture.has(code);
+    if (this.phase !== "active" || delay === undefined || !recoverable) {
+      const engine = code.startsWith("engine") || code === "audio-backlog";
+      this.fail(
+        this.captureAttempts && !engine
+          ? new Error("The microphone stopped working. Check it and re-enter voice mode to retry.")
+          : error,
+        engine ? "recognition" : "microphone",
+      );
+      return;
+    }
+    this.stopInput();
+    this.releaseHold();
+    this.reconnecting = true;
+    const attempt = ++this.captureAttempts;
+    const retry = retryCode(code);
+    this.trace((context) => ({ ...context, step: "microphone-retry", attempt, code: retry }));
+    const revision = this.revision;
+    const current = () => revision === this.revision && this.reconnecting && !this.signal.aborted;
+    this.captureTimer = setTimeout(() => {
+      void (async () => {
+        // A dropped microphone leaves the recognizer warm.
+        if (retry === "engine" || retry === "connection")
+          await this.props.recognition.prepare({ signal: this.signal });
+        if (!current()) return;
+        await this.startCapture(revision);
+        if (!current() || !this.listening) return;
+        this.reconnecting = false;
+        this.captureTimer = setTimeout(() => {
+          this.captureAttempts = 0;
+        }, HEALTHY_LISTENING_MS);
+      })().catch((error: unknown) => {
+        if (current()) this.captureFailed(error, recoveryCode(error));
+      });
+    }, delay);
+  }
+  /** Nothing was sent after all, so the next answer may be spoken. */
+  private releaseHold() {
+    if (!this.held) return;
+    this.held = false;
+    this.outputEligible = true;
+    if (this.target) this.consumeParts(this.target.parts());
+  }
+  interrupt(bargeIn = false): void {
     recordVoiceDiagnostic("interrupt", { state: this.speaking ? "speaking" : "idle" });
     this.latest = this.played ?? this.latest;
     if (this.latest) {
@@ -484,6 +740,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     }
     this.stopOutput();
     this.outputEligible = false;
+    this.held = bargeIn;
+    for (const reply of this.open) if (!reply.background) this.finish(reply, "interrupted");
     // Advance raw cursors now; the interrupted reply never gets replayed.
     if (this.target) this.consumeParts(this.target.parts());
   }
@@ -502,7 +760,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     // Do not cancel native inference: finish this ID at the quiet boundary so
     // rejection neither invalidates the warm recognizer nor re-triggers on the same speech.
   }
-  private fail(error: unknown) {
+  private fail(error: unknown, reason: FailureReason) {
     const message =
       error instanceof Error ? error.message : "Conversation mode failed. Re-enter to retry.";
     recordVoiceDiagnostic("error", { phase: this.phase });
@@ -514,7 +772,8 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     ]
       .filter(Boolean)
       .join("\n\n");
-    void this.exit();
+    // Setup failed before voice mode was on; the error itself is the explanation.
+    void this.exit(reason, reason === "setup" ? undefined : `Voice mode ended. ${message}`);
     this.phase = "error";
     this.props.onError(message, details);
   }
@@ -554,13 +813,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           }
         },
         (error) => {
-          if (!signal.aborted && revision === this.revision) this.fail(error);
+          if (!signal.aborted && revision === this.revision)
+            this.captureFailed(error, recoveryCode(error));
         },
         signal,
         this.props.deviceId(),
         () => {
           if (!signal.aborted && revision === this.revision)
-            this.fail(new Error("Microphone disconnected. Re-enter conversation mode to retry."));
+            this.captureFailed(
+              new Error("Microphone disconnected. Re-enter conversation mode to retry."),
+              "microphone-ended",
+            );
         },
         (samples) => {
           if (!receivedAudio && !signal.aborted && revision === this.revision) {
@@ -643,7 +906,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     this.updateSendProgress(run);
     const backlog = run.samples + this.finalizing.reduce((sum, item) => sum + item.samples, 0);
     if (backlog > 128000) {
-      this.fail(new Error("Recognition cannot keep up. Re-enter conversation mode to retry."));
+      this.fail(
+        new Error("Recognition cannot keep up. Re-enter conversation mode to retry."),
+        "recognition",
+      );
       return;
     }
     if (
@@ -706,7 +972,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         else if (isSpeechInterruption(text, this.preferences)) {
           this.clearInterruptionTimer(run);
           run.interruption.state = "confirmed";
-          this.interrupt();
+          this.interrupt(true);
         } else if (final) this.rejectInterruption(run);
       }
       if (final && run.interruption?.state === "confirmed" && !text.trim())
@@ -758,14 +1024,20 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           if (!accepted) {
             this.fail(
               new Error("Speech was not accepted. Copy the recognized text to retry manually."),
+              "message-not-accepted",
             );
             return;
           }
           this.transcript = "";
-        }
+          if (this.held) {
+            // A real interruption: what is left of the old answer stays silent.
+            this.held = false;
+            if (this.target) this.consumeParts(this.target.parts());
+          }
+        } else if (!this.utterance && !this.finalizing.length) this.releaseHold();
       }
     } catch (error) {
-      if (!signal.aborted && revision === this.revision) this.fail(error);
+      if (!signal.aborted && revision === this.revision) this.fail(error, "recognition");
     } finally {
       this.recognitionRunning = false;
       if (this.phase === "active") void this.pumpRecognition();
@@ -782,31 +1054,34 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     const knownHuman = parts.findLastIndex(
       (part) =>
         (part.kind === "skill" || (part.kind === "text" && part.role === "user")) &&
-        this.users.has(part.renderKey ?? part.entryId ?? part.id),
+        this.users.has(humanKey(part)),
     );
+    const lastHuman = parts.findLastIndex((part) => !part.originalHistory && humanTurn(part));
     const projected = speechProjection(
       parts,
       (key) =>
         this.phase === "active" &&
         (!this.cursors.has(key) || this.replies.has(key) || !!this.cursors.get(key)?.background),
     );
+    // Silence is recorded for the current question only, not for history that is paged in.
+    const skip = (part: TextPart, index: number, reason: VoiceSilenceReason) => {
+      if (this.phase !== "off" && index > lastHuman && part.text.trim())
+        this.finish(this.begin(part), reason);
+    };
+    let afterQuestion = false;
     for (const [index, part] of projected.entries()) {
       if (part.originalHistory) continue;
-      if (
-        part.kind === "skill" ||
-        (part.kind === "text" &&
-          part.role === "user" &&
-          !part.deliveryState &&
-          !part.draft &&
-          !part.crossSession &&
-          !part.agentSource &&
-          !part.subagentReport &&
-          !part.scheduled)
-      ) {
-        const key = part.renderKey ?? part.entryId ?? part.id;
+      if (humanTurn(part)) {
+        const key = humanKey(part);
+        if (this.asked.has(key)) afterQuestion = true;
         if (!this.users.has(key)) {
           this.users.add(key);
           if (this.phase === "active" && index > knownHuman) {
+            this.closeQuestion(parts.slice(0, index));
+            this.answers.clear();
+            if (this.held) this.sealUnseen(projected.slice(0, index));
+            this.asked.add(key);
+            afterQuestion = true;
             this.outputEligible = true;
             this.currentTrace = this.submissions.shift() ?? new VoiceTrace();
             this.currentTrace.stage("inputProjected");
@@ -816,13 +1091,18 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       }
       if (part.kind !== "text" || part.role !== "assistant") continue;
       const key = part.renderKey ?? part.id;
+      const background = part.backgroundInputId;
+      if (!background && !this.cursors.has(key)) this.adoptRenamed(key, part, projected);
       const cursor = this.cursors.get(key);
       const firstSeen = cursor === undefined;
-      const background = part.backgroundInputId;
+      // Integrations need not say when an answer was requested. Then its place after the
+      // user's question is what tells it from history.
       const fresh =
         this.phase === "active" &&
         ((!part.entryId && (!background || part.requestedAt === undefined)) ||
-          (part.requestedAt ?? -1) >= this.enteredAt);
+          (part.requestedAt === undefined
+            ? !background && afterQuestion
+            : part.requestedAt >= this.enteredAt));
       if (background) {
         if (firstSeen || this.replies.has(key)) {
           this.cursors.set(key, fresh ? { offset: 0, background } : { offset: 0 });
@@ -854,22 +1134,33 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       }
       // Recheck every delta, including the settled projection. A previously
       // eligible prose stream is not provenance for a result on the same key.
-      if (part.voiceLine === "result" || cursor?.background || !this.outputEligible) {
+      const running = this.replies.get(key);
+      const reclassified =
+        part.voiceLine === "result" &&
+        !firstSeen &&
+        !(running && (running.result || !running.queued));
+      if (reclassified || cursor?.background || !this.outputEligible) {
+        // Until the user's words become a message, a new answer may still be spoken.
+        if (firstSeen && this.held && fresh) continue;
         if (firstSeen || cursor?.background) this.cursors.set(key, { offset: part.text.length });
-        const reply = this.replies.get(key);
-        if (reply) reply.settled = true;
+        if (firstSeen && (this.phase === "active" || part.status === "streaming"))
+          skip(part, index, this.asked.size ? "interrupted" : "asked-before-voice-mode");
+        if (running) {
+          running.settled = true;
+          if (!running.finished) {
+            running.reason = "channel-changed";
+            if (running.played) this.finish(running);
+          }
+        }
         this.replies.delete(key);
         continue;
       }
       if (firstSeen && fresh) {
-        const trace = this.currentTrace ?? new VoiceTrace();
-        trace.stage("firstAssistantText");
-        const kind =
-          part.voiceLine === "ack" || part.voiceLine === "answer" ? part.voiceLine : "prose";
-        const reply = new VoiceReplyProgress(trace, kind);
+        const reply = this.begin(part);
+        reply.trace.stage("firstAssistantText");
         this.replies.set(key, reply);
         if (part.voiceLine !== "display" || !this.latest?.queued) this.latest = reply;
-      }
+      } else if (firstSeen && this.phase === "active") skip(part, index, "history");
       if (firstSeen && this.phase === "active")
         recordVoiceDiagnostic("reply", {
           status: part.status,
@@ -880,15 +1171,31 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       if (firstSeen) this.cursors.set(key, { offset: 0 });
       const reply = this.replies.get(key);
       if (!reply) continue;
+      reply.characters = part.text.length;
+      this.answers.set(key, { reply, text: part.text });
       if (part.incompleteResponse || part.status === "error") {
         reply.trace.stage("incompleteReply");
         reply.interrupted = true;
+        reply.settled = true;
+        reply.reason = "incomplete";
+        if (reply.played) this.finish(reply);
         this.replies.delete(key);
         continue;
       }
+      // A marker can arrive after the first characters of the row.
+      if (!reply.queued) {
+        reply.kind = replyKind(part);
+        reply.result = part.voiceLine === "result";
+      }
       reply.settled = part.status === "complete";
       if (reply.settled) this.replies.delete(key);
-      if (part.voiceLine === "display") continue;
+      if (part.voiceLine === "display") {
+        if (reply.settled) {
+          reply.reason = "display-only";
+          if (reply.played) this.finish(reply);
+        }
+        continue;
+      }
       const text = speakableText(part);
       const result = takeSpokenPhrases(
         text,
@@ -898,16 +1205,75 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       if (result.consumedCharacters !== offset)
         this.cursors.set(key, { offset: result.consumedCharacters });
       for (const phrase of result.phrases) this.phrases.push(reply.phrase(phrase));
+      if (reply.settled) {
+        this.finishPlayed(reply);
+        if (!reply.queued && part.speechEnd !== undefined && !text.trim())
+          this.finish(reply, "display-only");
+      }
     }
     this.updateReports(finals);
     if (this.phrases.length > 64) {
       this.fail(
         new Error("Speech output cannot keep up. Read the answer in chat and re-enter to retry."),
+        "too-many-phrases",
       );
       return;
     }
     if (this.phrases.length) this.outputWake?.();
     if (this.phase === "active") void this.pumpOutput();
+  }
+  /** An integration can store a row it streamed under a new ID. Do not read it twice. */
+  private adoptRenamed(key: string, part: TextPart, parts: readonly UiPart[]) {
+    if (part.requestedAt !== undefined || !part.entryId) return;
+    const renamed = [...this.answers].find(
+      ([old, { text }]) =>
+        text === part.text &&
+        !parts.some((item) => item.kind === "text" && (item.renderKey ?? item.id) === old),
+    );
+    if (!renamed) return;
+    const [old, answer] = renamed;
+    this.answers.delete(old);
+    this.answers.set(key, answer);
+    this.cursors.set(key, this.cursors.get(old) ?? { offset: part.text.length });
+    const running = this.replies.get(old);
+    this.replies.delete(old);
+    if (running) this.replies.set(key, running);
+  }
+  /**
+   * The answer to the current question is complete. If its last message has only code, tables or
+   * links, say so: silence sounds the same as a failure. Text before a tool call was progress.
+   */
+  private closeQuestion(parts: readonly UiPart[]) {
+    const last: VoiceReplyProgress[] = [];
+    for (let index = parts.length - 1; index >= 0; index--) {
+      const part = parts[index]!;
+      if (humanTurn(part) || (part.kind === "tool" && last.length)) break;
+      if (part.kind !== "text" || part.role !== "assistant" || !part.text.trim()) continue;
+      const answer = this.answers.get(part.renderKey ?? part.id);
+      if (answer) last.push(answer.reply);
+    }
+    const unread = last.find((reply) => !reply.finished && reply.settled && !reply.queued);
+    if (
+      unread &&
+      this.outputEligible &&
+      !last.some((reply) => reply.queued && reply.kind !== "ack")
+    ) {
+      unread.substituted = true;
+      this.phrases.push(unread.phrase(NOTHING_TO_SAY));
+    }
+    for (const { reply } of this.answers.values())
+      if (reply.settled && !reply.queued) this.finish(reply, "nothing-to-say");
+  }
+  /** The user moved on, so what waited for the end of an interruption is not spoken any more. */
+  private sealUnseen(parts: readonly UiPart[]) {
+    this.held = false;
+    for (const part of parts) {
+      if (part.kind !== "text" || part.role !== "assistant" || part.originalHistory) continue;
+      const key = part.renderKey ?? part.id;
+      if (this.cursors.has(key)) continue;
+      this.cursors.set(key, { offset: part.text.length });
+      this.finish(this.begin(part), "interrupted");
+    }
   }
   private updateReports(finals: ReadonlyMap<string, TextPart>) {
     // A silent, incomplete or still-streaming final invalidates any earlier
@@ -915,17 +1281,37 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
     for (let i = this.reports.length - 1; i >= 0; i--) {
       const report = this.reports[i]!;
       const part = finals.get(report.origin);
-      if (!part || reportSummary(part) !== report.text) this.reports.splice(i, 1);
+      if (!part || reportSummary(part) !== report.text) {
+        // What replaced it has an outcome of its own.
+        this.reports.splice(i, 1);
+        this.open.delete(report.reply);
+      }
     }
     for (const [origin, part] of finals) {
       if (this.closedReports.has(origin) || this.reports.some((item) => item.origin === origin))
         continue;
       const summary = reportSummary(part);
-      if (!summary) continue;
-      if (this.reports.length >= 8) this.closedReports.add(this.reports.shift()!.origin);
+      if (!summary) {
+        const original = `${origin}:${part.id}`;
+        if (part.status !== "streaming" && !this.silentReports.has(original)) {
+          this.silentReports.add(original);
+          const reply = this.begin(part, "result");
+          reply.background = true;
+          this.finish(reply, silentReport(part));
+        }
+        continue;
+      }
+      if (this.reports.length >= 8) {
+        const pushedOut = this.reports.shift()!;
+        this.closedReports.add(pushedOut.origin);
+        this.finish(pushedOut.reply, "pushed-out");
+      }
       const reply = new VoiceReplyProgress(new VoiceTrace(), "result");
       reply.trace.stage("firstAssistantText");
       reply.settled = true;
+      reply.background = true;
+      reply.characters = part.text.length;
+      this.open.add(reply);
       this.reports.push({ ...reply.phrase(summary), origin, expires: performance.now() + 120000 });
     }
   }
@@ -946,6 +1332,21 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
       clearTimeout(loading);
       this.loadingVoice = false;
     };
+    let failure: FailureReason = "playback";
+    // An engine or an audio device can stop without an error. Waiting for ever is silence.
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let waitingForPlayback = false;
+    let stalled: ((error: VoiceStalledError) => void) | undefined;
+    const stall = new Promise<never>((_resolve, reject) => {
+      stalled = reject;
+    });
+    stall.catch(() => {});
+    const expect = (what: "speech-engine" | "playback" | undefined, limit = PLAYBACK_LIMIT_MS) => {
+      clearTimeout(watchdog);
+      waitingForPlayback = what === "playback";
+      if (what)
+        watchdog = setTimeout(() => stalled?.(new VoiceStalledError(`${what}-stalled`)), limit);
+    };
     try {
       await this.props.playback.start(signal);
       while (!signal.aborted && revision === this.outputRevision) {
@@ -960,14 +1361,19 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           });
           this.outputWake = wake;
           try {
+            failure = "playback";
+            expect("playback");
             const drained = await Promise.race([
               this.props.playback.drain(signal).then(() => true),
               ready.then(() => false),
+              stall,
             ]);
+            expect(undefined);
             if (drained && !signal.aborted && revision === this.outputRevision) {
               for (const { reply, number } of unmarked.splice(0)) {
                 reply.completed = Math.max(reply.completed, number);
                 reply.trace.output(reply.kind, "drained");
+                this.finishPlayed(reply);
               }
               if (!this.phrases.length) break;
             }
@@ -980,12 +1386,17 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         const report = "expires" in phrase ? phrase : undefined;
         if (!report) this.speaking = true;
         const enqueue = async (audio: SpeechOutputAudio) => {
-          await this.props.playback.enqueue(audio, signal, (duration, gap) => {
+          failure = "playback";
+          expect("playback");
+          const queued = this.props.playback.enqueue(audio, signal, (duration, gap) => {
             if (signal.aborted || revision !== this.outputRevision) return;
+            if (waitingForPlayback) expect("playback");
             this.played = reply;
             reply.rendered = Math.max(reply.rendered, number);
             reply.trace.rendered(reply.kind, duration, gap);
           });
+          await Promise.race([queued, stall]);
+          expect(undefined);
         };
         if (report?.prepared) {
           if (!this.clearForReport) {
@@ -1001,13 +1412,15 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         reply.trace.output(reply.kind, "firstSynthesis");
         const started = performance.now();
         let chunks = 0;
+        failure = "speech-engine";
+        expect("speech-engine", FIRST_AUDIO_LIMIT_MS);
         recordVoiceDiagnostic("synthesis-start", {
           turn: reply.trace.ordinal,
           provider: this.props.settings()?.provider,
           characters: text.length,
           phrases: this.phrases.length,
         });
-        await this.props.speech.synthesize(
+        const synthesis = this.props.speech.synthesize(
           { text },
           async (audio) => {
             if (!signal.aborted && revision === this.outputRevision) {
@@ -1030,10 +1443,14 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
               }
               if (report?.prepared) report.prepared.push(audio);
               else await enqueue(audio);
+              failure = "speech-engine";
+              expect("speech-engine", NEXT_AUDIO_LIMIT_MS);
             }
           },
           { signal },
         );
+        await Promise.race([synthesis, stall]);
+        expect(undefined);
         if (signal.aborted || revision !== this.outputRevision) break;
         if (report?.prepared) this.reports.unshift(report);
         else if (chunks) {
@@ -1042,6 +1459,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
             if (signal.aborted || revision !== this.outputRevision) return;
             this.played = reply;
             reply.completed = Math.max(reply.completed, number);
+            this.finishPlayed(reply);
           });
         }
         reply.trace.output(reply.kind, "lastSynthesisEnd");
@@ -1054,8 +1472,10 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           throw new Error("The speech provider returned no audio. Re-enter voice mode to retry.");
       }
     } catch (error) {
-      if (!signal.aborted && revision === this.outputRevision) this.fail(error);
+      if (!signal.aborted && revision === this.outputRevision)
+        this.fail(error, error instanceof VoiceStalledError ? error.reason : failure);
     } finally {
+      expect(undefined);
       loaded();
       this.outputRunning = false;
       if (revision === this.outputRevision) {

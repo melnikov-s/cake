@@ -1,4 +1,5 @@
 import type { UiPart } from "../../contracts/conversations/session-contract";
+import { closeStrayBackticks } from "./stray-backticks";
 import { speechMarkdown, trailingVoicePrefix } from "../../utils/speech-code";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
@@ -10,6 +11,7 @@ function separateResponses(
   previous: TextPart,
   next: TextPart,
   turns: TextPart["responseToTurnIds"],
+  toolBetween: boolean,
 ) {
   if (previous.backgroundInputId !== next.backgroundInputId) return true;
   if (previous.entryId && previous.entryId === next.entryId) return false;
@@ -18,11 +20,10 @@ function separateResponses(
   if (next.backgroundInputId && previous.entryId && next.entryId) return true;
   if (turns?.length && next.responseToTurnIds?.length)
     return !next.responseToTurnIds.some((id) => turns.includes(id));
-  return (
-    previous.requestedAt !== undefined &&
-    next.requestedAt !== undefined &&
-    previous.requestedAt !== next.requestedAt
-  );
+  if (previous.requestedAt !== undefined && next.requestedAt !== undefined)
+    return previous.requestedAt !== next.requestedAt;
+  // Nothing ties them together, and an agent writes a new message after a tool call.
+  return toolBetween;
 }
 
 /** Last speech-only boundary. Integrations can supply raw text rather than
@@ -47,6 +48,8 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
       raw += part.text;
       return start;
     });
+    if (group.length > 1)
+      raw = closeStrayBackticks(raw, group.at(-1)!.part.status === "complete", breaks).text;
     const { prose, controls, privacyEnd } = speechMarkdown(raw, starts, breaks);
     // Any remaining raw control is a boundary, not something to pronounce.
     const marker = controls.search(/\[\[cake:(?:display|answer|ack|result)\]\]/);
@@ -67,6 +70,10 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
         result[index] = {
           ...part,
           ...(masked ? { text: safeProse.slice(start, end) } : null),
+          // Nothing before the marker: the agent keeps this row silent on purpose.
+          ...(ambiguous && !raw.slice(start, privacyEnd).trim()
+            ? { voiceLine: "display" as const }
+            : null),
           ...(prefix >= 0 && prefix < end
             ? {
                 speechEnd: Math.min(
@@ -80,19 +87,31 @@ export function speechProjection(parts: readonly UiPart[], needsSpeech: (key: st
     }
     group.length = 0;
   };
-  for (const [index, part] of parts.entries()) {
+  let tool = -1;
+  for (const [index, original] of parts.entries()) {
+    let part = original;
+    if (part.kind === "tool") tool = index;
     if (part.kind === "skill" || (part.kind === "text" && part.role === "user")) flush();
     if (part.kind !== "text" || part.role !== "assistant" || part.originalHistory) continue;
-    const prior = group.at(-1)?.part;
+    const last = group.at(-1);
+    const prior = last?.part;
     // A projected, trusted result is its own speech line. An unfinished
     // inline example in prior commentary cannot consume that line. Never
     // accept a raw integration channel as a reset of a privacy boundary.
     if (
       prior &&
-      (separateResponses(prior, part, turns) ||
+      (separateResponses(prior, part, turns, tool > last.index) ||
         (part.backgroundInputId && part.voiceLine === "result"))
     )
       flush();
+    // An integration may split one message into several texts. Only the marked line is speech.
+    if (
+      !part.voiceLine &&
+      last?.index === index - 1 &&
+      group.length &&
+      (prior?.voiceLine || prior?.speechEnd !== undefined)
+    )
+      result[index] = part = { ...part, voiceLine: "display" };
     if (part.responseToTurnIds?.length) turns = part.responseToTurnIds;
     group.push({ part, index });
   }

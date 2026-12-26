@@ -30,6 +30,7 @@ import {
   queuedAutomaticInputPart,
 } from "../pi/runtime/internal-input-projection";
 import { withCards } from "./cards";
+import { withoutVoiceMarkers, withVoiceLine } from "./voice-guidance";
 
 const decodeAttachments = Schema.decodeUnknownSync(Schema.Array(attachmentSchema));
 const decodeInternalInput = Schema.decodeUnknownOption(InternalInput);
@@ -37,6 +38,13 @@ const decodeInternalInput = Schema.decodeUnknownOption(InternalInput);
 /** The native messages view is authoritative when supplied. A parts-only
  * adapter can still identify exact originals and settled assistant turns. */
 export function integrationMessages(snapshot: IntegrationSnapshot): readonly IntegrationMessage[] {
+  return originalMessages(snapshot).map((message) =>
+    message.role === "assistant"
+      ? { ...message, text: withoutVoiceMarkers(message.text) }
+      : message,
+  );
+}
+function originalMessages(snapshot: IntegrationSnapshot): readonly IntegrationMessage[] {
   if (snapshot.messages.length || !snapshot.parts) return snapshot.messages;
   return snapshot.parts.flatMap((part): IntegrationMessage[] => {
     if (
@@ -111,8 +119,8 @@ function displayPart(value: UiPart): UiPart {
       ]);
     case "context":
       return Struct.omit(part, ["taskTodoId", "openedFrom", "openedReason", "subagentReport"]);
-    case "text":
-      return Struct.omit(part, [
+    case "text": {
+      const shown = Struct.omit(part, [
         "queuedInput",
         "draft",
         "deliveryState",
@@ -126,6 +134,9 @@ function displayPart(value: UiPart): UiPart {
         "topic",
         "crossSession",
       ]);
+      // Only a marker in the text itself makes a result. A claim to have one is not announced.
+      return shown.voiceLine === "result" ? { ...shown, voiceLine: "display" } : shown;
+    }
     default:
       return part;
   }
@@ -281,7 +292,7 @@ export function projectSnapshot(
         ? [part]
         : withCards(
             // Rows made from plain messages have nothing that the integration claims.
-            snapshot.parts ? withCrossSession(displayPart(part)) : part,
+            withVoiceLine(snapshot.parts ? withCrossSession(displayPart(part)) : part),
             cards,
             binding.sessionId,
           ),
@@ -345,7 +356,7 @@ export function projectActivity(
   if (builtin) return decoded;
   switch (decoded.type) {
     case "part-updated":
-      return { ...decoded, part: withCrossSession(displayPart(decoded.part)) };
+      return { ...decoded, part: withVoiceLine(withCrossSession(displayPart(decoded.part))) };
     case "usage-updated":
       return { ...decoded, usage: displayUsage(decoded.usage) };
     case "extension-ui":

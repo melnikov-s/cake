@@ -106,7 +106,42 @@ describe("spoken assistant prose parser", () => {
       phrases.push(...result.phrases);
       consumed = result.consumedCharacters;
     }
-    expect(phrases).toEqual(["Use here.", "Next."]);
+    // A backtick that never closes is a typo, not code, once the answer is complete.
+    expect(phrases).toEqual(["Use here.", "Next.", "unfinished."]);
+  });
+  const stream = (raw: string) => {
+    let consumed = 0;
+    const phrases: string[] = [];
+    for (let i = 1; i <= raw.length; i++) {
+      const result = takeSpokenPhrases(raw.slice(0, i), consumed, i === raw.length);
+      phrases.push(...result.phrases);
+      consumed = result.consumedCharacters;
+    }
+    return phrases;
+  };
+  it("keeps speaking after a stray backtick, but never the code after it", () => {
+    for (const [raw, expected] of [
+      ["Press the ` key now. Then wait.\n\nDone.", ["Press the key now.", "Then wait.", "Done."]],
+      ["It didn`t start.\n\nRun `npm run secret` again.", ["It didn't start.", "Run again."]],
+      ["One ` tick.\n```\nsecret();\n```\nAfter.", ["One tick.", "After."]],
+      ["Escaped \\` is fine. So is this.", ["Escaped is fine.", "So is this."]],
+    ] as const) {
+      expect(stream(raw), raw).toEqual(expected);
+      expect(takeSpokenPhrases(raw, 0, true).phrases.join(" "), raw).toBe(expected.join(" "));
+    }
+  });
+  it("speaks prose that contains a pipe and skips real tables", () => {
+    for (const [raw, expected] of [
+      ["Choose yes | no. Then save.\nDone.", ["Choose yes no.", "Then save.", "Done."]],
+      ["Intro.\n\nName | Size\n--- | ---\na | 1\n\nAfter.", ["Intro.", "After."]],
+      ["Intro.\n\n| Name | Size |\n| --- | --- |\n| a | 1 |\n\nAfter.", ["Intro.", "After."]],
+    ] as const) {
+      expect(stream(raw), raw).toEqual(expected);
+      expect(takeSpokenPhrases(raw, 0, true).phrases.join(" "), raw).toBe(expected.join(" "));
+    }
+  });
+  it("returns no phrase that has only punctuation, which an engine answers with no audio", () => {
+    expect(takeSpokenPhrases("`npm test`.\n\n— ✅", 0, true).phrases).toEqual([]);
   });
   it("bounds every synthesis phrase to 2000 characters without truncating the visible answer", () => {
     const text = "word ".repeat(1300);

@@ -77,6 +77,11 @@ import {
   projectActivity,
   projectSnapshot,
 } from "./projection";
+import { withVoiceGuidance, withoutVoiceMarkers } from "./voice-guidance";
+import {
+  responseModeFromReminder,
+  type ResponseStyle,
+} from "../../contracts/conversations/response-mode-reminders";
 import { toJsonValue } from "../../utils/to-json-value";
 import {
   imageInputUnsupportedMessage,
@@ -125,6 +130,8 @@ interface CardRecorded {
 interface AcceptedTurn {
   lease?: Scope.Closeable;
   sender?: string;
+  /** Its message tells the agent to answer for voice mode, or for text again. */
+  guidance?: ResponseStyle;
   /** The last stop that the integration accepted. */
   stop?: TurnStop;
   /** Resolves once the integration has answered every stop. */
@@ -180,13 +187,17 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   /** Turns the reconnect check already settled; restart recovery must not replay them. */
   const reconciled = new Set<string>();
   const stored = retain ? yield* storage.get(sessionId) : undefined;
-  for (const turn of stored?.pendingTurns ?? []) turns.set(turn.turnId, turn);
+  for (const turn of stored?.pendingTurns ?? []) turns.set(turn.turnId, { ...turn });
+  /** How the agent was last told to answer, by a message that it has read. */
+  let toldMode = stored?.responseMode;
   const savePending = () =>
     storage.updateMetadata(sessionId, {
-      pendingTurns: Array.from(turns, ([turnId, { sender }]) => ({
+      pendingTurns: Array.from(turns, ([turnId, { sender, guidance }]) => ({
         turnId,
         ...(sender ? { sender } : null),
+        ...(guidance ? { guidance } : null),
       })),
+      ...(toldMode ? { responseMode: toldMode } : null),
     });
   const outcomes = new Map<string, "complete" | "failed" | "aborted">();
   const runningTurns = trackRunningTurns(turns, (ended) => closeIntegrationQuestions(host, ended));
@@ -752,7 +763,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       case "turn-settled":
       case "settled": {
         const { turnId, outcome, message } = event;
-        const result = event.type === "settled" ? event.result : undefined;
+        const result =
+          event.type === "settled" && event.result !== undefined
+            ? withoutVoiceMarkers(event.result)
+            : undefined;
         if (outcomes.has(turnId)) return;
         const turn = yield* admissions.withPermit(Effect.sync(() => turns.get(turnId)));
         if (!turn) {
@@ -765,7 +779,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         // The integration can end a turn before it answers the stop. Until then nobody knows
         // whether that stop ended it. Later events wait too, so that they stay in order.
         // A turn that finished or failed was not stopped.
-        const { stopping } = turn;
+        const { stopping, guidance } = turn;
         if (outcome === "aborted" && stopping)
           yield* Effect.promise(() => stopping).pipe(Effect.timeoutOption(stopAnswerTimeout));
         const stop = outcome === "aborted" ? turn.stop : undefined;
@@ -835,11 +849,19 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           savedNewestId = messages.at(-1)?.id;
           yield* changed;
         });
+        // Guidance in a withdrawn message was never read, so the next message repeats it.
+        const read =
+          guidance !== undefined &&
+          (outcome === "complete" ||
+            (yield* run("receipt", async () => session.receipt?.(turnId)).pipe(
+              Effect.orElseSucceed(() => undefined),
+            )) === "consumed");
         yield* finish.pipe(
           Effect.ensuring(
             Effect.gen(function* () {
               yield* admissions.withPermit(
                 Effect.gen(function* () {
+                  if (read) toldMode = turn.guidance ?? toldMode;
                   turns.delete(turnId);
                   noteWork();
                   status = { ...status, pending: turns.size > 0 };
@@ -993,7 +1015,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     acceptsImages: acceptsImages(),
     runningTurns: runningTurns.current,
   });
-  const submit = Effect.fn("Integrations.submit")(function* (input: Admission) {
+  const submit = Effect.fn("Integrations.submit")(function* (submitted: Admission) {
+    let input = submitted;
     const { delivery, turnId, text, internal } = input;
     if (closed) return yield* unsupported("sending to a closed session");
     if (delivery === "steer" && !capabilities?.steer) return yield* unsupported("steer");
@@ -1012,8 +1035,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     const accept = (restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) =>
       Effect.suspend(() => {
         const cancel = new AbortController();
-        const submitted = (async () => session.submit(sdkInput(input), cancel.signal))();
-        const answer = run("submit", () => submitted);
+        const sent = (async () => session.submit(sdkInput(input), cancel.signal))();
+        const answer = run("submit", () => sent);
         return restore(answer).pipe(
           Effect.catchCauseIf(Cause.hasInterrupts, (cause) => {
             cancel.abort(new Error("The message was not sent in time"));
@@ -1043,7 +1066,26 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             Effect.mapError((e) => runtimeError("retain", e)),
           ),
         );
-        turns.set(turnId, { lease, ...(sender ? { sender } : null) });
+        // Pi keeps the mode in its own transcript.
+        const guided =
+          integrationId === "pi"
+            ? { input, guidance: undefined }
+            : withVoiceGuidance(
+                input,
+                // A steering message goes ahead of the queue, and of the guidance in it.
+                [...turns].findLast(
+                  ([id, turn]) =>
+                    turn.guidance && !(delivery === "steer" && queuedIds.includes(id)),
+                )?.[1].guidance ??
+                  toldMode ??
+                  "text",
+              );
+        input = guided.input;
+        turns.set(turnId, {
+          lease,
+          ...(sender ? { sender } : null),
+          ...(guided.guidance ? { guidance: guided.guidance } : null),
+        });
         noteWork();
         yield* restore(
           journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e))),
@@ -1185,7 +1227,15 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             if (turns.has(input.turnId)) continue;
             const lease = yield* Scope.make();
             const sender = parseCrossSessionMessage(input.text)?.metadata.sender.sessionId;
-            turns.set(input.turnId, { lease, ...(sender ? { sender } : null) });
+            const guidance =
+              integrationId === "pi" || !input.internal
+                ? undefined
+                : responseModeFromReminder(input.text);
+            turns.set(input.turnId, {
+              lease,
+              ...(sender ? { sender } : null),
+              ...(guidance ? { guidance } : null),
+            });
             added.push(input.turnId);
             yield* retain().pipe(
               Effect.provideService(Scope.Scope, lease),
@@ -1255,11 +1305,20 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     );
   /** Saves the user's change before reporting it done, so that a restart cannot undo it. */
   const edited = <A>(
-    change: Effect.Effect<A, SessionRuntimeError>,
+    requested: Effect.Effect<A, SessionRuntimeError>,
     edit?: { readonly turnId: string; readonly text: string },
   ) =>
     guarded(
       Effect.gen(function* () {
+        const change = requested.pipe(
+          Effect.tap(() => {
+            const turn = edit && turns.get(edit.turnId);
+            if (!turn?.guidance) return Effect.void;
+            // The edit replaced the whole message, with the guidance in it.
+            delete turn.guidance;
+            return savePending().pipe(Effect.mapError((cause) => runtimeError("queue", cause)));
+          }),
+        );
         if (!queue || !journal) return yield* change;
         const list = run("queue", () => queue.list());
         const before = yield* list;

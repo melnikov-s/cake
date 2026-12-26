@@ -1,4 +1,5 @@
 import type { VoicePlayback } from "../../contracts/conversations/response-mode-reminders";
+import type { VoiceSilenceReason } from "../../contracts/speech/voice-trace";
 import type { VoiceTrace } from "./diagnostics";
 
 /** One assistant response, retained only by the voice window while live. The
@@ -9,10 +10,30 @@ export class VoiceReplyProgress {
   rendered = 0;
   interrupted = false;
   settled = false;
+  readonly id = crypto.randomUUID();
+  readonly startedAt = performance.now();
+  characters = 0;
+  background = false;
+  /** The agent marked it as a result from the start. */
+  result = false;
+  /** A short line is spoken in place of text that cannot be read aloud. */
+  substituted = false;
+  /** Why the rest of it stays silent, once known. */
+  reason: VoiceSilenceReason | undefined;
+  /** Its one outcome is recorded. */
+  finished = false;
   constructor(
     readonly trace: VoiceTrace,
-    readonly kind: VoicePlayback["kind"],
+    public kind: VoicePlayback["kind"],
   ) {}
+
+  get played() {
+    return this.settled && this.completed >= this.queued;
+  }
+  get outcome() {
+    if (!this.reason) return "spoken";
+    return this.rendered || this.completed ? "partly-spoken" : "silent";
+  }
 
   phrase(text: string) {
     this.trace.output(this.kind, "firstPhrase");

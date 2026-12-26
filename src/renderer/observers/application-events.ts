@@ -50,8 +50,8 @@ export const observeApplicationEvents = (
         );
         return;
       }
-      if (event.type === "window-blurred") {
-        void root.conversationModeStore.exit();
+      if (event.type === "voice-stop-requested") {
+        void root.conversationModeStore.exit(event.cause);
         return;
       }
       if (event.type === "integration-plugins-changed") {

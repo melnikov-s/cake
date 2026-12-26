@@ -52,7 +52,7 @@ it.effect(
           sessionId: "session-a",
           projectPath: "/app",
         });
-        clientEvents.broadcast({ type: "window-blurred" });
+        clientEvents.broadcast({ type: "voice-stop-requested", cause: "sleep" });
       }).pipe(
         Effect.provide(ClientEventsLive.pipe(Layer.provideMerge(makeActivityHistoryLive(path)))),
       );

@@ -946,6 +946,47 @@ it.live("sends images and Cake's context without changing the message the user s
   }),
 );
 
+it.live("tells Claude about voice mode once, outside the message that the user sees", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    const parts = yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const say = (id: string, words: string, count: number) =>
+          session.handle
+            .submit({
+              turnId: `20000000-0000-4000-8000-00000000000${id}`,
+              delivery: "prompt",
+              text: words,
+              attachments: [],
+              markdown: false,
+              responseMode: "voice",
+            })
+            .pipe(
+              Effect.andThen(
+                until(
+                  session.handle.snapshot(),
+                  (snapshot) => !snapshot.streaming && text(snapshot.parts).length === count,
+                ),
+              ),
+            );
+        yield* say("1", "Hello", 2);
+        return (yield* say("2", "And now?", 4)).parts;
+      }),
+    );
+    expect(text(parts).filter((line) => line.startsWith("user:"))).toEqual([
+      "user: Hello",
+      "user: And now?",
+    ]);
+    const messages = sent(fake).map((content) => JSON.stringify(content));
+    expect(messages[0]).toContain("Cake response mode: voice.");
+    expect(messages[1]).toContain("And now?");
+    expect(messages[1]).not.toContain("Cake response mode");
+    const reopened = yield* cake(Effect.flatMap(openSession, ({ handle }) => handle.snapshot()));
+    expect(JSON.stringify(reopened.parts)).not.toContain("Cake response mode");
+  }),
+);
+
 it.live("lets Claude compact a long reply of an ordinary session by itself", () =>
   Effect.gen(function* () {
     const { fake, cake } = yield* setup();

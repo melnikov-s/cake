@@ -15,4 +15,6 @@ export const speechOutputHandlers = SpeechOutputRpc.of({
   "speechOutput.setSpeed": ({ speed }) => speechOutput.setSpeed(speed),
   "speechOutput.listVoices": () => speechOutput.listVoices(),
   "speechOutput.synthesize": (request) => speechOutput.synthesize(request),
+  // Voice mode's own account of what it said, beside the dictation steps in the desktop log.
+  "speechOutput.trace": (event) => Effect.logInfo("Voice mode", event),
 });

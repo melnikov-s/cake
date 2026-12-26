@@ -9,6 +9,7 @@ import {
   SpeechOutputVoice,
 } from "../../contracts/speech/speech-output-data";
 
+import { VoiceTraceEvent } from "../../contracts/speech/voice-trace";
 import { SpeechOutputSpeed } from "../../contracts/speech/speech-output-speed";
 
 /** Native-only desktop group. Streaming synthesis is a command, not a retried observation. */
@@ -58,4 +59,5 @@ export const SpeechOutputRpc = RpcGroup.make(
     error: SpeechOutputError,
     stream: true,
   }),
+  Rpc.make("speechOutput.trace", { payload: VoiceTraceEvent, success: Schema.Void }),
 );

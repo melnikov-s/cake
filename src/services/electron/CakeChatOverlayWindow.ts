@@ -29,6 +29,8 @@ interface CakeChatOverlayWindowOptions {
   /** Lets the overlay renderer replay its drop-down motion, focus the composer, and attach
    * any context gathered before the drop-down. */
   readonly onShown: (window: BrowserWindow, context: CakeChatOverlayShownContext) => void;
+  /** The hidden window keeps running, so whatever needs the user in front of it must stop. */
+  readonly onHidden: (window: BrowserWindow) => void;
   /** Reads another app's selection before the overlay takes keyboard focus. */
   readonly readContext: () => Promise<CakeChatOverlayShownContext>;
   /** A shortcut that worked earlier could not be reclaimed after Cake lost focus. */
@@ -172,8 +174,10 @@ export class CakeChatOverlayWindow {
   }
 
   hide() {
+    const window = this.visibleWindow;
     this.visible = false;
     if (this.window && !this.window.isDestroyed()) this.window.hide();
+    if (window) this.options.onHidden(window);
   }
 
   /** Releases the renderer; the next invocation recreates it. */

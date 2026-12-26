@@ -5,7 +5,9 @@ import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { installedDictationState } from "../../helpers/dictation";
 import { detectFixtureSpeech } from "../../helpers/speech-detection";
+import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { VoiceTraceEvent } from "../../../src/contracts/speech/voice-trace";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { voiceDiagnosticReport } from "../../../src/renderer/speech/diagnostics";
@@ -91,11 +93,14 @@ function fixture(
   } = {},
 ) {
   let onAudio: ((samples: Float32Array) => void) | undefined;
+  let dropMicrophone: (() => void) | undefined;
+  const trace = vi.fn<Client["speechOutput"]["trace"]>(async () => {});
   const stopCapture = vi.fn();
   const microphone: Microphone = {
     open: vi.fn(async (callback, signal, deviceId, onEnded) => {
       if (options.microphoneError) throw options.microphoneError;
       onAudio = callback;
+      dropMicrophone = onEnded;
       if (options.openMicrophone)
         return options.openMicrophone(callback, signal, deviceId, onEnded);
       return { stop: stopCapture, finish: async () => {}, discardPending: async () => {} };
@@ -145,6 +150,7 @@ function fixture(
       },
       speechOutput: {
         synthesize,
+        trace,
         setApiKey,
         setVoice,
         setSpeed,
@@ -216,6 +222,13 @@ function fixture(
     setVoice,
     setSpeed,
     user,
+    spoken: () => synthesize.mock.calls.map(([request]) => request.text),
+    traced: () => trace.mock.calls.map(([event]) => event),
+    replies: () =>
+      trace.mock.calls.flatMap(([event]) =>
+        event.step === "reply" ? [[event.outcome, event.reason]] : [],
+      ),
+    dropMicrophone: () => act(async () => dropMicrophone?.()),
     async enter() {
       await user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
       await waitFor(() => expect(root.conversationModeStore.phase).toBe("active"));
@@ -2029,8 +2042,8 @@ describe("Project Session conversation mode", () => {
     expect(f.synthesize).toHaveBeenCalledTimes(1);
     expect(f.synthesize.mock.calls[0]?.[0].text).toBe("Following prose.");
   });
-  it("selection change, blur, exit and disposal discard late recognition and release capture and playback", async () => {
-    for (const action of ["selection", "blur", "exit", "disposal"] as const) {
+  it("selection change, screen lock, exit and disposal discard late recognition and release capture and playback", async () => {
+    for (const action of ["selection", "lock", "exit", "disposal"] as const) {
       const gate = deferred<string>();
       const f = fixture({ transcribe: async () => gate.promise });
       await f.enter();
@@ -2040,8 +2053,8 @@ describe("Project Session conversation mode", () => {
       else if (action === "disposal") f[Symbol.dispose]();
       else
         await act(async () => {
-          await f.root.conversationModeStore.exit();
-        }); // Bootstrap routes blur to this same intent; Electron proves the native event.
+          await f.root.conversationModeStore.exit(action === "lock" ? "screen-locked" : "user");
+        });
       gate.resolve("Late text");
       await act(async () => {
         await gate.promise;
@@ -2303,5 +2316,266 @@ describe("Project Session conversation mode", () => {
     await f.user.selectOptions(screen.getByLabelText("Voice"), "voice");
     expect(f.setVoice).toHaveBeenCalledWith("voice", expect.any(Object));
     expect(f.synthesize).not.toHaveBeenCalled();
+  });
+});
+
+describe("every answer is spoken or has a reason", () => {
+  const row = (
+    text: string,
+    id: string,
+    extra: Partial<Extract<UiPart, { kind: "text" }>> = {},
+  ): UiPart => ({ kind: "text", role: "assistant", id, text, status: "complete", ...extra });
+  const tool = (id: string): UiPart => ({
+    kind: "tool",
+    id,
+    name: "read",
+    input: "{}",
+    state: "success",
+  });
+
+  it("speaks a short integration answer that arrives complete, with an entry ID and no time", async () => {
+    using f = fixture();
+    await f.enter();
+    const parts = [consumed(), row("Yes, it works.", "msg:text:0", { entryId: "uuid" })];
+    f.publish(parts);
+    await waitFor(() => expect(f.replies()).toEqual([["spoken", undefined]]));
+    f.publish(parts);
+    // Antigravity stores what it streamed under another ID.
+    f.publish([consumed(), row("Yes, it works.", "stored:text", { entryId: "stored" })]);
+    await act(async () => {});
+    expect(f.spoken()).toEqual(["Yes, it works."]);
+    expect(f.replies()).toEqual([["spoken", undefined]]);
+  });
+  it("still treats older integration rows as history when they are paged in", async () => {
+    using f = fixture();
+    await f.enter();
+    f.publish([
+      row("An old answer.", "old", { entryId: "old" }),
+      consumed(),
+      row("A new answer.", "new", { entryId: "new" }),
+    ]);
+    await waitFor(() => expect(f.spoken()).toEqual(["A new answer."]));
+    expect(f.replies()).toEqual([["spoken", undefined]]);
+  });
+  it("speaks a marked line after a line break, and a result that answers the user directly", async () => {
+    using f = fixture();
+    await f.enter();
+    f.publish([
+      consumed(),
+      row("\n\nIt is ready.\nMore detail.", "one", { voiceLine: "answer" }),
+      consumed("second"),
+      row("Tests passed.\nMore detail.", "two", { voiceLine: "result", renderKey: "two" }),
+    ]);
+    await waitFor(() => expect(f.spoken()).toEqual(["It is ready.", "Tests passed."]));
+  });
+  it("streams a direct result to its end instead of stopping after its first sentence", async () => {
+    using f = fixture({ streaming: true });
+    await f.enter();
+    const publish = (text: string, status: "streaming" | "complete") =>
+      f.publish([consumed(), row(text, "one", { voiceLine: "result", status })]);
+    publish("First. ", "streaming");
+    await waitFor(() => expect(f.spoken()).toEqual(["First."]));
+    publish("First. Second.", "complete");
+    await waitFor(() => expect(f.spoken()).toEqual(["First.", "Second."]));
+  });
+  it("says that the details are in the chat when nothing in the answer can be read aloud", async () => {
+    using f = fixture();
+    await f.enter();
+    f.publish([
+      consumed(),
+      row("Let me look.", "progress"),
+      tool("t"),
+      row("```ts\nrun();\n```", "code"),
+    ]);
+    await waitFor(() =>
+      expect(f.spoken()).toEqual(["Let me look.", "The details are in the chat."]),
+    );
+    await waitFor(() => expect(f.replies()).toHaveLength(2));
+    expect(f.traced().at(-1)).toMatchObject({ outcome: "spoken", substituted: true });
+  });
+  it("does not add that line to an answer that was spoken, is still running, or is display only", async () => {
+    const options = { streaming: true };
+    using f = fixture(options);
+    await f.enter();
+    const code = row("```ts\nrun();\n```\n", "code");
+    f.publish([consumed(), code]);
+    await act(async () => {});
+    expect(f.spoken()).toEqual([]);
+    options.streaming = false;
+    f.publish([consumed(), code, row("Run that.", "after")]);
+    await waitFor(() => expect(f.spoken()).toEqual(["Run that."]));
+    f.publish([
+      consumed(),
+      code,
+      row("Run that.", "after"),
+      consumed("second"),
+      row("For reading.", "display", { voiceLine: "display" }),
+    ]);
+    await waitFor(() =>
+      expect(f.replies()).toEqual(
+        expect.arrayContaining([
+          ["silent", "nothing-to-say"],
+          ["spoken", undefined],
+          ["silent", "display-only"],
+        ]),
+      ),
+    );
+    expect(f.spoken()).toEqual(["Run that."]);
+  });
+  it("speaks the next answer after a false interruption, but not the rest of the interrupted one", async () => {
+    let final = "";
+    using f = fixture({
+      streaming: true,
+      drain: untilAborted,
+      transcribe: async (request) => (request.final ? final : "Actually change that approach"),
+    });
+    await f.enter();
+    f.publish([consumed(), row("Checking. ", "one", { status: "streaming" })]);
+    await waitFor(() => expect(f.spoken()).toEqual(["Checking."]));
+    await f.frames(0.1, 8);
+    await waitFor(() => expect(f.replies()).toEqual([["silent", "interrupted"]]));
+    const old = row("Checking. Still checking.", "one");
+    f.publish([consumed(), old, tool("t"), row("It is fixed.", "two")]);
+    expect(f.spoken()).toEqual(["Checking."]);
+    // The final recognition withdraws the words: it was noise.
+    await f.frames(0, 33);
+    await waitFor(() => expect(f.spoken()).toEqual(["Checking.", "It is fixed."]));
+    expect(f.prompt).not.toHaveBeenCalled();
+
+    final = "Actually change that approach please";
+    await f.frames(0.1, 8);
+    f.publish([consumed(), old, tool("t"), row("It is fixed.", "two"), row("Also this.", "three")]);
+    await f.frames(0, 33);
+    await waitFor(() => expect(f.prompt).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(f.spoken()).toEqual(["Checking.", "It is fixed."]);
+    expect(f.replies().at(-1)).toEqual(["silent", "interrupted"]);
+  });
+  it("records why an answer stayed silent, without any of its text", async () => {
+    using f = fixture({ streaming: true, drain: untilAborted });
+    f.publish([consumed("earlier"), row("Running at entry", "running", { status: "streaming" })]);
+    await f.enter();
+    f.publish([
+      consumed("earlier"),
+      row("Running at entry. Secret.", "running"),
+      row("Asked earlier. Secret.", "earlier-answer"),
+    ]);
+    f.publish([
+      consumed("earlier"),
+      consumed(),
+      row("Secret half", "cut", { status: "error" }),
+      row("Secret old one.", "old", { requestedAt: 1, entryId: "old" }),
+      row("Secret playing. ", "playing", { status: "streaming" }),
+    ]);
+    await waitFor(() => expect(f.spoken()).toEqual(["Secret playing."]));
+    await act(async () => f.root.conversationModeStore.exit());
+    expect(f.replies()).toEqual([
+      ["silent", "asked-before-voice-mode"],
+      ["silent", "asked-before-voice-mode"],
+      ["silent", "incomplete"],
+      ["silent", "history"],
+      ["silent", "voice-mode-ended"],
+    ]);
+    expect(f.traced()[1]).toMatchObject({ step: "started", agent: "pi" });
+    expect(f.traced().at(-1)).toMatchObject({ step: "ended", reason: "user" });
+    for (const event of f.traced()) Schema.decodeUnknownSync(VoiceTraceEvent)(event);
+    expect(JSON.stringify(f.traced())).not.toMatch(/Secret|project|New request/);
+  });
+  it("shows why voice mode stopped until the user dismisses it, but not after the user's own exit", async () => {
+    using f = fixture();
+    await f.enter();
+    await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
+    expect(screen.queryByText(/Voice mode ended/)).toBeNull();
+    await f.enter();
+    await act(async () => f.root.conversationModeStore.exit("sleep"));
+    expect(screen.getByRole("status").textContent).toContain("the Mac went to sleep");
+    await act(async () => f.root.conversationModeStore.exit());
+    await f.user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/Voice mode ended/)).toBeNull();
+    await f.enter();
+    act(() => f.root.appShellStore.showSettings());
+    expect(screen.getByText("Voice mode ended because you left the chat.")).toBeDefined();
+  });
+  it("stops with a reason when another Cake window starts listening", async () => {
+    using f = fixture();
+    await f.enter();
+    act(() =>
+      f.root.dictationStore.applyState({
+        ...installedDictationState,
+        captureOwner: "other-window",
+        captureClaim: Number.MAX_SAFE_INTEGER,
+      }),
+    );
+    await act(async () => {});
+    if (f.root.conversationModeStore.phase === "active")
+      act(() =>
+        f.root.dictationStore.applyState({
+          ...installedDictationState,
+          captureOwner: "other-window",
+          captureClaim: Number.MAX_SAFE_INTEGER,
+        }),
+      );
+    expect(f.root.conversationModeStore.phase).toBe("off");
+    expect(screen.getByText(/another Cake window started listening/)).toBeDefined();
+  });
+  it("says that the microphone is on", async () => {
+    using f = fixture();
+    await f.enter();
+    expect(screen.getByRole("button", { name: "Mute input" }).textContent).toBe("Mic on");
+    await f.user.click(screen.getByRole("button", { name: "Mute input" }));
+    expect(screen.getByRole("button", { name: "Unmute input" }).textContent).toBe("Mic off");
+  });
+  it("opens a dropped microphone again while the voice goes on, and gives up after three failures", async () => {
+    let failures = 0;
+    using f = fixture({
+      drain: untilAborted,
+      openMicrophone: async () => {
+        if (failures-- > 0) throw new DOMException("Busy", "NotReadableError");
+        return { stop() {}, finish: async () => {}, discardPending: async () => {} };
+      },
+    });
+    await f.enter();
+    f.publish([consumed(), row("Speaking. ", "one", { status: "streaming" })]);
+    await waitFor(() => expect(f.spoken()).toEqual(["Speaking."]));
+    const stops = vi.mocked(f.playback.stop).mock.calls.length;
+    vi.useFakeTimers();
+    await f.dropMicrophone();
+    expect(screen.getByRole("button", { name: "Reconnecting microphone" })).toBeDefined();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(f.root.conversationModeStore).toMatchObject({ phase: "active", listening: true });
+    expect(screen.getByRole("button", { name: "Mute input" })).toBeDefined();
+    expect(f.playback.stop).toHaveBeenCalledTimes(stops);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+
+    failures = 3;
+    await f.dropMicrophone();
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(f.root.conversationModeStore.phase).toBe("error");
+    expect(screen.getByText(/^Voice mode ended\. The microphone stopped/)).toBeDefined();
+    const steps = f.traced().filter(({ step }) => step !== "reply");
+    expect(steps).toMatchObject([
+      { step: "started" },
+      { step: "microphone-retry", attempt: 1, code: "ended" },
+      { step: "microphone-retry", attempt: 1, code: "ended" },
+      { step: "microphone-retry", attempt: 2, code: "busy" },
+      { step: "microphone-retry", attempt: 3, code: "busy" },
+      { step: "ended", reason: "microphone" },
+    ]);
+  });
+  it.each([
+    ["speech-engine-stalled", 60_000, { synthesize: () => new Promise<void>(() => {}) }],
+    ["playback-stalled", 15_000, { drain: untilAborted }],
+    ["playback-stalled", 15_000, { enqueue: () => new Promise<void>(() => {}) }],
+  ] as const)("ends with a visible error on %s after %i ms", async (reason, limit, options) => {
+    using f = fixture(options);
+    await f.enter();
+    vi.useFakeTimers();
+    f.publish([consumed(), row("An answer.", "one")]);
+    await act(async () => vi.advanceTimersByTimeAsync(limit - 1000));
+    expect(f.root.conversationModeStore.phase).toBe("active");
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(f.root.conversationModeStore.phase).toBe("error");
+    expect(screen.getByRole("alert").textContent).toMatch(/stopped (responding|moving)/);
+    expect(f.traced().at(-1)).toMatchObject({ step: "ended", reason });
   });
 });

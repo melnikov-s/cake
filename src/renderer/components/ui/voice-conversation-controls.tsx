@@ -2,11 +2,13 @@ import { LoadingSpinner } from "./loading-state";
 import { IconButton } from "./icon-button";
 import { Button } from "./button";
 import { TooltipBubble, useTooltip } from "./tooltip";
+import { cn } from "@/lib/utils";
 import { AudioLinesIcon, CountdownRingIcon, EarIcon, EarOffIcon, StopIcon } from "./icons";
 
 export interface VoiceConversationControlsProps {
   active: boolean;
   preparing: boolean;
+  reconnecting?: boolean;
   loadingVoice?: boolean;
   muted: boolean;
   disabled: boolean;
@@ -45,10 +47,12 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
         </Button>
       ) : (
         <>
-          {props.preparing ? (
+          {props.preparing || props.reconnecting ? (
             <IconButton
-              tooltip="Preparing voice…"
-              ariaLabel="Preparing conversation mode"
+              tooltip={props.reconnecting ? "Reconnecting microphone…" : "Preparing voice…"}
+              ariaLabel={
+                props.reconnecting ? "Reconnecting microphone" : "Preparing conversation mode"
+              }
               aria-busy
               disabled
               className="rounded-full"
@@ -73,7 +77,10 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
                     ? "Unmute input"
                     : "Mute input"
               }
-              className="relative rounded-full"
+              className={cn(
+                "w-auto grid-flow-col rounded-full pr-2.5 text-xs",
+                !props.muted && "bg-accent/10",
+              )}
               pressedAppearance="subtle"
               aria-pressed={!props.muted}
               onClick={() =>
@@ -82,10 +89,13 @@ export function VoiceConversationControls(props: VoiceConversationControlsProps)
                   : props.onMute(!props.muted)
               }
             >
-              {props.muted ? <EarOffIcon /> : <EarIcon />}
-              {props.sendProgress !== undefined && (
-                <CountdownRingIcon progress={props.sendProgress} />
-              )}
+              <span className="relative grid size-7 place-items-center">
+                {props.muted ? <EarOffIcon /> : <EarIcon />}
+                {props.sendProgress !== undefined && (
+                  <CountdownRingIcon progress={props.sendProgress} />
+                )}
+              </span>
+              {props.muted ? "Mic off" : "Mic on"}
             </IconButton>
           )}
           {props.loadingVoice && (

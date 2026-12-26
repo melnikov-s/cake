@@ -1,5 +1,6 @@
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { Context, Effect, Layer, Path, Schema, Semaphore, Struct } from "effect";
+import { ResponseStyle } from "../../contracts/conversations/response-mode-reminders";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { makeRecoveryRecordFiles } from "./internal/recoveryRecordFiles";
 
@@ -37,9 +38,16 @@ export const SessionBinding = Schema.Struct({
   /** Acceptance receipts only. Input text and queue ordering stay native. */
   pendingTurns: Schema.optionalKey(
     Schema.Array(
-      Schema.Struct({ turnId: Schema.NonEmptyString, sender: Schema.optionalKey(Schema.String) }),
+      Schema.Struct({
+        turnId: Schema.NonEmptyString,
+        sender: Schema.optionalKey(Schema.String),
+        /** The answering mode that its message tells the agent about. */
+        guidance: Schema.optionalKey(ResponseStyle),
+      }),
     ),
   ),
+  /** The answering mode that the agent was last told about. */
+  responseMode: Schema.optionalKey(ResponseStyle),
   /** Owner queue payloads parked by Resolve, never used as a queue or a delivery receipt. */
   withdrawnInputs: Schema.optionalKey(Schema.Array(Schema.Json)),
   deleted: Schema.optionalKey(Schema.Boolean),
@@ -59,6 +67,7 @@ type SessionMetadata = Pick<
   | "modifiedAt"
   | "messageCount"
   | "pendingTurns"
+  | "responseMode"
   | "withdrawnInputs"
   | "configuration"
 > & {
@@ -188,6 +197,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           modifiedAt,
           messageCount,
           pendingTurns,
+          responseMode,
           withdrawnInputs,
           configuration,
           webUrl = current.webUrl,
@@ -202,11 +212,14 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           ...(messageCount !== undefined ? { messageCount } : null),
           ...(pendingTurns !== undefined
             ? {
-                pendingTurns: pendingTurns.map(({ turnId, sender }) =>
-                  sender === undefined ? { turnId } : { turnId, sender },
-                ),
+                pendingTurns: pendingTurns.map(({ turnId, sender, guidance }) => ({
+                  turnId,
+                  ...(sender === undefined ? null : { sender }),
+                  ...(guidance === undefined ? null : { guidance }),
+                })),
               }
             : null),
+          ...(responseMode !== undefined ? { responseMode } : null),
           ...(withdrawnInputs !== undefined ? { withdrawnInputs } : null),
           ...(deleted ? { deleted: true, pendingTurns: [], withdrawnInputs: [] } : null),
         };
@@ -219,6 +232,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           current.fallbackTitle === next.fallbackTitle &&
           current.messageCount === next.messageCount &&
           current.modifiedAt === next.modifiedAt &&
+          current.responseMode === next.responseMode &&
           current.webUrl === next.webUrl
         )
           return;

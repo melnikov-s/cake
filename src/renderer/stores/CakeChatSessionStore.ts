@@ -451,6 +451,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       workflow,
       target: conversationModeTarget({
         sessionId: this.sessionId,
+        integration: () => this.model.integration,
         parts: () => this.model.uiParts,
         busy: () => this.model.streaming || this.model.activeTurnIds.length > 0,
         waiting: () =>

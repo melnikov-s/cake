@@ -16,6 +16,12 @@ import { speechRecognitionSettings } from "../../utils/speech-input-settings";
 import { ClientError, type Client } from "../client/Client";
 import { encodePcm, type Microphone, type MicrophoneCapture } from "../dictation/microphone";
 import { openSpeechCapture, SpeechCaptureBacklogError } from "../dictation/speech-capture";
+import {
+  HEALTHY_LISTENING_MS,
+  RECOVERY_DELAYS_MS,
+  recoverableCapture,
+  recoveryCode,
+} from "../dictation/capture-recovery";
 import { recordVoiceDiagnostic } from "../speech/diagnostics";
 import { createReusableMicrophone } from "../dictation/reusable-microphone";
 import { DictationVoicesStore } from "./DictationVoicesStore";
@@ -97,8 +103,6 @@ const VOICE_UTTERANCE_SILENCE_SAMPLES = 1.5 * 16_000;
 // One deadline for the worklet fence, detection backlog, in-flight recognition and final RPC.
 const FINISH_TIMEOUT_MS = 30_000;
 const MICROPHONE_HANDOFF_MS = 500;
-const RECOVERY_DELAYS_MS = [500, 1500, 4000] as const;
-const HEALTHY_LISTENING_MS = 30_000;
 
 type FailureStage =
   | "startup"
@@ -107,34 +111,6 @@ type FailureStage =
   | "transcription"
   | "microphone"
   | "observation";
-const recoveryCode = (error: unknown): string => {
-  if (error instanceof SpeechCaptureBacklogError) return "audio-backlog";
-  if (error instanceof ClientError) return error.dictationFailure?.code ?? error.kind;
-  if (error instanceof DOMException) {
-    if (
-      [
-        "NotAllowedError",
-        "NotFoundError",
-        "NotReadableError",
-        "SecurityError",
-        "OverconstrainedError",
-      ].includes(error.name)
-    )
-      return error.name;
-  }
-  return "unknown";
-};
-const recoverable = new Set([
-  "engine-timeout",
-  "engine-exit",
-  "engine-not-ready",
-  "audio-backlog",
-  "microphone-ended",
-  "NotReadableError",
-  "transport",
-  "observation",
-]);
-
 /** Exact words only: ignore case, outer whitespace and recognizer punctuation at the edges. */
 function commandText(text: string) {
   return utteranceText(text).toLowerCase();
@@ -150,6 +126,8 @@ export class DictationStore extends Store<{
   microphone: Microphone;
   postProcess: Client["workspaces"]["postProcessDictation"];
   beforeCapture?(): Promise<void>;
+  /** Another Cake window started listening. */
+  onCaptureTaken?(): void;
   canReleaseRecognition?(): boolean;
   routedVoices?: boolean;
 }> {
@@ -336,8 +314,8 @@ export class DictationStore extends Store<{
         void this.start(this.target, "unmute");
     }
   }
-  /** Records this window as the capture owner; other windows pause when they observe it. */
-  private claimCapture() {
+  /** Records this window as the capture owner; other windows stop listening when they observe it. */
+  claimCapture() {
     const previous = this.captureClaim;
     this.captureClaim = Number.POSITIVE_INFINITY;
     void Promise.resolve()
@@ -357,10 +335,11 @@ export class DictationStore extends Store<{
     if (
       state.captureOwner !== undefined &&
       state.captureOwner !== this.captureOwner &&
-      state.captureClaim > this.captureClaim &&
-      this.capturing
-    )
-      this.pauseCapture("other-window");
+      state.captureClaim > this.captureClaim
+    ) {
+      if (this.capturing) this.pauseCapture("other-window");
+      this.props.onCaptureTaken?.();
+    }
   }
   get label() {
     if (this.muted) return "Dictation muted";
@@ -441,7 +420,7 @@ export class DictationStore extends Store<{
     const delay = RECOVERY_DELAYS_MS[this.recoveryAttempt];
     const retry =
       !finishing &&
-      recoverable.has(code) &&
+      recoverableCapture.has(code) &&
       delay !== undefined &&
       target &&
       this.enabled &&
@@ -453,7 +432,7 @@ export class DictationStore extends Store<{
       code,
       queuedSeconds,
       attempt: this.recoveryAttempt,
-      decision: retry ? "retry" : recoverable.has(code) ? "stopped-or-exhausted" : "manual",
+      decision: retry ? "retry" : recoverableCapture.has(code) ? "stopped-or-exhausted" : "manual",
     });
     if (!retry) return;
     this.recoveryAttempt++;

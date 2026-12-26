@@ -8,6 +8,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  powerMonitor,
   shell,
   systemPreferences,
   webContents,
@@ -33,6 +34,7 @@ import { diagnosticId } from "../diagnostics/responsiveness-diagnostics";
 import { startupDiagnostics } from "../diagnostics/startup-diagnostics";
 import { makeRendererStartupReceiver } from "../diagnostics/renderer-startup-timing";
 import { CAKE_TITLE_BAR_HEIGHT, Electron, type ElectronWindowLifecycle } from "./Electron";
+import type { CakeEvent } from "../../contracts/application/cake-rpc-contract";
 import { ElectronError } from "../../contracts/desktop/electron-errors";
 import { makeElectronContextMenus } from "./ElectronContextMenus";
 import { ClientConnections } from "../clients/ClientConnections";
@@ -82,6 +84,21 @@ const makeElectronService = (
     }),
   );
   let lastFocusedWindow: BrowserWindow | undefined;
+  const stopVoice = (
+    window: BrowserWindow,
+    cause: Extract<CakeEvent, { type: "voice-stop-requested" }>["cause"],
+  ) => {
+    if (window.isDestroyed()) return;
+    const connectionId = connections.forNative(window.webContents.id);
+    if (connectionId !== undefined)
+      clientEvents.sendTo(connectionId, { type: "voice-stop-requested", cause });
+  };
+  // Only this Mac's windows: a remote client's microphone is somewhere else.
+  const onUserAway = (cause: "screen-locked" | "sleep") => {
+    for (const window of windows.values()) stopVoice(window, cause);
+  };
+  const onScreenLocked = () => onUserAway("screen-locked");
+  const onSleep = () => onUserAway("sleep");
   const capture = new ScreenCaptureWindow({
     preloadPath: options.preloadPath,
     rendererPath: options.rendererPath,
@@ -154,6 +171,7 @@ const makeElectronService = (
       };
       deliver();
     },
+    onHidden: (window) => stopVoice(window, "window-hidden"),
     readContext: async () => {
       const result = await readSelectedText({
         platform: process.platform,
@@ -413,9 +431,6 @@ const makeElectronService = (
           tone: "error",
         });
       }
-    });
-    window.on("blur", () => {
-      clientEvents.sendTo(connectionForWindow(window), { type: "window-blurred" });
     });
     installContentGuards(window);
     installOverlayHotkeyInput(window);
@@ -872,6 +887,8 @@ const makeElectronService = (
         options.application.on("activate", onActivate);
         options.application.on("browser-window-focus", syncOverlayShortcut);
         options.application.on("browser-window-blur", syncOverlayShortcut);
+        powerMonitor.on("lock-screen", onScreenLocked);
+        powerMonitor.on("suspend", onSleep);
         createWindow();
         if (process.env.CAKE_ELECTRON_SMOKE !== "1") updates.start();
       }),
@@ -924,6 +941,8 @@ const makeElectronService = (
         options.application.removeListener("activate", onActivate);
         options.application.removeListener("browser-window-focus", syncOverlayShortcut);
         options.application.removeListener("browser-window-blur", syncOverlayShortcut);
+        powerMonitor.removeListener("lock-screen", onScreenLocked);
+        powerMonitor.removeListener("suspend", onSleep);
         contextMenus.stop();
         // The initial Electron quit is prevented so Effect can finalize first. Destroy the
         // renderer windows now so RPC transports and native views cannot retain the runtime.

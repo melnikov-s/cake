@@ -19,6 +19,7 @@ import { Electron } from "../../../../src/services/electron/Electron";
 import { makeElectronLive } from "../../../../src/services/electron/ElectronLive";
 
 const native = vi.hoisted(() => ({
+  power: new Map<string, () => void>(),
   template: [] as MenuItemConstructorOptions[],
   destroyed: false,
   windowShows: [] as (boolean | undefined)[],
@@ -114,6 +115,10 @@ vi.mock("electron", () => ({
   },
   dialog: { showMessageBox: native.confirm },
   Notification: {},
+  powerMonitor: {
+    on: (event: string, listener: () => void) => native.power.set(event, listener),
+    removeListener: (event: string) => native.power.delete(event),
+  },
   shell: {},
   webContents: { fromId: native.fromId },
 }));
@@ -959,6 +964,47 @@ describe("ElectronLive client state", () => {
       const error = yield* Effect.flip(electron.chooseProject(7, {}));
       expect(error.message).toBe("Renderer connection is no longer active");
     }),
+  );
+
+  it.effect(
+    "screen lock and sleep stop voice mode in this Mac's windows, but focus changes do not",
+    () =>
+      Effect.gen(function* () {
+        native.destroyed = false;
+        const context = yield* Layer.build(live);
+        const electron = Context.get(context, Electron);
+        const events = Context.get(context, ClientEvents);
+        const subscribe = Effect.fnUntraced(function* (connectionId: number) {
+          const received = yield* Queue.unbounded<CakeEvent>();
+          yield* events.application(connectionId).pipe(
+            Stream.runForEach((event) => Queue.offer(received, event)),
+            Effect.forkScoped,
+          );
+          yield* Queue.take(received);
+          return received;
+        });
+        const desktop = yield* subscribe(1);
+        const remote = yield* subscribe(7);
+        yield* electron.start(windowLifecycle);
+        Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
+        electron.windowsForWorkspace("/project")[0]![1].emit("blur");
+        native.power.get("lock-screen")?.();
+        native.power.get("suspend")?.();
+        const barrier = { type: "models-catalog-changed" } as const;
+        events.broadcast(barrier);
+        expect(yield* Queue.take(desktop)).toEqual({
+          type: "voice-stop-requested",
+          cause: "screen-locked",
+        });
+        expect(yield* Queue.take(desktop)).toEqual({
+          type: "voice-stop-requested",
+          cause: "sleep",
+        });
+        expect(yield* Queue.take(desktop)).toEqual(barrier);
+        expect(yield* Queue.take(remote)).toEqual(barrier);
+        yield* electron.stop();
+        expect(native.power.size).toBe(0);
+      }),
   );
 
   it.effect("native menu and backend publication share one event authority", () =>

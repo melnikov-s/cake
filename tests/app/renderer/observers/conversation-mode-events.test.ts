@@ -164,7 +164,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
       await user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
       expect(root.conversationModeStore.phase).toBe("active");
       // Enter's mutual-exclusion intent first releases Dictation. Observe only the
-      // subsequent conversation resources in these native-blur assertions.
+      // subsequent conversation resources in these assertions.
       for (let i = 0; i < release.mock.calls.length; i++)
         await Effect.runPromise(Queue.take(released));
       release.mockClear();
@@ -200,7 +200,7 @@ afterEach(cleanup);
 
 describe("conversation-mode native application events", () => {
   it.effect(
-    "native_window_blur_stops_audio_discards_draining_recognition_and_releases_resources_without_cancelling_pi",
+    "screen_lock_stops_audio_discards_draining_recognition_and_releases_resources_without_cancelling_pi",
     () =>
       Effect.gen(function* () {
         const events = yield* ClientEvents;
@@ -233,9 +233,10 @@ describe("conversation-mode native application events", () => {
           expect(synthesis?.aborted).toBe(false);
           expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
           const stops = vi.mocked(f.playback.stop).mock.calls.length;
-          await f.dispatch({ type: "window-blurred" });
+          await f.dispatch({ type: "voice-stop-requested", cause: "screen-locked" });
           expect(screen.getByRole("button", { name: "Enter conversation mode" })).toBeDefined();
           expect(f.root.conversationModeStore.phase).toBe("off");
+          expect(screen.getByText("Voice mode ended because the screen was locked.")).toBeDefined();
           expect(f.stopCapture).toHaveBeenCalledTimes(1);
           expect(f.playback.stop).toHaveBeenCalledTimes(stops + 1);
           // In-flight inference drains on the Store lifetime signal so exiting
@@ -266,7 +267,7 @@ describe("conversation-mode native application events", () => {
         });
       }).pipe(Effect.provide(ClientEventsLive)),
   );
-  it.effect("non_blur_application_events_do_not_exit_conversation_mode", () =>
+  it.effect("other_application_events_do_not_exit_conversation_mode", () =>
     Effect.gen(function* () {
       const events = yield* ClientEvents;
       yield* Effect.promise(async () => {
@@ -289,7 +290,7 @@ describe("conversation-mode native application events", () => {
         expect(f.stopCapture).not.toHaveBeenCalled();
         expect(f.playback.stop).toHaveBeenCalledTimes(stops);
         expect(f.release).not.toHaveBeenCalled();
-        await f.dispatch({ type: "window-blurred" });
+        await f.dispatch({ type: "voice-stop-requested", cause: "screen-locked" });
         expect(f.root.conversationModeStore.phase).toBe("off");
         await Effect.runPromise(Queue.take(f.released));
         expect(f.release).toHaveBeenCalledTimes(1);
@@ -304,7 +305,9 @@ describe("conversation-mode native application events", () => {
         using first = await workflow(events);
         await first.enter();
         await first.stopObservation();
-        expect(events.sendTo(1, { type: "window-blurred" })).toBe(false);
+        expect(events.sendTo(1, { type: "voice-stop-requested", cause: "screen-locked" })).toBe(
+          false,
+        );
         expect(first.root.conversationModeStore.phase).toBe("active");
         const mode = first.root.conversationModeStore;
         first.dispose();
@@ -323,7 +326,7 @@ describe("conversation-mode native application events", () => {
         });
         using reconnected = await workflow(events);
         await reconnected.enter();
-        await reconnected.dispatch({ type: "window-blurred" });
+        await reconnected.dispatch({ type: "voice-stop-requested", cause: "screen-locked" });
         expect(reconnected.root.conversationModeStore.phase).toBe("off");
         await reconnected.settleLate();
         await first.frames(0.1, 12);

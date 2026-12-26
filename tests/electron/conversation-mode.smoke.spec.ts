@@ -820,7 +820,7 @@ test("conversation controls enter, mute and exit with real capture and streaming
     const earControl = f.page.getByRole("button", { name: "Mute input" });
     await expect(earControl).toHaveAttribute("aria-pressed", "true");
     const activeSize = await earControl.boundingBox();
-    expect(activeSize!.width).toBe(preparingSize!.width);
+    await expect(earControl).toHaveText("Mic on");
     expect(activeSize!.height).toBe(preparingSize!.height);
     expect(await layout()).toEqual(restingLayout);
     await expect
@@ -857,7 +857,7 @@ test("conversation controls enter, mute and exit with real capture and streaming
     // Output is already scheduled while both the provider and Pi responses remain open.
     const ear = f.page.getByRole("button", { name: "Mute input", exact: true });
     await expect(ear.locator("svg")).toBeVisible();
-    await expect(ear).toHaveText("");
+    await expect(ear).toHaveText("Mic on");
     await ear.hover();
     await expect(f.page.getByRole("tooltip")).toHaveText("Listening — mute input");
     await ear.click();
@@ -1022,7 +1022,7 @@ test("suspended output reports an error with copyable diagnostics instead of sil
   }
 });
 
-test("@foreground conversation capture stops on native window blur", async () => {
+test("@foreground conversation capture goes on when another app has focus", async () => {
   test.skip(
     process.env.CAKE_ELECTRON_FOREGROUND_TESTS !== "1",
     "Native OS focus changes require explicit opt-in; ordinary microphone tests stay hidden.",
@@ -1061,16 +1061,51 @@ test("@foreground conversation capture stops on native window blur", async () =>
         ),
       )
       .toBe(false);
+    await expect(f.page.getByRole("button", { name: "Mute input" })).toHaveText("Mic on");
+    expect(
+      await f.page.evaluate(() =>
+        (
+          Reflect.get(globalThis, "conversationAudioFixture") as { tracks: MediaStreamTrack[] }
+        ).tracks.some((track) => track.readyState === "live"),
+      ),
+    ).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("voice mode survives a focus change, and a locked screen ends it with a reason that stays", async ({}, testInfo) => {
+  const f = await launch();
+  try {
+    await f.configure();
+    await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
+    const microphone = f.page.getByRole("button", { name: "Mute input" });
+    await expect(microphone).toHaveText("Mic on");
+    const live = () =>
+      f.page.evaluate(() =>
+        (
+          Reflect.get(globalThis, "conversationAudioFixture") as { tracks: MediaStreamTrack[] }
+        ).tracks.some((track) => track.readyState === "live"),
+      );
+    await expect.poll(live).toBe(true);
+    // The window is hidden, so the native events are raised where Electron would raise them.
+    await f.application.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]!.emit("blur"),
+    );
+    await f.page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await f.page.waitForTimeout(500);
+    await expect(microphone).toHaveText("Mic on");
+    expect(await live()).toBe(true);
+    await f.page.screenshot({ path: testInfo.outputPath("voice-mic-on.png") });
+
+    await f.application.evaluate(({ powerMonitor }) => powerMonitor.emit("lock-screen"));
     await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
-    await expect
-      .poll(() =>
-        f.page.evaluate(() =>
-          (
-            Reflect.get(globalThis, "conversationAudioFixture") as { tracks: MediaStreamTrack[] }
-          ).tracks.every((track) => track.readyState === "ended"),
-        ),
-      )
-      .toBe(true);
+    await expect.poll(live).toBe(false);
+    const notice = f.page.getByText("Voice mode ended because the screen was locked.");
+    await expect(notice).toBeVisible();
+    await f.page.screenshot({ path: testInfo.outputPath("voice-ended.png") });
+    await f.page.getByRole("button", { name: "Dismiss" }).click();
+    await expect(notice).toBeHidden();
   } finally {
     await f.close();
   }

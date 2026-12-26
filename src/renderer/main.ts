@@ -222,10 +222,6 @@ async function mountDesktop(
   const stopObservingVsCodeState = observeVsCodeState(runtime, rootStore);
   const stopObservingDictation = observeDictation(runtime, rootStore.dictationStore);
   const stopObservingSpeech = observeSpeechOutput(runtime, rootStore.speechSettingsStore);
-  const stopVoiceOnBlur = () => {
-    void rootStore.conversationModeStore.exit();
-  };
-  window.addEventListener("blur", stopVoiceOnBlur);
   rendererStartupTiming("renderer-observers-end");
   rendererStartupTiming("window-persistence-start");
   const persistence =
@@ -333,7 +329,6 @@ async function mountDesktop(
       stopObservingEvents();
       stopObservingDictation();
       stopObservingSpeech();
-      window.removeEventListener("blur", stopVoiceOnBlur);
       stopObservingSavedDrafts();
       stopObservingVsCodeState();
       stopObservingAgentAvailability();

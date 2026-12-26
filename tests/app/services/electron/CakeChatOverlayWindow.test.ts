@@ -78,6 +78,7 @@ function fixture(focus: CakeWindowFocus = "none", { hidden = false } = {}) {
   const requestFromMain = vi.fn(() => false);
   const prepareWindow = vi.fn();
   const onShown = vi.fn();
+  const onHidden = vi.fn();
   const readContext = vi.fn(async (): Promise<CakeChatOverlayShownContext> => ({}));
   const reportShortcutError = vi.fn();
   const overlay = new CakeChatOverlayWindow({
@@ -89,6 +90,7 @@ function fixture(focus: CakeWindowFocus = "none", { hidden = false } = {}) {
     requestFromMain,
     prepareWindow,
     onShown,
+    onHidden,
     readContext,
     reportShortcutError,
   });
@@ -107,6 +109,7 @@ function fixture(focus: CakeWindowFocus = "none", { hidden = false } = {}) {
     focusOn,
     prepareWindow,
     onShown,
+    onHidden,
     readContext,
     reportShortcutError,
     requestFromMain,
@@ -223,7 +226,7 @@ describe("Drop-down Cake Chat shortcut routing", () => {
 
 describe("Drop-down Cake Chat window", () => {
   it("toggles one reused window without re-routing when closing", async () => {
-    const { overlay, press, focusOn, prepareWindow, onShown } = fixture();
+    const { overlay, press, focusOn, prepareWindow, onShown, onHidden } = fixture();
     overlay.configure({ shortcut: "Mod+`", captureSelectedText: true });
     press();
     await vi.waitFor(() => expect(native.windows).toHaveLength(1));
@@ -258,6 +261,7 @@ describe("Drop-down Cake Chat window", () => {
     expect(onShown).toHaveBeenCalledTimes(1);
     expect(overlay.isVisible).toBe(false);
     expect(window.hide).toHaveBeenCalledTimes(1);
+    expect(onHidden).toHaveBeenCalledExactlyOnceWith(window);
     focusOn("none");
 
     native.workArea = { x: -1280, y: 0, width: 1280, height: 800 };
