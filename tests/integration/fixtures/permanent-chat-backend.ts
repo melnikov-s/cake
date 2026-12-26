@@ -1372,8 +1372,8 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     return yield* recalled(turnId);
   });
   const found = Effect.fnUntraced(function* (query: string) {
-    const { matches } = yield* recall.search(context, { query, limit: 50 });
-    return matches.map(({ ref, excerpt }) => ({ ref, excerpt }));
+    const { subjects } = yield* recall.search(context, { query, limit: 50 });
+    return subjects.flatMap(({ matches }) => matches.map(({ id, excerpt }) => ({ id, excerpt })));
   });
 
   const only = yield* tell("", [
@@ -1383,8 +1383,8 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
   assert.equal(only.attached, "Comment on “anthropic-skills”: can we disable these?");
   assert.equal(only.next?.kind, "annotation");
   assert.deepEqual(
-    (yield* found("disable")).filter(({ ref }) => ref === only.ref),
-    [{ ref: only.ref, excerpt: only.attached }],
+    (yield* found("disable")).filter(({ id }) => id === only.id),
+    [{ id: only.id, excerpt: only.attached }],
   );
   const { items } = yield* readSession({ ref: only.ref! }, chatId);
   assert.ok(
@@ -1407,8 +1407,8 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     several.attached ?? "",
     /^Comment on “Wide selection x{285}…”: shorten the heading\nplease\nSelected “only marked”$/,
   );
-  assert.ok((yield* found("heading")).some(({ ref }) => ref === several.ref));
-  assert.ok((yield* found("marked")).some(({ ref }) => ref === several.ref));
+  assert.ok((yield* found("heading")).some(({ id }) => id === several.id));
+  assert.ok((yield* found("marked")).some(({ id }) => id === several.id));
 
   const file = join(project, "report.pdf");
   yield* Effect.promise(() => writeFile(file, "report"));
@@ -1452,7 +1452,7 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
         .join("")}Attached: Option B$`,
     ),
   );
-  assert.ok((yield* found("report.pdf")).some(({ ref }) => ref === files.ref));
+  assert.ok((yield* found("report.pdf")).some(({ id }) => id === files.id));
   step("comments and attachments");
 
   // Two comments without text look the same in the transcript, so each has to keep its own ref.

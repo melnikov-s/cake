@@ -9,10 +9,12 @@ A to-do's dialogue is shared: the project's chat also sees what global Cake Chat
 
 ## Finding and reading
 
-- `memory.search {query, subjectId?, project?, on? | from?, to?}` finds messages by any of the words, best match first. No match is not proof of absence; try other words.
-- `role: agent` marks a message from or to another agent, never the user's words. `memory.search` lists them as `agentMatches`; `agentsOnly` lists only them. `memory.read {agentMessageId}` reads a long one in full, also after its session is gone. `missing: withheld` means that Cake may not show you the text: open `ref`.
+- `memory.search {query, roles?, subjectId?, project?, on? | from?, to?}` finds messages by their words, best match first, one line each. `"exact phrase"` and `+word` must match, `-word` must not, `begin*` matches how words start. `roles: ["user"]` finds only the user's words. No match is not proof of absence; try other words.
+- `memory.read {messageId}` opens one message in full, also after its session is gone, with the `ref` to link it. Open only what you need.
+- `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. Long messages are cut. `attached` has the user's comments on selected text and the names of what they attached; `attachments.read` opens an attachment that has a reference. Page with `before` until it is absent before you claim that something was never said.
+- `memory.query {sql, project?}` runs one read-only SELECT over the same messages, with full-text search. Use it to count, group, list without a search word, or combine conditions. `memory.query.help` has the tables. Select few columns and shorten text with `snippet()` or `substr()`.
 - `memory.discussed {on | from, to, project?}` lists the subjects of a day or period. Days are the user's, in their time zone.
-- `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. `attached` has the user's comments on selected text and the names of what they attached; `attachments.read` opens an attachment that has a reference. Page with `before` until it is absent before you claim that something was never said.
+- Role `agent` marks a message from or to another agent, never the user's words. `missing: withheld` means that Cake may not show you the text: open its `ref`.
 - `sessions.read {ref, include: ["messages", "tools", "reasoning"]}` reads the session behind a message, starting at its turn. See [Reading a session](session-history.md#reading-a-session).
 
 Project Chat looks in its own project unless you pass `project`. Global Cake Chat must always name a project, or `cake-chat` for its own history. Reading another project's history does not change where you may send messages or start work.

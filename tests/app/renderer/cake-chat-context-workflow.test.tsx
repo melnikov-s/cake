@@ -53,6 +53,7 @@ const subjects: ChatSubjectView[] = [
   },
 ];
 const message = (key: string, change: Partial<ChatMessage> = {}): ChatMessage => ({
+  id: 1,
   key,
   chatId: CAKE_CHAT_SESSION_ID,
   role: "user",

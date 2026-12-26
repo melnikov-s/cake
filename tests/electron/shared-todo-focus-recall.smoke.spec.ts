@@ -110,7 +110,7 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
       requestChecks.globalFoundBoth =
         result.includes("21 days") &&
         result.includes("initial draft cobalt is 90 days") &&
-        result.includes("cake://session/") &&
+        /\\n {2}m\d+ user, /.test(result) &&
         isPrivate;
       return send(
         requestChecks.globalFoundBoth ? recallResult : "Fixture search lacked linked evidence",

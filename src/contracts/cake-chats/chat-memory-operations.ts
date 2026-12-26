@@ -14,6 +14,20 @@ const limit = (maximum: number) =>
     Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(maximum)),
   );
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+/** Names a saved message: `m` for the dialogue, `a` between agents, with its row there. */
+const messageId = Schema.String.check(Schema.isPattern(/^[ma]\d{1,15}$/));
+export const savedMessageId = (kind: "m" | "a", row: number) => `${kind}${String(row)}`;
+/** `agent` is a message between this agent and another one. */
+export const memoryRoles = ["user", "assistant", "agent"] as const;
+export type MemoryRole = (typeof memoryRoles)[number];
+const roles = Schema.optionalKey(
+  Schema.Array(Schema.Literals(memoryRoles))
+    .check(Schema.isMinLength(1), Schema.isUnique())
+    .annotate({
+      description:
+        "Only messages by these: user, assistant (you), agent (from or to another agent)",
+    }),
+);
 const exactlyOne = (...keys: readonly string[]) =>
   Schema.makeFilter<object>(
     (input) =>
@@ -63,15 +77,21 @@ export const PromoteTopic = Schema.Struct({
 }).check(exactlyOne("todoId", "title"));
 export interface PromoteTopic extends Schema.Schema.Type<typeof PromoteTopic> {}
 
+export const EXCERPT_WORDS = 16;
 export const MemorySearch = Schema.Struct({
-  query: Schema.NonEmptyString.check(Schema.isMaxLength(1_000)),
+  query: Schema.NonEmptyString.check(Schema.isMaxLength(1_000)).annotate({
+    description: 'Words, "exact phrase", +required, -excluded, begin*',
+  }),
+  roles,
   subjectId: Schema.optionalKey(ChatSubjectId),
   project,
   ...MemoryPeriod.fields,
-  agentsOnly: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: "Only messages between agents, up to limit" }),
-  ),
   limit: limit(50),
+  excerptWords: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(4), Schema.isLessThanOrEqualTo(64)).annotate({
+      description: `Length of each excerpt, ${EXCERPT_WORDS} by default`,
+    }),
+  ),
 });
 export interface MemorySearch extends Schema.Schema.Type<typeof MemorySearch> {}
 
@@ -80,14 +100,68 @@ export interface MemoryDiscussed extends Schema.Schema.Type<typeof MemoryDiscuss
 
 export const MemoryRead = Schema.Struct({
   subjectId: Schema.optionalKey(ChatSubjectId),
+  roles,
   before: Schema.optionalKey(id),
   limit: limit(100),
-  agentMessageId: Schema.optionalKey(
-    count.annotate({ description: "One message between agents, in full" }),
+  messageId: Schema.optionalKey(
+    messageId.annotate({ description: "One message in full, with its ref" }),
   ),
-  offset: Schema.optionalKey(count.annotate({ description: "Only with agentMessageId" })),
-}).check(exactlyOne("subjectId", "agentMessageId"));
+  offset: Schema.optionalKey(count.annotate({ description: "Only with messageId" })),
+  maxChars: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(50),
+      Schema.isLessThanOrEqualTo(20_000),
+    ).annotate({ description: "Length at which each message is cut" }),
+  ),
+}).check(exactlyOne("subjectId", "messageId"));
 export interface MemoryRead extends Schema.Schema.Type<typeof MemoryRead> {}
+
+/** What a query can read, by table and column, as its help describes it. */
+export const memoryTables = {
+  messages: {
+    id: "for memory.read {messageId}",
+    role: "user, assistant or agent. agent is a message between you and another agent, never the user",
+    at: "YYYY-MM-DD HH:MM:SS in the user's time zone",
+    text: "empty if missing is withheld",
+    attached: "the user's comments on selected text, and the names of attachments",
+    subject_id: "subjects.id",
+    turn_id: "shared by a user message and its replies. For memory.set-subject",
+    interim: "1 if the assistant said it on the way to its reply",
+    chat: "the project or Cake Chat it was said in",
+    ref: "for sessions.read and links",
+    direction: "sent or received, for role agent",
+    agent: "title of the other agent",
+    agent_link: "link to the other agent",
+    missing: "withheld if Cake may not show the text, summary if it is only its beginning",
+  },
+  subjects: { id: "", kind: "todo or topic", title: "", state: "open or done, for a to-do" },
+  messages_fts: { text: "", attached: "" },
+} as const;
+
+export const MEMORY_QUERY_CHARS = 8_000;
+export const MemoryQuery = Schema.Struct({
+  sql: Schema.NonEmptyString.check(Schema.isMaxLength(10_000)).annotate({
+    description: "One SELECT, for SQLite",
+  }),
+  project,
+  maxChars: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(100),
+      Schema.isLessThanOrEqualTo(40_000),
+    ).annotate({ description: `Size of the result, ${MEMORY_QUERY_CHARS} by default` }),
+  ),
+});
+export interface MemoryQuery extends Schema.Schema.Type<typeof MemoryQuery> {}
+
+export const MemoryQueryResult = Schema.Struct({
+  searched: Schema.String,
+  timeZone: Schema.String,
+  columns: Schema.Array(Schema.String),
+  rows: Schema.Array(Schema.Array(Schema.Union([Schema.String, Schema.Finite, Schema.Null]))),
+  /** What was cut off, and how to get it. */
+  notice: Schema.optionalKey(Schema.String),
+});
+export interface MemoryQueryResult extends Schema.Schema.Type<typeof MemoryQueryResult> {}
 
 /** Dates are text in the user's time zone, because an agent reads them. */
 export const MemorySubject = Schema.Struct({
@@ -102,18 +176,33 @@ export const MemorySubject = Schema.Struct({
 export interface MemorySubject extends Schema.Schema.Type<typeof MemorySubject> {}
 
 const messageFields = {
-  role: Schema.Literals(["user", "assistant"]),
+  /** For memory.read {messageId}. */
+  id: messageId,
   at: Schema.String,
-  /** Names a turn for memory.set-subject. On a reply only if the user message is not listed. */
-  turnId: Schema.optionalKey(Schema.String),
-  /** For sessions.read and for links. Without one, the session is named instead. */
-  ref: Schema.optionalKey(Schema.String),
-  sessionId: Schema.optionalKey(Schema.String),
   /** The permanent chat it was said in, if that is not this one. */
   chat: Schema.optionalKey(Schema.String),
 };
-export const MemoryMessage = Schema.Struct({
+const dialogueFields = {
   ...messageFields,
+  role: Schema.Literals(["user", "assistant"]),
+};
+const agent = Schema.optionalKey(Schema.Struct({ title: Schema.String, link: Schema.String }));
+const agentMessageFields = {
+  ...messageFields,
+  /** Between this agent and another. Never the user. */
+  role: Schema.Literal("agent"),
+  /** The other agent: `from` if it wrote this, `to` if this chat's agent did. */
+  from: agent,
+  to: agent,
+};
+/** Names a turn for memory.set-subject. On a reply only if the user message is not listed. */
+const turnId = Schema.optionalKey(Schema.String);
+export const MemoryMessage = Schema.Struct({
+  ...dialogueFields,
+  turnId,
+  /** For sessions.read and for links. Without one, the session is named instead. */
+  ref: Schema.optionalKey(Schema.String),
+  sessionId: Schema.optionalKey(Schema.String),
   text: Schema.String,
   /** The user's comments on text they selected, and the names of what they attached. */
   attached: Schema.optionalKey(Schema.String),
@@ -122,28 +211,20 @@ export const MemoryMessage = Schema.Struct({
 });
 export interface MemoryMessage extends Schema.Schema.Type<typeof MemoryMessage> {}
 
-const agent = Schema.optionalKey(Schema.Struct({ title: Schema.String, link: Schema.String }));
-const agentMessageFields = {
-  /** Between this agent and another. Never the user. */
-  role: Schema.Literal("agent"),
-  /** The other agent: `from` if it wrote this, `to` if this chat's agent did. */
-  from: agent,
-  to: agent,
-  at: Schema.String,
-  /** The turn that received it. */
-  turnId: Schema.optionalKey(Schema.String),
-  ref: Schema.String,
-  chat: messageFields.chat,
-  agentMessageId: count,
-  missing: Schema.optionalKey(Schema.Literals(["withheld", "summary"])),
-};
 export const MemoryAgentMessage = Schema.Struct({
   ...agentMessageFields,
+  /** The turn that received it. */
+  turnId,
+  ref: Schema.String,
+  missing: Schema.optionalKey(Schema.Literals(["withheld", "summary"])),
   text: Schema.String,
   totalChars: Schema.optionalKey(count),
+  /** How many earlier messages on this page say the same, and are left out. */
+  repeats: Schema.optionalKey(count),
   /** The reply to it, if this page does not list it. */
   answer: Schema.optionalKey(
     Schema.Struct({
+      id: messageId,
       ref: Schema.optionalKey(Schema.String),
       text: Schema.String,
       totalChars: Schema.optionalKey(count),
@@ -152,19 +233,31 @@ export const MemoryAgentMessage = Schema.Struct({
 });
 export interface MemoryAgentMessage extends Schema.Schema.Type<typeof MemoryAgentMessage> {}
 
+const match = {
+  excerpt: Schema.String,
+  /** How many worse matches say the same, and are left out. */
+  repeats: Schema.optionalKey(count),
+};
 export const MemorySearchResult = Schema.Struct({
   searched: Schema.String,
   timeZone: Schema.String,
-  matches: Schema.Array(
-    Schema.Struct({ ...messageFields, subjectId: ChatSubjectId, excerpt: Schema.String }),
+  /** How the query was read, if it had more than words. */
+  required: Schema.optionalKey(Schema.Array(Schema.String)),
+  excluded: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Best match first, also within a subject. */
+  subjects: Schema.Array(
+    Schema.Struct({
+      ...MemorySubject.fields,
+      matches: Schema.Array(
+        Schema.Union([
+          Schema.Struct({ ...dialogueFields, ...match }),
+          Schema.Struct({ ...agentMessageFields, ...match }),
+        ]),
+      ),
+    }),
   ),
-  /** Kept apart, so that long reports never take the place of what was said to or by the user. */
-  agentMatches: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({ ...agentMessageFields, subjectId: ChatSubjectId, excerpt: Schema.String }),
-    ),
-  ),
-  subjects: Schema.Array(MemorySubject),
+  /** There are other matches than these. */
+  more: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface MemorySearchResult extends Schema.Schema.Type<typeof MemorySearchResult> {}
 
@@ -189,7 +282,7 @@ export const MemoryReadResult = Schema.Struct({
   /** Oldest first within the page. */
   messages: Schema.Array(Schema.Union([MemoryMessage, MemoryAgentMessage])),
   before: Schema.optionalKey(Schema.String),
-  /** Only when reading one message between agents. */
+  /** Only when reading one message. */
   nextOffset: Schema.optionalKey(count),
 });
 export interface MemoryReadResult extends Schema.Schema.Type<typeof MemoryReadResult> {}
@@ -219,6 +312,7 @@ export interface ChatMemoryControl {
   search(input: MemorySearch, signal: AbortSignal): Promise<MemorySearchResult>;
   discussed(input: MemoryDiscussed, signal: AbortSignal): Promise<MemoryDiscussedResult>;
   read(input: MemoryRead, signal: AbortSignal): Promise<MemoryReadResult>;
+  query(input: MemoryQuery, signal: AbortSignal): Promise<MemoryQueryResult>;
   /** The to-do a new session belongs to, if the agent named none. */
   todoForSession(workspacePath: string, signal: AbortSignal): Promise<string | undefined>;
   /** The user spoke the current message, so work it starts reports back unless asked otherwise. */

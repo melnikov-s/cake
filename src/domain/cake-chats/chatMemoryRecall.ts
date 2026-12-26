@@ -10,21 +10,28 @@ import {
   type ChatRecordPage,
   type ChatSubjectView,
 } from "../../contracts/cake-chats/chat-memory";
-import type {
-  MemoryAgentMessage,
-  MemoryDiscussed,
-  MemoryDiscussedResult,
-  MemoryMessage,
-  MemoryRead,
-  MemoryReadResult,
-  MemorySearch,
-  MemorySearchResult,
-  MemorySubject,
+import {
+  MEMORY_QUERY_CHARS,
+  memoryRoles,
+  savedMessageId,
+  type MemoryAgentMessage,
+  type MemoryDiscussed,
+  type MemoryDiscussedResult,
+  type MemoryMessage,
+  type MemoryQuery,
+  type MemoryQueryResult,
+  type MemoryRead,
+  type MemoryReadResult,
+  type MemorySearch,
+  type MemorySearchResult,
+  type MemorySubject,
 } from "../../contracts/cake-chats/chat-memory-operations";
 import { chatDate, type ChatClock } from "../../contracts/cake-chats/chat-memory-prompt";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
+import { MEMORY_SQL_ROWS } from "../../services/storage/chatMemorySql";
+import { textSearch } from "../../utils/text-search-query";
 import { projectChatSessionId } from "./cakeChatLocations";
 import { describeSubjects } from "./chatMemory";
 import type { FilingContext } from "./chatMemoryFiling";
@@ -36,17 +43,20 @@ export interface RecallContext extends FilingContext {
 }
 
 const MATCHES = 10;
+/** Unless only these are asked for, so that long reports never push out what the user said. */
+const AGENT_MATCHES = 5;
+/** Looked at beyond those shown, because some repeat others or belong to the question itself. */
+const SPARE_MATCHES = 20;
 /** Includes what the agent said on the way to its replies, so one long turn can fill a page. */
-const MESSAGES = 40;
+const MESSAGES = 20;
 const SUBJECTS = 100;
 /** Text on one page, so that reading a long subject cannot fill the context at once. */
-const PAGE_CHARS = 20_000;
-const MESSAGE_CHARS = 6_000;
-/** Enough to follow the conversation. Reading one by its ID has the rest. */
-const AGENT_CHARS = 1_500;
+const PAGE_CHARS = 12_000;
+/** Most messages are shorter. Reading one by its ID has the rest. */
+const MESSAGE_CHARS = 1_500;
+const AGENT_CHARS = 600;
+const ANSWER_CHARS = 300;
 const EXACT_CHARS = 20_000;
-const ANSWER_CHARS = 600;
-const AGENT_MATCHES = 5;
 const CAKE_CHAT_NAME = "Cake Chat";
 
 const fail = (operation: string, message: string) => new ChatMemoryError({ operation, message });
@@ -112,40 +122,66 @@ export const presentSubject = (
     : { lastDiscussed: chatDate(view.lastDiscussedAt, clock) }),
 });
 
-const messageRow = Effect.fnUntraced(function* (
-  scope: ChatScope,
-  clock: ChatClock,
-  shown: readonly ChatMessage[],
-) {
-  const asked = new Set(shown.flatMap(({ role, turnId }) => (role === "user" ? [turnId] : [])));
+/** Says where a message was said, if that is another chat. */
+const chatNames = Effect.fnUntraced(function* (scope: ChatScope) {
   const names = new Map((yield* memories()).map(({ chatId, name }) => [chatId, name]));
-  return ({ role, createdAt, turnId, chatId, messageId, sourceSessionId }: ChatMessage) => ({
-    role,
-    at: chatDate(createdAt, clock),
-    // The answer to an automatic input has no user message that could name the turn.
-    ...(turnId && (role === "user" || !asked.has(turnId)) ? { turnId } : null),
-    ...(messageId ? { ref: messageReference(chatId, messageId) } : { sessionId: sourceSessionId }),
-    ...(chatId === scope.chatId ? null : { chat: names.get(chatId) ?? "a removed project" }),
-  });
+  return (chatId: string) =>
+    chatId === scope.chatId ? null : { chat: names.get(chatId) ?? "a removed project" };
 });
 
-const agentRow = Effect.fnUntraced(function* (scope: ChatScope, clock: ChatClock) {
-  const names = new Map((yield* memories()).map(({ chatId, name }) => [chatId, name]));
-  return (message: AgentMessage) => {
-    const { id, direction, agent, agentTitle, createdAt, turnId, ref, chatId, missing } = message;
-    const other = { title: agentTitle, link: agent };
-    return {
-      role: "agent" as const,
-      ...(direction === "sent" ? { to: other } : { from: other }),
+const presenters = Effect.fnUntraced(function* (scope: ChatScope, clock: ChatClock) {
+  const chatOf = yield* chatNames(scope);
+  return {
+    dialogue: ({ id, role, createdAt, chatId }: ChatMessage) => ({
+      id: savedMessageId("m", id),
+      role,
       at: chatDate(createdAt, clock),
-      ...(turnId && direction === "received" ? { turnId } : null),
-      ref,
-      ...(chatId === scope.chatId ? null : { chat: names.get(chatId) ?? "a removed project" }),
-      agentMessageId: id,
-      ...(missing ? { missing } : null),
-    };
+      ...chatOf(chatId),
+    }),
+    agent: ({ id, direction, agent, agentTitle, createdAt, chatId }: AgentMessage) => {
+      const other = { title: agentTitle, link: agent };
+      return {
+        id: savedMessageId("a", id),
+        role: "agent" as const,
+        ...(direction === "sent" ? { to: other } : { from: other }),
+        at: chatDate(createdAt, clock),
+        ...chatOf(chatId),
+      };
+    },
   };
 });
+
+/** The turn to file it by, and where the original is. */
+const dialogueSource = (
+  { turnId, chatId, messageId, sourceSessionId }: ChatMessage,
+  namesTurn: boolean,
+) => ({
+  ...(turnId && namesTurn ? { turnId } : null),
+  ...(messageId ? { ref: messageReference(chatId, messageId) } : { sessionId: sourceSessionId }),
+});
+const agentSource = ({ turnId, direction, ref, missing }: AgentMessage) => ({
+  ...(turnId && direction === "received" ? { turnId } : null),
+  ref,
+  ...(missing ? { missing } : null),
+});
+
+/** Leaves out what says the same as an earlier item, such as notices about one report. */
+function withoutRepeats<A>(items: readonly A[], sameAs: (item: A) => string) {
+  const kept = new Map<string, { item: A; repeats: number }>();
+  for (const item of items) {
+    const known = kept.get(sameAs(item));
+    if (known) known.repeats++;
+    else kept.set(sameAs(item), { item, repeats: 0 });
+  }
+  return [...kept.values()];
+}
+const counted = (repeats: number) => (repeats ? { repeats } : null);
+const spaced = (text: string) => text.replace(/\s+/g, " ").trim();
+/** A withheld text is empty, so notices about it differ only in their time. */
+const sameAgentMessage = ({ agent, direction, missing, text }: AgentMessage) =>
+  JSON.stringify([agent, direction, missing, spaced(text)]);
+const sameMessage = ({ role, text, attached }: ChatMessage) =>
+  JSON.stringify([role, spaced(text), attached]);
 
 /** Also those that only messages between agents are filed under. */
 const recalledSubjects = Effect.fnUntraced(function* (ids: readonly string[], scope: ChatScope) {
@@ -173,10 +209,30 @@ const memoryOfSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId
   };
 });
 
+/** The question itself is saved already, and would otherwise be its own best match. */
+const executingTurns = ({ executingTurnIds }: RecallContext) =>
+  executingTurnIds().pipe(Effect.catch(() => Effect.succeed<readonly string[]>([])));
+
 export const search = Effect.fn("ChatMemory.search")(function* (
   context: RecallContext,
-  { query, subjectId, project, agentsOnly = false, limit = MATCHES, ...days }: MemorySearch,
+  {
+    query,
+    roles = memoryRoles,
+    subjectId,
+    project,
+    limit = MATCHES,
+    excerptWords,
+    ...days
+  }: MemorySearch,
 ): Effect.fn.Return<MemorySearchResult, ChatMemoryError, ApplicationState | ChatMemoryStorage> {
+  const { expression, required, excluded } = textSearch(query);
+  if (!expression)
+    return yield* fail(
+      "search",
+      excluded.length
+        ? "Add a word or phrase to look for. A query cannot only exclude."
+        : "The query has no words. memory.query can list messages without one.",
+    );
   const memory = yield* ChatMemoryStorage;
   const clock = yield* clockOf(context);
   const { scope, name } =
@@ -185,55 +241,106 @@ export const search = Effect.fn("ChatMemory.search")(function* (
       ? yield* memoryOfSubject(context.scope, subjectId)
       : yield* resolveMemory(context.scope, project);
   const period = yield* resolvePeriod(days, clock);
-  // The question itself is saved already, and would otherwise be its own best match.
-  const executing = new Set(
-    yield* context
-      .executingTurnIds()
-      .pipe(Effect.catch(() => Effect.succeed<readonly string[]>([]))),
-  );
+  const executing = new Set(yield* executingTurns(context));
   const wanted = {
     scope,
     query,
+    ...(excerptWords ? { excerptWords } : null),
     ...(subjectId ? { subjectId } : null),
     ...(period ? { period } : null),
   };
   const answered = ({ message }: { readonly message: { readonly turnId?: string } }) =>
     !message.turnId || !executing.has(message.turnId);
-  const matches = agentsOnly
-    ? []
-    : (yield* memory.search({ ...wanted, limit: limit + 10 })).filter(answered).slice(0, limit);
-  const agentLimit = agentsOnly ? limit : Math.min(limit, AGENT_MATCHES);
-  const agentMatches = (yield* memory.searchAgentMessages({ ...wanted, limit: agentLimit + 10 }))
-    .filter(answered)
-    .slice(0, agentLimit);
-  const fromAgent = yield* agentRow(context.scope, clock);
-  const row = yield* messageRow(
-    context.scope,
-    clock,
-    matches.map(({ message }) => message),
+  const [role, both] = roles.filter((item) => item !== "agent");
+  const found = role
+    ? yield* memory.search({ ...wanted, ...(both ? null : { role }), limit: limit + SPARE_MATCHES })
+    : [];
+  const agentLimit = role ? Math.min(limit, AGENT_MATCHES) : limit;
+  const foundAgents = roles.includes("agent")
+    ? yield* memory.searchAgentMessages({ ...wanted, limit: agentLimit + SPARE_MATCHES })
+    : [];
+  const dialogue = withoutRepeats(found.filter(answered), ({ message }) => sameMessage(message));
+  const agents = withoutRepeats(foundAgents.filter(answered), ({ message }) =>
+    sameAgentMessage(message),
   );
-  const views = yield* subjectViews(
-    [...new Set([...matches, ...agentMatches].map(({ message }) => message.subjectId))],
-    scope,
-  );
+  const present = yield* presenters(context.scope, clock);
+  const matches = [
+    ...dialogue.slice(0, limit).map(({ item: { message, excerpt }, repeats }) => ({
+      subjectId: message.subjectId,
+      match: { ...present.dialogue(message), excerpt: spaced(excerpt), ...counted(repeats) },
+    })),
+    ...agents.slice(0, agentLimit).map(({ item: { message, excerpt }, repeats }) => ({
+      subjectId: message.subjectId,
+      match: { ...present.agent(message), excerpt: spaced(excerpt), ...counted(repeats) },
+    })),
+  ];
+  const ids = [...new Set(matches.map((item) => item.subjectId))];
+  const views = yield* subjectViews(ids, scope);
   return {
     searched: name,
     timeZone: clock.timeZone,
-    matches: matches.map(({ message, excerpt }) => ({
-      ...row(message),
-      subjectId: message.subjectId,
-      excerpt,
+    ...(required.length ? { required } : null),
+    ...(excluded.length ? { excluded } : null),
+    subjects: ids.flatMap((id) => {
+      const view = views.get(id);
+      return view
+        ? [
+            {
+              ...presentSubject(view, clock),
+              matches: matches.flatMap((item) => (item.subjectId === id ? [item.match] : [])),
+            },
+          ]
+        : [];
+    }),
+    ...(dialogue.length > limit || agents.length > agentLimit ? { more: true } : null),
+  };
+});
+
+/** Runs an agent's own SELECT over the messages that `search` could find for it. */
+export const query = Effect.fn("ChatMemory.query")(function* (
+  context: RecallContext,
+  { sql, project, maxChars = MEMORY_QUERY_CHARS }: MemoryQuery,
+): Effect.fn.Return<MemoryQueryResult, ChatMemoryError, ApplicationState | ChatMemoryStorage> {
+  const memory = yield* ChatMemoryStorage;
+  const { scope, name } = yield* resolveMemory(context.scope, project);
+  const { timeZone } = context;
+  const views = yield* subjectViews(yield* memory.subjectIds(scope), scope);
+  const { columns, rows, cut, stopped } = yield* memory.query(scope, {
+    sql,
+    maxChars,
+    timeZone,
+    exceptTurnIds: yield* executingTurns(context),
+    subjects: [...views.values()].map(({ id, kind, title, state = null }) => ({
+      id,
+      kind,
+      title,
+      state,
     })),
-    ...(agentMatches.length
-      ? {
-          agentMatches: agentMatches.map(({ message, excerpt }) => ({
-            ...fromAgent(message),
-            subjectId: message.subjectId,
-            excerpt,
-          })),
-        }
-      : null),
-    subjects: [...views.values()].map((view) => presentSubject(view, clock)),
+    chats: (yield* memories()).map(({ chatId, name }) => ({
+      id: chatId,
+      name,
+      link: messageReference(chatId, ""),
+    })),
+  });
+  const notices = [
+    ...(stopped === "rows"
+      ? [`Only the first ${MEMORY_SQL_ROWS} rows. Aggregate, or page with LIMIT and OFFSET.`]
+      : []),
+    ...(stopped === "chars"
+      ? [
+          `Only the first ${rows.length} rows, because the result reached ${maxChars} characters. Select fewer columns, shorten text with substr() or snippet(), or pass a larger maxChars.`,
+        ]
+      : []),
+    ...(cut
+      ? ["…[+N] marks a value that lacks N characters. memory.read {messageId} has the whole text."]
+      : []),
+  ];
+  return {
+    searched: name,
+    timeZone,
+    columns,
+    rows,
+    ...(notices.length ? { notice: notices.join(" ") } : null),
   };
 });
 
@@ -313,8 +420,8 @@ const answersElsewhere = Effect.fnUntraced(function* (records: ChatRecordPage["r
 });
 
 /** Comments stay readable after a long text, so each has a limit of its own. */
-function shownMessage({ text, attached = "" }: ChatMessage) {
-  const parts = [text, attached].map((part) => shorten(part, MESSAGE_CHARS));
+function shownMessage({ text, attached = "" }: ChatMessage, maximum: number) {
+  const parts = [text, attached].map((part) => shorten(part, maximum));
   return {
     text: parts[0]?.text ?? "",
     ...(attached ? { attached: parts[1]?.text ?? "" } : null),
@@ -324,37 +431,71 @@ function shownMessage({ text, attached = "" }: ChatMessage) {
   };
 }
 
-/** All of one message between agents, from Cake's own copy, which outlives both sessions. */
-const readAgentMessage = Effect.fnUntraced(function* (
-  { scope, timeZone }: RecallContext,
-  id: number,
-  offset = 0,
+/** All of one message, from Cake's own copy, which outlives the sessions. */
+const readMessage = Effect.fnUntraced(function* (
+  context: RecallContext,
+  messageId: string,
+  offset: number,
+  maxChars: number,
 ) {
-  const clock = { now: yield* Clock.currentTimeMillis, timeZone };
-  const message = yield* (yield* ChatMemoryStorage).agentMessage(id, scope.sideChatId);
-  const view = message && (yield* subjectViews([message.subjectId], scope)).get(message.subjectId);
-  if (!message || !view) return yield* fail("read", `There is no message between agents ${id}`);
-  const { text } = message;
-  const end = offset + EXACT_CHARS;
+  const { scope, timeZone } = context;
+  const clock = yield* clockOf(context);
+  const memory = yield* ChatMemoryStorage;
+  const row = Number(messageId.slice(1));
+  const present = yield* presenters(scope, clock);
+  const found = messageId.startsWith("a")
+    ? yield* memory.agentMessage(row, scope.sideChatId).pipe(
+        Effect.map(
+          (message) =>
+            message && {
+              message,
+              attached: "",
+              shown: { ...present.agent(message), ...agentSource(message) },
+            },
+        ),
+      )
+    : yield* memory.dialogueMessage(row, scope.sideChatId).pipe(
+        Effect.map(
+          (message) =>
+            message && {
+              message,
+              attached: message.attached ?? "",
+              shown: { ...present.dialogue(message), ...dialogueSource(message, true) },
+            },
+        ),
+      );
+  const subjectId = found?.message.subjectId ?? "";
+  const view = (yield* subjectViews([subjectId], scope)).get(subjectId);
+  if (!found || !view) return yield* fail("read", `There is no message ${messageId}`);
+  const { text } = found.message;
+  const total = text.length + found.attached.length;
+  const end = offset + maxChars;
+  // Paging continues from the text into what was attached to it.
+  const attached = found.attached.slice(
+    Math.max(0, offset - text.length),
+    Math.max(0, end - text.length),
+  );
   return {
     subject: presentSubject(view, clock),
     timeZone,
     messages: [
       {
-        ...(yield* agentRow(scope, clock))(message),
+        ...found.shown,
         text: text.slice(offset, end),
-        ...(offset || end < text.length ? { totalChars: text.length } : null),
+        ...(attached ? { attached } : null),
+        ...(offset || end < total ? { totalChars: total } : null),
       },
     ],
-    ...(end < text.length ? { nextOffset: end } : null),
+    ...(end < total ? { nextOffset: end } : null),
   };
 });
 
 export const read = Effect.fn("ChatMemory.read")(function* (
   context: RecallContext,
-  { subjectId = "", before, limit = MESSAGES, agentMessageId, offset }: MemoryRead,
+  { subjectId = "", roles, before, limit = MESSAGES, messageId, offset = 0, maxChars }: MemoryRead,
 ): Effect.fn.Return<MemoryReadResult, ChatMemoryError, ApplicationState | ChatMemoryStorage> {
-  if (agentMessageId !== undefined) return yield* readAgentMessage(context, agentMessageId, offset);
+  if (messageId !== undefined)
+    return yield* readMessage(context, messageId, offset, maxChars ?? EXACT_CHARS);
   const { scope } = context;
   const memory = yield* ChatMemoryStorage;
   const clock = yield* clockOf(context);
@@ -366,40 +507,60 @@ export const read = Effect.fn("ChatMemory.read")(function* (
     );
   const input = {
     subjectId,
+    ...(roles ? { roles } : null),
     ...(scope.sideChatId ? { sideChatId: scope.sideChatId } : null),
     ...(before ? { before } : null),
   };
+  const messageChars = maxChars ?? MESSAGE_CHARS;
+  const agentChars = maxChars ?? AGENT_CHARS;
   const full = yield* memory.subjectRecords({ ...input, limit });
   const count = fitting(
     full.records.map((record) => {
-      if (record._tag === "Agent") return Math.min(record.message.text.length, AGENT_CHARS);
-      const { text, attached = "" } = shownMessage(record.message);
+      if (record._tag === "Agent") return Math.min(record.message.text.length, agentChars);
+      const { text, attached = "" } = shownMessage(record.message, messageChars);
       return text.length + attached.length;
     }),
   );
   // Read again, so that the cursor continues where this page ends.
   const page =
     count < full.records.length ? yield* memory.subjectRecords({ ...input, limit: count }) : full;
-  const dialogue = page.records.flatMap((record) =>
-    record._tag === "Dialogue" ? [record.message] : [],
+  const asked = new Set(
+    page.records.flatMap(({ _tag, message }) =>
+      _tag === "Dialogue" && message.role === "user" ? [message.turnId] : [],
+    ),
   );
-  const row = yield* messageRow(scope, clock, dialogue);
-  const fromAgent = yield* agentRow(scope, clock);
+  const present = yield* presenters(scope, clock);
   const answers = yield* answersElsewhere(page.records);
+  // The latest of several equal notices stands for all of them.
+  const shown = withoutRepeats(page.records.toReversed(), (record) =>
+    record._tag === "Agent"
+      ? sameAgentMessage(record.message)
+      : savedMessageId("m", record.message.id),
+  ).reverse();
   return {
     subject: presentSubject(view, clock),
     timeZone: clock.timeZone,
-    messages: page.records.map((record): MemoryMessage | MemoryAgentMessage => {
-      if (record._tag === "Dialogue")
-        return { ...row(record.message), ...shownMessage(record.message) };
+    messages: shown.map(({ item: record, repeats }): MemoryMessage | MemoryAgentMessage => {
+      if (record._tag === "Dialogue") {
+        const { message } = record;
+        return {
+          ...present.dialogue(message),
+          // The answer to an automatic input has no user message that could name the turn.
+          ...dialogueSource(message, message.role === "user" || !asked.has(message.turnId)),
+          ...shownMessage(message, messageChars),
+        };
+      }
       const { message } = record;
       const answer = message.direction === "received" ? answers.get(message.turnId) : undefined;
       return {
-        ...fromAgent(message),
-        ...shorten(message.text, AGENT_CHARS),
+        ...present.agent(message),
+        ...agentSource(message),
+        ...shorten(message.text, agentChars),
+        ...counted(repeats),
         ...(answer
           ? {
               answer: {
+                id: savedMessageId("m", answer.id),
                 ...(answer.messageId
                   ? { ref: messageReference(answer.chatId, answer.messageId) }
                   : null),

@@ -3,7 +3,7 @@ import { chmodSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
-import { Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
 import type { ChatGuidance } from "../../contracts/cake-chats/chat-context";
 import {
   AgentMessage,
@@ -24,9 +24,15 @@ import {
   type ChatRecordPage,
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
+import {
+  EXCERPT_WORDS,
+  memoryRoles,
+  type MemoryRole,
+} from "../../contracts/cake-chats/chat-memory-operations";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { OpenedTodo } from "../../contracts/conversations/internal-input";
-import { textSearchQuery } from "../../utils/text-search-query";
+import { textSearch } from "../../utils/text-search-query";
+import { runMemorySql, type MemorySqlRequest, type MemorySqlRows } from "./chatMemorySql";
 
 /** Dialogue that belongs to a side chat until it is merged, or to the chat itself. */
 export interface ChatScope {
@@ -38,6 +44,16 @@ interface Period {
   readonly from: number;
   /** Exclusive. */
   readonly to: number;
+}
+
+interface MemoryTextSearch {
+  readonly scope: ChatScope;
+  /** As `textSearch` reads it. */
+  readonly query: string;
+  readonly subjectId?: string;
+  readonly period?: Period;
+  readonly excerptWords?: number;
+  readonly limit: number;
 }
 
 /** A turn that the user started by opening a to-do instead of writing. */
@@ -153,13 +169,9 @@ export class ChatMemoryStorage extends Context.Service<
       period: Period,
     ) => Result<readonly ChatSubject[]>;
     /** Best match first. */
-    readonly search: (input: {
-      readonly scope: ChatScope;
-      readonly query: string;
-      readonly subjectId?: string;
-      readonly period?: Period;
-      readonly limit: number;
-    }) => Result<readonly ChatMemoryMatch[]>;
+    readonly search: (
+      input: MemoryTextSearch & { readonly role?: ChatMessage["role"] },
+    ) => Result<readonly ChatMemoryMatch[]>;
     /** The newest messages of a subject, or those before a page already read. */
     readonly subjectMessages: (input: {
       readonly subjectId: string;
@@ -169,20 +181,21 @@ export class ChatMemoryStorage extends Context.Service<
     }) => Result<ChatMessagePage>;
     /** The same with what agents said to each other. */
     readonly subjectRecords: (input: {
+      /** All by default. */
+      readonly roles?: readonly MemoryRole[];
       readonly subjectId: string;
       readonly sideChatId?: string;
       readonly before?: string;
       readonly limit: number;
     }) => Result<ChatRecordPage>;
     /** Best match first. */
-    readonly searchAgentMessages: (input: {
-      readonly scope: ChatScope;
-      readonly query: string;
-      readonly subjectId?: string;
-      readonly period?: Period;
-      readonly limit: number;
-    }) => Result<readonly AgentMessageMatch[]>;
+    readonly searchAgentMessages: (input: MemoryTextSearch) => Result<readonly AgentMessageMatch[]>;
     readonly agentMessage: (id: number, sideChatId?: string) => Result<AgentMessage | undefined>;
+    readonly dialogueMessage: (id: number, sideChatId?: string) => Result<ChatMessage | undefined>;
+    /** Every subject that holds a message of this memory, also only between agents. */
+    readonly subjectIds: (scope: ChatScope) => Result<readonly string[]>;
+    /** Runs one SELECT on a copy of what this memory holds. The database itself is out of reach. */
+    readonly query: (scope: ChatScope, request: MemorySqlRequest) => Result<MemorySqlRows>;
     /** What the chat's agent sent with the message of this link. */
     readonly sentMessage: (ref: string, sideChatId?: string) => Result<AgentMessage | undefined>;
     /** The last title under which the chat knew this agent. */
@@ -414,7 +427,7 @@ const decodeId = Schema.decodeUnknownSync(
 
 const sourceColumns = `session_id AS sessionId, chat_id AS chatId, side_chat_id AS sideChatId,
   integration, started_at AS startedAt, reason`;
-const messageColumns = `m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, m.text,
+const messageColumns = `m.id, m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, m.text,
   m.created_at AS createdAt, m.turn_id AS turnId, m.source_session_id AS sourceSessionId,
   m.message_id AS messageId, m.interim, m.subject_id AS subjectId`;
 const agentMessageColumns = `m.id, m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId,
@@ -431,6 +444,31 @@ const visible = "(m.side_chat_id IS NULL OR m.side_chat_id = ?)";
 const inMemory = `${visible} AND (m.chat_id = ? OR (s.kind = 'todo' AND s.chat_id = ?))`;
 const memoryOf = ({ chatId, sideChatId }: ChatScope) =>
   [sideChatId ?? null, chatId, chatId] satisfies SQLInputValue[];
+/**
+ * Everything that `query` can reach: the messages that the searches above can find, without a text
+ * that Cake withholds. Changing what a chat may see means changing `inMemory`, for all of them.
+ */
+const queryRows = (scope: ChatScope, exceptTurnIds: readonly string[]) => {
+  const attachedAt = `iif(m.role = 'user', instr(m.text, '${divider}'), 0)`;
+  const listed = `${inMemory}
+    AND (m.turn_id IS NULL OR m.turn_id NOT IN (SELECT value FROM json_each(?)))`;
+  const values = [...memoryOf(scope), JSON.stringify(exceptTurnIds)];
+  return {
+    sql: `
+      SELECT 'm' || m.id AS id, m.role,
+        iif(${attachedAt}, substr(m.text, 1, ${attachedAt} - 1), m.text) AS text,
+        iif(${attachedAt}, substr(m.text, ${attachedAt} + ${divider.length}), NULL) AS attached,
+        m.subject_id, m.turn_id, m.interim, m.chat_id, m.message_id, NULL AS ref,
+        NULL AS direction, NULL AS agent, NULL AS agent_link, NULL AS missing, m.created_at
+      FROM ${joined} WHERE ${listed}
+      UNION ALL SELECT 'a' || m.id, 'agent', iif(m.missing = 'withheld', '', m.text), NULL,
+        m.subject_id, m.turn_id, NULL, m.chat_id, NULL, m.ref,
+        m.direction, m.agent_title, m.agent, m.missing, m.created_at
+      FROM agent_messages m JOIN subjects s ON s.id = m.subject_id WHERE ${listed}
+      ORDER BY created_at`,
+    values: [...values, ...values],
+  };
+};
 const newestFirst = "max(coalesce(m.merged_at, m.created_at)) DESC, max(m.id) DESC";
 
 const recordCursorPattern = /^(\d+)-([01])-(\d+)$/;
@@ -857,21 +895,26 @@ function makeOperations(db: DatabaseSync) {
     search({
       scope,
       query,
+      role,
       subjectId,
       period,
+      excerptWords = EXCERPT_WORDS,
       limit,
     }: Parameters<ChatMemoryStorage["Service"]["search"]>[0]): readonly ChatMemoryMatch[] {
-      const expression = textSearchQuery(query);
+      const { expression } = textSearch(query);
       if (!expression) return [];
       return all(
-        `SELECT ${messageColumns}, snippet(message_text, 0, '', '', '…', 48) AS excerpt
+        `SELECT ${messageColumns}, snippet(message_text, 0, '', '', '…', ?) AS excerpt
          FROM message_text JOIN messages m ON m.id = message_text.rowid
            JOIN subjects s ON s.id = m.subject_id
-         WHERE message_text MATCH ? AND ${inMemory} AND (? IS NULL OR s.id = ?)
-           AND m.created_at >= ? AND m.created_at < ?
+         WHERE message_text MATCH ? AND ${inMemory} AND (? IS NULL OR m.role = ?)
+           AND (? IS NULL OR s.id = ?) AND m.created_at >= ? AND m.created_at < ?
          ORDER BY bm25(message_text), m.created_at DESC LIMIT ?`,
+        excerptWords,
         expression,
         ...memoryOf(scope),
+        role ?? null,
+        role ?? null,
         subjectId ?? null,
         subjectId ?? null,
         period?.from ?? 0,
@@ -890,7 +933,7 @@ function makeOperations(db: DatabaseSync) {
     }: Parameters<ChatMemoryStorage["Service"]["subjectMessages"]>[0]): ChatMessagePage {
       const [at, id] = before === undefined ? [Number.MAX_SAFE_INTEGER, 0] : readCursor(before);
       const rows = all(
-        `SELECT m.id, ${messageColumns} FROM messages m
+        `SELECT ${messageColumns} FROM messages m
          WHERE ${visible} AND m.subject_id = ? AND (m.created_at, m.id) < (?, ?)
          ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
         sideChatId ?? null,
@@ -900,7 +943,7 @@ function makeOperations(db: DatabaseSync) {
         limit + 1,
       );
       const page = rows.slice(0, limit);
-      const messages = page.map(({ id: _, ...row }) => decodeMessage(row)).reverse();
+      const messages = page.map((row) => decodeMessage(row)).reverse();
       const oldest = page.at(-1);
       return {
         messages,
@@ -914,20 +957,22 @@ function makeOperations(db: DatabaseSync) {
       query,
       subjectId,
       period,
+      excerptWords = EXCERPT_WORDS,
       limit,
     }: Parameters<
       ChatMemoryStorage["Service"]["searchAgentMessages"]
     >[0]): readonly AgentMessageMatch[] {
-      const expression = textSearchQuery(query);
+      const { expression } = textSearch(query);
       if (!expression) return [];
       return all(
         `SELECT ${agentMessageColumns},
-           snippet(agent_message_text, 0, '', '', '…', 48) AS excerpt
+           snippet(agent_message_text, 0, '', '', '…', ?) AS excerpt
          FROM agent_message_text JOIN agent_messages m ON m.id = agent_message_text.rowid
            JOIN subjects s ON s.id = m.subject_id
          WHERE agent_message_text MATCH ? AND ${inMemory} AND (? IS NULL OR s.id = ?)
            AND m.created_at >= ? AND m.created_at < ?
          ORDER BY bm25(agent_message_text), m.created_at DESC LIMIT ?`,
+        excerptWords,
         expression,
         ...memoryOf(scope),
         subjectId ?? null,
@@ -941,6 +986,7 @@ function makeOperations(db: DatabaseSync) {
       }));
     },
     subjectRecords({
+      roles = memoryRoles,
       subjectId,
       sideChatId,
       before,
@@ -950,14 +996,14 @@ function makeOperations(db: DatabaseSync) {
         before === undefined ? [Number.MAX_SAFE_INTEGER, 0, 0] : readRecordCursor(before);
       const place = (agent: 0 | 1) =>
         `SELECT m.created_at AS at, ${agent} AS agent, m.id FROM ${agent ? "agent_messages" : "messages"} m
-         WHERE ${visible} AND m.subject_id = ?`;
+         WHERE ${visible} AND m.subject_id = ?
+           AND ${agent ? "'agent'" : "m.role"} IN (SELECT value FROM json_each(?))`;
+      const wanted = [sideChatId ?? null, subjectId, JSON.stringify(roles)];
       const rows = all(
         `SELECT * FROM (${place(0)} UNION ALL ${place(1)}) WHERE (at, agent, id) < (?, ?, ?)
          ORDER BY at DESC, agent DESC, id DESC LIMIT ?`,
-        sideChatId ?? null,
-        subjectId,
-        sideChatId ?? null,
-        subjectId,
+        ...wanted,
+        ...wanted,
         ...cursor,
         limit + 1,
       );
@@ -984,6 +1030,20 @@ function makeOperations(db: DatabaseSync) {
         id,
         sideChatId ?? null,
       ).map((row) => decodeAgentMessage(row))[0],
+    dialogueMessage: (id: number, sideChatId?: string) =>
+      all(
+        `SELECT ${messageColumns} FROM messages m WHERE m.id = ? AND ${visible}`,
+        id,
+        sideChatId ?? null,
+      ).map((row) => decodeMessage(row))[0],
+    subjectIds: (scope: ChatScope): readonly string[] =>
+      all(
+        `SELECT s.id FROM ${joined} WHERE ${inMemory}
+         UNION SELECT s.id FROM agent_messages m JOIN subjects s ON s.id = m.subject_id
+         WHERE ${inMemory}`,
+        ...memoryOf(scope),
+        ...memoryOf(scope),
+      ).map(({ id }) => String(id)),
     sentMessage: (ref: string, sideChatId?: string) =>
       all(
         `SELECT ${agentMessageColumns} FROM agent_messages m
@@ -1137,7 +1197,14 @@ const failure = (operation: string) => (cause: unknown) =>
     message: cause instanceof Error ? cause.message : String(cause),
   });
 
-export const makeChatMemoryStorageLive = (stateDirectory: string) =>
+/** Each query is a process with its own copy of the rows. More of them have to wait. */
+const QUERIES_AT_ONCE = 2;
+
+export const makeChatMemoryStorageLive = (
+  stateDirectory: string,
+  /** Runs queries: the program that runs Cake, as Node. */
+  { node = process.execPath }: { readonly node?: string } = {},
+) =>
   Layer.effect(
     ChatMemoryStorage,
     Effect.gen(function* () {
@@ -1175,6 +1242,7 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
             : Effect.fail(
                 opened._tag === "Failure" ? opened.failure : failure(name)("Unavailable"),
               );
+      const queries = yield* Semaphore.make(QUERIES_AT_ONCE);
       const changed = yield* PubSub.unbounded<string>();
       /** Reports the chats whose transcript the write can have changed. */
       const writing = <A>(write: Result<A>, chatIds: (result: A) => readonly string[]) =>
@@ -1238,6 +1306,17 @@ export const makeChatMemoryStorageLive = (stateDirectory: string) =>
         subjectRecords: effect("subjectRecords"),
         searchAgentMessages: effect("searchAgentMessages"),
         agentMessage: effect("agentMessage"),
+        dialogueMessage: effect("dialogueMessage"),
+        subjectIds: effect("subjectIds"),
+        query: (scope, request) =>
+          opened._tag === "Failure"
+            ? Effect.fail(opened.failure)
+            : queries.withPermits(1)(
+                runMemorySql(node, join(stateDirectory, CHAT_MEMORY_DATABASE), {
+                  ...request,
+                  rows: queryRows(scope, request.exceptTurnIds),
+                }),
+              ),
         sentMessage: effect("sentMessage"),
         agentTitle: effect("agentTitle"),
         undiscussedSubjects: effect("undiscussedSubjects"),

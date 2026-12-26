@@ -92,6 +92,7 @@ export const ChatSourceSetup = Schema.Struct({
 export interface ChatSourceSetup extends Schema.Schema.Type<typeof ChatSourceSetup> {}
 
 export const ChatMessage = Schema.Struct({
+  id: Schema.Int,
   /**
    * Names the message in its chat, however often it is saved. A user message uses its turn ID,
    * because it is saved before the session has given it an ID of its own.
@@ -116,7 +117,7 @@ export const ChatMessage = Schema.Struct({
 });
 export interface ChatMessage extends Schema.Schema.Type<typeof ChatMessage> {}
 
-export interface ChatMessageSave extends Omit<ChatMessage, "subjectId"> {
+export interface ChatMessageSave extends Omit<ChatMessage, "id" | "subjectId"> {
   readonly subject:
     | ChatSubjectTarget
     /** Where the rest of its turn is by now, which the agent may have moved. */

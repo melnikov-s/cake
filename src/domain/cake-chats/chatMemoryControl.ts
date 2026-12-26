@@ -35,6 +35,7 @@ export function makeChatMemoryControl({
     promoteTopic: (input, signal) => run(filing.promoteTopic(context(), input), { signal }),
     search: (input, signal) => run(recall.search(context(), input), { signal }),
     discussed: (input, signal) => run(recall.discussed(context(), input), { signal }),
+    query: (input, signal) => run(recall.query(context(), input), { signal }),
     read: (input, signal) => run(recall.read(context(), input), { signal }),
     todoForSession: (workspacePath, signal) =>
       run(filing.todoForSession(context(), workspacePath), { signal }),

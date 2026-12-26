@@ -1,4 +1,5 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
+import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,11 @@ import {
   makeChatMemoryStorageLive,
   type ChatScope,
 } from "../../../src/services/storage/ChatMemoryStorage";
+
+/** The program that runs Cake's queries. This Node may be too old to lock a database. */
+export const electronAsNode = Schema.decodeUnknownSync(Schema.String)(
+  createRequire(import.meta.url)("electron"),
+);
 
 export const project = "/work/cake";
 export const otherProject = "/work/bakery";
@@ -68,7 +74,11 @@ export const withPermanentChats = <A, E, R>(
           reason: scope.sideChatId ? "fork" : "first",
         });
       return yield* use;
-    }).pipe(Effect.provide(Layer.merge(application, makeChatMemoryStorageLive(directory))));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(application, makeChatMemoryStorageLive(directory, { node: electronAsNode })),
+      ),
+    );
   }).pipe(Effect.scoped);
 
 const sessionOf = ({ chatId, sideChatId }: ChatScope) => {

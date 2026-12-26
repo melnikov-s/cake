@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
+import type { MemorySearchResult } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import type { ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
@@ -25,6 +26,8 @@ const from = (scope: ChatScope, ...turnIds: string[]): recall.RecallContext => (
 });
 const titles = (subjects: readonly { readonly title: string }[]) =>
   subjects.map(({ title }) => title);
+const matchesOf = (subjects: MemorySearchResult["subjects"]) =>
+  subjects.flatMap(({ matches }) => matches);
 const failure = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.flip,
@@ -47,14 +50,14 @@ describe("finding past dialogue", () => {
         yield* everywhere;
         const searched = Effect.fnUntraced(function* (scope: ChatScope, named?: string) {
           const input = named ? { project: named } : {};
-          const { matches, subjects, searched } = yield* recall.search(from(scope), {
+          const { subjects, searched } = yield* recall.search(from(scope), {
             query: "toolbar",
             ...input,
           });
           const days = yield* recall.discussed(from(scope), { on: "yesterday", ...input });
           expect(days.searched).toBe(searched);
           expect(titles(days.subjects)).toEqual(titles(subjects));
-          return matches.map(({ excerpt, chat }) => [excerpt.replace(/[^a-z ]/gi, ""), chat]);
+          return matchesOf(subjects).map(({ excerpt, chat }) => [excerpt, chat]);
         });
         expect(yield* searched(chat)).toEqual([["cake toolbar", undefined]]);
         for (const named of ["Bakery", "bakery", otherProject, otherChat.chatId])
@@ -81,11 +84,11 @@ describe("finding past dialogue", () => {
           for (const choice of ['"Cake" (/work/cake)', '"Bakery" (/work/bakery)', "cake-chat"])
             expect(message).toContain(choice);
         // In a Project Chat a subject says which project it is.
-        const { matches } = yield* recall.search(from(chat), {
+        const { subjects } = yield* recall.search(from(chat), {
           query: "toolbar",
           subjectId: "topic-bakery",
         });
-        expect(matches).toHaveLength(1);
+        expect(matchesOf(subjects)).toHaveLength(1);
       }),
     ),
   );
@@ -95,19 +98,27 @@ describe("finding past dialogue", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(at("2026-12-23T12:00:00-05:00"));
         const day = (date: string) => at(`${date}T12:00:00-05:00`);
-        yield* ask(chat, "t1", day("2026-12-01"), { text: "toolbar", subject: topicNamed("a") });
-        yield* ask(chat, "t2", day("2026-12-20"), { text: "toolbar", subject: topicNamed("b") });
+        yield* ask(chat, "t1", day("2026-12-01"), {
+          text: "old toolbar",
+          subject: topicNamed("a"),
+        });
+        yield* ask(chat, "t2", day("2026-12-20"), {
+          text: "new toolbar",
+          subject: topicNamed("b"),
+        });
         yield* ask(chat, "t3", day("2026-12-23"), { text: "what about the toolbar?" });
         const found = Effect.fnUntraced(function* (input: object) {
-          const { matches } = yield* recall.search(from(chat, "t3"), {
+          const { subjects } = yield* recall.search(from(chat, "t3"), {
             query: "toolbar",
             ...input,
           });
-          return matches.map(({ turnId }) => turnId).toSorted();
+          return matchesOf(subjects)
+            .map(({ excerpt }) => excerpt)
+            .toSorted();
         });
-        expect(yield* found({})).toEqual(["t1", "t2"]);
-        expect(yield* found({ subjectId: "topic-a" })).toEqual(["t1"]);
-        expect(yield* found({ from: "2026-12-15" })).toEqual(["t2"]);
+        expect(yield* found({})).toEqual(["new toolbar", "old toolbar"]);
+        expect(yield* found({ subjectId: "topic-a" })).toEqual(["old toolbar"]);
+        expect(yield* found({ from: "2026-12-15" })).toEqual(["new toolbar"]);
         expect(yield* found({ on: "2026-12-02" })).toEqual([]);
         expect(yield* failure(found({ subjectId: "topic-none" }))).toContain("topic-none");
       }),
@@ -182,9 +193,10 @@ describe("reading a subject", () => {
   it.effect("cuts long messages and loses none between pages", () =>
     withPermanentChats(
       Effect.gen(function* () {
-        for (let index = 0; index < 6; index++)
+        const letters = [..."abcdefghijkl"];
+        for (const [index, letter] of letters.entries())
           yield* ask(chat, `t${index}`, index, {
-            text: `${index}${"x".repeat(9_999)}`,
+            text: `${letter}${"x".repeat(9_999)}`,
             subject: topicNamed("long"),
           });
         const seen: string[] = [];
@@ -194,7 +206,7 @@ describe("reading a subject", () => {
             subjectId: "topic-long",
             ...(before ? { before } : null),
           });
-          expect(page.messages.length).toBeLessThan(6);
+          expect(page.messages.length).toBeLessThan(letters.length);
           for (const { text, totalChars } of page.messages) {
             expect(text.length).toBeLessThan(totalChars ?? 0);
             expect(totalChars).toBe(10_000);
@@ -202,7 +214,7 @@ describe("reading a subject", () => {
           seen.unshift(...page.messages.map(({ text }) => text[0] ?? ""));
           before = page.before;
         } while (before);
-        expect(seen).toEqual(["0", "1", "2", "3", "4", "5"]);
+        expect(seen).toEqual(letters);
       }),
     ),
   );
@@ -231,6 +243,133 @@ describe("reading a subject", () => {
         expect(yield* read(sideChat)).toEqual(["t1", "s1"]);
         expect(yield* read(chat)).toEqual(["t1"]);
         expect(yield* read(cakeChat)).toEqual(["t1"]);
+      }),
+    ),
+  );
+});
+
+describe("searching precisely", () => {
+  it.effect("requires phrases and +words, leaves out -words, and says how it read them", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        for (const [index, text] of [
+          "Build an iOS app",
+          "This app has no iOS version",
+          "The app is slow",
+          "An iOS app for Android users",
+        ].entries())
+          yield* ask(chat, `t${index}`, index, { text, subject: topicNamed("apps") });
+        const found = Effect.fnUntraced(function* (query: string) {
+          const result = yield* recall.search(from(chat), { query });
+          return matchesOf(result.subjects)
+            .map(({ id }) => id)
+            .toSorted();
+        });
+        expect(yield* found("iOS app")).toHaveLength(4);
+        expect(yield* found('"iOS app"')).toEqual(["m1", "m4"]);
+        expect(yield* found("+ios app")).toEqual(["m1", "m2", "m4"]);
+        expect(yield* found('"iOS app" -android')).toEqual(["m1"]);
+        expect(yield* found("vers*")).toEqual(["m2"]);
+        expect(yield* recall.search(from(chat), { query: '"iOS app" -android' })).toMatchObject({
+          required: ["ios app"],
+          excluded: ["android"],
+        });
+        expect(yield* failure(found("-android"))).toContain("Add a word");
+        expect(yield* failure(found("?!"))).toContain("no words");
+      }),
+    ),
+  );
+
+  it.effect("finds only what the user said, or only what the assistant said", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        yield* ask(chat, "t1", 1, { text: "toolbar please", subject: topicNamed("a") });
+        yield* answer(chat, "t1", 2, { text: "toolbar done" });
+        const said = Effect.fnUntraced(function* (
+          roles?: readonly ["user"] | readonly ["assistant"],
+        ) {
+          const input = roles ? { roles } : {};
+          const { subjects } = yield* recall.search(from(chat), { query: "toolbar", ...input });
+          const page = yield* recall.read(from(chat), { subjectId: "topic-a", ...input });
+          expect(page.messages.map(({ role }) => role)).toEqual(
+            matchesOf(subjects)
+              .map(({ role }) => role)
+              .toSorted()
+              .toReversed(),
+          );
+          return page.messages.map(({ role }) => role);
+        });
+        expect(yield* said()).toEqual(["user", "assistant"]);
+        expect(yield* said(["user"])).toEqual(["user"]);
+        expect(yield* said(["assistant"])).toEqual(["assistant"]);
+      }),
+    ),
+  );
+
+  it.effect("lists messages that say the same once", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        for (const turn of [1, 2, 3])
+          yield* ask(chat, `t${turn}`, turn, {
+            text: turn === 2 ? "The build  is\nred" : "The build is red",
+            subject: topicNamed("a"),
+          });
+        yield* ask(chat, "t4", 4, { text: "The build is green" });
+        const { subjects } = yield* recall.search(from(chat), { query: "build" });
+        const repeats = matchesOf(subjects).map(({ repeats = 0 }) => repeats);
+        expect(repeats.toSorted()).toEqual([0, 2]);
+      }),
+    ),
+  );
+});
+
+describe("reading one message", () => {
+  it.effect("continues through a long message into what was attached to it", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const text = "x".repeat(300);
+        const attached = "Comment on “the header”: too tall";
+        yield* ask(chat, "t1", 1, { text, attached, messageId: "e1", subject: topicNamed("a") });
+        yield* ask(chat, "t2", 2, { text: "something else" });
+        const read = (offset: number, maxChars: number) =>
+          recall.read(from(chat), { messageId: "m1", offset, maxChars });
+        const whole = yield* read(0, 1_000);
+        expect(whole).toMatchObject({
+          subject: { id: "topic-a" },
+          messages: [
+            {
+              id: "m1",
+              text,
+              attached,
+              turnId: "t1",
+              ref: `cake://session/${encodeURIComponent(chat.chatId)}?message=e1`,
+            },
+          ],
+        });
+        expect(whole.messages).toHaveLength(1);
+        expect(whole).not.toHaveProperty("nextOffset");
+        const seen: string[] = [];
+        let offset: number | undefined = 0;
+        while (offset !== undefined) {
+          const page: Effect.Success<ReturnType<typeof read>> = yield* read(offset, 90);
+          for (const message of page.messages)
+            seen.push(message.text, message.role === "agent" ? "" : (message.attached ?? ""));
+          offset = page.nextOffset;
+        }
+        expect(seen.join("")).toBe(text + attached);
+      }),
+    ),
+  );
+
+  it.effect("does not open a side chat's message for others", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        yield* ask(sideChat, "s1", 1, { text: "aside", subject: topicNamed("a") });
+        const read = (scope: ChatScope) => recall.read(from(scope), { messageId: "m1" });
+        expect((yield* read(sideChat)).messages).toMatchObject([{ text: "aside" }]);
+        for (const scope of [chat, cakeChat, otherChat])
+          expect(yield* failure(read(scope))).toBe("There is no message m1");
+        expect(yield* failure(recall.read(from(chat), { messageId: "a1" }))).toContain("a1");
       }),
     ),
   );

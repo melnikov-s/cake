@@ -205,13 +205,36 @@ from the chat's scope and its executing turn IDs.
 
 - `memory.set-subject` files the executing user message. `todos.create`, `todos.promote-topic` and
   starting work on a to-do file it too.
-- `memory.search`, `memory.discussed` and `memory.read` default to the Project Chat's own project.
-  Global Cake Chat must name one. Days are local to the user's time zone, so a day can last 23 or
-  25 hours.
-- `memory.search` lists messages between agents apart from the dialogue, at most 5 unless
-  `agentsOnly` asks for them, so that long reports never push out the user's words. `memory.read`
-  shows both in order. It cuts a message between agents at 1,500 characters;
-  `memory.read {agentMessageId}` has the rest, also after the original is gone.
+- `memory.search`, `memory.query`, `memory.discussed` and `memory.read` default to the Project
+  Chat's own project. Global Cake Chat must name one. Days are local to the user's time zone, so a
+  day can last 23 or 25 hours.
+- `textSearch` turns a search into an FTS5 expression: words, `"phrases"`, `+required`,
+  `-excluded` and `begin*`. Everything else is text, so no search is a syntax error.
+- `memory.search` lists at most 5 messages between agents, unless `roles` asks only for them, so that
+  long reports never push out the user's words. A match is one line with a short message ID.
+  `memory.read {messageId}` has the whole message, also after the original is gone.
+- Messages that say the same are shown once, with how often. Withheld texts are empty, so all
+  notices about one agent's withheld reports count as the same.
+- `memory-result-text.ts` writes these results as lines instead of JSON. What someone said is
+  indented or escaped, so that no message can pretend to be another one.
+
+`memory.query` runs an agent's own SELECT. The database holds every chat, so the SQL never
+runs on it:
+
+1. `chatMemorySql.ts` starts `chat-memory-sql-program.ts` in a process of its own, with Electron as
+   Node and an empty environment.
+2. The program opens the database read-only and copies the rows of `queryRows` to a new database in
+   memory. `queryRows` uses `inMemory`, the condition of every search, and leaves out withheld texts.
+   Then it closes the real database.
+3. It locks the copy. `limits.attach = 0` leaves no way to another file, the authorizer allows only
+   what a SELECT needs, and `query_only` and `hard_heap_limit` are set before that.
+4. Only then does it compile the agent's SQL.
+
+Tables and columns come from `memoryTables`, which also writes the operation's help. A
+result ends at 200 rows or `maxChars`, and says so. Cake kills the process after 10 seconds or when
+the call is cancelled; if Cake is gone, the process ends itself. Two queries run at once. A query
+needs Node 24.10 or later for the authorizer, and is refused on an older one.
+
 - `sessions.read` with a message ref reads the session behind it through its integration, with tool
   calls and reasoning on request. If that session is gone or was imported, it returns the saved
   dialogue and says so. `sessionTranscripts.ts` serves it for every session, not only for chats.

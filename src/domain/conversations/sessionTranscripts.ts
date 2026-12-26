@@ -270,9 +270,7 @@ const findChatSession = Effect.fn("SessionTranscripts.findChatSession")(function
       messageId &&
       (!sourceSessionId || (saved && !isVisible(saved.sideChatId, reader)))
     )
-      return yield* fail(
-        "No saved message has this ref. Use one from memory.read or memory.search",
-      );
+      return yield* fail("No saved message has this ref. Use one from memory.read {messageId}");
     const source = sourceSessionId
       ? yield* memory.source(sourceSessionId)
       : address

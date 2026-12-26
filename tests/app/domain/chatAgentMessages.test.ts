@@ -18,6 +18,7 @@ import {
   rememberReceived,
 } from "../../../src/domain/cake-chats/chatAgentMessages";
 import { baselineSubjects } from "../../../src/domain/cake-chats/chatMemory";
+import type { MemorySearchResult } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
@@ -266,6 +267,25 @@ describe("what other agents say to a permanent chat", () => {
             text: "",
           },
         ]);
+        // Later notices about the same withheld report say nothing new.
+        const notice = page.messages[0];
+        const memory = yield* ChatMemoryStorage;
+        const [saved] = (yield* memory.subjectRecords({ subjectId: id, limit: 1 })).records;
+        if (saved?._tag !== "Agent") throw new Error("The notice is missing");
+        const { id: _, subjectId, ...again } = saved.message;
+        yield* memory.saveAgentMessages(
+          [1, 2, 3].map((turn) => ({
+            ...again,
+            key: `again-${turn}`,
+            createdAt: again.createdAt + turn * 60_000,
+            otherwise: { _tag: "Todo", id: subjectId, chatId: chat.chatId } as const,
+          })),
+        );
+        const { messages } = yield* recall.read(context, { subjectId: id });
+        expect(messages).toMatchObject([
+          { ref: original, at: "Wed 2026-12-23 10:03", missing: "withheld", repeats: 3 },
+        ]);
+        expect(messages[0]?.id).not.toBe(notice?.id);
       }),
     ),
   );
@@ -297,12 +317,12 @@ describe("what other agents say to a permanent chat", () => {
         ]);
         const [, , row] = messages;
         if (row?.role !== "agent") throw new Error("The report is missing");
-        expect(row.text.length).toBe(1_500);
+        expect(row.text.length).toBe(600);
         let whole = "";
         let offset: number | undefined = 0;
         while (offset !== undefined) {
           const page: Effect.Success<ReturnType<typeof recall.read>> = yield* recall.read(context, {
-            agentMessageId: row.agentMessageId,
+            messageId: row.id,
             offset,
           });
           expect(page.messages).toMatchObject([{ role: "agent", totalChars: report.length }]);
@@ -331,23 +351,31 @@ describe("what other agents say to a permanent chat", () => {
               metadata({ messageId: `2b7e6c1a-0000-4000-8000-00000000010${turn}` }),
             ),
           });
+        const roles = ({ subjects }: MemorySearchResult) =>
+          Object.fromEntries(
+            Object.entries(
+              Object.groupBy(
+                subjects.flatMap(({ matches }) => matches),
+                ({ role }) => role,
+              ),
+            ).map(([role, matches]) => [role, matches?.length]),
+          );
         const both = yield* recall.search(context, { query: "toolbar", limit: 3 });
-        expect(both.matches.map(({ role }) => role)).toEqual(["user", "user", "user"]);
-        expect(both.agentMatches).toHaveLength(3);
+        expect(roles(both)).toEqual({ user: 3, agent: 3 });
+        expect(both.more).toBe(true);
         const wide = yield* recall.search(context, { query: "toolbar" });
-        expect(wide.agentMatches).toHaveLength(5);
+        expect(roles(wide)).toEqual({ user: 3, agent: 5 });
         const phrase = yield* recall.search(context, {
           query: "misaligned baseline",
-          agentsOnly: true,
+          roles: ["agent"],
         });
-        expect(phrase.matches).toEqual([]);
-        expect(phrase.agentMatches).toHaveLength(8);
-        expect(phrase.agentMatches?.[0]).toMatchObject({
+        expect(roles(phrase)).toEqual({ agent: 8 });
+        expect(phrase.more).toBeUndefined();
+        expect(phrase.subjects).toMatchObject([{ id, title: "Fix toolbar" }]);
+        expect(phrase.subjects[0]?.matches[0]).toMatchObject({
           role: "agent",
           from: { title: "Toolbar worker" },
-          subjectId: id,
         });
-        expect(phrase.subjects).toMatchObject([{ id, title: "Fix toolbar" }]);
       }),
     ),
   );

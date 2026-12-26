@@ -8,6 +8,8 @@ import { MessageListResult } from "../conversations/message-reference";
 import type { JsonValue } from "../serialization/json-contract";
 import { IntegrationOption } from "../models/integration-model-data";
 import { SettingsListOutput } from "../application/settings-catalog";
+import { memoryResultText } from "../cake-chats/memory-result-text";
+import { cell, row, type Cell } from "./text-table";
 
 export const compactDiscoveryGuidance =
   "Text uses tab-separated metadata rows: 1/0 booleans, - absent. Cells with tabs/newlines/quotes/backslashes are JSON-quoted. next=N continues with offset; after=ID with after. Declared structured results stay unchanged.";
@@ -130,17 +132,6 @@ const automationHistory = Schema.Struct({
 const settingsList = Schema.Struct({ value: SettingsListOutput });
 const error = Schema.Struct({ ok: Schema.Literal(false) });
 
-type Cell = string | number | boolean | undefined | null;
-
-/** Keep exact routing strings lossless and every record on one physical line. */
-function cell(value: Cell): string {
-  if (value === undefined || value === null) return "-";
-  if (value === true) return "1";
-  if (value === false) return "0";
-  const text = String(value);
-  return /[\t\r\n"\\]/.test(text) || text === "" || text === "-" ? JSON.stringify(text) : text;
-}
-
 /** Setting values stay literal: true/false and null, objects as compact JSON. */
 function valueCell(value: JsonValue | undefined): string {
   if (value === undefined) return "-";
@@ -148,7 +139,6 @@ function valueCell(value: JsonValue | undefined): string {
   return JSON.stringify(value);
 }
 
-const row = (cells: readonly Cell[]) => cells.map(cell).join("\t");
 const heading = (noun: string, result: { total: number; nextOffset: number | null }) =>
   `${result.total} ${noun}${result.nextOffset === null ? "" : `; next=${result.nextOffset}`}`;
 const table = (header: string, columns: readonly string[], rows: readonly (readonly Cell[])[]) =>
@@ -362,6 +352,6 @@ export function discoveryResultText(command: string, value: JsonValue): string |
       ].join("\n");
     }
     default:
-      return undefined;
+      return memoryResultText(command, value);
   }
 }

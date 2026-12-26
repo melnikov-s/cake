@@ -219,6 +219,7 @@ const evidence = new Set([
   "messages.read",
   "memory.read",
   "memory.search",
+  "memory.query",
   "memory.discussed",
   "sessions.read",
 ]);

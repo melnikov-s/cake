@@ -210,8 +210,11 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
         ).toMatchObject({ title: "Toolbar icon spacing" });
         expect(yield* said("topic-start")).toEqual([]);
         expect(yield* invoke("memory.search", { query: "toolbar" })).toMatchObject({
-          matches: [{ turnId: "t0" }],
+          subjects: [{ id: "topic-old", matches: [{ role: "user", excerpt: "toolbar history" }] }],
         });
+        expect(
+          yield* invoke("memory.query", { sql: "SELECT text, role FROM messages ORDER BY rowid" }),
+        ).toMatchObject({ columns: ["text", "role"], rows: [["toolbar history", "user"]] });
         expect(yield* invoke("memory.discussed", { to: "today" })).toMatchObject({
           subjects: [{ title: "Toolbar icon spacing" }, { title: "Topic old" }],
         });
