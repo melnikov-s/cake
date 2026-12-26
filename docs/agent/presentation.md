@@ -14,6 +14,7 @@ Sessions: [title](cake://session/id). Reports: exact original ref labeled "Full 
 Subagent links use the public parent/handle and exact original message when available. If only a public conversation ref exists, use it without inventing a message.
 messages.present explicitly shows a source without rereading; source expansion is not model inspection. Incoming report cards need no recap or relay.
 artifacts.present shows existing content; do not regenerate it. Presentation is not inspection.
+A result with shown:false was not displayed: the call had no conversation row. Do not tell the user it is visible.
 Permanent chats can present accessible cross-session references, linking as needed; Project Sessions need an effective link first. Repeated presentation adds an inline surface, not a source revision. Widgets use live lineage state even with pinned source.
 
 ## New visual output

@@ -89,7 +89,7 @@ async function fixture() {
 }
 
 describe("skill-supplied widget templates", () => {
-  it("instantiates in a permanent chat without a Pi transcript host or assistant-entry pointer", async () => {
+  it("instantiates for a call without a conversation, and says that nothing was shown", async () => {
     const f = await fixture();
     const registry = new CakeOperationRegistry(
       createCakeArtifactOperations(undefined, {
@@ -115,7 +115,11 @@ describe("skill-supplied widget templates", () => {
         runtime: { sessionId: "project-chat:fixture" },
       },
     );
-    expect(result.json).toMatchObject({ artifactId: "durable-document", artifactRevision: 1 });
+    expect(result.json).toMatchObject({
+      artifactId: "durable-document",
+      artifactRevision: 1,
+      shown: false,
+    });
     expect(f.appendEntry).not.toHaveBeenCalled();
     expect(f.records[0]?.artifact.sessionId).toBe("project-chat:fixture");
     expect(f.records[0]?.state).toEqual({ expectedVersion: 0, value: { elements: [] } });

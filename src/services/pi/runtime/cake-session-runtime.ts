@@ -862,6 +862,7 @@ export async function createCakeSessionRuntime(
       {
         signal,
         toolCallId: `cake-tool:${crypto.randomUUID()}`,
+        withoutRow: true,
         runtime: projectCakeOperationRuntime(
           session,
           `cake-operation-${command}`,

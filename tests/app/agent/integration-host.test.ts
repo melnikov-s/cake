@@ -500,7 +500,7 @@ it.effect("keeps working for integrations that only use execute, without cards o
           command: "html.present",
           input: { id: "visual", title: "Visual", html: "<p>Hi</p>" },
         }),
-      ).toMatchObject({ command: "html.present", result: { lineageId: "visual" } });
+      ).toMatchObject({ command: "html.present", result: { lineageId: "visual", shown: false } });
       expect(persisted).toHaveLength(1);
       const asked = cake.execute({ command: "interview.open", input: { request: question } });
       answer.resolve({ answer: "yes" });

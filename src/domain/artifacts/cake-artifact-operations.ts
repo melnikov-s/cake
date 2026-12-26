@@ -3,6 +3,7 @@ import type { CakeArtifactOperationOptions } from "../../contracts/artifacts/art
 import type {
   CakeCardOrigin,
   CakeOperationHost,
+  CakeOperationRuntime,
 } from "../../contracts/agent/cake-operation-context";
 import { editText } from "../../services/pi/edit-text";
 import { createCakeArtifactStateOperations } from "./cake-artifact-state-operations";
@@ -252,12 +253,29 @@ function assertPrototypeKept(current: { language: string; source: string }, next
 const stableReference = (value: string) =>
   value.startsWith("cake://artifact/") ? value : `cake://artifact/${value}`;
 
+const notShown = {
+  shown: false as const,
+  notice:
+    "Not shown to the user: this call is not part of a conversation. An agent can show the artifact in its own conversation with artifacts.present.",
+};
+const savedNotShown = {
+  shown: false as const,
+  notice:
+    "The artifact was saved, but not shown to the user: this call is not part of a conversation. The user can open it in the artifact library, and an agent can show it in its own conversation with artifacts.present.",
+};
+/** `shown` is set only when a call that presents an artifact had nowhere to show it. */
+const presentedArtifactSchema = Schema.Struct({
+  ...ArtifactProjectionMetadata.fields,
+  shown: Schema.optionalKey(Schema.Literal(false)),
+  notice: Schema.optionalKey(Schema.String),
+});
+
 export const linkedArtifactSystemGuidance =
   "This session has linked artifacts. Use artifacts.list to inspect them when relevant.";
 
 export function createCakeArtifactOperations(
-  // Regular Pi persists custom pointers; Durable persists the successful tool result itself.
-  pi: CakeOperationHost | undefined,
+  /** Keeps what each call showed. Without one, nothing can appear, and results say so. */
+  host: CakeOperationHost | undefined,
   options: CakeArtifactOperationOptions,
 ): CakeOperationDefinition[] {
   const persist = async (
@@ -272,13 +290,23 @@ export function createCakeArtifactOperations(
       ? options.persistArtifact(artifact)
       : options.persistArtifact(artifact, stagedState);
   };
-  const appendPointer = async (
+  /** Where the caller's conversation shows the artifact, if it can. */
+  const conversationRow = (context: CakeOperationExecutionContext): CakeCardOrigin | undefined => {
+    if (!host || context.withoutRow) return undefined;
+    const origin = host.origin?.(context.toolCallId);
+    if (origin) return origin;
+    const assistantEntryId = runtimeContext(context).entryId;
+    if (!assistantEntryId)
+      throw new Error("Artifact creation requires an originating assistant message");
+    return { assistantEntryId, toolCallId: context.toolCallId };
+  };
+  const show = async (
     record: ArtifactRecord,
-    origin: CakeCardOrigin,
+    origin: CakeCardOrigin | undefined,
     presentation?: "selected-revision",
   ) => {
-    if (!pi) throw new Error("Artifact publication requires a transcript host");
-    await pi.appendEntry(
+    if (!host || !origin) return;
+    await host.appendEntry(
       "cake.artifact/v1",
       Schema.decodeUnknownSync(artifactPointerSchema)({
         protocol: "cake.artifact/v1",
@@ -294,14 +322,8 @@ export function createCakeArtifactOperations(
       }),
     );
   };
-  const pointerOrigin = (context: CakeOperationExecutionContext): CakeCardOrigin => {
-    const origin = pi?.origin?.(context.toolCallId);
-    if (origin) return origin;
-    const assistantEntryId = runtimeContext(context).entryId;
-    if (!assistantEntryId)
-      throw new Error("Artifact creation requires an originating assistant message");
-    return { assistantEntryId, toolCallId: context.toolCallId };
-  };
+  const widgetParent = (runtime: CakeOperationRuntime) =>
+    options.widgetsFromBriefOnly ? undefined : widgetConversationFromOperation(runtime);
   const resolveArtifact = async (reference: string) => {
     if (!options.resolveArtifact) throw new Error("Artifact resolution is unavailable");
     return options.resolveArtifact(stableReference(reference));
@@ -318,7 +340,7 @@ export function createCakeArtifactOperations(
           persist,
         )
       : undefined;
-  const publishedWidget = (record: ArtifactRecord) => {
+  const publishedWidget = (record: ArtifactRecord, origin: CakeCardOrigin | undefined) => {
     const exactRef = `cake://artifact/${record.artifact.id}@r${record.artifact.revision}`;
     return {
       artifactId: record.artifact.id,
@@ -326,11 +348,12 @@ export function createCakeArtifactOperations(
       exactRef,
       digest: record.digest,
       previewEvidence: retainedWidgetPreviewEvidence(exactRef),
+      ...(origin ? null : savedNotShown),
     };
   };
 
-  if (pi?.on && options.hasLinkedArtifacts)
-    pi.on("before_agent_start", async (event) => {
+  if (host?.on && options.hasLinkedArtifacts)
+    host.on("before_agent_start", async (event) => {
       if (!(await options.hasLinkedArtifacts!())) return;
       return { systemPrompt: `${event.systemPrompt}\n\n${linkedArtifactSystemGuidance}` };
     });
@@ -349,7 +372,7 @@ export function createCakeArtifactOperations(
         "Already shown inline; artifacts.present shows it again. Inspect every alternative's rendered pixels before visual claims. Static HTML has no retained preview; disclose missing checks as published, visually unverified.",
       ],
       inputSchema: htmlPresentSchema,
-      outputSchema: ArtifactProjectionMetadata,
+      outputSchema: presentedArtifactSchema,
       examples: [
         {
           input: {
@@ -365,7 +388,7 @@ export function createCakeArtifactOperations(
       async execute(input, context) {
         const draft = Schema.decodeUnknownSync(htmlPresentSchema)(input);
         const sessionId = runtimeContext(context).sessionId;
-        const origin = pi ? pointerOrigin(context) : undefined;
+        const origin = conversationRow(context);
         if (context.signal.aborted) throw new Error("HTML presentation was cancelled");
         const record = await persist(
           {
@@ -388,8 +411,8 @@ export function createCakeArtifactOperations(
         const resolved = await resolveArtifact(
           `cake://artifact/${record.artifact.id}@r${record.artifact.revision}`,
         );
-        if (origin) await appendPointer(record, origin);
-        return resolved.metadata;
+        await show(record, origin);
+        return origin ? resolved.metadata : { ...resolved.metadata, ...savedNotShown };
       },
     },
     {
@@ -477,19 +500,19 @@ export function createCakeArtifactOperations(
         "User display is not agent inspection. preview is initial state; live pixels need screenshot with revision/state.",
       ],
       inputSchema: artifactResolveSchema,
-      outputSchema: ArtifactProjectionMetadata,
+      outputSchema: presentedArtifactSchema,
       examples: [{ input: { reference: "cake://artifact/architecture-map" } }],
       result: "Selected exact-revision metadata; the artifact renders inline in the conversation.",
       async execute(input, context) {
         // SAFETY: CakeOperationRegistry parsed input with artifactResolveSchema.
         const { reference } = input as typeof artifactResolveSchema.Type;
-        const origin = pi ? pointerOrigin(context) : undefined;
+        const origin = conversationRow(context);
         const resolved = options.resolveArtifactForPresentation
           ? await options.resolveArtifactForPresentation(stableReference(reference))
           : await resolveArtifact(reference);
         if (context.signal.aborted) throw new Error("Artifact presentation was cancelled");
-        if (origin) await appendPointer(resolved.record, origin, "selected-revision");
-        return resolved.metadata;
+        await show(resolved.record, origin, "selected-revision");
+        return origin ? resolved.metadata : { ...resolved.metadata, ...notShown };
       },
     },
     {
@@ -555,6 +578,7 @@ export function createCakeArtifactOperations(
       async execute(input, context) {
         // SAFETY: CakeOperationRegistry parsed input with artifactCreateSchema.
         const draft = (input as typeof artifactCreateSchema.Type).artifact;
+        const origin = conversationRow(context);
         const sessionId = runtimeContext(context).sessionId;
         let artifact: CakeArtifactV1;
         if (draft.kind === "file") {
@@ -583,8 +607,9 @@ export function createCakeArtifactOperations(
         if (draft.description !== undefined)
           artifact = { ...artifact, description: draft.description };
         const record = await persist(artifact, sessionId);
-        await appendPointer(record, pointerOrigin(context));
-        return (await resolveArtifact(`cake://artifact/${record.artifact.id}@r1`)).metadata;
+        await show(record, origin);
+        const { metadata } = await resolveArtifact(`cake://artifact/${record.artifact.id}@r1`);
+        return origin ? metadata : { ...metadata, ...savedNotShown };
       },
     },
     {
@@ -611,6 +636,7 @@ export function createCakeArtifactOperations(
       async execute(input, context) {
         // SAFETY: CakeOperationRegistry parsed input with artifactUpdateSchema.
         const update = input as typeof artifactUpdateSchema.Type;
+        const origin = conversationRow(context);
         const resolved = await resolveArtifact(update.lineageId);
         const current = resolved.record;
         if (current.artifact.revision !== update.expectedRevision)
@@ -641,10 +667,11 @@ export function createCakeArtifactOperations(
         if (update.description !== undefined)
           artifact = { ...artifact, description: update.description };
         const record = await persist(artifact, sessionId);
-        await appendPointer(record, pointerOrigin(context));
-        return (
-          await resolveArtifact(`cake://artifact/${record.artifact.id}@r${artifact.revision}`)
-        ).metadata;
+        await show(record, origin);
+        const { metadata } = await resolveArtifact(
+          `cake://artifact/${record.artifact.id}@r${artifact.revision}`,
+        );
+        return origin ? metadata : { ...metadata, ...savedNotShown };
       },
     },
     {
@@ -673,7 +700,7 @@ export function createCakeArtifactOperations(
         const update = input as
           | typeof artifactReplaceSchema.Type
           | typeof authoredReplaceSchema.Type;
-        const origin = pi ? pointerOrigin(context) : undefined;
+        const origin = conversationRow(context);
         const current = (await resolveArtifact(update.lineageId)).record;
         if (current.artifact.revision !== update.expectedRevision)
           throw new Error(
@@ -769,7 +796,7 @@ export function createCakeArtifactOperations(
             ? await options.reviseInlineWidget!({ ...revisionInput, generationSessionId })
             : await options.generateInlineWidget!({
                 ...revisionInput,
-                parentConversation: widgetConversationFromOperation(runtime),
+                parentConversation: widgetParent(runtime),
                 brief: `${revisionInput.brief}\n\nRequested renderer change: ${update.instructions}`,
                 data: { source: revisionInput.source },
               });
@@ -804,19 +831,20 @@ export function createCakeArtifactOperations(
           ...(update.description === undefined ? null : { description: update.description }),
         };
         const record = await persist(artifact, sessionId, stagedState);
-        if (origin) await appendPointer(record, origin);
+        await show(record, origin);
         const resolved = await resolveArtifact(
           `cake://artifact/${record.artifact.id}@r${revision}`,
         );
+        const metadata = origin ? resolved.metadata : { ...resolved.metadata, ...savedNotShown };
         return record.artifact.kind === "widget" && record.artifact.payload.preview
           ? cakeOperationImageResult(
               {
-                ...resolved.metadata,
-                previewEvidence: retainedWidgetPreviewEvidence(resolved.metadata.exactRef),
+                ...metadata,
+                previewEvidence: retainedWidgetPreviewEvidence(metadata.exactRef),
               },
               [{ type: "image", ...record.artifact.payload.preview }],
             )
-          : resolved.metadata;
+          : metadata;
       },
     },
     {
@@ -831,18 +859,20 @@ export function createCakeArtifactOperations(
         if (!options.restoreArtifact) throw new Error("Artifact restore is unavailable");
         // SAFETY: CakeOperationRegistry parsed input with artifactRestoreSchema.
         const parsed = input as typeof artifactRestoreSchema.Type;
+        const origin = conversationRow(context);
         const restored = await options.restoreArtifact(parsed);
-        await appendPointer(restored.record, pointerOrigin(context));
+        await show(restored.record, origin);
+        const metadata = origin ? restored.metadata : { ...restored.metadata, ...savedNotShown };
         return restored.record.artifact.kind === "widget" &&
           restored.record.artifact.payload.preview
           ? cakeOperationImageResult(
               {
-                ...restored.metadata,
-                previewEvidence: retainedWidgetPreviewEvidence(restored.metadata.exactRef),
+                ...metadata,
+                previewEvidence: retainedWidgetPreviewEvidence(metadata.exactRef),
               },
               [{ type: "image", ...restored.record.artifact.payload.preview }],
             )
-          : restored.metadata;
+          : metadata;
       },
     },
     {
@@ -916,7 +946,7 @@ export function createCakeArtifactOperations(
         // SAFETY: CakeOperationRegistry parsed input with widgetInstantiateSchema.
         const instance = input as typeof widgetInstantiateSchema.Type;
         const runtime = runtimeContext(context);
-        const origin = pi ? pointerOrigin(context) : undefined;
+        const origin = conversationRow(context);
         if (context.signal.aborted) throw new Error("Widget instantiation was cancelled");
         const reference =
           "reference" in instance
@@ -967,7 +997,7 @@ export function createCakeArtifactOperations(
           runtime.sessionId,
           { expectedVersion: 0, value: instance.initialState },
         );
-        if (origin) await appendPointer(record, origin);
+        await show(record, origin);
         const exactRef = `cake://artifact/${record.artifact.id}@r1`;
         return cakeOperationImageResult(
           {
@@ -976,6 +1006,7 @@ export function createCakeArtifactOperations(
             exactRef,
             digest: record.digest,
             previewEvidence: retainedWidgetPreviewEvidence(exactRef),
+            ...(origin ? null : savedNotShown),
             execution: {
               reusedFrom: reference,
               retainedBrowserOutput: true,
@@ -1028,10 +1059,10 @@ export function createCakeArtifactOperations(
         const request = Schema.decodeUnknownSync(authoredPresentSchema)(input);
         const { sessionId } = runtimeContext(context);
         if ("accept" in request) {
-          const origin = pi ? pointerOrigin(context) : undefined;
+          const origin = conversationRow(context);
           const record = await authored.publish(request.accept, sessionId, context.signal);
-          if (origin) await appendPointer(record, origin);
-          return publishedWidget(record);
+          await show(record, origin);
+          return publishedWidget(record, origin);
         }
         const { widget } = request;
         const { id, title, description, brief, fallback, initialState } = widget;
@@ -1097,7 +1128,7 @@ export function createCakeArtifactOperations(
       limitations: [
         "The immutable snapshot, including accepted PNG bytes, must fit the existing 1 MiB serialized artifact limit. Oversized publication fails rather than silently omitting the preview.",
         "Widgets use the sandboxed Cake SDK: structured Cake tool calls, view-local current session, host-owned events/polling, instance JSON state and read-aloud. No parent DOM, Node or Electron access; CSP blocks fetch/XHR/WebSocket. Widgets cannot manage attachments or permissions. Background work requires an explicit backend runtime/schedule. HTML has no external dependencies; React libraries must already be installed. Ask for dependency authorization outside generation.",
-        pi
+        !options.widgetsFromBriefOnly
           ? "Generation inherits the caller's ancestor context at creation time, excluding sibling branches and unfinished tool calls. Revisions follow the artifact's generation branch, not later parent messages."
           : "Permanent chats generate in a private conversation from the supplied brief/data, without inheriting chat history. Include all verified context needed by the specialist.",
         "Every successfully rendered candidate is reviewed from an actual Cake Electron screenshot. Private review history stays private; only the accepted capture is retained in the immutable artifact snapshot and supplied to the caller. The capture covers one bounded initial state, not every interaction, theme, or viewport.",
@@ -1110,10 +1141,10 @@ export function createCakeArtifactOperations(
           throw new Error("Widget brief exceeds the 262144-byte limit");
         const runtime = runtimeContext(context);
         const sessionId = runtime.sessionId;
+        const origin = conversationRow(context);
         const generated = await options.generateInlineWidget!({
           sessionId,
-          // Durable owns permanent-chat history; never open it as a regular Pi transcript.
-          parentConversation: pi ? widgetConversationFromOperation(runtime) : undefined,
+          parentConversation: widgetParent(runtime),
           brief: widget.brief,
           language: widget.language ?? "react",
           data: widget.data,
@@ -1156,11 +1187,10 @@ export function createCakeArtifactOperations(
               }
             : undefined,
         );
-        // Durable presents the successful tool result; regular Pi needs its custom pointer.
-        if (pi) await appendPointer(record, pointerOrigin(context));
+        await show(record, origin);
         if (record.artifact.kind !== "widget" || !record.artifact.payload.preview)
           throw new Error("Published widget is missing its accepted preview");
-        return cakeOperationImageResult(publishedWidget(record), [
+        return cakeOperationImageResult(publishedWidget(record, origin), [
           { type: "image", ...record.artifact.payload.preview },
         ]);
       },

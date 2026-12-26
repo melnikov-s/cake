@@ -274,7 +274,9 @@ A `callId` names one call for good, in the session and its forks. **Repeating a 
 
 **If the card record can't be read**, the conversation still opens and previews, with a warning in place of its cards. New cards work until the session closes, but aren't saved, because Cake never overwrites a damaged record. Artifact cleanup stops until the file is repaired or the session is deleted, so nothing is lost by mistake.
 
-`tool.execute(input, signal)` keeps working for older integrations. It returns data only: no card, no images and no widget building.
+**A permanent chat works the same way.** The card belongs to the ordinary session the chat runs on at that moment. When the chat moves to a new session, its earlier messages still show their cards, because each session keeps its own. `tests/integration/permanent-chat-sessions.test.ts` covers this on Pi and Claude.
+
+`tool.execute(input, signal)` keeps working for older integrations. It returns data only: no card, no images and no widget building. For example, `html.present` saves the artifact and returns `shown: false` with a notice that the user did not see it.
 
 **Widgets are written by the session's own agent.** `widgets.present` takes the source, compiles it, renders it in the sandbox and returns a screenshot with a candidate ID. Nothing is visible to the user until the agent calls `widgets.present` with `{"accept": "<candidate>"}`. `artifacts.replace` revises source the same way. Cake removes Pi's widget specialist from these tools before the session starts, so there is no fallback to a Pi model. If the session's model cannot see images, the call fails and says so. Candidates live in memory and disappear when the session closes.
 

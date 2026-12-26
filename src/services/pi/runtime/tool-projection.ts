@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
+import { ArtifactProjectionMetadata } from "../../../contracts/artifacts/artifact-projection-data";
 import {
   toolOutputContentArraySchema,
   type NestedToolCalls,
@@ -197,6 +198,33 @@ export function toolArtifactId(value: unknown) {
   // Interview request IDs are not artifact references, including while their
   // tool arguments stream before interview metadata reaches the transcript.
   return artifactId;
+}
+
+const PresentedArtifact = Schema.Struct({
+  details: Schema.Struct({
+    command: Schema.Literals([
+      "html.present",
+      "artifacts.present",
+      "artifacts.create",
+      "artifacts.update",
+      "artifacts.replace",
+      "artifacts.restore",
+    ]),
+    result: ArtifactProjectionMetadata,
+  }),
+});
+
+/** The exact revision that a successful Cake call put on its row. */
+export function presentedArtifact(toolName: string, value: unknown) {
+  if (toolName !== "cake") return undefined;
+  const parsed = Schema.decodeUnknownOption(PresentedArtifact)(value);
+  if (Option.isNone(parsed)) return undefined;
+  const { lineageId, selectedRevision, exactRef } = parsed.value.details.result;
+  return {
+    artifactId: lineageId,
+    artifactRevision: selectedRevision,
+    artifactReference: exactRef,
+  };
 }
 
 export function textFromContent(content: unknown): string {

@@ -10,6 +10,7 @@ it.concurrent.each([
   ["sessions", "goes on over changing Pi and Claude sessions, and after a restart"],
   ["instructions", "tells a running session what the user changed, without a new prompt"],
   ["interruptions", "handles reports, steering, side chats, and a restart during a reply"],
+  ["artifacts", "shows what its agent presents, on Pi and Claude, also after a restart"],
   ["spoken", "saves what the agent says while it works, and files its answers to reports"],
   ["agents", "remembers what its agent and its workers said to each other, on Pi and Claude"],
   ["fresh subagents", "answers from a subagent's report, and remembers both, on Pi and Claude"],
@@ -50,6 +51,8 @@ it.concurrent.each([
       });
       expect(stdout).toContain("permanent-chat-backend-ok");
     } finally {
+      // Projected artifact files are read-only.
+      await run("chmod", ["-R", "u+w", home]);
       await rm(home, { recursive: true, force: true });
     }
   },

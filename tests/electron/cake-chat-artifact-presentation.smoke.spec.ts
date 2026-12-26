@@ -110,9 +110,14 @@ export default function Prototype() {
     };
     const projectHash = createHash("sha256").update(paths.project).digest("hex");
     const projectId = `project-chat:${projectHash}`;
+    // These transcripts keep only the tool results, as Pi's did before chats recorded pointers.
+    const host = {
+      origin: (toolCallId: string) => ({ assistantEntryId: toolCallId, toolCallId }),
+      appendEntry: () => undefined,
+    };
     for (const sessionId of [CAKE_CHAT_SESSION_ID, projectId]) {
       const operations = new CakeOperationRegistry(
-        createCakeArtifactOperations(undefined, {
+        createCakeArtifactOperations(host, {
           persistArtifact: (artifact) =>
             runtime.runPromise(
               workflows

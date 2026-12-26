@@ -522,7 +522,8 @@ list would otherwise show the session ID.
 Cake itself published in a session whose transcript belongs to an integration. Each record has
 the tool call ID and either the question with its validated answer, or an artifact pointer. It
 has no conversation text or artifact payload. Pi sessions keep the same facts as custom entries
-in Pi history and have no file here. Artifact cleanup counts these sessions and pointers as
+in Pi history and have no file here. A permanent chat has one file for each such session it has
+run on. Artifact cleanup counts these sessions and pointers as
 reachable. Permanent session deletion removes the file. A file that cannot be read is never
 overwritten: the conversation opens with a warning instead of cards, and artifact cleanup stops.
 

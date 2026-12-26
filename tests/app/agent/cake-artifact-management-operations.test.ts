@@ -124,7 +124,7 @@ function makeHarness(initial: CakeArtifactV1 = markdown(1, "one")) {
 }
 
 describe("Cake artifact management operations", () => {
-  it("repairs a widget in a permanent chat without a Pi pointer while preserving saved state", async () => {
+  it("repairs a widget for a call without a conversation while preserving saved state", async () => {
     const f = makeHarness(widgetArtifact());
     f.callbacks.reviseInlineWidget = vi.fn(async () => ({
       language: "react" as const,
@@ -147,11 +147,11 @@ describe("Cake artifact management operations", () => {
       },
       {
         signal: new AbortController().signal,
-        toolCallId: "durable-repair",
+        toolCallId: "outside-repair",
         runtime: { sessionId: "project-chat:fixture", model: runtime.model },
       },
     );
-    expect(result.json).toMatchObject({ lineageId: "chart", selectedRevision: 2 });
+    expect(result.json).toMatchObject({ lineageId: "chart", selectedRevision: 2, shown: false });
     expect(f.callbacks.reviseInlineWidget).toHaveBeenCalledWith(
       expect.objectContaining({
         initialState: { scene: "latest live state" },
@@ -162,6 +162,43 @@ describe("Cake artifact management operations", () => {
       expect.objectContaining({ id: "chart", revision: 2, sessionId: "project-chat:fixture" }),
     );
     expect(f.appendEntry).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["html.present", { id: "visual", title: "Visual", html: "<p>Hi</p>" }, "saved, but not shown"],
+    ["artifacts.present", { reference: "cake://artifact/design-plan" }, "Not shown to the user"],
+    [
+      "artifacts.create",
+      { artifact: { id: "notes", kind: "markdown", markdown: "Notes" } },
+      "saved, but not shown",
+    ],
+    [
+      "artifacts.update",
+      { lineageId: "design-plan", expectedRevision: 1, edits: [{ oldText: "one", newText: "1" }] },
+      "saved, but not shown",
+    ],
+    [
+      "artifacts.replace",
+      { lineageId: "design-plan", expectedRevision: 1, markdown: "two" },
+      "saved, but not shown",
+    ],
+    [
+      "artifacts.restore",
+      { lineageId: "design-plan", sourceRevision: 1, expectedRevision: 1 },
+      "saved, but not shown",
+    ],
+  ])("says when %s has no row to show the artifact on", async (command, input, notice) => {
+    const outside = makeHarness();
+    const { json } = await outside.registry.invoke(
+      { command, input },
+      { ...context(), withoutRow: true },
+    );
+    expect(json).toMatchObject({ shown: false, notice: expect.stringContaining(notice) });
+    expect(outside.appendEntry).not.toHaveBeenCalled();
+
+    const inside = makeHarness();
+    const shown = await inside.registry.invoke({ command, input }, context());
+    expect(shown.json).not.toHaveProperty("shown");
+    expect(inside.appendEntry).toHaveBeenCalledOnce();
   });
   it("presents authored static HTML in one call with a durable regular-Pi pointer", async () => {
     const { registry, callbacks, appendEntry } = makeHarness();

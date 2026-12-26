@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
+import { Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -15,6 +15,7 @@ import {
 import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import type { SessionChatPromptInput } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -25,6 +26,7 @@ import {
   projectChatSessionId,
   projectLocation,
 } from "../../../src/domain/cake-chats/cakeChatLocations";
+import * as artifactWorkflows from "../../../src/domain/artifacts/artifactWorkflows";
 import { durableSourceId } from "../../../src/domain/cake-chats/importDurableChats";
 import * as agentControl from "../../../src/domain/application/agentControl";
 import { discoveryResultText } from "../../../src/contracts/agent/discovery-result-text";
@@ -51,6 +53,7 @@ import {
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import {
   CHAT_MEMORY_DATABASE,
   ChatMemoryStorage,
@@ -2261,6 +2264,118 @@ const slowClaude = Effect.gen(function* () {
   step("slow claude: a canceled send never arrives");
 });
 
+type Presented = Extract<UiPart, { kind: "tool" }>;
+const presented = (parts: readonly UiPart[]) =>
+  parts.filter((part): part is Presented => part.kind === "tool" && part.artifactId !== undefined);
+const surfaces = (parts: readonly UiPart[]) =>
+  presented(parts).map((part) => `${part.artifactId}@r${part.artifactRevision}`);
+const everySurface = ["pi", "claude"].flatMap((name) => [
+  `visual-${name}@r1`,
+  `notes-${name}@r1`,
+  `notes-${name}@r2`,
+]);
+
+/** What the agent presents is on the row of its call: at once, and after the chat has moved on. */
+const presentsArtifacts = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const storage = yield* ArtifactStorage;
+  const live: UiPart[] = [];
+  yield* chat.updates.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        if (update._tag === "Event" && update.event.type === "part-updated")
+          live.push(update.event.part);
+      }),
+    ),
+    Effect.forkChild,
+  );
+  for (const [name, configuration] of [
+    ["pi", first],
+    ["claude", claude],
+  ] as const) {
+    yield* chat.applyConfiguration(choose(configuration));
+    const owner = `another-session-${name}`;
+    const notes = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(`notes-${name}`);
+    yield* artifactWorkflows.create({
+      sessionId: owner,
+      lineageId: notes,
+      workingDirectory: project,
+      snapshot: {
+        protocol: "cake.artifact/v1",
+        id: notes,
+        sessionId: owner,
+        revision: 1,
+        kind: "markdown",
+        title: "Notes",
+        payload: { markdown: "First notes." },
+        fallback: { markdown: "First notes." },
+      },
+    });
+    const present = Effect.fnUntraced(function* (command: string, input: JsonObject) {
+      const invocation = { command, input };
+      if (name === "pi") script.push({ reply: fixtureCakeCall(`${command}-${name}`, invocation) });
+      yield* send(chat, name === "pi" ? `Use ${command}` : `Call ${JSON.stringify(invocation)}`);
+    });
+    const visual = { id: `visual-${name}`, title: "Visual", html: "<p>Three designs</p>" };
+    yield* present("html.present", visual);
+    const system = name === "pi" ? systemOf(request()) : undefined;
+    yield* present("artifacts.present", { reference: `cake://artifact/${notes}` });
+    yield* present("artifacts.replace", {
+      lineageId: notes,
+      expectedRevision: 1,
+      markdown: "Second notes.",
+    });
+    const own = everySurface.filter((surface) => surface.includes(`-${name}@`));
+    const rows = presented((yield* chat.snapshot()).parts).slice(-3);
+    assert.deepEqual(surfaces(rows), own, `${name}: the snapshot`);
+    assert.ok(rows.every(({ state, command }) => state === "success" && command));
+    yield* until(
+      `${name}: the live rows`,
+      Effect.sync(() => surfaces(live)),
+      (all) => own.every((surface) => all.includes(surface)),
+    );
+    // Linking artifacts does not change the prompt of a running session.
+    if (system !== undefined) assert.equal(systemOf(request()), system);
+    const { links } = yield* storage.catalog();
+    assert.deepEqual(
+      links
+        .filter(({ lineageId }) => lineageId === notes)
+        .map(({ target: linked }) => (linked.type === "session" ? linked.sessionId : ""))
+        .sort(),
+      [owner, chatId].sort(),
+    );
+    step(`presents artifacts on ${name}`);
+
+    // The next message starts another session, because this one is full.
+    if (name === "pi") {
+      say("That was long.", 400_000);
+      yield* send(chat, "Fill the context");
+    } else {
+      fake.set({ window: 1_000_000 });
+      yield* send(chat, "Fill up to 400000 tokens");
+    }
+    yield* send(chat, "Go on");
+    assert.equal((yield* sources).at(-1)?.reason, "context-limit");
+    const all = yield* wholeTranscript(chat);
+    assert.deepEqual(surfaces(all).slice(-3), own, `${name}: after the limit`);
+    step(`shows them in a full session on ${name}`);
+  }
+  assert.deepEqual(surfaces(yield* wholeTranscript(chat)), everySurface);
+
+  // Cake's MCP server and widgets call without a row in the conversation.
+  const visual = { id: "visual-mcp", title: "Visual", html: "<p>Nobody sees this</p>" };
+  const result = yield* chat.callCakeTool("html.present", visual);
+  assert.match(result.text, /visual-mcp/);
+  assert.match(result.text, /saved, but not shown/);
+  assert.deepEqual(surfaces(yield* wholeTranscript(chat)), everySurface);
+  step("says that nothing was shown");
+});
+const presentedAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  assert.deepEqual(surfaces(yield* wholeTranscript(chat)), everySurface);
+  step("shows artifacts after a restart");
+});
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -2281,6 +2396,7 @@ type Needs = Effect.Services<
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
   | typeof forkedWork
+  | typeof presentsArtifacts
   | ReturnType<typeof importedChat>
 >;
 const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
@@ -2386,6 +2502,9 @@ try {
   } else if (process.env.CAKE_TEST_PART === "instructions") {
     await backend(changedInstructions);
     await backend(instructionsAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "artifacts") {
+    await backend(presentsArtifacts);
+    await backend(presentedAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "spoken") {
     await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "agents") {

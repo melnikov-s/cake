@@ -288,6 +288,7 @@ export function createIntegrationTools(input: {
       return await registry.invoke(value, {
         runtime: { sessionId },
         toolCallId,
+        ...(call.identified && cards ? null : { withoutRow: true as const }),
         signal: AbortSignal.any([lifetime, controller.signal, ...(signal ? [signal] : [])]),
         async waitForPerson(wait) {
           if (call.ended) throw turnEnded();

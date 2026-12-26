@@ -52,6 +52,8 @@ export interface CakeArtifactOperationOptions {
   /** Permanent chats may establish an effective link when explicitly presenting a reference. */
   resolveArtifactForPresentation?(reference: string): Promise<ResolvedAgentArtifact>;
   hasLinkedArtifacts?(): Promise<boolean>;
+  /** Pi's widget specialist gets the brief and data, but not the caller's conversation. */
+  widgetsFromBriefOnly?: boolean;
   listArtifactMetadata?(): Promise<ReadonlyArray<ArtifactProjectionMetadata>>;
   historyArtifact?(reference: string): Promise<ReadonlyArray<ArtifactProjectionMetadata>>;
   restoreArtifact?(input: {

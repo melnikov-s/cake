@@ -329,6 +329,7 @@ export const PermanentChatsLive = Layer.effect(
               {
                 signal,
                 toolCallId: crypto.randomUUID(),
+                withoutRow: true,
                 runtime: { sessionId: address, ...(model ? { model } : null) },
               },
             );

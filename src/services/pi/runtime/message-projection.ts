@@ -10,7 +10,6 @@ import {
 } from "../../../contracts/conversations/internal-input";
 import { MessageMetadata } from "../../../contracts/conversations/message-reference";
 import type { TaskInputReference } from "../../../contracts/conversations/task-input";
-import { ArtifactProjectionMetadata } from "../../../contracts/artifacts/artifact-projection-data";
 import { familyBootstrapContext } from "../../../contracts/conversations/family-bootstrap";
 import {
   describeTurnStop,
@@ -45,6 +44,7 @@ import {
   textFromContent,
   toolArtifactId,
   toolArtifactRevision,
+  presentedArtifact,
   toolFilePath,
   toolResultDiff,
 } from "./tool-projection";
@@ -496,17 +496,6 @@ export function partsFromMessage(
         timestamp: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       }),
     )(message);
-    // The tool result is the presentation authority, including on a page without the
-    // assistant's tool call.
-    const presentation =
-      name === "cake" && !Reflect.get(message, "isError")
-        ? Schema.decodeUnknownOption(
-            Schema.Struct({
-              command: Schema.Literals(["artifacts.present", "html.present"]),
-              result: ArtifactProjectionMetadata,
-            }),
-          )(details)
-        : Option.none();
     const messagePresentation =
       name === "cake" && !Reflect.get(message, "isError")
         ? Schema.decodeUnknownOption(
@@ -522,15 +511,10 @@ export function partsFromMessage(
       output: textFromContent(content) || formatUnknown(details),
       outputContent: projectToolOutputContent(content),
       nestedCalls: projectNestedToolCalls(Reflect.get(message, "nestedCalls")),
-      artifactId: Option.isSome(presentation)
-        ? presentation.value.result.lineageId
-        : toolArtifactId({ details }),
-      artifactRevision: Option.isSome(presentation)
-        ? presentation.value.result.selectedRevision
-        : toolArtifactRevision({ details }),
-      ...(Option.isSome(presentation)
-        ? { artifactReference: presentation.value.result.exactRef }
-        : null),
+      artifactId: toolArtifactId({ details }),
+      artifactRevision: toolArtifactRevision({ details }),
+      // The result names the artifact also on a page without the assistant's tool call.
+      ...(Reflect.get(message, "isError") ? null : presentedArtifact(name, { details })),
       ...(Option.isSome(messagePresentation)
         ? { messageReference: messagePresentation.value.result.ref }
         : null),

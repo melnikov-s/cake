@@ -280,8 +280,11 @@ export function coordinatorCakeOperations(
           signal,
         ),
       ),
-      ...createCakeArtifactOperations(undefined, {
+      ...createCakeArtifactOperations(bridge.host, {
         ...options,
+        // The chat's sessions come and go, and their prompt is fixed when they start.
+        widgetsFromBriefOnly: true,
+        hasLinkedArtifacts: undefined,
         persistArtifact:
           options.persistArtifact ??
           (async () => {

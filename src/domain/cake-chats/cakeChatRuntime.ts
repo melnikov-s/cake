@@ -79,7 +79,10 @@ import {
 } from "../application/application";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { ExplicitCakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
-import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
+import {
+  ProjectSessionRuntimeHost,
+  type ProjectSessionRuntimeIntegrations,
+} from "../../services/pi/ProjectSessionRuntimeHost";
 import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { CakeChatTarget } from "../../contracts/cake-chats/cake-chat-data";
@@ -327,6 +330,25 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       ? Context.add(configuredContext, SavedDraftStorage, drafts.value)
       : configuredContext,
   );
+  /** Borrows the widget builder for one call. This does not register the permanent chat as a
+   * Project Session or replace its renderer binding. */
+  const withWidgetHost = <A>(
+    signal: AbortSignal | undefined,
+    use: (host: ProjectSessionRuntimeIntegrations) => Promise<A> | undefined,
+  ) =>
+    run(
+      Effect.acquireUseRelease(
+        runtimeHost.prepare(configuration.location.workingDirectory, target.sessionId),
+        ({ integrations }) =>
+          Effect.tryPromise({
+            try: () =>
+              use(integrations) ?? Promise.reject(new Error("Widgets are unavailable here")),
+            catch: (cause) => cause,
+          }),
+        ({ release }) => release.pipe(Effect.orDie),
+      ),
+      { signal },
+    );
   // Every model request whose context holds a cross-session message shortens its references
   // against all known sessions. Share one discovery per minute; the full ID always resolves.
   const sessionReferenceIds = reuseRecent(60_000, () =>
@@ -604,58 +626,13 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     runtime: {
       cwd: configuration.location.workingDirectory,
       generateInlineWidget: (input) =>
-        run(
-          // Borrow the existing builder only for generation. Do not register this
-          // permanent chat as a Project Session or replace its renderer binding.
-          Effect.acquireUseRelease(
-            runtimeHost.prepare(configuration.location.workingDirectory, target.sessionId),
-            (prepared) =>
-              Effect.tryPromise({
-                try: () => {
-                  const generate = prepared.integrations.generateInlineWidget;
-                  if (!generate) throw new Error("Widget generation is unavailable");
-                  return generate(input);
-                },
-                catch: (cause) => cause,
-              }),
-            (prepared) => prepared.release.pipe(Effect.orDie),
-          ),
-          { signal: input.signal },
-        ),
+        withWidgetHost(input.signal, (host) => host.generateInlineWidget?.(input)),
       reviseInlineWidget: (input) =>
-        run(
-          Effect.acquireUseRelease(
-            runtimeHost.prepare(configuration.location.workingDirectory, target.sessionId),
-            (prepared) =>
-              Effect.tryPromise({
-                try: () => {
-                  const revise = prepared.integrations.reviseInlineWidget;
-                  if (!revise) throw new Error("Widget revision generation is unavailable");
-                  return revise(input);
-                },
-                catch: (cause) => cause,
-              }),
-            (prepared) => prepared.release.pipe(Effect.orDie),
-          ),
-          { signal: input.signal },
-        ),
+        withWidgetHost(input.signal, (host) => host.reviseInlineWidget?.(input)),
+      renderAuthoredWidget: (input) =>
+        withWidgetHost(input.signal, (host) => host.renderAuthoredWidget?.(input)),
       captureWidgetInstance: (input) =>
-        run(
-          Effect.acquireUseRelease(
-            runtimeHost.prepare(configuration.location.workingDirectory, target.sessionId),
-            (prepared) =>
-              Effect.tryPromise({
-                try: () => {
-                  const capture = prepared.integrations.captureWidgetInstance;
-                  if (!capture) throw new Error("Widget instance capture is unavailable");
-                  return capture(input);
-                },
-                catch: (cause) => cause,
-              }),
-            (prepared) => prepared.release.pipe(Effect.orDie),
-          ),
-          { signal: input.signal },
-        ),
+        withWidgetHost(input.signal, (host) => host.captureWidgetInstance?.(input)),
       onCakeChatInputConsumed: (text, signal) => {
         const receipt = projectTodoReceipt(splitSessionDigestReminder(text).text);
         return receipt === undefined

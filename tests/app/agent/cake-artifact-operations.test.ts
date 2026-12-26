@@ -99,44 +99,47 @@ describe("Cake widget presentation operation", () => {
   });
 
   it.each(
-    [true, false].flatMap((permanent) => [
-      { name: "malformed preview", data: "not base64", permanent },
-      { name: "oversized immutable snapshot", data: "a".repeat(1_048_576), permanent },
+    [true, false].flatMap((withoutRow) => [
+      { name: "malformed preview", data: "not base64", withoutRow },
+      { name: "oversized immutable snapshot", data: "a".repeat(1_048_576), withoutRow },
     ]),
-  )("rejects $name before publication (permanent=$permanent)", async ({ data, permanent }) => {
-    const persistArtifact = vi.fn();
-    const appendEntry = vi.fn();
-    const registry = new CakeOperationRegistry(
-      createCakeArtifactOperations(permanent ? undefined : { appendEntry }, {
-        persistArtifact,
-        generateInlineWidget: async () => ({
-          language: "react",
-          source: "export default () => null",
-          generationSessionId: "generation-1",
-          browser: { digest: "a".repeat(64) },
-          preview: { mimeType: "image/png", data },
+  )(
+    "rejects $name before publication (without a row: $withoutRow)",
+    async ({ data, withoutRow }) => {
+      const persistArtifact = vi.fn();
+      const appendEntry = vi.fn();
+      const registry = new CakeOperationRegistry(
+        createCakeArtifactOperations(withoutRow ? undefined : { appendEntry }, {
+          persistArtifact,
+          generateInlineWidget: async () => ({
+            language: "react",
+            source: "export default () => null",
+            generationSessionId: "generation-1",
+            browser: { digest: "a".repeat(64) },
+            preview: { mimeType: "image/png", data },
+          }),
         }),
-      }),
-    );
-    await expect(
-      registry.invoke(widgetRequest, {
-        signal: new AbortController().signal,
-        toolCallId: "tool-1",
-        runtime,
-      }),
-    ).rejects.toThrow();
-    expect(persistArtifact).not.toHaveBeenCalled();
-    expect(appendEntry).not.toHaveBeenCalled();
-  });
+      );
+      await expect(
+        registry.invoke(widgetRequest, {
+          signal: new AbortController().signal,
+          toolCallId: "tool-1",
+          runtime,
+        }),
+      ).rejects.toThrow();
+      expect(persistArtifact).not.toHaveBeenCalled();
+      expect(appendEntry).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([true, false])(
-    "does not publish when cancellation wins (permanent=%s)",
-    async (permanent) => {
+    "does not publish when cancellation wins (without a row: %s)",
+    async (withoutRow) => {
       const controller = new AbortController();
       const persistArtifact = vi.fn();
       const appendEntry = vi.fn();
       const registry = new CakeOperationRegistry(
-        createCakeArtifactOperations(permanent ? undefined : { appendEntry }, {
+        createCakeArtifactOperations(withoutRow ? undefined : { appendEntry }, {
           persistArtifact,
           generateInlineWidget: vi.fn(async () => {
             controller.abort();

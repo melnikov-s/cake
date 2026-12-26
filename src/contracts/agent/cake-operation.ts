@@ -30,6 +30,8 @@ export interface CakeOperationExecutionContext {
   /** Pauses this call's deadline, and any outer one, only while a person is deciding. */
   waitForPerson?: WaitForPerson;
   onUpdate?(value: JsonValue): void;
+  /** The call comes from outside the conversation, so no row can show what it publishes. */
+  withoutRow?: true;
   runtime: CakeOperationRuntime;
 }
 

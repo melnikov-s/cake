@@ -226,8 +226,11 @@ network requests, forms, and parent access remain disabled. Optional payload
 This is explicit geometry, not automatic content measurement.
 
 Publication and the first scope link use the existing artifact storage workflow.
-Pi records its normal custom artifact pointer, which also reconstructs the
-inline surface on history replay and result-only pages. Existing results can be
+The session's transcript host records the pointer that puts the artifact on the row of
+its call: a custom entry in Pi history, or a [session card](cake-storage.md#cards-in-custom-integration-sessions)
+when another integration owns the transcript. A permanent chat uses the host of the
+session it runs on, so its earlier messages keep their artifacts after it moves to a new
+session. Existing results can be
 shown again with `artifacts.present`. Static publication supplies no model-visible
 rendered pixels and must not be described as visual verification. Interactive
 HTML/React remains the separate reviewed `widgets.present` workflow.
@@ -320,11 +323,11 @@ and only on `ArtifactNotLinked` establish a link through the existing global-lin
 policy. Other failures propagate; an existing link's selection is never changed.
 Project Sessions continue to require an effective link before presentation.
 Regular Pi appends a metadata-only `cake.artifact/v1` pointer with
-`presentation: "selected-revision"`. Permanent chats retain exact metadata (including
-digest) in the successful `artifacts.present` tool result of their session;
-the shared transcript projection recognizes only validated successful presentation
-results, including when the originating call is on another history page. There is
-no second transcript or renderer-only presentation event. Each call is an independent
+`presentation: "selected-revision"`; other integrations save the same pointer as a session
+card. In Pi sessions the transcript projection also reads the exact revision from the
+validated successful result of a call that publishes or presents an artifact. So the row
+shows it as soon as the call ends, and when the originating call is on another history
+page. There is no second transcript or renderer-only presentation event. Each call is an independent
 inline surface, including repeated calls for an already-published exact revision.
 The renderer pins that surface to the resolved exact source; stable input resolves
 current source and exact input respects `@rN`. Widget instances still hydrate
@@ -335,6 +338,11 @@ and existing sandbox boundaries. This is user presentation, not a new screenshot
 for the model; retained review images remain `artifacts.preview`'s responsibility.
 Use this operation rather than regeneration or duplicate Markdown embeds when
 the user wants to see an existing artifact again.
+
+A call from outside a conversation has no row to show an artifact on. Examples are Cake's
+MCP server, `sessions.cake`, a widget, and an integration that uses `execute()`. Every
+operation that would show an artifact then returns `shown: false` with a `notice` that
+says whether it was saved. `withoutRow` on the execution context marks these calls.
 
 Catalog listing, detail, reference metadata, and paginated history use revision
 metadata, not payload decoding. Publication records the optional title in revision
@@ -755,8 +763,8 @@ missing manifests/source/dependencies and unauthorized reads fail explicitly.
 Recapture after drift; never silently return latest or all alternatives. Historical
 widgets remain viewable but need an explicit revision adopting the manifest before
 selected-source retrieval. Permanent chats expose link, inline presentation, saved-state read,
-selection capture and selected-source retrieval for this workflow, not generation,
-publication, state writes, preview or whole-widget source tools.
+selection capture and selected-source retrieval for this workflow, not preview or
+whole-widget source tools.
 
 No screenshot or generation history is included in source handoffs. Source is not
 visual verification; current-view pixels remain a separate optional user action.
