@@ -9,7 +9,11 @@ import {
 import { Avatar } from "@/components/ui/avatar";
 import { TooltipBubble, useTooltip } from "@/components/ui/tooltip";
 import { NavItem } from "@/components/ui/nav-item";
-import { ContextMenu, type ContextMenuItem } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuPhoneButton,
+  type ContextMenuItem,
+} from "@/components/ui/context-menu";
 import { formatSnoozeDeadline, snoozeTimeZone } from "../lib/project-todo-snooze";
 import { ProjectTodoWorkLink } from "./project-todo-work-link";
 import { ProjectTodoSnoozePicker } from "./project-todo-snooze-picker";
@@ -342,6 +346,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               <CloseIcon size={12} />
             </IconButton>
           )}
+          <ContextMenuPhoneButton label={`More actions: ${item.title}`} />
         </div>
       </div>
       <div

@@ -1,14 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import type { ChatStore } from "../stores/ChatStore";
-import { selectionActionPosition } from "../lib/selection-action-position";
-import { Button } from "./ui/button";
 import {
   captureTranscriptSelection,
   transcriptSelectionSurface,
   type ChatTranscriptBehavior,
   type TranscriptSelectionCapture,
 } from "./chat-transcript-parts";
+import { TextSelectionPill } from "./text-selection-pill";
 
 type SelectionAction = (capture: TranscriptSelectionCapture) => void;
 
@@ -119,68 +117,21 @@ export function TranscriptSelectionActions({
     };
   }, [store, ownerId, isCurrent, showContextMenu, onChat, onAnnotate]);
 
-  useLayoutEffect(() => {
-    if (!active || !pill.current) return;
-    const { range, backwards } = active;
-    const lines = range.getClientRects();
-    const bounds = range.getBoundingClientRect();
-    const end = lines[backwards ? 0 : lines.length - 1] ?? bounds;
-    const { left, top } = selectionActionPosition(
-      bounds,
-      end,
-      backwards,
-      pill.current.getBoundingClientRect(),
-      { width: window.innerWidth, height: window.innerHeight },
-    );
-    pill.current.style.left = `${left}px`;
-    pill.current.style.top = `${top}px`;
-    function dismiss() {
-      setActive(undefined);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss();
-    }
-    window.addEventListener("keydown", escape, true);
-    window.addEventListener("scroll", dismiss, true);
-    window.addEventListener("resize", dismiss);
-    return () => {
-      window.removeEventListener("keydown", escape, true);
-      window.removeEventListener("scroll", dismiss, true);
-      window.removeEventListener("resize", dismiss);
-    };
-  }, [active]);
-
   if (!active || (!onChat && !onAnnotate)) return null;
-  function button(label: string, action: SelectionAction) {
-    return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="rounded-full px-3 text-popover-foreground"
-        onClick={() => {
-          setActive(undefined);
-          if (active?.surface.isConnected && isCurrent()) action(active.capture);
-        }}
-      >
-        {label}
-      </Button>
-    );
-  }
-  return createPortal(
-    <div
+  const choose = (action: SelectionAction | undefined) =>
+    action &&
+    (() => {
+      setActive(undefined);
+      if (active.surface.isConnected && isCurrent()) action(active.capture);
+    });
+  return (
+    <TextSelectionPill
       ref={pill}
-      role="group"
-      aria-label="Text selection"
-      onMouseDown={(event) => event.preventDefault()}
-      className="fixed z-50 flex w-max items-center rounded-full border border-border bg-popover/95 p-0.5 shadow-lg backdrop-blur-md select-none [-webkit-app-region:no-drag]"
-    >
-      {onAnnotate && button("Add annotation", onAnnotate)}
-      {onAnnotate && onChat && <span className="h-4 w-px bg-border" />}
-      {onChat && button("Chat about this", onChat)}
-    </div>,
-    document.body,
+      range={active.range}
+      backwards={active.backwards}
+      onDismiss={() => setActive(undefined)}
+      onAnnotate={choose(onAnnotate)}
+      onChat={choose(onChat)}
+    />
   );
 }

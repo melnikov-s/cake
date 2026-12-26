@@ -12,6 +12,7 @@ import { DepthRails } from "./ui/depth-rails";
 import { IconButton } from "./ui/icon-button";
 import { CakeIcon, ChevronIcon } from "./ui/icons";
 import { NavItem } from "./ui/nav-item";
+import { PhoneActionsButton } from "./ui/phone-actions-button";
 import { SessionPurposeIndicator } from "./ui/session-purpose-indicator";
 
 /** One compact native source-list row; only working state propagates through descendants. */
@@ -78,6 +79,8 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
     : node.modifiedAt
       ? formatRelativeSessionTime(node.modifiedAt, root.sidebarStore.now)
       : "Idle";
+  const showChatMenu = (x: number, y: number) =>
+    void root.cakeChatCollectionStore.showContextMenu(x, y, node.target.sessionId);
   return (
     <div
       ref={row}
@@ -227,6 +230,9 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
               >
                 <SessionActivityIndicator activity={activity} />
               </span>
+              {node.target.kind === "cake-chat" && (
+                <PhoneActionsButton label={`Actions for ${node.title}`} onOpen={showChatMenu} />
+              )}
             </div>
           }
           onClick={() => void store.open(node)}
@@ -235,14 +241,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
               ? (event) => {
                   event.preventDefault();
                   const { clientX, clientY } = event;
-                  requestAnimationFrame(
-                    () =>
-                      void root.cakeChatCollectionStore.showContextMenu(
-                        clientX,
-                        clientY,
-                        node.target.sessionId,
-                      ),
-                  );
+                  requestAnimationFrame(() => showChatMenu(clientX, clientY));
                 }
               : undefined
           }

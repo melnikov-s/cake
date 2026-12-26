@@ -4,6 +4,7 @@ import type { ProjectIcon, SessionLabel } from "../../../contracts/application/a
 import type { IntegrationIdentity } from "../../../contracts/integrations/icons";
 import type { WorktreeCatalogEntry } from "../../../contracts/worktrees/managed-worktree-data";
 import { isActiveSessionActivity, type SessionActivity } from "../../lib/session-activity";
+import { usePhoneLayout } from "../../lib/phone-layout";
 import { cn } from "../../lib/utils";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
 import type { SessionPurpose } from "../../../contracts/project-sessions/session-purpose";
@@ -82,6 +83,8 @@ export interface SessionListItemProps {
   onSetLabels?(sessionId: string, labelIds: readonly string[]): void;
   onResolve?(sessionId: string, resolved: boolean): void;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
+  /** The context menu's button on phones, where it also replaces the hover-revealed Resolve. */
+  phoneActions?: ReactNode;
 }
 
 /** Read-only avatar or compact swatch; hover adds no tab stop to the row. */
@@ -165,7 +168,9 @@ export const SessionListItem = observer(function SessionListItem({
   onSetLabels,
   onResolve,
   onContextMenu,
+  phoneActions,
 }: SessionListItemProps) {
+  const phoneMenu = usePhoneLayout() && phoneActions;
   const rowRef = useRef<HTMLDivElement>(null);
   const navigationRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -183,7 +188,7 @@ export const SessionListItem = observer(function SessionListItem({
   const indentFamilyChild = isFamilyChild && session.familyDepth !== 0;
   // Status badges include inherited and projected activity. Only the backend can
   // distinguish an executing turn from queued input at the point of Resolve.
-  const canResolve = !isFamilyChild && Boolean(onResolve);
+  const canResolve = !isFamilyChild && Boolean(onResolve) && !phoneMenu;
   const familyResolveHint =
     !resolved &&
     !session.draft &&
@@ -428,48 +433,59 @@ export const SessionListItem = observer(function SessionListItem({
             )
           }
           trailing={
-            (activity || canResolve || showIdleStatus) && (
-              <div
-                className="session-meta relative grid size-6 shrink-0 place-items-center"
-                data-slot="own-activity"
-                aria-label={activity ? undefined : "Idle"}
-                title={activity ? undefined : "Idle"}
-              >
-                {activity && (
-                  <span
-                    className={cn(
-                      "pointer-events-none col-start-1 row-start-1 flex items-center justify-center",
-                      canResolve &&
-                        "group-hover/session:opacity-0 group-focus-within/session:opacity-0",
-                    )}
+            (activity || canResolve || showIdleStatus || phoneMenu) && (
+              <div className="flex items-center">
+                {(activity || canResolve || showIdleStatus) && (
+                  <div
+                    className="session-meta relative grid size-6 shrink-0 place-items-center"
+                    data-slot="own-activity"
+                    aria-label={activity ? undefined : "Idle"}
+                    title={activity ? undefined : "Idle"}
                   >
-                    <SessionActivityIndicator activity={activity} />
-                  </span>
-                )}
-                {canResolve && (
-                  <IconButton
-                    iconSize="inline"
-                    className={cn(
-                      "session-resolve-action col-start-1 row-start-1 size-6 flex items-center justify-center rounded transition-opacity",
-                      selected && !activity
-                        ? "text-sidebar-selection-foreground/80 opacity-100 hover:bg-sidebar-hover hover:text-sidebar-selection-foreground"
-                        : "text-muted-foreground opacity-0 hover:bg-sidebar-hover hover:text-foreground group-hover/session:opacity-100 group-focus-within/session:opacity-100",
+                    {activity && (
+                      <span
+                        className={cn(
+                          "pointer-events-none col-start-1 row-start-1 flex items-center justify-center",
+                          canResolve &&
+                            "group-hover/session:opacity-0 group-focus-within/session:opacity-0",
+                        )}
+                      >
+                        <SessionActivityIndicator activity={activity} />
+                      </span>
                     )}
-                    tooltip={
-                      familyResolveHint ??
-                      (session.draft ? "Delete" : resolved ? "Restore" : "Resolve")
-                    }
-                    wrapTooltip={Boolean(familyResolveHint)}
-                    aria-description={familyResolveHint}
-                    ariaLabel={`${session.draft ? "Delete" : resolved ? "Restore" : "Resolve"} ${session.title}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onResolve?.(session.sessionId, session.draft || !resolved);
-                    }}
-                  >
-                    {session.draft ? <TrashIcon /> : resolved ? <RestoreIcon /> : <ResolveIcon />}
-                  </IconButton>
+                    {canResolve && (
+                      <IconButton
+                        iconSize="inline"
+                        className={cn(
+                          "session-resolve-action col-start-1 row-start-1 size-6 flex items-center justify-center rounded transition-opacity",
+                          selected && !activity
+                            ? "text-sidebar-selection-foreground/80 opacity-100 hover:bg-sidebar-hover hover:text-sidebar-selection-foreground"
+                            : "text-muted-foreground opacity-0 hover:bg-sidebar-hover hover:text-foreground group-hover/session:opacity-100 group-focus-within/session:opacity-100",
+                        )}
+                        tooltip={
+                          familyResolveHint ??
+                          (session.draft ? "Delete" : resolved ? "Restore" : "Resolve")
+                        }
+                        wrapTooltip={Boolean(familyResolveHint)}
+                        aria-description={familyResolveHint}
+                        ariaLabel={`${session.draft ? "Delete" : resolved ? "Restore" : "Resolve"} ${session.title}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onResolve?.(session.sessionId, session.draft || !resolved);
+                        }}
+                      >
+                        {session.draft ? (
+                          <TrashIcon />
+                        ) : resolved ? (
+                          <RestoreIcon />
+                        ) : (
+                          <ResolveIcon />
+                        )}
+                      </IconButton>
+                    )}
+                  </div>
                 )}
+                {phoneMenu}
               </div>
             )
           }

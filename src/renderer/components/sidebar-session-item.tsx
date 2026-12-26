@@ -7,6 +7,7 @@ import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import type { SidebarStore } from "../stores/SidebarStore";
 import type { SessionMetadataStore } from "../stores/SessionMetadataStore";
 import { Input } from "./ui/input";
+import { PhoneActionsButton } from "./ui/phone-actions-button";
 import { SessionListItem, type SessionListItemProps } from "./ui/session-list-item";
 
 export interface SidebarSessionItemProps extends Omit<
@@ -17,6 +18,7 @@ export interface SidebarSessionItemProps extends Omit<
   | "availableLabels"
   | "renameInput"
   | "onContextMenu"
+  | "phoneActions"
   | "onResolve"
 > {
   store: SidebarStore;
@@ -59,6 +61,22 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
     const name = value.trim();
     if (name) onRename(session.sessionId, name);
   };
+  const showMenu = (x: number, y: number) => {
+    const menu = isFamilyChild
+      ? store.showSessionContextMenu(session.sessionId, x, y, resolved, contextMenuUnread, true)
+      : store.showSessionContextMenu(session.sessionId, x, y, resolved, contextMenuUnread);
+    void menu.then((action) => {
+      if (action?.action === "move-to-user")
+        void store.setSessionPurpose(session.sessionId, "user");
+      else if (action?.action === "move-to-delegated")
+        void store.setSessionPurpose(session.sessionId, "delegated");
+      else if (action?.action === "rename") setRenamingValue(session.title);
+      else if (action?.action === "mark-unread") onMarkUnread?.(session.sessionId, true);
+      else if (action?.action === "resolve") onResolve(session.sessionId, true);
+      else if (action?.action === "unresolve") onResolve(session.sessionId, false);
+      else if (action?.action === "delete" && !isFamilyChild) onDelete(session.sessionId);
+    });
+  };
   return (
     <SessionListItem
       {...row}
@@ -94,39 +112,16 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
           />
         )
       }
+      phoneActions={
+        management && (
+          <PhoneActionsButton label={`Actions for ${session.title}`} onOpen={showMenu} />
+        )
+      }
       onContextMenu={(event) => {
         event.preventDefault();
         if (!management) return;
         const { clientX, clientY } = event;
-        requestAnimationFrame(() => {
-          const menu = isFamilyChild
-            ? store.showSessionContextMenu(
-                session.sessionId,
-                clientX,
-                clientY,
-                resolved,
-                contextMenuUnread,
-                true,
-              )
-            : store.showSessionContextMenu(
-                session.sessionId,
-                clientX,
-                clientY,
-                resolved,
-                contextMenuUnread,
-              );
-          void menu.then((action) => {
-            if (action?.action === "move-to-user")
-              void store.setSessionPurpose(session.sessionId, "user");
-            else if (action?.action === "move-to-delegated")
-              void store.setSessionPurpose(session.sessionId, "delegated");
-            else if (action?.action === "rename") setRenamingValue(session.title);
-            else if (action?.action === "mark-unread") onMarkUnread?.(session.sessionId, true);
-            else if (action?.action === "resolve") onResolve(session.sessionId, true);
-            else if (action?.action === "unresolve") onResolve(session.sessionId, false);
-            else if (action?.action === "delete" && !isFamilyChild) onDelete(session.sessionId);
-          });
-        });
+        requestAnimationFrame(() => showMenu(clientX, clientY));
       }}
     />
   );

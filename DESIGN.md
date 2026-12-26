@@ -191,6 +191,8 @@ for phones.
   disable pinch zoom.
 - Controls have a target of 44px, or 40px inside a group. Set this in the shared
   component. Actions that desktop reveals on hover stay visible.
+- A context menu needs a visible button, because iOS sends no `contextmenu` event for a
+  long press. Use [PhoneActionsButton](src/renderer/components/ui/phone-actions-button.tsx).
 - The page never scrolls sideways. Wide tables scroll inside themselves.
 - The composer and Send stay above the keyboard. When little height is left, the
   conversation title moves into the title bar. Opening a conversation doesn't focus

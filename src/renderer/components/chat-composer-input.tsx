@@ -1,4 +1,4 @@
-import { useState, useRef, type RefObject } from "react";
+import { useImperativeHandle, useState, useRef, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
@@ -23,6 +23,8 @@ import {
 import type { ChatStore } from "../stores/ChatStore";
 import { isLargePaste } from "../../contracts/conversations/task-input";
 
+export type ComposerMenuHandle = (x: number, y: number) => void;
+
 interface ComposerSelection {
   draft: string;
   start: number;
@@ -35,6 +37,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   store,
   inputRef,
   focusRef,
+  menuRef,
   focusEnabled,
   parkFocusWhileDictating,
   onSubmit,
@@ -42,6 +45,8 @@ export const ChatComposerInput = observer(function ChatComposerInput({
   store: ChatStore;
   inputRef: RefObject<ComposerInputElement | null>;
   focusRef: RefObject<ComposerFocusHandle | null>;
+  /** Opens the composer's context menu from a control outside the input. */
+  menuRef: RefObject<ComposerMenuHandle | null>;
   focusEnabled: boolean;
   parkFocusWhileDictating: boolean;
   onSubmit(value: string, origin?: ComposerSubmitOrigin | "voice"): Promise<void>;
@@ -153,6 +158,39 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       setReferenceInteraction(false);
     });
   };
+  const openMenu = (x: number, y: number) => {
+    const input = inputRef.current;
+    if (!input) return;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const selection = {
+      draft: input.value,
+      start,
+      end,
+      text: input.value.slice(start, end),
+    };
+    suspendReferenceDictation();
+    let menuOpen = true;
+    // Chromium's right-click handling refocuses the editable after this handler (for
+    // example to select the word under the pointer). Keep it blurred while the menu is open.
+    setTimeout(() => {
+      if (menuOpen) inputRef.current?.blur();
+    });
+    void store
+      .showComposerContextMenu(selection.text, x, y)
+      .finally(() => {
+        menuOpen = false;
+      })
+      .then((action) => {
+        if (action === "insert-model") openReference(selection, input);
+        else if (action === "insert-session" || action === "move-draft") {
+          referenceAnchor.current = input;
+          setReference({ ...selection, kind: action === "move-draft" ? "move" : "session" });
+        } else setReferenceInteraction(false);
+      })
+      .catch(() => setReferenceInteraction(false));
+  };
+  useImperativeHandle(menuRef, () => openMenu);
   const conversation = store.conversationMode;
   const voiceOwnsInput =
     conversation &&
@@ -307,39 +345,11 @@ export const ChatComposerInput = observer(function ChatComposerInput({
             : undefined
         }
         onContextMenu={(event) => {
-          const input = inputRef.current;
-          if (!input) return;
-          const start = input.selectionStart;
-          const end = input.selectionEnd;
+          if (!inputRef.current) return;
           // Desktop needs Chromium's default event to supply native spelling suggestions.
           // Browser clients still replace the browser menu with Cake's menu.
           if (!window.cake) event.preventDefault();
-          const selection = {
-            draft: input.value,
-            start,
-            end,
-            text: input.value.slice(start, end),
-          };
-          suspendReferenceDictation();
-          let menuOpen = true;
-          // Chromium's right-click handling refocuses the editable after this handler (for
-          // example to select the word under the pointer). Keep it blurred while the menu is open.
-          setTimeout(() => {
-            if (menuOpen) inputRef.current?.blur();
-          });
-          void store
-            .showComposerContextMenu(selection.text, event.clientX, event.clientY)
-            .finally(() => {
-              menuOpen = false;
-            })
-            .then((action) => {
-              if (action === "insert-model") openReference(selection, input);
-              else if (action === "insert-session" || action === "move-draft") {
-                referenceAnchor.current = input;
-                setReference({ ...selection, kind: action === "move-draft" ? "move" : "session" });
-              } else setReferenceInteraction(false);
-            })
-            .catch(() => setReferenceInteraction(false));
+          openMenu(event.clientX, event.clientY);
         }}
         onPaste={(event) => {
           const text = store.canPasteText ? event.clipboardData.getData("text/plain") : "";

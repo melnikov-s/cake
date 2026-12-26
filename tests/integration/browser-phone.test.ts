@@ -156,6 +156,17 @@ it.each([320, 360, 384, 390, 412])(
             await browserExpect(
               workspace.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true }),
             ).toBeVisible();
+            const sessionRow = workspace.locator(
+              `.session-item[data-session-id="${controlled.existingId}"]`,
+            );
+            await sessionRow.getByRole("button", { name: /^Actions for / }).tap();
+            const sessionActions = page.getByRole("dialog", { name: "Session actions" });
+            await browserExpect(
+              sessionActions.getByRole("button", { name: "Rename", exact: true }),
+            ).toBeVisible();
+            await browserExpect(workspace).toBeVisible();
+            await page.touchscreen.tap(5, 5);
+            await browserExpect(sessionActions).toHaveCount(0);
             await toggle.tap();
             await browserExpect(workspace).toHaveCount(0);
             const input = page.locator('[data-slot="workspace"] textarea').first();
@@ -168,6 +179,17 @@ it.each([320, 360, 384, 390, 412])(
             expect(await input.evaluate((element) => getComputedStyle(element).fontSize)).toBe(
               "16px",
             );
+            await page.getByRole("button", { name: "Message options", exact: true }).tap();
+            await page
+              .getByRole("dialog", { name: "Composer", exact: true })
+              .getByRole("button", { name: "Insert model reference", exact: true })
+              .tap();
+            await browserExpect(
+              page.getByRole("dialog", { name: "Model reference" }),
+            ).toBeVisible();
+            await page.keyboard.press("Escape");
+            await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+            await browserExpect(input).toHaveValue("Draft from my phone");
             const longDraft = Array.from(
               { length: 20 },
               (_, index) => `Line ${index}: a retained multiline mobile draft`,
@@ -405,16 +427,26 @@ it.each([320, 360, 384, 390, 412])(
             );
             await inspector.getByRole("button", { name: "Close context", exact: true }).tap();
             await page.setViewportSize({ width, height: 844 });
-            // A touch long-press delivers contextmenu, which opens the browser project actions.
-            await (
-              await browserRail(page, { tap: true })
-            )
+            // iOS sends no contextmenu for a long press, so a visible button opens the actions.
+            // It neither opens the project nor closes the drawer behind the menu.
+            await browserRail(page, { tap: true });
+            const projectName = (await rail
               .getByRole("button", { name: /^Open Project Chat for / })
-              .click({ button: "right" });
-            await page
-              .getByRole("dialog", { name: "Project actions" })
+              .getAttribute("aria-label"))!.replace("Open Project Chat for ", "");
+            await rail
+              .getByRole("button", { name: `Actions for ${projectName}`, exact: true })
+              .tap();
+            const projectActions = page.getByRole("dialog", { name: "Project actions" });
+            await browserExpect(projectActions).toBeVisible();
+            await browserExpect(rail).toBeVisible();
+            await browserExpect(page.locator('[data-slot="workspace"]')).toHaveAttribute(
+              "data-session-id",
+              CAKE_CHAT_SESSION_ID,
+            );
+            await projectActions
               .getByRole("button", { name: "Project Settings…", exact: true })
               .tap();
+            await browserExpect(rail).toBeHidden();
             const projectDialog = page.getByRole("dialog");
             const cancel = projectDialog.getByRole("button", { name: "Cancel", exact: true });
             await cancel.scrollIntoViewIfNeeded();

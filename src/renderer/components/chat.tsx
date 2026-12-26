@@ -8,7 +8,7 @@ import { AnnotationSummary } from "@/components/annotation-summary";
 import { ContextInspector } from "./context-inspector";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { ChatComposer } from "@/components/chat-composer";
-import { ChatComposerInput } from "@/components/chat-composer-input";
+import { ChatComposerInput, type ComposerMenuHandle } from "@/components/chat-composer-input";
 import type { ComposerFocusHandle, ComposerSubmitOrigin } from "./slash-command-combobox";
 import { useComposerEnterContinuation } from "../hooks/use-composer-enter-continuation";
 import { ChatHeader } from "./chat-header";
@@ -22,6 +22,7 @@ import {
 } from "@/components/chat-transcript";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { PhoneActionsButton } from "@/components/ui/phone-actions-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-controls";
 import { QueuedPrompts } from "@/components/queued-prompts";
@@ -212,6 +213,7 @@ export const Chat = observer(function Chat({
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<ComposerInputElement>(null);
   const composerFocusRef = useRef<ComposerFocusHandle>(null);
+  const composerMenuRef = useRef<ComposerMenuHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
   const composerVisible = store.composerVisible;
   // The to-do selection bar names the conversation while it is focused on one to-do.
@@ -372,6 +374,7 @@ export const Chat = observer(function Chat({
                 store={store}
                 inputRef={composerInputRef}
                 focusRef={composerFocusRef}
+                menuRef={composerMenuRef}
                 focusEnabled={composerFocusEnabled}
                 parkFocusWhileDictating={parkComposerFocusWhileDictating}
                 onSubmit={submitMessage}
@@ -405,6 +408,15 @@ export const Chat = observer(function Chat({
                 ) : (
                   <Usage store={store} />
                 ))}
+              {composerVisible &&
+                (store.composerConfiguration ||
+                  store.sessionReferencePicker ||
+                  store.canMoveDraft) && (
+                  <PhoneActionsButton
+                    label="Message options"
+                    onOpen={(x, y) => composerMenuRef.current?.(x, y)}
+                  />
+                )}
               <ChatSubmitAction store={store} />
             </>
           }

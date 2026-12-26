@@ -44,14 +44,17 @@ export const phoneScreensScenario = {
     "sessions",
     "todos",
     "todo-open",
+    "todo-actions",
     "model-menu",
     "new-session",
+    "project-actions",
     "project-settings",
     "more-menu",
     "artifacts-menu",
     "settings",
     "settings-providers",
     "draft",
+    "draft-actions",
     "keyboard",
   ],
 } as const;
@@ -407,7 +410,7 @@ export async function preparePhoneScreen(page: Page, state: string) {
     await openProjectChat();
     await openWorkspace(/^Project Sessions,/);
     await expect(workspace.locator(".session-item").first()).toBeVisible();
-  } else if (state === "todos" || state === "todo-open") {
+  } else if (["todos", "todo-open", "todo-actions"].includes(state)) {
     await openProjectChat();
     await openWorkspace(/^To-dos /);
     const row = workspace.getByRole("button", {
@@ -416,6 +419,8 @@ export async function preparePhoneScreen(page: Page, state: string) {
     });
     await expect(row).toBeVisible();
     if (state === "todo-open") await row.click();
+    if (state === "todo-actions")
+      await workspace.getByRole("button", { name: /^More actions: Speed up/ }).click();
   } else if (state === "model-menu") {
     await openSession();
     await page.getByRole("button", { name: "Model configuration", exact: true }).click();
@@ -427,17 +432,19 @@ export async function preparePhoneScreen(page: Page, state: string) {
       .getByRole("button", { name: "New session", exact: true })
       .click();
     await expect(page.getByRole("dialog")).toBeVisible();
-  } else if (state === "project-settings") {
+  } else if (state === "project-settings" || state === "project-actions") {
     await (
       await browserRail(page)
     )
-      .getByRole("button", { name: `Open Project Chat for ${projectName}`, exact: true })
-      .click({ button: "right" });
-    await page
-      .getByRole("dialog", { name: "Project actions" })
-      .getByRole("button", { name: "Project Settings…", exact: true })
+      .getByRole("button", { name: `Actions for ${projectName}`, exact: true })
       .click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    const actions = page.getByRole("dialog", { name: "Project actions" });
+    await expect(actions).toBeVisible();
+    if (state === "project-settings") {
+      await actions.getByRole("button", { name: "Project Settings…", exact: true }).click();
+      await expect(actions).toHaveCount(0);
+      await expect(page.getByRole("dialog")).toBeVisible();
+    }
   } else if (state === "more-menu") {
     await openSession();
     await page.getByRole("button", { name: "Conversation options", exact: true }).click();
@@ -453,12 +460,14 @@ export async function preparePhoneScreen(page: Page, state: string) {
     if (state === "settings-providers" && (await section.isVisible()))
       await section.selectOption("providers");
     await expect(page.getByRole("button", { name: "Back to chat", exact: true })).toBeVisible();
-  } else if (state === "draft" || state === "keyboard") {
+  } else if (["draft", "draft-actions", "keyboard"].includes(state)) {
     await openSession();
     await composer.fill(
       "Merge it, but keep the old endpoint for one more release.\nAlso write down which app versions still call it.",
     );
     await composer.focus();
+    if (state === "draft-actions")
+      await page.getByRole("button", { name: "Message options", exact: true }).click();
     if (state === "keyboard") {
       // Space left above an iPhone keyboard and its suggestion bar; not a real OS keyboard.
       const viewport = page.viewportSize()!;

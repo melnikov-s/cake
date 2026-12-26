@@ -1,6 +1,7 @@
-import { useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { Button } from "./button";
 import { ChevronIcon } from "./icons";
+import { PhoneActionsButton } from "./phone-actions-button";
 import { Popover, PopoverContent } from "./popover";
 
 export interface ContextMenuItem {
@@ -10,6 +11,22 @@ export interface ContextMenuItem {
   items?: readonly ContextMenuItem[];
   /** Replace the menu with an interactive panel, such as a calendar. */
   content?: (close: () => void) => ReactNode;
+}
+
+const OpenContextMenu = createContext<((x: number, y: number) => void) | undefined>(undefined);
+
+/** Opens the surrounding ContextMenu on phones; nothing when it has no items. */
+export function ContextMenuPhoneButton({
+  label,
+  className,
+}: {
+  label: string;
+  className?: string;
+}) {
+  const open = useContext(OpenContextMenu);
+  return (
+    open && <PhoneActionsButton label={label} popup="menu" className={className} onOpen={open} />
+  );
 }
 
 /** Pointer and keyboard context actions, with an accessible expandable submenu. */
@@ -35,6 +52,10 @@ export function ContextMenu({
     setOpen(false);
     setPanel(undefined);
   };
+  const openAt = (x: number, y: number) => {
+    setPoint({ x, y });
+    setOpen(true);
+  };
   return (
     <Popover open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
       <Anchor
@@ -47,8 +68,7 @@ export function ContextMenu({
           if (!items.length) return;
           event.preventDefault();
           event.stopPropagation();
-          setPoint({ x: event.clientX, y: event.clientY });
-          setOpen(true);
+          openAt(event.clientX, event.clientY);
         }}
         onKeyDown={(event) => {
           if (
@@ -61,7 +81,9 @@ export function ContextMenu({
           setOpen(true);
         }}
       >
-        {children}
+        <OpenContextMenu.Provider value={items.length ? openAt : undefined}>
+          {children}
+        </OpenContextMenu.Provider>
       </Anchor>
       <PopoverContent
         anchorRef={anchor}

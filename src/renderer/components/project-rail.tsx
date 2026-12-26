@@ -25,6 +25,7 @@ import { AttachSessionDialog } from "./attach-session-dialog";
 import { BrowserSharingMenu } from "./browser-sharing-menu";
 import { SortableItem } from "./ui/sortable-item";
 import { NavigationRail } from "./ui/navigation-rail";
+import { PhoneActionsButton } from "./ui/phone-actions-button";
 import { NavigationRailSection } from "./ui/navigation-rail-section";
 import { StatusDot } from "./ui/status-dot";
 import { ProjectActionDialog, type ProjectAction } from "./project-action-dialog";
@@ -39,6 +40,9 @@ const railRow = {
   content: "h-8 shrink-0 text-foreground aria-[current=page]:font-medium",
   action: "h-8 shrink-0",
   utility: "h-7 shrink-0",
+  /** Holds a row and its phone actions; it has no box elsewhere. */
+  withActions: "contents phone:relative phone:block phone:[&>button:first-child]:pr-11",
+  actions: "absolute right-0 top-0 h-full",
 } as const;
 
 const CakeChatRailButton = observer(function CakeChatRailButton({
@@ -62,39 +66,46 @@ const CakeChatRailButton = observer(function CakeChatRailButton({
     }
   };
   return (
-    <IconButton
-      tooltip="Cake Chat"
-      label="Cake Chat"
-      ariaLabel="Open Cake Chat"
-      className={cn(railRow.content, active && "bg-sidebar-active text-foreground")}
-      aria-current={active ? "page" : undefined}
-      aria-keyshortcuts="Shift+F10"
-      onClick={() => {
-        root.appShellStore.recordConversationInteraction({
-          kind: "cake-chat",
-          sessionId: CAKE_CHAT_SESSION_ID,
-        });
-        void root.navigationStore.openGlobalChat();
-      }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        void showMenu(event.clientX, event.clientY);
-      }}
-      onKeyDown={(event) => {
-        if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+    <div className={railRow.withActions}>
+      <IconButton
+        tooltip="Cake Chat"
+        label="Cake Chat"
+        ariaLabel="Open Cake Chat"
+        className={cn(railRow.content, active && "bg-sidebar-active text-foreground")}
+        aria-current={active ? "page" : undefined}
+        aria-keyshortcuts="Shift+F10"
+        onClick={() => {
+          root.appShellStore.recordConversationInteraction({
+            kind: "cake-chat",
+            sessionId: CAKE_CHAT_SESSION_ID,
+          });
+          void root.navigationStore.openGlobalChat();
+        }}
+        onContextMenu={(event) => {
           event.preventDefault();
-          const rect = event.currentTarget.getBoundingClientRect();
-          void showMenu(rect.right, rect.top);
-        }
-      }}
-    >
-      <span className="relative grid size-8 place-items-center">
-        <CakeIcon />
-        <span className="absolute right-0 bottom-0" aria-label={activity ? undefined : "Idle"}>
-          <SessionActivityIndicator activity={activity} />
+          void showMenu(event.clientX, event.clientY);
+        }}
+        onKeyDown={(event) => {
+          if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+            event.preventDefault();
+            const rect = event.currentTarget.getBoundingClientRect();
+            void showMenu(rect.right, rect.top);
+          }
+        }}
+      >
+        <span className="relative grid size-8 place-items-center">
+          <CakeIcon />
+          <span className="absolute right-0 bottom-0" aria-label={activity ? undefined : "Idle"}>
+            <SessionActivityIndicator activity={activity} />
+          </span>
         </span>
-      </span>
-    </IconButton>
+      </IconButton>
+      <PhoneActionsButton
+        label="Actions for Cake Chat"
+        className={railRow.actions}
+        onOpen={(x, y) => void showMenu(x, y)}
+      />
+    </div>
   );
 });
 
@@ -147,62 +158,69 @@ const RecentSessionButton = observer(function RecentSessionButton({
     root.sessionCatalogStore.integrationOf(sessionId),
   );
   return (
-    <IconButton
-      label={title}
-      tooltip={[title, project, integration?.name].filter(Boolean).join(", ")}
-      ariaLabel={`Open ${title} in ${project}`}
-      aria-description={integration && `Runs on ${integration.name}`}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "group/rail-session relative",
-        railRow.content,
-        active &&
-          "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
-      )}
-      aria-keyshortcuts="Shift+F10"
-      onClick={() => {
-        root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
-        void root.navigationStore.openSession(sessionId);
-      }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        void showMenu(event.clientX, event.clientY);
-      }}
-      onKeyDown={(event) => {
-        if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
-          event.preventDefault();
-          const rect = event.currentTarget.getBoundingClientRect();
-          void showMenu(rect.right, rect.top);
-        }
-      }}
-    >
-      <span className="relative grid size-8 place-items-center">
-        <span
-          aria-hidden="true"
-          className={cn(
-            "grid size-7 place-items-center rounded-[7px] pr-0.5 pb-0.5 text-xs font-semibold text-white transition-[opacity,filter] duration-150",
-            active
-              ? "opacity-100 saturate-100"
-              : "opacity-[0.68] saturate-[0.72] group-hover/rail-session:opacity-100 group-hover/rail-session:saturate-100 group-focus-visible/rail-session:opacity-100 group-focus-visible/rail-session:saturate-100",
-          )}
-          style={{ backgroundColor: badge.color }}
-        >
-          {badge.initials}
-        </span>
-        <Avatar
-          aria-hidden="true"
-          kind="project"
-          seed={project}
-          customIcon={root.projectCatalogStore.find(path)?.settings?.icon}
-          className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-chassis ring-1 ring-chassis"
-        />
-        {activity && (
-          <span className="absolute bottom-0 -left-0.5 grid rounded-full bg-chassis p-0.5">
-            <SessionActivityIndicator activity={activity} />
-          </span>
+    <div className={railRow.withActions}>
+      <IconButton
+        label={title}
+        tooltip={[title, project, integration?.name].filter(Boolean).join(", ")}
+        ariaLabel={`Open ${title} in ${project}`}
+        aria-description={integration && `Runs on ${integration.name}`}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "group/rail-session relative",
+          railRow.content,
+          active &&
+            "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
         )}
-      </span>
-    </IconButton>
+        aria-keyshortcuts="Shift+F10"
+        onClick={() => {
+          root.appShellStore.recordConversationInteraction({ kind: "project-session", sessionId });
+          void root.navigationStore.openSession(sessionId);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          void showMenu(event.clientX, event.clientY);
+        }}
+        onKeyDown={(event) => {
+          if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+            event.preventDefault();
+            const rect = event.currentTarget.getBoundingClientRect();
+            void showMenu(rect.right, rect.top);
+          }
+        }}
+      >
+        <span className="relative grid size-8 place-items-center">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "grid size-7 place-items-center rounded-[7px] pr-0.5 pb-0.5 text-xs font-semibold text-white transition-[opacity,filter] duration-150",
+              active
+                ? "opacity-100 saturate-100"
+                : "opacity-[0.68] saturate-[0.72] group-hover/rail-session:opacity-100 group-hover/rail-session:saturate-100 group-focus-visible/rail-session:opacity-100 group-focus-visible/rail-session:saturate-100",
+            )}
+            style={{ backgroundColor: badge.color }}
+          >
+            {badge.initials}
+          </span>
+          <Avatar
+            aria-hidden="true"
+            kind="project"
+            seed={project}
+            customIcon={root.projectCatalogStore.find(path)?.settings?.icon}
+            className="absolute -right-1 bottom-0 size-3.5 overflow-hidden rounded-[4px] bg-chassis ring-1 ring-chassis"
+          />
+          {activity && (
+            <span className="absolute bottom-0 -left-0.5 grid rounded-full bg-chassis p-0.5">
+              <SessionActivityIndicator activity={activity} />
+            </span>
+          )}
+        </span>
+      </IconButton>
+      <PhoneActionsButton
+        label={`Actions for ${title}`}
+        className={railRow.actions}
+        onOpen={(x, y) => void showMenu(x, y)}
+      />
+    </div>
   );
 });
 export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHide?: boolean }) {
@@ -281,76 +299,83 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
       onMove={(source, target, placement) => projects.move(source, target, placement)}
     >
       {(dragHandleProps) => (
-        <IconButton
-          {...dragHandleProps}
-          tooltip={projects.nameForPath(path)}
-          label={projects.nameForPath(path)}
-          ariaLabel={`Open Project Chat for ${projects.nameForPath(path)}`}
-          className={cn(
-            "group/rail-project relative",
-            railRow.content,
-            activeProject === path &&
-              "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground hover:bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
-          )}
-          aria-current={activeProject === path ? "page" : undefined}
-          aria-keyshortcuts="Shift+F10"
-          onClick={() => {
-            const home = root.cakeChatCollectionStore.projectChat(path);
-            if (home)
-              root.appShellStore.recordConversationInteraction({
-                kind: "cake-chat",
-                sessionId: home.sessionId,
-              });
-            void root.navigationStore.openProjectChat(path);
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            void projectMenu(path, event.clientX, event.clientY, recentSessionId);
-          }}
-          onKeyDown={(event) => {
-            if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+        <div className={railRow.withActions}>
+          <IconButton
+            {...dragHandleProps}
+            tooltip={projects.nameForPath(path)}
+            label={projects.nameForPath(path)}
+            ariaLabel={`Open Project Chat for ${projects.nameForPath(path)}`}
+            className={cn(
+              "group/rail-project relative",
+              railRow.content,
+              activeProject === path &&
+                "bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] text-foreground hover:bg-[color-mix(in_oklab,var(--sidebar-active),var(--foreground)_8%)] before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-accent",
+            )}
+            aria-current={activeProject === path ? "page" : undefined}
+            aria-keyshortcuts="Shift+F10"
+            onClick={() => {
+              const home = root.cakeChatCollectionStore.projectChat(path);
+              if (home)
+                root.appShellStore.recordConversationInteraction({
+                  kind: "cake-chat",
+                  sessionId: home.sessionId,
+                });
+              void root.navigationStore.openProjectChat(path);
+            }}
+            onContextMenu={(event) => {
               event.preventDefault();
-              const rect = event.currentTarget.getBoundingClientRect();
-              void projectMenu(path, rect.right, rect.top, recentSessionId);
-            }
-          }}
-        >
-          <span className="relative grid size-8 place-items-center">
-            <Avatar
-              kind="project"
-              className={cn(
-                "size-7 overflow-hidden rounded-[6px] transition-[opacity,filter] duration-150",
-                activeProject === path
-                  ? "opacity-100 saturate-100"
-                  : "opacity-[0.68] saturate-[0.72] group-hover/rail-project:opacity-100 group-hover/rail-project:saturate-100 group-focus-visible/rail-project:opacity-100 group-focus-visible/rail-project:saturate-100",
+              void projectMenu(path, event.clientX, event.clientY, recentSessionId);
+            }}
+            onKeyDown={(event) => {
+              if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                void projectMenu(path, rect.right, rect.top, recentSessionId);
+              }
+            }}
+          >
+            <span className="relative grid size-8 place-items-center">
+              <Avatar
+                kind="project"
+                className={cn(
+                  "size-7 overflow-hidden rounded-[6px] transition-[opacity,filter] duration-150",
+                  activeProject === path
+                    ? "opacity-100 saturate-100"
+                    : "opacity-[0.68] saturate-[0.72] group-hover/rail-project:opacity-100 group-hover/rail-project:saturate-100 group-focus-visible/rail-project:opacity-100 group-focus-visible/rail-project:saturate-100",
+                )}
+                seed={projects.nameForPath(path)}
+                customIcon={projects.find(path)?.settings?.icon}
+                title={projects.nameForPath(path)}
+                aria-hidden="true"
+              />
+              {!runningProjects.has(path) && unreadProjects.has(path) && (
+                <StatusDot
+                  status="success"
+                  size="sm"
+                  role="img"
+                  aria-hidden={false}
+                  aria-label={`Unread sessions in ${projects.nameForPath(path)}`}
+                  className="absolute bottom-0.5 left-0.5 ring-2 ring-chassis"
+                />
               )}
-              seed={projects.nameForPath(path)}
-              customIcon={projects.find(path)?.settings?.icon}
-              title={projects.nameForPath(path)}
-              aria-hidden="true"
-            />
-            {!runningProjects.has(path) && unreadProjects.has(path) && (
-              <StatusDot
-                status="success"
-                size="sm"
-                role="img"
-                aria-hidden={false}
-                aria-label={`Unread sessions in ${projects.nameForPath(path)}`}
-                className="absolute bottom-0.5 left-0.5 ring-2 ring-chassis"
-              />
-            )}
-            {runningProjects.has(path) && (
-              <StatusDot
-                status="running"
-                size="sm"
-                role="img"
-                aria-hidden={false}
-                aria-label={`Work running in ${projects.nameForPath(path)}`}
-                className="absolute bottom-0.5 right-0.5 ring-2 ring-chassis"
-              />
-            )}
-          </span>
-        </IconButton>
+              {runningProjects.has(path) && (
+                <StatusDot
+                  status="running"
+                  size="sm"
+                  role="img"
+                  aria-hidden={false}
+                  aria-label={`Work running in ${projects.nameForPath(path)}`}
+                  className="absolute bottom-0.5 right-0.5 ring-2 ring-chassis"
+                />
+              )}
+            </span>
+          </IconButton>
+          <PhoneActionsButton
+            label={`Actions for ${projects.nameForPath(path)}`}
+            className={railRow.actions}
+            onOpen={(x, y) => void projectMenu(path, x, y, recentSessionId)}
+          />
+        </div>
       )}
     </SortableItem>
   );

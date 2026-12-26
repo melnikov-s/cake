@@ -1,6 +1,8 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { usePhoneLayout } from "../lib/phone-layout";
 import { AnnotationDraftPopover } from "./annotation-draft-popover";
 import { captureMessageSelection } from "./chat-message";
+import { TextSelectionPill } from "./text-selection-pill";
 import type { MessageSelectionAnchor } from "../stores/MessageCommentsStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 
@@ -45,34 +47,66 @@ export function ArtifactSelectionSurface({
     });
     onReturnToChat();
   };
+  const read = (target: Node): Capture | undefined => {
+    const container = surface.current;
+    const browser = window.getSelection();
+    if (!container || !browser || browser.isCollapsed || browser.rangeCount === 0) return;
+    const range = browser.getRangeAt(0);
+    if (!container.contains(target)) return;
+    if (!container.contains(range.startContainer) || !container.contains(range.endContainer))
+      return;
+    const targetElement = target instanceof Element ? target : target.parentElement;
+    if (
+      targetElement?.closest(
+        'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
+      )
+    )
+      return;
+    const selection = captureMessageSelection(container, artifactId);
+    if (!selection) return;
+    const end = Array.from(range.getClientRects()).at(-1) ?? range.getBoundingClientRect();
+    return {
+      selection: { ...selection, artifactId },
+      rect: { top: end.top, right: end.right, bottom: end.bottom, left: end.left },
+    };
+  };
+  // A long press selects text on a phone but opens no context menu on iOS.
+  const phone = usePhoneLayout();
+  const [selected, setSelected] = useState<{
+    capture: Capture;
+    range: Range;
+    backwards: boolean;
+  }>();
+  const updateSelected = useEffectEvent(() => {
+    const browser = window.getSelection();
+    const capture = browser?.anchorNode ? read(browser.anchorNode) : undefined;
+    setSelected(
+      browser && capture
+        ? {
+            capture,
+            range: browser.getRangeAt(0),
+            backwards: browser.direction === "backward",
+          }
+        : undefined,
+    );
+  });
+  useEffect(() => {
+    if (!phone) return;
+    const update = () => updateSelected();
+    document.addEventListener("selectionchange", update);
+    return () => {
+      document.removeEventListener("selectionchange", update);
+      setSelected(undefined);
+    };
+  }, [phone]);
   return (
     <div
       ref={surface}
       className={className}
       onContextMenu={(event) => {
         pending.current = undefined;
-        const container = surface.current;
-        const browser = window.getSelection();
-        if (!container || !browser || browser.isCollapsed || browser.rangeCount === 0) return;
-        const range = browser.getRangeAt(0);
-        if (!(event.target instanceof Node) || !container.contains(event.target)) return;
-        if (!container.contains(range.startContainer) || !container.contains(range.endContainer))
-          return;
-        const targetElement =
-          event.target instanceof Element ? event.target : event.target.parentElement;
-        if (
-          targetElement?.closest(
-            'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
-          )
-        )
-          return;
-        const selection = captureMessageSelection(container, artifactId);
-        if (!selection) return;
-        const end = Array.from(range.getClientRects()).at(-1) ?? range.getBoundingClientRect();
-        const capture = {
-          selection: { ...selection, artifactId },
-          rect: { top: end.top, right: end.right, bottom: end.bottom, left: end.left },
-        };
+        const capture = event.target instanceof Node && read(event.target);
+        if (!capture) return;
         pending.current = capture;
         event.preventDefault();
         event.stopPropagation();
@@ -89,6 +123,21 @@ export function ArtifactSelectionSurface({
       }}
     >
       {children}
+      {selected && (
+        <TextSelectionPill
+          range={selected.range}
+          backwards={selected.backwards}
+          onDismiss={() => setSelected(undefined)}
+          onAnnotate={() => {
+            setSelected(undefined);
+            setAnnotationDraft(selected.capture);
+          }}
+          onChat={() => {
+            setSelected(undefined);
+            openDraft(selected.capture);
+          }}
+        />
+      )}
       {annotationDraft && (
         <AnnotationDraftPopover
           anchor={annotationDraft.rect}
