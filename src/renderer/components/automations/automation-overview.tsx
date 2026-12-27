@@ -11,7 +11,7 @@ import type { AutomationSummary } from "../../models/AutomationSummary";
 import { describeCheck, describeHold, describeWaitsFor } from "../../../utils/trigger-text";
 import { sentence } from "../../lib/waiting-message";
 import { CheckFacts, ScheduledRows } from "../scheduled-prompts";
-import { meaningfulSessionTitle, SESSION_NAME_UNAVAILABLE } from "../../lib/session-source-label";
+import { meaningfulSessionTitle } from "../../lib/session-source-label";
 import { cn } from "../../lib/utils";
 import {
   AutomationRunningStatus,
@@ -198,10 +198,11 @@ function WaitsFor({ waitsFor }: { waitsFor: NonNullable<AutomationSummary["waits
 
 function chatName(root: RootStore, sessionId: string) {
   const chat = root.cakeChatCatalogModel.sessions.find((item) => item.sessionId === sessionId);
+  // Names of other projects' sessions load once the page is open.
   if (!chat)
     return (
       meaningfulSessionTitle(root.sessionMetadataStore.sessionTitle(sessionId), sessionId) ??
-      SESSION_NAME_UNAVAILABLE
+      "Session"
     );
   return chat.projectPath
     ? `${root.projectCatalogStore.nameForPath(chat.projectPath)} / Project Chat`

@@ -219,7 +219,10 @@ export async function prepareMessageTriggers(page: Page, state: string) {
   const rail = await browserRail(page);
   if (state === "automations" || state === "automation") {
     await rail.getByRole("button", { name: "Automations", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Waiting in chats" })).toBeVisible();
+    const waiting = page.getByRole("region", { name: "Waiting in chats" });
+    await expect(
+      waiting.getByRole("button", { name: "Speed up the checkout page", exact: true }),
+    ).toBeVisible();
     await expect(page.getByText(/^Failing: /)).toHaveCount(2);
     if (state === "automation") {
       await page.getByRole("button", { name: "Triage new error reports" }).click();
