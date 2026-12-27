@@ -214,6 +214,18 @@ it("counts messages as unseen while the window is hidden, until it is shown agai
   expect(states()).toEqual(["Seen", "Seen"]);
 });
 
+it("needs focus in a desktop window, which never reports that it is hidden", async () => {
+  const chat = await open([a]);
+  vi.stubGlobal("cake", {});
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  onScreen.add("2");
+  await chat.arrive([a, b]);
+  expect(states()).toEqual(["Seen", "New messages"]);
+  focus.mockReturnValue(true);
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(states()).toEqual(["Seen", "Seen"]);
+});
+
 it("keeps unseen messages over a restart, and adds what arrived in between", async () => {
   const first = await open([a]);
   await first.arrive([a, b]);
