@@ -234,6 +234,32 @@ it.live("a changed sign-in policy stays offline with a visible reason, including
   }),
 );
 
+it.effect(
+  "sign out everyone during an update retry also revokes the waiting sessions on rollback",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* signedInSharing();
+      const original = yield* f.start();
+      yield* original.sharing.configure(f.input);
+      const cookie = yield* f.signIn(iPhone);
+      const handoff = original.sharing.handoff();
+      assert.ok(handoff);
+      const next = yield* f.start();
+      const restoring = yield* next.sharing.resume(handoff).pipe(Effect.forkScoped);
+      yield* first(next.sharing.changes().pipe(Stream.filter((s) => s.restorePending === true)));
+      yield* original.quit();
+      yield* next.sharing.signOut({ stopNewSignIns: true });
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(restoring);
+      expect(yield* f.status(cookie)).toBe(401);
+      expect((yield* f.attempt(iPhone)).status).toBe(403);
+      yield* next.quit();
+      const rollback = yield* f.start();
+      yield* rollback.sharing.resume(handoff);
+      expect(yield* f.status(cookie)).toBe(401);
+    }),
+);
+
 for (const legacy of [false, true])
   it.effect(
     `${legacy ? "legacy update" : "ordinary restart"} retries the protected listener unless Go offline intervenes`,

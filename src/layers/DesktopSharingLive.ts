@@ -26,7 +26,7 @@ import { makePasskeyRegistry } from "../services/remote-access/PasskeyRegistry";
 import type { RemoteAccess } from "../services/remote-access/RemoteAccess";
 import type { SignedInBrowsersControl } from "../services/remote-access/SignedInBrowsersAccess";
 import { makeSignInLog } from "../services/remote-access/SignInLog";
-import { describeSignedInBrowsers } from "../domain/remote-access/signInHistory";
+import { describeSignedInBrowsers, withoutSignedOut } from "../domain/remote-access/signInHistory";
 import { loadRemoteAccessBindings } from "../services/storage/remote-access-bindings";
 import { bindGoogleAccount } from "../domain/remote-access/googleAccounts";
 import {
@@ -70,6 +70,9 @@ export const makeDesktopSharingLive = (
       let authentication: RemoteAccess | undefined;
       let bindings = yield* loadRemoteAccessBindings(userDataDirectory);
       const signIns = yield* makeSignInLog(userDataDirectory);
+      // Listener teardown disposes authentication after a failed bind. Keep the
+      // accepted session IDs revocable through the wait, including on rollback.
+      let waiting: DesktopSharingHandoff["sessions"] | undefined;
       const passkeys = yield* makePasskeyRegistry(userDataDirectory, {
         removed: () => authentication?.passkeyRemoved(),
       });
@@ -92,6 +95,20 @@ export const makeDesktopSharingLive = (
             passkeys.cancelSetup();
           }
           authentication?.signOut(browserId);
+          if (waiting) {
+            const at = Date.now();
+            for (const { details, expires } of withoutSignedOut(signIns.history(), waiting)) {
+              if (details && (browserId === undefined || details.id === browserId))
+                signIns.record({
+                  type: "ended",
+                  id: details.id,
+                  at,
+                  expires,
+                  reason: "signed-out",
+                });
+            }
+            waiting = withoutSignedOut(signIns.history(), waiting);
+          }
           yield* signIns.saved();
         }, Effect.uninterruptible),
       };
@@ -196,6 +213,7 @@ export const makeDesktopSharingLive = (
           );
           if (settings.enabled && listener) return state;
           if (!settings.enabled) {
+            waiting = undefined;
             startup = false;
             onlineId = undefined;
             yield* publish({ ...state, preferences, status: "stopping" });
@@ -272,11 +290,14 @@ export const makeDesktopSharingLive = (
                 },
                 ...(resumed
                   ? {
-                      sessions: signIns.resumable(resumed.sessions),
+                      sessions: waiting
+                        ? withoutSignedOut(signIns.history(), waiting)
+                        : signIns.resumable(resumed.sessions),
                     }
                   : null),
               })
             : undefined;
+          if (resumed) waiting = authentication?.sessions();
           const options: NetworkListenerOptions = {
             bind: settings.bind,
             // Port 0 chose one. Pages that are open know only that one.
@@ -335,6 +356,7 @@ export const makeDesktopSharingLive = (
               ),
             );
           onlineId = id;
+          waiting = undefined;
           startup = false;
           listener = opened;
           if (opened.address._tag === "UnixPathAddress")
@@ -421,6 +443,11 @@ export const makeDesktopSharingLive = (
               schedule: Schedule.spaced("2 seconds"),
               while: () => restore.retryable,
             }),
+            Effect.ensuring(
+              Effect.sync(() => {
+                waiting = undefined;
+              }),
+            ),
           );
         }),
         changes: () => SubscriptionRef.changes(updates),
