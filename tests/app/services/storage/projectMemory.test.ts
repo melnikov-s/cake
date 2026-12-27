@@ -27,6 +27,73 @@ const batch: SessionCapture = {
   ],
   health: { checkpoint: "100", fingerprint: "abcd", status: "verified" },
 };
+it.effect(
+  "a later canonical delivery keeps the issued dialogue ID, native link and memberships across replay and deletion",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const linked = "194d528f-21ac-43cd-b93a-802bd34b5dd3";
+      const later = "d33cffc7-cb6b-469f-a088-f37f4a922f6f";
+      const delivered = {
+        ...scope,
+        key: "delivered",
+        direction: "received" as const,
+        agent: "cake://session/worker",
+        agentTitle: "Cabinet",
+        text: "Teak",
+        createdAt: 3,
+        sourceSessionId: "parent",
+        ref: "cake://session/worker?message=reply",
+        otherwise: { _tag: "Todo" as const, ...scope, id: todo },
+      };
+      yield* run(path, (m) =>
+        Effect.gen(function* () {
+          yield* m.startSource({
+            ...scope,
+            sessionId: "parent",
+            integration: "pi",
+            startedAt: 0,
+            reason: "first",
+          });
+          yield* m.capture(batch);
+          yield* m.link(scope, "m2", linked, scope.chatId);
+          expect(yield* m.dialogueMessage(2)).toMatchObject({ messageId: "reply" });
+          yield* m.saveAgentMessages([delivered]);
+        }),
+      );
+      yield* run(path, (m) =>
+        Effect.gen(function* () {
+          yield* m.capture(batch);
+          yield* m.saveAgentMessages([delivered, { ...delivered, key: "other-delivery" }]);
+          expect(yield* m.dialogueMessage(2, undefined, scope.chatId)).toMatchObject({
+            id: 2,
+            messageId: "reply",
+            text: "Teak",
+            createdAt: 2,
+            sourceSessionId: "worker",
+          });
+          expect(yield* m.dialogueMessage(2, undefined, "other")).toBeUndefined();
+          expect(yield* m.related(scope, "m2")).toEqual(expect.arrayContaining([todo, linked]));
+          yield* m.link(scope, "m2", later, scope.chatId);
+          expect(yield* m.related(scope, "a1")).toContain(later);
+          const history = yield* m.subjectRecords({
+            projectChatId: scope.chatId,
+            subjectId: todo,
+            limit: 10,
+          });
+          expect(history.records.map((r) => r._tag)).toEqual(["Dialogue", "Agent"]);
+          yield* m.deleteTodo(scope.chatId, todo, true, "Cabinet");
+          expect(yield* m.dialogueMessage(2)).toMatchObject({ text: "Teak" });
+          yield* m.deleteTodo(scope.chatId, linked, true, "Linked");
+          yield* m.deleteTodo(scope.chatId, later, true, "Later");
+          yield* m.saveAgentMessages([{ ...delivered, key: "after-erase" }]);
+          expect(yield* m.dialogueMessage(2)).toBeUndefined();
+          expect(yield* m.agentMessage(1)).toBeUndefined();
+          expect(yield* m.textsContaining("Teak")).toEqual([]);
+        }),
+      );
+    }),
+);
 const directory = Effect.acquireRelease(
   Effect.promise(() => mkdtemp(join(tmpdir(), "project-memory-"))),
   (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),

@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS retired_todos(id TEXT PRIMARY KEY,replacement TEXT) S
 CREATE TABLE IF NOT EXISTS retired_sources(project TEXT NOT NULL,session_id TEXT NOT NULL,todo_id TEXT NOT NULL,retired_at INTEGER NOT NULL,PRIMARY KEY(project,session_id)) STRICT;
 CREATE TABLE IF NOT EXISTS erased_records(kind TEXT NOT NULL,chat_id TEXT NOT NULL,key TEXT NOT NULL,id INTEGER NOT NULL,PRIMARY KEY(kind,chat_id,key)) STRICT;
 CREATE INDEX IF NOT EXISTS erased_ids ON erased_records(kind,id);
+CREATE TABLE IF NOT EXISTS dialogue_aliases(
+ id INTEGER PRIMARY KEY,agent_id INTEGER NOT NULL REFERENCES agent_messages(id) ON DELETE CASCADE,
+ created_at INTEGER NOT NULL,turn_id TEXT,interim INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS aliases_by_agent ON dialogue_aliases(agent_id);
 CREATE INDEX IF NOT EXISTS agent_refs ON agent_messages(ref);
 CREATE INDEX IF NOT EXISTS agent_keys ON agent_messages(key,agent);
 CREATE TRIGGER IF NOT EXISTS agent_messages_removed AFTER DELETE ON agent_messages BEGIN
@@ -323,7 +328,16 @@ export function makeProjectMemory(
         )
         .map((row) => ({ subjectId: String(row.subjectId), source: String(row.source) })),
     );
+  // Authorize the canonical record, never the alias by itself.
+  const canonical = (id: string) => {
+    if (!/^m\d+$/.test(id)) return id;
+    const alias = db
+      .prepare("SELECT agent_id FROM dialogue_aliases WHERE id=?")
+      .get(Number(id.slice(1)));
+    return alias ? "a" + alias.agent_id : id;
+  };
   const related = ({ chatId, sideChatId, projectChatId }: ChatScope, messageId: string) => {
+    messageId = canonical(messageId);
     if (!/^[ma]\d+$/.test(messageId)) throw new Error("Unknown message");
     const [table, kind] = messageId.startsWith("m") ? records[0] : records[1];
     const ids = db
@@ -343,6 +357,7 @@ export function makeProjectMemory(
   };
   const link = (scope: ChatScope, messageId: string, subjectId: string, todoChatId?: string) =>
     transaction(() => {
+      messageId = canonical(messageId);
       const known = related(scope, messageId);
       if (known.includes(subjectId)) return;
       if (todoChatId === scope.chatId)
@@ -374,24 +389,54 @@ export function alreadyCaptured(db: DatabaseSync, message: AgentMessageSave) {
     .get(chatId, sideChatId ?? null, direction, key, agent, ref, project, project);
   if (known) return true;
   const entry = parseSessionLink(ref);
-  if (direction === "received" && entry?.messageId) {
-    const original = db
-      .prepare(`SELECT m.id,m.key FROM messages m JOIN project_sources p ON p.session_id=m.source_session_id
-      WHERE m.chat_id=? AND m.message_id=? AND m.side_chat_id IS ? AND m.role='assistant' AND p.project=?`)
-      .get(entry.sessionId, entry.messageId, sideChatId ?? null, project);
-    if (original) {
-      const id = Number(original.id);
-      // Reserve the former dialogue ID when the delivered agent row becomes canonical.
-      db.prepare("INSERT INTO erased_records VALUES('messages',?,?,?)").run(
-        entry.sessionId,
-        String(original.key),
-        id,
-      );
-      db.prepare(
-        `UPDATE OR IGNORE record_links SET record='a'||(${nextId("agent_messages")}) WHERE record=?`,
-      ).run("m" + id);
-      db.prepare("DELETE FROM messages WHERE id=?").run(id);
-    }
-  }
-  return false;
+  // A new delivery key must not revive an erased report.
+  return (
+    direction === "received" &&
+    !!entry?.messageId &&
+    !!erased(db, "messages", entry.sessionId, entry.messageId)
+  );
+}
+
+/** Move membership only after the canonical insert succeeded. Keep issued dialogue
+ * IDs usable for reads and linking without indexing the speech a second time. */
+export function aliasDelivered(
+  db: DatabaseSync,
+  message: AgentMessageSave,
+  agentId: number | bigint,
+  subjectId: string,
+) {
+  if (message.direction !== "received") return;
+  const entry = parseSessionLink(message.ref);
+  if (!entry?.messageId) return;
+  const original = db
+    .prepare(`SELECT m.id,m.key,m.subject_id,m.created_at,m.turn_id,m.interim FROM messages m
+    JOIN project_sources p ON p.session_id=m.source_session_id
+    WHERE m.chat_id=? AND m.message_id=? AND m.side_chat_id IS ? AND m.role='assistant'
+    AND p.project=coalesce((SELECT project FROM project_sources WHERE session_id=?),?)`)
+    .get(
+      entry.sessionId,
+      entry.messageId,
+      message.sideChatId ?? null,
+      message.chatId,
+      message.chatId,
+    );
+  if (!original) return;
+  const id = Number(original.id);
+  db.prepare("INSERT INTO erased_records VALUES('messages',?,?,?)").run(
+    entry.sessionId,
+    String(original.key),
+    id,
+  );
+  db.prepare("INSERT INTO dialogue_aliases VALUES(?,?,?,?,?)").run(
+    id,
+    agentId,
+    original.created_at,
+    original.turn_id,
+    original.interim,
+  );
+  const record = "a" + agentId;
+  db.prepare("UPDATE record_links SET record=? WHERE record=?").run(record, "m" + id);
+  if (original.subject_id !== subjectId)
+    db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(record, original.subject_id);
+  db.prepare("DELETE FROM messages WHERE id=?").run(id);
 }

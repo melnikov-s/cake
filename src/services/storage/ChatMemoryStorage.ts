@@ -1,5 +1,6 @@
 import {
   erased,
+  aliasDelivered,
   alreadyCaptured,
   makeProjectMemory,
   projectMemorySchema,
@@ -317,7 +318,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 4;
+const version = 5;
 /** Version 3 added what the user opened, whose text in the session is only a prompt. */
 const openedTodoSchema = "ALTER TABLE turn_subjects ADD COLUMN opened_todo TEXT;";
 /** Version 2 added these. Nothing that version 1 saved changes. */
@@ -779,25 +780,28 @@ function makeOperations(db: DatabaseSync) {
       const subjectId = todo
         ? resolveTarget(chatId, todo)
         : (turnSubject(message, turnId) ?? resolveTarget(chatId, otherwise));
-      db.prepare(
-        `INSERT INTO agent_messages(id,key, chat_id, side_chat_id, direction, agent, agent_title,
+      const inserted = db
+        .prepare(
+          `INSERT INTO agent_messages(id,key, chat_id, side_chat_id, direction, agent, agent_title,
                text, missing, created_at, turn_id, source_session_id, ref, subject_id, follows_turn)
              VALUES (${nextId("agent_messages")},?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        message.key,
-        ...inScope(message),
-        message.direction,
-        message.agent,
-        message.agentTitle,
-        message.text,
-        message.missing ?? null,
-        message.createdAt,
-        turnId ?? null,
-        message.sourceSessionId,
-        message.ref,
-        subjectId,
-        todo ? 0 : 1,
-      );
+        )
+        .run(
+          message.key,
+          ...inScope(message),
+          message.direction,
+          message.agent,
+          message.agentTitle,
+          message.text,
+          message.missing ?? null,
+          message.createdAt,
+          turnId ?? null,
+          message.sourceSessionId,
+          message.ref,
+          subjectId,
+          todo ? 0 : 1,
+        );
+      aliasDelivered(db, message, inserted.lastInsertRowid, subjectId);
     }
   };
   const project = makeProjectMemory(db, {
@@ -1179,7 +1183,16 @@ function makeOperations(db: DatabaseSync) {
       ).map((row) => decodeAgentMessage(row))[0],
     dialogueMessage: (id: number, sideChatId?: string, projectChatId?: string) =>
       all(
-        `SELECT ${messageColumns} FROM messages m WHERE m.id = ? AND ${visible} AND ${projectFilter}`,
+        `SELECT ${messageColumns} FROM messages m WHERE m.id = ? AND ${visible} AND ${projectFilter}
+         UNION ALL SELECT d.id,e.key,e.chat_id,m.side_chat_id,'assistant',m.text,d.created_at,d.turn_id,
+          e.chat_id,p.title,e.key,d.interim,m.subject_id
+         FROM dialogue_aliases d JOIN agent_messages m ON m.id=d.agent_id
+         JOIN erased_records e ON e.kind='messages' AND e.id=d.id JOIN project_sources p ON p.session_id=e.chat_id
+         WHERE d.id=? AND ${visible} AND ${projectFilter}`,
+        id,
+        sideChatId ?? null,
+        projectChatId ?? null,
+        projectChatId ?? null,
         id,
         sideChatId ?? null,
         projectChatId ?? null,
