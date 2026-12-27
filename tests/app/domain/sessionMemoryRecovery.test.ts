@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { appendFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import {
@@ -62,6 +63,90 @@ it.effect(
         yield* piHistoryPages(file, "source", last.health).pipe(Stream.runCollect),
         [],
       );
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+);
+
+it.effect(
+  "bounds actual Pi reads across repeated appends, resumed scans and same-size rewrites",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = join(yield* fs.makeTempDirectoryScoped(), "large.jsonl");
+      const message = (index: number, body: string) =>
+        JSON.stringify({
+          type: "message",
+          id: String(index),
+          message: { role: "user", timestamp: index, content: body },
+        }) + "\n";
+      const base =
+        JSON.stringify({ type: "session", id: "source" }) +
+        "\n" +
+        Array.from({ length: 1024 }, (_, i) => message(i, `Row ${i}: ${"a".repeat(1024)}`)).join(
+          "",
+        );
+      yield* fs.writeFileString(path, base);
+      let read = 0;
+      let maxRead = 0;
+      const scan = (prior?: Parameters<typeof piHistoryPages>[2]) => {
+        read = 0;
+        return piHistoryPages(path, "source", prior, undefined, (bytes) => {
+          read += bytes;
+          maxRead = Math.max(maxRead, bytes);
+        });
+      };
+      const [start] = yield* scan().pipe(Stream.take(1), Stream.runCollect);
+      assert.ok(start);
+      assert.equal(start.health.status, "unknown");
+      assert.ok(read <= 256 * 1024, "first commit must not wait for a whole-file pass");
+      const resume = yield* scan(start.health).pipe(Stream.runCollect);
+      assert.ok(read < Buffer.byteLength(base), "interrupted scans must not replay the prefix");
+      const last = resume.at(-1);
+      assert.ok(last);
+      let prior = last.health;
+      let data = base;
+      for (let i = 1024; i < 1040; i++) {
+        const delta = message(i, `Append ${i}`);
+        yield* Effect.promise(() => appendFile(path, delta));
+        data += delta;
+        const pages = yield* scan(prior).pipe(Stream.runCollect);
+        assert.deepEqual(
+          pages.flatMap((page) => page.entries.map((entry) => entry.id)),
+          [String(i)],
+        );
+        assert.ok(read <= 8192 + Buffer.byteLength(delta), `read ${read} bytes for append ${i}`);
+        assert.equal(pages[0]?.health.status, "verified");
+        prior = pages[0]!.health;
+      }
+      assert.deepEqual(yield* scan(prior).pipe(Stream.runCollect), []);
+      assert.equal(read, 0);
+      const fixed = new Date(1000);
+      yield* Effect.promise(() => utimes(path, fixed, fixed));
+      const fixedPages = yield* scan(prior).pipe(Stream.runCollect);
+      prior = fixedPages.at(-1)!.health;
+      const rewritten = data.replace("Row 550:", "New 550:");
+      yield* fs.writeFileString(path, rewritten);
+      yield* Effect.promise(() => utimes(path, fixed, fixed));
+      const replay = yield* scan(prior).pipe(Stream.runCollect);
+      assert.ok(
+        read <= Buffer.byteLength(rewritten),
+        "one pass, not verification plus another replay",
+      );
+      assert.ok(replay.every((page) => page.entries.length <= 128));
+      assert.ok(
+        replay.some((page) => page.entries.some((entry) => entry.text.startsWith("New 550:"))),
+      );
+      const newest = replay.at(-1)!.health;
+      assert.notEqual(newest.fingerprint, prior.fingerprint);
+      const replacement =
+        rewritten.replace("Append 1039", "Replacement 1039") + message(1040, "after rewrite");
+      yield* fs.writeFileString(path, replacement);
+      const changed = yield* scan(newest).pipe(Stream.runCollect);
+      assert.ok(read <= 8192 + Buffer.byteLength(replacement));
+      assert.ok(
+        changed.some((page) => page.entries.some((entry) => entry.text === "Replacement 1039")),
+      );
+      assert.equal(changed.at(-1)?.health.status, "verified");
+      assert.ok(maxRead <= 65536);
     }).pipe(Effect.provide(NodeFileSystem.layer)),
 );
 
