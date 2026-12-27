@@ -86,12 +86,15 @@ export const makeSessionArchiveStorageLive = (
       // ownership of history even while removed or disconnected.
       const privateBinding = Effect.fn("SessionArchiveStorage.privateBinding")(function* (
         sessionId: string,
+        routing = false,
       ) {
         if (Option.isNone(bindings)) return undefined;
         const binding = yield* bindings.value
           .get(sessionId)
           .pipe(Effect.mapError((cause) => archiveError("binding", sessionId, cause)));
-        return binding?.integration === "pi" ? undefined : binding;
+        return binding?.integration === "pi" && !(routing && binding.handoffFrom)
+          ? undefined
+          : binding;
       });
       const matchesLocation = (binding: SessionBinding, location: SessionArchiveLocation) =>
         !binding.deleted &&
@@ -634,7 +637,7 @@ export const makeSessionArchiveStorageLive = (
 
       const locate = Effect.fn("SessionArchiveStorage.locate")(
         function* (sessionId: string, location: SessionArchiveLocation) {
-          const binding = yield* privateBinding(sessionId);
+          const binding = yield* privateBinding(sessionId, true);
           if (binding) {
             if (!matchesLocation(binding, location)) return undefined;
             return (yield* readResolvedIds(location)).has(sessionId)
@@ -663,7 +666,7 @@ export const makeSessionArchiveStorageLive = (
         candidates: ReadonlyArray<A>,
         locationOf: (candidate: A) => SessionArchiveLocation,
       ) {
-        const binding = yield* privateBinding(sessionId);
+        const binding = yield* privateBinding(sessionId, true);
         if (binding)
           return candidates.filter((candidate) => matchesLocation(binding, locationOf(candidate)));
         const routed = candidates.map((candidate) => {

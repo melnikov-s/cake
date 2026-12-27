@@ -42,6 +42,7 @@ import { TokenUsages } from "../../../src/services/integrations/TokenUsages";
 import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
+import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
@@ -85,7 +86,8 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(PlanUsages, {}),
   Layer.mock(TokenUsages, {}),
   Layer.mock(IntegrationRegistry, {}),
-  Layer.mock(SessionBindingStorage, {}),
+  Layer.mock(SessionBindingStorage, { list: () => Effect.succeed([]) }),
+  Layer.mock(RuntimeRecoveryStorage, {}),
   Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),
   Layer.mock(MessageBoardStorage, {}),
   fakeSessionFamilyStorage(),

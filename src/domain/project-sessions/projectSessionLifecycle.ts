@@ -269,6 +269,8 @@ const reconcileResolution = (
   };
 };
 
+import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
+
 const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   target: ProjectSessionTarget,
   mode: LifecycleTransition,
@@ -293,6 +295,13 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
   const location = family
     ? yield* familyMemberLocation(family, target.sessionId, operation)
     : yield* findLocation(target).pipe(asError(operation));
+  const chain = (yield* catalogHandoffs().pipe(asError(operation))).get(target.sessionId);
+  if (chain && chain.currentSessionId !== target.sessionId)
+    return yield* error(
+      operation,
+      `Only the current session ${chain.currentSessionId} can change lifecycle.`,
+    );
+  const peers = chain?.sessionIds.slice(0, -1) ?? [];
   const ids = family ? familyMembers(family) : [target.sessionId];
   const members = yield* Effect.forEach(ids, (sessionId) =>
     Effect.gen(function* () {
@@ -323,6 +332,11 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
     .withMemberLock(
       target.sessionId,
       Effect.gen(function* () {
+        const currentOwner = (yield* catalogHandoffs().pipe(asError(operation))).get(
+          target.sessionId,
+        );
+        if (currentOwner && currentOwner.currentSessionId !== target.sessionId)
+          return yield* error(operation, "Session was handed off. Use the current session.");
         const current = yield* storage.familyForMember(target.sessionId);
         const currentIds = current ? familyMembers(current) : [target.sessionId];
         if (
@@ -369,15 +383,35 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
                 .restore(member.sessionId, member)
                 .pipe(asError(operation));
           }
+          for (const peer of peers) {
+            yield* projectSessionLocations.restore(peer, location).pipe(asError(operation));
+            if (publish)
+              yield* publishCatalogChange(peer, location, false).pipe(asError(operation));
+          }
           yield* restoreAuthority(target.sessionId, location, operation, !family && publish);
           if (publishFamily) yield* publishFamily;
           return;
         }
-        const commit = archiveAuthority(target.sessionId, location, operation, {
-          publish: !family && publish,
-          ...(publishFamily ? { afterCommit: publishFamily } : null),
-          resolvedSessionIds: ids,
-        });
+        // Retired peers have no queues to withdraw. Archive them before the owner so
+        // a failed write can be retried without retiring the checkout prematurely.
+        const commit = Effect.forEach(
+          peers,
+          (peer) =>
+            Effect.gen(function* () {
+              yield* projectSessionLocations.archive(peer, location).pipe(asError(operation));
+              if (publish)
+                yield* publishCatalogStatus(peer, location, true).pipe(asError(operation));
+            }),
+          { discard: true },
+        ).pipe(
+          Effect.andThen(
+            archiveAuthority(target.sessionId, location, operation, {
+              publish: !family && publish,
+              ...(publishFamily ? { afterCommit: publishFamily } : null),
+              resolvedSessionIds: [...ids, ...peers],
+            }),
+          ),
+        );
         if (currentNamespace === "active") {
           if (!prepared)
             return yield* error(
@@ -431,7 +465,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
             )
           )
         )
-          yield* cleanupResolved(members, ids, operation);
+          yield* cleanupResolved(members, [...ids, ...peers], operation);
       }),
     )
     .pipe(asLifecycleError(operation));
@@ -508,7 +542,10 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
       family: boolean;
     }> = [];
     const selected = new Set<string>();
+    const handoffs = yield* catalogHandoffs().pipe(asError("resolveWorkingDirectory"));
     for (const activeSessionId of activeSessionIds) {
+      const chain = handoffs.get(activeSessionId);
+      if (chain && chain.currentSessionId !== activeSessionId) continue;
       const family = familyByMember.get(activeSessionId);
       if (
         family &&
@@ -521,7 +558,11 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
         continue;
       const sessionId = family?.parentSessionId ?? activeSessionId;
       if (selected.has(sessionId)) continue;
-      const sessionIds = family ? familyMembers(family) : [sessionId];
+      const sessionIds = family
+        ? familyMembers(family)
+        : chain
+          ? [...chain.sessionIds]
+          : [sessionId];
       for (const id of sessionIds) selected.add(id);
       targets.push({
         sessionId,
@@ -550,7 +591,7 @@ export const resolveWorkingDirectory = Effect.fn("ProjectSessions.resolveWorking
           cleanupFailures.push(outcome.failure);
           resolvedSessionIds.push(...outcome.failure.resolvedSessionIds);
         } else resolvedSessionIds.push(...target.sessionIds);
-        if (!target.family) standaloneResolvedIds.push(target.sessionId);
+        if (!target.family) standaloneResolvedIds.push(...target.sessionIds);
       }
     }
     if (standaloneResolvedIds.length > 0)
@@ -576,6 +617,8 @@ export const deleteResolved = Effect.fn("ProjectSessions.deleteResolved")(functi
   sessionId: string,
 ) {
   const operation = "deleteResolved";
+  if ((yield* catalogHandoffs().pipe(asError(operation))).has(sessionId))
+    return yield* error(operation, "Linked sessions cannot be deleted individually.");
   const families = yield* SessionFamilyStorage;
   if (yield* families.familyForMember(sessionId).pipe(asError(operation)))
     return yield* error(operation, "Individual Session Family members cannot be deleted");

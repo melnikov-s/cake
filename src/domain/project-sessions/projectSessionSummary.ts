@@ -19,6 +19,17 @@ import {
   type SpawnedSession,
 } from "../../contracts/session-families/session-family-document";
 
+const projectHandoff = (handoff: ProjectSessionSummary["handoff"]) =>
+  handoff
+    ? {
+        handoff: {
+          currentSessionId: handoff.currentSessionId,
+          currentIntegration: handoff.currentIntegration,
+          index: handoff.index,
+          count: handoff.count,
+        },
+      }
+    : {};
 export const summary = (
   item: PiSessionSummary,
   location: ProjectSessionLocation,
@@ -32,9 +43,11 @@ export const summary = (
   workingStartedAt?: number,
   purpose: SessionPurpose = "user",
   lastCompletedAt?: number,
+  handoff?: ProjectSessionSummary["handoff"],
 ): ProjectSessionSummary => {
   const projected: ProjectSessionSummary = {
     sessionId: item.id,
+    ...projectHandoff(handoff),
     ...(item.integration ? { integration: item.integration } : null),
     ...(item.integrationUnavailable ? { integrationUnavailable: true } : null),
     ...(item.remoteWorkspace ? { remoteWorkspace: true } : null),
@@ -97,6 +110,7 @@ export const archivedSummary = Effect.fn("ProjectSessions.archivedSummary")(func
   unreadIds: ReadonlySet<string>,
   family?: SessionFamily,
   purpose: SessionPurpose = "user",
+  handoff?: ProjectSessionSummary["handoff"],
 ) {
   const registry = yield* Effect.serviceOption(IntegrationRegistry);
   const unavailable =
@@ -105,6 +119,7 @@ export const archivedSummary = Effect.fn("ProjectSessions.archivedSummary")(func
   const remote = !unavailable && (yield* remoteWorkspaceIntegration(entry.integration));
   const projected: ProjectSessionSummary = {
     sessionId: entry.sessionId,
+    ...projectHandoff(handoff),
     ...(unavailable ? { integrationUnavailable: true } : null),
     ...(remote ? { remoteWorkspace: true } : null),
     ...(entry.integration ? { integration: entry.integration } : null),

@@ -1,3 +1,5 @@
+import { handoff } from "../../../src/domain/project-sessions/sessionHandoff";
+import { handoffChain } from "../../../src/services/storage/sessionHandoffChain";
 import { makeIntegrationStorageLive } from "../helpers/integrationStorage";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import {
@@ -582,6 +584,7 @@ const makeLayer = (
       registerSpawn: () => Effect.void,
       releaseAgentReview: () => Effect.succeed(false),
       registerParent: () => Effect.void,
+      handoffOwnership: () => Effect.void,
       registerPurpose: (record) =>
         Effect.sync(() => {
           if (!sessionPurposes.some((item) => item.sessionId === record.sessionId))
@@ -10111,6 +10114,157 @@ describe("custom-integration Project Session restart recovery", () => {
     attachments: [],
     markdown: false,
   });
+
+  it.live(
+    "hands off twice across restarts, refuses concurrent and stale writes, and keeps the original readable",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const owner = nativeOwner(false);
+        const install = Effect.gen(function* () {
+          const registry = yield* IntegrationRegistry;
+          for (const id of ["restartable", "second", "third", "broken"]) {
+            yield* registry.replace({
+              ...owner.integration(),
+              id,
+              ...(id === "broken"
+                ? {
+                    create: async () => {
+                      throw new Error("could not create");
+                    },
+                  }
+                : null),
+              history: {
+                inspect: async () => ({
+                  streaming: false,
+                  messages: [
+                    { role: "user", id: "u", text: "question-" + id },
+                    { role: "assistant", id: "a", text: "answer-" + id },
+                  ],
+                }),
+              },
+            });
+          }
+        });
+        const move = (id: string, integration: string) =>
+          handoff({
+            sessionId: id,
+            configuration: {
+              integration,
+              provider: "",
+              modelId: "",
+              thinkingLevel: "off",
+              fastMode: false,
+            },
+          });
+        const second = yield* lifetime(
+          root,
+          owner,
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* install;
+              yield* bind();
+              const held = yield* projectSessionOperations.acquireTarget(
+                location,
+                sessionId,
+                false,
+              );
+              const storage = yield* SessionBindingStorage;
+              assert.match(
+                (yield* Effect.flip(move(sessionId, "broken"))).message,
+                /could not create/,
+              );
+              assert.deepEqual((yield* handoffChain(sessionId)).sessionIds, [sessionId]);
+              yield* storage.withAdmission(
+                sessionId,
+                "write",
+                Effect.gen(function* () {
+                  assert.match((yield* Effect.flip(move(sessionId, "second"))).message, /busy/);
+                }),
+              );
+              yield* storage.updateMetadata(sessionId, { pendingTurns: [{ turnId: "queued" }] });
+              assert.match((yield* Effect.flip(move(sessionId, "second"))).message, /queued/);
+              assert.equal((yield* storage.get(sessionId))?.pendingTurns?.[0]?.turnId, "queued");
+              yield* storage.updateMetadata(sessionId, { pendingTurns: [] });
+              const next = yield* move(sessionId, "second");
+              assert.match((yield* Effect.flip(held.prompt("stale"))).message, /read-only/);
+              assert.match(
+                (yield* Effect.flip(held.recover([input("resume", "stale")]))).message,
+                /read-only/,
+              );
+              assert.match(
+                (yield* Effect.flip(held.submit(input("agent", "stale")))).message,
+                /read-only/,
+              );
+              assert.match(
+                (yield* Effect.flip(
+                  projectSessionOperations.sendAutomatically({
+                    sessionId,
+                    text: "automated",
+                    attachments: [],
+                    renderUserMessageAsMarkdown: false,
+                  }),
+                )).message,
+                /read-only/,
+              );
+              assert.match(
+                (yield* Effect.flip(projectSessionOperations.prepareAgentCommand({ sessionId })))
+                  .message,
+                /read-only/,
+              );
+              assert.deepEqual(owner.calls.submits, []);
+              return next.sessionId;
+            }),
+          ),
+        );
+        yield* lifetime(
+          root,
+          owner,
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* install;
+              const latest = (yield* move(second, "third")).sessionId;
+              assert.deepEqual(yield* handoffChain(sessionId), {
+                currentSessionId: latest,
+                sessionIds: [sessionId, second, latest],
+              });
+              assert.equal(
+                (yield* projectSessionMetadata.lookup({ sessionId })).handoff?.currentSessionId,
+                latest,
+              );
+              const preview = yield* projectSessionMetadata.inspect({ sessionId });
+              assert.ok(
+                preview.parts.some(
+                  (part) =>
+                    typeof part === "object" &&
+                    part !== null &&
+                    "kind" in part &&
+                    part.kind === "text" &&
+                    part.text === "answer-restartable",
+                ),
+              );
+              const options = yield* acquireOptions({
+                location,
+                sessionId: latest,
+                newSession: false,
+              });
+              const prompt = yield* Effect.promise(
+                () => options.runtime.sessionRelationshipPrompt?.() ?? Promise.resolve(""),
+              );
+              assert.equal(prompt.split("question-restartable").length, 2);
+              assert.ok(prompt.indexOf("answer-restartable") < prompt.indexOf("question-second"));
+              const current = yield* projectSessionOperations.acquireTarget(
+                location,
+                latest,
+                false,
+              );
+              yield* current.prompt("new work");
+              assert.equal(owner.calls.submits.length, 1);
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(platform)),
+  );
 
   it.live(
     "journals inputs for a recover-capable owner and replays them once after restart, without history",

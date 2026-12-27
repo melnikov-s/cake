@@ -21,6 +21,9 @@ export interface ForkContinuation extends Schema.Schema.Type<typeof ForkContinua
 export const SessionBinding = Schema.Struct({
   sessionId: Schema.NonEmptyString,
   integration: Schema.NonEmptyString,
+  /** Atomic ownership edge. The predecessor remains readable under its original ID. */
+  handoffFrom: Schema.optionalKey(Schema.NonEmptyString),
+  handoffPending: Schema.optionalKey(Schema.Boolean),
   nativeRef: Schema.NonEmptyString,
   workingDirectory: Schema.NonEmptyString,
   sessionDirectory: Schema.NonEmptyString,
@@ -63,6 +66,7 @@ export interface SessionBinding extends Schema.Schema.Type<typeof SessionBinding
 type SessionMetadata = Pick<
   SessionBinding,
   | "name"
+  | "handoffPending"
   | "fallbackTitle"
   | "modifiedAt"
   | "messageCount"
@@ -94,6 +98,12 @@ export class SessionBindingStorage extends Context.Service<
     readonly resolve: (sessionId: string) => Effect.Effect<SessionOwner, SessionBindingError>;
     /** Returns the same array until a binding changes, so that callers can keep an index of it. */
     readonly list: () => Effect.Effect<readonly SessionBinding[], SessionBindingError>;
+    /** A handoff and any runtime admissions on the same ID are mutually exclusive. */
+    readonly withAdmission: <A, E, R>(
+      sessionId: string,
+      mode: "write" | "handoff",
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | SessionBindingError, R>;
     readonly bind: (binding: SessionBinding) => Effect.Effect<void, SessionBindingError>;
     /** The active or restorable (not deleted) Cake session already attached to this key. */
     readonly findAttached: (
@@ -195,6 +205,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         const {
           name,
           fallbackTitle,
+          handoffPending,
           modifiedAt,
           messageCount,
           pendingTurns,
@@ -208,6 +219,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           ...(webUrl == null ? null : { webUrl }),
           ...(configuration !== undefined ? { configuration } : null),
           ...(name !== undefined ? { name } : null),
+          ...(handoffPending !== undefined ? { handoffPending } : null),
           ...(fallbackTitle !== undefined ? { fallbackTitle } : null),
           ...(modifiedAt !== undefined ? { modifiedAt } : null),
           ...(messageCount !== undefined ? { messageCount } : null),
@@ -226,6 +238,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         };
         if (
           !deleted &&
+          handoffPending === undefined &&
           pendingTurns === undefined &&
           withdrawnInputs === undefined &&
           configuration === undefined &&
@@ -266,6 +279,14 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
       const bindUnique = Effect.fn("SessionBindingStorage.bindUnique")(function* (
         binding: SessionBinding,
       ) {
+        if (
+          binding.handoffFrom &&
+          (yield* records.list()).some((row) => row.handoffFrom === binding.handoffFrom)
+        )
+          return yield* new SessionBindingError({
+            operation: "bind",
+            message: "Session has already been handed off",
+          });
         const existing = yield* findAttached(binding);
         if (existing) return existing;
         if (isCakeChatSessionId(binding.sessionId) || (yield* records.get(binding.sessionId)))
@@ -289,7 +310,52 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           };
         return selectable.rows;
       });
+      // Reserve synchronously before the first storage read. Never wait behind a running
+      // tool call: it may itself be requesting a handoff. Ordinary writes can overlap.
+      const admissions = new Map<string, number>();
+      let indexed: readonly SessionBinding[] | undefined;
+      let successors = new Map<string, string>();
+      const withAdmission: SessionBindingStorage["Service"]["withAdmission"] = (id, mode, effect) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const count = admissions.get(id) ?? 0;
+            const fail = (message: string) => new SessionBindingError({ operation: mode, message });
+            if (count < 0 || (mode === "handoff" && count > 0))
+              return yield* fail("Session is busy. Retry when idle.");
+            admissions.set(id, mode === "handoff" ? -1 : count + 1);
+            return yield* restore(
+              Effect.gen(function* () {
+                const rows = yield* list();
+                if (indexed !== rows) {
+                  indexed = rows;
+                  successors = new Map(
+                    rows.flatMap((row) =>
+                      row.handoffFrom ? [[row.handoffFrom, row.sessionId] as const] : [],
+                    ),
+                  );
+                }
+                const next = successors.get(id);
+                if (next)
+                  return yield* fail(
+                    `Session was handed off and is read-only. Follow sessions.handoffs from ${next}.`,
+                  );
+                if ((yield* get(id))?.handoffPending)
+                  return yield* fail("Handoff has not finished transferring ownership.");
+                return yield* effect;
+              }),
+            ).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  const remaining = (admissions.get(id) ?? 1) - 1;
+                  if (remaining > 0) admissions.set(id, remaining);
+                  else admissions.delete(id);
+                }),
+              ),
+            );
+          }),
+        );
       return SessionBindingStorage.of({
+        withAdmission,
         get,
         resolve,
         list,

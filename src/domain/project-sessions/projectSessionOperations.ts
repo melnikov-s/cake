@@ -1,6 +1,7 @@
 import { Context, Effect, Exit, Option, Schedule, Stream } from "effect";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import type { ResultDelivery } from "../../contracts/conversations/result-delivery";
@@ -185,14 +186,16 @@ export const setPurpose = Effect.fn("ProjectSessions.setPurpose")(function* (
             : null),
         }
       : undefined;
-  const change = yield* storage
-    .setPurpose({
-      sessionId,
-      projectPath: location.projectPath,
-      purpose,
-      ...(owner ? { owner } : null),
-    })
-    .pipe(asError("setPurpose"));
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const set = storage.setPurpose({
+    sessionId,
+    projectPath: location.projectPath,
+    purpose,
+    ...(owner ? { owner } : null),
+  });
+  const change = yield* (
+    Option.isSome(bindings) ? bindings.value.withAdmission(sessionId, "write", set) : set
+  ).pipe(asError("setPurpose"));
   // A turn that settled before its new obligation landed has nothing left to report.
   const executing = change.adoptedTurnIds.length ? yield* runtimes.executingTurnIds(runtime) : [];
   const adoptedTurnIds: string[] = [];
@@ -264,6 +267,8 @@ const validateCreation = Effect.fn("ProjectSessions.validateCreation")(function*
 ) {
   const integration = configuration?.integration ?? "pi";
   const storage = yield* Effect.serviceOption(SessionBindingStorage);
+  if (Option.isSome(storage))
+    yield* storage.value.withAdmission(sessionId, "write", Effect.void).pipe(asError("start"));
   const bound = Option.isSome(storage)
     ? yield* storage.value.get(sessionId).pipe(asError("start"))
     : undefined;
@@ -479,6 +484,11 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
 export const restoreIfResolved = Effect.fn("ProjectSessions.restoreIfResolved")(function* (
   target: ProjectSessionTarget,
 ) {
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  if (Option.isSome(bindings))
+    yield* bindings.value
+      .withAdmission(target.sessionId, "write", Effect.void)
+      .pipe(asError("restore"));
   const location = yield* findLocation(target);
   if (
     (yield* resolutionNamespace(target.sessionId, archiveLocation(location)).pipe(
@@ -503,6 +513,8 @@ const isSessionResolvedAt = Effect.fn("ProjectSessions.isSessionResolvedAt")(fun
   location: ProjectSessionLocation,
   allowCreate = false,
 ) {
+  const handoff = (yield* catalogHandoffs().pipe(asError("observe"))).get(target.sessionId);
+  if (handoff && handoff.currentSessionId !== target.sessionId) return true;
   const namespace = yield* resolutionNamespace(target.sessionId, archiveLocation(location)).pipe(
     asError("observe"),
   );
@@ -662,8 +674,10 @@ export const observeConversation = Effect.fn("ProjectSessions.observeConversatio
               const bindings = yield* Effect.serviceOption(SessionBindingStorage);
               if (
                 Option.isSome(bindings) &&
-                (yield* bindings.value.resolve(target.sessionId).pipe(asError("observe")))
-                  .integration !== "pi"
+                ((yield* bindings.value.resolve(target.sessionId).pipe(asError("observe")))
+                  .integration !== "pi" ||
+                  (yield* bindings.value.get(target.sessionId).pipe(asError("observe")))
+                    ?.handoffFrom)
               )
                 return live();
               const historyHandoff = sessions.createHistoryHandoff?.();

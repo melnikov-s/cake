@@ -17,6 +17,7 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../services/integrations/IntegrationRegistry";
+import { guardHandoff } from "../services/integrations/handoffGuard";
 import { makeIntegrationHistory } from "../services/integrations/history";
 import { makeAttach } from "../services/integrations/attach";
 import { run, runtimeError } from "../services/integrations/commands";
@@ -291,6 +292,26 @@ export const IntegrationSessionsLive = Layer.effect(
         )
           return yield* runtimeError("acquire", "Cannot change an existing session binding");
         const id = row?.integration ?? explicit ?? "pi";
+        // Pi creates its file on first input. Until then the durable binding owns the
+        // empty destination, including its initial model after a restart.
+        if (
+          row?.handoffFrom &&
+          id === "pi" &&
+          !(yield* native.hasTranscript({
+            sessionId,
+            workingDirectory: runtime.cwd,
+            sessionDirectory: runtime.sessionDir,
+          }))
+        ) {
+          options = {
+            ...options,
+            runtime: {
+              ...runtime,
+              newSession: true,
+              ...(row.configuration ? { initialConfiguration: row.configuration } : null),
+            },
+          };
+        }
         const key = new SessionKey(
           sessionId,
           id,
@@ -298,9 +319,13 @@ export const IntegrationSessionsLive = Layer.effect(
         );
         const opened = yield* id === "pi" ? open(key) : acquireLease(key);
         yield* opened.adopt();
-        return row?.fork?.through
-          ? markInheritedHistory(opened.handle, row.fork.through)
-          : opened.handle;
+        return guardHandoff(
+          storage,
+          sessionId,
+          row?.fork?.through
+            ? markInheritedHistory(opened.handle, row.fork.through)
+            : opened.handle,
+        );
       },
       Effect.mapError((error) => runtimeError("acquire", error)),
     );
@@ -325,7 +350,7 @@ export const IntegrationSessionsLive = Layer.effect(
               target.sessionDirectory !== active.key.options.runtime.sessionDir))
         )
           return yield* runtimeError(operation, `Session ${sessionId} has not been assembled`);
-        return (yield* acquireLease(active.key)).handle;
+        return guardHandoff(storage, sessionId, (yield* acquireLease(active.key)).handle);
       },
       (effect, operation) => Effect.mapError(effect, (error) => runtimeError(operation, error)),
     );
@@ -342,7 +367,7 @@ export const IntegrationSessionsLive = Layer.effect(
       storage.get(target.sessionId).pipe(
         Effect.matchEffect({
           onFailure: () => Effect.succeed(fallback),
-          onSuccess: (row) => (row ? Effect.succeed(fallback) : read()),
+          onSuccess: (row) => (row && row.integration !== "pi" ? Effect.succeed(fallback) : read()),
         }),
       );
     /** A closed session that lost its background work must not look finished. */
@@ -462,7 +487,7 @@ export const IntegrationSessionsLive = Layer.effect(
           Effect.matchEffect({
             onFailure: () => Effect.succeed(undefined),
             onSuccess: (row) =>
-              row
+              row && row.integration !== "pi"
                 ? Effect.succeed(
                     row.modifiedAt === undefined
                       ? undefined

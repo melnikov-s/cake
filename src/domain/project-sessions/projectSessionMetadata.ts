@@ -46,6 +46,7 @@ import {
 type ProjectSessionCatalogEvent = Extract<SessionCatalogUpdate, { _tag: "Event" }>["event"];
 type CatalogStreamItem = ProjectCatalogItem;
 
+import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
 export const asError = (operation: string) =>
   Effect.mapError(
     (error: SessionRuntimeError | unknown) =>
@@ -181,6 +182,7 @@ const catalogMetadata = Effect.fn("ProjectSessions.catalogMetadata")(function* (
     familyState.families.reduce((count, family) => count + familyMemberIds(family).length, 0) + 2,
   );
   return {
+    handoffs: yield* catalogHandoffs().pipe(asError("catalog")),
     sessionPurposes: familyState.sessionPurposes,
     families: familyState.families,
     spawns: new Map(familyState.spawnedSessions.map((spawn) => [spawn.sessionId, spawn])),
@@ -358,7 +360,15 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
     createdAt: string;
     modifiedAt: string;
     family?: SessionFamily;
-  }> = entries.filter((entry) => !familyByMember.has(entry.sessionId));
+  }> = entries.filter((entry) => {
+    const chain = metadata.handoffs.get(entry.sessionId);
+    return (
+      !familyByMember.has(entry.sessionId) &&
+      (!chain || chain.currentSessionId === entry.sessionId || !byId.has(chain.currentSessionId))
+    );
+  });
+  const linkedIds = (sessionId: string) =>
+    metadata.handoffs.get(sessionId)?.sessionIds.filter((id) => byId.has(id)) ?? [sessionId];
   // Old families may predate project archive metadata. Check resolution once per
   // location, without opening every family's transcripts just to choose a page.
   const missingByLocation = new Map<string, SessionFamily[]>();
@@ -402,7 +412,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
   roots.sort(compareResolvedSessionSummaries);
   const selected = roots.slice(0, query.limit ?? 10);
   const selectedEntries = selected.flatMap((root) =>
-    (root.family ? familyMemberIds(root.family) : [root.sessionId]).flatMap((id) =>
+    (root.family ? familyMemberIds(root.family) : linkedIds(root.sessionId)).flatMap((id) =>
       byId.get(id) ? [byId.get(id)!] : [],
     ),
   );
@@ -410,7 +420,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
   const unread = new Set(state.unreadSessionIds);
   const sessions: ProjectSessionSummary[] = [];
   for (const root of selected) {
-    const ids = root.family ? familyMemberIds(root.family) : [root.sessionId];
+    const ids = root.family ? familyMemberIds(root.family) : linkedIds(root.sessionId);
     if (root.family && ids.some((id) => !byId.has(id))) {
       // Preserve legacy members/routing when their per-session archive index is absent.
       const catalog = yield* familyCatalog(root.family, state, metadata, true, {
@@ -429,6 +439,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
               unread,
               root.family,
               sessionPurpose(metadata, id),
+              metadata.handoffs.get(id),
             ),
           );
       }
@@ -506,6 +517,7 @@ const catalogForState = Effect.fn("ProjectSessions.catalogForState")(function* (
                     status?.workingStartedAt,
                     sessionPurpose(metadata, item.id),
                     status?.lastCompletedAt,
+                    metadata.handoffs.get(item.id),
                   ),
                 ),
               ),
@@ -572,6 +584,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
         new Set(state.unreadSessionIds),
         family,
         sessionPurpose(metadata, sessionId),
+        metadata.handoffs.get(sessionId),
       )),
       resolved: family ? namespace === "resolved" : true,
     };
@@ -593,6 +606,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
     status?.workingStartedAt,
     sessionPurpose(metadata, sessionId),
     status?.lastCompletedAt,
+    metadata.handoffs.get(sessionId),
   );
 });
 
@@ -626,6 +640,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
       location.sessionDirectory,
       location.resolvedSessionDirectory,
     ]);
+  const handoffs = yield* catalogHandoffs().pipe(asError("catalog"));
   const knownLocations = new Map(discovery.locations.map((location) => [key(location), location]));
   const checkouts = new Map<string, ProjectSessionLocation>();
   const checkoutKey = (projectPath: string, workingDirectory: string) =>
@@ -786,6 +801,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
             unread,
             family,
             sessionPurpose(discovery.familyState, sessionId),
+            handoffs.get(sessionId),
           )),
           resolved: family ? resolved : true,
         });
@@ -805,6 +821,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
               status?.workingStartedAt,
               sessionPurpose(discovery.familyState, sessionId),
               status?.lastCompletedAt,
+              handoffs.get(sessionId),
             ),
           ),
           Effect.catch(() => Effect.succeed(undefined)),

@@ -85,7 +85,7 @@ const locationKey = ({ workingDirectory, sessionDirectory }: SessionIdentityLoca
 /** Sessions that an integration owns, by location. `reserved` also has deleted ones: a Cake ID
  * stays taken even if its integration is absent, or the session is deleted or elsewhere. */
 function indexBindings(rows: readonly StoredBinding[]) {
-  const owned = rows.filter((row) => row.integration !== "pi" || row.deleted);
+  const owned = rows.filter((row) => row.integration !== "pi" || row.handoffFrom || row.deleted);
   return {
     rows,
     reserved: new Set(owned.map((row) => row.sessionId)),
@@ -279,7 +279,10 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
       const row = yield* storage.get(id);
       if ((row && !atLocation(row, query)) || query.excludedSessionIds?.includes(id))
         return undefined;
-      if (!row || row.integration === "pi") return yield* native.catalogEntry(query, id, snapshot);
+      if (!row || row.integration === "pi") {
+        const entry = yield* native.catalogEntry(query, id, snapshot);
+        if (entry || !row?.handoffFrom) return entry;
+      }
       return yield* summary(row);
     },
     Effect.mapError(historyError("catalogEntry")),
@@ -477,7 +480,14 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
                   Effect.mapError(historyError("catalog")),
                 ),
               ),
-              Stream.concat(Stream.fromIterable(rows).pipe(Stream.mapEffect(summary))),
+              Stream.concat(
+                Stream.fromIterable(rows).pipe(
+                  Stream.mapEffect((row): ReturnType<ColdHistory["catalogEntry"]> =>
+                    row.integration === "pi" ? catalogEntry(query, row.sessionId) : summary(row),
+                  ),
+                  Stream.filter((item) => item !== undefined),
+                ),
+              ),
             ),
           ),
         ),

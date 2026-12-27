@@ -1,6 +1,8 @@
 import { requestsCheck } from "../../contracts/triggers/agent-triggers";
 import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
+import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
+import { handoffDialogue } from "./handoffDialogue";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { projectSessionPurposePrompt } from "./projectSessionPurposePrompt";
@@ -286,6 +288,17 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       .restoreProject(sessionId)
       .pipe(Effect.mapError((cause) => compositionError("acquireOptions", cause)));
   }
+  const handoff = !sideChatSessionId
+    ? (yield* catalogHandoffs().pipe(
+        Effect.mapError((cause) => compositionError("acquireOptions", cause)),
+      )).get(sessionId)
+    : undefined;
+  const inherited =
+    handoff?.currentSessionId === sessionId
+      ? yield* handoffDialogue(handoff.sessionIds.slice(0, -1)).pipe(
+          Effect.mapError((cause) => compositionError("acquireOptions", cause)),
+        )
+      : "";
   const relationshipPrompt =
     family && member?.parentSessionId
       ? renderProjectSessionPrompt(childSessionFamilyPromptTemplate, {
@@ -383,6 +396,11 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       },
       attachmentReferenceControl: makeAttachmentReferenceControl(sessionId, run),
       sessionReadControl: {
+        handoffs: (reference, signal) =>
+          run(
+            Effect.scoped(sessionTranscripts.handoffs(reference, sideChatSessionId ?? sessionId)),
+            { signal },
+          ),
         read: (input, signal) =>
           run(Effect.scoped(sessionTranscripts.read(input, sideChatSessionId ?? sessionId)), {
             signal,
@@ -417,7 +435,14 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       agentDir: configuration.agentDirectory,
       sessionRelationshipPrompt: () =>
         run(families.state()).then((state) => {
-          const relationship = projectSessionPurposePrompt(sessionPurpose(state, sessionId));
+          const relationship = [
+            projectSessionPurposePrompt(sessionPurpose(state, sessionId)),
+            handoff &&
+              `This is a linked session. Current owner: ${handoff.currentSessionId}. Use sessions.handoffs for the ordered chain and sessions.read for authorized original messages. Only the current session can receive new work.`,
+            inherited,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
           if (
             sideChatSessionId ||
             location.managedWorktree?.projectPath !== location.projectPath ||

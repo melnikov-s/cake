@@ -1,4 +1,5 @@
 import { Effect, Option, Schedule } from "effect";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
@@ -47,6 +48,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
   const coordination = yield* SessionCoordination;
   const catalogs = yield* SessionCatalogChanges;
   const configuration = yield* ProjectSessionConfiguration;
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const writable = Option.isSome(bindings)
+    ? bindings.value.withAdmission(sessionId, "write", Effect.void)
+    : Effect.void;
   const history = yield* Effect.serviceOption(ActivityHistory);
   const automationEvents = yield* Effect.serviceOption(AutomationEvents);
   const todoReports = yield* Effect.serviceOption(ProjectTodoReports);
@@ -75,16 +80,20 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
   const hooks: TurnLifecycle = {
     checkExecution: families.withMemberLock(
       sessionId,
-      sessionFamilyAdmission
-        .assertAdmission(sessionId, {
-          cwd: location.workingDirectory,
-          activeRoot: configuration.sessionDirectory,
-          resolvedRoot: configuration.resolvedSessionDirectory,
-        })
-        .pipe(
-          Effect.provideService(SessionFamilyStorage, families),
-          Effect.provideService(SessionArchiveStorage, archive),
+      writable.pipe(
+        Effect.andThen(
+          sessionFamilyAdmission
+            .assertAdmission(sessionId, {
+              cwd: location.workingDirectory,
+              activeRoot: configuration.sessionDirectory,
+              resolvedRoot: configuration.resolvedSessionDirectory,
+            })
+            .pipe(
+              Effect.provideService(SessionFamilyStorage, families),
+              Effect.provideService(SessionArchiveStorage, archive),
+            ),
         ),
+      ),
     ),
     onTurnActivityChanged: catalogs.publish({ _tag: "ProjectSessionActivityChanged", ...identity }),
     onSessionCreated: Effect.sync(() => {
@@ -162,7 +171,9 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
               input,
               families
                 .invalidateAutoMerge(location.workingDirectory, undefined, undefined, sessionId)
-                .pipe(Effect.andThen(admit), Effect.andThen(sourceEvent)),
+                .pipe(Effect.andThen(admit), Effect.andThen(sourceEvent), (effect) =>
+                  Effect.andThen(writable, effect),
+                ),
             )
             .pipe(
               Effect.provideService(SessionFamilyStorage, families),

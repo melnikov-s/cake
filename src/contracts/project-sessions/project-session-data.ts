@@ -31,6 +31,14 @@ export const ProjectSessionLocation = Schema.Struct({
 export interface ProjectSessionLocation extends Schema.Schema.Type<typeof ProjectSessionLocation> {}
 
 export const ProjectSessionSummary = Schema.Struct({
+  handoff: Schema.optionalKey(
+    Schema.Struct({
+      currentSessionId: boundedId,
+      currentIntegration: boundedId,
+      index: Schema.Int,
+      count: Schema.Int,
+    }),
+  ),
   integration: Schema.optionalKey(boundedId),
   integrationUnavailable: Schema.optionalKey(Schema.Boolean),
   /** Cloud/remote integration: no local worktree, git, changes, Terminal or VS Code. */

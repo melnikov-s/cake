@@ -92,6 +92,7 @@ import { IntegrationPlugins } from "../../../src/services/integrations/plugins/I
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
 /** A mechanism fixture, NOT proof of production graph acquisition. Real RPC/domain policy,
@@ -360,6 +361,12 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       resolvedSessionDirectory: "/resolved",
     }),
     fakeSessionFamilyStorage(),
+    Layer.mock(SessionBindingStorage, {
+      list: () => Effect.succeed([]),
+      get: () => Effect.succeed(undefined),
+      resolve: (sessionId) => Effect.succeed({ integration: "pi", nativeRef: sessionId }),
+      withAdmission: (_id, _mode, effect) => effect,
+    }),
     fakeSessionArchiveStorage({ locate: () => Effect.succeed("active" as const) }),
     Layer.mock(Terminal, {
       closeWorkingDirectory: () => Effect.void,

@@ -169,6 +169,7 @@ function everyCommand() {
     modelPresets: present(),
     integrationModels: present(),
     planUsage: present(),
+    tokenUsage: present(),
     nonChatModelPreferences: present(),
     vscodeControl: present(),
     browserControl: present(),
