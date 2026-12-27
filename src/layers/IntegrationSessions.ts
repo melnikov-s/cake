@@ -325,6 +325,21 @@ export const IntegrationSessionsLive = Layer.effect(
           onSuccess: (row) => (row ? Effect.succeed(fallback) : read()),
         }),
       );
+    /** A closed session that lost its background work must not look finished. */
+    const lostStatus = ({ sessionId }: Target) =>
+      recovery.get(sessionId).pipe(
+        Effect.map((record) =>
+          record?.background === "lost"
+            ? {
+                streaming: false,
+                pending: false,
+                persisted: true,
+                latestTurnOutcome: "failed" as const,
+              }
+            : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
     return CakeSessionRuntimes.of({
       ...history,
       createHistoryHandoff: native.createHistoryHandoff,
@@ -450,7 +465,9 @@ export const IntegrationSessionsLive = Layer.effect(
           const state = active(target);
           return state
             ? Effect.succeed(state.status())
-            : inactive(target, undefined, () => native.currentStatus(target));
+            : inactive(target, undefined, () => native.currentStatus(target)).pipe(
+                Effect.flatMap((saved) => (saved ? Effect.succeed(saved) : lostStatus(target))),
+              );
         }),
       currentTurnIds: (target) =>
         Effect.suspend(() => {

@@ -744,7 +744,7 @@ for (const status of ["error", "streaming", "complete"] as const) {
   );
 }
 
-it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
+it.effect.each(["snapshot", "settled", "streaming", "resolve", "resolve a command"] as const)(
   "holds the session for work outside a turn, and lets go once a report ends it (%s)",
   (ending) =>
     Effect.gen(function* () {
@@ -752,7 +752,10 @@ it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
       const busy: IntegrationSnapshot =
         ending === "snapshot" || ending === "resolve"
           ? { ...idle, backgroundWork: true }
-          : { ...idle, streaming: true };
+          : ending === "resolve a command"
+            ? { ...idle, backgroundCommand: true }
+            : { ...idle, streaming: true };
+      let holds = 0;
       let state = busy;
       let emit = (_event: IntegrationEvent) => {};
       const held = yield* Deferred.make<void>();
@@ -775,19 +778,26 @@ it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
         storage: yield* SessionBindingStorage,
         cleanupScope: yield* Scope.Scope,
         host,
-        retain: () =>
-          Deferred.succeed(held, undefined).pipe(
+        retain: () => {
+          holds += 1;
+          return Deferred.succeed(held, undefined).pipe(
             Effect.andThen(Effect.addFinalizer(() => Deferred.succeed(released, undefined))),
-          ),
+          );
+        },
         options: options(),
       });
       emit({ type: "snapshot", snapshot: busy });
       yield* Deferred.await(held);
       expect(open.active()).toEqual([]);
-      expect(open.work().working).toBe(true);
+      expect(open.work().working).toBe(ending !== "resolve a command");
       state = idle;
-      if (ending === "resolve") yield* open.withdrawForResolution();
-      else {
+      if (ending === "resolve" || ending === "resolve a command") {
+        yield* open.withdrawForResolution();
+        // What still runs is about to end with the session, so it must not hold it again.
+        emit({ type: "snapshot", snapshot: busy });
+        yield* TestClock.adjust("5 seconds");
+        expect(holds).toBe(1);
+      } else {
         emit(
           ending === "snapshot"
             ? { type: "snapshot", snapshot: idle }
@@ -802,7 +812,7 @@ it.effect.each(["snapshot", "settled", "streaming", "resolve"] as const)(
         while (!(yield* Deferred.isDone(released))) yield* TestClock.adjust("1 second");
       }
       yield* Deferred.await(released);
-      if (ending !== "resolve") expect(open.work().working).toBe(false);
+      if (!ending.startsWith("resolve")) expect(open.work().working).toBe(false);
     }).pipe(Effect.provide(metadata)),
 );
 

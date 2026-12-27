@@ -613,6 +613,8 @@ reads and updates do not parse or rewrite other sessions' journals. It retains o
 input envelopes, never a second transcript; settlement removes payloads and keeps the visible
 terminal outcome and required delivery receipts. Permanent session deletion and explicit worker
 close/expiry remove their recovery documents. Ordinary runtime release does not.
+`background` says that an agent left a command or agent running after its turn. Startup opens such
+a session even without unfinished inputs, only to report that work as lost.
 Blocked recovery retains its diagnostic and obligations rather than displaying a fake running status.
 `state/session-coordination.json` separately retains message/thread correlation metadata,
 closed state and outcomes, with no message bodies.

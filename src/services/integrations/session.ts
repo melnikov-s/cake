@@ -137,6 +137,8 @@ interface AcceptedTurn {
   /** Resolves once the integration has answered every stop. */
   stopping?: Promise<unknown>;
 }
+const lostBackground =
+  "The agent’s program ended while a command or agent that it left in the background was still running. That work is lost, and nothing will wake this session. Send a message to continue.";
 /** An aborted turn waits this long to learn whether a stop was accepted. */
 const stopAnswerTimeout = "10 seconds";
 /** A canceled send waits this long to learn whether the input was already out. */
@@ -220,14 +222,72 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let executingIds: readonly string[] = [];
   let backgroundWork = false;
   let backgroundCommand = false;
-  /** Held for work outside Cake's turns, which each hold their own. */
-  let workLease: Scope.Closeable | undefined;
+  /**
+   * Keeps the session open without a window while `busy`, because closing it ends its agent's
+   * program and everything that runs in it. What ends is often followed by a turn that reads its
+   * report, so this lasts until that had time to begin. Cake's own turns each hold a lease.
+   */
+  const openWhile = (busy: () => boolean) => {
+    let lease: Scope.Closeable | undefined;
+    const release = Effect.suspend(() => {
+      const held = lease;
+      if (!held) return Effect.void;
+      lease = undefined;
+      noteWork();
+      return markBackground.pipe(
+        Effect.andThen(Scope.close(held, Exit.void).pipe(Effect.forkIn(cleanupScope))),
+      );
+    });
+    const update = Effect.fn("Integrations.openWhile")(function* () {
+      if (!retain || closed || resolved) return;
+      if (!busy()) {
+        if (lease)
+          yield* Effect.sleep("2 seconds").pipe(
+            Effect.andThen(Effect.suspend(() => (busy() ? Effect.void : release))),
+            Effect.forkIn(cleanupScope),
+          );
+        return;
+      }
+      if (lease) return;
+      const next = yield* Scope.make();
+      yield* retain().pipe(
+        Effect.provideService(Scope.Scope, next),
+        Effect.onError(() => Scope.close(next, Exit.void)),
+      );
+      lease = next;
+      noteWork();
+      yield* markBackground;
+    });
+    return { held: () => lease !== undefined, update, release };
+  };
+  const outsideTurns = openWhile(() => backgroundWork || (status.streaming && turns.size === 0));
+  const leftCommand = openWhile(() => backgroundCommand);
+  /** A resolved session does not stay open for what its agent left running. */
+  let resolved = false;
+  /** Whether the journal says that something runs in the background. */
+  let marked = false;
+  /** That ended with the agent's program, and nothing has been sent since. */
+  let lost = false;
+  /** Saved while it runs, so that the next Cake knows what a crash or a restart ended. */
+  const markBackground: Effect.Effect<void> = Effect.suspend(() => {
+    const running = outsideTurns.held() || leftCommand.held();
+    if (closed || running === marked) return Effect.void;
+    marked = running;
+    return journalSafely(
+      editJournal(
+        journalStore,
+        (previous) =>
+          previous && {
+            ...Struct.omit(previous, ["background"]),
+            ...(running ? { background: "running" as const } : null),
+          },
+      ),
+      "Could not save that work runs in the background",
+    );
+  });
   /** Doing something now. A turn that only waits for its report to be delivered is over. */
   const working = () =>
-    status.streaming ||
-    backgroundWork ||
-    workLease !== undefined ||
-    runningTurns.current().length > 0;
+    status.streaming || backgroundWork || outsideTurns.held() || runningTurns.current().length > 0;
   const work = () => ({ working: working(), backgroundCommand, lastEventAt });
   let announced = { working: false, backgroundCommand: false };
   const noteWork = () => {
@@ -237,37 +297,33 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     announced = now;
     onWorkChanged?.();
   };
-  const worksOutsideTurns = () => backgroundWork || (status.streaming && turns.size === 0);
-  const releaseWork = Effect.suspend(() => {
-    const lease = workLease;
-    workLease = undefined;
-    noteWork();
-    return lease ? Scope.close(lease, Exit.void).pipe(Effect.forkIn(cleanupScope)) : Effect.void;
-  });
-  /**
-   * Keeps the session open for that work without a window. Closing it would end an agent in the
-   * middle of a change. An agent that ends is often followed by a turn that reads its report, so
-   * the session counts as working until that had time to begin.
-   */
-  const holdForWork = Effect.fn("Integrations.holdForWork")(function* () {
-    if (!retain || closed) return;
-    if (!worksOutsideTurns()) {
-      if (workLease)
-        yield* Effect.sleep("2 seconds").pipe(
-          Effect.andThen(Effect.suspend(() => (worksOutsideTurns() ? Effect.void : releaseWork))),
-          Effect.forkIn(cleanupScope),
+  const releaseWork = Effect.andThen(outsideTurns.release, leftCommand.release);
+  /** Nothing would wake the session any more, so it must not look finished. */
+  const loseBackground = Effect.fn("Integrations.loseBackground")(function* () {
+    marked = false;
+    lost = true;
+    status = { ...status, latestTurnOutcome: "failed" };
+    if (options.onBackgroundLost)
+      yield* options
+        .onBackgroundLost(lostBackground)
+        .pipe(
+          Effect.catch((error) => Effect.logError("Could not report lost background work", error)),
         );
-      return;
-    }
-    if (workLease) return;
-    const lease = yield* Scope.make();
-    yield* retain().pipe(
-      Effect.provideService(Scope.Scope, lease),
-      Effect.onError(() => Scope.close(lease, Exit.void)),
+    yield* journalSafely(
+      editJournal(
+        journalStore,
+        (previous) =>
+          previous && {
+            ...withState(previous, previous.inputs.length ? previous.state : "failed"),
+            background: "lost",
+          },
+      ),
+      "Could not save that background work was lost",
     );
-    workLease = lease;
-    noteWork();
-  });
+    yield* activity;
+    yield* refreshQueue;
+    yield* releaseWork;
+  }, Effect.uninterruptible);
   let configuration = runtime.initialConfiguration;
   const project = (
     value: IntegrationSnapshot,
@@ -475,8 +531,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   // Full input text is saved only for an explicitly opened owner that can replay it.
   const journal =
     retain && integration.capabilities?.recover && session.recover ? journalStore : undefined;
+  /** Cake ended while something ran in the background, and no turn goes on that could tell. */
+  let endedWithCake = false;
   if (journalStore) {
     const saved = yield* journalStore.get(sessionId).pipe(Effect.orElseSucceed(() => undefined));
+    lost = saved?.background === "lost";
+    marked = retain !== undefined && saved?.background === "running";
+    endedWithCake = marked && !(saved?.state === "active" && saved.inputs.length > 0);
     const latestTurnOutcome =
       saved && (saved.integration ?? "pi") === integrationId ? savedTurnOutcome(saved) : undefined;
     if (latestTurnOutcome) status = { ...status, latestTurnOutcome };
@@ -519,6 +580,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       ? { ...rest, state, issue }
       : { ...rest, state };
   };
+  const withoutLost = (record: RuntimeRecoveryRecord) =>
+    record.background === "lost" ? Struct.omit(record, ["background"]) : record;
   /** Whether the queue is paused now, and with messages that wait for the user to resume it. */
   const readPause = async () => {
     const { queuePaused } = await session.snapshot();
@@ -539,7 +602,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         return withState(
           {
             canceledInputIds: [],
-            ...previous,
+            ...(previous && withoutLost(previous)),
             sessionId,
             workingDirectory: runtime.cwd,
             sessionDirectory: runtime.sessionDir,
@@ -567,7 +630,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       const inputs = previous.inputs.filter((item) => item.turnId !== turnId);
       return withState(
         {
-          ...previous,
+          ...(outcome === "aborted" ? previous : withoutLost(previous)),
           inputs,
           ...(outcome === "aborted"
             ? { canceledInputIds: [...new Set([...(previous.canceledInputIds ?? []), turnId])] }
@@ -661,7 +724,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     queuedLanes = (queued ?? []).map((item) => item.delivery).join(" ");
     runningTurns.queue(queuedIds);
     noteWork();
-    const projected = project(value, queued);
+    const projected = lost ? withLostBackground(project(value, queued)) : project(value, queued);
     if (cards?.issue === undefined) return projected;
     warnAfter ??= projected.parts.findLast((part) => !("queuedInput" in part))?.id;
     return withCardWarning(projected, cards.issue, warnAfter);
@@ -774,6 +837,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         yield* PubSub.publish(updates, { _tag: "Event", event: value });
         return;
       }
+      case "background-lost": {
+        // A message that still goes out wakes the agent, and its turn has an outcome of its own.
+        if (!turns.size || (yield* run("queue", readPause)).holds) yield* loseBackground();
+        return;
+      }
       case "disconnected": {
         status = { ...status, recoveryIssue: event.message };
         closed = true;
@@ -805,6 +873,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (outcome === "aborted" && stopping)
           yield* Effect.promise(() => stopping).pipe(Effect.timeoutOption(stopAnswerTimeout));
         const stop = outcome === "aborted" ? turn.stop : undefined;
+        // It went on without another message, for example when a paused queue was resumed.
+        if (outcome !== "aborted") lost = false;
         executingIds = executingIds.filter((id) => id !== turnId);
         const lastCompletedAt = yield* Clock.currentTimeMillis;
         status = {
@@ -951,7 +1021,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           Effect.andThen(
             event.type === "part-updated" || event.type === "part-removed"
               ? Effect.void
-              : holdForWork(),
+              : Effect.andThen(outsideTurns.update(), leftCommand.update()),
           ),
           Effect.catch((error) => Effect.logError("Integration event failed", error)),
         ),
@@ -967,6 +1037,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ),
         Effect.forkScoped,
       );
+    yield* endedWithCake ? loseBackground() : markBackground;
   }
   const updateStream: CakeSessionHandle["updates"] =
     observe && !retain
@@ -1111,6 +1182,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                   "text",
               );
         input = guided.input;
+        resolved = false;
+        lost = false;
         turns.set(turnId, {
           lease,
           ...(sender ? { sender } : null),
@@ -1594,7 +1667,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   ) {
     const queue = session.queue;
     yield* assertIdleForResolution();
-    // A resolved session does not stay open for an agent it left running.
+    resolved = true;
     yield* releaseWork;
     if (!queue) return;
     const items = yield* run("prepareResolution", () => queue.list());
@@ -1661,6 +1734,19 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       turns.has(id) ? ("running" as const) : (outcomes.get(id) ?? ("unknown" as const)),
   };
 });
+
+/** Says it where the conversation stopped, ahead of messages that still wait. */
+function withLostBackground(snapshot: ConversationSnapshot): ConversationSnapshot {
+  const at = snapshot.parts.findLastIndex((part) => !("queuedInput" in part)) + 1;
+  const notice: UiPart = {
+    kind: "notice",
+    id: "cake-background-lost",
+    tone: "error",
+    title: "Background command lost",
+    detail: lostBackground,
+  };
+  return { ...snapshot, parts: snapshot.parts.toSpliced(at, 0, notice) };
+}
 
 /** Newest native activity time, from message timestamps or text part request times. */
 function newestTimestamp(value: IntegrationSnapshot) {

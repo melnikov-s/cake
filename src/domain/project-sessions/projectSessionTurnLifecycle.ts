@@ -17,12 +17,19 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { setSessionUnread } from "../application/application";
 import { publishProjectSession as publishProjectAutomationEvent } from "../automations/automationSourceEvents";
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";
+import { familyMember } from "../../contracts/session-families/session-family-document";
+import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { resolutionNamespace } from "./projectSessionResolution";
 
 type TurnLifecycle = Required<
   Pick<
     CakeSessionRuntimeAcquireOptions,
-    "onTurnActivityChanged" | "onSessionCreated" | "admitTurn" | "onTurnSettled" | "checkExecution"
+    | "onTurnActivityChanged"
+    | "onSessionCreated"
+    | "admitTurn"
+    | "onTurnSettled"
+    | "onBackgroundLost"
+    | "checkExecution"
   >
 >;
 
@@ -164,6 +171,32 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         ),
       );
     },
+    onBackgroundLost: (text) =>
+      Effect.gen(function* () {
+        yield* markFinishedTurnUnread;
+        const state = yield* families.state();
+        if (sessionPurpose(state, sessionId) !== "delegated") return;
+        const family = state.families.find((item) => familyMember(item, sessionId));
+        const owner =
+          state.sessionPurposes?.find((item) => item.sessionId === sessionId)
+            ?.delegatedBySessionId ??
+          (family && familyMember(family, sessionId)?.parentSessionId) ??
+          state.spawnedSessions.find((item) => item.sessionId === sessionId)?.requester.sessionId;
+        if (!owner) return;
+        // The turn that left the work running has reported already, so this is a report of its
+        // own. It wakes the owner, because nothing else would.
+        yield* families.recordTurn({
+          sessionId,
+          senderSessionId: owner,
+          turnId: crypto.randomUUID(),
+          requestMessageId: sessionId,
+          threadId: sessionId,
+          reported: false,
+          resultDelivery: "reply",
+          outcome: "failed",
+          report: { outcome: "failed", text },
+        });
+      }),
     onTurnSettled: (event) =>
       Effect.gen(function* () {
         // A withdrawn input was not delivered. Record its actual outcome without

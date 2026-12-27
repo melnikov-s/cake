@@ -34,7 +34,11 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     if (record.profile === "SubagentSession" || record.profile === "AutomationSession") continue;
     // The chat that runs on it recovers these inputs from its own record.
     if (record.profile === "ChatSourceSession") continue;
-    if (!["active", "blocked", "stopped"].includes(record.state) || record.inputs.length === 0)
+    // Opening a session that lost its background work is enough: it then says so.
+    if (
+      record.background !== "running" &&
+      (!["active", "blocked", "stopped"].includes(record.state) || record.inputs.length === 0)
+    )
       continue;
     // Left by the old engine of permanent chats, which kept a stopped chat's queue itself.
     if (

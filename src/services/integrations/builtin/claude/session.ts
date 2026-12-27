@@ -740,12 +740,19 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   #end(live: Live) {
+    const lost =
+      this.#backgroundAgents || this.#backgroundCommands || (this.#autonomous && !this.#stopping);
     live.inbox.end();
     live.query.close();
     this.#leaving = false;
+    this.#autonomous = false;
     this.#backgroundAgents = false;
     this.#backgroundCommands = false;
     if (this.#live === live) this.#live = undefined;
+    // A turn that was running tells by its own outcome.
+    if (!lost || this.#closed || this.#active.size) return;
+    this.#publish();
+    this.#request.emit({ type: "background-lost" });
   }
 
   // Listening
@@ -762,7 +769,6 @@ export class ClaudeSession implements IntegrationSession {
     }
     if (this.#live !== live || this.#closed) return;
     this.#end(live);
-    this.#autonomous = false;
     this.#setStatus(undefined);
     if (this.#stopping) return this.#stopping.resolve({ outcome: "aborted", read: [] });
     if (!this.#active.size) {
@@ -1162,7 +1168,6 @@ export class ClaudeSession implements IntegrationSession {
     if (unread.some((uuid) => !answer?.cancelled.includes(uuid))) this.#end(live);
     this.#stopping = undefined;
     if (this.#closed) return;
-    if (this.#live !== live) this.#autonomous = false;
     const { undelivered } = this.#putBack(unread);
     if (undelivered.length)
       this.#conversation.notice({
@@ -1221,7 +1226,12 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   #quiet() {
-    return !this.#active.size && !this.#autonomous && !this.#backgroundAgents;
+    return (
+      !this.#active.size &&
+      !this.#autonomous &&
+      !this.#backgroundAgents &&
+      !this.#backgroundCommands
+    );
   }
 
   /**
@@ -1269,7 +1279,6 @@ export class ClaudeSession implements IntegrationSession {
     this.#notes = notes;
     // The program still has the tool activity. The next message starts one that does not.
     if (this.#live) this.#end(this.#live);
-    this.#autonomous = false;
     this.#show(this.#conversation.add(prunedEntry(from, to)));
     this.#publish();
     this.#measuring = this.#measurePruned();
@@ -1310,7 +1319,7 @@ export class ClaudeSession implements IntegrationSession {
     let failure: string | undefined;
     try {
       if (!this.#quiet() || (await this.#prune()) === "busy")
-        failure = "An agent that Claude started is still running.";
+        failure = "Something that Claude started is still running in the background.";
     } catch (error) {
       failure = messageOf(error);
     }

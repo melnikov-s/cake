@@ -709,8 +709,9 @@ export interface IntegrationSnapshot {
   readonly backgroundWork?: boolean;
   /**
    * A command that your agent started is still running outside a turn, such as a test run or a
-   * development server. Cake keeps the computer awake for it, for up to an hour after the session's
-   * last event. In every other way the session is idle. Emit a new snapshot when it changes.
+   * development server. Cake keeps the session open until it ends, and the computer awake for up to
+   * an hour after the session's last event. In every other way the session is idle. Emit a new
+   * snapshot when it changes.
    */
   readonly backgroundCommand?: boolean;
   /**
@@ -750,6 +751,13 @@ export type IntegrationEvent =
    * computer sleep. Never emit this on a timer.
    */
   | { readonly type: "progress" }
+  /**
+   * Your agent's program ended while `backgroundWork`, `backgroundCommand` or a turn that it took
+   * by itself went on, and no input of Cake's was running. Emit the snapshot without them first.
+   * Cake says so in the conversation and to the chat that started the session. Don't emit it from
+   * `close`: Cake notices that by itself.
+   */
+  | { readonly type: "background-lost" }
   | { readonly type: "disconnected"; readonly message: string };
 /** Observers may also report runtime facts on a host-managed lifecycle feed.
  * These are not submissions or commands; emit ordinary session events via request.emit. */

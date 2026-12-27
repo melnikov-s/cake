@@ -879,8 +879,12 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     await say(text("Left."));
   },
   async "Leave an agent"() {
-    void backgroundAgent("agent");
+    void backgroundTask("agent", "local_agent");
     await say(text("Left."));
+  },
+  async "Leave the tests running"() {
+    void backgroundTask("tests", "local_bash");
+    await say(text("I’ll report when the tests finish."));
   },
   /** Exits as soon as another message arrives, before it saves that one. */
   async "Crash when steered"(current) {
@@ -939,30 +943,30 @@ async function signal(name: string) {
 }
 
 /**
- * An agent that works on after the turn that started it, next to a development server. The signal
- * `name` ends it, and says how. Claude then takes a turn by itself to read the agent's report,
- * unless the agent was stopped. The model answers in that turn at the signal `<name>-answer`.
+ * A task that works on after the turn that started it. The signal `name` ends it, and says how.
+ * Claude then takes a turn by itself to read the report, unless the task was stopped. The model
+ * answers in that turn at the signal `<name>-answer`.
  */
-async function backgroundAgent(name: string) {
-  backgroundTasks("local_agent", "local_bash");
+async function backgroundTask(name: string, type: string) {
+  backgroundTasks(type);
   const status = await signal(name);
   send({
     type: "system",
     subtype: "task_notification",
     uuid: randomUUID(),
     session_id: sessionId,
-    task_id: "local_agent",
+    task_id: type,
     status,
     output_file: "",
-    summary: `Agent ${status}`,
+    summary: `Task ${status}`,
   });
-  backgroundTasks("local_bash");
+  backgroundTasks();
   if (status === "stopped") return;
   // The two are separate messages, and nothing says how soon the second one follows.
   await pause(100);
   startTurn();
   await signal(`${name}-answer`);
-  await say(text("Read the agent’s report."));
+  await say(text(`Read the report of the ${name}.`));
   endTurn({ origin: { kind: "task-notification" } });
 }
 
@@ -973,7 +977,7 @@ async function finishTask(current: Turn) {
   const [, agent] = /LEAVE THE AGENT (\w+)/.exec(current.text) ?? [];
   if (agent) {
     await signal(`${agent}-start`);
-    void backgroundAgent(agent);
+    void backgroundTask(agent, "local_agent");
   }
   await tool("Write", { file_path: join(cwd, "feature.txt"), content: "done\n" }, "Written");
   appendFileSync(join(cwd, "feature.txt"), "done\n");

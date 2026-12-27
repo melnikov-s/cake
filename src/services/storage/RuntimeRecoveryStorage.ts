@@ -42,6 +42,8 @@ export const RuntimeRecoveryRecord = Schema.Struct({
   inputs: Schema.Array(RuntimeRecoveryInput),
   state: Schema.Literals(["active", "blocked", "complete", "failed", "stopped"]),
   issue: Schema.optionalKey(Schema.String),
+  /** What the agent left running after its turn. It is lost if the program ended first. */
+  background: Schema.optionalKey(Schema.Literals(["running", "lost"])),
   lastCompletedAt: Schema.optionalKey(Schema.Number),
   deliveredDigestIds: Schema.optionalKey(Schema.Array(Schema.String)),
   canceledInputIds: Schema.optionalKey(Schema.Array(Schema.String)),

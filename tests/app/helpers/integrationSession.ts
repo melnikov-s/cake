@@ -126,7 +126,7 @@ const backend = (
 export const attachments = vi.fn(async () => ({ attached: true }));
 interface OpenOptions extends Pick<
   CakeSessionRuntimeAcquireOptions,
-  "onTurnSettled" | "onTurnActivityChanged"
+  "onTurnSettled" | "onTurnActivityChanged" | "onBackgroundLost"
 > {
   readonly configuration: ChatConfiguration;
 }

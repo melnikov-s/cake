@@ -18,6 +18,8 @@ import {
   readOriginal,
 } from "../../../../src/services/integrations/history-sources";
 import * as sidecar from "../../../../src/services/pi/runtime/sidecar-runtime";
+import { ProjectSessionConfiguration } from "../../../../src/services/project-sessions/ProjectSessionConfiguration";
+import { RuntimeRecoveryStorage } from "../../../../src/services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
 import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
 import { sessionContextCost } from "../../../../src/utils/session-context-cost";
@@ -1285,9 +1287,16 @@ it.live("counts the steps of Claude's background agent as signs of life", () =>
   }),
 );
 
-it.live.each(["completed", "stopped", "exited"])(
-  "stays open without a window until Claude's background agent has %s",
-  (ending) =>
+it.live.each([
+  { task: "agent", asked: "Leave an agent", working: true, ending: "completed" },
+  { task: "agent", asked: "Leave an agent", working: true, ending: "stopped" },
+  { task: "agent", asked: "Leave an agent", working: true, ending: "exited" },
+  { task: "tests", asked: "Leave the tests running", working: false, ending: "completed" },
+  { task: "tests", asked: "Leave the tests running", working: false, ending: "stopped" },
+  { task: "tests", asked: "Leave the tests running", working: false, ending: "exited" },
+])(
+  "stays open without a window until what Claude left in the background has ended: $task $ending",
+  ({ task, asked, working, ending }) =>
     Effect.gen(function* () {
       const { fake, cake } = yield* setup();
       yield* cake(
@@ -1298,28 +1307,111 @@ it.live.each(["completed", "stopped", "exited"])(
           );
           yield* Effect.scoped(
             Effect.gen(function* () {
-              expect(yield* (yield* openSession).ask("Leave an agent")).toMatchObject({
-                answer: "Left.",
-              });
-              // The turn is over, so nothing but the agent keeps the session.
+              expect(yield* (yield* openSession).ask(asked)).toMatchObject({ outcome: "complete" });
+              // The turn is over, so nothing but the task keeps the session.
               yield* until(sessions.activeWorkingDirectories(), (paths) => paths.length === 0);
             }),
           );
           yield* Effect.sleep("300 millis");
-          expect(yield* open).toEqual([true]);
+          expect(yield* open).toEqual([working]);
           if (ending === "exited") yield* kill(fake);
-          else fake.signal("agent", ending);
+          else fake.signal(task, ending);
           if (ending === "completed") {
-            // Longer than Cake waits for the turn in which Claude reads the agent's report.
+            // Longer than Cake waits for the turn in which Claude reads the report.
             yield* Effect.sleep("2500 millis");
             expect(yield* open).toEqual([true]);
-            fake.signal("agent-answer", "now");
+            fake.signal(`${task}-answer`, "now");
           }
           yield* until(open, (live) => live.length === 0);
           yield* Effect.promise(() => fake.ended());
+          if (ending !== "completed") return;
+          const { parts } = yield* (yield* openSession).handle.snapshot();
+          expect(text(parts).at(-1)).toBe(`assistant: Read the report of the ${task}.`);
         }),
       );
     }),
+);
+
+const lostTitle = "Background command lost";
+/** Opens the session as its owner would, who is told what was lost. */
+const openTold = Effect.gen(function* () {
+  const told: string[] = [];
+  const session = yield* openIntegrationSession({
+    configuration,
+    onBackgroundLost: (message) => Effect.sync(() => void told.push(message)),
+  });
+  const titles = Effect.map(session.handle.snapshot(), ({ parts }) =>
+    notices(parts).map(({ title }) => title),
+  );
+  const root = join((yield* ProjectSessionConfiguration).agentDirectory, "..");
+  const outcome = Effect.map(
+    (yield* CakeSessionRuntimes).currentStatus({ sessionId, ...directories(root) }),
+    (status) => status?.latestTurnOutcome,
+  );
+  return { ...session, told, titles, outcome };
+});
+
+it.live.each(["Claude crashed", "Cake quit"])(
+  "says that a background command was lost, until the next message: %s",
+  (cause) =>
+    Effect.gen(function* () {
+      const { root, fake, cake } = yield* setup();
+      yield* cake(
+        Effect.gen(function* () {
+          const { ask, told, titles, outcome } = yield* openTold;
+          expect(yield* ask("Leave the tests running")).toMatchObject({ outcome: "complete" });
+          const journal = (yield* RuntimeRecoveryStorage).get(sessionId);
+          yield* until(journal, (record) => record?.background === "running");
+          expect([told.length, yield* titles, yield* outcome]).toEqual([0, [], "complete"]);
+          if (cause === "Cake quit") return;
+          yield* kill(fake);
+          yield* until(titles, (shown) => shown.includes(lostTitle));
+          expect([told.length, yield* outcome]).toEqual([1, "failed"]);
+        }),
+      );
+      // The next Cake notices it by itself, once.
+      yield* cake(
+        Effect.gen(function* () {
+          const { told, titles, outcome } = yield* openTold;
+          expect(told).toHaveLength(cause === "Cake quit" ? 1 : 0);
+          expect([yield* titles, yield* outcome]).toEqual([[lostTitle], "failed"]);
+        }),
+      );
+      yield* cake(
+        Effect.gen(function* () {
+          const closed = (yield* CakeSessionRuntimes).currentStatus({
+            sessionId,
+            ...directories(root),
+          });
+          expect(yield* closed).toMatchObject({ latestTurnOutcome: "failed" });
+          const { ask, told, titles, outcome } = yield* openTold;
+          yield* ask("Hello");
+          expect([told.length, yield* titles, yield* outcome]).toEqual([0, [], "complete"]);
+        }),
+      );
+    }),
+);
+
+it.live("says nothing about a background command that ended before Cake quit", () =>
+  Effect.gen(function* () {
+    const { cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const { ask } = yield* openTold;
+        yield* ask("Leave a command");
+        const journal = (yield* RuntimeRecoveryStorage).get(sessionId);
+        yield* until(journal, (record) => record?.background === "running");
+        yield* ask("End the background command");
+        yield* until(journal, (record) => record?.background === undefined);
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const { told, titles } = yield* openTold;
+        expect([told.length, yield* titles]).toEqual([0, []]);
+      }),
+    );
+  }),
 );
 
 it.live("puts a message that a crash lost back in the queue, and sends it when resumed", () =>
@@ -2916,7 +3008,7 @@ it.live.each(["write", "commit"] as const)(
     }),
 );
 
-it.live("doesn't prune while an agent that Claude started is still running", () =>
+it.live("doesn't prune while something that Claude started is still running", () =>
   Effect.gen(function* () {
     const { cake } = yield* setup();
     yield* cake(
@@ -2930,9 +3022,11 @@ it.live("doesn't prune while an agent that Claude started is still running", () 
         yield* handle.submit({ ...input(3, "Hello"), delivery: "follow-up" });
         yield* settledCount(session, 4);
         expect([...session.failures.values()]).toEqual([
-          "Tool Prune failed. An agent that Claude started is still running.",
+          "Tool Prune failed. Something that Claude started is still running in the background.",
         ]);
         yield* session.ask("End the background agent");
+        expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "busy" });
+        yield* session.ask("End the background command");
         expect(yield* handle.toolPruneIfIdle()).toEqual({ status: "compacted" });
       }),
     );

@@ -72,7 +72,8 @@ interface SavedConversation {
 /**
  * An agent that keeps its conversation in its own storage. Like the real ones, it reads that
  * storage when a session opens, works on a copy, and finishes saving before `close` resolves.
- * "Hold" keeps a turn running until it is stopped; any other message is answered at once. Messages
+ * "Hold" keeps a turn running until it is stopped; any other message is answered at once. "Leave"
+ * leaves a command running after the answer, which ends when the agent's program does. Messages
  * that arrive meanwhile wait in its queue, and Stop leaves them there.
  */
 const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
@@ -101,10 +102,12 @@ const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
       mostOpen = Math.max(mostOpen, ++open);
       const state = structuredClone(saved);
       let running: string | undefined;
+      let backgroundCommand = false;
       const snapshot = () => ({
         messages: [...state.messages],
         streaming: running !== undefined,
         activeTurnIds: running ? [running] : [],
+        backgroundCommand,
       });
       const settle = (turnId: string, outcome: "complete" | "aborted", result?: string) => {
         running = undefined;
@@ -131,6 +134,7 @@ const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
           state.receipts[turnId] = "consumed";
           state.messages.push({ id: `${turnId}:u`, role: "user", turnId, text });
           running = turnId;
+          backgroundCommand = text.startsWith("Leave");
           emit({ type: "snapshot", snapshot: snapshot() });
           if (!text.startsWith("Hold"))
             setImmediate(() => settle(turnId, "complete", `Answer to: ${text}`));
@@ -575,6 +579,61 @@ describe("the other ways to reach a custom-integration session that has closed",
         expect(agent.calls.submits).toHaveLength(2);
       }).pipe(Effect.scoped, Effect.provide(platform)),
     );
+
+  it.live("tells the chat that started it when a restart ended its background command", () =>
+    Effect.gen(function* () {
+      const root = yield* temporaryRoot;
+      const agent = scriptedAgent();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* fixture(root, agent);
+          yield* f.launch("Leave the tests running");
+          yield* agent.settled;
+          yield* Effect.sleep("300 millis");
+          // No window shows it, and its turn is over.
+          expect(agent.open()).toBe(1);
+          expect(yield* f.journal()).toMatchObject({ state: "complete", background: "running" });
+        }),
+      );
+      const f = yield* fixture(root, agent);
+      const reports = yield* f.run(
+        Effect.gen(function* () {
+          const storage = yield* SessionFamilyStorage;
+          yield* storage.registerPurpose({
+            sessionId,
+            projectPath: "/project",
+            purpose: "delegated",
+            createdPurpose: "delegated",
+          });
+          yield* storage.registerSpawn({
+            sessionId,
+            projectPath: "/project",
+            workingDirectory: "/project",
+            requester: cakeChat,
+            reportDelivered: true,
+            handoffSettled: true,
+          });
+          yield* runtimeRecovery.initialize();
+          yield* runtimeRecovery.initialize();
+          return (yield* storage.state()).turns;
+        }),
+      );
+      expect(reports).toEqual([
+        expect.objectContaining({
+          sessionId,
+          senderSessionId: CAKE_CHAT_SESSION_ID,
+          reported: false,
+          resultDelivery: "reply",
+          outcome: "failed",
+          report: { outcome: "failed", text: expect.stringContaining("That work is lost") },
+        }),
+      ]);
+      expect(yield* f.journal()).toMatchObject({ state: "failed", background: "lost" });
+      // Nothing keeps it open, and nothing was sent to its agent.
+      yield* eventually(() => agent.open() === 0, "the runtime to close");
+      expect(agent.calls.submits).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
 
   it.live("delivers the updates that Cake held back for it", () =>
     Effect.gen(function* () {

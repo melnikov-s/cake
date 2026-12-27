@@ -169,6 +169,8 @@ export interface CakeSessionRuntimeAcquireOptions {
     readonly handedOver?: boolean;
     readonly withdrawnByResolve?: boolean;
   }) => Effect.Effect<void, unknown>;
+  /** Work that the agent left in the background ended with its program, and no turn says so. */
+  readonly onBackgroundLost?: (message: string) => Effect.Effect<void, unknown>;
   /** Publishes lightweight activity after accepted turns start or settle. */
   readonly onTurnActivityChanged?: Effect.Effect<void>;
   /** Publishes kind-specific catalog metadata after shared conversation mutations. */
