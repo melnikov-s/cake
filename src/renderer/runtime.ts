@@ -52,8 +52,20 @@ export const makeRuntime = (transport: ElectronRpcTransport) => {
     }),
   ).pipe(Layer.provide(makeRendererLayer(transport)));
   const runtime = ManagedRuntime.make(layer);
+  let closed = false;
+  // The window disposes its Stores first. Code that still waits for an answer would run against
+  // them, so once the window closes its requests stay unanswered.
   const execute: ExecuteRendererEffect = (effect, signal) =>
-    runtime.runPromise(effect, signal ? { signal } : undefined);
+    new Promise((resolve, reject) => {
+      runtime.runPromise(effect, signal ? { signal } : undefined).then(
+        (value) => {
+          if (!closed) resolve(value);
+        },
+        (error: unknown) => {
+          if (!closed) reject(error);
+        },
+      );
+    });
   return {
     execute,
     observe: <Value>(
@@ -61,7 +73,10 @@ export const makeRuntime = (transport: ElectronRpcTransport) => {
       consume: (value: Value) => void,
       options: StreamOptions,
     ) => observeStream(execute, source, consume, options),
-    dispose: () => runtime.dispose(),
+    dispose: () => {
+      closed = true;
+      return runtime.dispose();
+    },
   };
 };
 
