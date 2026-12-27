@@ -145,6 +145,26 @@ ID within the source, not its text, identifies an utterance; two identical reque
 - Deleting a to-do normally keeps the subject as a topic. Explicit erasure removes exclusive
   dialogue, retains independent links, and prevents replay from resurrecting erased records.
   Neither choice edits the integration's files.
+
+### Recovery and resource bounds
+
+`sessionMemoryRecovery.ts` subscribes before discovery. Startup, registration changes and
+catalog resyncs enumerate sources, including resolved sessions. A session event reconciles
+that source; there is no idle timer. `verified` refers to the observed source revision,
+`unknown` to incomplete verification and `gap` to missing or incomplete evidence.
+
+Pi reads 64 KiB chunks. A page closes at a safe record boundary after 128 records or
+256 KiB; a single record above 16 MiB stops the scan with a gap. Equal file identity,
+change time and size skip verified files. A changed file must match the committed prefix
+fingerprint before resuming. Otherwise the same native keys make replay idempotent.
+
+The built-in cold readers check file metadata before loading a changed snapshot. They
+return all original messages at once, so the 128-entry commit limit bounds writes, not the
+adapter's own memory. External readers without cheap revision evidence need to compare
+saved pages. Recovery never starts an agent to read history.
+
+### Permanent chat details
+
 - A message's `key` makes saving repeatable. A user message is saved when the session accepts it,
   under its turn ID; the ID it gets in the session is added later. A repeated save never undoes a
   move to another subject.
