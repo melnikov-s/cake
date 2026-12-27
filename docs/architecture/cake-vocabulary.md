@@ -284,10 +284,11 @@ A private Cake Session **owned by a parent Cake Session**. Cake owns its stable
 parent-scoped handle, fixed tool boundary, concurrency, retention, and visibility
 policy. It is never a Project Session and does not expose its backing Pi Session
 identity to the renderer. Cake Chat project investigators are bound to an explicit
-registered project root, with normal project resources and investigation-only
-permissions unless started with `allowMutations: true`, which permits scoped,
-reported operational mutations. Project-free general researchers use isolated instructions without
-repository resources and have only read/bash/message_parent. Both Cake Chat modes
+registered project root. They are read-only and start [without the project's
+instructions and skills](../development/agent-architecture.md#what-a-read-only-subagent-starts-with),
+unless started with `allowMutations: true`, which permits scoped,
+reported operational mutations. Project-free general researchers have no
+repository resources and only read/bash/message_parent. Both Cake Chat modes
 end on explicit close, backend shutdown, or the first idle moment 30 minutes
 after creation; turns have no time limit. Pi owns their private on-disk history;
 Cake retains handles, recovery intents and compact receipts/reports, not a second transcript.

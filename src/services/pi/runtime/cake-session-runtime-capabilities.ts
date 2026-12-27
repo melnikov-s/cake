@@ -107,6 +107,22 @@ function createCakeGatewayExtension(
   };
 }
 
+/** Few subagents are given anything to read through `cake`. A follow-up can still share something. */
+function cakeToolOnDemandExtension(hasSharedInputs: () => Promise<boolean>): InlineExtension {
+  return (pi) => {
+    const update = async () => {
+      const others = pi.getActiveTools().filter((name) => name !== "cake");
+      const next = (await hasSharedInputs()) ? [...others, "cake"] : others;
+      if (next.length !== pi.getActiveTools().length) pi.setActiveTools(next);
+    };
+    pi.on("before_agent_start", update);
+    // A follow-up can join the run that is going on.
+    pi.on("message_start", async ({ message }) => {
+      if (message.role === "user") await update();
+    });
+  };
+}
+
 /** Loaded last, so that nothing else can add text that changes from one turn to the next. */
 function fixedSystemPromptExtension(instructions: string): InlineExtension {
   return (pi) => {
@@ -258,8 +274,9 @@ export async function createCakeSessionRuntimeCapabilities(input: {
     options.sessionReferences,
     chatSource?.address,
   );
+  const isolated = options.isolatedSystemPrompt !== undefined;
   const skillsOverride =
-    !options.reportOnly && (!options.auxiliary || options.projectInvestigation)
+    !options.reportOnly && !isolated && (!options.auxiliary || options.projectInvestigation)
       ? await cakeBuiltinSkillsOverride(agentDir, resources.skillDirectory)
       : undefined;
   const resourceLoader = await loadCakeSessionRuntimeResourceLoader({
@@ -293,10 +310,10 @@ export async function createCakeSessionRuntimeCapabilities(input: {
             additionalPromptTemplatePaths: [],
             additionalExtensionPaths: [],
             noExtensions: options.auxiliary && !options.projectInvestigation,
-            noSkills: options.auxiliary && !options.projectInvestigation,
+            noSkills: isolated || (options.auxiliary && !options.projectInvestigation),
             noPromptTemplates: options.auxiliary && !options.projectInvestigation,
             noThemes: options.auxiliary && !options.projectInvestigation,
-            noContextFiles: options.isolatedSystemPrompt !== undefined,
+            noContextFiles: isolated,
             extensionFactories: [
               ...(options.projectInvestigation && !options.fork
                 ? [
@@ -329,6 +346,9 @@ export async function createCakeSessionRuntimeCapabilities(input: {
               ...(savedInstructions === undefined
                 ? []
                 : [fixedSystemPromptExtension(savedInstructions)]),
+              ...(options.hasSharedInputs
+                ? [cakeToolOnDemandExtension(options.hasSharedInputs)]
+                : []),
               ...(options.fork?.readOnly ? [readOnlyForkExtension] : []),
               ...(chatSource ? [refusalExtension(chatSource.refusal)] : []),
             ],

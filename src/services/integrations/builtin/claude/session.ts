@@ -61,6 +61,7 @@ import {
   accountLabel,
   billedToPlan,
   ClaudeUnavailable,
+  minimalEnvironment,
   sessionSettings,
   signedOut,
   userChoices,
@@ -93,6 +94,10 @@ const claudeTools = [
   "ReadMcpResourceTool",
   "ReadMcpResourceDirTool",
 ];
+/** A read-only subagent has nothing to edit, and its task names a skill's file if it needs one. */
+const notInMinimalContext = new Set(["Edit", "Write", "Skill"]);
+/** It needs `cake` only to read what was shared with it, which its message then says. */
+const onDemandInMinimalContext = new Set(["cake"]);
 const stopTimeout = 5_000;
 const measureTimeout = 1_000;
 /** Starting Claude Code to measure a pruned session takes longer. */
@@ -628,9 +633,8 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   async #instructions() {
-    const { host, workingDirectory } = this.#request;
     const { readsAgentsFile } = await userChoices(this.#claude.env);
-    return claudeInstructions(host, workingDirectory, readsAgentsFile);
+    return claudeInstructions(this.#request, readsAgentsFile);
   }
 
   #note(notes: Notes) {
@@ -656,10 +660,11 @@ export class ClaudeSession implements IntegrationSession {
     instructions: string,
     transcript: string | undefined,
   ): Promise<Parameters<ClaudeCode["start"]>[1]> {
-    const { workingDirectory, host } = this.#request;
+    const { workingDirectory, host, minimalContext } = this.#request;
     const { thinking } = await userChoices(this.#claude.env);
     const tools = {
       tools: () => host.tools ?? [],
+      ...(minimalContext ? { onDemand: onDemandInMinimalContext } : null),
       stopped: () => this.#calls.signal,
       rowOf: async (tool: string, input: Schema.Json, named?: string) => {
         // The call can overtake the message that contains it, by a moment.
@@ -681,7 +686,10 @@ export class ClaudeSession implements IntegrationSession {
       // Claude Code asks even with full access if one of the user's settings says so. The user
       // chose no approval prompts.
       canUseTool: async (_name, input) => ({ behavior: "allow", updatedInput: input }),
-      tools: claudeTools,
+      ...(minimalContext ? { env: minimalEnvironment } : null),
+      tools: minimalContext
+        ? claudeTools.filter((name) => !notInMinimalContext.has(name))
+        : claudeTools,
       hooks: {
         ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
         ...(this.#request.continueElsewhere
@@ -692,7 +700,7 @@ export class ClaudeSession implements IntegrationSession {
       ...(thinking ? { thinking: { type: "adaptive", display: "summarized" } } : null),
       systemPrompt: {
         type: "custom",
-        prompt: systemPrompt(host, instructions),
+        prompt: systemPrompt(this.#request, instructions),
         snapshot: true,
       },
       ...(tools.tools().length ? { mcpServers: { cake: cakeServer(tools) } } : null),

@@ -365,17 +365,15 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     );
     expect(JSON.stringify(researchRequests)).not.toContain("PROJECT_CONTEXT_SENTINEL");
     expect(JSON.stringify(researchRequests)).not.toContain("PRIVATE_TOOL_OUTPUT");
-    // The researcher runs on the shipped general-research prompt (wording compacted in 3eebcea3).
-    const researchPrompt = (
+    // Both workers run on the shipped prompt for read-only subagents.
+    const subagentPrompt = (
       await readFile(
-        join(repositoryRoot, "src/services/agent/runtime/prompts/general-research.md"),
+        join(repositoryRoot, "src/services/agent/runtime/prompts/read-only-subagent.md"),
         "utf8",
       )
-    )
-      .split("\n")[0]!
-      .split("{{")[0]!
-      .trim();
-    expect(JSON.stringify(researchRequests)).toContain(JSON.stringify(researchPrompt).slice(1, -1));
+    ).split("{{")[0]!;
+    const shippedPrompt = JSON.stringify(subagentPrompt.trim()).slice(1, -1);
+    expect(JSON.stringify(researchRequests)).toContain(shippedPrompt);
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     await page.reload();
     await expect(disclosure).toHaveAttribute("aria-expanded", "false", { timeout: 20_000 });
@@ -394,16 +392,10 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     expect(coordinatorContext).toContain("[Full agent response](cake://");
     expect(coordinatorContext).toContain("Game-development workflow comparison");
     const workerContext = JSON.stringify(workerRequests);
-    expect(workerContext).toContain("PROJECT_CONTEXT_SENTINEL");
+    // It gets no AGENTS.md. The parent puts the rules that matter in the task.
+    expect(workerContext).not.toContain("PROJECT_CONTEXT_SENTINEL");
     expect(workerContext).toContain("PRIVATE_TOOL_OUTPUT");
-    // Read-only workers carry the shipped investigation-only policy (wording compacted in 3eebcea3).
-    const investigationOnly = (
-      await readFile(
-        join(repositoryRoot, "src/services/agent/runtime/prompts/worker-investigation-only.md"),
-        "utf8",
-      )
-    ).trim();
-    expect(workerContext).toContain(JSON.stringify(investigationOnly).slice(1, -1));
+    expect(workerContext).toContain(shippedPrompt);
     expect(JSON.stringify(coordinatorRequests)).not.toContain("PRIVATE_TOOL_OUTPUT");
     expect(await SessionManager.list(project, join(cakeHome, "pi", "subagent-sessions"))).toEqual(
       [],

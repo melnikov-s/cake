@@ -173,7 +173,7 @@ export class ClaudeCode {
    * Every start of Claude Code goes through here, so none can use another program or an API key.
    * `settings` apply once it runs, on top of all others. They must not be start options: a
    * company's launcher can pass its own then, such as a proxy and models, and Claude Code either
-   * refuses both or the launcher drops its own.
+   * refuses both or the launcher drops its own. `options.env` is added to the environment.
    */
   async start(
     prompt: AsyncIterable<SDKUserMessage>,
@@ -188,7 +188,7 @@ export class ClaudeCode {
       options: {
         ...options,
         pathToClaudeCodeExecutable: path,
-        env: claudeEnvironment(this.env),
+        env: { ...claudeEnvironment(this.env), ...options.env },
         stderr: (text) => {
           errors = `${errors}${text}`.slice(-2_000);
         },

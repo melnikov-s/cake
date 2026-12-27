@@ -13,7 +13,7 @@ export const subagentTaskSchema = Schema.Struct({
   projectPath: Schema.optionalKey(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)).annotate({
       description:
-        "Cake Chat only: exact registered project root for project-aware investigation. Omit for general research without repository context.",
+        "Cake Chat only: exact registered project root to work in. Omit for research about no project.",
     }),
   ),
   inputRefs: Schema.optionalKey(

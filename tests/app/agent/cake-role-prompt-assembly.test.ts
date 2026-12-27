@@ -7,8 +7,9 @@ import { createCakeSessionRuntimeCapabilities } from "../../../src/services/pi/r
 import type * as WorktreePrompt from "../../../src/services/agent/runtime/worktree-system-prompt";
 import { detectGitWorktree } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import {
+  operationsSystemPrompt,
   projectInvestigationSystemPrompt,
-  researchSystemPrompt,
+  readOnlySubagentSystemPrompt,
 } from "../../../src/services/agent/subagent-system-prompt";
 import common from "../../../src/services/agent/runtime/prompts/common.md?raw";
 import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";
@@ -86,12 +87,14 @@ describe("role-specific prompt assembly", () => {
   });
 
   it.each([false, true])(
-    "keeps isolated general research free of project/family authority (mutations=%s)",
+    "keeps isolated workers free of project/family authority (mutations=%s)",
     async (allowMutations) => {
       const directory = await temporaryDirectory();
       const agentDir = join(directory, "agent");
       await writeFile(join(directory, "AGENTS.md"), "Unrelated project policy must not leak.");
-      const systemPrompt = researchSystemPrompt({ allowMutations });
+      const systemPrompt = allowMutations
+        ? operationsSystemPrompt()
+        : readOnlySubagentSystemPrompt();
       const capabilities = await createCakeSessionRuntimeCapabilities({
         options: {
           cwd: directory,
@@ -111,7 +114,7 @@ describe("role-specific prompt assembly", () => {
       expect(capabilities.resourceLoader.getSystemPrompt()).toBe(systemPrompt);
       expect(capabilities.resourceLoader.getAppendSystemPrompt()).toEqual([]);
       expect(capabilities.resourceLoader.getAgentsFiles().agentsFiles).toEqual([]);
-      expectWorkerPolicy(systemPrompt, allowMutations);
+      expect(systemPrompt.includes(mutationPolicy.trim())).toBe(allowMutations);
       expect(systemPrompt).not.toContain("## Deliver and revise");
       expect(systemPrompt).not.toMatch(/worktrees\.merge|sessions\.create-child/);
     },

@@ -13,6 +13,7 @@ const roleTemplates = [
   "project-interaction.md",
   "project-investigation.md",
   "project.md",
+  "read-only-subagent.md",
   "subagent.md",
   "worker-investigation-only.md",
   "worker-mutations.md",

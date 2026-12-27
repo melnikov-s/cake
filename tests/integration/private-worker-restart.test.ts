@@ -6,16 +6,15 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { unexpectedNodeStderr } from "./fixtures/node-stderr";
 import {
-  projectInvestigationSystemPrompt,
+  readOnlySubagentSystemPrompt,
   subagentSystemPrompt,
 } from "../../src/services/agent/subagent-system-prompt";
 
 const exec = promisify(execFile);
 // Identify worker turns by their shipped system prompts, not a copied sentence.
-const workerPromptMarkers = [
-  subagentSystemPrompt(),
-  projectInvestigationSystemPrompt({ allowMutations: false }),
-].map((prompt) => prompt.split("\n")[0] ?? prompt);
+const workerPromptMarkers = [subagentSystemPrompt(), readOnlySubagentSystemPrompt()].map(
+  (prompt) => prompt.split("\n")[0] ?? prompt,
+);
 const chunk = (text: string, stop = false) =>
   `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: stop ? "stop" : null }] })}\n\n`;
 

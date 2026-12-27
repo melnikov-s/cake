@@ -277,6 +277,12 @@ export interface OpenSessionRequest extends SessionBinding {
    */
   readonly readOnly?: boolean;
   /**
+   * A read-only subagent that was given one task. `host.resources()` has all it needs to know, so
+   * leave out what your agent would add by itself: instruction files such as AGENTS.md, skills and
+   * editing tools. Load tools that few tasks need only on demand. Keep every safeguard.
+   */
+  readonly minimalContext?: boolean;
+  /**
    * Ask before each tool call that could change something, including shell commands. If it answers
    * with a reason, refuse the call with that text. Cake refuses its own `cake` tool by itself.
    */

@@ -34,8 +34,9 @@ import {
   type CakeSessionRuntimeAcquireOptions,
 } from "../../services/integrations/CakeSessionRuntimes";
 import {
+  operationsSystemPrompt,
+  readOnlySubagentSystemPrompt,
   subagentSystemPrompt,
-  researchSystemPrompt,
 } from "../../services/agent/subagent-system-prompt";
 import {
   SubagentCoordinator,
@@ -430,6 +431,13 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             )
             .pipe(asError("restore"))
         : undefined;
+    const cakeChat = prepared.parent.options.profile._tag === "CakeChatSession";
+    const readOnly = cakeChat && !prepared.input.allowMutations;
+    // A context fork, even one without history, works in a checkout of its own.
+    const contextFork =
+      prepared.input.projectPath !== undefined &&
+      prepared.workingDirectory !== prepared.input.projectPath;
+    const minimal = readOnly && !contextFork;
     const runtimeOptions: CakeSessionRuntimeAcquireOptions = {
       profile: { _tag: "SubagentSession" },
       checkExecution: Effect.gen(function* () {
@@ -461,7 +469,24 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         newSession: !forked && !lazy && persisted === undefined && !transcriptExpected,
         sessionId: recipientSessionId,
         auxiliary: true,
-        personalInstructions: async () => personalInstructions(application.snapshot(), "delegated"),
+        ...(minimal
+          ? {
+              hasSharedInputs: () =>
+                prepared.parent.runEffect(
+                  SubscriptionRef.get(coordinator.state).pipe(
+                    Effect.map(({ handles }) => {
+                      const current = handles.get(handleId);
+                      return Boolean(
+                        current?.inputReferences.length || current?.messageReferences.length,
+                      );
+                    }),
+                  ),
+                ),
+            }
+          : {
+              personalInstructions: async () =>
+                personalInstructions(application.snapshot(), "delegated"),
+            }),
         // Nobody can compact a background worker by hand, so it never inherits the
         // user's Project Session auto-compact choice.
         alwaysAutoCompact: true,
@@ -471,10 +496,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
               allowMutations: prepared.input.allowMutations,
             }
           : { tools: [...tools] }),
-        ...(prepared.parent.options.profile._tag === "CakeChatSession" &&
-        !prepared.input.allowMutations
-          ? { readOnly: true }
-          : null),
+        ...(readOnly ? { readOnly } : null),
         messageParent: parentMessage,
         // A fork sends the same request as its parent, so it needs what shaped that request.
         ...(forked
@@ -484,11 +506,13 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             }
           : null),
         slashCommands: [],
-        isolatedSystemPrompt: prepared.input.projectPath
-          ? undefined
-          : prepared.parent.options.profile._tag === "CakeChatSession"
-            ? researchSystemPrompt({ allowMutations: prepared.input.allowMutations, cakeTools })
-            : systemPrompt(prepared.input, cakeTools),
+        isolatedSystemPrompt: minimal
+          ? readOnlySubagentSystemPrompt({ cakeTools })
+          : prepared.input.projectPath
+            ? undefined
+            : cakeChat
+              ? operationsSystemPrompt({ cakeTools })
+              : systemPrompt(prepared.input, cakeTools),
         requestUi: async () => undefined,
         fastMode: {
           get: () => prepared.input.fastMode,

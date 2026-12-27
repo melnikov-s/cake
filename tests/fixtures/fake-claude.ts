@@ -159,6 +159,8 @@ log({
   pid: process.pid,
   apiKey: process.env.ANTHROPIC_API_KEY ?? null,
   backgroundMcp: process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS ?? null,
+  instructionFiles: !process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS,
+  gitInstructions: !process.env.CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS,
 });
 
 /** What the model has in its context from the user, in order. */

@@ -63,7 +63,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
   // host-local paths (skills, AGENTS.md, worktree, local git). Built-in Pi is tool-capable and local.
   const cakeTools = Boolean(integration.capabilities?.tools);
   const workspace =
-    runtime.reportOnly || isolated
+    runtime.reportOnly || (isolated && !runtime.projectInvestigation)
       ? undefined
       : customWorkspace
         ? yield* Effect.tryPromise(() => customWorkspace(runtime.cwd))

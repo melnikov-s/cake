@@ -21,6 +21,8 @@ const Arguments = Schema.Record(Schema.String, Schema.Json);
 
 interface ToolHost {
   readonly tools: () => readonly IntegrationTool[];
+  /** Tools that Claude sees only by name until it needs them. */
+  readonly onDemand?: ReadonlySet<string>;
   /** Ends when the user stops the turn. */
   readonly stopped: () => AbortSignal;
   /** Finds the row of a call, which Claude Code normally names. */
@@ -46,7 +48,7 @@ export function cakeServer(host: ToolHost): McpSdkServerConfigWithInstance {
       description,
       inputSchema: { ...parameters, type: "object" as const },
       // Otherwise Claude has to search for a tool that it does not know exists.
-      _meta: { "anthropic/alwaysLoad": true },
+      _meta: { "anthropic/alwaysLoad": !host.onDemand?.has(name) },
     })),
   }));
   server.setRequestHandler(

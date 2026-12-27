@@ -100,7 +100,10 @@ import {
 } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntimeSetup } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { CakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
-import { subagentSystemPrompt } from "../../../src/services/agent/subagent-system-prompt";
+import {
+  readOnlySubagentSystemPrompt,
+  subagentSystemPrompt,
+} from "../../../src/services/agent/subagent-system-prompt";
 import {
   SubagentCoordinator,
   SubagentCoordinatorLive,
@@ -1312,6 +1315,7 @@ describe("subagent attachment references", () => {
           );
           assert.ok(options);
           assert.equal(options.projectInvestigation, true);
+          assert.equal(yield* Effect.promise(() => options.hasSharedInputs!()), true);
           const registry = workerRegistry(options);
           const listed = yield* Effect.promise(() => invokeWorker(registry, "attachments.list"));
           assert.ok(listed.text.includes(imageReference.id));
@@ -1661,6 +1665,8 @@ describe("agent-owned context forks", () => {
                 assert.equal(guidance.split("UNIVERSAL_SCOPE").length - 1, 1);
                 assert.match(guidance, /DELEGATED_SCOPE/);
                 assert.doesNotMatch(guidance, /USER_SCOPE|DURABLE_SCOPE/);
+                // It works in a checkout of its own, so it reads that project's instructions.
+                assert.equal(options?.isolatedSystemPrompt, undefined);
                 assert.equal(options?.projectInvestigation, true);
                 assert.equal(options?.allowMutations, false);
                 assert.equal(options?.newSession, true);
@@ -1998,19 +2004,13 @@ describe("Cake Chat project investigators", () => {
             (item) => item.sessionId === sessionId,
           );
           assert.ok(options);
-          const guidance = yield* Effect.promise(() => options.personalInstructions!());
-          assert.equal(guidance.split("UNIVERSAL_SCOPE").length - 1, 1);
-          assert.match(guidance, /DELEGATED_SCOPE/);
-          assert.doesNotMatch(guidance, /USER_SCOPE|DURABLE_SCOPE/);
+          assert.equal(options.personalInstructions, undefined);
           assert.equal(options.cwd, "/home");
           assert.equal(options.ephemeral, undefined);
           assert.equal(options.projectInvestigation, undefined);
           assert.deepEqual(options.tools, ["read", "bash", "message_parent"]);
           assert.equal(options.readOnly, true);
-          assert.match(options.isolatedSystemPrompt ?? "", /No project resources/);
-          assert.match(options.isolatedSystemPrompt ?? "", /use your search and fetch tools/);
-          assert.match(options.isolatedSystemPrompt ?? "", /Investigations only/);
-          assert.doesNotMatch(options.isolatedSystemPrompt ?? "", /Mutation mode/);
+          assert.equal(options.isolatedSystemPrompt, readOnlySubagentSystemPrompt());
           assert.equal(receipt.projectPath, undefined);
           yield* completeChild(fixture, sessionId);
           const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
@@ -2061,6 +2061,8 @@ describe("Cake Chat project investigators", () => {
           assert.equal(projectOptions.projectInvestigation, true);
           assert.equal(projectOptions.allowMutations, true);
           assert.equal(projectOptions.readOnly, undefined);
+          assert.equal(projectOptions.isolatedSystemPrompt, undefined);
+          assert.ok(projectOptions.personalInstructions);
           assert.equal(projectOptions.tools, undefined);
           assert.match(
             (yield* Ref.get(fixture.childPrompts)).find(
@@ -2375,15 +2377,13 @@ describe("Cake Chat project investigators", () => {
             (item) => item.sessionId === sessionId,
           );
           assert.ok(options);
-          const guidance = yield* Effect.promise(() => options.personalInstructions!());
-          assert.equal(guidance.split("UNIVERSAL_SCOPE").length - 1, 1);
-          assert.match(guidance, /DELEGATED_SCOPE/);
-          assert.doesNotMatch(guidance, /USER_SCOPE|DURABLE_SCOPE/);
+          assert.equal(options.personalInstructions, undefined);
           assert.equal(options.cwd, "/another");
+          assert.equal(options.readOnly, true);
           assert.equal(options.ephemeral, undefined);
           assert.equal(options.projectInvestigation, true);
           assert.equal(options.allowMutations, false);
-          assert.equal(options.isolatedSystemPrompt, undefined);
+          assert.equal(options.isolatedSystemPrompt, readOnlySubagentSystemPrompt());
           assert.equal(options.tools, undefined);
           assert.match(
             (yield* Ref.get(fixture.childPrompts)).find((value) => value.sessionId === sessionId)

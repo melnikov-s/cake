@@ -294,10 +294,11 @@ projections needed by a surface. References do not transfer ownership.
   require independent Project Sessions and managed worktrees. Cake/Pi managed settings
   and credentials remain protected by instruction policy and supported settings controls;
   this feature does not sandbox unrestricted shell/MCP tools or infer blanket task authority. It delegates deeper project-dependent investigations to
-  an explicitly selected registered project root. These workers retain normal project
-  instructions, skills, extensions and MCP, excluding edit/write tools and adding
-  an investigation-only system policy. `allowMutations: true` on a worker's start
-  replaces that policy with scoped mutation mode for bounded explicitly authorized
+  an explicitly selected registered project root. These workers start with their tools and
+  a few rules, [without project instructions, personal instructions or
+  skills](../development/agent-architecture.md#what-a-read-only-subagent-starts-with), and
+  must not change anything. `allowMutations: true` on a worker's start
+  gives a worker the project's instructions and skills and scoped mutation mode, for bounded explicitly authorized
   operational work, including non-project file/config edits: supply the exact task,
   absolute targets, limits and checks; report every change, and avoid shared-branch Git
   mutations unless instructed. Non-project workers omit projectPath and start with

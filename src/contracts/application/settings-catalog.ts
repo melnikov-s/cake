@@ -383,7 +383,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Instructions & prompts",
     label: "Global instructions",
     description:
-      "Universal guidance for all Cake chats, sessions, private subagents and automations. Empty clears; trimmed when saved.",
+      "Universal guidance for all Cake chats, sessions, automations and subagents, except read-only subagents that start fresh. Empty clears; trimmed when saved.",
     value: Schema.String.check(Schema.isMaxLength(16_384)),
   }),
   ...(
@@ -401,7 +401,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
       [
         "delegatedSessions",
         "Delegated-session instructions",
-        "Agent-delegated normal sessions and private subagents, including context forks; not automations.",
+        "Agent-delegated normal sessions and private subagents, except read-only ones that start fresh; not automations.",
       ],
     ] as const
   ).map(([scope, label, description]) =>

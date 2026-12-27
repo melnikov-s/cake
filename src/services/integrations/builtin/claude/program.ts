@@ -183,6 +183,16 @@ export async function userChoices(env: NodeJS.ProcessEnv) {
     readsAgentsFile: !agentsPlugins.some((id) => settings?.enabledPlugins?.[id] === false),
   };
 }
+/**
+ * For a session that starts with only what Cake tells it. Claude Code reads its instruction files
+ * before Cake can change its settings, so these have to be there when it starts.
+ */
+export const minimalEnvironment = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  // How to commit and open pull requests.
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: "1",
+};
+
 /** Has Claude read AGENTS.md as well as CLAUDE.md. It skips a file that it already loaded. */
 const agentsFileSettings = {
   pluginConfigs: {
@@ -193,8 +203,9 @@ const agentsFileSettings = {
 /** What Cake sets in every session, on top of the user's own settings. */
 export const sessionSettings = ({
   continueElsewhere,
-}: Pick<OpenSessionRequest, "continueElsewhere">) => ({
-  ...agentsFileSettings,
+  minimalContext,
+}: Pick<OpenSessionRequest, "continueElsewhere" | "minimalContext">) => ({
+  ...(minimalContext ? null : agentsFileSettings),
   // A permanent chat goes on in a new session instead.
   ...(continueElsewhere ? { autoCompactEnabled: false } : null),
 });

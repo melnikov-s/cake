@@ -504,6 +504,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ...(runtime.readOnly || runtime.fork?.readOnly || runtime.chatSource?.editsFiles === false
           ? { readOnly: true }
           : null),
+        ...(runtime.readOnly && runtime.isolatedSystemPrompt !== undefined
+          ? { minimalContext: true }
+          : null),
         ...(runtime.chatSource
           ? {
               refusal: runtime.chatSource.refusal,

@@ -98,8 +98,10 @@ workflow example; do not copy its entire reference into unrelated prompts.
 The root [`AGENTS.md`](../../AGENTS.md#own-the-product-while-dogfooding) is the
 versioned source of Cake's standing dogfooding/product-ownership direction.
 Regular Project Sessions load applicable instruction files from their checkout.
-Project investigators, including context-forked subagents, load them afresh;
-inherited conversation history is not current instruction authority. Existing
+Context forks that could not copy their parent's session load them afresh, and so do
+project workers with `allowMutations`; inherited conversation history is not current
+instruction authority. A fresh read-only subagent gets none of them: see
+[what a read-only subagent starts with](#what-a-read-only-subagent-starts-with). Existing
 worktrees need the updated file before newly loaded prompts can include it.
 
 Permanent Project Chat is not told to follow `AGENTS.md`. `src/layers/PermanentChats.ts`
@@ -112,24 +114,48 @@ must append the **Own the product while dogfooding** section from `AGENTS.md` to
 Cake's project settings → **Project Chat instructions**, preserving existing text.
 Do not put it in shared **Application → Cake Chat** instructions or other projects.
 That setting is a separate persisted copy, not an automatic file include. This
-repository change leaves settings untouched. Project-free researchers intentionally
-receive no project resources; no Cake-development authority belongs in their
-shared prompts.
+repository change leaves settings untouched. No Cake-development authority belongs in
+the shared prompts of subagents.
 
 The instruction-loading integration tests verify outbound prompt delivery for
-fresh Project Sessions and investigators (including seeded contextual history),
+fresh Project Sessions and context forks without history,
 and absence in unrelated projects. They also cover the permanent-chat file-loading
 gap. Delivered instructions are not a guarantee of model compliance.
+
+## What a read-only subagent starts with
+
+A permanent chat starts one with `subagents.start` for each lookup it hands off, so every
+token here is paid for each time. `subagentExecution.ts` gives it only what it needs to
+answer and report back:
+
+| It gets                                                | Task that fails without it                                             |
+| ------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `read-only-subagent.md`, its whole system prompt       | Any: how to answer, what not to change or send out, how to ask         |
+| Shell and file reading                                 | Any question about code, Git history, a log or a screenshot            |
+| `message_parent`                                       | One with a question that only the parent can answer                    |
+| Web search and fetch, on Claude Code loaded on demand  | "What does the current version of this library do?"                    |
+| MCP servers, called through `ToolSearch` or `codemode` | One about something only a server can see. Pi needs a project for them |
+| `cake`, once something was shared for it to read       | "Compare the attached log with the code"                               |
+
+It gets no `AGENTS.md`, `CLAUDE.md`, personal instructions, skills, editing tools or
+Cake workflow. The parent puts what matters in the task. An integration is told with
+`OpenSessionRequest.minimalContext`; Pi goes by `isolatedSystemPrompt`. Before you add
+something, name the task that fails without it. Tests in
+`cake-session-runtime-characterization.test.ts` and `claude-session.test.ts` fail when
+Cake's part grows well past its size.
+
+Context forks, `allowMutations` workers and the subagents of Project Sessions start with
+what they had before.
 
 ## Personal instruction scopes
 
 Settings → Prompts separates universal Global instructions from permanent-chat,
 User-session and Delegated-session instructions. A permanent chat reads Global guidance when
-it starts a session. It is read at each turn for normal sessions, private
-subagents and automation runs. Normal sessions select scope from persisted
+it starts a session. It is read at each turn for normal sessions, automation runs and
+private subagents, except [read-only ones that start fresh](#what-a-read-only-subagent-starts-with). Normal sessions select scope from persisted
 `SessionPurpose`, not parentage; takeover selects User-session guidance on the next
-turn. Private subagents always select Delegated-session guidance, including seeded
-context forks. Automations receive global guidance plus their own role-specific instructions, not normal-session guidance. Utility completions
+turn. Private subagents that read any select Delegated-session guidance, including context
+forks without history. Automations receive global guidance plus their own role-specific instructions, not normal-session guidance. Utility completions
 such as titles, summaries and classifiers are not conversational sessions.
 
 Permanent-chat instructions reuse `cakeChatPreferences.instructions` and the existing

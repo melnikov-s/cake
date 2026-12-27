@@ -1,7 +1,10 @@
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { personalInstructions } from "../../src/contracts/application/personal-instructions";
 import { projectSessionPurposePrompt } from "../../src/domain/project-sessions/projectSessionPurposePrompt";
-import { projectInvestigationSystemPrompt } from "../../src/services/agent/subagent-system-prompt";
+import {
+  projectInvestigationSystemPrompt,
+  readOnlySubagentSystemPrompt,
+} from "../../src/services/agent/subagent-system-prompt";
 import mutationPolicy from "../../src/services/agent/runtime/prompts/worker-mutations.md?raw";
 import investigationOnlyPolicy from "../../src/services/agent/runtime/prompts/worker-investigation-only.md?raw";
 import { codexTurnReport } from "../../src/contracts/triggers/plan-limits";
@@ -163,6 +166,8 @@ async function createFixtureRuntime(
     onInitialTranscriptPersisted?(): void;
     onTurnResult?(turnId: string, result: PiTurnResult): void;
     attachmentReferenceControl?: AttachmentReferenceControl;
+    messageParent?: CakeSessionRuntimeOptions["messageParent"];
+    hasSharedInputs?: CakeSessionRuntimeOptions["hasSharedInputs"];
     requestUi?: CakeSessionRuntimeOptions["requestUi"];
     onEvent?: CakeSessionRuntimeOptions["onEvent"];
   } = {},
@@ -192,6 +197,8 @@ async function createFixtureRuntime(
         }
       : {}),
     attachmentReferenceControl: options.attachmentReferenceControl,
+    messageParent: options.messageParent,
+    hasSharedInputs: options.hasSharedInputs,
     sessionRelationshipPrompt: options.sessionRelationshipPrompt,
     personalInstructions: options.personalInstructions,
     isolatedSystemPrompt: options.isolatedSystemPrompt,
@@ -771,7 +778,7 @@ describe("CakeSessionRuntime characterization", () => {
     },
   );
 
-  it.each(["Project Session", "project investigator"])(
+  it.each(["Project Session", "context fork without history"])(
     "delivers Cake's standing product ownership to a fresh %s, not an unrelated project",
     async (kind) => {
       const instructions = await readFile(new URL("../../AGENTS.md", import.meta.url), "utf8");
@@ -945,7 +952,7 @@ describe("CakeSessionRuntime characterization", () => {
     await runtime.dispose();
   });
 
-  it("loads fresh project instructions, skills and extensions into an in-memory investigator across follow-ups", async () => {
+  it("loads fresh project instructions, skills and extensions into a context fork without history, across follow-ups", async () => {
     const directory = await createTemporaryDirectory();
     const bodies: Array<Record<string, unknown>> = [];
     await registerFixtureProvider(
@@ -1009,6 +1016,101 @@ describe("CakeSessionRuntime characterization", () => {
     expect(await SessionManager.list(directory, join(directory, "sessions"))).toEqual([]);
     await runtime.dispose();
     expect(await SessionManager.list(directory, join(directory, "sessions"))).toEqual([]);
+  });
+  it("starts a read-only subagent with its own short instructions, and offers cake only once something is shared", async () => {
+    const directory = await createTemporaryDirectory();
+    const bodies: Array<{
+      messages: Array<{ role: string; content: string }>;
+      tools: Array<{ function: { name: string } }>;
+    }> = [];
+    await registerFixtureProvider(
+      directory,
+      (_index, response) => finishTextResponse(response, "Done"),
+      (body) => bodies.push(body as (typeof bodies)[number]),
+    );
+    const agentDir = join(directory, "agent");
+    await writeFile(join(directory, "AGENTS.md"), "PROJECT_INSTRUCTIONS_SENTINEL");
+    await writeFile(join(agentDir, "AGENTS.md"), "SHARED_INSTRUCTIONS_SENTINEL");
+    // Codemode costs more than all of Cake's part. Only a user with MCP servers has a use for it.
+    await writeFile(join(agentDir, "settings.json"), '{"defaultTools":["+codemode"]}');
+    for (const [skills, sentinel] of [
+      [join(directory, ".agents", "skills"), "PROJECT_SKILL_SENTINEL"],
+      [join(agentDir, "skills"), "USER_SKILL_SENTINEL"],
+    ] as const) {
+      await mkdir(join(skills, "investigate"), { recursive: true });
+      await writeFile(
+        join(skills, "investigate", "SKILL.md"),
+        `---\nname: investigate\ndescription: ${sentinel}\n---\nRead config.ts.\n`,
+      );
+    }
+    await writeFile(
+      join(directory, ".pi", "extensions", "search.ts"),
+      `export default function (pi) {
+        pi.registerTool({ name: "web_search", label: "Search", description: "Search the web", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });
+      }`,
+    );
+    let shared = false;
+    const runtime = await createFixtureRuntime(directory, [], {
+      projectInvestigation: true,
+      isolatedSystemPrompt: readOnlySubagentSystemPrompt(),
+      messageParent: async () => undefined,
+      hasSharedInputs: async () => shared,
+      attachmentReferenceControl: {
+        list: async () => ({ references: [], nextAfter: null }),
+        read: async () => null,
+      },
+    });
+    await runtime.prompt("Where is the limit set?", "prompt", []);
+    shared = true;
+    await runtime.prompt("Compare it with the attached file", "prompt", []);
+    const names = bodies.map(({ tools }) => tools.map((tool) => tool.function.name).sort());
+    // An extension of the user's can be the only way to search the web.
+    expect(names[0]).toEqual(["bash", "message_parent", "read", "web_search"]);
+    expect(names[1]).toEqual(["bash", "cake", "message_parent", "read", "web_search"]);
+    expect(JSON.stringify(bodies)).not.toMatch(/_(?:INSTRUCTIONS|SKILL)_SENTINEL|cake:/);
+
+    const system = bodies[0]!.messages.filter(({ role }) => role === "system");
+    expect(system[0]?.content.startsWith(readOnlySubagentSystemPrompt())).toBe(true);
+    // Every lookup pays for this. Before you raise the limit, name the task that fails without it.
+    const cakePart = [
+      ...system,
+      ...bodies[0]!.tools.filter((tool) => tool.function.name === "message_parent"),
+    ];
+    expect(JSON.stringify(cakePart).length).toBeLessThan(2_000);
+  });
+  it("offers cake to a read-only subagent when a follow-up shares something during its run", async () => {
+    const directory = await createTemporaryDirectory();
+    const bodies: Array<Record<string, unknown>> = [];
+    const working = deferred();
+    const release = deferred();
+    await registerFixtureProvider(
+      directory,
+      (index, response) => {
+        if (index > 1) return finishTextResponse(response, "Done");
+        working.resolve();
+        void release.promise.then(() => finishTextResponse(response, "First answer"));
+      },
+      (body) => bodies.push(body),
+    );
+    let shared = false;
+    const runtime = await createFixtureRuntime(directory, [], {
+      projectInvestigation: true,
+      isolatedSystemPrompt: readOnlySubagentSystemPrompt(),
+      hasSharedInputs: async () => shared,
+      attachmentReferenceControl: {
+        list: async () => ({ references: [], nextAfter: null }),
+        read: async () => null,
+      },
+    });
+    const first = runtime.prompt("Where is the limit set?", "prompt", []);
+    await working.promise;
+    shared = true;
+    await runtime.prompt("Compare it with the attached file", "follow-up", []);
+    release.resolve();
+    await first;
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    expect(JSON.stringify(bodies[0])).not.toContain('"name":"cake"');
+    expect(JSON.stringify(bodies[1])).toContain('"name":"cake"');
   });
   it("sends the scoped mutation policy to an investigator started with allowMutations", async () => {
     const directory = await createTemporaryDirectory();

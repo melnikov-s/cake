@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { IntegrationHost } from "../../../../integration-sdk";
+import type { OpenSessionRequest } from "../../../../integration-sdk";
 import { projectContext } from "../../../agent/runtime/agent-resources";
 import { cakeToolPrefix } from "./conversation";
 
@@ -29,21 +29,31 @@ ${
 
 /**
  * The whole system prompt of a new conversation. One that resumes keeps the prompt it has. Cake's
- * instructions are a block of their own, so that the Context dialog can tell them apart.
+ * instructions are a block of their own, so that the Context dialog can tell them apart. With
+ * `minimalContext` they are all there is: the rules above are for a session that talks to the user.
  */
-export const systemPrompt = ({ tools = [] }: IntegrationHost, instructions: string) =>
-  [rules(tools.some(({ name }) => name === "cake")), instructions].filter(Boolean);
+export const systemPrompt = (
+  { host: { tools = [] }, minimalContext }: Pick<OpenSessionRequest, "host" | "minimalContext">,
+  instructions: string,
+) =>
+  [minimalContext ? "" : rules(tools.some(({ name }) => name === "cake")), instructions].filter(
+    Boolean,
+  );
 
 /**
  * Cake's instructions for Claude. Cake includes the project's AGENTS.md for agents that cannot
  * read it. Claude Code reads it by itself, and so do Claude's subagents, so Cake's copy goes.
  */
 export async function claudeInstructions(
-  host: IntegrationHost,
-  workingDirectory: string,
+  {
+    host,
+    workingDirectory,
+    minimalContext,
+  }: Pick<OpenSessionRequest, "host" | "workingDirectory" | "minimalContext">,
   readsAgentsFile: boolean,
 ): Promise<string> {
   const { instructions, skills = [] } = await host.resources();
+  if (minimalContext) return instructions.trim();
   const copy = readsAgentsFile ? await projectContext(workingDirectory) : "";
   return [
     copy

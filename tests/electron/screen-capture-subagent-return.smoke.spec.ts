@@ -44,7 +44,7 @@ test("capture completion reveals and focuses the Project Chat attachment destina
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    if (body.includes("hidden, temporary project investigator")) {
+    if (body.includes("You are a subagent.")) {
       await gate.promise;
       reply(response, "Worker finished.");
     } else if (++requests === 1) {

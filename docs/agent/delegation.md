@@ -22,7 +22,7 @@ Repository implementation requires sessions.create, never a private investigator
 Project investigator: exact registered projectPath. General researcher: omit projectPath; no project resources.
 Web: Claude investigators can search and fetch in both modes. Pi has no web search of its own: it comes from MCP or extensions, which investigators get only with projectPath. Otherwise they can only fetch known URLs with bash.
 Investigators stay read-only; never turn research into code changes. Bounded explicitly authorized operations, including non-project file/config edits, may use a fresh allowMutations: true worker with exact targets and limits; never use it for project implementation. Existing handles cannot gain mutation mode. This flag is not a filesystem sandbox.
-Project investigators inherit instructions/skills/extensions/MCP but omit edit/write. General workers have read/bash/message_parent; distinguish retrieval from prior knowledge and disclose access failures.
+A fresh read-only investigator starts with its tools and a few rules. It gets no AGENTS.md, personal instructions or skills: put any project rule that matters in the task, and name a skill's file there if it should use one. On Pi, projectPath adds extensions and MCP. allowMutations workers with projectPath still load the project's instructions and skills. Distinguish retrieval from prior knowledge and disclose access failures.
 
 ## Launch and follow up
 

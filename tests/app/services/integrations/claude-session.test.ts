@@ -12,6 +12,7 @@ import type { UiPart } from "../../../../src/contracts/conversations/session-con
 import type { CakeIntegration, IntegrationInput } from "../../../../src/integration-sdk";
 import claude from "../../../../src/services/integrations/builtin/claude/adapter";
 import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import { readOnlySubagentSystemPrompt } from "../../../../src/services/agent/subagent-system-prompt";
 import {
   forkOriginal,
   listOriginals,
@@ -2401,6 +2402,77 @@ it.live("refuses edits in a fresh read-only session, such as a chat's investigat
         expect(JSON.stringify(edit)).toContain("This session is read-only");
       }),
     );
+  }),
+);
+
+it.live("starts a read-only subagent with nothing but its own instructions and few tools", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    yield* Effect.promise(async () => {
+      await writeFile(join(root, "AGENTS.md"), "Always write tests.");
+      await mkdir(join(root, ".agents/skills/board"), { recursive: true });
+      await writeFile(
+        join(root, ".agents/skills/board/SKILL.md"),
+        "---\nname: board\ndescription: Draw a board\n---\n",
+      );
+    });
+    const edit = yield* cake(
+      Effect.gen(function* () {
+        const { runtime, ...rest } = options({
+          cwd: root,
+          sessionId: "investigator",
+          sessionDir: join(root, "sessions"),
+          agentDir: join(root, "agent"),
+          newSession: true,
+          initialConfiguration: configuration,
+          auxiliary: true,
+          projectInvestigation: true,
+          readOnly: true,
+          isolatedSystemPrompt: readOnlySubagentSystemPrompt(),
+          messageParent: async () => undefined,
+        });
+        const session = yield* (yield* CakeSessionRuntimes).acquire({ ...rest, runtime });
+        const settled = yield* session.lifecycle.pipe(
+          Stream.filter((event) => event._tag === "TurnSettled"),
+          Stream.take(2),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* session.prompt("Fix the greeting");
+        yield* session.prompt('Call {"command":"attachments.list"}');
+        yield* Fiber.join(settled);
+        return (yield* session.snapshot()).parts.find(
+          (part) => part.kind === "tool" && part.name === "edit",
+        );
+      }),
+    );
+    // Without the tool Claude can't edit. If it is ever offered again, the call is still refused.
+    expect(edit).toMatchObject({ state: "error" });
+    expect(JSON.stringify(edit)).toContain("This session is read-only");
+
+    const start = fake
+      .log()
+      .find(
+        ({ event, args }) =>
+          event === "start" &&
+          args.includes(
+            "--tools=Bash,Read,WebSearch,WebFetch,ToolSearch,TaskStop,Monitor,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool",
+          ),
+      );
+    expect(start).toMatchObject({ instructionFiles: false, gitInstructions: false });
+    // The user's own settings, with their hooks, deny rules and MCP servers, still apply.
+    expect(start?.args.join(" ")).not.toMatch(/setting-sources|strict-mcp-config/);
+    const { systemPrompt } = controls(fake, "initialize").find((request) => request.sdkMcpServers);
+    expect(systemPrompt).toEqual([readOnlySubagentSystemPrompt().trim()]);
+    expect(JSON.stringify(sent(fake))).not.toMatch(/Always write tests|Draw a board/);
+
+    const tools: { name: string; _meta: Record<string, boolean> }[] =
+      fake.log().find(({ event }) => event === "tools")?.tools ?? [];
+    const loaded = tools.filter(({ _meta }) => _meta["anthropic/alwaysLoad"]);
+    expect(tools.map(({ name }) => name)).toEqual(["message_parent", "cake"]);
+    expect(loaded.map(({ name }) => name)).toEqual(["message_parent"]);
+    // Every lookup pays for this. Before you raise the limit, name the task that fails without it.
+    expect(JSON.stringify([systemPrompt, loaded]).length).toBeLessThan(2_000);
   }),
 );
 

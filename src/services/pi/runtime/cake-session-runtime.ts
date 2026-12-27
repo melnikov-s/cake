@@ -207,11 +207,13 @@ export interface CakeSessionRuntimeOptions {
   /** Called only for input a session has read, never for queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   cakeChatPreferences?: () => Pick<CakeChatPreferences, "instructions" | "contextLimitTokens">;
-  /** Replaces Pi's normal prompt and disables context-file loading for an isolated runtime. */
+  /** Replaces Pi's normal prompt. An isolated runtime also loads no context files and no skills. */
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */
   customTools?: ToolDefinition[];
   messageParent?: (text: string) => Promise<void>;
+  /** Offers the `cake` tool only once something was shared for it to read. */
+  hasSharedInputs?(): Promise<boolean>;
   integrationHost?: IntegrationHost;
   /** Forked from another session. Keeps its prompt and tools, and refuses edits when read-only. */
   fork?: ForkContinuation;
@@ -221,7 +223,8 @@ export interface CakeSessionRuntimeOptions {
   ephemeral?: boolean;
   /** Fresh project resources/MCP with investigation-only instructions and no edit/write tools. */
   projectInvestigation?: boolean;
-  /** A permanent chat's investigator: integrations refuse its edits. Pi gets no edit tools. */
+  /** A permanent chat's investigator: integrations refuse its edits. Pi gets no edit tools. With
+   * `isolatedSystemPrompt`, integrations also leave out what their agent would add by itself. */
   readOnly?: boolean;
   /** Project investigators only: replace the investigation-only policy with scoped mutation mode. */
   allowMutations?: boolean;
@@ -508,7 +511,12 @@ export async function createCakeSessionRuntime(
       ? { excludeTools: ["edit", "write"] }
       : null),
   };
-  const tools = options.fork ? recordedTools(sessionManager) : options.tools;
+  const isolatedInvestigation =
+    options.projectInvestigation && options.isolatedSystemPrompt !== undefined;
+  const tools = options.fork
+    ? recordedTools(sessionManager)
+    : // Pi's MCP extension turns codemode on again if a server needs it.
+      (options.tools ?? (isolatedInvestigation ? ["-codemode"] : undefined));
   const { session, extensionsResult } = await createAgentSession(
     options.reportOnly
       ? { ...agentSessionOptions, noTools: "all" }

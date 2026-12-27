@@ -1,4 +1,5 @@
 import researchPromptTemplate from "./runtime/prompts/general-research.md?raw";
+import readOnlyPromptTemplate from "./runtime/prompts/read-only-subagent.md?raw";
 import projectInvestigationPromptTemplate from "./runtime/prompts/project-investigation.md?raw";
 import subagentPromptTemplate from "./runtime/prompts/subagent.md?raw";
 import investigationOnlyPolicy from "./runtime/prompts/worker-investigation-only.md?raw";
@@ -22,21 +23,32 @@ export interface CakeChatWorkerPromptOptions extends WorkerToolOptions {
 const workerMutationPolicy = ({ allowMutations }: CakeChatWorkerPromptOptions) =>
   (allowMutations ? mutationPolicy : investigationOnlyPolicy).trim();
 
-/** Isolated system prompt for a project-free Cake Chat general researcher. */
-export function researchSystemPrompt(options: CakeChatWorkerPromptOptions): string {
-  const cakeTools = options.cakeTools ?? true;
+/**
+ * All that Cake tells a fresh read-only worker of a permanent chat, with or without a project. Every
+ * lookup pays for it, so add a rule only if you can name the task that goes wrong without it.
+ */
+export function readOnlySubagentSystemPrompt({ cakeTools = true }: WorkerToolOptions = {}): string {
+  return renderPromptTemplate(readOnlyPromptTemplate, {
+    questionPolicy: cakeTools
+      ? "Ask with message_parent only if you cannot finish without an answer."
+      : "Put questions in your final answer. Nobody can reply before it.",
+  });
+}
+
+/** Isolated system prompt for a project-free Cake Chat worker that may make changes. */
+export function operationsSystemPrompt({ cakeTools = true }: WorkerToolOptions = {}): string {
   return renderPromptTemplate(researchPromptTemplate, {
     toolAccess: cakeTools
       ? "cake reads only explicitly shared attachments/message refs."
       : "Cake tools are unavailable.",
-    mutationPolicy: workerMutationPolicy(options),
+    mutationPolicy: mutationPolicy.trim(),
     blockerPolicy: cakeTools
       ? "message_parent: blockers/questions only."
       : "State blockers/questions in the report.",
   });
 }
 
-/** Appended policy for a Cake Chat project investigator bound to a registered root. */
+/** Appended policy for a project worker that loads the project's own instructions. */
 export function projectInvestigationSystemPrompt(options: CakeChatWorkerPromptOptions): string {
   const cakeTools = options.cakeTools ?? true;
   return renderPromptTemplate(projectInvestigationPromptTemplate, {
