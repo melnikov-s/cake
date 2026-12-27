@@ -113,6 +113,20 @@ const scripted: CakeIntegration = {
       if (closed || state.active !== turnId) return;
       const { instructions, skills } = await host.resources();
       if (closed || state.active !== turnId) return;
+      if (text === "Remember the lilac door") {
+        settle(turnId, "complete", `Scripted answer: ${text} ${"x".repeat(60_000)} last detail`);
+        return;
+      }
+      if (text === "Check inherited dialogue") {
+        const inherited =
+          instructions.includes("Remember the lilac door") &&
+          instructions.includes("last detail") &&
+          instructions.indexOf("What color?") > instructions.indexOf("last detail") &&
+          instructions.includes("Pi reply") &&
+          instructions.split("Scripted answer: Remember the lilac door").length === 2;
+        settle(turnId, "complete", inherited ? "Dialogue intact" : "Dialogue missing");
+        return;
+      }
       if (text === "Describe host resources") {
         settle(
           turnId,

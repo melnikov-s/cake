@@ -26,6 +26,7 @@ interface HostOptions extends IntegrationToolOptions, AgentResourceOptions {
   initialConfiguration?: ChatConfiguration;
   personalInstructions?(): Promise<string>;
   sessionRelationshipPrompt?(): Promise<string>;
+  handoffDialogue?(maxChars?: number): string;
   cakeChatSystemPrompt?(): string;
   chatSource?: ChatSourceRuntime;
 }
@@ -146,6 +147,17 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
         loadPresetContext(current?.preset, runtime.modelPresets?.().presets),
         skills(),
       ]);
+      let dialogue: string | undefined;
+      if (!isolated && runtime.handoffDialogue) {
+        // As on Pi, reserve half the reported context for native turns and other
+        // instructions. No reported window means no arbitrary character cutoff.
+        const model = current;
+        const catalog = await integration.models?.catalog({ cached: true, signal: lifetime });
+        const window = catalog?.models.find(
+          (row) => row.provider === model?.provider && row.id === model.modelId,
+        )?.contextWindow;
+        dialogue = runtime.handoffDialogue(window && window > 0 ? window * 2 : undefined);
+      }
       const instructions = [
         runtime.isolatedSystemPrompt ?? (cakeTools ? runtime.cakeChatSystemPrompt?.() : undefined),
         ...resources.sections.map((text) =>
@@ -155,6 +167,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
         ),
         context,
         section("session_relationship", relationship),
+        section("handoff_dialogue", dialogue),
         section("personal_instructions", personal),
       ]
         .filter(Boolean)

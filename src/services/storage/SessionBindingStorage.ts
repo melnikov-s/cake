@@ -24,6 +24,8 @@ export const SessionBinding = Schema.Struct({
   /** Atomic ownership edge. The predecessor remains readable under its original ID. */
   handoffFrom: Schema.optionalKey(Schema.NonEmptyString),
   handoffPending: Schema.optionalKey(Schema.Boolean),
+  /** A new Pi peer has no native file until its first persisted turn. */
+  awaitingTranscript: Schema.optionalKey(Schema.Boolean),
   nativeRef: Schema.NonEmptyString,
   workingDirectory: Schema.NonEmptyString,
   sessionDirectory: Schema.NonEmptyString,
@@ -67,6 +69,7 @@ type SessionMetadata = Pick<
   SessionBinding,
   | "name"
   | "handoffPending"
+  | "awaitingTranscript"
   | "fallbackTitle"
   | "modifiedAt"
   | "messageCount"
@@ -206,6 +209,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           name,
           fallbackTitle,
           handoffPending,
+          awaitingTranscript,
           modifiedAt,
           messageCount,
           pendingTurns,
@@ -219,6 +223,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
           ...(webUrl == null ? null : { webUrl }),
           ...(configuration !== undefined ? { configuration } : null),
           ...(name !== undefined ? { name } : null),
+          ...(awaitingTranscript !== undefined ? { awaitingTranscript } : null),
           ...(handoffPending !== undefined ? { handoffPending } : null),
           ...(fallbackTitle !== undefined ? { fallbackTitle } : null),
           ...(modifiedAt !== undefined ? { modifiedAt } : null),
@@ -238,6 +243,7 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         };
         if (
           !deleted &&
+          awaitingTranscript === undefined &&
           handoffPending === undefined &&
           pendingTurns === undefined &&
           withdrawnInputs === undefined &&

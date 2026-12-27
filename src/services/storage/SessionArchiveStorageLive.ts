@@ -92,7 +92,9 @@ export const makeSessionArchiveStorageLive = (
         const binding = yield* bindings.value
           .get(sessionId)
           .pipe(Effect.mapError((cause) => archiveError("binding", sessionId, cause)));
-        return binding?.integration === "pi" && !(routing && binding.handoffFrom)
+        return binding?.integration === "pi" &&
+          !binding.awaitingTranscript &&
+          !(routing && binding.handoffFrom)
           ? undefined
           : binding;
       });
@@ -406,16 +408,24 @@ export const makeSessionArchiveStorageLive = (
       });
 
       const setResolution = Effect.fn("SessionArchiveStorage.setResolution")(
-        (sessionId: string, location: SessionArchiveLocation, resolved: boolean) =>
+        (
+          sessionId: string,
+          location: SessionArchiveLocation,
+          resolved: boolean,
+          peers: readonly string[] = [],
+        ) =>
           indexUpdates.withPermits(1)(
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 const index = yield* restore(readIndexUnlocked());
                 const directory = sessionDirectoryPath(directoryInput(location, false));
                 const ids = new Set(index.directories[directory] ?? []);
-                if (ids.has(sessionId) === resolved) return false;
-                if (resolved) ids.add(sessionId);
-                else ids.delete(sessionId);
+                const members = [sessionId, ...peers];
+                if (members.every((id) => ids.has(id) === resolved)) return false;
+                for (const id of members) {
+                  if (resolved) ids.add(id);
+                  else ids.delete(id);
+                }
                 const directories = { ...index.directories };
                 if (ids.size === 0) delete directories[directory];
                 else directories[directory] = [...ids];
@@ -844,6 +854,7 @@ export const makeSessionArchiveStorageLive = (
           sessionId: string,
           location: SessionArchiveLocation,
           context: ProjectSessionArchiveContext,
+          peers: readonly string[] = [],
         ) =>
           migrateLocation(location).pipe(
             Effect.andThen(
@@ -851,57 +862,71 @@ export const makeSessionArchiveStorageLive = (
                 locatorPath(sessionId),
                 Effect.uninterruptibleMask((restore) =>
                   Effect.gen(function* () {
-                    const binding = yield* restore(privateBinding(sessionId));
-                    const item = binding
-                      ? matchesLocation(binding, location)
-                        ? bindingSummary(binding)
-                        : undefined
-                      : yield* restore(
-                          findMetadataAt(sessionId, location, false).pipe(
-                            Effect.mapError((cause) =>
-                              archiveError("resolveProject", sessionId, cause),
-                            ),
-                          ),
-                        );
-                    if (!item)
-                      return yield* archiveError(
-                        "resolveProject",
-                        sessionId,
-                        new Error(`Cake could not find session ${sessionId}`),
-                      );
-                    const title =
-                      "path" in item
-                        ? yield* restore(
-                            sessionTitleFromFile(item.path, location.cwd).pipe(
+                    const prepare = Effect.fn("SessionArchiveStorage.prepareEntry")(function* (
+                      sessionId: string,
+                    ) {
+                      const binding = yield* restore(privateBinding(sessionId));
+                      const item = binding
+                        ? matchesLocation(binding, location)
+                          ? bindingSummary(binding)
+                          : undefined
+                        : yield* restore(
+                            findMetadataAt(sessionId, location, false).pipe(
                               Effect.mapError((cause) =>
                                 archiveError("resolveProject", sessionId, cause),
                               ),
                             ),
-                          )
-                        : item.title;
+                          );
+                      if (!item)
+                        return yield* archiveError(
+                          "resolveProject",
+                          sessionId,
+                          new Error(`Cake could not find session ${sessionId}`),
+                        );
+                      const title =
+                        "path" in item
+                          ? yield* restore(
+                              sessionTitleFromFile(item.path, location.cwd).pipe(
+                                Effect.mapError((cause) =>
+                                  archiveError("resolveProject", sessionId, cause),
+                                ),
+                              ),
+                            )
+                          : item.title;
+                      const entryBase = {
+                        version: 2 as const,
+                        sessionId,
+                        projectPath: context.projectPath,
+                        projectName: context.projectName,
+                        workingDirectory: location.cwd,
+                        activeRoot: location.activeRoot,
+                        resolvedRoot: location.resolvedRoot,
+                        ...("integration" in item
+                          ? {
+                              integration: item.integration,
+                              createdAt: item.created,
+                              modifiedAt: item.modified,
+                            }
+                          : { createdAt: item.createdAt, modifiedAt: item.modifiedAt }),
+                        title,
+                      };
+                      return ProjectSessionArchiveMetadata.make(
+                        context.worktreeName
+                          ? { ...entryBase, worktreeName: context.worktreeName }
+                          : entryBase,
+                      );
+                    });
+                    const entry = yield* prepare(sessionId);
+                    if (peers.length) {
+                      // Both exact lookup and project listings filter by the resolution
+                      // index. Stage every locator first, then commit all IDs in one rename.
+                      // A crash during staging leaves only invisible, retryable metadata.
+                      for (const id of peers)
+                        yield* writeProjectEntry("resolveProject", yield* prepare(id));
+                      yield* writeProjectEntryUnlocked("resolveProject", entry);
+                      return yield* setResolution(sessionId, location, true, peers);
+                    }
                     const changed = yield* setResolution(sessionId, location, true);
-                    const entryBase = {
-                      version: 2 as const,
-                      sessionId,
-                      projectPath: context.projectPath,
-                      projectName: context.projectName,
-                      workingDirectory: location.cwd,
-                      activeRoot: location.activeRoot,
-                      resolvedRoot: location.resolvedRoot,
-                      ...("integration" in item
-                        ? {
-                            integration: item.integration,
-                            createdAt: item.created,
-                            modifiedAt: item.modified,
-                          }
-                        : { createdAt: item.createdAt, modifiedAt: item.modifiedAt }),
-                      title,
-                    };
-                    const entry = ProjectSessionArchiveMetadata.make(
-                      context.worktreeName
-                        ? { ...entryBase, worktreeName: context.worktreeName }
-                        : entryBase,
-                    );
                     yield* restore(writeProjectEntryUnlocked("resolveProject", entry)).pipe(
                       Effect.onExit((exit) =>
                         Exit.isSuccess(exit) || !changed
@@ -924,7 +949,7 @@ export const makeSessionArchiveStorageLive = (
       );
 
       const restoreProject = Effect.fn("SessionArchiveStorage.restoreProject")(
-        (sessionId: string) =>
+        (sessionId: string, peers: readonly string[] = []) =>
           resolvedProjectEntry(sessionId).pipe(
             Effect.andThen(
               withUpdateLock(
@@ -952,6 +977,30 @@ export const makeSessionArchiveStorageLive = (
                             ),
                       ),
                     );
+                    if (peers.length) {
+                      for (const id of peers) {
+                        if (
+                          !(yield* existsAt(id, location).pipe(
+                            Effect.mapError((cause) => archiveError("restoreProject", id, cause)),
+                          ))
+                        )
+                          return yield* archiveError(
+                            "restoreProject",
+                            id,
+                            new Error(`Cake could not find session ${id}`),
+                          );
+                      }
+                      yield* setResolution(sessionId, location, false, peers);
+                      // Resolution is already committed. Stale locators are invisible
+                      // and overwritten by the next Resolve; never roll back one peer.
+                      for (const id of [...peers, sessionId]) {
+                        yield* removeProjectEntryUnlocked("restoreProject", {
+                          ...entry,
+                          sessionId: id,
+                        }).pipe(Effect.catch((error) => Effect.logWarning(error)));
+                      }
+                      return entry;
+                    }
                     const changed = yield* setResolution(sessionId, location, false);
                     yield* restore(removeProjectEntryUnlocked("restoreProject", entry)).pipe(
                       Effect.onExit((exit) =>

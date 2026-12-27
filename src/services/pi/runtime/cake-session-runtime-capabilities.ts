@@ -309,6 +309,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
                     createCakeSystemPromptExtension(
                       options.sessionRelationshipPrompt,
                       options.personalInstructions,
+                      options.handoffDialogue,
                     ),
                     ...(options.sessionReferences ? [sessionReferenceExtension] : []),
                     gateway,

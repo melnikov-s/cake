@@ -2,7 +2,7 @@ import { requestsCheck } from "../../contracts/triggers/agent-triggers";
 import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
-import { handoffDialogue } from "./handoffDialogue";
+import { prepareHandoffDialogue } from "./handoffDialogue";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { projectSessionPurposePrompt } from "./projectSessionPurposePrompt";
@@ -295,10 +295,10 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     : undefined;
   const inherited =
     handoff?.currentSessionId === sessionId
-      ? yield* handoffDialogue(handoff.sessionIds.slice(0, -1)).pipe(
+      ? yield* prepareHandoffDialogue(handoff.sessionIds.slice(0, -1)).pipe(
           Effect.mapError((cause) => compositionError("acquireOptions", cause)),
         )
-      : "";
+      : undefined;
   const relationshipPrompt =
     family && member?.parentSessionId
       ? renderProjectSessionPrompt(childSessionFamilyPromptTemplate, {
@@ -433,13 +433,13 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       },
       cwd: location.workingDirectory,
       agentDir: configuration.agentDirectory,
+      ...(inherited ? { handoffDialogue: inherited } : null),
       sessionRelationshipPrompt: () =>
         run(families.state()).then((state) => {
           const relationship = [
             projectSessionPurposePrompt(sessionPurpose(state, sessionId)),
             handoff &&
               `This is a linked session. Current owner: ${handoff.currentSessionId}. Use sessions.handoffs for the ordered chain and sessions.read for authorized original messages. Only the current session can receive new work.`,
-            inherited,
           ]
             .filter(Boolean)
             .join("\n\n");

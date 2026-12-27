@@ -128,9 +128,11 @@ export class SessionArchiveStorage extends Context.Service<
       sessionId: string,
       location: SessionArchiveLocation,
       context: ProjectSessionArchiveContext,
+      peers?: readonly string[],
     ) => Effect.Effect<boolean, SessionArchiveStorageError>;
     readonly restoreProject: (
       sessionId: string,
+      peers?: readonly string[],
     ) => Effect.Effect<ProjectSessionArchiveMetadata | undefined, SessionArchiveStorageError>;
     readonly deleteResolvedProject: (
       sessionId: string,

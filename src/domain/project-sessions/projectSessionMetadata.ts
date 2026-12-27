@@ -1208,6 +1208,7 @@ const inspectAt = Effect.fn("ProjectSessions.inspectAt")(function* (
     projectPath: location.projectPath,
     workingDirectory: location.workingDirectory,
     sessionFile: preview.sessionFile,
+    ...(preview.awaitingTranscript ? { awaitingTranscript: true as const } : null),
     ...(preview.integration
       ? {
           integration: preview.integration,

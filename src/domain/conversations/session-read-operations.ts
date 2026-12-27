@@ -68,7 +68,7 @@ export const createSessionHandoffOperation = (
   summary: "Continue this project's session in a new linked session with the selected model",
   guidance: [
     "Only for an explicitly requested handoff. Pass the current sessionId from sessions.handoffs and a model on a different integration. The session must be idle, active, local and outside a Session Family.",
-    "No message is sent. The new session receives recent dialogue as context when it starts; use sessions.read on earlier sessions for original evidence.",
+    "No message is sent. The new session receives user and assistant dialogue in order. If the model window limits startup context, page earlier originals with sessions.read.",
     integrationModelGuidance,
   ],
   inputSchema: SessionHandoff,

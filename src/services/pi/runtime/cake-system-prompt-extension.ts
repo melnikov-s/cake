@@ -7,13 +7,23 @@ import { withoutTerminalDocumentation } from "./pi-documentation";
 export function createCakeSystemPromptExtension(
   relationshipPrompt?: () => Promise<string>,
   personalInstructions?: () => Promise<string>,
+  handoffDialogue?: (maxChars?: number) => string,
 ): ExtensionFactory {
   return (pi) => {
     pi.on("before_agent_start", async (event, ctx) => {
       const options = event.systemPromptOptions;
       // Read at turn admission, including on an already-acquired running runtime.
       // An in-flight provider request finishes unchanged; no abort/restart is needed.
-      if (relationshipPrompt) options.sections.session_relationship = await relationshipPrompt();
+      if (relationshipPrompt) {
+        const relationship = await relationshipPrompt();
+        // Pi estimates four characters/token. Reserve half the window for the
+        // rest of the system prompt, the native conversation and the answer.
+        const window = ctx.model?.contextWindow;
+        const dialogue = handoffDialogue?.(window ? window * 2 : undefined);
+        options.sections.session_relationship = dialogue
+          ? `${relationship}\n\n${dialogue}`
+          : relationship;
+      }
       if (personalInstructions) {
         const personal = await personalInstructions();
         options.sections.personal_instructions = personal;

@@ -52,6 +52,7 @@ export const locations = Effect.fn("ProjectSessions.locations")(function* (optio
 export const archive = Effect.fn("ProjectSessions.archive")(function* (
   sessionId: string,
   location: ProjectSessionLocation,
+  peers?: readonly string[],
 ) {
   const storage = yield* SessionArchiveStorage;
   const archiveContext: ProjectSessionArchiveContext = {
@@ -68,15 +69,17 @@ export const archive = Effect.fn("ProjectSessions.archive")(function* (
       resolvedRoot: location.resolvedSessionDirectory,
     },
     worktreeName ? { ...archiveContext, worktreeName } : archiveContext,
+    peers,
   );
 });
 
 export const restore = Effect.fn("ProjectSessions.restoreLocation")(function* (
   sessionId: string,
   location: ProjectSessionLocation,
+  peers?: readonly string[],
 ) {
   const storage = yield* SessionArchiveStorage;
-  const restored = yield* storage.restoreProject(sessionId);
+  const restored = yield* storage.restoreProject(sessionId, peers);
   if (!restored) return location;
   const restoredLocation: ProjectSessionLocation = {
     projectPath: restored.projectPath,

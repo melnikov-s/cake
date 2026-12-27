@@ -832,6 +832,7 @@ export type PiSettings = typeof piSettingsSchema.Type;
 export type PiSettingUpdate = typeof piSettingUpdateSchema.Type;
 export type ConversationSnapshot = typeof conversationSnapshotSchema.Type;
 export interface PiSessionPreview {
+  readonly awaitingTranscript?: true;
   readonly historyCursor?: string;
   readonly usage?: SessionUsage;
   readonly extensionUi?: ExtensionUiState;

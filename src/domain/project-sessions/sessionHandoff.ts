@@ -121,6 +121,7 @@ export const handoff = Effect.fn("ProjectSessions.handoff")(
               createdAt: yield* Clock.currentTimeMillis,
               handoffFrom: sourceId,
               handoffPending: true,
+              ...(integration === "pi" ? { awaitingTranscript: true } : null),
             });
             if (bound.sessionId !== sessionId)
               return yield* refuse("That native session is already attached.");

@@ -67,55 +67,65 @@ function startupExcerpt(
 }
 
 /** Caller supplies authorized predecessors in chain order. Nothing is persisted. */
+export const prepareHandoffDialogue = Effect.fn("ProjectSessions.prepareHandoffDialogue")(
+  function* (sessionIds: readonly string[]) {
+    const sources = [...new Set(sessionIds)];
+    const newestFirst: Message[] = [];
+    for (const sessionId of sources.toReversed()) {
+      const target = { ...(yield* findLocation({ sessionId })), sessionId };
+      const seen = new Set<string>();
+      const cursors = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = yield* readSavedPage(target, cursor).pipe(asError("handoffDialogue"));
+        if (page.incomplete || (page.cursor !== undefined && cursors.has(page.cursor)))
+          return yield* new ProjectSessionError({
+            operation: "handoffDialogue",
+            message: `Cannot read the complete history of session ${sessionId}`,
+          });
+        cursor = page.cursor;
+        if (cursor !== undefined) cursors.add(cursor);
+        for (const part of page.parts.toReversed()) {
+          if (part.kind !== "text" || !part.text || seen.has(part.id)) continue;
+          if (
+            part.role === "user" &&
+            (part.crossSession ||
+              part.subagentReport ||
+              part.agentSource ||
+              part.scheduled ||
+              part.queuedInput)
+          )
+            continue;
+          seen.add(part.id);
+          newestFirst.push({
+            role: part.role,
+            label: `${part.role} ${sessionLink(sessionId, part.entryId)}: `,
+            text: part.text,
+          });
+        }
+      } while (cursor !== undefined);
+    }
+    // The provider can change after acquisition. Fit the immutable history at turn
+    // admission, without fetching native pages again or persisting a duplicate.
+    return (maxChars?: number) => {
+      if (!newestFirst.length) return "";
+      const lines = [header];
+      let size = header.length;
+      for (const { label, text } of newestFirst.toReversed()) {
+        const line = label + quote(text);
+        size += line.length + 1;
+        if (maxChars !== undefined && size > maxChars)
+          return startupExcerpt(newestFirst, sources, maxChars);
+        lines.push(line);
+      }
+      return lines.join("\n");
+    };
+  },
+);
+
 export const handoffDialogue = Effect.fn("ProjectSessions.handoffDialogue")(function* (
-  sessionIds: readonly string[],
+  ids: readonly string[],
   maxChars?: number,
 ) {
-  const sources = [...new Set(sessionIds)];
-  const newestFirst: Message[] = [];
-  for (const sessionId of sources.toReversed()) {
-    const target = { ...(yield* findLocation({ sessionId })), sessionId };
-    const seen = new Set<string>();
-    const cursors = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const page = yield* readSavedPage(target, cursor).pipe(asError("handoffDialogue"));
-      if (page.incomplete || (page.cursor !== undefined && cursors.has(page.cursor)))
-        return yield* new ProjectSessionError({
-          operation: "handoffDialogue",
-          message: `Cannot read the complete history of session ${sessionId}`,
-        });
-      cursor = page.cursor;
-      if (cursor !== undefined) cursors.add(cursor);
-      for (const part of page.parts.toReversed()) {
-        if (part.kind !== "text" || !part.text || seen.has(part.id)) continue;
-        if (
-          part.role === "user" &&
-          (part.crossSession ||
-            part.subagentReport ||
-            part.agentSource ||
-            part.scheduled ||
-            part.queuedInput)
-        )
-          continue;
-        seen.add(part.id);
-        newestFirst.push({
-          role: part.role,
-          label: `${part.role} ${sessionLink(sessionId, part.entryId)}: `,
-          text: part.text,
-        });
-      }
-    } while (cursor !== undefined);
-  }
-  if (!newestFirst.length) return "";
-  const lines = [header];
-  let size = header.length;
-  for (const { label, text } of newestFirst.toReversed()) {
-    const line = label + quote(text);
-    size += line.length + 1;
-    if (maxChars !== undefined && size > maxChars)
-      return startupExcerpt(newestFirst, sources, maxChars);
-    lines.push(line);
-  }
-  return lines.join("\n");
+  return (yield* prepareHandoffDialogue(ids))(maxChars);
 });

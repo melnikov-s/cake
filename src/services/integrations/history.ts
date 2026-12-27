@@ -5,7 +5,7 @@ import { SessionContextMetadata } from "../../contracts/conversations/session-co
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import {
   SessionRuntimeError as SessionError,
-  type CakeSessionRuntimes,
+  CakeSessionRuntimes,
   type SessionIdentityLocation,
 } from "../integrations/CakeSessionRuntimes";
 import {
@@ -205,6 +205,16 @@ export const readSavedPage = Effect.fn("Integrations.history.readSavedPage")(fun
 ) {
   const storage = yield* Effect.serviceOption(SessionBindingStorage);
   const binding = yield* historyBinding(Option.getOrUndefined(storage), target);
+  if (
+    !cursor &&
+    binding.integrationId === "pi" &&
+    Option.isSome(storage) &&
+    (yield* storage.value.get(target.sessionId))?.awaitingTranscript
+  ) {
+    const sessions = yield* Effect.serviceOption(CakeSessionRuntimes);
+    if (Option.isSome(sessions) && !(yield* sessions.value.hasTranscript(target)))
+      return { integration: "pi", parts: [], incomplete: false, omits: [], cursor: undefined };
+  }
   return { integration: binding.integrationId, ...(yield* readPage(target, binding, cursor)) };
 });
 
@@ -290,6 +300,18 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
   const inspect: ColdHistory["inspect"] = Effect.fn("Integrations.history.inspect")(
     function* (target: HistoryTarget, options?: InspectOptions) {
       const binding = yield* historyBinding(storage, target);
+      if (
+        binding.integrationId === "pi" &&
+        (yield* storage.get(target.sessionId))?.awaitingTranscript &&
+        !(yield* native.hasTranscript(target))
+      )
+        return {
+          sessionId: target.sessionId,
+          workspacePath: target.workingDirectory,
+          sessionFile: "",
+          parts: [],
+          awaitingTranscript: true as const,
+        };
       const integration = yield* registry.reader(binding.integrationId);
       const history = integration.history;
       if (!history)

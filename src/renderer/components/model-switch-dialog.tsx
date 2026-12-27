@@ -38,7 +38,7 @@ export const ModelSwitchDialog = observer(function ModelSwitchDialog({
             <DialogTitle>Hand off to {target}?</DialogTitle>
           </DialogHeader>
           <p className="mt-3 text-sm">
-            {target} will receive recent messages and replies as text, with links to the original
+            {target} will receive your messages and replies as text, with links to the original
             sessions. You’ll continue in a new linked session. This one will become read-only.
           </p>
           <DialogFooter>

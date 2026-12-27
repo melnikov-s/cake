@@ -102,6 +102,63 @@ const testIoError = (method: string) =>
 describe("SessionArchiveStorage", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it.effect(
+    "publishes a linked archive or restore in one index write even after a failed commit and restart",
+    () =>
+      withPlatform(
+        Effect.gen(function* () {
+          const root = yield* makeMetadataRoot();
+          const location = yield* makeFixture();
+          const fs = yield* FileSystem.FileSystem;
+          const context = { projectPath: location.cwd, projectName: "Project" };
+          const second = location.sessionFile.replace("session-1.jsonl", "session-2.jsonl");
+          yield* fs.writeFileString(
+            second,
+            (yield* fs.readFileString(location.sessionFile)).replaceAll("session-1", "session-2"),
+          );
+          const linked = ["session-1"];
+          const broken = {
+            ...fs,
+            rename: (source: string, destination: string) =>
+              destination === `${root}/resolution.json`
+                ? Effect.fail(testIoError("indexCommit"))
+                : fs.rename(source, destination),
+          };
+          const archive = (storage: SessionArchiveStorage["Service"]) =>
+            storage.resolveProject("session-2", location, context, linked);
+          const restore = (storage: SessionArchiveStorage["Service"]) =>
+            storage.restoreProject("session-2", linked);
+          const check = (resolved: boolean) =>
+            runArchive(
+              root,
+              (storage) =>
+                Effect.gen(function* () {
+                  expect(yield* storage.resolvedIds(location)).toEqual(
+                    new Set(resolved ? ["session-1", "session-2"] : []),
+                  );
+                  const rows = yield* Stream.runCollect(storage.resolvedProjects(location.cwd));
+                  expect(rows.length).toBe(resolved ? 2 : 0);
+                  for (const id of ["session-1", "session-2"])
+                    expect(Boolean(yield* storage.resolvedProjectEntry(id))).toBe(resolved);
+                }),
+              location,
+            );
+          yield* runInstrumentedArchive(root, location, broken, (storage) =>
+            Effect.flip(archive(storage)),
+          );
+          yield* check(false);
+          yield* runArchive(root, archive, location);
+          yield* check(true);
+          yield* runInstrumentedArchive(root, location, broken, (storage) =>
+            Effect.flip(restore(storage)),
+          );
+          yield* check(true);
+          yield* runArchive(root, restore, location);
+          yield* check(false);
+        }),
+      ),
+  );
+
   it.effect("revalidates warm routes for external collisions, moves and missing files", () =>
     withPlatform(
       Effect.gen(function* () {

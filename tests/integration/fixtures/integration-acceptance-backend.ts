@@ -10,7 +10,9 @@ import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { handoff } from "../../../src/domain/project-sessions/sessionHandoff";
-import { lookup } from "../../../src/domain/project-sessions/projectSessionMetadata";
+import { lookup, inspect } from "../../../src/domain/project-sessions/projectSessionMetadata";
+import { ProjectSessionPreview } from "../../../src/contracts/project-sessions/project-session-data";
+import * as lifecycleOperations from "../../../src/domain/project-sessions/projectSessionLifecycle";
 import { start } from "../../../src/domain/project-sessions/projectSessionOperations";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import {
@@ -283,7 +285,10 @@ try {
       const handle = yield* acquire(true);
       if (scenario === "handoff") {
         yield* handle.prompt("Remember the lilac door");
-        yield* waitForAnswer(handle, "Scripted answer: Remember the lilac door");
+        yield* waitForAnswer(
+          handle,
+          `Scripted answer: Remember the lilac door ${"x".repeat(60_000)} last detail`,
+        );
         yield* waitForSettlement;
         const config = yield* CakeChatConfiguration;
         const { runtime } = yield* chatOptions({
@@ -322,7 +327,20 @@ try {
       Effect.gen(function* () {
         const first = yield* lookup({ sessionId });
         assert.ok(first.handoff);
-        const current = first.handoff.currentSessionId;
+        const empty = { sessionId: first.handoff.currentSessionId };
+        const preview = ProjectSessionPreview.make(yield* inspect(empty));
+        assert.equal(preview.awaitingTranscript, true);
+        assert.deepEqual(preview.parts, []);
+        yield* lifecycleOperations.resolve(empty);
+        assert.equal((yield* lookup(empty)).resolved, true);
+        assert.equal((yield* lookup({ sessionId })).resolved, true);
+        yield* lifecycleOperations.restore(empty);
+        assert.equal((yield* lookup(empty)).resolved, false);
+        assert.equal((yield* lookup({ sessionId })).resolved, false);
+        const repeated = yield* handoff({ ...empty, configuration: scripted });
+        assert.deepEqual((yield* inspect(empty)).parts, []);
+        const { sessionId: current } = yield* handoff({ ...repeated, configuration: pi });
+        assert.equal((yield* lookup({ sessionId: current })).handoff?.index, 4);
         const sessions = yield* CakeSessionRuntimes;
         const handle = yield* sessions.acquire(
           yield* acquireOptions({ location, sessionId: current, newSession: false }),
@@ -330,7 +348,12 @@ try {
         yield* handle.prompt("What color?");
         yield* waitForAnswer(handle, "Pi reply");
         const body = server.assistantRequests.at(-1) ?? "";
-        assert.match(body, /Scripted answer: Remember the lilac door/);
+        assert.equal(body.split("Remember the lilac door").length, 3);
+        assert.ok(
+          body.includes(
+            `Scripted answer: Remember the lilac door ${"x".repeat(60_000)} last detail`,
+          ),
+        );
         assert.match(body, /sessions.handoffs/);
         yield* sessions.currentStatus({ ...location, sessionId: current }).pipe(
           Effect.repeat({
@@ -342,11 +365,14 @@ try {
         const last = yield* handoff({ sessionId: current, configuration: scripted });
         assert.equal((yield* lookup({ sessionId })).handoff?.currentSessionId, last.sessionId);
         const options = yield* acquireOptions({ location, ...last, newSession: false });
-        assert.ok(options.runtime.sessionRelationshipPrompt);
-        const prompt = yield* Effect.promise(options.runtime.sessionRelationshipPrompt);
+        assert.ok(options.runtime.handoffDialogue);
+        const prompt = options.runtime.handoffDialogue();
         assert.equal(prompt.split("Scripted answer: Remember the lilac door").length, 2);
         assert.ok(prompt.indexOf("What color?") > prompt.indexOf("Remember the lilac door"));
         assert.match(prompt, /Pi reply/);
+        const finalHandle = yield* sessions.acquire(options);
+        yield* finalHandle.prompt("Check inherited dialogue");
+        yield* waitForAnswer(finalHandle, "Dialogue intact");
       }).pipe(Effect.scoped, Effect.provide(backend())),
     );
   } else if (defaults) {

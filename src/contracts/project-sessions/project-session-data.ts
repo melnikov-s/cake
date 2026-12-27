@@ -89,6 +89,7 @@ export const ProjectSessionCatalogQuery = Schema.Struct({
 export type ProjectSessionCatalogQuery = Schema.Schema.Type<typeof ProjectSessionCatalogQuery>;
 
 export const ProjectSessionPreview = Schema.Struct({
+  awaitingTranscript: Schema.optionalKey(Schema.Literal(true)),
   integration: Schema.optionalKey(boundedId),
   integrationCapabilities: Schema.optionalKey(IntegrationCapabilities),
   contextMetadata: Schema.optionalKey(SessionContextMetadata),
@@ -119,9 +120,15 @@ export const ProjectSessionPreview = Schema.Struct({
     (value) => !value.model || !!value.model.provider || (value.integration ?? "pi") !== "pi",
     { expected: "a model provider for Pi sessions" },
   ),
-  Schema.makeFilter((value) => !!value.sessionFile || (value.integration ?? "pi") !== "pi", {
-    expected: "a local transcript path for Pi sessions",
-  }),
+  Schema.makeFilter(
+    (value) =>
+      !!value.sessionFile ||
+      (value.integration ?? "pi") !== "pi" ||
+      (value.awaitingTranscript && !value.parts.length),
+    {
+      expected: "a local transcript path for Pi sessions",
+    },
+  ),
 );
 export interface ProjectSessionPreview extends Schema.Schema.Type<typeof ProjectSessionPreview> {}
 

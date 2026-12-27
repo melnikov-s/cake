@@ -295,7 +295,7 @@ export const IntegrationSessionsLive = Layer.effect(
         // Pi creates its file on first input. Until then the durable binding owns the
         // empty destination, including its initial model after a restart.
         if (
-          row?.handoffFrom &&
+          row?.awaitingTranscript &&
           id === "pi" &&
           !(yield* native.hasTranscript({
             sessionId,
@@ -305,6 +305,9 @@ export const IntegrationSessionsLive = Layer.effect(
         ) {
           options = {
             ...options,
+            onSessionCreated: storage
+              .updateMetadata(sessionId, { awaitingTranscript: false })
+              .pipe(Effect.andThen(options.onSessionCreated ?? Effect.void)),
             runtime: {
               ...runtime,
               newSession: true,

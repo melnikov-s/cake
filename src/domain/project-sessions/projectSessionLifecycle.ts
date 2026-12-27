@@ -126,10 +126,12 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     publish = true,
     afterCommit,
     resolvedSessionIds = [sessionId],
+    peers,
   }: {
     readonly publish?: boolean;
     readonly afterCommit?: Effect.Effect<void, ProjectSessionError>;
     readonly resolvedSessionIds?: readonly string[];
+    readonly peers?: readonly string[];
   } = {},
 ) {
   const archive = yield* SessionArchiveStorage;
@@ -143,7 +145,7 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
   yield* Effect.gen(function* () {
     if (namespace === "active") {
       yield* (yield* ApplicationState).todoLifecycle
-        .transition(projectSessionLocations.archive(sessionId, location))
+        .transition(projectSessionLocations.archive(sessionId, location, peers))
         .pipe(asError(operation));
       yield* recordActivity({
         kind: "resolution",
@@ -175,6 +177,7 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
   location: ProjectSessionLocation,
   operation: string,
   publish = true,
+  peers?: readonly string[],
 ) {
   const archive = yield* SessionArchiveStorage;
   const namespace = yield* archive
@@ -191,7 +194,7 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
                 [location.projectPath, CAKE_CHAT_TODO_SCOPE],
                 family ? familyMemberIds(family) : [sessionId],
               );
-              return yield* projectSessionLocations.restore(sessionId, location);
+              return yield* projectSessionLocations.restore(sessionId, location, peers);
             }),
           )
           .pipe(asError(operation))
@@ -383,33 +386,27 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
                 .restore(member.sessionId, member)
                 .pipe(asError(operation));
           }
-          for (const peer of peers) {
-            yield* projectSessionLocations.restore(peer, location).pipe(asError(operation));
-            if (publish)
-              yield* publishCatalogChange(peer, location, false).pipe(asError(operation));
-          }
-          yield* restoreAuthority(target.sessionId, location, operation, !family && publish);
+          yield* restoreAuthority(target.sessionId, location, operation, !family && publish, peers);
           if (publishFamily) yield* publishFamily;
+          if (publish)
+            for (const peer of peers)
+              yield* publishCatalogChange(peer, location, false).pipe(asError(operation));
           return;
         }
-        // Retired peers have no queues to withdraw. Archive them before the owner so
-        // a failed write can be retried without retiring the checkout prematurely.
-        const commit = Effect.forEach(
+        const commit = archiveAuthority(target.sessionId, location, operation, {
+          publish: !family && publish,
+          ...(publishFamily ? { afterCommit: publishFamily } : null),
+          resolvedSessionIds: [...ids, ...peers],
           peers,
-          (peer) =>
-            Effect.gen(function* () {
-              yield* projectSessionLocations.archive(peer, location).pipe(asError(operation));
-              if (publish)
-                yield* publishCatalogStatus(peer, location, true).pipe(asError(operation));
-            }),
-          { discard: true },
-        ).pipe(
+        }).pipe(
           Effect.andThen(
-            archiveAuthority(target.sessionId, location, operation, {
-              publish: !family && publish,
-              ...(publishFamily ? { afterCommit: publishFamily } : null),
-              resolvedSessionIds: [...ids, ...peers],
-            }),
+            publish
+              ? Effect.forEach(
+                  peers,
+                  (peer) => publishCatalogStatus(peer, location, true).pipe(asError(operation)),
+                  { discard: true },
+                )
+              : Effect.void,
           ),
         );
         if (currentNamespace === "active") {

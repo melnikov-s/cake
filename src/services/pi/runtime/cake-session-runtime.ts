@@ -198,6 +198,7 @@ export interface CakeSessionRuntimeOptions {
   personalInstructions?(): Promise<string>;
   /** Live relationship guidance; refreshed on each new turn without restarting Pi. */
   sessionRelationshipPrompt?(): Promise<string>;
+  handoffDialogue?(maxChars?: number): string;
   /** How this Project lands Managed Worktree work; `pull-request` never merges through Cake. */
   worktreeLanding?: "merge" | "pull-request";
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
