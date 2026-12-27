@@ -13,13 +13,12 @@ import {
   turnStopEntryType,
   userMessagePresentationEntryType,
 } from "./session-projection";
-import { visibleTaskAttributionContent } from "./task-attribution-presentation";
-import { withoutVoiceMarkers } from "../../integrations/voice-guidance";
+import { dialogueText } from "./dialogue-text";
 import { textFromContent } from "./tool-projection";
 import { recoveryInputEntryType } from "./restart-recovery";
 import type { installPiTranscriptTopics } from "./pi-transcript-topics";
 
-/** One Pi listener and its consumption bookkeeping, owned and disposed by the runtime. */
+/** Pi listeners and consumption bookkeeping, owned and disposed by the runtime. */
 export function createCakeSessionRuntimeSubscription(input: {
   options: CakeSessionRuntimeOptions;
   session: AgentSession;
@@ -52,9 +51,8 @@ export function createCakeSessionRuntimeSubscription(input: {
         .findLast((entry) => entry.type === "message" && entry.message === message)?.id,
     () => session.model,
   );
-  // Pi calls listeners immediately before appending. Resolve the exact original after
-  // that append, not a projected streaming part or a replayed history snapshot.
   let dialogueTurnId: string | undefined;
+  let origin: ReturnType<typeof turnController.internalInput>;
   const unsubscribe = session.subscribe((event) => {
     if (input.isDisposed()) return;
     captureTurnResult(event);
@@ -102,7 +100,6 @@ export function createCakeSessionRuntimeSubscription(input: {
         options.onInitialTranscriptPersisted?.();
       });
     }
-    let origin: ReturnType<typeof turnController.internalInput>;
     if (event.type === "message_end" && event.message.role === "user") {
       const content = textFromContent(event.message.content);
       const internal = turnController.internalInput(content);
@@ -144,49 +141,6 @@ export function createCakeSessionRuntimeSubscription(input: {
           automaticTitle,
         );
     }
-    if (event.type === "message_end" && options.onDialogue) {
-      const message = event.message;
-      if (message.role === "user" || message.role === "assistant") {
-        const turnId = dialogueTurnId ?? turnController.executingTurnIds().at(-1);
-        const internal = origin;
-        queueMicrotask(() => {
-          const manager = session.sessionManager;
-          let entry = manager.getLeafEntry();
-          while (entry?.type === "custom" && entry.parentId)
-            entry = manager.getEntry(entry.parentId);
-          if (entry?.type !== "message" || entry.message !== message) return;
-          const title = manager.getSessionName();
-          const text =
-            message.role === "assistant"
-              ? withoutVoiceMarkers(
-                  textFromContent(
-                    visibleTaskAttributionContent(
-                      message.content,
-                      message.stopReason === "aborted" || message.stopReason === "error",
-                    ),
-                  ),
-                )
-              : textFromContent(message.content);
-          options.onDialogue?.({
-            integration: "pi",
-            ...(title ? { title } : null),
-            entries: [
-              {
-                id: entry.id,
-                timestamp: message.timestamp,
-                role: message.role,
-                text,
-                ...(internal ? { internal } : null),
-                ...(turnId ? { turnId } : null),
-                ...(message.role === "assistant" && message.stopReason === "toolUse"
-                  ? { interim: true }
-                  : null),
-              },
-            ],
-          });
-        });
-      }
-    }
     if (event.type === "agent_settled") {
       dialogueTurnId = undefined;
       input.topics?.settled();
@@ -197,10 +151,50 @@ export function createCakeSessionRuntimeSubscription(input: {
     }
   });
 
+  // AgentSession's own listener notifies the synchronous subscribers above, then
+  // persists. Pi core awaits each listener in order, so this one sees the native
+  // ID and holds at most one committed message, even when storage is slow.
+  const capture = options.onDialogue;
+  const stopCapture =
+    capture &&
+    session.agent.subscribe((event) => {
+      if (event.type !== "message_end" || input.isDisposed()) return;
+      const message = event.message;
+      if (message.role !== "assistant" && message.role !== "user") return;
+      const internal = message.role === "user" ? origin : undefined;
+      origin = undefined;
+      const manager = session.sessionManager;
+      let entry = manager.getLeafEntry();
+      while (entry?.type === "custom" && entry.parentId) entry = manager.getEntry(entry.parentId);
+      if (entry?.type !== "message" || entry.message !== message) return;
+      const turnId = dialogueTurnId ?? turnController.executingTurnIds().at(-1);
+      const title = manager.getSessionName();
+      const stopReason = message.role === "assistant" ? message.stopReason : undefined;
+      const text = dialogueText(message.role, message.content, stopReason);
+      if (!text.trim() && !internal) return;
+      return capture({
+        integration: "pi",
+        ...(title ? { title } : null),
+        entries: [
+          {
+            id: entry.id,
+            timestamp: message.timestamp,
+            role: message.role,
+            text,
+            ...(internal ? { internal } : null),
+            ...(turnId ? { turnId } : null),
+            ...(stopReason === "toolUse" ? { interim: true } : null),
+          },
+        ],
+      });
+    });
   return {
     setAutomaticTitle(enabled: boolean) {
       automaticTitleForNextMessage = enabled;
     },
-    dispose: unsubscribe,
+    dispose() {
+      stopCapture?.();
+      unsubscribe();
+    },
   };
 }

@@ -158,7 +158,7 @@ export type CakeSessionRuntimeEvent =
 import type { SessionDialogue } from "../../integrations/dialogue";
 
 export interface CakeSessionRuntimeOptions {
-  onDialogue?(batch: SessionDialogue): void;
+  onDialogue?(batch: SessionDialogue): Promise<void>;
   /** Explicit launch choice, resolved by the caller before runtime acquisition. */
   initialConfiguration?: ChatConfiguration;
   /** Hears each answer of a provider, also a refused one, before the turn ends. */

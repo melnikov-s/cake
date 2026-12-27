@@ -47,6 +47,8 @@ import {
 } from "../../src/services/pi/runtime/cake-session-runtime";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { fixtureAnswer } from "../fixtures/pi-model";
+import { piHistoryPages } from "../../src/services/pi/session-memory-history";
+import type { DialogueEntry } from "../../src/services/integrations/dialogue";
 
 const temporaryDirectories: string[] = [];
 const servers: Server[] = [];
@@ -163,6 +165,7 @@ async function createFixtureRuntime(
     additionalSystemPrompt?: string;
     projectInvestigation?: boolean;
     allowMutations?: boolean;
+    onDialogue?: CakeSessionRuntimeOptions["onDialogue"];
     onInitialTranscriptPersisted?(): void;
     onTurnResult?(turnId: string, result: PiTurnResult): void;
     attachmentReferenceControl?: AttachmentReferenceControl;
@@ -207,6 +210,7 @@ async function createFixtureRuntime(
       ? ["attachments.list", "attachments.read"]
       : undefined,
     requestUi: options.requestUi ?? (async () => undefined),
+    ...(options.onDialogue ? { onDialogue: options.onDialogue } : null),
     onInitialTranscriptPersisted: options.onInitialTranscriptPersisted,
     onTurnResult: options.onTurnResult,
     onEvent: (event) => {
@@ -600,6 +604,53 @@ describe("CakeSessionRuntime characterization", () => {
       clock.mockRestore();
     }
   });
+  it("backpressures live dialogue at one entry and replays identical public prose", async () => {
+    const directory = await createTemporaryDirectory();
+    const provider = await registerFixtureProvider(directory, (_, response) =>
+      finishTextResponse(
+        response,
+        '<cake-todo>{"turnId":"opaque","todoId":null}</cake-todo>[[cake:answer]] Seven.[[cake:display]] By the window.',
+      ),
+    );
+    const entered = deferred();
+    const release = deferred();
+    const captured: DialogueEntry[] = [];
+    let active = 0;
+    let peak = 0;
+    const runtime = await createFixtureRuntime(directory, [], {
+      onDialogue: async ({ entries }) => {
+        active += entries.length;
+        peak = Math.max(active, peak);
+        entered.resolve();
+        await release.promise;
+        captured.push(...entries);
+        active -= entries.length;
+      },
+    });
+    const first = runtime.prompt("How many?", "prompt", []);
+    await entered.promise;
+    try {
+      expect(provider.requestCount()).toBe(0);
+      expect(active).toBe(1);
+    } finally {
+      release.resolve();
+    }
+    await first;
+    await runtime.prompt("How many?", "prompt", []);
+    expect(peak).toBe(1);
+    expect(captured.map((entry) => entry.text)).toEqual([
+      "How many?",
+      "Seven.\nBy the window.",
+      "How many?",
+      "Seven.\nBy the window.",
+    ]);
+    const pages = await Effect.runPromise(
+      piHistoryPages(runtime.sessionFile, runtime.sessionId).pipe(Stream.runCollect),
+    );
+    const publicRow = ({ id, role, text }: DialogueEntry) => ({ id, role, text });
+    expect(pages.flatMap((page) => page.entries).map(publicRow)).toEqual(captured.map(publicRow));
+  });
+
   it("captures the exact persisted Pi result entry for an artifact-only correlated answer", async () => {
     const directory = await createTemporaryDirectory();
     const text = "[Drawing](cake://artifact/result)";

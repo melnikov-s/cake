@@ -170,9 +170,13 @@ export function projectVoiceLines(blocks: readonly unknown[], streaming: boolean
 
 /** Tree previews and turn results must join split prefixes before textFromContent
  * introduces separators between provider slots. Leave the Pi originals intact. */
-export function assistantDisplayText(content: readonly unknown[]) {
-  const visible = visibleTaskAttributionContent(content);
-  const lines = projectVoiceLines(visible, false);
+export function assistantDisplayText(content: readonly unknown[], stopReason?: string) {
+  const stopped = stopReason === "aborted" || stopReason === "error";
+  // A metadata-only slot has no visible row and must not introduce a blank line.
+  const visible = visibleTaskAttributionContent(content, stopped).filter(
+    (block, index) => block === content[index] || textFromContent([block]) !== "",
+  );
+  const lines = projectVoiceLines(visible, stopped || stopReason === "length");
   if (!lines.size) return textFromContent(visible);
   return textFromContent(
     visible.flatMap((block, index) => {
