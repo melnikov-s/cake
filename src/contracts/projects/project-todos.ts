@@ -416,6 +416,7 @@ export const ProjectTodoSelection = Schema.Struct({ selectedId: Schema.NullOr(id
 export interface ProjectTodoSelection extends Schema.Schema.Type<typeof ProjectTodoSelection> {}
 
 export const ProjectTodoUserMutation = Schema.TaggedUnion({
+  Delete: { id: identity, expectedRevision: revision, eraseMemories: Schema.Boolean },
   Snooze: ProjectTodoSnooze.fields,
   Unsnooze: ProjectTodoUnsnooze.fields,
   Select: ProjectTodoSelection.fields,

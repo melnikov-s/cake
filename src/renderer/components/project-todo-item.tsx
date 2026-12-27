@@ -209,6 +209,11 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               ]),
         ]
       : [];
+  menuItems.push({
+    label: "Delete to-do…",
+    disabled: store.busy,
+    onSelect: () => store.requestDelete(item),
+  });
   const rowContent = (
     <NavItem
       wholeRowAction

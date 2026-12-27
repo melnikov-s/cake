@@ -1896,7 +1896,11 @@ it("validates custom local time, changes an existing deadline, searches snoozed 
     target: screen.getByRole("button", { name: title }),
     keys: "[MouseRight]",
   });
-  expect(screen.queryByRole("menu")).toBeNull();
+  // Done rows can be deleted, but not snoozed or marked for attention.
+  expect(screen.getAllByRole("menuitem").map((action) => action.textContent)).toEqual([
+    "Delete to-do…",
+  ]);
+  await fixture.user.keyboard("{Escape}");
   await fixture.user.click(screen.getByRole("button", { name: `Reopen: ${title}` }));
   expect(
     todoSection("Active to-dos").getByRole("button", {

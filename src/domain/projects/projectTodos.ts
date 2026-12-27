@@ -9,6 +9,7 @@ import {
   addSessionDigestReminder,
   splitSessionDigestReminder,
 } from "../../contracts/cake-chats/session-digest-reminder";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import type { TodoArchive } from "../../services/storage/TodoArchive";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ApplicationState as ApplicationStateValue } from "../../contracts/application/application-data";
@@ -349,6 +350,11 @@ const change = Effect.fn("ProjectTodos.change")(function* (
             const prior = priorItems.get(item.id);
             return item !== prior && (item.state === "done" || prior?.state === "done");
           });
+          // The archive retires a prior row without inserting a replacement for open
+          // items. Deletion uses the same delta without reopening the item in the list.
+          for (const item of archived)
+            if (!committed.items.some(({ id }) => id === item.id))
+              changes.push({ ...item, state: "open" });
           if (changes.length) stageArchive({ scope, items: changes });
           if (changes.length || archived.length)
             todos = {
@@ -1042,6 +1048,39 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
   request: ProjectTodoUserMutation,
 ) {
   const input = yield* Schema.decodeUnknownEffect(ProjectTodoUserMutation)(request).pipe(mapError);
+  if (input._tag === "Delete") {
+    const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+    if (Option.isNone(memory)) return yield* error("Chat memory is unavailable");
+    const chatId = isCakeChatTodoScope(scope) ? CAKE_CHAT_SESSION_ID : projectChatSessionId(scope);
+    yield* change(scope, [input.id], (value) =>
+      Effect.gen(function* () {
+        const item = value.items.find(({ id }) => id === input.id);
+        if (!item) return yield* error("Unknown to-do in this list");
+        if (item.revision !== input.expectedRevision) return yield* conflict(item, input);
+        yield* memory.value
+          .deleteTodo(chatId, item.id, input.eraseMemories, item.title)
+          .pipe(mapError);
+        const pending = value.pending.filter((entry) =>
+          entry._tag === "Selection"
+            ? entry.selectedId !== item.id
+            : entry._tag === "SessionState" || entry.id !== item.id,
+        );
+        return {
+          ...value,
+          items: value.items.filter(({ id }) => id !== item.id),
+          pending,
+          deliveryToken: pending.length ? value.deliveryToken : null,
+          ...(value.pendingReopens && {
+            pendingReopens: value.pendingReopens.filter((id) => id !== item.id),
+          }),
+          ...(value.upgradeChecks && {
+            upgradeChecks: value.upgradeChecks.filter(({ id }) => id !== item.id),
+          }),
+        };
+      }),
+    );
+    return yield* list(scope);
+  }
   if (input._tag === "Snooze" || input._tag === "Unsnooze") {
     yield* update(
       scope,

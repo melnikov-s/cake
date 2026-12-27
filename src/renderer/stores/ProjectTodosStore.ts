@@ -149,6 +149,38 @@ export class ProjectTodosStore extends Store<{
   busy = false;
   error: string | undefined;
 
+  deletion: { scope: string; id: string; title: string; revision: number } | undefined;
+  eraseMemories = false;
+
+  requestDelete(item: ProjectTodo) {
+    const scope = this.sourceFor(item)?.scope;
+    if (!scope || this.busy) return;
+    this.deletion = { scope, id: item.id, title: item.title, revision: item.revision };
+    this.eraseMemories = false;
+  }
+  setEraseMemories(erase: boolean) {
+    this.eraseMemories = erase;
+  }
+  cancelDelete() {
+    if (!this.busy) this.deletion = undefined;
+  }
+  async confirmDelete() {
+    if (!this.deletion || this.busy) return;
+    const { scope, id, revision } = this.deletion;
+    const deleted = await this.mutateInScope(scope, {
+      _tag: "Delete",
+      id,
+      expectedRevision: revision,
+      eraseMemories: this.eraseMemories,
+    });
+    if (this.signal.aborted) return;
+    this.deletion = undefined;
+    if (!deleted) return;
+    if (this.focusedItemIds.includes(id)) this.clearFocus();
+    if (this.inspectedItemId === id) this.clearInspection();
+    this.itemDisclosures.delete(id);
+  }
+
   /** The user closed the error notice; the next failure sets a new one. */
   clearError() {
     this.error = undefined;
@@ -175,6 +207,7 @@ export class ProjectTodosStore extends Store<{
       (visible) => {
         if (!visible) {
           this.archive.close();
+          this.cancelDelete();
           this.clearInspection();
         }
       },
@@ -343,7 +376,9 @@ export class ProjectTodosStore extends Store<{
     });
   }
   private unavailable() {
+    const deleting = this.busy && this.deletion && this.focusedItemIds.includes(this.deletion.id);
     this.clearFocus();
+    if (deleting) return;
     ToastContext.consume(this)?.show({
       title: "To-do no longer available",
       message: "Showing all messages.",
@@ -1046,7 +1081,14 @@ export class ProjectTodosStore extends Store<{
     options?: { notifyOnError?: boolean },
   ) {
     const scope = this.sourceFor(item)?.scope;
-    if (!scope || this.busy || this.signal.aborted) return;
+    if (scope) return this.mutateInScope(scope, mutation, options);
+  }
+  private async mutateInScope(
+    scope: string,
+    mutation: ProjectTodoUserMutation,
+    options?: { notifyOnError?: boolean },
+  ) {
+    if (this.busy || this.signal.aborted) return;
     this.busy = true;
     this.error = undefined;
     try {

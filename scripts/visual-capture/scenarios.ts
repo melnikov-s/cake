@@ -3381,6 +3381,7 @@ const projectChatTodos: VisualCaptureScenario = {
     "links-focus",
     "search",
     "search-empty",
+    "delete",
     "snooze-menu",
     "snooze-custom",
     "snoozed",
@@ -3541,6 +3542,30 @@ const projectChatTodos: VisualCaptureScenario = {
     await workspace.getByRole("button", { name: "Startup investigation", exact: true }).hover();
     await selected.click();
     await expect(selected).toHaveAttribute("aria-pressed", "true");
+    if (state === "delete") {
+      const dialog = page.getByRole("alertdialog");
+      const erase = dialog.getByRole("checkbox", { name: /erase memories/ });
+      const open = async (title: string) => {
+        await workspace
+          .getByRole("button", { name: title, exact: true })
+          .click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Delete to-do…" }).click();
+        await expect(dialog).toBeVisible();
+        await expect(erase).not.toBeChecked();
+      };
+      await workspace.getByRole("button", { name: "Show completed" }).click();
+      const completed = "Discuss the next milestone";
+      await open(completed);
+      await dialog.getByRole("button", { name: "Delete to-do" }).click();
+      await expect(workspace.getByRole("button", { name: completed, exact: true })).toHaveCount(0);
+      await expect(selected).toHaveAttribute("aria-pressed", "true");
+      await open("Startup investigation");
+      await erase.check();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await open("Startup investigation");
+      await expect(dialog).toContainText("Startup investigation");
+      return;
+    }
     if (state === "reply-context") {
       await workspace
         .getByRole("button", { name: "Improve project navigation", exact: true })

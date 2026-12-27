@@ -2,6 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  DialogBackdrop,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Avatar } from "@/components/ui/avatar";
 import { Callout } from "@/components/ui/callout";
 import { IconButton } from "@/components/ui/icon-button";
@@ -46,6 +56,62 @@ export const ProjectTodosPanel = observer(function ProjectTodosPanel({
 }: {
   store: ProjectTodosStore;
 }) {
+  return (
+    <>
+      <ProjectTodoList store={store} />
+      {store.deletion && (
+        <DialogBackdrop
+          role="alertdialog"
+          aria-labelledby="delete-todo-title"
+          aria-describedby="delete-todo-description"
+          onClose={() => store.cancelDelete()}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle id="delete-todo-title" className="break-words">
+                Delete “{store.deletion.title}”?
+              </DialogTitle>
+              <DialogDescription id="delete-todo-description">
+                Cake will keep the conversation as a topic unless you erase its memories. Shared
+                messages and session transcripts are always kept.
+              </DialogDescription>
+            </DialogHeader>
+            <label className="mt-4 flex items-center gap-2 text-sm phone:min-h-11">
+              <Input
+                type="checkbox"
+                checked={store.eraseMemories}
+                disabled={store.busy}
+                onChange={(event) => store.setEraseMemories(event.currentTarget.checked)}
+              />
+              Also erase memories linked only to this to-do
+            </label>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                size="sm"
+                autoFocus
+                disabled={store.busy}
+                onClick={() => store.cancelDelete()}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={store.busy}
+                onClick={() => void store.confirmDelete()}
+              >
+                Delete to-do
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </DialogBackdrop>
+      )}
+    </>
+  );
+});
+
+const ProjectTodoList = observer(function ProjectTodoList({ store }: { store: ProjectTodosStore }) {
   const root = useStore(RootStore);
   const projectPath = store.source?.scope;
   const list = useRef<LegendListRef>(null);
