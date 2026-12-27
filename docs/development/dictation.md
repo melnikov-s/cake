@@ -1,7 +1,11 @@
 # Local dictation
 
-Dictation applies to opted-in Cake writing fields, not VS Code, terminals, browser
-pages, widgets or OS-wide typing. It requires Apple Silicon and macOS 14+.
+Every Cake text field has dictation unless it opts out with `dictation={false}`:
+commands, code, paths, addresses, configuration, numbers and identifiers do. Password
+and other non-text input types never have it. Search fields and dialogs that open by
+themselves use `dictation="click"`: they listen after a click, not when they are focused
+automatically, and stop when focus leaves them. VS Code, terminals, browser pages, widgets
+and OS-wide typing are not covered. It requires Apple Silicon and macOS 14+.
 
 ## Setup and use
 
@@ -74,9 +78,9 @@ or when a new insertion starts.
 Focusing a field chooses the destination. Dictation then stays with that field until
 an explicit end: Escape, mute, disabling dictation, sending, focusing another dictation
 field, leaving the chat (the field unmounts), starting voice mode or changing the speech
-model. Losing focus never stops or pauses it, before or after speech: clicking elsewhere
-in Cake, another app, the desktop, Browser Mode or the VS Code panel keeps writing into
-the same field. Escape only reaches Cake while Cake has keyboard focus. Typing or moving
+model. Except in the click-to-start fields above, losing focus never stops or pauses it,
+before or after speech: clicking elsewhere in Cake, another app, the desktop, Browser Mode
+or the VS Code panel keeps writing into the same field. Escape only reaches Cake while Cake has keyboard focus. Typing or moving
 the caret seals the current spoken span; late recognition must not replace manually
 edited text.
 The recognition model stays warm while dictation is enabled. The microphone and

@@ -36,6 +36,7 @@ export const AutomationWebhookFields = observer(function AutomationWebhookFields
       <label className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-3">
         <span className="text-muted-foreground">Repository</span>
         <Input
+          dictation={false}
           value={filter.repository}
           placeholder="owner/repository"
           maxLength={256}
@@ -173,6 +174,7 @@ function WebhookSetup({ automationId }: { automationId: AutomationId }) {
           <label className="grid gap-1 text-muted-foreground">
             New GitHub secret (shown here once)
             <Input
+              dictation={false}
               type={visible ? "text" : "password"}
               autoComplete="off"
               readOnly
@@ -206,6 +208,7 @@ function WebhookSetup({ automationId }: { automationId: AutomationId }) {
           <label className="grid gap-1 text-muted-foreground">
             GitHub event header
             <Input
+              dictation={false}
               value={event}
               maxLength={64}
               onChange={(input) => {
@@ -215,6 +218,7 @@ function WebhookSetup({ automationId }: { automationId: AutomationId }) {
             />
           </label>
           <Textarea
+            dictation={false}
             font="mono"
             aria-label="Test payload JSON"
             placeholder="Paste request body JSON"

@@ -25,6 +25,7 @@ export function SettingsLinesField({
       {(field) => (
         <Textarea
           {...field}
+          dictation={false}
           className="min-h-16 w-full font-mono text-xs"
           value={draft}
           rows={3}

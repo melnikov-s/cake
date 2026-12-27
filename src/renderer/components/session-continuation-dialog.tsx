@@ -174,6 +174,7 @@ export const SessionContinuationDialog = observer(function SessionContinuationDi
             <label className="mt-3 block text-sm font-medium">
               Worktree name
               <Input
+                dictation={false}
                 ref={worktreeNameRef}
                 className="mt-1.5"
                 size="lg"

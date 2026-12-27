@@ -47,6 +47,7 @@ function ModelSettingControl({
     );
   return (
     <Input
+      dictation={false}
       id={id}
       className={controlClassName}
       type={control === "secret" ? "password" : control}

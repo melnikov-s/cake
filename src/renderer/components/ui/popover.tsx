@@ -18,6 +18,7 @@ import { IconButton, type IconButtonProps } from "./icon-button";
 import { NumberedIconButton, type NumberedIconButtonProps } from "./numbered-icon-button";
 import { cn } from "@/lib/utils";
 import { registerFullscreenEscapeOverlay } from "@/lib/fullscreen-escape";
+import { DictationIndicatorContext } from "../../dictation/dictation-indicator-context";
 import { safeViewport } from "@/lib/safe-viewport";
 
 import { NavigationRailContext } from "./navigation-rail-context";
@@ -457,7 +458,10 @@ export function PopoverContent({
         opacity: position.ready ? style?.opacity : 0,
       }}
     >
-      {children}
+      {/* A field in here shows its own microphone, not the one of a composer that opened this. */}
+      <DictationIndicatorContext.Provider value={undefined}>
+        {children}
+      </DictationIndicatorContext.Provider>
     </div>,
     document.body,
   );

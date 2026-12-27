@@ -36,6 +36,7 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
             {(field) => (
               <Input
                 {...field}
+                dictation={false}
                 aria-label="Google web client ID"
                 value={sharing.googleClientId}
                 disabled={sharing.enabled || sharing.pending}
@@ -62,6 +63,7 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
             {(field) => (
               <Textarea
                 {...field}
+                dictation={false}
                 aria-label="Allowed Google accounts"
                 value={sharing.allowedEmails}
                 disabled={sharing.pending || sharing.saving}

@@ -155,6 +155,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
               <>
                 <Input
                   {...field}
+                  dictation={false}
                   className="font-mono"
                   placeholder="/absolute/path/to/model"
                   value={store.modelPathDraft}
@@ -184,7 +185,6 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
             {(field) => (
               <Textarea
                 {...field}
-                dictation
                 placeholder="Turn dictation on, click here, wait for the voice bars, then speak…"
                 value={testDraft}
                 onChange={(event) => setTestDraft(event.target.value)}

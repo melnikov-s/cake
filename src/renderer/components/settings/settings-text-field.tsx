@@ -26,6 +26,7 @@ export function SettingsTextField({
       {(field) => (
         <Input
           {...field}
+          dictation={false}
           className="font-mono"
           value={draft}
           placeholder={placeholder}

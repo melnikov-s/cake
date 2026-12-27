@@ -17,7 +17,7 @@ export function SearchInput({
   clearable = true,
   inputRef,
   ...inputProps
-}: Omit<InputProps, "value" | "onChange" | "type" | "size" | "variant"> & {
+}: Omit<InputProps, "value" | "onChange" | "type" | "size" | "variant" | "ref"> & {
   label: string;
   value: string;
   onValueChange(value: string): void;
@@ -39,6 +39,8 @@ export function SearchInput({
         className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
       />
       <Input
+        // A search often has focus only because its picker opened.
+        dictation="click"
         {...inputProps}
         ref={ref}
         type="search"

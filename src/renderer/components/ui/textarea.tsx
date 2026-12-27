@@ -9,7 +9,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { DictationIndicatorContext } from "../../dictation/dictation-indicator-context";
-import { useDictationInput } from "../../dictation/use-dictation-input";
+import {
+  dictationFieldHandlers,
+  useDictationInput,
+  type DictationMode,
+} from "../../dictation/use-dictation-input";
 import { DictationIndicator } from "./dictation-indicator";
 import { TextareaProvisionalText } from "./textarea-provisional-text";
 import type { ProvisionalTextSpan } from "../../dictation/provisional-text";
@@ -38,8 +42,8 @@ const textareaVariants = cva(
 
 export interface TextareaProps
   extends TextareaHTMLAttributes<HTMLTextAreaElement>, VariantProps<typeof textareaVariants> {
-  /** Opt in only Cake-owned prose fields; never code, paths or embedded surfaces. */
-  dictation?: boolean;
+  /** On unless turned off. Turn it off for commands, code, paths, configuration and secrets. */
+  dictation?: DictationMode;
   /** Explicit Send capability only; never infer it from Enter handlers (e.g. annotation Save). */
   dictationSubmit?: () => void | Promise<void>;
   recognitionOnly?: boolean;
@@ -55,7 +59,7 @@ export const Textarea = observer(function Textarea({
   className,
   size,
   font,
-  dictation = false,
+  dictation = true,
   dictationSubmit,
   recognitionOnly,
   provisionalText,
@@ -65,6 +69,7 @@ export const Textarea = observer(function Textarea({
   onChange,
   onSelect,
   onKeyDown,
+  onClick,
   ...props
 }: TextareaProps) {
   const indicatorDestination = useContext(DictationIndicatorContext);
@@ -75,7 +80,7 @@ export const Textarea = observer(function Textarea({
     return input.current;
   });
   const voice = useDictationInput(
-    dictation && !props.disabled && !props.readOnly,
+    !props.disabled && !props.readOnly && dictation,
     input,
     dictationSubmit,
     recognitionOnly,
@@ -108,25 +113,14 @@ export const Textarea = observer(function Textarea({
               .join(" ")
           : props["aria-description"]
       }
-      onFocus={(event) => {
-        onFocus?.(event);
-        voice.onFocus();
-      }}
-      onBlur={(event) => {
-        voice.onBlur(event.relatedTarget);
-        onBlur?.(event);
-      }}
-      onChange={(event) => {
-        onChange?.(event);
-        voice.onChange();
-      }}
-      onSelect={(event) => {
-        voice.onSelect();
-        onSelect?.(event);
-      }}
-      onKeyDown={(event) => {
-        if (!voice.onKeyDown(event, !!onKeyDown)) onKeyDown?.(event);
-      }}
+      {...dictationFieldHandlers(voice, {
+        onFocus,
+        onBlur,
+        onChange,
+        onSelect,
+        onKeyDown,
+        onClick,
+      })}
     />
   );
   const indicator = voice.store && (

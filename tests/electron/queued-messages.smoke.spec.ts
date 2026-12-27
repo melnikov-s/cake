@@ -148,6 +148,7 @@ async function queuedMessagesFixture(
     `export default function(pi) { pi.registerCommand("fixture-agent", { description: "Queue the agent fixture", handler: async () => { pi.sendUserMessage(${JSON.stringify(agentMessage)}, { deliverAs: "followUp" }); } }); }`,
   );
   const helper = join(root, "dictation-helper");
+  const speechFile = join(root, "speech.txt");
   if (dictation) {
     const modelPath = join(userData, "dictation", "model");
     await mkdir(modelPath, { recursive: true });
@@ -155,11 +156,13 @@ async function queuedMessagesFixture(
     await writeFile(
       helper,
       `#!${process.execPath}
+const fs = require('node:fs');
 const readline = require('node:readline');
+const words = () => { try { return fs.readFileSync(${JSON.stringify(speechFile)}, 'utf8'); } catch { return ''; } };
 console.log(JSON.stringify({ ready: true }));
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const request = JSON.parse(line);
-  console.log(JSON.stringify(request.operation === 'detectSpeech' ? { speech: false } : { text: '' }));
+  console.log(JSON.stringify(request.operation === 'detectSpeech' ? { speech: !!words() } : { text: words() }));
 });
 `,
     );
@@ -191,6 +194,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     sourceId,
     futureRepeat,
     scheduleDocument,
+    /** What the fake recognizer hears from now on. */
+    say: (words: string) => writeFile(speechFile, words),
     readSchedule: () => readFile(schedulePath, "utf8"),
     async dispose() {
       await app.close();
@@ -786,6 +791,16 @@ for (const dictation of [false, true]) {
       await expect(editor).toHaveValue(queuedText);
       await expect(editor).toBeFocused();
       await expect(edit).toHaveCount(1);
+      if (dictation) {
+        // Only a real layout shows the microphone in this editor rather than in the composer.
+        await expect(popup.locator('[data-slot="dictation-indicator"]')).toHaveText("Listening");
+        await fixture.say("and check it on my phone");
+        await expect(editor).toHaveValue(`${queuedText} and check it on my phone`);
+        await popup.screenshot({ path: join(".visual-captures", "queued-dictation.png") });
+        await page.screenshot({ path: join(".visual-captures", "queued-dictation-window.png") });
+        await fixture.say("");
+        await editor.fill(queuedText);
+      }
       await editor.press("End");
       await page.keyboard.type(" revised");
       await expect(editor).toHaveValue(`${queuedText} revised`);

@@ -58,7 +58,6 @@ export function SettingsPromptField({
       {(field) => (
         <Textarea
           {...field}
-          dictation
           aria-label={label}
           className="min-h-28 w-full text-xs"
           value={draft}

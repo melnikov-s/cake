@@ -13,11 +13,13 @@ export const DictationIndicator = observer(function DictationIndicator({
   targetId,
   anchor,
   inline = true,
+  className,
 }: {
   store: DictationStore;
   targetId: string;
   anchor: RefObject<HTMLElement | null>;
   inline?: boolean;
+  className?: string;
 }) {
   if (!store.indicatorVisible(targetId)) return null;
   const failed = store.phase === "error" && !store.muted;
@@ -27,7 +29,7 @@ export const DictationIndicator = observer(function DictationIndicator({
     <div
       data-slot="dictation-indicator"
       data-dictation-target={targetId}
-      className={cn("flex items-center", inline && "absolute top-2 left-2")}
+      className={cn("flex items-center", inline && "absolute top-2 left-2", className)}
     >
       <IconButton
         className={cn(

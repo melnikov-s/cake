@@ -209,6 +209,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
             {(field) => (
               <Input
                 {...field}
+                dictation={false}
                 aria-label="MCP server name"
                 className="font-mono"
                 value={settings.name}
@@ -238,6 +239,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
             {(field) => (
               <Input
                 {...field}
+                dictation={false}
                 aria-label="MCP executable or URL"
                 className="font-mono"
                 value={settings.endpoint}
@@ -253,6 +255,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
                 {(field) => (
                   <Textarea
                     {...field}
+                    dictation={false}
                     aria-label="MCP arguments"
                     font="mono"
                     value={settings.args}
@@ -266,6 +269,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
                 {(field) => (
                   <Input
                     {...field}
+                    dictation={false}
                     aria-label="MCP working directory"
                     className="font-mono"
                     value={settings.cwd}
@@ -279,6 +283,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
                 {(field) => (
                   <Textarea
                     {...field}
+                    dictation={false}
                     aria-label="MCP environment"
                     font="mono"
                     value={settings.env}
@@ -331,6 +336,7 @@ export const SettingsMcpSection = observer(function SettingsMcpSection({
             {(field) => (
               <Textarea
                 {...field}
+                dictation={false}
                 aria-label="MCP advanced configuration"
                 font="mono"
                 rows={5}

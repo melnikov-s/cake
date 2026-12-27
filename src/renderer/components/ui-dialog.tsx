@@ -32,6 +32,9 @@ export function UiDialog({
     event.preventDefault();
     void extensionUi.respond(value);
   };
+  // The dialog opens without being asked for, so it must not start listening on its own.
+  const dictation =
+    request.kind === "secret" || request.kind === "manual_code" ? false : ("click" as const);
   return (
     <Confirmation role="alertdialog" aria-labelledby="ui-title" aria-describedby="ui-message">
       <form onSubmit={submit}>
@@ -100,6 +103,7 @@ export function UiDialog({
         ) : request.multiline ? (
           <div className="mt-4">
             <Textarea
+              dictation={dictation}
               aria-label={request.title}
               value={value}
               onChange={(event) => setValue(event.target.value)}
@@ -110,6 +114,7 @@ export function UiDialog({
         ) : request.kind !== "confirm" ? (
           <div className="mt-4">
             <Input
+              dictation={dictation}
               aria-label={request.title}
               type={request.kind === "secret" ? "password" : "text"}
               value={value}

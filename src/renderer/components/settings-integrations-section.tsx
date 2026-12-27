@@ -148,6 +148,7 @@ export const SettingsIntegrationsSection = observer(function SettingsIntegration
             </label>
             <div className="flex flex-wrap gap-2">
               <Input
+                dictation={false}
                 id="integration-path"
                 className="min-w-40 flex-1 font-mono text-xs"
                 value={path}

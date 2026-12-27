@@ -446,7 +446,6 @@ const SemanticReviewContent = observer(function SemanticReviewContent({
                 </Button>
               </div>
               <Textarea
-                dictation
                 id="review-output"
                 className="min-h-[45vh] w-full resize-y rounded-md border border-border bg-muted/25 p-4 leading-relaxed"
                 value={output}

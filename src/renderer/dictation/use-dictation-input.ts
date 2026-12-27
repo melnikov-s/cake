@@ -1,19 +1,35 @@
-import { useLayoutEffect, useId, useRef, type KeyboardEvent, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useId,
+  useRef,
+  type DOMAttributes,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { flushSync } from "react-dom";
 import { useOptionalStore } from "r-state-tree/react";
-import type { ComposerInputElement } from "../lib/composer-input-element";
 import { DictationStore, type DictationTarget } from "../stores/DictationStore";
-import { applyInputEdit, inputSelection } from "../lib/input-edit";
+import { applyInputEdit, inputSelection, type TextInputElement } from "../lib/input-edit";
+
+/** `true` listens as soon as the field has focus. `"click"` waits for a click in the field and
+ * ends when focus leaves it: for searches and dialogs that take focus without being asked to. */
+export type DictationMode = boolean | "click";
+
+/** A menu over the field owns Escape and Enter. The list under a search field is always expanded. */
+const menuOpen = (field: HTMLElement) =>
+  !(field instanceof HTMLInputElement) && field.getAttribute("aria-expanded") === "true";
 
 /** DOM-only adapter: the Store owns capture, focus generations, and inference policy. */
 export function useDictationInput(
-  enabled: boolean,
-  input: RefObject<ComposerInputElement | null>,
+  mode: DictationMode,
+  input: RefObject<TextInputElement | null>,
   submit?: () => void | Promise<void>,
   recognitionOnly = false,
 ) {
   const store = useOptionalStore(DictationStore);
   const id = useId();
+  const enabled = mode !== false;
+  const waitsForClick = mode === "click";
   // Targets outlive renders. Revoke their DOM access immediately when the field opts out,
   // including results already queued before the capture generation is cancelled.
   const enabledRef = useRef(enabled);
@@ -86,7 +102,17 @@ export function useDictationInput(
       }
       const prefix = range.before && !/\s$/.test(range.before) ? " " : "";
       const suffix = range.after && !/^\s/.test(range.after) ? " " : "";
-      const speech = text.trim() ? prefix + text.trim() + suffix : "";
+      let words = text.trim();
+      // Recognition ends every phrase like a sentence, which a name or a search is not.
+      if (element instanceof HTMLInputElement)
+        words = words.replace(/\s+/g, " ").replace(/(?<!\.)\.$/, "");
+      // The browser applies maxLength to typing only.
+      if ("maxLength" in element && element.maxLength >= 0)
+        words = words.slice(
+          0,
+          Math.max(0, element.maxLength - (range.before + prefix + suffix + range.after).length),
+        );
+      const speech = words ? prefix + words + suffix : "";
       const caret = range.before.length + speech.length;
       const next = discard
         ? range.original
@@ -98,6 +124,7 @@ export function useDictationInput(
         // Programmatic value/selection updates do not reveal the tail like native typing.
         // Measure after React commits so content-sized inputs have their final height.
         element.scrollTop = element.scrollHeight;
+        element.scrollLeft = element.scrollWidth;
       } finally {
         inserting.current = false;
       }
@@ -115,6 +142,7 @@ export function useDictationInput(
       const element = input.current;
       if (
         enabledRef.current &&
+        (!waitsForClick || store.activeTargetId === id) &&
         document.hasFocus() &&
         document.activeElement === element &&
         !element?.disabled &&
@@ -145,7 +173,7 @@ export function useDictationInput(
       window.removeEventListener("focus", focused);
       store.releaseTarget(id);
     };
-  }, [enabled, id, input, store]);
+  }, [enabled, id, input, store, waitsForClick]);
 
   // A controlled draft reset (for example, after Send) is not a DOM input event.
   // Re-anchor now so the first subsequent recognition is not discarded as a stale edit.
@@ -155,19 +183,26 @@ export function useDictationInput(
       store?.restart(id);
   });
 
+  const start = () => {
+    if (enabled && !input.current?.readOnly && !input.current?.disabled)
+      store?.focus(target.current);
+  };
   return {
     id,
     store: enabled ? store : null,
     onFocus() {
-      if (enabled && !input.current?.readOnly && !input.current?.disabled)
-        store?.focus(target.current);
+      if (!waitsForClick || store?.activeTargetId === id) start();
+    },
+    onClick() {
+      if (waitsForClick) start();
     },
     onBlur(next: EventTarget | null) {
       const owner =
         next instanceof Element
           ? next.closest("[data-dictation-target]")?.getAttribute("data-dictation-target")
           : undefined;
-      if (enabled) store?.blur(id, owner === id);
+      if (waitsForClick && owner !== id) store?.stop(id);
+      else if (enabled) store?.blur(id, owner === id);
     },
     onChange() {
       if (enabled && !inserting.current) store?.restart(id);
@@ -191,7 +226,7 @@ export function useDictationInput(
         !store.muted &&
         store.capturing &&
         event.key === "Escape" &&
-        event.currentTarget.getAttribute("aria-expanded") !== "true"
+        !menuOpen(event.currentTarget)
       ) {
         event.preventDefault();
         event.stopPropagation();
@@ -214,7 +249,7 @@ export function useDictationInput(
         event.metaKey ||
         event.nativeEvent.isComposing ||
         event.keyCode === 229 ||
-        event.currentTarget.getAttribute("aria-expanded") === "true" ||
+        menuOpen(event.currentTarget) ||
         // Empty Enter must not stop capture. Let the field handle attachment-only submits too.
         (store.phase === "listening" &&
           !input.current?.value.trim() &&
@@ -234,7 +269,7 @@ export function useDictationInput(
           return;
         replaying.current = true;
         try {
-          element.dispatchEvent(
+          const unhandled = element.dispatchEvent(
             new window.KeyboardEvent("keydown", {
               key: "Enter",
               code: "Enter",
@@ -242,12 +277,52 @@ export function useDictationInput(
               cancelable: true,
             }),
           );
+          // The browser submits a form only for a real Enter in one of its single-line fields.
+          if (unhandled && element instanceof HTMLInputElement)
+            element.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
         } finally {
           replaying.current = false;
         }
         store.resume(id);
       });
       return true;
+    },
+  };
+}
+
+/** A native text field's handlers: dictation runs around the ones its caller passed. */
+export function dictationFieldHandlers<Field extends HTMLInputElement | HTMLTextAreaElement>(
+  voice: ReturnType<typeof useDictationInput>,
+  own: Pick<
+    DOMAttributes<Field>,
+    "onBlur" | "onChange" | "onClick" | "onFocus" | "onKeyDown" | "onSelect"
+  >,
+): typeof own {
+  return {
+    onFocus(event) {
+      own.onFocus?.(event);
+      voice.onFocus();
+    },
+    onClick(event) {
+      voice.onClick();
+      own.onClick?.(event);
+    },
+    onBlur(event) {
+      voice.onBlur(event.relatedTarget);
+      own.onBlur?.(event);
+    },
+    onChange(event) {
+      own.onChange?.(event);
+      voice.onChange();
+    },
+    onSelect(event) {
+      voice.onSelect();
+      own.onSelect?.(event);
+    },
+    onKeyDown(event) {
+      const field = event.currentTarget;
+      const submits = !!own.onKeyDown || (field instanceof HTMLInputElement && !!field.form);
+      if (!voice.onKeyDown(event, submits)) own.onKeyDown?.(event);
     },
   };
 }

@@ -26,7 +26,9 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { AnnotationDraftPopover } from "../../../src/renderer/components/annotation-draft-popover";
 import { AnnotationItemPopover } from "../../../src/renderer/components/annotation-item-popover";
 import { SettingsDictationSection } from "../../../src/renderer/components/settings-dictation-section";
+import { ExtensionRequestDialog } from "../../../src/renderer/components/extension-request-dialog";
 import { SettingsSpeechInputSection } from "../../../src/renderer/components/settings-speech-input-section";
+import { Input } from "../../../src/renderer/components/ui/input";
 import { WindowStatePersistence } from "../../../src/renderer/persistence/WindowStatePersistence";
 import type { TestClientOverrides } from "./test-client";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -1120,6 +1122,203 @@ describe("Dictation writing-field workflow", () => {
     });
     await screen.findByRole("button", { name: "Edit Binks" });
     expect(f.root.dictationStore.textProcessingMode).toBe("raw");
+  });
+
+  it("dictates into the queued message editor, keeps a correction and saves the last words without sending", async () => {
+    const itemId = "20000000-0000-4000-8000-000000000001";
+    const part = (text: string) => ({
+      id: "queued-edit",
+      kind: "text" as const,
+      role: "user" as const,
+      text,
+      status: "complete" as const,
+      deliveryState: "queued" as const,
+      queuedInput: { itemId, text, attachments: [], renderUserMessageAsMarkdown: false },
+    });
+    const updateQueuedMessage = vi.fn<Client["sessionChats"]["updateQueuedMessage"]>(async () => ({
+      steering: [],
+      followUp: [],
+    }));
+    using f = renderDictation({ client: { sessionChats: { updateQueuedMessage } } });
+    act(() => f.root.speechInputSettingsStore.setDictationVoiceSend(true));
+    await f.user.click(mode());
+    f.publish({
+      _tag: "PartUpdated",
+      sessionId: "dictation-session",
+      part: part("Check the build"),
+    });
+    await f.user.click(screen.getByRole("button", { name: "Edit queued prompt: Check the build" }));
+    const popup = screen.getByRole("dialog", { name: "Queued message" });
+    const editor = within(popup).getByRole<HTMLTextAreaElement>("textbox");
+    await waitFor(() => expect(within(popup).getByText("Listening")).toBeDefined());
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(0, "on lynx");
+    expect(editor.value).toBe("Check the build on lynx");
+
+    await f.user.type(editor, "{Backspace>4/}Linux");
+    expect(editor.value).toBe("Check the build on Linux");
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(f.requests.length - 1, "and send it");
+    // Save waits for words that were spoken but not recognized yet.
+    const finished = f.requests.length;
+    await f.user.click(within(popup).getByRole("button", { name: "Save" }));
+    expect(updateQueuedMessage).not.toHaveBeenCalled();
+    await waitFor(() => expect(f.requests).toHaveLength(finished + 1));
+    expect(f.requests.at(-1)!.audio.final).toBe(true);
+    await f.recognize(finished, "and send it to Anna.");
+    const saved = "Check the build on Linux and send it to Anna.";
+    await waitFor(() =>
+      expect(updateQueuedMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ text: saved }),
+        expect.anything(),
+      ),
+    );
+    expect(f.prompt).not.toHaveBeenCalled();
+    expect(f.audio.tracks.at(-1)!.stop).toHaveBeenCalled();
+  });
+
+  it("closes dictation, not the queued message editor, on the first Escape", async () => {
+    using f = renderDictation();
+    await f.user.click(mode());
+    f.publish({
+      _tag: "PartUpdated",
+      sessionId: "dictation-session",
+      part: {
+        id: "queued-edit",
+        kind: "text",
+        role: "user",
+        text: "Later",
+        status: "complete",
+        deliveryState: "queued",
+        queuedInput: {
+          itemId: "20000000-0000-4000-8000-000000000001",
+          text: "Later",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        },
+      },
+    });
+    await f.user.click(screen.getByRole("button", { name: "Edit queued prompt: Later" }));
+    await waitFor(listening);
+    await f.user.keyboard("{Escape}");
+    expect(screen.queryByText("Listening")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Queued message" })).toBeDefined();
+    await f.user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Queued message" })).toBeNull();
+  });
+
+  it("dictates a single-line field as a phrase within its length, and never a path", async () => {
+    using f = renderDictation();
+    await f.user.click(mode());
+    await f.user.click(await screen.findByRole("button", { name: "Add word" }));
+    const word = screen.getByLabelText<HTMLInputElement>("Preferred spelling");
+    await f.user.click(word);
+    listening();
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(0, "Release notes.");
+    expect(word.value).toBe("Release notes");
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(1, "long ".repeat(30));
+    expect(word.value).toHaveLength(word.maxLength);
+    await f.user.keyboard("{Escape}");
+    expect(screen.queryByText("Listening")).toBeNull();
+
+    const path = screen.getByLabelText("Use an existing Core ML Parakeet model folder");
+    await f.user.click(path);
+    expect(screen.queryByText("Listening")).toBeNull();
+    expect(f.root.dictationStore.activeTargetId).toBeUndefined();
+  });
+
+  it("listens in a search field after a click, not after automatic focus, and stops on leaving it", async () => {
+    using f = renderDictation({
+      client: {
+        dictation: {
+          listVocabulary: async (input) => ({
+            revision: 1,
+            entries: [{ id: "binks", text: "Binks", aliases: [] }],
+            total: 1,
+            nextOffset: null,
+          }),
+        },
+      },
+      state: { ...installedDictationState, vocabularyCount: 1, vocabularyRevision: 1 },
+    });
+    await f.user.click(mode());
+    const search = await screen.findByLabelText<HTMLInputElement>("Search custom vocabulary");
+    act(() => search.focus());
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    await f.user.click(search);
+    listening();
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(0, "Binks.");
+    expect(search.value).toBe("Binks");
+    await f.user.click(screen.getByLabelText("Use an existing Core ML Parakeet model folder"));
+    expect(screen.queryByText("Listening")).toBeNull();
+  });
+
+  it("waits for a click in a dialog an extension opened, submits its last words, and ignores secrets", async () => {
+    const respondToUi = vi.fn<Client["artifacts"]["respondToUi"]>(async () => undefined);
+    using f = renderDictation({ client: { artifacts: { respondToUi } } });
+    render(
+      <StoreProvider store={f.root}>
+        <StoreProvider store={f.root.dictationStore}>
+          <ExtensionRequestDialog />
+        </StoreProvider>
+      </StoreProvider>,
+    );
+    await f.user.click(mode());
+    const ask = (kind: "secret" | "text") =>
+      act(() => {
+        f.root.extensionUiStore.request = {
+          operationId: "operation",
+          uiRequestId: kind,
+          sessionId: "dictation-session",
+          kind,
+          title: `Enter ${kind}`,
+          message: "",
+        };
+      });
+    ask("secret");
+    const secret = screen.getByLabelText<HTMLInputElement>("Enter secret", { selector: "input" });
+    expect(secret.type).toBe("password");
+    await f.user.click(secret);
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+
+    ask("text");
+    const answer = screen.getByLabelText<HTMLInputElement>("Enter text", { selector: "input" });
+    expect(document.activeElement).toBe(answer);
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+    await f.user.click(answer);
+    listening();
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    await f.recognize(0, "Blue");
+    await f.user.keyboard("{Enter}");
+    await waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(respondToUi).not.toHaveBeenCalled();
+    await f.recognize(1, "Blue green.");
+    await waitFor(() =>
+      expect(respondToUi).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ value: "Blue green" }),
+      ),
+    );
+  });
+
+  it("stops listening when a field turns into a password", async () => {
+    using f = renderDictation();
+    const field = (type: string) => (
+      <StoreProvider store={f.root.dictationStore}>
+        <Input aria-label="Access" type={type} />
+      </StoreProvider>
+    );
+    const view = render(field("text"));
+    await f.user.click(mode());
+    await f.user.click(screen.getByLabelText("Access"));
+    listening();
+    await f.audio.push(new Float32Array(16_384).fill(0.1));
+    view.rerender(field("password"));
+    expect(screen.queryByText("Listening")).toBeNull();
+    await f.recognize(0, "Late words");
+    expect(screen.getByLabelText<HTMLInputElement>("Access").value).toBe("");
   });
 
   it("manages searchable preferred words and aliases through shared settings authority while retaining raw mode", async () => {

@@ -40,6 +40,7 @@ export const SettingsBrowserSection = observer(function SettingsBrowserSection({
           {(field) => (
             <Input
               {...field}
+              dictation={false}
               className="font-mono"
               spellCheck={false}
               maxLength={BROWSER_ADDRESS_MAX_LENGTH}

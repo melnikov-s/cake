@@ -1,5 +1,12 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import { forwardRef, type InputHTMLAttributes } from "react";
+import { observer } from "r-state-tree/react";
+import { useImperativeHandle, useRef, type InputHTMLAttributes, type Ref } from "react";
+import {
+  dictationFieldHandlers,
+  useDictationInput,
+  type DictationMode,
+} from "../../dictation/use-dictation-input";
+import { DictationIndicator } from "./dictation-indicator";
 import { cn } from "@/lib/utils";
 
 const inputVariants = cva(
@@ -25,21 +32,66 @@ const inputVariants = cva(
 );
 
 export interface InputProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, "size">, VariantProps<typeof inputVariants> {}
+  extends Omit<InputHTMLAttributes<HTMLInputElement>, "size">, VariantProps<typeof inputVariants> {
+  /** On for text and search fields unless turned off; other types, passwords above all, never
+   * have it. Turn it off for addresses, paths, commands, numbers, keys and identifiers. */
+  dictation?: DictationMode;
+  ref?: Ref<HTMLInputElement>;
+}
 
-export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { className, type = "text", size, variant, ...props },
+export const Input = observer(function Input({
   ref,
-) {
+  className,
+  type = "text",
+  size,
+  variant,
+  dictation = true,
+  onFocus,
+  onBlur,
+  onChange,
+  onSelect,
+  onKeyDown,
+  onClick,
+  ...props
+}: InputProps) {
+  const input = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => input.current!);
+  const holdsWords = type === "text" || type === "search";
+  const voice = useDictationInput(
+    holdsWords && !props.disabled && !props.readOnly && dictation,
+    input,
+  );
+  const active = voice.store?.indicatorVisible(voice.id);
   return (
-    <input
-      ref={ref}
-      type={type}
-      className={cn(
-        type === "checkbox" ? "accent-primary" : inputVariants({ size, variant }),
-        className,
+    <>
+      <input
+        ref={input}
+        type={type}
+        className={cn(
+          type === "checkbox" ? "accent-primary" : inputVariants({ size, variant }),
+          className,
+          active && "pl-8 [anchor-name:--dictating-input]",
+        )}
+        {...props}
+        {...dictationFieldHandlers(voice, {
+          onFocus,
+          onBlur,
+          onChange,
+          onSelect,
+          onKeyDown,
+          onClick,
+        })}
+      />
+      {/* Anchored rather than wrapped, so the input stays its parent's own flex or grid item.
+          One name is enough: only one field can dictate at a time. */}
+      {voice.store && active && (
+        <DictationIndicator
+          store={voice.store}
+          targetId={voice.id}
+          anchor={input}
+          className="top-[anchor(center)] left-[calc(anchor(left)+4px)] -translate-y-1/2 rounded-full bg-card [position-anchor:--dictating-input]"
+        />
       )}
-      {...props}
-    />
+    </>
   );
 });

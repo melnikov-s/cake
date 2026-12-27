@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { observer, StoreProvider } from "r-state-tree/react";
+import { useEffect, useId, useRef, useState } from "react";
+import { observer, StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
 import { Markdown } from "./ai-elements/markdown";
 import { Button } from "./ui/button";
@@ -8,6 +8,7 @@ import { IconButton } from "./ui/icon-button";
 import { CloseIcon } from "./ui/icons";
 import { PopoverContent } from "./ui/popover";
 import { Textarea } from "./ui/textarea";
+import { DictationStore } from "../stores/DictationStore";
 import type { ChatStore, QueuedPrompt } from "../stores/ChatStore";
 
 export const QueuedPromptPopover = observer(function QueuedPromptPopover({
@@ -43,9 +44,27 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
   const picker = store.draftMovePicker;
   const canForward = store.canForwardQueuedPrompt(entry);
   useEffect(() => {
-    if (editing) textarea.current?.focus();
-    else editButton.current?.focus();
+    if (editing) {
+      // Typed and dictated words continue the message instead of landing before it.
+      const end = textarea.current?.value.length ?? 0;
+      textarea.current?.setSelectionRange(end, end);
+      textarea.current?.focus();
+    } else editButton.current?.focus();
   }, [editing]);
+  const dictation = useOptionalStore(DictationStore);
+  const dictationOwner = useId();
+  /** The edited text once words still being recognized are in it; undefined if they never came. */
+  const finishedDraft = async () => {
+    const ticket = await dictation?.prepareSubmission(dictationOwner);
+    const ready = ticket?.ready ?? true;
+    dictation?.completeSubmission(ticket, ready);
+    // Also refuses when the text was changed while it finished.
+    if (!ready) {
+      setError("Dictation didn't finish. Check the text and try again.");
+      return;
+    }
+    return textarea.current?.value;
+  };
   const finishEdit = () => {
     setEditing(false);
     setError(undefined);
@@ -53,10 +72,12 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
   const save = async () => {
     if (submitting.current || !available || (!draft.trim() && !entry.attachments.length)) return;
     submitting.current = true;
-    setSaving(true);
     setError(undefined);
     try {
-      if (await store.editQueuedPrompt(entry.id, draft)) finishEdit();
+      const text = await finishedDraft();
+      if (text === undefined) return;
+      setSaving(true);
+      if (await store.editQueuedPrompt(entry.id, text)) finishEdit();
       else setError("Couldn't save this queued message. Try again.");
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
@@ -69,10 +90,12 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
     if (submitting.current) return;
     submitting.current = true;
     setForwarding(false);
-    setSaving(true);
     setError(undefined);
     try {
-      if (await store.forwardQueuedPrompt(entry.id, draft, destination)) onClose();
+      const text = await finishedDraft();
+      if (text === undefined) return;
+      setSaving(true);
+      if (await store.forwardQueuedPrompt(entry.id, text, destination)) onClose();
       else setError("Another move is in progress. Try again.");
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
@@ -127,6 +150,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
         <Textarea
           ref={textarea}
           aria-label="Queued message text"
+          data-dictation-submission-owner={dictationOwner}
           className="min-h-32 flex-1 resize-none overflow-y-auto text-sm"
           value={draft}
           disabled={saving}
