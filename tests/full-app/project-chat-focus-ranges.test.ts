@@ -44,18 +44,24 @@ it("shows only the focused to-do's messages, live, while switching and after a r
     if (row().getAttribute("aria-pressed") !== "true") await user.click(row());
     await waitFor(() => expect(row().getAttribute("aria-pressed")).toBe("true"));
   };
-  const send = async (text: string) => {
+  // Explicit attachments in All messages attribute work in the permanent chat. Sending
+  // from the filtered composer itself opens a separate, temporary Project Session.
+  const send = async (text: string, title: string) => {
+    const todos = await showTodos(cake);
+    await user.click(todos.getByRole("button", { name: "Attach to-do as context: " + title }));
+    await user.click(chat().getByRole("button", { name: "All messages" }));
     await user.type(
       chat().getByRole("combobox", { name: "Message Project Chat" }),
       `${text}{Enter}`,
     );
+    await focus(title);
   };
   const idle = () =>
     waitFor(() => expect(chat().queryByRole("button", { name: "Stop" })).toBeNull());
 
   await openProjectChat(cake);
   await focus(first);
-  await send("Range alpha one");
+  await send("Range alpha one", first);
   const turn = await model.nextTurn();
   await waitFor(() => expect(working()).not.toBeNull());
   turn.think("Visible work on the first A range.");
@@ -81,12 +87,12 @@ it("shows only the focused to-do's messages, live, while switching and after a r
   await idle();
 
   await focus(second);
-  await send("Range bravo");
+  await send("Range bravo", second);
   (await model.nextTurn()).say("Answer for bravo.").end();
   await transcript().findByText("Answer for bravo.");
   await idle();
   await focus(first);
-  await send("Range alpha two");
+  await send("Range alpha two", first);
   (await model.nextTurn()).call("cake", { command: "projects.list", input: {} }).end();
   (await model.nextTurn()).say("Answer for alpha two.").end();
   await transcript().findByText("Answer for alpha two.");

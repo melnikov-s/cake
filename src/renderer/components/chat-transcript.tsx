@@ -1016,7 +1016,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
                     ? (id) => {
                         // The sticky button unmounts when Focus removes the headings.
                         scroller?.focus({ preventScroll: true });
-                        todos.focusHeading(id);
+                        todos.selectConversation(id);
                       }
                     : undefined
                 }

@@ -520,6 +520,10 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         projectChatScrollNavigator: this.projectChatScrollNavigator,
         commands: () => this.model.commands,
         selectedTodoId: () => this.todos.focusedItems[0]?.id,
+        captureFocus: () => {
+          const open = this.todos.focusedProjectSubject;
+          return open && (() => open("focus"));
+        },
         canReplyToTodo: this.isProjectChat
           ? (id) =>
               !!this.todos.value?.items.some((todo) => todo.id === id && todo.state === "open")

@@ -5,6 +5,7 @@ import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type { WidgetAttachmentStore } from "./WidgetAttachmentStore";
+import type { ConversationComposerStore } from "./ConversationComposerStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 
 import {
@@ -21,7 +22,11 @@ export class WorkspaceNavigatorStore extends Store<{
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
   todoLayout?(): TodoListLayout;
-  focusProjectTodo(chatId: string, item: { id: string; title: string }): boolean;
+  openFocusedTodo(
+    chatId: string,
+    item: { id: string; title: string },
+    mode: "focus" | "continue",
+  ): ConversationComposerStore | undefined;
   openProjectTodo(scope: string, id: string): Promise<boolean>;
   attachTodoContext(scope: string, id: string, name: string, text: string): Promise<void>;
   companionSession():
@@ -219,18 +224,15 @@ export class WorkspaceNavigatorStore extends Store<{
     return this.props.attachTodoContext(scope, id, name, text);
   }
 
+  openFocusedTodo(chatId: string, item: { id: string; title: string }, mode: "focus" | "continue") {
+    return this.props.openFocusedTodo(chatId, item, mode);
+  }
+
   /** Beside a Project Session, open the owning chat. In Cake Chat, keep Focus local. */
-  openTodoOwner(scope: string, item: { id: string; title: string }, conversationId?: string) {
-    if (
-      !isCakeChatTodoScope(scope) &&
-      conversationId &&
-      this.props.cakeChat().projectChat(scope)?.sessionId === conversationId &&
-      this.props.focusProjectTodo(conversationId, item)
-    )
-      return true;
+  openTodoOwner(scope: string, id: string, conversationId?: string) {
     const active = this.props.activeSessionId();
     if (!isCakeChatTodoScope(scope) && active && active !== conversationId) {
-      void this.props.openProjectTodo(scope, item.id);
+      void this.props.openProjectTodo(scope, id);
       return true;
     }
     if (this.inCompanion) this.showChat();

@@ -99,17 +99,32 @@ export class NavigationStore extends Store<{
     );
   }
 
+  openFocusedTodo(chatId: string, item: { id: string; title: string }, mode: "focus" | "continue") {
+    const owner = this.props.cakeChat().registry.find(chatId);
+    if (!owner) return;
+    const draft = owner.conversationSessionStore.composerStore.draftStore;
+    return batch(() => {
+      const session = this.openSubject(chatId, item, mode);
+      if (!session) return;
+      const destination = session.conversationSessionStore.composerStore;
+      destination.draftStore.restore(draft.text, draft.submissionAttachments);
+      draft.clearForSubmit();
+      owner.todos.clearFocus();
+      return destination;
+    });
+  }
+
   openSubject(chatId: string, subject: { id: string; title: string }, mode: "focus" | "continue") {
-    if (!isProjectChatSessionId(chatId)) return false;
+    if (!isProjectChatSessionId(chatId)) return undefined;
     const collection = this.props.cakeChat();
     const path = collection.summaries.find((item) => item.sessionId === chatId)?.projectPath;
-    if (!path) return false;
+    if (!path) return undefined;
     const owner = collection.registry.load(chatId);
     const configuration = owner.conversationSessionStore.configurationStore.currentConfiguration;
     const sessionId = crypto.randomUUID();
     const pending = this.props.registry.pendingSessions;
-    batch(() => {
-      pending.prepareStaged(path, sessionId);
+    return batch(() => {
+      const session = pending.prepareStaged(path, sessionId);
       pending.linkSubject(sessionId, { chatId, subjectId: ChatSubjectId.make(subject.id), mode });
       const conversation = pending.conversation(sessionId)!;
       conversation.setName(subject.title);
@@ -118,8 +133,8 @@ export class NavigationStore extends Store<{
       const workspace = WorkspaceNavigatorContext.consume(this)!;
       if (workspaceAccessoryOverlays()) workspace.close();
       else if (mode === "continue") workspace.show("my-sessions");
+      return session;
     });
-    return true;
   }
 
   private get workbench() {

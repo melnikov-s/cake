@@ -66,6 +66,7 @@ type ConfigurationCapabilities = Omit<
 
 interface ConversationChatCapabilities {
   selectedTodoId?: ChatStoreProps["selectedTodoId"];
+  captureFocus?: ChatStoreProps["captureFocus"];
   canReplyToTodo?(id: string): boolean;
   sendQueuedToSideChat?(sessionId: string, partId: string): Promise<void>;
   contextUsage?: boolean;
@@ -383,6 +384,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       commands: capabilities.commands,
       placeholder: capabilities.placeholder,
       selectedTodoId: capabilities.selectedTodoId,
+      captureFocus: capabilities.captureFocus,
       inputLabel: capabilities.inputLabel,
       canSubmit: (_draft, unselected) => this.maySubmit(unselected),
       submitProblem: () => this.submitProblem,

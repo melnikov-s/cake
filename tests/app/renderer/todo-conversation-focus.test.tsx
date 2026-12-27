@@ -213,14 +213,6 @@ for (const global of [false, true]) {
         expect(store.focusedItems).toEqual([]);
       } else {
         await u.click(navigation);
-        const focused = fixture.root.projectWorkbenchStore.activeSession!;
-        expect(focused.subject).toEqual({ chatId: sessionId, subjectId: a, mode: "focus" });
-        expect(fixture.root.sessionCatalogStore.find(focused.sessionId)).toBeUndefined();
-        expect(store.focusedItems).toEqual([]);
-        act(() => fixture.root.navigationStore.selectCakeChat(sessionId));
-        expect(fixture.root.sessionRegistry.findTarget(focused.sessionId)).toBeUndefined();
-        // A linked passage still filters the original conversation in place.
-        act(() => store.selectConversation(a));
         expect(store.focusedItems.map((item) => item.id)).toEqual([a]);
         await u.click(panel.getByRole("button", { name: "Task A", pressed: true }));
         expect(store.focusedItems).toEqual([]);
@@ -229,17 +221,6 @@ for (const global of [false, true]) {
       await clickHeadingA();
       expect(expanded()).toEqual(["false", "true", "true"]);
       await u.click(panel.getByRole("button", { name: "Task B" }));
-      if (!global) {
-        expect(fixture.root.projectWorkbenchStore.activeSession?.subject).toEqual({
-          chatId: sessionId,
-          subjectId: b,
-          mode: "focus",
-        });
-        act(() => {
-          fixture.root.navigationStore.selectCakeChat(sessionId);
-          store.selectConversation(b);
-        });
-      }
       expect(await transcript.findByText("b1")).toBeDefined();
       expect(transcript.queryByText("a1")).toBeNull();
       expect(transcript.queryByText("casual-answer")).toBeNull();
@@ -248,11 +229,7 @@ for (const global of [false, true]) {
       expect(transcript.queryAllByRole("img", { name: "b1-shot.png" })).toHaveLength(
         global ? 1 : 0,
       );
-      const filterA = async () => {
-        if (global) await u.click(panel.getByRole("button", { name: "Task A" }));
-        else act(() => store.selectConversation(a));
-      };
-      await filterA();
+      await u.click(panel.getByRole("button", { name: "Task A" }));
       // The selection bar alone titles focus: no duplicate heading or status row.
       await transcript.findByText("a1");
       expect(transcript.queryByRole("button", { name: headingAction(global) })).toBeNull();
@@ -314,7 +291,7 @@ for (const global of [false, true]) {
       expect(transcript.getByRole("img", { name: "a1-shot.png" })).toBeDefined();
 
       // Focus survives lifecycle/attention changes; only removal invalidates it.
-      await filterA();
+      await u.click(panel.getByRole("button", { name: "Task A" }));
       for (const changes of [
         { state: "done" as const },
         { state: "open" as const, snoozedUntil: "2099-01-01T00:00:00Z", needsAttention: true },

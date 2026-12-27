@@ -1,6 +1,7 @@
 import type { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
+import type { ConversationComposerStore } from "./ConversationComposerStore";
 import type { ComposerDraftStore } from "./ComposerDraftStore";
 import type { CaptureDestination } from "../../contracts/desktop/screen-capture-data";
 import { CaptureDestinationPickerStore } from "./CaptureDestinationPickerStore";
@@ -147,6 +148,7 @@ export interface ChatStoreProps {
   canSubmit(draft: string, unselected?: boolean): boolean;
   submitProblem?(): SubmitProblem | undefined;
   selectedTodoId?(): string | undefined;
+  captureFocus?(): (() => ConversationComposerStore | undefined) | undefined;
   submit(
     draft: string,
     options?: {
@@ -994,6 +996,8 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (composerSubmission) this.lastComposerTurnId = undefined;
     const conversationId = this.id;
     const selectedTodoId = this.submissionTodoId();
+    // Capture the destination before dictation or other asynchronous preparation can change the filter.
+    const focus = this.props.captureFocus?.();
     this.submittingLocally = true;
     let submission: DictationSubmission | undefined;
     let accepted = false;
@@ -1023,6 +1027,20 @@ export class ChatStore extends Store<ChatStoreProps> {
         if (this.enterContinuation?.generation === options?.enterContinuation)
           this.cancelEnterContinuation();
         return false;
+      }
+      if (focus && !this.editingMessage) {
+        const destination = focus();
+        if (!destination) return false;
+        accepted = true;
+        return (
+          (await destination.submit(
+            undefined,
+            options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
+            undefined,
+            true,
+            Boolean(composerSubmission && options?.composer !== "voice"),
+          )) !== false
+        );
       }
       // Capture the actual admitted input after final recognition, before delivery
       // can clear the draft/attachments or end an edit. Only Enter carries this signal.

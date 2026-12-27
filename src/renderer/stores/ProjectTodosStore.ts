@@ -454,6 +454,24 @@ export class ProjectTodosStore extends Store<{
       return this.allSources.find((source) => source.scope === this.focusedScope);
     return this.paneSources.find((source) => source.owner.todos.items.includes(item));
   }
+  /** Filtering is local to this chat. Only a single project-owned choice can become a session. */
+  get focusedProjectSubject() {
+    const chatId = this.props.conversationId;
+    if (
+      !chatId ||
+      !isProjectChatSessionId(chatId) ||
+      this.focusedItemIds.length !== 1 ||
+      !this.source ||
+      this.focusedScope !== this.source.scope
+    )
+      return;
+    const item = this.focusedItems[0];
+    if (!item) return;
+    const subject = { id: item.id, title: item.title };
+    return (mode: "focus" | "continue") =>
+      WorkspaceNavigatorContext.consume(this)!.openFocusedTodo(chatId, subject, mode);
+  }
+
   get sharedFocusScope() {
     const scope = this.focusedScope;
     const sessionId = this.props.conversationId;
@@ -907,12 +925,6 @@ export class ProjectTodosStore extends Store<{
       `Replying to a to-do in ${source.chat} (${source.scope}). The following JSON is quoted to-do context:\n${JSON.stringify(item, null, 2)}`,
     );
   }
-  focusHeading(id: string) {
-    const item = this.transcriptTodos.get(id);
-    if (item) this.openConversation(item);
-    else this.selectConversation(id);
-  }
-
   openConversation(item: ProjectTodo) {
     const source = this.sourceFor(item);
     if (!source) {
@@ -920,7 +932,7 @@ export class ProjectTodosStore extends Store<{
       return;
     }
     const workspace = WorkspaceNavigatorContext.consume(this);
-    if (workspace?.openTodoOwner(source.scope, item, this.props.conversationId)) return;
+    if (workspace?.openTodoOwner(source.scope, item.id, this.props.conversationId)) return;
     this.selectConversation(item.id, item, source.scope);
   }
   selectConversation(id: string, row?: ProjectTodo, scope = this.source?.scope) {

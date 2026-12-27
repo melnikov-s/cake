@@ -5,6 +5,7 @@ import { ChevronIcon } from "./icons";
 /** Compact selection context, outside the content's scroll region. */
 export function SelectionBar({
   leading,
+  action,
   label,
   status,
   title,
@@ -14,6 +15,7 @@ export function SelectionBar({
 }: {
   /** What the selection belongs to, before its label. */
   leading?: ReactNode;
+  action?: ReactNode;
   label: string;
   /** Compact state of the selection, shown just before its title. */
   status?: ReactNode;
@@ -25,7 +27,7 @@ export function SelectionBar({
   return (
     <div
       data-slot="selection-bar"
-      className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border/65 px-3 py-0.5 text-xs"
+      className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b border-border/65 px-3 py-0.5 text-xs"
     >
       <Button
         variant="ghost"
@@ -40,9 +42,10 @@ export function SelectionBar({
       {leading}
       <span className="shrink-0 text-muted-foreground">{label}</span>
       {status}
-      <span className="min-w-0 flex-1 truncate" title={title}>
+      <span className="min-w-0 flex-1 basis-20 truncate" title={title}>
         {title}
       </span>
+      {action}
     </div>
   );
 }
