@@ -3,6 +3,7 @@ import type { FileSystem, Path } from "effect";
 import {
   DesktopSharingError,
   DesktopSharingInput,
+  type DesktopSharingHandoff,
   type DesktopSharingPreferences,
   type DesktopSharingState,
 } from "../contracts/desktop/desktop-sharing-data";
@@ -87,7 +88,7 @@ export const makeDesktopSharingLive = (
         (effect) => Effect.uninterruptible(lock.withPermits(1)(effect)),
       );
       const configure = Effect.fn("DesktopSharing.configure")(
-        function* (input: DesktopSharingInput) {
+        function* (input: DesktopSharingInput, resumed?: DesktopSharingHandoff) {
           const settings = yield* Schema.decodeUnknownEffect(DesktopSharingInput)(input).pipe(
             Effect.mapError((error) => new DesktopSharingError({ message: error.message })),
           );
@@ -131,11 +132,13 @@ export const makeDesktopSharingLive = (
                   origin: settings.publicOrigin,
                   allowedEmails: settings.google.allowedEmails,
                   bindAccount,
+                  ...(resumed ? { sessions: resumed.sessions } : null),
                 })
               : undefined;
           const options: NetworkListenerOptions = {
             bind: settings.bind,
-            port: settings.port,
+            // Port 0 chose one. Pages that are open know only that one.
+            port: resumed?.port ?? settings.port,
             browserAssetsDirectory,
           };
           if (settings.publicOrigin)
@@ -183,8 +186,14 @@ export const makeDesktopSharingLive = (
         (effect) => Effect.uninterruptible(lock.withPermits(1)(effect)),
       );
       return DesktopSharing.of({
-        configure,
+        configure: (input) => configure(input),
         updatePreferences,
+        handoff: () =>
+          state.status === "serving"
+            ? { port: state.port, sessions: authentication?.sessions() ?? [] }
+            : undefined,
+        resume: (handoff) =>
+          configure({ ...preferences, enabled: true }, handoff).pipe(Effect.asVoid),
         changes: () => SubscriptionRef.changes(updates),
         keepsProcessAlive: () =>
           state.status === "starting" || state.status === "serving" || state.status === "stopping",

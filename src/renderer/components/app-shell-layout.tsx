@@ -12,6 +12,8 @@ import { ProjectRail } from "./project-rail";
 import { usePhoneLayout } from "../lib/phone-layout";
 import { IconButton } from "./ui/icon-button";
 import { MenuIcon } from "./ui/icons";
+import { SourceUpdateButton } from "./source-update-button";
+import { SourceUpdateDialog } from "./source-update-dialog";
 import { SidebarNavigationControls } from "./sidebar-navigation-controls";
 import { WorkspaceNavigator } from "./workspace-navigator";
 import { AppSurfaceHeader } from "./app-surface-header";
@@ -85,14 +87,19 @@ export const AppShellLayout = observer(function AppShellLayout({
         Math.max(320, workspaceWidth - (navigatorVisible ? MIN_WORKSPACE_PANEL_WIDTH : 0) - 360),
       )
     : 0;
+  // Above a keyboard the title needs the room of a narrow bar more.
+  const updateInBar = !(titleInBar && workspaceWidth < 480);
   const accessoryMax = mainWorkspacePanelMaxWidth(workspaceWidth - commandReserve);
   const accessoryWidth = Math.min(navigator.widthFor("normal"), accessoryMax);
   const commandMax = Math.max(320, workspaceWidth - (navigatorVisible ? accessoryWidth : 0) - 360);
   const shellStyle: CSSProperties &
-    Record<"--navigator-width" | "--command-width", string> & {
+    Record<"--navigator-width" | "--command-width" | "--shell-navigation-width", string> & {
       "--conversation-header-height"?: string;
     } = {
     ...(titleInBar && { "--conversation-header-height": "0px" }),
+    // What the buttons over a phone's title bar take from it.
+    "--shell-navigation-width":
+      updateInBar && root.sourceUpdateStore.update.status !== "none" ? "6rem" : "3.25rem",
     "--navigator-width": navigatorVisible ? `${accessoryWidth}px` : "0px",
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
@@ -141,6 +148,7 @@ export const AppShellLayout = observer(function AppShellLayout({
         {!applicationView && <ProjectRail autoHide={autoHideRail} />}
         <ActivityHistoryDialog />
         <PlanUsageDialog />
+        <SourceUpdateDialog />
         <div ref={measureRef} aria-hidden="true" className="col-start-2 col-end-5 row-start-1" />
         {conversationPaneVisible && (
           <div
@@ -151,7 +159,7 @@ export const AppShellLayout = observer(function AppShellLayout({
             <div
               data-slot="header-safe-inset"
               ref={setTitleTarget}
-              className="w-[max(0.5rem,var(--window-controls-width,0px))] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-13"
+              className="w-[max(0.5rem,var(--window-controls-width,0px))] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-[var(--shell-navigation-width)]"
             />
             <div
               ref={setModeTarget}
@@ -262,6 +270,7 @@ export const AppShellLayout = observer(function AppShellLayout({
             >
               <MenuIcon />
             </IconButton>
+            {updateInBar && <SourceUpdateButton />}
           </div>
         )}
         {!applicationView && !shell.applicationSurface && (

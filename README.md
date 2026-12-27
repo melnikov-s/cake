@@ -71,6 +71,10 @@ from your own Cake; see
 [background execution](docs/development/electron-testing.md#background-execution-and-native-focus)
 to choose the paths or the port.
 
+`pnpm build:start` builds Cake and runs it from a copy, so later builds do not
+disturb it. It can then [update itself](docs/development/source-updates.md) when
+the checkout has new commits.
+
 Run `pnpm dev:manual` to disable renderer HMR. Renderer edits become visible only
 after choosing **Developer → Reload Cake** or pressing `CommandOrControl+R`.
 Changes to main or preload still restart Electron automatically.

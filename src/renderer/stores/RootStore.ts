@@ -1,4 +1,5 @@
 import { ActivityHistoryStore } from "./ActivityHistoryStore";
+import { SourceUpdateStore } from "./SourceUpdateStore";
 import { AutoMergeStore } from "./AutoMergeStore";
 import { DraftMoveStore } from "./DraftMoveStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
@@ -152,6 +153,14 @@ export class RootStore extends Store<{
   @child
   get planUsageStore(): PlanUsageStore {
     return createStore(PlanUsageStore, { client: this.client.planUsage });
+  }
+
+  @child
+  get sourceUpdateStore(): SourceUpdateStore {
+    return createStore(SourceUpdateStore, {
+      client: this.client.application,
+      toasts: this.toastStore,
+    });
   }
 
   @child

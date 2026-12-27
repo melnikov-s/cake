@@ -368,6 +368,12 @@ export const ReloadIcon = ({ size = 16 }: { size?: number }) => (
     <path d="M18.5 15a7 7 0 1 1-1-8.5L20 11" />
   </Icon>
 );
+export const UpdateIcon = ({ size = 16 }: { size?: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 16V8m-3.5 3.5L12 8l3.5 3.5" />
+  </Icon>
+);
 export const NetworkIcon = ({ size = 16 }: { size?: number }) => (
   <Icon size={size}>
     <path d="M2 8.8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8.5 15.5a5.5 5.5 0 0 1 7 0" />

@@ -28,6 +28,7 @@ import { makeRuntime, makeRemoteRuntime, type Runtime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
 import {
   observeAgentAvailability,
+  observeSourceUpdate,
   observeApplicationState,
   observeModels,
   observeEvents,
@@ -223,6 +224,9 @@ async function mountDesktop(
     : observeDesktopSharing(runtime, rootStore.settingsStore.desktopSharing);
   const stopObservingApplicationState = observeApplicationState(runtime, rootStore);
   const stopObservingAgentAvailability = observeAgentAvailability(runtime, rootStore);
+  // A window of another computer's Cake could not connect to a build that it does not have.
+  const stopObservingSourceUpdate =
+    overlay || connection.remote ? () => {} : observeSourceUpdate(runtime, rootStore);
   const stopObservingVsCodeState = observeVsCodeState(runtime, rootStore);
   const stopObservingDictation = observeDictation(runtime, rootStore.dictationStore);
   const stopObservingSpeech = observeSpeechOutput(runtime, rootStore.speechSettingsStore);
@@ -340,6 +344,7 @@ async function mountDesktop(
       stopObservingSavedDrafts();
       stopObservingVsCodeState();
       stopObservingAgentAvailability();
+      stopObservingSourceUpdate();
       stopObservingApplicationState();
       stopObservingModels();
       root.unmount();

@@ -1,9 +1,10 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { OAuth2Client } from "google-auth-library";
 import { Option, Schema } from "effect";
 import { signInAddress, signInReturn } from "../../contracts/application/page-address";
+import type { RemoteSession } from "../../contracts/desktop/desktop-sharing-data";
 import { failurePage, loginPage, type SignInFailure } from "./signInPages";
 
 const loginCookie = "__Host-cake-login";
@@ -13,6 +14,8 @@ const accountCookie = "__Host-cake-account";
 const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
 const flowLifetime = 10 * 60 * 1000;
 const token = () => randomBytes(32).toString("base64url");
+/** Sessions are kept by this hash, so what leaves the process can't be used to sign in. */
+const sessionKey = (id: string) => createHash("sha256").update(id).digest("base64url");
 const Identity = Schema.Struct({
   sub: Schema.NonEmptyString.check(Schema.isMaxLength(255)),
   email: Schema.NonEmptyString.check(Schema.isMaxLength(254)),
@@ -39,6 +42,8 @@ export interface GoogleRemoteAccessOptions {
   readonly allowedEmails: ReadonlyArray<string>;
   /** Durable, serialized binding. Must reject removed accounts and conflicting subjects. */
   readonly bindAccount: (account: GoogleAccountBinding) => Promise<void>;
+  /** Signed in before Cake restarted itself. */
+  readonly sessions?: ReadonlyArray<RemoteSession>;
   readonly verifyIdentity?: (credential: string) => Promise<GoogleIdentityClaims | undefined>;
   readonly now?: () => number;
 }
@@ -74,7 +79,8 @@ const refuseSignIn = (response: ServerResponse, failure: SignInFailure, status =
 };
 
 /** Listener-owned authentication boundary. Registries are authoritative ephemeral login/session
- * state, not caches. Restart/disable revokes all sessions. Socket lifetime follows its session.
+ * state, not caches. Quit/disable revokes all sessions; only a restart that updates Cake passes them
+ * on. Socket lifetime follows its session.
  * Google receives only an OIDC sign-in request; Cake never requests API or refresh tokens.
  */
 export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
@@ -102,19 +108,29 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
         Schema.decodeUnknownOption(GoogleIdentityClaims)(ticket.getPayload()),
       );
     });
-  const revoke = (id: string) => {
-    const session = sessions.get(id);
+  const revoke = (key: string) => {
+    const session = sessions.get(key);
     if (!session) return;
-    sessions.delete(id);
+    sessions.delete(key);
     clearTimeout(session.timer);
     for (const socket of session.sockets) socket.destroy();
   };
-  const sessionFor = (request: IncomingMessage) => {
+  const admit = ({ key, email, expires }: RemoteSession) => {
+    const timer = setTimeout(() => revoke(key), expires - now());
+    timer.unref();
+    sessions.set(key, { email, expires, sockets: new Set(), timer });
+  };
+  for (const session of options.sessions ?? []) if (session.expires > now()) admit(session);
+  const keyOf = (request: IncomingMessage) => {
     const id = cookie(request, sessionCookie);
-    const session = id && sessions.get(id);
+    return id && sessionKey(id);
+  };
+  const sessionFor = (request: IncomingMessage) => {
+    const key = keyOf(request);
+    const session = key && sessions.get(key);
     if (!session) return undefined;
     if (session.expires <= now() || !allowed.has(session.email)) {
-      revoke(id);
+      revoke(key);
       return undefined;
     }
     return session;
@@ -215,7 +231,7 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
             refuseSignIn(response, "account");
             return true;
           }
-          const previous = cookie(request, sessionCookie);
+          const previous = keyOf(request);
           if (previous) revoke(previous);
           // Bound personal-host memory use; signing in again rotates old sessions at the cap.
           if (sessions.size >= 128) {
@@ -223,9 +239,7 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
             if (oldest) revoke(oldest);
           }
           const id = token();
-          const timer = setTimeout(() => revoke(id), sessionLifetime);
-          timer.unref();
-          sessions.set(id, { email, expires: now() + sessionLifetime, sockets: new Set(), timer });
+          admit({ key: sessionKey(id), email, expires: now() + sessionLifetime });
           response.setHeader("Set-Cookie", [
             setCookie(loginCookie, "", 0, "None"),
             setCookie(sessionCookie, id, sessionLifetime / 1000, "Lax"),
@@ -247,8 +261,8 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
           deny(response);
           return true;
         }
-        const id = cookie(request, sessionCookie);
-        if (id) revoke(id);
+        const key = keyOf(request);
+        if (key) revoke(key);
         response.setHeader("Set-Cookie", [
           setCookie(sessionCookie, "", 0, "Lax"),
           setAccountCookie("", 0),
@@ -279,6 +293,8 @@ export function makeGoogleRemoteAccess(options: GoogleRemoteAccessOptions) {
       request.socket.once("close", () => session.sockets.delete(request.socket));
       return true;
     },
+    sessions: (): ReadonlyArray<RemoteSession> =>
+      Array.from(sessions, ([key, { email, expires }]) => ({ key, email, expires })),
     setAllowedEmails(emails: ReadonlyArray<string>) {
       allowed = new Set(emails.map((email) => email.toLowerCase()));
       for (const [id, session] of sessions) if (!allowed.has(session.email)) revoke(id);

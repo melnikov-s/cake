@@ -953,12 +953,15 @@ describe("ElectronLive client state", () => {
           onWindowClosed: () => {},
           allowProjectPath: () => Effect.void,
         });
-        expect(yield* electron.prepareToQuit()).toBe(false);
+        expect(yield* electron.prepareToQuit({ unattended: false })).toBe(false);
         yield* electron.closeWindow(1);
         expect(native.destroyed).toBe(false);
         expect(native.confirm).toHaveBeenCalledTimes(2);
+        // Nobody may be there to answer when Cake restarts itself.
+        expect(yield* electron.prepareToQuit({ unattended: true })).toBe(true);
+        expect(native.confirm).toHaveBeenCalledTimes(2);
         native.confirm.mockResolvedValue({ response: 1 });
-        expect(yield* electron.prepareToQuit()).toBe(true);
+        expect(yield* electron.prepareToQuit({ unattended: false })).toBe(true);
         yield* electron.closeWindow(1);
         expect(native.destroyed).toBe(true);
       }),

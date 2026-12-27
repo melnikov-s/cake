@@ -7,6 +7,7 @@ import {
 import { releaseConnectionResources } from "../domain/clients/clientConnectionResources";
 import { DesktopSharing } from "../services/electron/DesktopSharing";
 import { Electron } from "../services/electron/Electron";
+import { SourceUpdates } from "../services/electron/SourceUpdates";
 import { RendererRequestCoordinator } from "../services/renderer-requests/RendererRequestCoordinator";
 import { Browser } from "../services/browser/Browser";
 import { ProjectAccess } from "../services/projects/ProjectAccess";
@@ -54,6 +55,7 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
     Effect.gen(function* () {
       const sharing = yield* Effect.serviceOption(DesktopSharing);
       const browser = yield* Effect.serviceOption(Browser);
+      const updates = yield* Effect.serviceOption(SourceUpdates);
       const electron = yield* Electron;
       const rendererRequests = yield* RendererRequestCoordinator;
       const windowCloseRequests = yield* Queue.unbounded<number>();
@@ -178,7 +180,9 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
         readyToQuit = yield* shutdownDiagnostics.effect(
           "electron.prepareToQuit",
           undefined,
-          electron.prepareToQuit(),
+          electron.prepareToQuit({
+            unattended: Option.isSome(updates) && updates.value.restarting(),
+          }),
         );
         if (!readyToQuit) shutdownDiagnostics.finish("cancelled");
       }

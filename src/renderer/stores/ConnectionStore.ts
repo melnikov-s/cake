@@ -26,6 +26,8 @@ export class ConnectionStore<Props extends object = object> extends Store<Props>
   everConnected = false;
   online = true;
   signedOut = false;
+  /** Cake said that it restarts, so losing it is no problem yet. */
+  private restarting = false;
   private elapsed: "short" | "noticeable" | "long" = "short";
   private timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -47,6 +49,8 @@ export class ConnectionStore<Props extends object = object> extends Store<Props>
     if (status === "connected") return undefined;
     if (status === "signed-out")
       return { message: "You're signed out. Sign in to continue.", signIn: true };
+    if (this.restarting && status === "reconnecting" && this.elapsed !== "long")
+      return { message: "Updating Cake…" };
     if (this.elapsed === "short") return undefined;
     if (status === "offline")
       return { message: "You're offline. Cake reconnects when your connection is back." };
@@ -65,8 +69,13 @@ export class ConnectionStore<Props extends object = object> extends Store<Props>
       this.everConnected = true;
       this.signedOut = false;
       this.online = true;
+      this.restarting = false;
     }
     if (changed) this.waitQuietly();
+  }
+
+  expectRestart(expected: boolean) {
+    this.restarting = expected;
   }
 
   setOnline(online: boolean) {

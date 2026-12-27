@@ -54,6 +54,7 @@ import { installAutoMergeSmokeFixture } from "./auto-merge-smoke-fixture";
 import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics";
 import { bootstrapTiming } from "../services/diagnostics/bootstrap-timing";
 import { reportMainFailure } from "./report-main-failure";
+import { sourceLaunch } from "./source-launch";
 import { installProcessErrorHandlers } from "./process-errors";
 import { installParentProcessWatchdog } from "./parent-watchdog";
 import { hydrateShellPath } from "../services/electron/hydrateShellPath";
@@ -90,6 +91,7 @@ function startMain() {
   bootstrapTiming.mark("profileClaimedMs");
   const paths = resolveCakePaths({ piAgentDirectory: piAgentDirectory() });
   const selectedHost = loadDesktopHost(app.getPath("userData"));
+  const launch = sourceLaunch(app.isPackaged);
   const builtinIntegrations = builtinIntegrationSmokeFixture(process.env);
   const mainOptions = {
     application: app,
@@ -103,6 +105,7 @@ function startMain() {
     annotationMenuIconPath,
     chatMenuIconPath,
     ...(builtinIntegrations ? { builtinIntegrations } : null),
+    ...(launch ? { sourceLaunch: launch } : null),
     ...(process.env.CAKE_ELECTRON_SMOKE === "1" && process.env.CAKE_SMOKE_PROCESS_LIMITS
       ? { processLimits: JSON.parse(process.env.CAKE_SMOKE_PROCESS_LIMITS) }
       : null),

@@ -20,7 +20,8 @@ const run = (arguments_) =>
   });
 try {
   await run(["exec", "electron-vite", "build"]);
-  await run(["build:browser"]);
+  // Directly, because an update builds an exported checkout that has no validation queue.
+  await run(["exec", "vite", "build", "--config", "vite.browser.config.ts"]);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

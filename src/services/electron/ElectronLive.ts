@@ -594,14 +594,20 @@ const makeElectronService = (
   const prepareWindowClose = Effect.fn("Electron.prepareWindowClose")(function* (
     window: BrowserWindow,
     quitting: boolean,
+    unattended = false,
   ) {
     if (window.isDestroyed() || failedRenderers.has(connectionForWindow(window))) return true;
     return yield* lifecycle()
       .flushWindowState(connectionForWindow(window))
       .pipe(
         Effect.as(true),
-        Effect.catch((error) =>
-          Effect.tryPromise({
+        Effect.catch((error) => {
+          if (unattended)
+            return Effect.logWarning(
+              "Window state could not be saved before the restart",
+              error,
+            ).pipe(Effect.as(true));
+          return Effect.tryPromise({
             try: () =>
               dialog.showMessageBox(window, {
                 type: "warning",
@@ -622,8 +628,8 @@ const makeElectronService = (
                 Effect.as(false),
               ),
             ),
-          ),
-        ),
+          );
+        }),
       );
   });
 
@@ -928,9 +934,9 @@ const makeElectronService = (
         pendingCloses.delete(connectionId);
       }
     }),
-    prepareToQuit: Effect.fn("Electron.prepareToQuit")(function* () {
+    prepareToQuit: Effect.fn("Electron.prepareToQuit")(function* ({ unattended }) {
       for (const window of windows.values())
-        if (!(yield* prepareWindowClose(window, true))) return false;
+        if (!(yield* prepareWindowClose(window, true, unattended))) return false;
       return true;
     }),
     stop: Effect.fn("Electron.stop")(() =>

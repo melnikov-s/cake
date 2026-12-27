@@ -7,6 +7,8 @@ import { RendererRequestCoordinator } from "../../services/renderer-requests/Ren
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { getState, observeState } from "../../domain/application/application";
 import * as widgetAttachments from "../../domain/widgets/widgetAttachments";
+import * as sourceUpdates from "../../domain/application/sourceUpdates";
+import { cakeBuildId } from "../protocol/BackendConnectionRpc";
 import { AgentAvailability } from "../../services/pi/AgentAvailability";
 import {
   ApplicationRpc,
@@ -48,6 +50,16 @@ export const applicationStateHandlers = ApplicationRpc.of({
   "application.observeState": () => Stream.unwrap(observeState()),
   "application.observeAgentAvailability": () =>
     Stream.unwrap(Effect.map(AgentAvailability, (availability) => availability.changes())),
+  "application.observeSourceUpdate": () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const { connectionId } = yield* RendererConnection;
+        return (yield* sourceUpdates.observe(connectionId)).pipe(
+          Stream.map((update) => ({ ...update, buildId: cakeBuildId })),
+        );
+      }),
+    ),
+  "application.startSourceUpdate": () => sourceUpdates.start(),
   "application.attachWidget": (input) =>
     widgetAttachments.attach(input).pipe(Effect.asVoid, mutationError),
   "application.setWidgetAttachmentHidden": ({ id, hidden }) =>

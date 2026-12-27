@@ -10,6 +10,7 @@ import {
   ResourceIncidentReport,
   ResourceUse,
 } from "../../contracts/application/resource-use";
+import { SourceUpdate } from "../../contracts/application/source-update";
 import { ClientReport } from "../../contracts/diagnostics/client-report";
 import { WindowControlResponse } from "../../contracts/application/window-control";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -55,6 +56,12 @@ export const ApplicationRpc = RpcGroup.make(
     success: AgentAvailabilitySnapshot,
     stream: true,
   }),
+  Rpc.make("application.observeSourceUpdate", {
+    // A page compares the build with the one it first connected to, and loads a new one.
+    success: Schema.Struct({ ...SourceUpdate.fields, buildId: Schema.String }),
+    stream: true,
+  }),
+  Rpc.make("application.startSourceUpdate", { success: Schema.Void }),
   Rpc.make("application.attachWidget", {
     payload: widgetAttachmentContracts[0].inputSchema,
     success: Schema.Void,

@@ -22,7 +22,12 @@ import { isPhoneLayout } from "./lib/phone-layout";
 import { BrowserHistoryStore } from "./stores/BrowserHistoryStore";
 import { decodeVisit, placeMemory } from "./persistence/place-memory";
 import { signInAddress } from "../contracts/application/page-address";
-import { observeModels, observeAgentAvailability, observeApplicationState } from "./observers";
+import {
+  observeModels,
+  observeAgentAvailability,
+  observeApplicationState,
+  observeSourceUpdate,
+} from "./observers";
 import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
 import { observeSavedDrafts } from "./observers/saved-drafts";
@@ -197,6 +202,14 @@ const stopPersistence = onSnapshot(rootStore, persist);
 const stopModels = observeModels(runtime, projection, rootStore);
 const stopApplicationState = observeApplicationState(runtime, rootStore);
 const stopAgentAvailability = observeAgentAvailability(runtime, rootStore);
+const stopSourceUpdate = observeSourceUpdate(runtime, rootStore, () => {
+  history.remember();
+  persist();
+  window.location.reload();
+});
+const stopExpectingRestart = effect(() =>
+  connection.expectRestart(rootStore.sourceUpdateStore.restarting),
+);
 const stopApplicationEvents = observeApplicationEvents(runtime, rootStore, "browser");
 const stopArtifactEvents = observeArtifactEvents(runtime, rootStore);
 const stopTerminalEvents = observeTerminalEvents(runtime, rootStore);
@@ -285,6 +298,8 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopModels();
     stopApplicationState();
     stopAgentAvailability();
+    stopSourceUpdate();
+    stopExpectingRestart();
     stopApplicationEvents();
     stopArtifactEvents();
     stopTerminalEvents();

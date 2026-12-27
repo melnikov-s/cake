@@ -50,6 +50,18 @@ export const DesktopSharingState = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
 });
 export interface DesktopSharingState extends Schema.Schema.Type<typeof DesktopSharingState> {}
+const RemoteSession = Schema.Struct({
+  key: Schema.String,
+  email: Schema.String,
+  expires: Schema.Number,
+});
+export interface RemoteSession extends Schema.Schema.Type<typeof RemoteSession> {}
+/** Lets the next Cake go on sharing after a restart, for the same browsers. */
+export const DesktopSharingHandoff = Schema.Struct({
+  port: Schema.Number,
+  sessions: Schema.Array(RemoteSession),
+});
+export interface DesktopSharingHandoff extends Schema.Schema.Type<typeof DesktopSharingHandoff> {}
 export class DesktopSharingError extends Schema.TaggedError<DesktopSharingError>()(
   "DesktopSharingError",
   { message: Schema.String },

@@ -226,6 +226,23 @@ it.live(
     }),
 );
 
+it.live("keeps a sign-in across the restart that updates Cake, until it expires", () =>
+  Effect.gen(function* () {
+    const before = yield* setup();
+    const cookie = yield* before.signIn();
+    const sessions = before.auth.sessions();
+    // What is handed over can't be used as a cookie.
+    expect(JSON.stringify(sessions)).not.toContain(cookie.split("=")[1]);
+    const after = yield* setup({ sessions });
+    expect((yield* after.send("/", { cookie })).body).toContain("Private Cake");
+    expect((yield* after.send("/assets/app.js")).status).toBe(401);
+    after.advance(7 * 24 * 60 * 60 * 1000);
+    expect((yield* after.send("/assets/app.js", { cookie })).status).toBe(401);
+    const removed = yield* setup({ sessions, allowedEmails: ["other@gmail.com"] });
+    expect((yield* removed.send("/assets/app.js", { cookie })).status).toBe(401);
+  }),
+);
+
 it.live("comes back to the page that was asked for, and only to a page of this app", () =>
   Effect.gen(function* () {
     const f = yield* setup();

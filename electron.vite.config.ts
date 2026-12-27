@@ -6,10 +6,13 @@ import { rStateTreeInspector } from "r-state-tree/devtools/vite";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
 import { standardDecorators } from "./scripts/vite-standard-decorators";
-import { buildIdentity } from "./scripts/build-identity.mjs";
-import { buildNativeAssets } from "./scripts/native-build-mode.mjs";
+import { buildIdentity, sourceCommit } from "./scripts/build-identity.mjs";
+import { buildNativeAssets, nativeBuildMode } from "./scripts/native-build-mode.mjs";
 
 const buildDefine = { __CAKE_BUILD_ID__: JSON.stringify(buildIdentity()) };
+
+// Read before the sources: a commit made during the build then still counts as newer.
+const commit = sourceCommit();
 
 const manualReload = process.env.CAKE_MANUAL_RELOAD === "1";
 
@@ -18,6 +21,17 @@ export default defineConfig({
     define: buildDefine,
     plugins: [
       externalizeDepsPlugin(),
+      {
+        name: "cake-source-build",
+        generateBundle() {
+          if (commit)
+            this.emitFile({
+              type: "asset",
+              fileName: "source-build.json",
+              source: JSON.stringify({ commit, mode: nativeBuildMode() }),
+            });
+        },
+      },
       {
         name: "cake-native-speech",
         async writeBundle(options) {

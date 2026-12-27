@@ -8,7 +8,7 @@ import { makeSpeechOutputDiagnosticsLive } from "../services/speech/SpeechOutput
 import { makeSpeechOutputStorageLive } from "../services/speech/SpeechOutputStorageLive";
 import { speechKeyEncryption } from "./speech-key-encryption";
 import { BootstrapLive } from "./BootstrapLive";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import type { CakePaths } from "../config/CakePaths";
 import * as keepAwake from "../domain/desktop/keepAwake";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
@@ -19,6 +19,8 @@ import { BrowserLive } from "../services/browser/BrowserLive";
 import { makeDictationLive } from "../services/dictation/DictationLive";
 import { makeElectronLive } from "../services/electron/ElectronLive";
 import { makeSleepBlockerLive } from "../services/electron/SleepBlockerLive";
+import { DesktopSharing } from "../services/electron/DesktopSharing";
+import { SourceUpdates } from "../services/electron/SourceUpdates";
 import { makeDesktopHostLive } from "../services/electron/DesktopHostLive";
 import { makeDesktopSharingLive } from "../layers/DesktopSharingLive";
 import { makeElectronProcesses } from "../services/electron/electron-processes";
@@ -26,6 +28,9 @@ import { NativeAttachmentsLive } from "../services/filesystem/NativeAttachmentsL
 import { makeWindowStateStorageLive } from "../services/storage/WindowStateStorage";
 import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
 import { RenderedWidgetCaptureLive } from "../services/widgets/RenderedWidgetCaptureLive";
+import { makeSourceUpdatesLive } from "../layers/SourceUpdatesLive";
+import { makeSourceBuildsLive } from "../services/source-builds/SourceBuildsLive";
+import type { SourceLaunch } from "./source-launch";
 import { makeBackendLive, type BackendLiveOptions } from "../backend/BackendLive";
 
 export interface MainLiveOptions extends Pick<
@@ -40,6 +45,8 @@ export interface MainLiveOptions extends Pick<
   readonly annotationMenuIconPath: string;
   readonly chatMenuIconPath: string;
   readonly homeDirectory?: string;
+  /** Set when Cake runs from a source checkout and can restart into a newer build of it. */
+  readonly sourceLaunch?: SourceLaunch;
 }
 
 /** One backend, native host capabilities, and the host-supplied IPC endpoint. */
@@ -98,15 +105,38 @@ export const makeMainLive = (options: MainLiveOptions) => {
       ),
     );
   });
+  const { sourceLaunch } = options;
+  const UpdatesLive = sourceLaunch
+    ? makeSourceUpdatesLive({
+        ...sourceLaunch,
+        quit: () => options.application.quit(),
+        abandon: (reason) => {
+          console.error(`[cake.main] ${reason}`);
+          options.application.exit(1);
+        },
+      }).pipe(
+        Layer.provide(makeSourceBuildsLive(sourceLaunch).pipe(Layer.provide(BootstrapLive))),
+        Layer.provide(BackendLive),
+      )
+    : Layer.empty;
+  // Browsers get the services that sharing is built with.
   const SharingLive = makeDesktopSharingLive(
     { homeDirectory, cakeChat },
     join(import.meta.dirname, "../browser"),
     options.userData,
-  ).pipe(Layer.provide(BackendLive));
+  ).pipe(Layer.provide(Layer.merge(BackendLive, UpdatesLive)));
+  const SettledUpdateLive = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const updates = yield* Effect.serviceOption(SourceUpdates);
+      if (Option.isSome(updates))
+        yield* updates.value.settle(yield* DesktopSharing).pipe(Effect.forkScoped);
+    }),
+  ).pipe(Layer.provide(Layer.merge(SharingLive, UpdatesLive)));
   const HostLive = Layer.suspend(() =>
     Layer.mergeAll(
       BackendLive,
       SharingLive,
+      UpdatesLive,
       makeDesktopHostLive(options.application, options.userData, { kind: "local" }),
     ),
   );
@@ -119,5 +149,5 @@ export const makeMainLive = (options: MainLiveOptions) => {
     Layer.provide(ProtocolLive),
     Layer.provide(HostLive),
   );
-  return Layer.mergeAll(HostLive, RpcLive, SleepPreventionLive);
+  return Layer.mergeAll(HostLive, RpcLive, SleepPreventionLive, SettledUpdateLive);
 };

@@ -1,9 +1,10 @@
 import { app, BrowserWindow, clipboard, dialog } from "electron";
+import { startsUpdate } from "./source-launch";
 
 /** Await acknowledgment before main tears down the runtime and exits. */
 export async function reportMainFailure(details: string) {
-  // Unattended test instances must exit instead of blocking on (and surfacing) a modal dialog.
-  if (process.env.CAKE_ELECTRON_SMOKE === "1") {
+  // Unattended test instances and updates must exit instead of blocking on (and surfacing) a modal dialog.
+  if (process.env.CAKE_ELECTRON_SMOKE === "1" || startsUpdate()) {
     console.error("[cake.main] Fatal error", details);
     return;
   }

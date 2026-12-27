@@ -91,7 +91,7 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
         ) : (
           <Callout variant="warning">
             Anyone who can connect has full host access. Use only a trusted private network or
-            authenticated HTTPS proxy. Sharing stays off at launch.
+            authenticated HTTPS proxy. Sharing turns off when Cake quits, except to update.
           </Callout>
         )}
         {sharing.qrUrl ? (

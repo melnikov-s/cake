@@ -1,4 +1,5 @@
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
+import type { InterruptedWork } from "../../contracts/application/source-update";
 import {
   cakeChatSideChatParentId,
   isCakeChatSessionId,
@@ -40,16 +41,12 @@ const workerActive = ({ status }: SubagentHandleState) =>
 
 /**
  * The one definition of work in progress. Every kind of agent work opens a session, so a new kind
- * counts without being named here. Work belongs to the project it runs in and to the projects of
- * the conversations it works for: a Project Chat's web researcher runs in no project at all.
+ * counts without being named here.
  */
-export const runningWork = Effect.fn("Projects.runningWork")(function* () {
-  const { projects } = (yield* ApplicationState).snapshot();
+const workingSessions = Effect.fn("Projects.workingSessions")(function* () {
   const { handles } = yield* SubscriptionRef.get((yield* SubagentCoordinator).state);
   const live = yield* (yield* CakeSessionRuntimes).liveSessions();
   const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();
-  const worktrees = yield* (yield* ManagedWorktrees).records();
-
   const conversations = new Map<string, Conversation>();
   for (const { sessionId, workingDirectory, ...session } of live)
     conversations.set(sessionId, { ...session, directory: workingDirectory });
@@ -65,6 +62,29 @@ export const runningWork = Effect.fn("Projects.runningWork")(function* () {
     });
   }
 
+  const waiting = new Set(waits.map(({ sessionId }) => sessionId));
+  const sessionIds = new Set<string>();
+  for (const [worker, { working }] of conversations) {
+    if (!working || waiting.has(worker)) continue;
+    let sessionId: string | undefined = worker;
+    while (sessionId && !sessionIds.has(sessionId)) {
+      sessionIds.add(sessionId);
+      sessionId =
+        conversations.get(sessionId)?.ownerSessionId ?? cakeChatSideChatParentId(sessionId);
+    }
+  }
+  return { live, conversations, sessionIds };
+});
+
+/**
+ * Work belongs to the project it runs in and to the projects of the conversations it works for: a
+ * Project Chat's web researcher runs in no project at all.
+ */
+export const runningWork = Effect.fn("Projects.runningWork")(function* () {
+  const { projects } = (yield* ApplicationState).snapshot();
+  const worktrees = yield* (yield* ManagedWorktrees).records();
+  const { live, conversations, sessionIds } = yield* workingSessions();
+
   const registered = new Set(projects.map(({ path }) => path));
   const projectOfWorktree = new Map(
     worktrees.map(({ worktreePath, projectPath }) => [worktreePath, projectPath]),
@@ -78,19 +98,10 @@ export const runningWork = Effect.fn("Projects.runningWork")(function* () {
     return project && registered.has(project) ? project : undefined;
   };
 
-  const waiting = new Set(waits.map(({ sessionId }) => sessionId));
   const projectPaths = new Set<string>();
-  const sessionIds = new Set<string>();
-  for (const [worker, { working }] of conversations) {
-    if (!working || waiting.has(worker)) continue;
-    let sessionId: string | undefined = worker;
-    while (sessionId && !sessionIds.has(sessionId)) {
-      sessionIds.add(sessionId);
-      const project = projectOf(sessionId);
-      if (project) projectPaths.add(project);
-      sessionId =
-        conversations.get(sessionId)?.ownerSessionId ?? cakeChatSideChatParentId(sessionId);
-    }
+  for (const sessionId of sessionIds) {
+    const project = projectOf(sessionId);
+    if (project) projectPaths.add(project);
   }
   const events = live.flatMap(({ sessionId, backgroundCommand, lastEventAt }) =>
     sessionIds.has(sessionId) || backgroundCommand ? [lastEventAt] : [],
@@ -136,6 +147,22 @@ export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(funct
       (left, right) =>
         sameStrings(left.projectPaths, right.projectPaths) &&
         sameStrings(left.sessionIds, right.sessionIds),
+    ),
+  );
+});
+
+/** What a restart of Cake interrupts right now. */
+export const observeInterruptedWork = Effect.fn("Projects.observeInterruptedWork")(function* () {
+  return (yield* runningWorkChanges()).pipe(
+    Stream.mapEffect(() =>
+      Effect.map(workingSessions(), ({ live, sessionIds }): InterruptedWork => ({
+        sessions: sessionIds.size,
+        backgroundCommands: live.filter(({ backgroundCommand }) => backgroundCommand).length,
+      })),
+    ),
+    Stream.changesWith(
+      (left, right) =>
+        left.sessions === right.sessions && left.backgroundCommands === right.backgroundCommands,
     ),
   );
 });

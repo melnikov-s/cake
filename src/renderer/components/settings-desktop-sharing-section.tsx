@@ -121,9 +121,10 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         )}
       </SettingsGroup>
       <p className="px-0.5 text-xs text-muted-foreground">
-        Sharing stays off at launch. Approved accounts have full host access, including agent
-        execution. Funnel is public: require Google sign-in before exposing this listener. Without
-        Google sign-in, use only a private network or an independently authenticated proxy.
+        Sharing turns off when Cake quits, except to update. Approved accounts have full host
+        access, including agent execution. Funnel is public: require Google sign-in before exposing
+        this listener. Without Google sign-in, use only a private network or an independently
+        authenticated proxy.
       </p>
       {(sharing.error ?? sharing.state?.error) && (
         <Callout variant="error">{sharing.error ?? sharing.state?.error}</Callout>

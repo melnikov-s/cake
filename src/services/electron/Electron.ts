@@ -127,7 +127,8 @@ export interface ElectronService {
   /** Brings the application window forward, recreating it when every window has been closed. */
   readonly focusOrCreateWindow: () => Effect.Effect<void>;
   /** Flush presentation state while the renderer transport is still running. */
-  readonly prepareToQuit: () => Effect.Effect<boolean>;
+  /** `unattended`: quit without asking when the window state could not be saved. */
+  readonly prepareToQuit: (options: { readonly unattended: boolean }) => Effect.Effect<boolean>;
   readonly closeWindow: (connectionId: number) => Effect.Effect<void>;
   readonly stop: () => Effect.Effect<void>;
   readonly requireRendererConnection: (connectionId: number) => WebContents;

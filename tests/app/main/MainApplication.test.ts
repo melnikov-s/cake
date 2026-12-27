@@ -53,7 +53,7 @@ class TestApplication extends EventEmitter {
 const testLayer = (input?: {
   readonly keepsProcessAlive?: () => boolean;
   readonly stop?: () => void;
-  readonly prepareToQuit?: () => Effect.Effect<boolean>;
+  readonly prepareToQuit?: (options: { readonly unattended: boolean }) => Effect.Effect<boolean>;
   readonly closeWindow?: (connectionId: number) => Effect.Effect<void>;
   readonly start?: (lifecycle: ElectronWindowLifecycle) => void;
   readonly focusOrCreateWindow?: () => void;
@@ -65,7 +65,10 @@ const testLayer = (input?: {
 }) => {
   const state = defaultApplicationState();
   return Layer.mergeAll(
-    Layer.mock(DesktopSharing, { keepsProcessAlive: input?.keepsProcessAlive ?? (() => false) }),
+    Layer.mock(DesktopSharing, {
+      keepsProcessAlive: input?.keepsProcessAlive ?? (() => false),
+      handoff: () => undefined,
+    }),
     fakeApplicationState({
       snapshot: () => state,
     }),

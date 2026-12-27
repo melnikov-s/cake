@@ -30,6 +30,7 @@ const deliveries = {
   "application.reportProblem": "routine",
   "application.respondWindowControl": "routine",
   "application.setWidgetAttachmentHidden": "action",
+  "application.startSourceUpdate": "action",
   "artifacts.boardBody": "read",
   "artifacts.boardEntries": "read",
   "artifacts.boardReceipts": "read",

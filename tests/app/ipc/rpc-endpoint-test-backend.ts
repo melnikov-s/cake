@@ -68,7 +68,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   ClientConnectionsLive,
   ClientReports.layer.pipe(Layer.provide(ClientConnectionsLive)),
   Layer.mock(DesktopHost, { current: () => ({ kind: "local" }) }),
-  Layer.mock(DesktopSharing, { keepsProcessAlive: () => false }),
+  Layer.mock(DesktopSharing, { keepsProcessAlive: () => false, handoff: () => undefined }),
   Layer.mock(Dictation, {}),
   Layer.mock(AgentAvailability, {}),
   Layer.mock(ActivityHistory, { record: () => {} }),

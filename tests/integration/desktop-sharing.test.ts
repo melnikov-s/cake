@@ -310,6 +310,28 @@ it.live(
     }).pipe(Effect.scoped),
 );
 
+it.live("a restart that updates Cake shares again at the same address", () =>
+  Effect.gen(function* () {
+    const { backend, sharing, assets, closeHost } = yield* setup();
+    expect(sharing.handoff()).toBeUndefined();
+    const serving = yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
+    const handoff = sharing.handoff();
+    assert.ok(handoff);
+    yield* closeHost();
+    const recreated = yield* Layer.build(
+      makeDesktopSharingLive(configuration, assets, join(assets, "user-data")).pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+      ),
+    ).pipe(Effect.provideContext(backend.context));
+    const next = Context.get(recreated, DesktopSharing);
+    yield* next.resume(handoff);
+    // The port was chosen for one run, so it is reused and still not saved.
+    expect(yield* next.changes().pipe(Stream.runHead)).toMatchObject({
+      value: { status: "serving", url: serving.url, preferences: { port: 0 } },
+    });
+  }).pipe(Effect.scoped),
+);
+
 it.live(
   "enable_desktop_serving_during_active_turn; disable_preserves_local_work_and_reenable",
   () =>

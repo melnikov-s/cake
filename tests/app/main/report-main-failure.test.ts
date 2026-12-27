@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { reportMainFailure } from "../../../src/main/report-main-failure";
+import { readSourceLaunch } from "../../../src/main/source-launch";
 
 const native = vi.hoisted(() => ({
   whenReady: vi.fn(async () => {}),
@@ -67,4 +68,25 @@ it("logs instead of opening a modal dialog in unattended smoke instances", async
   expect(native.showMessageBox).not.toHaveBeenCalled();
   expect(error).toHaveBeenCalledWith("[cake.main] Fatal error", "Startup failed");
   error.mockRestore();
+});
+
+it("does not wait at a dialog when an update can't start, so that the launcher can go back", async () => {
+  const process = {
+    env: {
+      CAKE_SOURCE_LAUNCH: JSON.stringify({
+        root: "/cake",
+        builds: "/builds",
+        directory: "/builds/new",
+        trial: true,
+      }),
+    },
+    send: () => true,
+  };
+  readSourceLaunch(process as unknown as NodeJS.Process, "/missing");
+  try {
+    await reportMainFailure("Backend failed");
+    expect(native.showMessageBox).not.toHaveBeenCalled();
+  } finally {
+    readSourceLaunch({ env: {} } as NodeJS.Process, "/missing");
+  }
 });

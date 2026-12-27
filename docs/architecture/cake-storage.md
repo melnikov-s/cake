@@ -47,6 +47,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   └── global-chat/
 │       ├── coordinator.sqlite     # Old Pi Durable history; imported once, never written
 │       └── scratch/               # Neutral working directory for Cake Chat read/bash
+├── source-builds/<checkout>/      # Builds that Cake made of its checkout; see docs/development/source-updates.md
 ├── logs/
 │   └── worktrees/                 # <worktree name>.log: output of configured lifecycle commands
 └── cache/

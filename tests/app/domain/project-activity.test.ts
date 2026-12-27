@@ -8,6 +8,7 @@ import {
 import type { InterviewRecord } from "../../../src/contracts/interviews/interview";
 import type { SubagentTaskInput } from "../../../src/contracts/subagents/subagent-data";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { observeInterruptedWork } from "../../../src/domain/projects/projectActivity";
 import * as subagentInputs from "../../../src/domain/subagents/subagentInputs";
 import * as subagentLifetime from "../../../src/domain/subagents/subagentLifetime";
 import * as subagents from "../../../src/domain/subagents/subagents";
@@ -349,5 +350,26 @@ it.live("shows work again after a restart, and nothing that ended before it", ()
       second.turns.get(running)?.resolve();
       expect(yield* shows()).toEqual([]);
     }).pipe(Effect.provide(second.layer));
+  }),
+);
+
+it.live("counts the sessions that a restart of Cake interrupts", () =>
+  Effect.gen(function* () {
+    const harness = makeRunningWorkHarness();
+    yield* Effect.gen(function* () {
+      const counts = yield* Queue.unbounded<number>();
+      yield* (yield* observeInterruptedWork()).pipe(
+        Stream.runForEach(({ sessions }) => Queue.offer(counts, sessions)),
+        Effect.forkScoped,
+      );
+      const next = Queue.take(counts).pipe(Effect.timeout("2 seconds"));
+      expect(yield* next).toBe(0);
+      yield* work(session);
+      expect(yield* next).toBe(1);
+      yield* work(other);
+      expect(yield* next).toBe(2);
+      harness.turns.get("session")?.resolve();
+      expect(yield* next).toBe(1);
+    }).pipe(Effect.provide(harness.layer));
   }),
 );

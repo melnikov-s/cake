@@ -1,0 +1,32 @@
+# Updating Cake from its checkout
+
+A Cake that `pnpm start` or `pnpm build:start` runs from a checkout can update itself. When the checked-out branch has commits that the running build doesn't, an icon appears: in the project rail on desktop, next to the menu button on phones. A click builds the latest commit and restarts Cake into it. Nothing is fetched, pulled or pushed, and uncommitted changes are not part of the build.
+
+Only the user starts an update. No agent tool does, and agents must not click the icon.
+
+The icon never appears in a packaged app, in `pnpm dev`, in the headless server, or in a window that is connected to another computer's Cake.
+
+## The launcher
+
+[`scripts/start-snapshot.mjs`](../../scripts/start-snapshot.mjs) stays alive for as long as Cake runs. [`superviseCake`](../../scripts/source-launcher.mjs) in it starts one build after another:
+
+- Cake sends `cake:restart` with the next build's directory and quits. The launcher starts that build.
+- The new build sends `cake:started` once recovery is done, sharing is on again and its window works. If it exits with an error before that, or needs more than two minutes, the previous build starts again and shows the reason.
+- A new build that exits with code 0 was quit by the user.
+
+The two sides may be of different versions, so keep these messages and the `CAKE_SOURCE_LAUNCH` variable compatible. A change to the launcher itself takes effect the next time the user starts Cake.
+
+## Builds
+
+Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, with its own `node_modules` from that commit's lockfile. The checkout's `out/` and `node_modules` are never touched, and the build does not enter the validation queue. A build that has started replaces the earlier ones, and `installed.json` names it. The next `pnpm start` uses it unless `out/` has the same commit, a later one or one from another branch.
+
+`update.log` in the same directory has the output of the last step.
+
+`out/main/source-build.json` records a build's commit. An `out/` from before it existed offers no updates.
+
+## Restarting
+
+- Agents' turns are recovered as after any other restart, see [restart recovery](../architecture/cake-storage.md#primary-session-restart-recovery). Background commands and terminals end.
+- Browser sharing comes back at the same port with the same Google sign-ins. The launcher passes them on in memory, as hashes. After an ordinary start sharing is off, as before.
+- A browser page reloads once when another build answers it.
+- Going back to the previous build does not undo changes that the new one made to saved data. Storage that refuses data of a newer version stays unavailable until an update succeeds.
