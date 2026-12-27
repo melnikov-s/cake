@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
-import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import { messageReference } from "../../contracts/conversations/message-reference";
+import {
+  CAKE_CHAT_SESSION_ID,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
+import { sessionLink } from "../../contracts/conversations/message-reference";
+import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
 import type { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
 import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { runningTodoParts } from "../lib/transcript-task-sections";
@@ -64,6 +68,26 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
   }, []);
   const revision = todos.sharedFocusRevision;
   const streaming = store.streaming;
+  // Follow a question we watched leave this to-do while it was being answered.
+  // Opening focus during an unrelated turn must not pull the user back out.
+  const answering = useRef<string | undefined>(undefined);
+  const question = store.parts.findLast(
+    (part) =>
+      part.kind === "text" && part.role === "user" && !part.queuedInput && !part.pendingIncoming,
+  );
+  const questionId = question?.id;
+  const questionTodo = question?.kind === "text" ? question.taskTodoId : undefined;
+  useLayoutEffect(() => {
+    if (
+      visible &&
+      answering.current === questionId &&
+      questionId &&
+      questionTodo !== undefined &&
+      questionTodo !== todo.id
+    )
+      todos.clearFocus();
+    answering.current = visible && streaming && questionTodo === todo.id ? questionId : undefined;
+  }, [questionId, questionTodo, streaming, todo.id, todos, visible]);
   const reportedError = errorOverride ?? store.error;
   const errorKey = reportedError?.message ? footerNoticeKey(reportedError) : undefined;
   useEffect(() => store.observeFooterNotice(errorKey), [store, errorKey]);
@@ -259,10 +283,20 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
               No messages yet for this to-do.
             </p>
           )}
-          {ranges.map(({ id, sessionId, parts }) => {
-            const source = sessionId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat";
+          {ranges.map(({ id, sessionId, sourceTitle, parts }) => {
+            const source =
+              sourceTitle ??
+              (sessionId === CAKE_CHAT_SESSION_ID
+                ? "Cake Chat"
+                : isProjectChatSessionId(sessionId)
+                  ? "Project Chat"
+                  : "Session");
+            const worker = sessionId.startsWith("cake://subagent/")
+              ? parseSubagentLink(sessionId)
+              : undefined;
             const remote = sessionId !== store.id;
             const linked = parts.find((part) => part.kind === "text" && part.entryId);
+            const entryId = linked?.kind === "text" ? linked.entryId : undefined;
             const sourceBehavior: CanonicalTranscriptBehavior = remote
               ? {
                   store,
@@ -287,9 +321,13 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
                 className="min-w-0"
               >
                 <header className="mx-auto mb-2 w-full max-w-3xl border-t border-hairline pt-2 text-xs text-muted-foreground">
-                  {linked?.kind === "text" && linked.entryId ? (
+                  {entryId || sourceTitle ? (
                     <MarkdownLink
-                      href={messageReference(sessionId, linked.entryId)}
+                      href={
+                        worker
+                          ? subagentLink(worker.parentSessionId, worker.handleId, entryId)
+                          : sessionLink(sessionId, entryId)
+                      }
                       presentation="text"
                       showSessionPurpose={false}
                     >

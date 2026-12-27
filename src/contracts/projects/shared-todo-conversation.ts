@@ -5,6 +5,7 @@ import { uiPartSchema } from "../conversations/session-contract";
 const SharedTodoMessages = Schema.Struct({
   id: Schema.String,
   sessionId: Schema.String,
+  sourceTitle: Schema.optionalKey(Schema.String),
   parts: Schema.Array(uiPartSchema),
 });
 

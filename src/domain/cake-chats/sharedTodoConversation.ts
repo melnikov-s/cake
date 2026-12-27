@@ -119,11 +119,17 @@ export const focus = Effect.fn("SharedTodo.focus")(function* (
   const linkedRefs = yield* focusLinkedSources(scope, match.todo);
   // Reading the links takes time, in which access can end.
   if (!(yield* findSharedTodo(caller, id, scope))) return yield* denied();
-  const ranges: { id: string; sessionId: string; parts: UiPart[] }[] = [];
+  const ranges: { id: string; sessionId: string; sourceTitle?: string; parts: UiPart[] }[] = [];
   for (const message of page.messages) {
     const last = ranges.at(-1);
     if (last?.sessionId === message.chatId) last.parts.push(savedRow(message));
-    else ranges.push({ id: message.key, sessionId: message.chatId, parts: [savedRow(message)] });
+    else
+      ranges.push({
+        id: message.key,
+        sessionId: message.chatId,
+        ...(message.sourceTitle ? { sourceTitle: message.sourceTitle } : null),
+        parts: [savedRow(message)],
+      });
   }
   return { ranges, before: page.before ?? null, linkedRefs };
 });
