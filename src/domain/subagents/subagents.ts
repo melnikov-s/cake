@@ -16,7 +16,12 @@ import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import { type SubagentParentRuntime, prepareTasks } from "./subagentTaskPreparation";
 import { refuseLookup, requireHandle } from "./subagentHandleState";
 import { resumeLookup } from "./memoryLookups";
-import { jsonValue, parentResult, deliverCompletion } from "./subagentCompletion";
+import {
+  jsonValue,
+  parentResult,
+  deliverCompletion,
+  claimWaitedCompletion,
+} from "./subagentCompletion";
 import { startPrepared } from "./subagentExecution";
 import { close } from "./subagentLifetime";
 
@@ -220,5 +225,7 @@ export const wait = Effect.fn("Subagents.wait")(function* (
     ),
   );
   if (observer) yield* Fiber.interrupt(observer);
-  return jsonValue(parentResult(handle, completed));
+  const result = jsonValue(parentResult(handle, completed));
+  if (!registered) yield* claimWaitedCompletion(handle, completed);
+  return result;
 });

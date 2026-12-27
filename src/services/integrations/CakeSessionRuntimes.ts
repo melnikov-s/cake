@@ -43,6 +43,7 @@ import type { ConversationResponseMode } from "../../contracts/conversations/res
 import type { PiTurnResult } from "../../contracts/pi/turn-result-data";
 import type { ScheduledInputReceipt } from "../../contracts/scheduled-messages/scheduled-input-receipt";
 import { sharedRunField } from "../../contracts/conversations/shared-run";
+import type { SessionDialogue } from "./dialogue";
 import type { PresentationEvent } from "./projection";
 import type { SendStep } from "./send-step";
 
@@ -138,8 +139,12 @@ export interface CakeSessionRuntimeAcquireOptions {
   };
   readonly runtime: Omit<
     CakeSessionRuntimeSetup,
-    "onEvent" | "onTurnResult" | "onInitialTranscriptPersisted"
+    "onEvent" | "onTurnResult" | "onInitialTranscriptPersisted" | "onDialogue"
   >;
+  readonly dialogue?: {
+    readonly projectChatId: string;
+    readonly capture: (batch: SessionDialogue) => Effect.Effect<void>;
+  };
   /** The session this one works for, such as a side chat's parent. Its work also counts as theirs. */
   readonly ownerSessionId?: string;
   /** Activates this candidate only when constructing the shared runtime, never on a cache hit. */

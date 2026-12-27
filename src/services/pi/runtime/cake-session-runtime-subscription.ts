@@ -13,6 +13,8 @@ import {
   turnStopEntryType,
   userMessagePresentationEntryType,
 } from "./session-projection";
+import { visibleTaskAttributionContent } from "./task-attribution-presentation";
+import { withoutVoiceMarkers } from "../../integrations/voice-guidance";
 import { textFromContent } from "./tool-projection";
 import { recoveryInputEntryType } from "./restart-recovery";
 import type { installPiTranscriptTopics } from "./pi-transcript-topics";
@@ -50,6 +52,9 @@ export function createCakeSessionRuntimeSubscription(input: {
         .findLast((entry) => entry.type === "message" && entry.message === message)?.id,
     () => session.model,
   );
+  // Pi calls listeners immediately before appending. Resolve the exact original after
+  // that append, not a projected streaming part or a replayed history snapshot.
+  let dialogueTurnId: string | undefined;
   const unsubscribe = session.subscribe((event) => {
     if (input.isDisposed()) return;
     captureTurnResult(event);
@@ -97,15 +102,18 @@ export function createCakeSessionRuntimeSubscription(input: {
         options.onInitialTranscriptPersisted?.();
       });
     }
+    let origin: ReturnType<typeof turnController.internalInput>;
     if (event.type === "message_end" && event.message.role === "user") {
       const content = textFromContent(event.message.content);
       const internal = turnController.internalInput(content);
+      origin = internal;
       if (internal)
         session.sessionManager.appendCustomEntry(internalInputEntryType, {
           timestamp: event.message.timestamp,
           origin: internal,
         });
       const consumedTurnId = turnController.consumeUserMessage(content);
+      dialogueTurnId = consumedTurnId;
       if (consumedTurnId && !options.ephemeral)
         session.sessionManager.appendCustomEntry(recoveryInputEntryType, {
           turnId: consumedTurnId,
@@ -136,7 +144,53 @@ export function createCakeSessionRuntimeSubscription(input: {
           automaticTitle,
         );
     }
-    if (event.type === "agent_settled") input.topics?.settled();
+    if (event.type === "message_end" && options.onDialogue) {
+      const message = event.message;
+      if (message.role === "user" || message.role === "assistant") {
+        const turnId = dialogueTurnId ?? turnController.executingTurnIds().at(-1);
+        const internal = origin;
+        queueMicrotask(() => {
+          const manager = session.sessionManager;
+          let entry = manager.getLeafEntry();
+          while (entry?.type === "custom" && entry.parentId)
+            entry = manager.getEntry(entry.parentId);
+          if (entry?.type !== "message" || entry.message !== message) return;
+          const title = manager.getSessionName();
+          const text =
+            message.role === "assistant"
+              ? withoutVoiceMarkers(
+                  textFromContent(
+                    visibleTaskAttributionContent(
+                      message.content,
+                      message.stopReason === "aborted" || message.stopReason === "error",
+                    ),
+                  ),
+                )
+              : textFromContent(message.content);
+          options.onDialogue?.({
+            integration: "pi",
+            ...(title ? { title } : null),
+            entries: [
+              {
+                id: entry.id,
+                timestamp: message.timestamp,
+                role: message.role,
+                text,
+                ...(internal ? { internal } : null),
+                ...(turnId ? { turnId } : null),
+                ...(message.role === "assistant" && message.stopReason === "toolUse"
+                  ? { interim: true }
+                  : null),
+              },
+            ],
+          });
+        });
+      }
+    }
+    if (event.type === "agent_settled") {
+      dialogueTurnId = undefined;
+      input.topics?.settled();
+    }
     if (event.type === "agent_settled" && !turnController.cancellationPending()) {
       turnController.settleTurn();
       void continuations.finishSettledTurn();

@@ -69,6 +69,7 @@ import {
   deliverCompletion,
   failHandle,
 } from "./subagentCompletion";
+import { workerCapture } from "../project-sessions/sessionMemory";
 import { expireWhenIdle } from "./subagentLifetime";
 const HANDLE_LIFETIME = "30 minutes";
 const systemPrompt = (task: SubagentTask, cakeTools: boolean) =>
@@ -438,7 +439,16 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       prepared.input.projectPath !== undefined &&
       prepared.workingDirectory !== prepared.input.projectPath;
     const minimal = readOnly && !contextFork;
+    const assignmentTurnId = crypto.randomUUID();
+    const dialogue = yield* workerCapture(
+      prepared.parent.parentSessionId,
+      prepared.parent.options.dialogue?.projectChatId,
+      handleId,
+      todoLink.title,
+      restored ? undefined : { turnId: assignmentTurnId, task: prepared.input.task },
+    );
     const runtimeOptions: CakeSessionRuntimeAcquireOptions = {
+      ...(dialogue ? { dialogue } : null),
       profile: { _tag: "SubagentSession" },
       checkExecution: Effect.gen(function* () {
         const state = yield* SubscriptionRef.get(coordinator.state);
@@ -537,7 +547,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         : prepared.input.task;
     const initialInputs: readonly RuntimeRecoveryInput[] = restored?.pendingInputs ?? [
       {
-        turnId: crypto.randomUUID(),
+        turnId: assignmentTurnId,
         text: yield* delegatedMessage(
           withMessageReferences(
             withInputReferences(

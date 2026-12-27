@@ -1,4 +1,5 @@
 import { Clock, Effect, Option, Schema } from "effect";
+import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import type { AgentMessageSave } from "../../contracts/cake-chats/chat-memory";
 import {
   MemoryRecallResult,
@@ -171,6 +172,14 @@ const sentMessages = (address: string, work: SentWork): readonly Communication[]
 
 function delivered(address: string, work: SentWork): readonly Communication[] {
   const { command, input, toolCallId, assistantEntryId } = work;
+  // A project worker supplies the native input ID and a deep link to the assignment.
+  if (
+    isProjectChatSessionId(address) &&
+    (command === "subagents.start" ||
+      command === "subagents.follow-up" ||
+      command === "sessions.fork")
+  )
+    return [];
   const receipt = Option.getOrUndefined(decodeReceipt(work.result));
   const text = input[sentTextField(command) ?? ""];
   if (!receipt || receipt.ok === false || !isText(text)) return [];

@@ -2973,6 +2973,66 @@ describe("Subagents", () => {
     }),
   );
 
+  it.effect(
+    "a late wait retires only the same queued completion, not another identical reply",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture(false, [], "Done");
+        yield* Effect.gen(function* () {
+          const caller = cakeChatParent(fixture);
+          const receipt = yield* subagents.start(
+            { task: "Inspect callers", continuation: "resume" },
+            caller,
+          );
+          yield* completeChild(fixture, yield* Queue.take(fixture.childStarted));
+          const report = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+            yield* Queue.take(fixture.reports),
+          );
+          const coordinator = yield* SubagentCoordinator;
+          const handle = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
+            receipt.handleId,
+          );
+          assert.ok(handle?.parentRuntime);
+          const runtime = handle.parentRuntime;
+          const removed: string[] = [];
+          const text = subagentCompletionMessage(report);
+          yield* SubscriptionRef.update(coordinator.state, (state) => {
+            const current = state.handles.get(receipt.handleId);
+            assert.ok(current);
+            return {
+              ...state,
+              handles: new Map(state.handles).set(receipt.handleId, {
+                ...current,
+                parentRuntime: {
+                  ...runtime,
+                  pendingMessages: () =>
+                    Effect.succeed({
+                      items: ["other", handle.recovery.completionId].map((turnId, index) => ({
+                        turnId,
+                        itemId: turnId,
+                        partId: turnId,
+                        position: index + 1,
+                        lane: "follow-up" as const,
+                        state: "queued" as const,
+                        text,
+                      })),
+                    }),
+                  removeQueuedMessage: (id) =>
+                    Effect.sync(() => {
+                      removed.push(id);
+                      return { steering: [], followUp: [] };
+                    }),
+                },
+              }),
+            };
+          });
+          const result = yield* subagents.wait(caller.parentSessionId, receipt.handleId);
+          assert.match(JSON.stringify(result), /Done/);
+          assert.deepEqual(removed, [handle.recovery.completionId]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
   it.effect("repeated waits share one handle, one runtime, and one result", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();

@@ -56,6 +56,7 @@ import {
   savedTurnOutcome,
 } from "../storage/RuntimeRecoveryStorage";
 import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
+import { inputCardId } from "../../contracts/conversations/session-card";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
 import {
   cardPointers,
@@ -65,6 +66,7 @@ import {
   withCardWarning,
   type OpenSessionCards,
 } from "./cards";
+import { integrationDialogue } from "./dialogue";
 import { snapshotTitle } from "./attach";
 import { withHostQueue } from "./host-queue";
 import { trackRunningTurns } from "./running-turns";
@@ -130,6 +132,7 @@ interface CardRecorded {
   readonly callId: string;
 }
 interface AcceptedTurn {
+  internal?: RuntimeRecoveryInput["internal"];
   lease?: Scope.Closeable;
   sender?: string;
   /** Its message tells the agent to answer for voice mode, or for text again. */
@@ -413,6 +416,35 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     return value;
   };
   const changed = options.onSessionChanged ?? Effect.void;
+  // Pi delivers original entries directly at append. For other adapters consume the
+  // newly committed tail, revisiting the streaming end when the next snapshot arrives.
+  let savedDialogue = stored?.messageCount ?? 0;
+  const captureDialogue = Effect.fn("Integrations.captureDialogue")(function* (
+    value: IntegrationSnapshot,
+  ) {
+    if (!options.dialogue || integrationId === "pi") return;
+    const count = integrationMessages(value).length;
+    const entries = integrationDialogue(
+      value,
+      yield* Clock.currentTimeMillis,
+      savedDialogue,
+      stored?.fork?.through,
+    ).flatMap((entry) => {
+      if (entry.role !== "user" || !entry.turnId) return [entry];
+      const internal = turns.get(entry.turnId)?.internal;
+      if (internal) return [{ ...entry, internal }];
+      return cards?.cards.get(inputCardId(entry.turnId))?.kind === "input" ? [] : [entry];
+    });
+    if (entries.length) {
+      const title = snapshotTitle(value);
+      yield* options.dialogue.capture({
+        integration: integrationId,
+        entries,
+        ...(title ? { title } : null),
+      });
+    }
+    savedDialogue = Math.max(0, count - (value.streaming ? 1 : 0));
+  });
   // Sidebar metadata mirrors the native transcript, including turns Cake did not submit.
   let savedCount = stored?.messageCount;
   let savedModifiedAt = stored?.modifiedAt;
@@ -800,6 +832,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             streaming: snapshot.streaming,
           });
         hydrate(event.snapshot);
+        yield* captureDialogue(event.snapshot);
         // Work can end without a settlement, when an unread message goes back to the queue.
         if (switched && !snapshot.streaming) yield* activity;
         // A Cake-submitted turn records metadata once, when it settles.
@@ -854,6 +887,21 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           });
         }
         if (value.type === "part-updated") {
+          if (
+            options.dialogue &&
+            integrationId !== "pi" &&
+            value.part.kind === "text" &&
+            value.part.status === "complete"
+          ) {
+            // Some integrations publish deltas only. Use their original IDs and text,
+            // never the projected row, which may include decoration or context.
+            yield* run("snapshot", () => session.snapshot()).pipe(
+              Effect.flatMap(captureDialogue),
+              Effect.catch((error) =>
+                Effect.logWarning("Could not read new dialogue", error.message),
+              ),
+            );
+          }
           trackRunning([value.part]);
           yield* publishRows(value.part);
           return;
@@ -888,6 +936,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (!turn) {
           // A turn submitted outside Cake still changes the sidebar, but owes Cake no callbacks.
           const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+          yield* captureDialogue(current);
           runningTurns.report(current.streaming, current.activeTurnIds);
           yield* syncMetadataSafely(current);
           return;
@@ -967,6 +1016,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                   }),
             });
           const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+          yield* captureDialogue(current);
           const messages = integrationMessages(current);
           fallbackTitle ??= snapshotTitle(current);
           yield* storage.updateMetadata(sessionId, {
@@ -1225,6 +1275,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         lost = false;
         turns.set(turnId, {
           lease,
+          internal: input.internal,
           ...(sender ? { sender } : null),
           ...(guided.guidance ? { guidance: guided.guidance } : null),
         });
@@ -1376,6 +1427,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                 : responseModeFromReminder(input.text);
             turns.set(input.turnId, {
               lease,
+              internal: input.internal,
               ...(sender ? { sender } : null),
               ...(guidance ? { guidance } : null),
             });

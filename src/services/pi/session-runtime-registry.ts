@@ -6,6 +6,7 @@ import {
   Exit,
   Hash,
   PubSub,
+  Queue,
   RcMap,
   Ref,
   Result,
@@ -14,6 +15,7 @@ import {
   Scope,
   Stream,
 } from "effect";
+import type { SessionDialogue } from "../integrations/dialogue";
 import { makeChangeSignal } from "../change-feeds/ChangeSignal";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
 import { startupDiagnostics } from "../diagnostics/startup-diagnostics";
@@ -227,6 +229,10 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
               lastEventAt: clock.currentTimeMillisUnsafe(),
             };
             const turnResults = new Map<string, PiTurnResult>();
+            const capture = key.options.dialogue?.capture;
+            const dialogue = capture ? yield* Queue.unbounded<SessionDialogue>() : undefined;
+            if (dialogue && capture)
+              yield* Stream.fromQueue(dialogue).pipe(Stream.runForEach(capture), Effect.forkScoped);
             const initialTranscriptPersisted = yield* Deferred.make<void>();
             if (
               (key.options.profile._tag === "ProjectSession" ||
@@ -243,6 +249,9 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
             const runtime = yield* adapter
               .createRuntime({
                 ...key.options.runtime,
+                ...(dialogue
+                  ? { onDialogue: (batch: SessionDialogue) => Queue.offerUnsafe(dialogue, batch) }
+                  : null),
                 transcriptTopics:
                   key.options.profile._tag === "ProjectSession" ||
                   key.options.profile._tag === "DiscussionSession",

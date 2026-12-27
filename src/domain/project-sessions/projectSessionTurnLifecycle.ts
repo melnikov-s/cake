@@ -20,6 +20,8 @@ import { publishProjectSession as publishProjectAutomationEvent } from "../autom
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";
 import { familyMember } from "../../contracts/session-families/session-family-document";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { sessionCapture } from "./sessionMemory";
 import { resolutionNamespace } from "./projectSessionResolution";
 
 type TurnLifecycle = Required<
@@ -38,7 +40,9 @@ type TurnLifecycle = Required<
 export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(function* ({
   sessionId,
   location,
+  sideChatSessionId,
 }: {
+  readonly sideChatSessionId?: string | undefined;
   readonly sessionId: string;
   readonly location: ProjectSessionLocation;
 }) {
@@ -312,5 +316,8 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         if (receipt._tag === "Failure") return yield* receipt.failure;
       }),
   };
-  return hooks;
+  const dialogue = sideChatSessionId
+    ? undefined
+    : yield* sessionCapture(sessionId, projectChatSessionId(location.projectPath));
+  return { ...hooks, ...(dialogue ? { dialogue } : null) };
 });

@@ -22,6 +22,7 @@ import {
   boundedReportText,
   SUBAGENT_REPORT_UNREFERENCED_LIMIT,
   pendingSubagentReport,
+  subagentCompletionMessage,
   subagentFinalAnswerPart,
   withAnswerRefs,
 } from "../../contracts/subagents/subagent-report";
@@ -35,7 +36,12 @@ import {
   type SubagentHandleState,
 } from "../../services/subagents/SubagentCoordinator";
 import { asSubagentError as asError } from "./subagent-error-message";
-import { checkpoint, requireHandleById, workerTurnSettled } from "./subagentHandleState";
+import {
+  checkpoint,
+  mutateHandle,
+  requireHandleById,
+  workerTurnSettled,
+} from "./subagentHandleState";
 import { readEarlierAnswers } from "./subagentAnswers";
 
 export const jsonValue = <A>(value: A): Schema.Schema.Type<typeof Schema.Json> =>
@@ -304,6 +310,61 @@ export const settleCompletionForFollowUp = Effect.fn("Subagents.settleCompletion
       .pipe(asError("follow-up"));
   },
 );
+
+/** A fast worker can finish before its parent reaches wait. Under the delivery
+ * lease, claim that result or retract only its still-queued, unedited continuation. */
+export const claimWaitedCompletion = Effect.fn("Subagents.claimWaitedCompletion")(function* (
+  handle: SubagentHandleState,
+  result: SubagentResult,
+) {
+  const {
+    handleId,
+    parentRuntime: parent,
+    recovery: { completionId, continuation },
+  } = handle;
+  if (
+    !parent ||
+    !handle.recovery.notifyOnCompletion ||
+    continuation !== "resume" ||
+    handle.completionDisposition === "waited"
+  )
+    return;
+  const storage = yield* SessionFamilyStorage;
+  const coordinator = yield* SubagentCoordinator;
+  yield* storage
+    .withNoticeDelivery(
+      handle.parentSessionId,
+      "subagent.wait",
+      Effect.gen(function* () {
+        const current = (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId);
+        if (
+          current?.recovery.completionId === completionId &&
+          current.completionDisposition === "notifying"
+        ) {
+          yield* mutateHandle(handleId, (value) => ({ ...value, completionDisposition: "waited" }));
+          yield* checkpoint(handleId);
+          return;
+        }
+        const queue = yield* parent.pendingMessages(true);
+        const item = queue.items.find(
+          (row) =>
+            (row.inputId ?? row.turnId) === completionId &&
+            row.lane === "follow-up" &&
+            row.state === "queued",
+        );
+        if (
+          item?.partId &&
+          item.text === subagentCompletionMessage(completionResult(handle, result))
+        )
+          yield* parent.removeQueuedMessage(item.partId);
+      }),
+    )
+    .pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not retire a subagent continuation after wait", error.message),
+      ),
+    );
+});
 
 export const deliverCompletion = Effect.fn("Subagents.deliverCompletion")(function* (
   handleId: SubagentHandleId,

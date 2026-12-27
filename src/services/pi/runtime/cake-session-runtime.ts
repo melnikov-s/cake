@@ -155,7 +155,10 @@ export type CakeSessionRuntimeEvent =
     }
   | { type: "extension-ui"; sessionId: string; event: ExtensionUiEvent };
 
+import type { SessionDialogue } from "../../integrations/dialogue";
+
 export interface CakeSessionRuntimeOptions {
+  onDialogue?(batch: SessionDialogue): void;
   /** Explicit launch choice, resolved by the caller before runtime acquisition. */
   initialConfiguration?: ChatConfiguration;
   /** Hears each answer of a provider, also a refused one, before the turn ends. */
