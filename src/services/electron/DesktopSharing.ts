@@ -15,8 +15,7 @@ import type {
 } from "../../contracts/desktop/passkeys";
 import type { SignedInBrowsersControl } from "../remote-access/SignedInBrowsersAccess";
 
-/** Desktop-local host capability. Never exposed by BackendRpc. No persisted opt-in: only a restart
- * that updates Cake turns sharing on again, with what `handoff` returned before it. */
+/** Desktop-local host capability. Never exposed by BackendRpc. */
 export class DesktopSharing extends Context.Service<
   DesktopSharing,
   SignedInBrowsersControl & {
@@ -39,7 +38,7 @@ export class DesktopSharing extends Context.Service<
       input: typeof PasskeyRemoval.Type,
     ) => Effect.Effect<void, PasskeyError>;
     readonly handoff: () => DesktopSharingHandoff | undefined;
-    readonly resume: (handoff: DesktopSharingHandoff) => Effect.Effect<void, DesktopSharingError>;
+    readonly resume: (handoff?: DesktopSharingHandoff) => Effect.Effect<void, DesktopSharingError>;
     readonly changes: () => Stream.Stream<DesktopSharingState>;
     readonly keepsProcessAlive: () => boolean;
   }

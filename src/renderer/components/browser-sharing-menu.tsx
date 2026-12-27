@@ -22,6 +22,7 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
   if (root.props.browserHost || root.desktopConnection?.remote) return null;
   const error = sharing.error ?? sharing.state?.error;
   const pending = sharing.pending;
+  const canStop = sharing.enabled || sharing.state?.restorePending;
   const failed = Boolean(error) || sharing.state?.status === "failed";
   const status = !sharing.state
     ? "Loading…"
@@ -135,12 +136,12 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
           size="sm"
           disabled={pending}
           onClick={() => {
-            void sharing.toggle(!sharing.enabled);
+            void sharing.toggle(!canStop);
             // Settings asks the owner to confirm.
             if (sharing.confirming) showSettings();
           }}
         >
-          {pending ? status : sharing.enabled ? "Go offline" : "Go online"}
+          {pending ? status : canStop ? "Go offline" : "Go online"}
         </Button>
         <Button variant="ghost" className="transition-colors" size="sm" onClick={showSettings}>
           Connection settings

@@ -68,18 +68,20 @@ export const makeSourceUpdatesLive = (options: SourceUpdatesOptions) =>
         sharing: DesktopSharing["Service"],
       ) {
         const handoff = Schema.decodeUnknownOption(Handoff)(options.handoff);
-        if (handoff._tag === "Some" && handoff.value.sharing)
-          yield* sharing.resume(handoff.value.sharing).pipe(
-            Effect.catch((error) =>
-              Effect.gen(function* () {
-                yield* Effect.logError("Browser sharing did not come back after the update", error);
-                if (!options.trial) return;
-                // Somebody away from the computer could no longer reach this version.
-                options.abandon(`Browser sharing did not come back: ${error.message}`);
-                return yield* Effect.never;
-              }),
-            ),
-          );
+        const shared = handoff._tag === "Some" ? handoff.value.sharing : undefined;
+        const restore = sharing.resume(shared).pipe(
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              yield* Effect.logError("Could not restore browser sharing", error);
+              if (!shared || !options.trial) return;
+              // Somebody away from the computer could no longer reach this version.
+              options.abandon(`Browser sharing did not come back: ${error.message}`);
+              return yield* Effect.never;
+            }),
+          ),
+        );
+        if (shared) yield* restore;
+        else yield* restore.pipe(Effect.forkIn(lifetime));
         yield* recovery.awaitReady();
         if (options.trial) yield* Deferred.await(windowReady);
         options.send({ type: "cake:started" });

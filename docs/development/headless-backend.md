@@ -82,7 +82,9 @@ Remote access**, select a port (`0` chooses one for private sharing) and enable 
 the actual URL; no restart is required. Desktop development builds need
 `pnpm build:browser` if assets are absent.
 
-Sharing is off at every desktop launch and binds loopback by default. `127.0.0.1` only
+Sharing starts off and binds loopback by default. After Go online succeeds, Cake restores
+sharing on launch with the same settings until you choose Go offline. Quitting does not
+turn off that preference. If the address is temporarily unavailable, Cake retries for a minute. `127.0.0.1` only
 works on that computer. For a phone, prefer an internet address, see below, to
 binding to all interfaces. **Internet address** takes an exact HTTPS origin, derives the
 Host/Origin allowlists from it and turns on sign-in. It does not start TLS, configure a proxy, or

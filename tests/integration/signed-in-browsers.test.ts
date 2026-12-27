@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Fiber, Option, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
 import { DesktopSharingHandoff } from "../../src/contracts/desktop/desktop-sharing-data";
 import type { SignedInBrowsers } from "../../src/contracts/desktop/signed-in-browsers";
@@ -196,12 +197,61 @@ it.live("stops new sign-ins until the desktop app allows them, also after a rest
     yield* before.quit();
 
     const { sharing } = yield* f.start();
-    yield* sharing.configure(f.input);
+    yield* sharing.resume();
+    expect(yield* f.status(laptop)).toBe(401);
     expect((yield* f.attempt(iPhone)).status).toBe(403);
     yield* sharing.allowNewSignIns();
     expect((yield* seen(sharing)).newSignInsStopped).toBe(false);
     expect(yield* f.status(yield* f.signIn(iPhone))).toBe(204);
   }),
+);
+
+it.effect(
+  "an unavailable address retries the protected listener unless Go offline intervenes",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* signedInSharing();
+      const original = yield* f.start();
+      yield* original.sharing.resume();
+      expect(yield* first(original.sharing.changes())).toMatchObject({ status: "disabled" });
+      yield* original.sharing.configure(f.input);
+      const handoff = original.sharing.handoff();
+      assert.ok(handoff);
+      // Hold the port with the preceding process until the next one tries to bind.
+      const restart = Effect.fnUntraced(function* () {
+        const host = yield* f.start();
+        const restoring = yield* host.sharing.resume().pipe(Effect.forkScoped);
+        const failed = yield* first(
+          host.sharing.changes().pipe(Stream.filter((s) => s.status === "failed")),
+        );
+        expect(failed).toMatchObject({
+          restorePending: true,
+          error: expect.stringContaining("EADDRINUSE"),
+        });
+        expect(host.sharing.handoff()).toBeUndefined();
+        return { ...host, restoring };
+      });
+      const next = yield* restart();
+      yield* original.quit();
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(next.restoring);
+      expect(yield* first(next.sharing.changes())).toMatchObject({
+        status: "serving",
+        port: f.port,
+      });
+      expect(yield* f.status("not-signed-in")).toBe(401);
+
+      const cancelled = yield* restart();
+      yield* next.quit();
+      yield* cancelled.sharing.configure({ ...f.input, enabled: false });
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(cancelled.restoring);
+      expect(yield* first(cancelled.sharing.changes())).toMatchObject({ status: "disabled" });
+      yield* cancelled.quit();
+      const after = yield* f.start();
+      yield* after.sharing.resume(handoff);
+      expect(yield* first(after.sharing.changes())).toMatchObject({ status: "disabled" });
+    }),
 );
 
 it.live("understands a history with sign-ins of a kind that a later Cake added", () =>
@@ -308,6 +358,13 @@ it.live("hands the details over when Cake updates itself, and does without them"
     });
     const undetailed = Schema.decodeUnknownSync(old)(handoff);
     expect(Object.keys(undetailed.sessions[0]!)).toEqual(["key", "email", "expires"]);
+    // The old build wrote only preferences, not a matching enablement ID.
+    yield* Effect.promise(() =>
+      writeFile(
+        join(f.userData, "desktop-sharing.json"),
+        JSON.stringify({ version: 1, preferences: f.input }),
+      ),
+    );
     const latest = yield* f.start();
     yield* latest.sharing.resume(undetailed);
     expect(yield* f.status(cookie)).toBe(204);

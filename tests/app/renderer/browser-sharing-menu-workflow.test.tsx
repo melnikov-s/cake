@@ -194,6 +194,15 @@ it.each([
   expect(f.configure).not.toHaveBeenCalled();
 });
 
+it("can go offline after a failed restore without advertising a live listener", async () => {
+  using f = setup({ ...state("failed"), restorePending: true, error: "Address unavailable" });
+  await f.user.click(screen.getByRole("button", { name: "Browser sharing: Error" }));
+  expect(f.sharing.qrUrl).toBeUndefined();
+  await f.user.click(screen.getByRole("button", { name: "Go offline" }));
+  expect(f.configure.mock.calls[0]?.[0].enabled).toBe(false);
+  expect(offline()).toBeDefined();
+});
+
 it("shows failures without claiming online, allows retry and reflects authority lifecycle updates", async () => {
   using f = setup({ status: "disabled", ...direct, preferences: direct });
   f.configure.mockRejectedValueOnce(new Error("Address already in use"));

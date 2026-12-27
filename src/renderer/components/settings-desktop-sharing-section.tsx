@@ -34,7 +34,9 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         ? "Starting…"
         : sharing.state.status === "stopping"
           ? "Stopping…"
-          : "Off";
+          : sharing.state.restorePending
+            ? "Offline"
+            : "Off";
 
   return (
     <SettingsSection
@@ -66,7 +68,7 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
             <Switch
               {...field}
               aria-label="Enable browser sharing"
-              checked={sharing.enabled}
+              checked={sharing.enabled || !!sharing.state?.restorePending}
               disabled={sharing.pending}
               onCheckedChange={(enabled) => void sharing.toggle(enabled)}
             />
@@ -176,7 +178,7 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         )}
       </SettingsGroup>
       <p className="px-0.5 text-xs text-muted-foreground">
-        Sharing turns off when Cake quits, except to update. Whoever signs in can run commands and
+        Sharing resumes when Cake restarts. Go offline to keep it off. Whoever signs in can run commands and
         read files on this computer. Without an internet address, so can everyone who reaches Cake
         on your network, and Cake refuses visitors from the internet.
       </p>

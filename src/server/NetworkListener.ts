@@ -74,8 +74,23 @@ export class NetworkListenerError extends Schema.TaggedError<NetworkListenerErro
   "NetworkListenerError",
   {
     message: Schema.String,
+    retryableBind: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
+
+const retryableBind = (error: unknown) =>
+  error instanceof Error &&
+  "code" in error &&
+  ["EADDRNOTAVAIL", "EADDRINUSE", "ENETDOWN", "ENETUNREACH"].includes(String(error.code));
+
+const listenError =
+  (address: string) => (error: NetworkListenerError | SocketServer.SocketServerError) =>
+    error._tag === "NetworkListenerError"
+      ? error
+      : new NetworkListenerError({
+          retryableBind: retryableBind(error.reason.cause),
+          message: `Cannot listen on ${address}: ${String(error.reason.cause)}`,
+        });
 
 /** Explicitly invoked by a host, never on import. Owns sockets/requests only.
  * Supply acquired backend Services in the caller's Context, NOT a new backend Layer.
@@ -429,6 +444,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
               Effect.fail(
                 new NetworkListenerError({
                   message: `Cannot listen on ${bind}:${options.port}: ${String(error)}`,
+                  retryableBind: retryableBind(error),
                 }),
               ),
             ),
@@ -437,14 +453,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         }),
       ],
       { concurrency: "unbounded" },
-    ).pipe(
-      Effect.mapError(
-        (error) =>
-          new NetworkListenerError({
-            message: `Cannot listen on ${bind}:${options.port}: ${error._tag === "NetworkListenerError" ? error.message : String(error.reason.cause)}`,
-          }),
-      ),
-    );
+    ).pipe(Effect.mapError(listenError(`${bind}:${options.port}`)));
     if (previews) yield* previews.configure();
     const ownedSockets = SocketServer.SocketServer.of({
       ...socketServer,
@@ -762,6 +771,7 @@ const openIsolatedEditorListener = Effect.fn("NetworkListener.editor")(function*
           resume(
             Effect.fail(
               new NetworkListenerError({
+                retryableBind: retryableBind(error),
                 message: `Cannot listen on editor ${bind}:${configuredPort}: ${String(error)}`,
               }),
             ),
@@ -771,7 +781,7 @@ const openIsolatedEditorListener = Effect.fn("NetworkListener.editor")(function*
       }),
     ],
     { concurrency: "unbounded" },
-  );
+  ).pipe(Effect.mapError(listenError(`editor ${bind}:${configuredPort}`)));
   yield* socketServer
     .run(() =>
       Effect.gen(function* () {

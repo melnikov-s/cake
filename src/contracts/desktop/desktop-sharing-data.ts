@@ -60,6 +60,7 @@ export const DesktopSharingState = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
   ),
   error: Schema.optionalKey(Schema.String),
+  restorePending: Schema.optionalKey(Schema.Boolean),
 });
 export interface DesktopSharingState extends Schema.Schema.Type<typeof DesktopSharingState> {}
 const RemoteSession = Schema.Struct({
@@ -84,6 +85,7 @@ export interface RemoteSession extends Schema.Schema.Type<typeof RemoteSession> 
 export const DesktopSharingHandoff = Schema.Struct({
   port: Schema.Number,
   sessions: Schema.Array(RemoteSession),
+  onlineId: Schema.optionalKey(Schema.String),
 });
 export interface DesktopSharingHandoff extends Schema.Schema.Type<typeof DesktopSharingHandoff> {}
 export class DesktopSharingError extends Schema.TaggedError<DesktopSharingError>()(

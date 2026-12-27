@@ -80,6 +80,21 @@ const setup = Effect.fn("Test.setup")(function* (
   };
 });
 
+it.live("starts ordinary restoration without waiting on a missing network", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const { host, settle } = yield* setup({}, (handoff) => {
+      expect(handoff).toBeUndefined();
+      return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+    });
+    yield* settle;
+    yield* Deferred.await(started);
+    yield* Effect.promise(() =>
+      vi.waitFor(() => expect(host.send).toHaveBeenCalledWith({ type: "cake:started" })),
+    );
+  }).pipe(Effect.scoped),
+);
+
 it.live("offers new commits, builds after a click and restarts into the build", () =>
   Effect.gen(function* () {
     const { updates, host, built, settle, next, commit } = yield* setup();

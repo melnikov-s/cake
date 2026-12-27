@@ -198,6 +198,7 @@ it.live(
       const release = yield* Deferred.make<void>();
       let pause = true;
       let failWrites = false;
+      let failMarker = false;
       const controlledFs = Layer.effect(
         FileSystem.FileSystem,
         Effect.gen(function* () {
@@ -214,7 +215,9 @@ it.live(
                 return yield* fs.writeFileString(path, content, options);
               }),
             rename: (source, target) =>
-              failWrites ? fs.rename(`${source}.missing`, target) : fs.rename(source, target),
+              failWrites || (failMarker && target.endsWith("desktop-sharing-online"))
+                ? fs.rename(`${source}.missing`, target)
+                : fs.rename(source, target),
           } satisfies FileSystem.FileSystem;
         }),
       ).pipe(Layer.provide(NodeFileSystem.layer));
@@ -234,6 +237,14 @@ it.live(
       expect(yield* sharing.changes().pipe(Stream.runHead)).toMatchObject({
         value: { preferences: { port: 4319 } },
       });
+      failMarker = true;
+      const failure = yield* sharing
+        .configure({ enabled: true, bind: "127.0.0.1", port: 0 })
+        .pipe(Effect.flip);
+      expect(failure.message).toContain("Could not save Go online");
+      expect(sharing.keepsProcessAlive()).toBe(false);
+      expect(sharing.handoff()).toBeUndefined();
+      failMarker = false;
       yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
       failWrites = true;
       yield* sharing.configure({ enabled: false, bind: "127.0.0.1", port: 0 });
@@ -244,7 +255,7 @@ it.live(
     }).pipe(Effect.scoped),
 );
 
-it.live("connection preferences survive a recreated host, but listener opt-in does not", () =>
+it.live("going offline survives a recreated host without losing preferences", () =>
   Effect.gen(function* () {
     const { backend, sharing, assets, closeHost } = yield* setup();
     const preferences = {
@@ -267,6 +278,7 @@ it.live("connection preferences survive a recreated host, but listener opt-in do
       ),
     ).pipe(Effect.provideContext(backend.context));
     const fresh = Context.get(recreated, DesktopSharing);
+    yield* fresh.resume();
     expect(yield* fresh.changes().pipe(Stream.runHead)).toMatchObject({
       value: { status: "disabled", ...preferences, preferences },
     });

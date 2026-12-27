@@ -117,6 +117,11 @@ export const makeMainLive = (options: MainLiveOptions) => {
       const updates = yield* Effect.serviceOption(SourceUpdates);
       if (Option.isSome(updates))
         yield* updates.value.settle(yield* DesktopSharing).pipe(Effect.forkScoped);
+      else
+        yield* (yield* DesktopSharing).resume().pipe(
+          Effect.catch((error) => Effect.logError("Could not restore browser sharing", error)),
+          Effect.forkScoped,
+        );
     }),
   ).pipe(Layer.provide(Layer.merge(SharingLive, UpdatesLive)));
   const HostLive = Layer.suspend(() =>

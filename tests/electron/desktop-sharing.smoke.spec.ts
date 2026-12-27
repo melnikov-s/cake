@@ -365,8 +365,8 @@ test("sharing an internet address saves approved Google accounts, shows its QR c
   }
 });
 
-test("connection preferences survive quitting and a fresh desktop process without enabling sharing", async () => {
-  test.setTimeout(60_000);
+test("a fresh desktop process restores the last successful sharing choice and connection preferences", async () => {
+  test.setTimeout(120_000);
   const directory = await mkdtemp(join(tmpdir(), "cake-sharing-restart-"));
   const userData = join(directory, "user-data");
   const home = join(directory, "home");
@@ -400,18 +400,21 @@ test("connection preferences survive quitting and a fresh desktop process withou
     await first.getByRole("button", { name: "Dark", exact: true }).click();
     // No enable, debounce delay or explicit save before an orderly quit.
     await application.close();
-    application = await launch();
-    const fresh = await application.firstWindow();
-    // A saved window snapshot may restore the Settings cover, otherwise open it.
-    const open = fresh.getByRole("button", { name: "Settings", exact: true });
+    const relaunch = async () => {
+      application = await launch();
+      const page = await application.firstWindow();
+      // A saved window snapshot may restore the Settings cover, otherwise open it.
+      const open = page.getByRole("button", { name: "Settings", exact: true });
+      const network = page.getByRole("button", { name: "Network & privacy", exact: true });
+      await expect(network.or(open).first()).toBeVisible();
+      if (await open.isVisible()) await open.click();
+      await network.click();
+      return page;
+    };
+    const fresh = await relaunch();
     await expect(
-      fresh.getByRole("button", { name: "Network & privacy", exact: true }).or(open).first(),
-    ).toBeVisible();
-    if (await open.isVisible()) await open.click();
-    await fresh.getByRole("button", { name: "Network & privacy", exact: true }).click();
-    await expect(fresh.getByRole("textbox", { name: "Internet address", exact: true })).toHaveValue(
-      "https://laptop.tailnet.ts.net:8443",
-    );
+      fresh.getByRole("textbox", { name: "Internet address", exact: true }),
+    ).toHaveValue("https://laptop.tailnet.ts.net:8443");
     await expect(
       fresh.getByRole("textbox", { name: "Browser sharing bind address", exact: true }),
     ).toHaveValue("127.0.0.2");
@@ -424,6 +427,28 @@ test("connection preferences survive quitting and a fresh desktop process withou
       "aria-pressed",
       "true",
     );
+
+    await fresh.getByRole("button", { name: "Network & privacy", exact: true }).click();
+    await fresh.getByLabel("Internet address", { exact: true }).fill("");
+    await fresh.getByLabel("Browser sharing bind address", { exact: true }).fill("127.0.0.1");
+    const toggle = (page: Page) => page.getByRole("switch", { name: "Enable browser sharing" });
+    await toggle(fresh).click();
+    await expect(toggle(fresh)).toBeChecked();
+    await application.close();
+
+    const restored = await relaunch();
+    await expect(toggle(restored)).toBeChecked();
+    const status = restored.locator("#setting-browser-sharing").getByRole("status");
+    await expect(status).toContainText("http://127.0.0.1:");
+    const url = (await status.innerText()).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
+    if (!url) throw new Error("Expected a restored loopback listener");
+    expect((await restored.request.get(url)).status()).toBe(200);
+    await toggle(restored).click();
+    await expect(toggle(restored)).not.toBeChecked();
+    await application.close();
+    const offline = await relaunch();
+    await expect(toggle(offline)).toBeEnabled();
+    await expect(toggle(offline)).not.toBeChecked();
   } finally {
     if (application?.process().exitCode === null) await application.close();
     await rm(directory, { recursive: true, force: true });

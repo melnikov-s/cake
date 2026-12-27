@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { Effect, Layer, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Effect, Layer, Schedule, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { FileSystem, Path } from "effect";
 import { PasskeyError } from "../contracts/desktop/passkeys";
 import {
@@ -28,6 +28,7 @@ import { bindGoogleAccount } from "../domain/remote-access/googleAccounts";
 import {
   loadDesktopSharingPreferences,
   saveDesktopSharingPreferences,
+  setDesktopSharingOnline,
 } from "../services/storage/desktop-sharing-preferences";
 
 /** While somebody looks at the list, "last active" is at most this old. */
@@ -53,7 +54,11 @@ export const makeDesktopSharingLive = (
       const storage = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
       const lock = yield* Semaphore.make(1);
       const runStorage = Effect.runPromiseWith(storage);
-      let preferences = yield* loadDesktopSharingPreferences(userDataDirectory);
+      const saved = yield* loadDesktopSharingPreferences(userDataDirectory);
+      let { preferences, onlineId } = saved;
+      let startup = true;
+      const markOnline = (id?: string) =>
+        setDesktopSharingOnline(userDataDirectory, id).pipe(Effect.provide(storage));
       let state: DesktopSharingState = { status: "disabled", ...preferences, preferences };
       const updates = yield* SubscriptionRef.make(state);
       let listener: Effect.Success<ReturnType<typeof openNetworkListener>> | undefined;
@@ -112,8 +117,9 @@ export const makeDesktopSharingLive = (
       });
       const persist = Effect.fn("DesktopSharing.persistPreferences")(function* (
         input: DesktopSharingPreferences,
+        id?: string,
       ) {
-        preferences = yield* saveDesktopSharingPreferences(userDataDirectory, input).pipe(
+        preferences = yield* saveDesktopSharingPreferences(userDataDirectory, input, id).pipe(
           Effect.provide(storage),
         );
       });
@@ -131,9 +137,15 @@ export const makeDesktopSharingLive = (
               message: "Disable browser sharing before changing connection preferences.",
             });
           yield* checkOwner(input, ownerConfirmed);
-          yield* persist(input);
+          yield* persist(input, listener ? onlineId : undefined);
+          startup = false;
+          if (!listener) onlineId = undefined;
           authentication?.setAllowedEmails(preferences.google?.allowedEmails ?? []);
-          yield* publish({ ...state, ...preferences, preferences });
+          yield* publish(
+            listener
+              ? { ...state, preferences }
+              : { status: "disabled", ...preferences, preferences },
+          );
           return state;
         },
         (effect) => Effect.uninterruptible(lock.withPermits(1)(effect)),
@@ -141,20 +153,36 @@ export const makeDesktopSharingLive = (
       const configure = Effect.fn("DesktopSharing.configure")(
         function* (
           { ownerConfirmed, ...input }: DesktopSharingRequest,
-          resumed?: DesktopSharingHandoff,
+          restore?: { handoff: DesktopSharingHandoff | undefined; retryable: boolean },
         ) {
+          // An explicit change wins even if the startup fiber was asleep or queued.
+          if (restore && !startup) return state;
+          const resumed = restore?.handoff;
           const settings = yield* Schema.decodeUnknownEffect(DesktopSharingInput)(input).pipe(
             Effect.mapError((error) => new DesktopSharingError({ message: error.message })),
           );
           if (settings.enabled && listener) return state;
           if (!settings.enabled) {
+            startup = false;
+            onlineId = undefined;
             yield* publish({ ...state, preferences, status: "stopping" });
             passkeys.cancelSetup();
             authentication?.signOut(undefined, "sharing-off");
             if (listener) yield* listener.close();
             listener = undefined;
             authentication = undefined;
-            // Only switches off: neither the disk nor other settings in the request can get in the way.
+            // Stop serving even if the device can't record the change.
+            yield* markOnline().pipe(
+              Effect.tapError((error) =>
+                publish({
+                  status: "failed",
+                  ...preferences,
+                  preferences,
+                  restorePending: true,
+                  error: error.message,
+                }),
+              ),
+            );
             yield* publish({ status: "disabled", ...preferences, preferences });
             return state;
           }
@@ -174,7 +202,12 @@ export const makeDesktopSharingLive = (
                 "Google sign-in needs an internet address and at least one allowed Google account.",
             });
           yield* checkOwner(settings, ownerConfirmed);
-          yield* persist(settings);
+          const id = restore && onlineId ? onlineId : crypto.randomUUID();
+          if (!restore || !onlineId) {
+            yield* persist(settings, id);
+            onlineId = undefined;
+            if (!restore) startup = false;
+          }
           yield* publish({ status: "starting", ...preferences, preferences });
           // An HTTPS address never goes without it, whatever is set up for signing in.
           authentication = publicOrigin
@@ -184,7 +217,7 @@ export const makeDesktopSharingLive = (
                   new DesktopSharingError({ message: "Could not load the sign-in for browsers." }),
               }).pipe(
                 Effect.tapError((error) =>
-                  publish({ ...state, status: "failed", error: error.message }),
+                  publish({ ...state, status: "failed", error: error.message, restorePending: !!onlineId }),
                 ),
               )).makeRemoteAccess({
                 origin: publicOrigin,
@@ -222,6 +255,14 @@ export const makeDesktopSharingLive = (
           ).pipe(
             Effect.provide(backend),
             Scope.provide(lifetime),
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (restore)
+                  restore.retryable =
+                    error._tag === "NetworkListenerError" && !!error.retryableBind;
+                authentication = undefined;
+              }),
+            ),
             Effect.mapError(
               (error) =>
                 new DesktopSharingError({
@@ -229,9 +270,26 @@ export const makeDesktopSharingLive = (
                 }),
             ),
             Effect.tapError((error) =>
-              publish({ ...state, status: "failed", error: error.message }),
+              publish({
+                ...state,
+                status: "failed",
+                error: error.message,
+                restorePending: !!onlineId,
+              }),
             ),
           );
+          if (onlineId !== id)
+            yield* markOnline(id).pipe(
+              Effect.tapError((error) =>
+                Effect.gen(function* () {
+                  yield* opened.close();
+                  authentication = undefined;
+                  yield* publish({ ...state, status: "failed", error: error.message });
+                }),
+              ),
+            );
+          onlineId = id;
+          startup = false;
           listener = opened;
           if (opened.address._tag === "UnixPathAddress")
             return yield* Effect.die("Expected TCP listener");
@@ -290,10 +348,34 @@ export const makeDesktopSharingLive = (
         allowNewSignIns: signIns.allowNewSignIns,
         handoff: () =>
           state.status === "serving"
-            ? { port: state.port, sessions: authentication?.sessions() ?? [] }
+            ? {
+                port: state.port,
+                sessions: authentication?.sessions() ?? [],
+                ...(onlineId ? { onlineId } : null),
+              }
             : undefined,
-        resume: (handoff) =>
-          configure({ ...preferences, enabled: true }, handoff).pipe(Effect.asVoid),
+        resume: Effect.fn("DesktopSharing.resume")(function* (handoff) {
+          // A running pre-opt-in build can hand off once. A stale update cannot
+          // revive a disabled listener or carry cookies into another enablement.
+          if (!saved.onlineId && !(saved.legacy && handoff && !handoff.onlineId)) return;
+          const matching =
+            handoff &&
+            handoff.onlineId === saved.onlineId &&
+            (!saved.preferences.port || saved.preferences.port === handoff.port)
+              ? handoff
+              : undefined;
+          const restore = { handoff: matching, retryable: false };
+          yield* Effect.suspend(() => {
+            restore.retryable = false;
+            return configure({ ...saved.preferences, enabled: true }, restore);
+          }).pipe(
+            Effect.retry({
+              schedule: Schedule.spaced("2 seconds"),
+              times: 30,
+              while: () => restore.retryable,
+            }),
+          );
+        }),
         changes: () => SubscriptionRef.changes(updates),
         keepsProcessAlive: () =>
           state.status === "starting" || state.status === "serving" || state.status === "stopping",
