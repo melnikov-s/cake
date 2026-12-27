@@ -724,8 +724,10 @@ export interface IntegrationSnapshot {
   /**
    * Your agent still does work outside a turn, such as a subagent in the background. The session
    * can be idle and accept a message meanwhile. Cake keeps the session open until it ends. A
-   * delegated task whose turn is over is finished only then, with what your agent said last. Leave out commands that simply keep running, such as a development
-   * server. Emit a new snapshot when it changes.
+   * delegated task whose turn is over is finished only then, with what your agent said last. If
+   * your agent then takes a turn about it, keep this or `backgroundCommand` until that turn ends:
+   * Cake takes a snapshot without them as your word that nothing follows. Leave out commands that
+   * simply keep running, such as a development server. Emit a new snapshot when it changes.
    */
   readonly backgroundWork?: boolean;
   /**
@@ -780,11 +782,22 @@ export type IntegrationEvent =
   | { readonly type: "progress" }
   /**
    * Your agent's program ended while `backgroundWork`, `backgroundCommand` or a turn that it took
-   * by itself went on, and no input of Cake's was running. Emit the snapshot without them first.
+   * by itself went on, and no input of Cake's was running. Emit the snapshot without them just
+   * before, with nothing awaited in between, or a delegated task counts as finished in good order.
    * Cake says so in the conversation and to the chat that started the session. Don't emit it from
    * `close`: Cake notices that by itself.
    */
   | { readonly type: "background-lost" }
+  /**
+   * A turn that your agent took by itself failed or was interrupted, or its program ended in a
+   * turn. Inputs of Cake's still get their own `settled`. Emit it before the snapshot that shows
+   * the end. A delegated task that went on in that turn ends like it, so nothing of it lands.
+   */
+  | {
+      readonly type: "own-turn-ended";
+      readonly outcome: "failed" | "aborted";
+      readonly message?: string;
+    }
   /**
    * The provider said whether a limit of the user's plan is used up, in its answer to one of the
    * user's own requests. Report every refusal, even a repeated one. Never ask only to find out.

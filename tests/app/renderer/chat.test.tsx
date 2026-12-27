@@ -13,6 +13,7 @@ import {
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
+import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { ChatStore } from "../../../src/renderer/stores/ChatStore";
 import { chatSessionId, renderChatSurface } from "./chat-surface-workflow-fixture";
 import { queuePart } from "./prompt-queue-workflow-fixture";
@@ -102,6 +103,42 @@ describe("Chat composition", () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
+  });
+
+  it("offers Stop while a task goes on in the background, next to what an idle session offers", async () => {
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => turnId);
+    const abort = vi.fn<Client["sessionChats"]["abort"]>(async () => undefined);
+    using fixture = renderChatSurface({ client: { sessionChats: { prompt, abort } } });
+    const waits = (waitingForBackground?: true) =>
+      act(() =>
+        applySessionSignalsUpdate(fixture.models.sessionCatalog, {
+          _tag: "Upserted",
+          session: {
+            sessionId: chatSessionId,
+            projectPath: "/project",
+            workingDirectory: "/project",
+            running: false,
+            unread: false,
+            waitingForBackground,
+          },
+        }),
+      );
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    waits(true);
+    // Nothing runs in the transcript, and a message still goes out.
+    expect(screen.queryByLabelText("Churning in progress")).toBeNull();
+    const message = screen.getByRole("combobox", { name: "Message" });
+    await fixture.user.type(message, "Meanwhile");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
+    await fixture.user.clear(message);
+    await fixture.user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(abort).toHaveBeenCalledWith(
+      { sessionId: chatSessionId, stop: { by: "user" } },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    waits();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(prompt).not.toHaveBeenCalled();
   });
 
   it("retains the next draft while the previous delivery is pending and after it completes", async () => {

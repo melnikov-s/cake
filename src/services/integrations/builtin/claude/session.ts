@@ -4,8 +4,11 @@ import type {
   HookInput,
   HookJSONOutput,
   Query,
+  SDKBackgroundTasksChangedMessage,
   SDKMessage,
   SDKResultMessage,
+  SDKSessionStateChangedMessage,
+  SDKTaskNotificationMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
@@ -169,6 +172,7 @@ interface Active {
   /** The message after it, which Claude answers together with this one. */
   readonly together?: string;
 }
+type BackgroundTask = SDKBackgroundTasksChangedMessage["tasks"][number];
 /** How a turn ended that was asked to stop. */
 interface Ended {
   readonly outcome: Outcome;
@@ -192,6 +196,11 @@ const canRecall = (
   "cancelAsyncMessage" in query;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Why a turn did not succeed. */
+const failure = (message: SDKResultMessage) =>
+  (message.subtype === "success" ? message.result : message.errors.join("\n")) ||
+  "Claude Code reported an error";
 
 /** Each of these is shown once, where it last applied. */
 const accountNotice = "claude-account";
@@ -241,9 +250,15 @@ export class ClaudeSession implements IntegrationSession {
   #backgroundAgents = false;
   /** So is anything else in the background, such as a shell command. */
   #backgroundCommands = false;
-  #backgroundTasks: readonly string[] = [];
-  /** Something in the background ended, and Claude has made no request since that tells it. */
+  #backgroundTasks: readonly BackgroundTask[] = [];
+  /** Something in the background ended, and no turn has begun since that can read its report. */
   #unreadReport = false;
+  /** How often Claude Code is being asked whether it goes on after a task was stopped. */
+  #askingToGoOn = 0;
+  /** Something runs in the background or did, and Claude Code can still go on with a turn. */
+  #goesOn = false;
+  /** What Claude Code last said it is doing. It is idle only once no turn follows by itself. */
+  #programState: SDKSessionStateChangedMessage["state"] | undefined;
   /** Resolves when the turn that is asked to stop has ended. */
   #stopping: PromiseWithResolvers<Ended> | undefined;
   /** The chat finishes the running reply in another session. */
@@ -385,8 +400,7 @@ export class ClaudeSession implements IntegrationSession {
         this.#waits(uuid) ? [] : turnIds,
       ),
       backgroundWork: this.#backgroundAgents,
-      // Claude Code gives Claude a turn for a report that this one can't read any more.
-      backgroundCommand: this.#backgroundCommands || this.#unreadReport,
+      backgroundCommand: this.#backgroundCommands || (this.#goesOn && !this.#backgroundAgents),
       queuePaused: this.#queue.paused,
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
@@ -759,8 +773,14 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   #end(live: Live) {
-    const lost =
-      this.#backgroundAgents || this.#backgroundCommands || (this.#autonomous && !this.#stopping);
+    const lost = this.#goesOn || (this.#autonomous && !this.#stopping);
+    // Whatever turn it was in, nothing tells how far that came.
+    if (!this.#stopping && !this.#closed && (this.#autonomous || this.#active.size))
+      this.#request.emit({
+        type: "own-turn-ended",
+        outcome: "failed",
+        message: "Claude Code stopped unexpectedly",
+      });
     live.inbox.end();
     live.query.close();
     this.#leaving = false;
@@ -769,6 +789,9 @@ export class ClaudeSession implements IntegrationSession {
     this.#backgroundCommands = false;
     this.#backgroundTasks = [];
     this.#unreadReport = false;
+    this.#askingToGoOn = 0;
+    this.#goesOn = false;
+    this.#programState = undefined;
     if (this.#live === live) this.#live = undefined;
     // A turn that was running tells by its own outcome.
     if (!lost || this.#closed || this.#active.size) return;
@@ -889,7 +912,7 @@ export class ClaudeSession implements IntegrationSession {
         });
       }
       case "system":
-        return this.#receiveSystem(message);
+        return this.#receiveSystem(live, message);
       case "result":
         return this.#finishTurn(live, message);
       case "rate_limit_event": {
@@ -915,10 +938,11 @@ export class ClaudeSession implements IntegrationSession {
     this.#publish();
   }
 
-  #receiveSystem(message: Extract<SDKMessage, { type: "system" }>) {
+  #receiveSystem(live: Live, message: Extract<SDKMessage, { type: "system" }>) {
     switch (message.subtype) {
       case "init":
         this.#tellsReads = message.capabilities?.includes("msg_lifecycle_v1") === true;
+        this.#unreadReport = false;
         if (this.#unread().length) this.#publish();
         // The start of every turn. The model can take a while to say its first word.
         return this.#working();
@@ -931,19 +955,21 @@ export class ClaudeSession implements IntegrationSession {
       case "background_tasks_changed": {
         // Always the complete list. A command can run for as long as the session does.
         const tasks = message.tasks.filter(({ ambient }) => !ambient);
-        this.#backgroundTasks = tasks.map(({ task_id }) => task_id);
+        this.#backgroundTasks = tasks;
         const agents = tasks.some(({ task_type }) => agentTasks.has(task_type));
         const commands = tasks.some(({ task_type }) => !agentTasks.has(task_type));
-        if (agents === this.#backgroundAgents && commands === this.#backgroundCommands) return;
+        const same = agents === this.#backgroundAgents && commands === this.#backgroundCommands;
         this.#backgroundAgents = agents;
         this.#backgroundCommands = commands;
-        return this.#publish();
-      }
-      case "task_notification":
-        // Without a turn, the one that reads this begins at once.
-        if (message.status !== "stopped" && !message.ambient && this.#active.size)
-          this.#unreadReport = true;
+        if (tasks.length) this.#goesOn = true;
+        if (!this.#noteOver() && !same) this.#publish();
         return;
+      }
+      case "session_state_changed":
+        this.#programState = message.state;
+        return void this.#noteOver();
+      case "task_notification":
+        return this.#noteReport(live, message);
       case "task_progress":
         // The steps of an agent in the background reach Cake in no other way.
         return this.#request.emit({ type: "progress" });
@@ -957,6 +983,47 @@ export class ClaudeSession implements IntegrationSession {
         );
       default:
     }
+  }
+
+  /** Something in the background ended. Claude Code gives Claude a turn to read about it. */
+  #noteReport(live: Live, { task_id: id, status, reason, ambient }: SDKTaskNotificationMessage) {
+    const task = this.#backgroundTasks.find(({ task_id }) => task_id === id);
+    // One that never left the foreground has given its result, and `reason` rules a turn out.
+    if (!task || ambient || reason) return;
+    const parent = task.parent_task_id;
+    // The agent that started it reads the report.
+    if (this.#backgroundTasks.some(({ task_id }) => task_id === parent)) return;
+    if (status !== "stopped") {
+      this.#unreadReport = true;
+      return;
+    }
+    // Claude can have stopped it, or Claude Code at a time limit. Only the second gets a turn, and
+    // Claude Code has begun that turn by the time it answers anything it is asked now.
+    if (this.#programState !== "idle") return;
+    this.#askingToGoOn += 1;
+    void contextIn(live.query).then(() => {
+      if (this.#live !== live) return;
+      this.#askingToGoOn -= 1;
+      this.#noteOver();
+    });
+  }
+
+  /** Whether what ran in the background is over now, together with the turns that followed it. */
+  #noteOver() {
+    if (
+      !this.#goesOn ||
+      this.#backgroundTasks.length ||
+      this.#unreadReport ||
+      this.#askingToGoOn ||
+      this.#active.size ||
+      this.#autonomous ||
+      // A version that doesn't tell its state has nothing more to say after a turn.
+      (this.#programState !== undefined && this.#programState !== "idle")
+    )
+      return false;
+    this.#goesOn = false;
+    this.#publish();
+    return true;
   }
 
   /** Something arrived that no message of the user's asked for. */
@@ -1062,19 +1129,21 @@ export class ClaudeSession implements IntegrationSession {
         : [...this.#active].flatMap(([uuid, { together = uuid }]) =>
             all?.includes(uuid) || all?.includes(together) ? [uuid] : [],
           );
+    const aborted = message.terminal_reason?.startsWith("aborted") === true;
+    if ((other || this.#autonomous) && !succeeded)
+      this.#request.emit({
+        type: "own-turn-ended",
+        outcome: aborted ? "aborted" : "failed",
+        message: failure(message),
+      });
     this.#autonomous = false;
     this.#received(finished);
     if (message.subtype === "success" && succeeded)
       return this.#settle(finished, "complete", message.result);
-    if (message.terminal_reason?.startsWith("aborted") === true)
-      return this.#settle(finished, "aborted");
+    if (aborted) return this.#settle(finished, "aborted");
     if (finished.length && this.#leavesFull(message, refusal))
       return this.#settle(finished, "complete");
-    const reason = this.#signedOut
-      ? signedOut(this.#claude.env).message
-      : message.subtype === "success"
-        ? message.result
-        : message.errors.join("\n") || "Claude Code reported an error";
+    const reason = this.#signedOut ? signedOut(this.#claude.env).message : failure(message);
     // The next message starts again, and checks the sign-in first.
     let undelivered: readonly string[] = [];
     if (this.#signedOut) {
@@ -1122,10 +1191,7 @@ export class ClaudeSession implements IntegrationSession {
         ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
         ...(refusedByPlan ? { refusedByPlan: true } : null),
       });
-    if (this.#unreadReport && !this.#active.size) {
-      this.#unreadReport = false;
-      this.#publish();
-    }
+    this.#noteOver();
     if (!this.#active.size) void this.#queue.advance();
   }
 
@@ -1210,7 +1276,7 @@ export class ClaudeSession implements IntegrationSession {
     if (!live || !tasks.length) return;
     const stopped = await within(
       stopTimeout,
-      Promise.all(tasks.map((id) => live.query.stopTask(id))).then(
+      Promise.all(tasks.map(({ task_id }) => live.query.stopTask(task_id))).then(
         () => true,
         () => false,
       ),
@@ -1223,6 +1289,8 @@ export class ClaudeSession implements IntegrationSession {
     this.#calls = new AbortController();
     const live = this.#live;
     if (!live || (!this.#active.size && !this.#autonomous)) return;
+    // A message that goes out now, ahead of what Claude was doing, ends that too.
+    if (this.#autonomous) this.#request.emit({ type: "own-turn-ended", outcome: "aborted" });
     const stopping = Promise.withResolvers<Ended>();
     this.#stopping = stopping;
     // What waits in Claude Code is cancelled too, so that nothing starts another turn. The answer
@@ -1310,12 +1378,7 @@ export class ClaudeSession implements IntegrationSession {
   }
 
   #quiet() {
-    return (
-      !this.#active.size &&
-      !this.#autonomous &&
-      !this.#backgroundAgents &&
-      !this.#backgroundCommands
-    );
+    return !this.#active.size && !this.#autonomous && !this.#goesOn;
   }
 
   /**

@@ -58,6 +58,8 @@ export function claudeEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     CLAUDE_AGENT_SDK_CLIENT_APP: "cake",
     // A question can wait for hours. Never move the call that asks it to the background.
     CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "0",
+    // It then says when no turn follows by itself, for example one about a background command.
+    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
   };
 }
 

@@ -178,6 +178,8 @@ export interface CakeSessionRuntimeAcquireOptions {
     readonly withdrawnByResolve?: boolean;
     /** Its task went on in the background after it, and another message was accepted meanwhile. */
     readonly followed?: boolean;
+    /** What it left in the background was lost, so nothing it declared is confirmed. */
+    readonly workLost?: boolean;
   }) => Effect.Effect<void, unknown>;
   /** Whether a finished turn settles only once what it left in the background has ended. */
   readonly waitsForBackground?: Effect.Effect<boolean, unknown>;

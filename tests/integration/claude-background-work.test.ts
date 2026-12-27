@@ -29,12 +29,12 @@ beforeAll(async () => {
         PI_CODING_AGENT_DIR: join(home, "pi"),
         PI_CODING_AGENT_SESSION_DIR: "",
       },
-      timeout: 470_000,
+      timeout: 590_000,
     }));
   } finally {
     await rm(home, { recursive: true, force: true });
   }
-}, 480_000);
+}, 600_000);
 
 it.each([
   ["no-report", "sends no reply yet"],
@@ -42,13 +42,19 @@ it.each([
   ["status", "is shown as waiting to agents"],
   ["readiness", "is accepted as ready in the turn that resumes it"],
   ["resumed", "lands with the report of that turn"],
-  ["quick", "belongs to that turn also if the command ended right after the last words"],
+  ["quick", "goes on in a late turn if the command ended within the first one"],
+  ["settling", "goes on in a late turn if the command ended while the first one settled"],
+  ["late", "goes on in a turn that begins long after the command ended"],
+  ["failing", "fails, and never lands, if the turn that resumes it fails"],
+  ["interrupted", "never lands if the turn that resumes it is interrupted"],
+  ["crashed", "fails, and never lands, if Claude Code crashes in the turn that resumes it"],
   ["ended", "is finished if the command ends and nothing resumes it"],
-  ["lost", "is finished if Claude Code crashes"],
+  ["lost", "is finished, but no longer ready, if Claude Code crashes"],
   ["before-restart", "is unfinished until Cake quits"],
-  ["restarted", "is finished after a restart of Cake"],
+  ["restarted", "is finished, but no longer ready, after a restart of Cake"],
   ["served", "is finished once Claude Code has ended a server at its time limit"],
-  ["halted", "is stopped together with its command"],
+  ["halted", "is stopped by the user together with its command"],
+  ["dismissed", "is stopped by the user together with its agent"],
   ["resolved", "can be resolved, and then no longer waits"],
   ["revoked", "never lands if it is stopped after it declared readiness"],
   ["joined", "goes on after another message, and still lands"],

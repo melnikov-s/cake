@@ -139,6 +139,8 @@ export interface ChatStoreProps {
   /** Returns a message to the composer, unless Cake already has it. */
   takeBackMessage?(id: string): void;
   stoppable?(): boolean;
+  /** Its task goes on in a command or agent that the last turn left running. */
+  waitsForBackground?(): boolean;
   configuration(): ChatConfigurationStore | undefined;
   commands(): ConversationSnapshot["commands"];
   placeholder(): string;
@@ -585,7 +587,10 @@ export class ChatStore extends Store<ChatStoreProps> {
     return Boolean(this.props.abort);
   }
   get canStop() {
-    return this.canAbort && (this.loading || (this.props.stoppable?.() ?? false));
+    return this.canAbort && (this.liveWorkPossible || this.waitsForBackground);
+  }
+  get waitsForBackground() {
+    return !this.loading && (this.props.waitsForBackground?.() ?? false);
   }
   get canPasteText() {
     return this.configuration?.supportsAttachments !== false && Boolean(this.props.addPastedText);

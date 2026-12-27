@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 
 const run = promisify(execFile);
 
-it("Claude finishes delegated worktree tasks, which auto-merge lands and resolves once its own agents have ended", async () => {
+it("Claude finishes delegated worktree tasks, which auto-merge lands and resolves once its own agents have ended, unless they were lost", async () => {
   const home = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
   try {
     const output = join(home, "claude-check.mjs");

@@ -70,7 +70,14 @@ try {
             assert.equal(git("rev-parse", "HEAD"), before);
             fake.signal(`${ending}-answer`, "now");
           }
-          yield* landed(task);
+          if (ending === "exited") {
+            // Nobody knows how far the agent came, so Claude has to declare readiness again.
+            yield* until(requestOf(task.sessionId), (found) => found?.state === "canceled");
+            yield* Effect.sleep("3 seconds");
+            assert.equal((yield* requestOf(task.sessionId))?.state, "canceled");
+            assert.equal(git("rev-parse", "HEAD"), before);
+            assert.equal(existsSync(task.workingDirectory), true);
+          } else yield* landed(task);
           console.log(`claude-agent-${ending}-ok`);
         }).pipe(Effect.scoped);
     }).pipe(Effect.scoped, Effect.provide(backend)),

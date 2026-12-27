@@ -310,7 +310,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             {
               sessionId,
               workspacePath: location.workingDirectory,
-              mergeReady: Boolean(substantiveTurnResult(event.result)),
+              mergeReady: !event.workLost && Boolean(substantiveTurnResult(event.result)),
               ...(event.followed ? { followed: true } : null),
             },
             event.result?.answeredTurnIds,

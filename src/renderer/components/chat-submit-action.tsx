@@ -13,7 +13,9 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
 }: {
   store: ChatStore;
 }) {
-  const stopOnly = store.canStop && store.configuration?.supportsQueue === false;
+  // Between turns the session takes a message like an idle one.
+  const stopOnly =
+    store.canStop && !store.waitsForBackground && store.configuration?.supportsQueue === false;
   const hasInput =
     store.draft.trim().length > 0 ||
     store.attachments.length > 0 ||
@@ -42,13 +44,15 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
           Steer
         </Button>
       )}
-      {!stopOnly && (!store.loading || hasInput) && (!store.queuePaused || hasInput) && (
-        <ComposerSubmitButton
-          data-cake-hint-key="u"
-          tooltip={store.editingMessage ? "Save and regenerate" : "Send"}
-          disabled={!store.canSubmitDraft(store.draft)}
-        />
-      )}
+      {!stopOnly &&
+        (!(store.loading || store.waitsForBackground) || hasInput) &&
+        (!store.queuePaused || hasInput) && (
+          <ComposerSubmitButton
+            data-cake-hint-key="u"
+            tooltip={store.editingMessage ? "Save and regenerate" : "Send"}
+            disabled={!store.canSubmitDraft(store.draft)}
+          />
+        )}
       {store.canStop && (stopOnly || !hasInput || store.queuePaused) && (
         <StopAction key={store.id} store={store} />
       )}
@@ -59,7 +63,7 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
 const STOP_HOLD_MS = 450;
 
 const StopAction = observer(function StopAction({ store }: { store: ChatStore }) {
-  const canPause = store.canPauseQueue && !store.queuePaused;
+  const canPause = store.canPauseQueue && !store.queuePaused && !store.waitsForBackground;
   const [open, setOpen] = useState(false);
   const stopRef = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -78,7 +82,13 @@ const StopAction = observer(function StopAction({ store }: { store: ChatStore })
       <IconButton
         ref={stopRef}
         className="size-7 rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
-        tooltip={canPause ? "Stop (hold or ↑ for options)" : "Stop"}
+        tooltip={
+          canPause
+            ? "Stop (hold or ↑ for options)"
+            : store.waitsForBackground
+              ? "Stop background work"
+              : "Stop"
+        }
         ariaLabel="Stop"
         aria-haspopup={canPause ? "dialog" : undefined}
         aria-expanded={canPause ? open : undefined}

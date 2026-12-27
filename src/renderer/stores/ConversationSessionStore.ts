@@ -28,6 +28,7 @@ import { ClientContext } from "./context/ClientContext";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import { imageInputUnsupportedMessage } from "../../contracts/models/model-input";
 import { HostConnectionContext } from "./context/HostConnectionContext";
+import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import type { SubmitProblem } from "./SubmitProblem";
 
 type ComposerCapabilities = Omit<
@@ -156,6 +157,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   get streaming() {
     return this.model.streaming;
+  }
+
+  private get waitsForBackground() {
+    return SessionMetadataContext.consume(this)?.sessionActivity(this.sessionId) === "background";
   }
 
   private get composerOperationOwner() {
@@ -420,6 +425,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         : undefined,
       editingMessage: () => this.composerStore.editingMessage,
       abort: (confirmSharedRun) => this.abort(confirmSharedRun),
+      waitsForBackground: () => this.waitsForBackground,
       attachments: () => this.composerStore.draftStore.visibleAttachments,
       addPastedImages: (files) => this.composerStore.draftStore.addPastedImages(files),
       rejectImages: () =>
@@ -681,7 +687,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   private async abort(confirmSharedRun?: string) {
     // Stop is offered while a send is still being admitted (ChatStore.canStop). Before the
     // backend admits it there is no turn to stop, so remember the request for that send.
-    if (!this.streaming && this.model.activeTurnIds.length === 0) {
+    if (
+      !this.streaming &&
+      this.model.activeTurnIds.length === 0 &&
+      (!this.waitsForBackground || this.composerStore.deliveryStore.activeOperations.length > 0)
+    ) {
       if (this.composerStore.deliveryStore.activeOperations.length > 0)
         this.stopBeforeAdmission = true;
       return;

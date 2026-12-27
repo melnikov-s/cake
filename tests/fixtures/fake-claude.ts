@@ -62,6 +62,8 @@ export interface FakeClaudeState {
    * at that very moment, `listed` if it reports them as cancelled all the same. Or give no answer
    * and go on, or refuse. Read again for every interrupt. */
   onInterrupt?: "reads" | "reads-listed" | "hangs" | "refuses";
+  /** Never say whether it is idle, like an older version. */
+  silentAboutState?: boolean;
   /** Say nothing about when it reads a message, like an older version. */
   silentAboutReading?: boolean;
   /** What `/usage` attaches to its reply. Nothing without it, like a version that doesn't know. */
@@ -984,20 +986,46 @@ async function signal(name: string) {
   return readFileSync(path, "utf8");
 }
 
+/** Only hosts that ask for it are told. */
+function sayState(next: "idle" | "running") {
+  if (programState === next) return;
+  programState = next;
+  if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS && !state.silentAboutState)
+    send({
+      type: "system",
+      subtype: "session_state_changed",
+      state: next,
+      uuid: randomUUID(),
+      session_id: sessionId,
+    });
+}
+let programState: "idle" | "running" = "idle";
+/** Claude Code keeps running while an agent does, but not for a command. */
+let agentRuns = false;
+/** Nothing is left to do for now. */
+const rest = () => {
+  if (!turn && !ownTurn && !queued.length && !agentRuns) sayState("idle");
+};
+
 /**
- * A task that works on after the turn that started it. The signal `name` ends it, and says how.
- * Claude then takes a turn by itself to read the report, unless the task was stopped. The model
- * answers in that turn at the signal `<name>-answer`.
+ * A task that works on after the turn that started it. The signal `name` ends it, and says how:
+ * `completed`, `failed`, `stopped`, or `limit` if Claude Code stops it at its time limit. Claude
+ * then takes a turn by itself to read the report, unless the task was just stopped. That turn
+ * begins at the signal `<name>-begin` if it is `late`, and the model answers in it at the signal
+ * `<name>-answer`.
  */
 async function backgroundTask(
   name: string,
   type: string,
   answer = async (_: Turn) => say(text(`Read the report of the ${name}.`)),
+  late = false,
 ) {
+  agentRuns = type === "local_agent";
   backgroundTasks(type);
   const stopped = Promise.withResolvers<string>();
   stopTask = () => stopped.resolve("stopped");
-  const status = await Promise.race([signal(name), stopped.promise]);
+  const ended = await Promise.race([signal(name), stopped.promise]);
+  const status = ended === "limit" ? "stopped" : ended;
   send({
     type: "system",
     subtype: "task_notification",
@@ -1009,32 +1037,42 @@ async function backgroundTask(
     summary: `Task ${status}`,
   });
   backgroundTasks();
-  if (status === "stopped") return;
+  agentRuns = false;
+  if (ended === "stopped") return rest();
+  if (ended === "limit") sayState("running");
   // The two are separate messages, and nothing says how soon the second one follows.
-  await pause(100);
+  await (late ? signal(`${name}-begin`) : pause(100));
   while (turn) await pause();
   const controller = new AbortController();
   ownTurn = controller;
   const aborted = new Promise((_, reject) =>
     controller.signal.addEventListener("abort", () => reject(new Error("interrupted"))),
   );
+  sayState("running");
   startTurn();
-  let failure = {};
+  let broken = {};
   try {
     const current = { uuid: "", given: "", text: "", consumed: [], controller };
     await Promise.race([signal(`${name}-answer`), aborted]);
     await Promise.race([answer(current), aborted]);
-  } catch {
-    failure = {
-      subtype: "error_during_execution",
-      is_error: true,
-      errors: ["Request was aborted."],
-      terminal_reason: "aborted_tools",
-    };
+  } catch (error) {
+    broken =
+      error instanceof ApiError
+        ? { is_error: true, result: error.message, terminal_reason: "api_error" }
+        : {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: ["Request was aborted."],
+            terminal_reason: "aborted_tools",
+          };
   }
   ownTurn = undefined;
-  endTurn({ origin: { kind: "task-notification" }, ...failure });
+  endTurn({ origin: { kind: "task-notification" }, ...broken });
+  rest();
 }
+class ApiError extends Error {}
+/** What still happens between a turn's result and the moment that Claude Code is idle. */
+let beforeRest: (() => Promise<unknown>) | undefined;
 /** Ends the background task, as the `stop_task` request does. */
 let stopTask: (() => void) | undefined;
 /** A turn that Claude takes by itself. An interrupt aborts it. */
@@ -1056,9 +1094,10 @@ async function finishTask(current: Turn) {
   await tool("Bash", { command: "git commit" }, git("log", "-1", "--format=%s"));
   const ready = { readyToMerge: true, taskCompleted: true, validationPassed: true };
   const declare = (by: Turn) => cake("worktrees.reportReadiness", ready, by);
-  const [, pace, tests] = /LEAVE THE (SLOW|QUICK) TESTS (\w+)/.exec(current.text) ?? [];
+  const [, pace, tests] =
+    /LEAVE THE (SLOW|LATE|QUICK|SETTLING) TESTS (\w+)/.exec(current.text) ?? [];
   if (tests) {
-    void backgroundTask(tests, "local_bash", async (own) => {
+    const readReport = async (own: Turn) => {
       try {
         await declare(own);
         own.controller.signal.throwIfAborted();
@@ -1068,23 +1107,30 @@ async function finishTask(current: Turn) {
         await say(text(`Refused: ${(error as Error).message}`));
       }
       // The turn goes on until the test has looked, or stopped it.
-      await signal(`${tests}-end`);
-    });
+      const end = await signal(`${tests}-end`);
+      if (end === "crash") process.exit(1);
+      if (end === "fail") throw new ApiError("API Error: 500 Internal server error");
+      if (end === "interrupt") throw new Error("interrupted");
+    };
+    void backgroundTask(tests, "local_bash", readReport, pace !== "SLOW");
     await say(text(`The ${tests} tests are running; I’ll continue when they finish.`));
-    if (pace === "QUICK") {
-      // They end after Claude's last words but within its turn, so only another turn can tell it.
+    const reported = async () => {
       await signal(tests);
-      await pause(2_500);
-    }
+      await pause(50);
+    };
+    // They end after Claude's last words but within its turn, so only another turn can tell it.
+    if (pace === "QUICK") await reported();
+    // Or once the turn has its result, and before Claude Code is idle.
+    if (pace === "SETTLING") beforeRest = reported;
     return;
   }
   await declare(current);
   const [, server] = /LEAVE THE SERVER (\w+)/.exec(current.text) ?? [];
-  if (server)
-    void backgroundTask(server, "local_bash", () =>
-      say(text(`The change is ready. The ${server} server reached its time limit.`)),
-    );
-  await say(text("The change is committed and checked."));
+  if (!server) return say(text("The change is committed and checked."));
+  void backgroundTask(server, "local_bash", () =>
+    say(text(`The change is ready. The ${server} server reached its time limit.`)),
+  );
+  await say(text(`The change is checked, and the ${server} server is running.`));
 }
 
 function plain(content: Json) {
@@ -1209,6 +1255,7 @@ function read_(message: Fields) {
   record({ type: "last-prompt", lastPrompt: plain(message.message.content), leafUuid: parent });
 }
 async function run(message: Fields) {
+  sayState("running");
   queueOperation("dequeue");
   // Claude Code answers this itself: no model, no cost and nothing saved.
   if (plain(message.message.content) === "/usage" && !state.ownUsageSkill) {
@@ -1228,6 +1275,7 @@ async function run(message: Fields) {
       ...(state.usageReport === undefined ? null : { usage_report: state.usageReport }),
     });
     endTurn({ num_turns: 0, duration_api_ms: 0, total_cost_usd: 0, modelUsage: {} });
+    rest();
     return;
   }
   // Only the transcript gets it. The model reads it with the next message.
@@ -1244,6 +1292,7 @@ async function run(message: Fields) {
     lifecycle(message.uuid, "completed");
     const next = queued.shift();
     if (next) void run(next);
+    else rest();
     return;
   }
   const current: Turn = {
@@ -1263,6 +1312,7 @@ async function run(message: Fields) {
       turn = undefined;
       const next = queued.shift();
       if (next) void run(next);
+      else rest();
       return;
     }
   }
@@ -1324,8 +1374,11 @@ async function run(message: Fields) {
     user_message_uuids: current.consumed,
   });
   for (const uuid of current.consumed) lifecycle(uuid, stopped ? "cancelled" : "completed");
+  await beforeRest?.();
+  beforeRest = undefined;
   const next = queued.shift();
   if (next) void run(next);
+  else rest();
 }
 
 /** What Claude Code sends before anything else in a turn, also in one that it takes by itself. */

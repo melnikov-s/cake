@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as agentControl from "../../../src/domain/application/agentControl";
+import * as sessionChats from "../../../src/domain/conversations/sessionChats";
+import { sessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
@@ -10,19 +12,28 @@ import { startDelegation } from "./claude-delegation";
 
 // Delegated Claude workers that end their turn while a command of theirs goes on. Each task is
 // named after what then happens, and reports by itself, so that one failure hides no other.
-const servers = ["served"];
+const servers = ["served", "lost", "restarted"];
+const paces: Record<string, string> = { quick: "QUICK", settling: "SETTLING", late: "LATE" };
 const { project, fake, heard, git, until, backend, ready, delegate, requestOf, close } =
   await startDelegation((task) =>
-    servers.includes(task)
-      ? `FINISH THE TASK, LEAVE THE SERVER ${task}`
-      : `FINISH THE TASK, LEAVE THE ${task === "quick" ? "QUICK" : "SLOW"} TESTS ${task}`,
+    servers.includes(task) || task === "dismissed"
+      ? `FINISH THE TASK, LEAVE THE ${task === "dismissed" ? "AGENT" : "SERVER"} ${task}`
+      : `FINISH THE TASK, LEAVE THE ${paces[task] ?? "SLOW"} TESTS ${task}`,
   );
+/** What Claude Code calls the work that a stopped task left running. */
+const backgroundTaskOf: Record<string, string> = {
+  halted: "local_bash",
+  dismissed: "local_agent",
+};
 const chat = {
   kind: "cake-chat" as const,
   sessionId: projectChatSessionId(project),
   title: "Project Chat",
 };
-const running = (task: string) => `The ${task} tests are running`;
+const running = (task: string) =>
+  servers.includes(task)
+    ? `The change is checked, and the ${task} server is running.`
+    : `The ${task} tests are running`;
 const passed = (task: string) => `The ${task} tests pass, and the change is ready.`;
 /** What the Project Chat was told, apart from its own words in the same conversation. */
 const told = (text: string) => heard.filter((message) => message.includes(text)).length;
@@ -57,7 +68,6 @@ const SessionInfo = Schema.Struct({
   status: Schema.String,
   session: Schema.Struct({ outcome: Schema.optional(Schema.String) }),
 });
-const Stopped = Schema.Struct({ status: Schema.String });
 const SessionRows = Schema.Struct({
   sessions: Schema.Array(Schema.Struct({ sessionId: Schema.String, status: Schema.String })),
 });
@@ -121,7 +131,10 @@ const assertFinished = Effect.fn("Test.assertFinished")(function* (
 ) {
   yield* hears(running(name));
   const todo = yield* until(todoOf(task), (item) => item?.needsAttention === true);
-  assert.match(todo?.attentionReason ?? "", /No validated merge readiness/);
+  assert.match(
+    todo?.attentionReason ?? "",
+    /No validated merge readiness|did not complete successfully|authorization expired/,
+  );
   assert.notEqual((yield* statusOf(task)).info, "waiting-for-background");
 });
 const landed = Effect.fn("Test.landed")(function* ({ sessionId }: SessionBinding) {
@@ -131,6 +144,52 @@ const landed = Effect.fn("Test.landed")(function* ({ sessionId }: SessionBinding
   assert.equal(request?.state, "landed", JSON.stringify(request));
   assert.equal(git("rev-parse", "HEAD"), request?.commit);
 });
+
+/**
+ * What was declared before the background work broke off is withdrawn: nothing
+ * lands.
+ */
+const assertWithdrawn = Effect.fn("Test.assertWithdrawn")(function* (
+  task: SessionBinding,
+  head: string,
+) {
+  const request = yield* until(requestOf(task.sessionId), (found) => found?.state !== "pending");
+  assert.equal(request?.state, "canceled", JSON.stringify(request));
+  assert.equal(request.readyToMerge, false);
+  yield* settle;
+  assert.equal((yield* requestOf(task.sessionId))?.state, "canceled");
+  assert.equal(git("rev-parse", "HEAD"), head);
+});
+/** This very session reports a failure with this text, once, after `since` messages. */
+const hearsFailure = Effect.fn("Test.hearsFailure")(function* (
+  task: SessionBinding,
+  since: number,
+  text: string,
+) {
+  const header = `[Agent ${sessionReference(task.sessionId)} · failed · `;
+  const notices = () =>
+    heard.slice(since).filter((message) => message.includes(header) && message.includes(text));
+  yield* until(Effect.sync(notices), (found) => found.length > 0);
+  yield* settle;
+  assert.equal(notices().length, 1);
+});
+/** Claude's own turn declares readiness, and then ends in this way without being asked to. */
+const broken = (name: string, end: string, reason?: string) =>
+  Effect.gen(function* () {
+    const head = git("rev-parse", "HEAD");
+    const task = yield* leave(name);
+    fake.signal(name, "completed");
+    fake.signal(`${name}-answer`, "now");
+    yield* answers(task, /and the change is ready/);
+    assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
+    const since = heard.length;
+    fake.signal(`${name}-end`, end);
+    yield* assertWithdrawn(task, head);
+    assert.equal(told(passed(name)), 0);
+    yield* assertUnreported(name);
+    assert.notEqual((yield* statusOf(task)).info, "waiting-for-background");
+    if (reason) yield* hearsFailure(task, since, reason);
+  });
 
 const report = (name: string, failure?: Cause.Cause<unknown>) =>
   console.log(
@@ -178,18 +237,32 @@ const scenarios = {
     yield* reported(task, passed("resumed"));
     yield* assertUnreported("resumed");
   }),
-  // The command ended, but only after Claude's last words.
-  quick: Effect.gen(function* () {
-    fake.signal("quick", "completed");
-    const task = yield* delegate("quick");
-    yield* answers(task, new RegExp(running("quick")));
-    yield* assertUnfinished(task, "quick");
-    fake.signal("quick-answer", "now");
-    fake.signal("quick-end", "now");
-    yield* landed(task);
-    yield* reported(task, passed("quick"));
-    assert.equal(told(running("quick")), 0);
-  }),
+  // The command ended after Claude's last words. The turn that reads its report begins only much
+  // later: `quick` within the first turn, `settling` between its result and rest, `late` after it.
+  ...Object.fromEntries(
+    Object.keys(paces).map((name) => [
+      name,
+      Effect.gen(function* () {
+        if (name !== "late") fake.signal(name, "completed");
+        const task = yield* delegate(name);
+        yield* answers(task, new RegExp(running(name)));
+        yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
+        if (name === "late") fake.signal(name, "completed");
+        yield* Effect.sleep("3 seconds");
+        yield* assertUnfinished(task, name);
+        assert.equal((yield* statusOf(task)).info, "waiting-for-background");
+        fake.signal(`${name}-begin`, "now");
+        fake.signal(`${name}-answer`, "now");
+        fake.signal(`${name}-end`, "now");
+        yield* landed(task);
+        yield* reported(task, passed(name));
+        assert.equal(told(running(name)), 0);
+      }),
+    ]),
+  ),
+  failing: broken("failing", "fail", "API Error: 500"),
+  interrupted: broken("interrupted", "interrupt"),
+  crashed: broken("crashed", "crash", "Claude Code stopped unexpectedly"),
   ended: Effect.gen(function* () {
     const task = yield* leave("ended");
     yield* assertUnfinished(task, "ended");
@@ -197,34 +270,50 @@ const scenarios = {
     yield* assertFinished(task, "ended");
   }),
   lost: Effect.gen(function* () {
+    const head = git("rev-parse", "HEAD");
     const task = yield* leave("lost");
     yield* assertUnfinished(task, "lost");
+    assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
+    const since = heard.length;
     fake.kill();
+    yield* hearsFailure(task, since, "That work is lost");
     yield* assertFinished(task, "lost");
-    yield* hears("That work is lost");
+    yield* assertWithdrawn(task, head);
   }),
   // A server ends at Claude Code's time limit, and Claude then gets a turn.
   served: Effect.gen(function* () {
     const task = yield* delegate("served");
-    yield* answerOf(task, "The change is committed and checked.");
+    yield* answerOf(task, running("served"));
     yield* Effect.sleep("3 seconds");
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
-    fake.signal("served", "failed");
+    fake.signal("served", "limit");
+    yield* Effect.sleep("3 seconds");
+    assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     fake.signal("served-answer", "now");
     yield* landed(task);
     yield* reported(task, "The change is ready. The served server reached its time limit.");
   }),
-  // It is stopped between its turns.
-  halted: Effect.gen(function* () {
-    const task = yield* leave("halted");
-    yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
-    const stop = yield* agentControl.invoke("sessions.abort", { sessionId: task.sessionId }, chat);
-    assert.equal(Schema.decodeUnknownSync(Stopped)(stop).status, "stopping");
-    yield* until(statusOf(task), ({ info }) => info === "idle");
-    assert.ok(fake.log().some(({ request }) => request?.subtype === "stop_task"));
-    assert.equal((yield* statusOf(task)).outcome, "stopped");
-    assert.equal(told(running("halted")), 0);
-  }),
+  // The user stops it between its turns, as the composer does. No time limit ends its work.
+  ...Object.fromEntries(
+    ["halted", "dismissed"].map((name) => [
+      name,
+      Effect.gen(function* () {
+        if (name === "dismissed") fake.signal(`${name}-start`, "now");
+        const head = git("rev-parse", "HEAD");
+        const task = yield* delegate(name);
+        yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
+        yield* sessionChats.abort({ sessionId: task.sessionId, stop: { by: "user" } });
+        yield* until(statusOf(task), ({ info }) => info === "idle");
+        assert.ok(fake.log().some(({ request }) => request?.task_id === backgroundTaskOf[name]));
+        assert.equal((yield* statusOf(task)).outcome, "stopped");
+        yield* settle;
+        assert.equal(yield* workOf(task), undefined);
+        assert.notEqual((yield* requestOf(task.sessionId))?.readyToMerge, true);
+        assert.equal(git("rev-parse", "HEAD"), head);
+        assert.equal(told(running(name)), 0);
+      }),
+    ]),
+  ),
   // Resolving asks for no more than an idle session, as before.
   resolved: Effect.gen(function* () {
     const task = yield* leave("resolved");
@@ -287,24 +376,36 @@ const scenarios = {
   }),
 };
 
-let left: SessionBinding | undefined;
+let left: { task: SessionBinding; head: string; since: number } | undefined;
 try {
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* ready;
       for (const [name, scenario] of Object.entries(scenarios)) yield* attempt(name, scenario);
-      left = yield* leave("restarted");
-      yield* attempt("before-restart", assertUnfinished(left, "restarted"));
+      const head = git("rev-parse", "HEAD");
+      const task = yield* leave("restarted");
+      yield* attempt(
+        "before-restart",
+        assertUnfinished(task, "restarted").pipe(
+          Effect.andThen(requestOf(task.sessionId)),
+          Effect.tap((request) => Effect.sync(() => assert.equal(request?.state, "pending"))),
+        ),
+      );
+      left = { task, head, since: heard.length };
     }).pipe(Effect.scoped, Effect.provide(backend)),
   );
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* ready;
       assert.ok(left);
-      const task = left;
+      const { task, head, since } = left;
       yield* attempt(
         "restarted",
-        assertFinished(task, "restarted").pipe(Effect.andThen(hears("That work is lost"))),
+        Effect.gen(function* () {
+          yield* hearsFailure(task, since, "That work is lost");
+          yield* assertFinished(task, "restarted");
+          yield* assertWithdrawn(task, head);
+        }),
       );
     }).pipe(Effect.scoped, Effect.provide(backend)),
   );
