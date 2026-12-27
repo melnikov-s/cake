@@ -105,8 +105,11 @@ interface Request {
   readonly tools: unknown;
   readonly model: string;
 }
-/** What the model answers, oldest first. `hold` keeps the reply open. */
-const script: { reply: string; tokens?: number; hold?: true }[] = [];
+/**
+ * What the model answers, oldest first. `hold` keeps the reply open. Workers use the same model,
+ * so while one can be busy, `to` names the message that a reply is for.
+ */
+const script: { reply: string; tokens?: number; hold?: true; to?: string }[] = [];
 const withUsage = (reply: string, tokens: number) =>
   reply.replace(
     "data: [DONE]",
@@ -126,7 +129,9 @@ const server = await startFixtureModelServer({
   assistant: () => {
     for (const { event, pid } of fake.log())
       if (event === "start" && isRunning(pid)) claudeBesidePi.push(pid);
-    const next = script.shift() ?? { reply: fixtureTextReply(unscripted) };
+    const asked = lastUser(request());
+    const at = script.findIndex(({ to }) => to === undefined || asked.endsWith(to));
+    const [next = { reply: fixtureTextReply(unscripted) }] = at < 0 ? [] : script.splice(at, 1);
     return next.hold ? undefined : withUsage(next.reply, next.tokens ?? 5_000);
   },
 });
@@ -1261,7 +1266,7 @@ const betweenAgents = Effect.gen(function* () {
     yield* chat.applyConfiguration(choose(configuration));
     const call = Effect.fnUntraced(function* (command: string, input: JsonObject) {
       if (configuration === first)
-        script.push({ reply: fixtureCakeCall(command, { command, input }) });
+        script.push({ reply: fixtureCakeCall(command, { command, input }), to: "Go on" });
       yield* asUser(
         configuration === first ? "Go on" : `Call ${JSON.stringify({ command, input })}`,
       );

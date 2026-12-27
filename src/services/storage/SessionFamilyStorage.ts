@@ -317,6 +317,12 @@ export class SessionFamilyStorage extends Context.Service<
       operation: string,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<Option.Option<A>, E, R>;
+    /** For a delivery that takes the updates waiting for one recipient: a person's message or
+     * the timed batch. `None` means another delivery is taking them right now. */
+    readonly takePendingUpdates: <A, E, R>(
+      recipientSessionId: string,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<Option.Option<A>, E, R>;
     readonly withdrawNotices: (
       recipientSessionId: string,
       messageIds: ReadonlyArray<string>,
@@ -538,6 +544,9 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         lookup: (_recipientSessionId: string) => Semaphore.make(1),
       });
       const userDeliveryLocks = yield* RcMap.make({
+        lookup: (_recipientSessionId: string) => Semaphore.make(1),
+      });
+      const pendingUpdateLocks = yield* RcMap.make({
         lookup: (_recipientSessionId: string) => Semaphore.make(1),
       });
       const revision = yield* SubscriptionRef.make(0);
@@ -2385,6 +2394,12 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                 ),
               );
             }),
+          ),
+        takePendingUpdates: (recipientSessionId, effect) =>
+          Effect.scoped(
+            RcMap.get(pendingUpdateLocks, recipientSessionId).pipe(
+              Effect.flatMap((taking) => taking.withPermitsIfAvailable(1)(effect)),
+            ),
           ),
         withdrawNotices,
         removeUnmaterializedChild,

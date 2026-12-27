@@ -138,7 +138,14 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
           : yield* acquireRecipient(recipientSessionId);
       if (batch.turnId) {
         const receipt = handle.inputReceipt ? yield* handle.inputReceipt(batch.turnId) : undefined;
-        if (receipt) return yield* settleAdmittedBatch(handle, { ...batch, turnId: batch.turnId });
+        if (receipt) {
+          const admitted = { ...batch, turnId: batch.turnId };
+          yield* storage.takePendingUpdates(
+            recipientSessionId,
+            settleAdmittedBatch(handle, admitted),
+          );
+          return;
+        }
       }
       // Never steer or run beside active work; the batch waits and absorbs later items.
       const snapshot = yield* handle.snapshot();
@@ -149,43 +156,53 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
         (yield* handle.pendingMessages()).items.length
       )
         return;
-      const state = yield* storage.state();
-      const references = (state.deferredReferences ?? []).filter(
-        (item) => item.recipientSessionId === recipientSessionId && !item.attentionTodoId,
+      yield* storage.takePendingUpdates(
+        recipientSessionId,
+        Effect.gen(function* () {
+          const state = yield* storage.state();
+          // A user's message can have carried the updates since this delivery began.
+          const batch = state.updateBatches?.find(
+            (item) => item.recipientSessionId === recipientSessionId,
+          );
+          if (!batch) return;
+          const references = (state.deferredReferences ?? []).filter(
+            (item) => item.recipientSessionId === recipientSessionId && !item.attentionTodoId,
+          );
+          const reportPage = pendingReportPage(references);
+          const digest = yield* cakeChatDigest.prepareUserMessage(handle, updateBatchReminder);
+          if (!digest.digestIds.length && !references.some((item) => !item.admissions))
+            return yield* storage.closeUpdateBatch(recipientSessionId);
+          const text = addReferenceNotifications(digest.text, reportPage, references.length);
+          const turnId = batch.turnId ?? crypto.randomUUID();
+          // Record the attempt first so a restart reconciles this admission instead of resending.
+          yield* storage.saveUpdateBatch({
+            ...batch,
+            turnId,
+            digestIds: digest.digestIds,
+            reportIds: reportPage.map((item) => item.id),
+          });
+          const presentation = pendingReportPresentation(reportPage);
+          yield* handle.submit({
+            turnId,
+            delivery: supportsDelivery(snapshot, "queue") ? "follow-up" : "prompt",
+            text,
+            attachments: [],
+            markdown: false,
+            automaticTitle: false,
+            internal: {
+              _tag: "UpdateBatch",
+              notices: [],
+              reportNotices: presentation.notices,
+              updates: presentation.updates,
+              ...(digest.sessionReports.length && handle.profile === "CakeChatSession"
+                ? { sessionReports: digest.sessionReports }
+                : null),
+            },
+          });
+          yield* storage.closeUpdateBatch(recipientSessionId, turnId);
+          yield* handle.publishSessionChanged();
+        }),
       );
-      const reportPage = pendingReportPage(references);
-      const digest = yield* cakeChatDigest.prepareUserMessage(handle, updateBatchReminder);
-      if (!digest.digestIds.length && !references.some((item) => !item.admissions))
-        return yield* storage.closeUpdateBatch(recipientSessionId);
-      const text = addReferenceNotifications(digest.text, reportPage, references.length);
-      const turnId = batch.turnId ?? crypto.randomUUID();
-      // Record the attempt first so a restart reconciles this admission instead of resending.
-      yield* storage.saveUpdateBatch({
-        ...batch,
-        turnId,
-        digestIds: digest.digestIds,
-        reportIds: reportPage.map((item) => item.id),
-      });
-      const presentation = pendingReportPresentation(reportPage);
-      yield* handle.submit({
-        turnId,
-        delivery: supportsDelivery(snapshot, "queue") ? "follow-up" : "prompt",
-        text,
-        attachments: [],
-        markdown: false,
-        automaticTitle: false,
-        internal: {
-          _tag: "UpdateBatch",
-          notices: [],
-          reportNotices: presentation.notices,
-          updates: presentation.updates,
-          ...(digest.sessionReports.length && handle.profile === "CakeChatSession"
-            ? { sessionReports: digest.sessionReports }
-            : null),
-        },
-      });
-      yield* storage.closeUpdateBatch(recipientSessionId, turnId);
-      yield* handle.publishSessionChanged();
     }),
   );
 });

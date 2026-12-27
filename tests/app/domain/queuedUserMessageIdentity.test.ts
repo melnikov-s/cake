@@ -205,7 +205,9 @@ describe("a person's queued message keeps its identity", () => {
     expect(queue.followUp).toEqual(["actually, status first"]);
   });
 
-  it.effect("enqueue completes while another delivery holds this chat's delivery lock", () => {
+  // Recurrence: a message sent in the moment another delivery was settling went out without the
+  // worker report that the chat already showed as waiting.
+  it.effect("carries the digest while another delivery holds this chat's delivery lock", () => {
     const f = heldAttentionHarness();
     f.state.streaming = true;
     return Effect.gen(function* () {
@@ -228,13 +230,46 @@ describe("a person's queued message keeps its identity", () => {
       expect(f.submissions).toHaveLength(1);
       expect(yield* Fiber.join(sending)).toBe(clientId);
       const [input] = f.submissions;
-      // Admitted alone: exact words, and the digest stays pending for the next message.
-      expect(input!.text).toBe(typed);
+      expect(input!.text).toContain("Cake session updates");
       expect(input!.turnId).toBe(clientId);
-      expect((yield* storage.state()).coordinatorDigest).toHaveLength(1);
+      expect(input!.internal).toMatchObject({ _tag: "UserWithReminders", userText: typed });
+      expect((yield* storage.state()).coordinatorDigest).toEqual([]);
 
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(holder);
+    }).pipe(Effect.provide(f.layer));
+  });
+
+  it.effect("goes alone, without waiting, while a batch takes the digest", () => {
+    const f = heldAttentionHarness();
+    f.state.streaming = true;
+    return Effect.gen(function* () {
+      yield* pendingDigest();
+      const storage = yield* SessionFamilyStorage;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const batch = yield* storage
+        .withNoticeDelivery(
+          CAKE_CHAT_SESSION_ID,
+          "test.batch",
+          storage.takePendingUpdates(
+            CAKE_CHAT_SESSION_ID,
+            Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+
+      const sending = yield* send().pipe(Effect.forkChild);
+      for (let turn = 0; turn < 200 && f.submissions.length === 0; turn++) yield* Effect.yieldNow;
+      expect(f.submissions).toHaveLength(1);
+      expect(yield* Fiber.join(sending)).toBe(clientId);
+      // The batch delivers the digest itself, so the message must not repeat it.
+      expect(f.submissions[0]!.text).toBe(typed);
+      expect((yield* storage.state()).coordinatorDigest).toHaveLength(1);
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(batch);
     }).pipe(Effect.provide(f.layer));
   });
 });

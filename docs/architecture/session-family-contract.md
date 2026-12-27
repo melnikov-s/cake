@@ -316,7 +316,9 @@ cross-session message.
 - `dueAt` is the earlier of `openedAt + 5 minutes` and 30 seconds before the recipient's
   estimated prompt-cache expiry (`sessionContextCost`, the sessions.list estimate). An unknown or
   expired cache keeps the 5-minute window. Later items join without moving the deadline.
-- A real user input carries every pending item as before and closes the record.
+- A real user input carries every pending item as before and closes the record. It never waits for
+  another delivery to the conversation, and still carries the items while one runs. Only a batch
+  that is taking them at that moment leaves them out, since the batch delivers them itself.
 - When due, the worker waits while the recipient streams, has active turns or queued input,
   holds a Cake Chat composer draft, is explicitly stopped/blocked, or is resolved. Items that arrive
   meanwhile join the waiting batch. It then admits one follow-up input with `internal: UpdateBatch`,

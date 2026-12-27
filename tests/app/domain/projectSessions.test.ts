@@ -631,6 +631,7 @@ const makeLayer = (
       withNoticeDeliveryIfAvailable: (_recipientSessionId, _operation, effect) =>
         Effect.map(effect, Option.some),
       withUserDelivery: (_recipientSessionId, effect) => effect,
+      takePendingUpdates: (_recipientSessionId, effect) => Effect.map(effect, Option.some),
       withdrawNotices: () => Effect.void,
       removeUnmaterializedChild: () => Effect.void,
       forgetRetainedResolution: () => Effect.void,

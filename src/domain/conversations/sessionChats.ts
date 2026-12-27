@@ -261,9 +261,9 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       ? input.reviewContext
       : undefined;
   const storage = handle.profile !== "SubagentSession" ? yield* SessionFamilyStorage : undefined;
-  // Only lock holders carry the report batch. FYIs have a single consumer (human sends,
-  // serialized separately) and still ride along if an automated delivery holds that lock.
-  const admission = (shared: boolean) =>
+  // `takesUpdates`: this delivery alone takes the waiting reports. `locked`: it also holds the
+  // delivery lock. FYIs have a single consumer (human sends, serialized separately) and need neither.
+  const admission = ({ takesUpdates, locked }: { takesUpdates: boolean; locked: boolean }) =>
     Effect.gen(function* () {
       if (handle.profile !== "CakeChatSession" && input.crossSession)
         yield* inheritTaskInputProtection(
@@ -312,7 +312,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         return TurnId.make(input.crossSession.messageId);
       }
       const references =
-        shared &&
+        takesUpdates &&
         storage &&
         !message.crossSession &&
         !(handle.profile === "ProjectSession" && /^[!/]/.test(message.text))
@@ -322,7 +322,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
           : [];
       // A user message carries the quiet inbox without changing its requested delivery.
       const userMessage =
-        shared &&
+        takesUpdates &&
         primary &&
         !message.crossSession &&
         !(handle.profile === "ProjectSession" && /^[!/]/.test(message.text))
@@ -345,10 +345,10 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       const text = reviewContext
         ? reviewChatReminder(reviewContext) + transportText
         : transportText;
-      if (shared && storage && !message.crossSession)
+      if (locked && storage && !message.crossSession)
         yield* resumeAfterUserInput(input.sessionId).pipe(asError("deliver"));
       const carriesUpdates = Boolean(
-        shared && storage && !message.crossSession && !/^[!/]/.test(message.text),
+        takesUpdates && storage && !message.crossSession && !/^[!/]/.test(message.text),
       );
       const human = !message.crossSession && !/^[!/]/.test(message.text);
       const passive: readonly StoredPassiveNotice[] =
@@ -459,12 +459,13 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
       );
       return turnId;
     });
-  if (!storage) return yield* admission(true).pipe(asError("deliver"));
+  const exclusive = admission({ takesUpdates: true, locked: true });
+  if (!storage) return yield* exclusive.pipe(asError("deliver"));
   // Serialize preparation through durable admission, never a model answer. The lock is
   // per recipient, and an agent waits on this send, so a busy lock fails clearly.
   if (input.crossSession)
     return yield* storage
-      .withNoticeDeliveryDeadline(input.sessionId, "chat.deliver", admission(true))
+      .withNoticeDeliveryDeadline(input.sessionId, "chat.deliver", exclusive)
       .pipe(asError("deliver"));
   // A person's messages keep their order among themselves but never wait behind another
   // delivery (worker results, batches, attention) to this chat.
@@ -475,10 +476,18 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         const locked = yield* storage.withNoticeDeliveryIfAvailable(
           input.sessionId,
           "chat.deliver",
-          admission(true),
+          exclusive,
         );
         if (Option.isSome(locked)) return locked.value;
-        const turnId = yield* admission(false);
+        // Most deliveries hold that lock without taking the waiting reports, so the message still
+        // carries them. Only a batch that is taking them right now leaves it without.
+        const carrying = yield* storage.takePendingUpdates(
+          input.sessionId,
+          admission({ takesUpdates: true, locked: false }),
+        );
+        const turnId = Option.isSome(carrying)
+          ? carrying.value
+          : yield* admission({ takesUpdates: false, locked: false });
         // Resuming paused board delivery is lock-held bookkeeping; it follows the busy holder.
         if ((yield* storage.state()).boardDeliveryPaused?.includes(input.sessionId))
           yield* storage
