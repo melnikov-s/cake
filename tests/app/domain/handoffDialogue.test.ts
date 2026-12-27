@@ -96,8 +96,14 @@ it.effect(
   "bounds even one huge latest turn and names all sources for paging without filling gaps with stale text",
   () =>
     Effect.gen(function* () {
-      const result = yield* handoffDialogue(["first", "later"]);
-      expect(result.length).toBeLessThan(49_000);
+      const full = yield* handoffDialogue(["first", "later"]);
+      expect(full).toContain(
+        `"stale"\nuser cake://session/later?message=a: "What changed?"\nassistant cake://session/later?message=b: "${"x".repeat(100_000)}newest"`,
+      );
+      expect(yield* handoffDialogue(["first", "later"], full.length)).toBe(full);
+      const result = yield* handoffDialogue(["first", "later"], 4_000);
+      expect(result.length).toBeLessThanOrEqual(4_000);
+      expect(result).toContain('user cake://session/later?message=a: "What changed?"\nassistant');
       expect(result).toContain("cake://session/first cake://session/later");
       expect(result).toContain("sessions.read {sessionId}");
       expect(result).toContain("before");
@@ -111,6 +117,7 @@ it.effect(
           async inspect({ sessionId }) {
             return {
               streaming: false,
+              ...(sessionId === "first" ? {} : { cursor: "question" }),
               messages: [
                 {
                   id: "b",
@@ -120,6 +127,12 @@ it.effect(
               ],
             };
           },
+          async page() {
+            return {
+              streaming: false,
+              messages: [{ role: "user", id: "a", text: "What changed?" }],
+            };
+          },
         }),
       ),
     ),
@@ -127,7 +140,7 @@ it.effect(
 
 it.effect("still checks source availability beyond the startup budget", () =>
   Effect.gen(function* () {
-    const error = yield* Effect.flip(handoffDialogue(["missing", "later"]));
+    const error = yield* Effect.flip(handoffDialogue(["missing", "later"], 4_000));
     expect(error.message).toContain("Session missing was not found");
   }).pipe(
     Effect.provide(
