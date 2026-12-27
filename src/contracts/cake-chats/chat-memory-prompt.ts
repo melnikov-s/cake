@@ -106,7 +106,7 @@ Every message has one subject: a to-do (work to finish) or a topic (anything els
   {newTopic}: a new topic, as a title of 3-8 words
   Look for a match in Open to-dos and Recently discussed first. If the user returns to something older, find it with memory.search.
 - A topic becomes work to finish: todos.promote-topic {title} creates the to-do, {todoId} uses an existing one. The whole topic moves there.
-- todos.create, and sessions.create, sessions.fork or subagents.start for a to-do, file the current message under that to-do. Do not call memory.set-subject as well.
+- todos.create, sessions.create {newTodo: true}, and work started with todoId file this message under that to-do. Do not also call memory.set-subject.
 - A message that runs a skill, prompt or command has no note. The same rules apply: it continues the current subject unless you move it.
 - The answer to a worker's report is filed under the to-do of that worker, or under the current subject if it has none. If it belongs elsewhere, call memory.set-subject while you answer. It does not change the current subject of the user.
 - Filed wrongly: memory.set-subject {turnIds, ...} moves earlier messages. memory.rename-topic {topicId, title} corrects a title.

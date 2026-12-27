@@ -43,8 +43,8 @@ export function makeChatMemoryControl({
     ask: (input, signal) => run(memoryAsk.ask(context(), input, { control, runAgent }), { signal }),
     query: (input, signal) => run(recall.query(context(), input), { signal }),
     read: (input, signal) => run(recall.read(context(), input), { signal }),
-    todoForSession: (workspacePath, signal) =>
-      run(filing.todoForSession(context(), workspacePath), { signal }),
+    currentTodoFor: (workspacePath, signal) =>
+      run(filing.currentTodoFor(context(), workspacePath), { signal }),
     fileWork: (work, signal) => run(filing.fileWork(context(), work), { signal }),
     recordSent: (work) =>
       run(rememberSent(context(), work), { signal: new AbortController().signal }),

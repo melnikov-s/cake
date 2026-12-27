@@ -285,7 +285,11 @@ describe("filing the message that started work", () => {
         for (const [index, { id, ...work }] of works.entries()) {
           const turnId = `t${index}`;
           yield* ask(chat, turnId, index, { subject: topicNamed("start") });
-          yield* filing.fileWork(during(chat, turnId), work);
+          expect(yield* filing.fileWork(during(chat, turnId), work)).toEqual({
+            id,
+            title: id === todo.id ? "Fix toolbar" : "Tracked by Cake",
+            isNew: work.input.todoId === undefined,
+          });
           expect(yield* keysOf(id)).toContain(`question ${turnId}`);
         }
       }),
@@ -299,26 +303,22 @@ describe("filing the message that started work", () => {
         yield* ask(chat, "t1", 10, { subject: topicNamed("start") });
         const context = during(chat, "t1");
         const input = { todoId: todo.id };
-        yield* filing.fileWork(context, {
-          command: "sessions.create",
-          input,
-          result: { ok: false },
-        });
-        yield* filing.fileWork(context, {
-          command: "sessions.fork",
-          input: {},
-          result: { sessionId: "fork" },
-        });
-        yield* filing.fileWork(
-          { scope: chat, executingTurnIds: () => Effect.fail(new Error("Runtime closed")) },
-          { command: "sessions.fork", input, result: {} },
-        );
+        const failed = { command: "sessions.create", input, result: { ok: false } };
+        expect(yield* filing.fileWork(context, failed)).toBeUndefined();
+        const unlinked = { command: "sessions.fork", input: {}, result: { sessionId: "fork" } };
+        expect(yield* filing.fileWork(context, unlinked)).toBeNull();
+        expect(
+          yield* filing.fileWork(
+            { scope: chat, executingTurnIds: () => Effect.fail(new Error("Runtime closed")) },
+            { command: "sessions.fork", input, result: {} },
+          ),
+        ).toEqual({ id: todo.id, title: "Fix toolbar", isNew: false });
         expect(yield* keysOf("topic-start")).toEqual(["question t1"]);
       }),
     ),
   );
 
-  it.effect("offers the current to-do to a new session only where it can be linked", () =>
+  it.effect("finds the current to-do only where a new session could join it", () =>
     withPermanentChats(
       Effect.gen(function* () {
         const todo = yield* todos.create(project, { title: "Fix toolbar", description: "" });
@@ -326,12 +326,23 @@ describe("filing the message that started work", () => {
           subject: { _tag: "Todo", id: todo.id, chatId: chat.chatId },
         });
         const context = during(cakeChat, "g1");
-        expect(yield* filing.todoForSession(context, project)).toBe(todo.id);
-        expect(yield* filing.todoForSession(context, otherProject)).toBeUndefined();
+        expect(yield* filing.currentTodoFor(context, project)).toMatchObject({ id: todo.id });
+        expect(yield* filing.currentTodoFor(context, otherProject)).toBeUndefined();
         yield* todos.update(project, { id: todo.id, expectedRevision: 0, state: "done" });
-        expect(yield* filing.todoForSession(context, project)).toBeUndefined();
+        expect(yield* filing.currentTodoFor(context, project)).toBeUndefined();
         yield* ask(cakeChat, "g2", 20, { subject: topicNamed("idea") });
-        expect(yield* filing.todoForSession(during(cakeChat, "g2"), project)).toBeUndefined();
+        expect(yield* filing.currentTodoFor(during(cakeChat, "g2"), project)).toBeUndefined();
+        // Global Cake Chat's own to-dos can have sessions in any project.
+        const global = yield* todos.create(CAKE_CHAT_TODO_SCOPE, {
+          title: "Everywhere",
+          description: "",
+        });
+        yield* ask(cakeChat, "g3", 30, {
+          subject: { _tag: "Todo", id: global.id, chatId: cakeChat.chatId },
+        });
+        expect(yield* filing.currentTodoFor(during(cakeChat, "g3"), project)).toMatchObject({
+          title: "Everywhere",
+        });
       }),
     ),
   );

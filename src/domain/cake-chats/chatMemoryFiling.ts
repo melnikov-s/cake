@@ -18,7 +18,6 @@ import { ProjectTodo } from "../../contracts/projects/project-todos";
 import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import * as projectTodos from "../projects/projectTodos";
-import { projectChatSessionId } from "./cakeChatLocations";
 import { describeSubjects, todoScopeOf, todoTarget } from "./chatMemory";
 
 /** The chat or side chat an agent works in, and what it is answering right now. */
@@ -208,9 +207,11 @@ const Work = Schema.Struct({
 const decodeWork = Schema.decodeUnknownOption(Work);
 const isTodoId = Schema.is(TodoId);
 
+const hasStarted = ({ result }: StartedWork) =>
+  Option.exists(decodeWork(result), ({ ok }) => ok !== false);
 const workTodoId = Effect.fnUntraced(function* ({ command, input, result }: StartedWork) {
   const work = Option.getOrUndefined(decodeWork(result));
-  if (!work || work.ok === false) return undefined;
+  if (!work) return undefined;
   const named = command === "todos.create" ? work.id : (work.todoId ?? input.todoId);
   if (isTodoId(named)) return named;
   // Cake tracks a new session under a to-do of its own when none was named.
@@ -219,40 +220,50 @@ const workTodoId = Effect.fnUntraced(function* ({ command, input, result }: Star
     : undefined;
 });
 
-/** The work has already started, so a message that cannot be filed must not make it look failed. */
-export const fileWork = Effect.fn("ChatMemory.fileWork")(
-  function* (context: FilingContext, work: StartedWork) {
+/** The work has already started, so a failure here must not make it look failed. */
+export const fileWork = Effect.fn("ChatMemory.fileWork")(function* (
+  context: FilingContext,
+  work: StartedWork,
+) {
+  const { command } = work;
+  const ignoring = (message: string) =>
+    Effect.catch((error: { readonly message: string }) =>
+      Effect.logWarning(message, { command, error: error.message }).pipe(Effect.as(undefined)),
+    );
+  return yield* Effect.gen(function* () {
     const { scope } = context;
-    const todoId = yield* workTodoId(work);
-    const target = todoId && (yield* todoTarget(scope.chatId, todoId));
     const { sideChatId, chatId } = scope;
+    if (!hasStarted(work)) return undefined;
+    const id = yield* workTodoId(work);
+    if (id === undefined) return null;
+    const target = yield* todoTarget(chatId, id);
+    const list = target?._tag === "Todo" ? yield* todoScopeOf(target.chatId) : undefined;
+    if (!target || list === undefined) return undefined;
+    const { title } = yield* projectTodos.read(list, id);
     // Sessions and subagents can also start for a to-do that existed before.
-    if (target && sideChatId && work.input.todoId === undefined)
-      yield* (yield* ChatMemoryStorage).addSideChatTodo({ chatId, sideChatId }, todoId);
-    const turnId = target && (yield* currentMessage(context))?.turnId;
-    if (target && turnId) yield* (yield* ChatMemoryStorage).file(scope, [turnId], target);
-  },
-  (effect, _context, { command }) =>
-    effect.pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("The message that started this work was not filed under its to-do", {
-          command,
-          error: error.message,
-        }),
-      ),
-    ),
-);
+    const isNew = work.input.todoId === undefined;
+    yield* Effect.gen(function* () {
+      const memory = yield* ChatMemoryStorage;
+      if (sideChatId && isNew) yield* memory.addSideChatTodo({ chatId, sideChatId }, id);
+      const turnId = (yield* currentMessage(context))?.turnId;
+      if (turnId) yield* memory.file(scope, [turnId], target);
+    }).pipe(ignoring("The message that started this work was not filed under its to-do"));
+    return { id, title, isNew };
+  }).pipe(ignoring("The to-do of this work could not be looked up"));
+});
 
-/** Without this, a session started for the current to-do would get a second to-do of its own.
- * Only an open one in the session's own project, because no other can accept it. */
-export const todoForSession = Effect.fn("ChatMemory.todoForSession")(function* (
+/** The to-do of the current message, if a session in this project could join it. Cake asks the
+ * agent then: joining it unasked can hide unrelated work there, and a new one can be a duplicate. */
+export const currentTodoFor = Effect.fn("ChatMemory.currentTodoFor")(function* (
   context: FilingContext,
   workspacePath: string,
 ) {
   const id = (yield* currentMessage(context))?.subjectId;
   if (!id || isChatTopicId(id)) return undefined;
-  const target = yield* todoTarget(context.scope.chatId, id);
-  if (target?._tag !== "Todo" || target.chatId !== projectChatSessionId(workspacePath))
-    return undefined;
-  return (yield* describe(id, context.scope)).state === "open" ? id : undefined;
+  const { chatId, sideChatId } = context.scope;
+  return yield* projectTodos.existingTaskScope(workspacePath, id, sideChatId ?? chatId).pipe(
+    Effect.flatMap((list) => projectTodos.read(list, id)),
+    // Refused, so there is only one possibility left: a new to-do.
+    Effect.orElseSucceed(() => undefined),
+  );
 });

@@ -13,12 +13,14 @@ import { createIntegrationTools } from "../../../src/layers/IntegrationTools";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import type { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import type { ApplicationState } from "../../../src/services/storage/ApplicationState";
-import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
+import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import {
   answer,
   ask,
+  cakeChat,
   chat,
+  otherProject,
   project,
   topicNamed,
   withPermanentChats,
@@ -85,6 +87,23 @@ const sessionReceipt = (command: string, text: JsonValue | undefined): JsonValue
   };
 };
 
+const Created = Schema.Struct({
+  workspacePath: Schema.String,
+  name: Schema.String,
+  todoId: Schema.optionalKey(Schema.String),
+});
+/** Tracks the started session as Cake does. */
+const track = Effect.fnUntraced(function* (given: JsonObject) {
+  const { workspacePath, name, todoId } = yield* Schema.decodeUnknownEffect(Created)(given);
+  if (!todoId) return yield* todos.ensureSession(workspacePath, "worker", name, "");
+  const list = yield* todos.existingTaskScope(workspacePath, todoId);
+  yield* todos.attachExisting(list, todoId, {
+    kind: "session",
+    sessionId: "worker",
+    title: name,
+  });
+});
+
 /** The current message is turn t1, filed under topic-start with a saved reply. */
 const withAgent = <A, E>(
   agent: (options: CakeOperationOptions) => Invoke,
@@ -92,13 +111,13 @@ const withAgent = <A, E>(
     invoke: (command: string, input: JsonObject) => Effect.Effect<JsonValue, Error>,
     created: JsonObject[],
   ) => Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>,
-  spoken = false,
+  { spoken = false, scope = chat }: { spoken?: boolean; scope?: ChatScope } = {},
 ) =>
   withPermanentChats(
     Effect.gen(function* () {
-      yield* ask(chat, "t0", 5, { text: "toolbar history", subject: topicNamed("old") });
-      yield* ask(chat, "t1", 10, { subject: topicNamed("start") });
-      yield* answer(chat, "t1", 11);
+      yield* ask(scope, "t0", 5, { text: "toolbar history", subject: topicNamed("old") });
+      yield* ask(scope, "t1", 10, { subject: topicNamed("start") });
+      yield* answer(scope, "t1", 11);
       const services = yield* Effect.context<
         ApplicationState | CakeSessionRuntimes | ChatMemoryStorage
       >();
@@ -122,13 +141,14 @@ const withAgent = <A, E>(
               input,
             );
             created.push(given);
+            if (name === "sessions.create") await run(track(given));
             return sessionReceipt(name, given.text);
           },
         },
         snapshotPromptFiles: async (text, files) => `${text}\n[${files.join()}] Icons are 16 px.`,
         chatMemory: {
           ...makeChatMemoryControl({
-            scope: chat,
+            scope,
             executingTurnIds: () => Effect.succeed(["t1"]),
             timeZone: () => "America/New_York",
             runAgent: async ({ tools }) => {
@@ -179,7 +199,6 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
           promptFiles: ["notes.md"],
           todoId: id,
         });
-        // Here the control is a stand-in, so nothing links the session to the to-do.
         yield* invoke("sessions.send", { sessionId: "worker", text: "Use 8 px instead." });
         yield* invoke("sessions.send", { sessionId: "worker", text: "Refused" });
         expect(created[0]).toMatchObject({
@@ -242,21 +261,151 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
     ),
   );
 
-  it.effect("files the message under the to-do it creates, and starts work on that one", () =>
-    withAgent(agent, (invoke, created) =>
+  it.effect("files the message under the to-do it creates", () =>
+    withAgent(agent, (invoke) =>
       Effect.gen(function* () {
         const receipt = yield* invoke("todos.create", { title: "Fix toolbar", description: "" });
         const { id } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
           receipt,
         );
         expect(yield* said(id)).toEqual(["question t1", "answer t1"]);
-        yield* invoke("sessions.create", {
+      }),
+    ),
+  );
+
+  describe("with a to-do as the current subject", () => {
+    const work = { workspacePath: project, name: "Show more button", initialPrompt: "Fix it" };
+    const passkeys = Effect.fnUntraced(function* (scope: ChatScope = chat) {
+      const { id } = yield* todos.create(project, { title: "Passkeys", description: "" });
+      const memory = yield* ChatMemoryStorage;
+      yield* memory.file(scope, ["t1"], { _tag: "Todo", id, chatId: chat.chatId });
+      return id;
+    });
+    const linked = Effect.fnUntraced(function* (list: string, id: string) {
+      return (yield* todos.read(list, id)).associations.length;
+    });
+
+    it.effect("new work gets a to-do of its own, with the message", () =>
+      withAgent(agent, (invoke) =>
+        Effect.gen(function* () {
+          const current = yield* passkeys();
+          const result = yield* invoke("sessions.create", { ...work, newTodo: true });
+          const own = yield* todos.ofSession("worker");
+          if (!own) throw new Error("Expected a to-do");
+          expect(own.id).not.toBe(current);
+          expect(result).toMatchObject({
+            todo: { id: own.id, title: "Show more button", isNew: true },
+          });
+          expect(yield* said(own.id)).toEqual(["question t1", "answer t1"]);
+          expect(yield* said(current)).toEqual([]);
+          expect(yield* linked(project, current)).toBe(0);
+        }),
+      ),
+    );
+
+    it.effect("asks which one is meant before it starts anything", () =>
+      withAgent(agent, (invoke, created) =>
+        Effect.gen(function* () {
+          const current = yield* passkeys();
+          const { message } = yield* Effect.flip(invoke("sessions.create", work));
+          expect(message).toContain(`todoId: "${current}" for the current one, "Passkeys"`);
+          expect(message).toContain("newTodo: true");
+          const both = { ...work, todoId: current, newTodo: true };
+          expect((yield* Effect.flip(invoke("sessions.create", both))).message).toContain(
+            "not both",
+          );
+          expect(created).toEqual([]);
+          expect(yield* said(current)).toEqual(["question t1", "answer t1"]);
+        }),
+      ),
+    );
+
+    it.effect("work for the current or another named to-do joins it, with the message", () =>
+      withAgent(agent, (invoke) =>
+        Effect.gen(function* () {
+          const current = yield* passkeys();
+          expect(yield* invoke("sessions.create", { ...work, todoId: current })).toMatchObject({
+            todo: { id: current, title: "Passkeys", isNew: false },
+          });
+          expect(yield* said(current)).toEqual(["question t1", "answer t1"]);
+          expect(yield* linked(project, current)).toBe(1);
+          const other = yield* todos.create(project, { title: "Session list", description: "" });
+          // Investigations follow the same rule once they name a to-do.
+          expect(
+            yield* invoke("sessions.fork", {
+              ...work,
+              worktreeName: "show-more",
+              todoId: other.id,
+            }),
+          ).toMatchObject({ todo: { id: other.id, title: "Session list", isNew: false } });
+          expect(yield* said(other.id)).toEqual(["question t1", "answer t1"]);
+          expect(yield* said(current)).toEqual([]);
+        }),
+      ),
+    );
+
+    it.effect("an investigation that names none has none, and the message stays", () =>
+      withAgent(agent, (invoke) =>
+        Effect.gen(function* () {
+          const current = yield* passkeys();
+          expect(
+            yield* invoke("sessions.fork", { ...work, worktreeName: "show-more" }),
+          ).toMatchObject({ todo: null });
+          expect(yield* said(current)).toEqual(["question t1", "answer t1"]);
+        }),
+      ),
+    );
+
+    it.effect("a session makes a new to-do if the current one is done", () =>
+      withAgent(agent, (invoke) =>
+        Effect.gen(function* () {
+          const current = yield* passkeys();
+          yield* todos.update(project, { id: current, expectedRevision: 0, state: "done" });
+          expect(yield* invoke("sessions.create", work)).toMatchObject({
+            todo: { title: "Show more button", isNew: true },
+          });
+          expect(yield* said(current)).toEqual([]);
+          expect((yield* todos.read(project, current)).state).toBe("done");
+        }),
+      ),
+    );
+
+    it.effect("a session in another project makes a new to-do there", () =>
+      withAgent(
+        agent,
+        (invoke) =>
+          Effect.gen(function* () {
+            const current = yield* passkeys(cakeChat);
+            const result = yield* invoke("sessions.create", {
+              ...work,
+              workspacePath: otherProject,
+            });
+            const [own] = (yield* todos.list(otherProject)).items;
+            if (!own) throw new Error("Expected a to-do");
+            expect(result).toMatchObject({
+              todo: { id: own.id, title: "Show more button", isNew: true },
+            });
+            expect(yield* said(own.id)).toEqual(["question t1", "answer t1"]);
+            expect(yield* linked(project, current)).toBe(0);
+          }),
+        { scope: cakeChat },
+      ),
+    );
+  });
+
+  it.effect("a session makes a new to-do if the current subject is a topic", () =>
+    withAgent(agent, (invoke) =>
+      Effect.gen(function* () {
+        const result = yield* invoke("sessions.create", {
           workspacePath: project,
           name: "Toolbar",
           initialPrompt: "Fix it",
         });
-        expect(created).toEqual([expect.objectContaining({ todoId: id })]);
-        expect(yield* said(id)).toEqual(["question t1", "answer t1"]);
+        const own = yield* todos.ofSession("worker");
+        if (!own) throw new Error("Expected a to-do");
+        expect(result).toMatchObject({ todo: { id: own.id, title: "Toolbar", isNew: true } });
+        expect(yield* said(own.id)).toEqual(["question t1", "answer t1"]);
+        expect(yield* said("topic-start")).toEqual([]);
       }),
     ),
   );
@@ -266,7 +415,12 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
       agent,
       (invoke, created) =>
         Effect.gen(function* () {
-          const work = { workspacePath: project, name: "Toolbar", initialPrompt: "Fix it" };
+          const work = {
+            workspacePath: project,
+            name: "Toolbar",
+            initialPrompt: "Fix it",
+            newTodo: true,
+          };
           yield* invoke("sessions.create", work);
           yield* invoke("sessions.create", { ...work, resultDelivery: "notification" });
           expect(created.map(({ resultDelivery }) => resultDelivery)).toEqual([
@@ -274,7 +428,7 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
             "notification",
           ]);
         }),
-      spoken,
+      { spoken },
     ),
   );
 });

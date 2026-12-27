@@ -37,6 +37,7 @@ export function defaultIntegrationSessions(home: string, project: string) {
           workspacePath: project,
           name: launch[1],
           initialPrompt: `WORK ${launch[1]}`,
+          newTodo: true,
           resultDelivery: "ignore",
           ...(launch[2] === "default" ? null : { model: scripted.name }),
           // The project is not a Git repository, so reaching the checkout is itself a failure.
@@ -101,7 +102,9 @@ export function defaultIntegrationSessions(home: string, project: string) {
       yield* (yield* acquireAvailable(chat)).applyConfiguration(configuration);
     yield* launch(CAKE_CHAT_SESSION_ID, "global-default", "default");
     yield* launch(projectChatSessionId(project), "project-default", "default");
-    yield* launch(projectChatSessionId(project), "project-preset", "preset");
+    // The to-do of the session before is current now, and this one still gets its own.
+    const receipt = yield* launch(projectChatSessionId(project), "project-preset", "preset");
+    assert.match(receipt, /"title[^,]+project-preset[^,]+,[^,]*isNew[^,]+true/);
     yield* until(submissions, (count) => count === 3);
     // A client that omits the configuration gets the same default as one that sends it.
     const id = yield* direct("WORK omitted");

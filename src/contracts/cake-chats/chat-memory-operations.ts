@@ -366,6 +366,14 @@ export interface StartedWork {
   readonly result: Schema.Json;
 }
 
+/** The to-do that started work belongs to. */
+type WorkTodo = {
+  readonly id: string;
+  readonly title: string;
+  /** Cake made it for this work. */
+  readonly isNew: boolean;
+};
+
 /** A message that a Cake operation just gave to another agent. */
 export interface SentWork extends StartedWork {
   readonly toolCallId: string;
@@ -383,12 +391,16 @@ export interface ChatMemoryControl {
   read(input: MemoryRead, signal: AbortSignal): Promise<MemoryReadResult>;
   query(input: MemoryQuery, signal: AbortSignal): Promise<MemoryQueryResult>;
   ask(input: MemoryAsk, signal: AbortSignal): Promise<MemoryAskResult>;
-  /** The to-do a new session belongs to, if the agent named none. */
-  todoForSession(workspacePath: string, signal: AbortSignal): Promise<string | undefined>;
+  /** The to-do of the current message, if a new session could join it. */
+  currentTodoFor(
+    workspacePath: string,
+    signal: AbortSignal,
+  ): Promise<Pick<ProjectTodo, "id" | "title" | "state"> | undefined>;
   /** The user spoke the current message, so work it starts reports back unless asked otherwise. */
   voiceTurn?(): boolean;
-  /** Files the current message under the to-do of the work it led to. Never fails the work. */
-  fileWork(work: StartedWork, signal: AbortSignal): Promise<void>;
+  /** Files the current message under the to-do of the work it led to, and returns that to-do: null
+   * if the work has none, undefined if it did not start or cannot be looked up. Never fails the work. */
+  fileWork(work: StartedWork, signal: AbortSignal): Promise<WorkTodo | null | undefined>;
   /** Saves what the agent said to another agent. Never fails the work, nor stops with it. */
   recordSent(work: SentWork): Promise<void>;
 }

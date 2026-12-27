@@ -78,6 +78,7 @@ export function chosenIntegrationSessions(home: string, project: string) {
         initialPrompt: `WORK ${name}`,
         model,
         resultDelivery: "ignore",
+        newTodo: true,
         // The project is not a Git repository, so reaching the checkout is itself a failure.
         ...(name.startsWith("worktree") ? { worktreeName: name } : null),
       });

@@ -4,6 +4,7 @@ import {
   sessionPurposeCreationGuidance,
 } from "../project-sessions/session-purpose";
 import { LandingHold } from "../project-sessions/session-reporting";
+import { oneSessionTodo, sessionTodoFields } from "../project-sessions/agent-session-create";
 import { AgentContextFork } from "../cake-chats/agent-context-fork";
 import { themeOperationDefinitions } from "../themes/theme-operations";
 import { ResultDelivery, resultDeliveryGuidance } from "../conversations/result-delivery";
@@ -52,7 +53,7 @@ const emptyArgumentsSchema = Schema.Struct({});
 const createSessionArgs = Schema.Struct({
   landingHold: Schema.optionalKey(LandingHold),
   purpose: Schema.optionalKey(SessionPurpose),
-  todoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
+  ...sessionTodoFields,
   promptFiles: Schema.optionalKey(promptFilesSchema),
   messageRefs: Schema.optionalKey(messageRefsSchema),
   inputRefs: Schema.optionalKey(inputRefsSchema),
@@ -282,7 +283,7 @@ export const windowControlDefinitions = {
   },
   "sessions.create": {
     command: "sessions.create",
-    args: createSessionArgs,
+    args: createSessionArgs.check(oneSessionTodo),
     scope: "global",
     discovery: {
       topic: "sessions",
@@ -292,7 +293,7 @@ export const windowControlDefinitions = {
         'Owning Project Chat only: set landingHold: "agent-review" with worktreeName for review you will manage before landing. Use reply or notification. Never use for a human decision or blocker. After review, sessions.release-review {sessionId}, then request fresh validation and readiness.',
         'Default for implementation/code changes ("do work"): create a fresh independent Project Session with its own scoped task and Cake-managed worktree, never sessions.fork or family children. workspacePath must be an authorized registered Project root; Project Chat targets only its own project. Pass worktreeName and a focused initialPrompt with meaningful context, constraints, relevant findings and acceptance checks; fresh sessions do not inherit conversation history.',
         "Not for investigation: use subagents.start, also with a requested different model, then hand off findings here.",
-        "Pass todoId to attach to the existing outcome instead of creating a phase task; session-completed work reopens for the new wave, Human Done stays closed. Carry the same ID from investigation to implementation/review. Omit for normal new-task tracking.",
+        "Pass todoId for work on an existing outcome, the same ID from investigation to implementation/review, or newTodo: true for new work. Session-completed work reopens for the new wave, Human Done stays closed.",
         "Launch asynchronously/non-blocking. Minimize cross-session chatter; completion is automatic.",
         "Omit model unless requested; configured default preset supplies complete settings, falling back to caller only if no default.",
         integrationModelGuidance,
@@ -309,6 +310,7 @@ export const windowControlDefinitions = {
             initialPrompt:
               "Implement the scoped authentication changes with focused regression tests.",
             worktreeName: "authentication-follow-up",
+            newTodo: true,
             resultDelivery: "notification",
           },
           description: "Use the configured default model.",
@@ -320,6 +322,7 @@ export const windowControlDefinitions = {
             initialPrompt:
               "Implement the scoped authentication changes with focused regression tests.",
             worktreeName: "authentication-implementation",
+            newTodo: true,
             resultDelivery: "notification",
             model: "Sol",
           },

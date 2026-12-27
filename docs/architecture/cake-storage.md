@@ -207,7 +207,9 @@ only when a chat's runtime options carry a `chatMemory` control, made by `makeCh
 from the chat's scope and its executing turn IDs.
 
 - `memory.set-subject` files the executing user message. `todos.create`, `todos.promote-topic` and
-  starting work on a to-do file it too.
+  starting work on a to-do file it too. `sessions.create` names its to-do with `todoId` or makes one
+  with `newTodo: true`. If it says neither and the current to-do could take the session, Cake asks
+  instead of choosing.
 - `memory.search`, `memory.query`, `memory.discussed` and `memory.read` default to the Project
   Chat's own project. Global Cake Chat must name one. Days are local to the user's time zone, so a
   day can last 23 or 25 hours.

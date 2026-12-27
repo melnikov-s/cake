@@ -20,6 +20,8 @@ import {
   type ChatMemoryControl,
 } from "../../contracts/cake-chats/chat-memory-operations";
 import { promptFilesSchema } from "../../contracts/conversations/prompt-files";
+import { SessionTodoChoice } from "../../contracts/project-sessions/agent-session-create";
+import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import { jsonObjectSchema, jsonValueSchema } from "../../contracts/serialization/json-contract";
 import { sentTextField } from "./chatAgentMessages";
 
@@ -238,6 +240,10 @@ export const chatMemoryCommands = [
 const startsWork = new Set(["todos.create", "sessions.create", "sessions.fork", "subagents.start"]);
 const filesMessage =
   "Also files the current message under the to-do. Use memory.set-subject afterwards if it belongs elsewhere.";
+const namesTodo =
+  "todo in the result is the to-do this work belongs to, with isNew, or null if it has none.";
+const asksForTodo =
+  "With neither todoId nor newTodo, the session gets a new to-do, unless the current one could take it: then nothing starts, and the error asks which is meant.";
 
 interface SenderAccess {
   readonly snapshotPromptFiles?: (
@@ -284,6 +290,9 @@ export const withRememberedMessages = (
     };
   });
 
+const whichTodo = ({ id, title, state }: Pick<ProjectTodo, "id" | "title" | "state">) =>
+  `Nothing was started: say which to-do this session is for. Repeat the call with todoId: "${id}" for the current one, ${JSON.stringify(title)}${state === "done" ? " (done, would reopen)" : ""}, with the todoId of another one, or with newTodo: true for new work.`;
+
 /** Creating or starting work on a to-do for a message files the message there too. */
 export const withFiledWork = (
   definitions: readonly CakeOperationDefinition[],
@@ -293,17 +302,24 @@ export const withFiledWork = (
     startsWork.has(definition.command)
       ? {
           ...definition,
-          guidance: [...(definition.guidance ?? []), filesMessage],
+          guidance: [
+            ...(definition.guidance ?? []),
+            ...(definition.command === "sessions.create" ? [asksForTodo] : []),
+            filesMessage,
+            ...(definition.command === "todos.create" ? [] : [namesTodo]),
+          ],
           async execute(input, context) {
             const { command } = definition;
             const { signal } = context;
             const given = Schema.decodeUnknownSync(jsonObjectSchema)(input);
-            const todoId =
-              command === "sessions.create" &&
-              given.todoId === undefined &&
-              Schema.is(Schema.String)(given.workspacePath)
-                ? await control.todoForSession(given.workspacePath, signal)
-                : undefined;
+            if (command === "sessions.create") {
+              const { todoId, newTodo } = Schema.decodeUnknownSync(SessionTodoChoice)(given);
+              const current =
+                todoId === undefined && !newTodo && isText(given.workspacePath)
+                  ? await control.currentTodoFor(given.workspacePath, signal)
+                  : undefined;
+              if (current) throw new Error(whichTodo(current));
+            }
             const replies =
               command.startsWith("sessions.") &&
               given.purpose !== "user" &&
@@ -311,18 +327,14 @@ export const withFiledWork = (
             const request = {
               ...(replies ? { resultDelivery: "reply" } : null),
               ...given,
-              ...(todoId ? { todoId } : null),
             };
-            const result = await definition.execute(request, context);
-            await control.fileWork(
-              {
-                command,
-                input: request,
-                result: Schema.decodeUnknownSync(jsonValueSchema)(result),
-              },
-              signal,
+            const result = Schema.decodeUnknownSync(jsonValueSchema)(
+              await definition.execute(request, context),
             );
-            return result;
+            const todo = await control.fileWork({ command, input: request, result }, signal);
+            return command === "todos.create" || todo === undefined
+              ? result
+              : { ...Schema.decodeUnknownSync(jsonObjectSchema)(result), todo };
           },
         }
       : definition,

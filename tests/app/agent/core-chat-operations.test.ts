@@ -94,7 +94,7 @@ const topLevelKeys = (sketch: string) => {
 describe("core coordinator calling reference", () => {
   it("projects real launch and scoped lifecycle contracts, not Project Session-local controls", () => {
     expect(line("sessions.create")).toBe(
-      'sessions.create {workspacePath, name, initialPrompt, worktreeName?, model?, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',
+      'sessions.create {workspacePath, name, initialPrompt, worktreeName?, model?, resultDelivery?:"reply"|"notification"|"ignore", todoId?, newTodo?}',
     );
     expect(inputSchema("sessions.create").properties).toHaveProperty("landingHold");
     // "Use Aquifer" and a pasted reference both work from the prompt alone, without a fallback.

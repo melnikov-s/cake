@@ -58,6 +58,7 @@ const server = await startFixtureModelServer({
         initialPrompt:
           task === "alone" ? "FINISH THE TASK" : `FINISH THE TASK, LEAVE THE AGENT ${task}`,
         worktreeName: `claude-task-${task}`,
+        newTodo: true,
         model: claude.name,
         resultDelivery: "reply",
       },

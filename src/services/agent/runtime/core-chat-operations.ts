@@ -15,7 +15,7 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
     if (reference) lines.push(reference);
     return Boolean(reference);
   };
-  if (add("sessions.create", ["worktreeName", "model", "resultDelivery", "todoId"]))
+  if (add("sessions.create", ["worktreeName", "model", "resultDelivery", "todoId", "newTodo"]))
     lines.push(`model: ${integrationModelGuidance}`);
   add("subagents.start", ["projectPath", "continuation", "todoId"]);
   add("subagents.follow-up");
