@@ -200,7 +200,7 @@ async function main() {
   );
   if (newerTargetCommits > 0)
     console.log(
-      `${values.base} has moved on (newer commits: ${newerTargetCommits}). Run this again after the final rebase.`,
+      `${values.base} has moved on (newer commits: ${newerTargetCommits}). That alone is no reason to rebase or to run this again.`,
     );
   if (files.length === 0) return;
 

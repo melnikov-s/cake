@@ -315,9 +315,10 @@ with a button. Show a small spinner while a page loads and an error with Retry i
 - Do preserve readable contrast, accessible labels, and full keyboard access.
 - Do use restrained, spring-tuned motion to explain transitions and respect
   reduced motion.
-- Do review actual affected surfaces in both themes and at relevant window sizes;
-  use the [visual harness](docs/development/visual-capture.md) for visual changes
-  and the [verification guide](docs/development/agent-verification.md) for behavior.
+- Do review each changed screen in one screenshot from the
+  [visual harness](docs/development/visual-capture.md), with more themes or window
+  sizes only if the assignment asks for them, and use the
+  [verification guide](docs/development/agent-verification.md) for behavior.
 - Don't use oversized web-marketing typography, bloated control heights, or
   heavy card-in-card drop shadows for ordinary workspace layout.
 - Don't use colored left borders, sparkle icons, or decorative share bars.

@@ -40,32 +40,37 @@ export function validationQueuePath(cwd = process.cwd()) {
   return join(directory, `${hash}.sqlite`);
 }
 
-// Checks that finish in seconds would otherwise wait minutes for a test run to
-// release a slot. They get one slot in a registry of their own, so worktrees with
+// Checks that finish in seconds would otherwise wait minutes for a long run to
+// release a slot. Each of these lanes has a registry of its own, so worktrees with
 // older scripts, which only know the main registry, keep counting it correctly.
-// One slot, not more: a typecheck alone can take gigabytes of memory.
-const quickCapacity = 1;
-const quickSuffix = ".quick.sqlite";
+const sideLanes = {
+  // Format, lint and typecheck. One slot: a typecheck alone can take gigabytes of memory.
+  quick: { capacity: 1 },
+  // A few named test files. One worker each, so both slots together add no more
+  // workers than one ordinary test run.
+  focused: { capacity: 2, env: { VITEST_MAX_WORKERS: "1" } },
+};
+const sideSuffix = new RegExp(`\\.(${Object.keys(sideLanes).join("|")})\\.sqlite$`);
 
 function mainQueuePath(path) {
-  return path.endsWith(quickSuffix) ? `${path.slice(0, -quickSuffix.length)}.sqlite` : path;
+  return path.replace(sideSuffix, ".sqlite");
 }
-export function quickQueuePath(path = validationQueuePath()) {
-  return mainQueuePath(path).replace(/\.sqlite$/, quickSuffix);
+export function sideQueuePath(lane, path = validationQueuePath()) {
+  return mainQueuePath(path).replace(/\.sqlite$/, `.${lane}.sqlite`);
 }
 
 export function validationQueueState(path = validationQueuePath()) {
   return electronQueueState(path, true);
 }
-export function quickQueueState(path = validationQueuePath()) {
-  return electronQueueState(quickQueuePath(path), true, quickCapacity);
+export function sideQueueState(lane, path = validationQueuePath()) {
+  return electronQueueState(sideQueuePath(lane, path), true, sideLanes[lane].capacity);
 }
 export function setValidationQueueCapacity(capacity, path = validationQueuePath()) {
   return setElectronQueueCapacity(capacity, path, true);
 }
 
 // An inherited flag alone is insufficient: it must name this repository's
-// admission, in either lane, and a live ancestor. Cross-repository nested commands
+// admission, in any lane, and a live ancestor. Cross-repository nested commands
 // still queue.
 export function isValidationRun(path = validationQueuePath()) {
   let marker;
@@ -134,16 +139,17 @@ export async function runValidationCommand(command, args, options = {}) {
   const priority = options.priority ?? 1;
   if (![0, 1, 2].includes(priority)) throw new Error("Validation priority must be 0, 1 or 2.");
   if (isValidationRun(path)) return runInherited(command, args, options);
-  const quick = options.lane === "quick";
+  const side = sideLanes[options.lane];
   return runElectronCommand(command, args, {
     ...options,
-    queuePath: quick ? quickQueuePath(path) : path,
+    ...(side?.env && { env: { ...(options.env ?? process.env), ...side.env } }),
+    queuePath: side ? sideQueuePath(options.lane, path) : path,
     // Unlike automated Electron runs, compilation has no arbitrary deadline.
     timeoutMs: Infinity,
     validation: {
       priority,
       label: options.label ?? command,
-      ...(quick && { lane: "quick", capacity: quickCapacity }),
+      ...(side && { lane: options.lane, capacity: side.capacity }),
     },
   });
 }

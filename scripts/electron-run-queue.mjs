@@ -269,6 +269,11 @@ export function temporaryStateEnv(env, directory) {
   };
 }
 
+function duration(ms) {
+  const seconds = Math.round(ms / 1_000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
 /**
  * Run one complete validation workflow. The supervisor survives caller death.
  * `workers` is the most applications the run can use at once. It starts with as many as are free,
@@ -354,6 +359,8 @@ async function supervise() {
   const tag = validation ? "validation" : "electron";
   const lane = validation?.lane ? ` ${validation.lane}` : "";
   const db = database(request.path, Boolean(validation), validation?.capacity);
+  const requestedAt = Date.now();
+  let admittedAt;
   const ownerIdentity = identity(process.pid);
   if (!ownerIdentity) throw new Error("Cannot identify Electron supervisor process.");
   const id = Number(
@@ -442,7 +449,10 @@ async function supervise() {
         db.exec("ROLLBACK");
         throw error;
       }
-      if (admitted) break;
+      if (admitted) {
+        admittedAt = Date.now();
+        break;
+      }
       const feedback = `${position}:${state.running}:${state.capacity}`;
       if (feedback !== previousFeedback) {
         console.error(
@@ -650,7 +660,9 @@ async function supervise() {
           db.prepare("DELETE FROM requests WHERE id = ?").run(id);
           db.prepare("DELETE FROM admissions WHERE request_id = ?").run(id);
           db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(id);
-          console.error(`[cake:${tag}] released #${id}`);
+          console.error(
+            `[cake:${tag}] released #${id}: waited ${duration((admittedAt ?? Date.now()) - requestedAt)}, ${admittedAt ? `ran ${duration(Date.now() - admittedAt)}` : "never ran"}`,
+          );
         });
       // Only once every process of the run is gone, so nothing writes the state again.
       if (stateDirectory && !cleanupErrors.length)

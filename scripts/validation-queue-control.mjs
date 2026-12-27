@@ -1,7 +1,7 @@
 import process from "node:process";
 import console from "node:console";
 import {
-  quickQueueState,
+  sideQueueState,
   validationQueueState,
   setValidationQueueCapacity,
 } from "./validation-queue.mjs";
@@ -12,7 +12,7 @@ if (command === "--help" || command === "help") {
   console.log(usage);
   console.log("Three shared Cake validation slots by default. Reductions never stop running work.");
   console.log(
-    "Format, lint and typecheck use one separate quick slot, which capacity leaves alone.",
+    "Separate, and not changed by capacity: one quick slot for format, lint and typecheck, and two focused slots for runs that name a few test files.",
   );
 } else {
   if (
@@ -28,7 +28,8 @@ if (command === "--help" || command === "help") {
       ...(command === "status"
         ? validationQueueState()
         : setValidationQueueCapacity(Number(value))),
-      quick: quickQueueState(),
+      quick: sideQueueState("quick"),
+      focused: sideQueueState("focused"),
     }),
   );
 }

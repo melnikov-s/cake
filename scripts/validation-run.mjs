@@ -1,4 +1,5 @@
 /* global process, console */
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isValidationRun, runInherited, runValidationCommand } from "./validation-queue.mjs";
 
@@ -175,8 +176,40 @@ export function validationPriority(name, args) {
 // Tools that get the quick lane when run through `validation:run --`.
 const quickTools = new Set(["oxfmt", "oxlint", "knip", "tsc"]);
 
+const maxFocusedFiles = 5;
+// Vitest options whose value is the next argument, so it is not taken for a file.
+const valueOptions =
+  /^(-t|--testNamePattern|-c|--config|--reporter|--outputFile|--project|--exclude|--maxWorkers|--pool|--environment|--testTimeout|--hookTimeout|--retry|--bail)$/;
+// These run more than the named files, start more processes, or never finish.
+const unfocusedOptions =
+  /^(-w|--watch|--ui|--standalone|--changed|--related|--coverage|--typecheck|--browser|--inspect|--inspect-brk|--root|-r|--dir)([.=]|$)/;
+
+/** Whether these Vitest arguments name a few existing test files and nothing broader. */
+function namesFewTestFiles(args) {
+  let files = 0;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (unfocusedOptions.test(arg)) return false;
+    if (valueOptions.test(arg)) index++;
+    else if (!arg.startsWith("-")) {
+      const file = arg.replace(/:\d+$/, "");
+      // Vitest matches names by substring, so one that is not a file can select many.
+      if (!/\.test\.[cm]?[jt]sx?$/.test(file) || !existsSync(file)) return false;
+      files++;
+    }
+  }
+  return files > 0 && files <= maxFocusedFiles;
+}
+
 // A watcher never finishes, so it must not hold the quick lane's only slot.
 export function validationLane(name, args) {
+  const vitestArgs =
+    name === "test" || name === "test:integration"
+      ? args
+      : name === "--" && args[0] === "vitest" && args[1] === "run"
+        ? args.slice(2)
+        : [];
+  if (namesFewTestFiles(vitestArgs)) return "focused";
   const quick =
     name === "--"
       ? quickTools.has(args[0])

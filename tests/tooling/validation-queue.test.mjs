@@ -14,8 +14,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  quickQueuePath,
-  quickQueueState,
+  sideQueuePath,
+  sideQueueState,
   validationQueuePath,
   validationQueueState,
   setValidationQueueCapacity,
@@ -58,9 +58,11 @@ function fixture(t, { capacity = 1 } = {}) {
     await Promise.all(clients.map((client) => client.exit));
     for (const registry of registries) {
       assert.equal(validationQueueState(registry).running, 0);
-      assert.equal(quickQueueState(registry).running, 0);
       await rm(registry, { force: true });
-      await rm(quickQueuePath(registry), { force: true });
+      for (const lane of ["quick", "focused"]) {
+        assert.equal(sideQueueState(lane, registry).running, 0);
+        await rm(sideQueuePath(lane, registry), { force: true });
+      }
     }
     await rm(root, { recursive: true, force: true });
   });
@@ -389,7 +391,7 @@ test(
     const lint = f.start("lint", { lane: "quick" });
     await f.started("lint");
     assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
-    assert.deepEqual(quickQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
+    assert.deepEqual(sideQueueState("quick", f.path), { capacity: 1, running: 1, queued: 0 });
 
     const typecheck = f.start("typecheck", { lane: "quick" });
     await f.event(typecheck, "queued");
@@ -406,7 +408,7 @@ test(
     await f.event(waiting, "queued");
     f.release("typecheck");
     await success(typecheck);
-    assert.deepEqual(quickQueueState(f.path), { capacity: 1, running: 0, queued: 0 });
+    assert.deepEqual(sideQueueState("quick", f.path), { capacity: 1, running: 0, queued: 0 });
     await delay(1_000);
     f.absent("waiting-tests");
     f.release("more-tests");
@@ -414,6 +416,41 @@ test(
     await f.started("waiting-tests");
     f.release("waiting-tests");
     await success(waiting);
+  },
+);
+
+test(
+  "two focused test runs go beside full main and quick lanes; a third waits, and each reports its times",
+  { timeout: 60_000 },
+  async (t) => {
+    const f = fixture(t);
+    const suite = f.start("suite", { priority: 2 });
+    const typecheck = f.start("typecheck", { lane: "quick" });
+    await f.started("suite");
+    await f.started("typecheck");
+    const waiting = f.start("waiting-suite", { priority: 2 });
+    await f.event(waiting, "queued");
+
+    const first = f.start("first", { lane: "focused" });
+    const second = f.start("second", { lane: "focused" });
+    await f.started("first");
+    await f.started("second");
+    const third = f.start("third", { lane: "focused" });
+    await f.event(third, "queued");
+    assert.match(third.stderr(), /position 1 \(2\/2 focused running\)/);
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 1 });
+
+    waiting.process.send({ cancel: true });
+    await success(waiting, 130);
+    assert.match(waiting.stderr(), /released #\d+: waited \d+s, never ran/);
+    f.release("first");
+    await success(first);
+    assert.match(first.stderr(), /released #\d+: waited \d+s, ran \d+s/);
+    await f.started("third");
+    for (const [name, client] of Object.entries({ second, third, suite, typecheck })) {
+      f.release(name);
+      await success(client);
+    }
   },
 );
 
@@ -433,7 +470,7 @@ test(
     await f.event(next, "queued");
     canceled.process.send({ cancel: true });
     await success(canceled, 130);
-    assert.deepEqual(quickQueueState(f.path), { capacity: 1, running: 1, queued: 1 });
+    assert.deepEqual(sideQueueState("quick", f.path), { capacity: 1, running: 1, queued: 1 });
     running.process.kill("SIGTERM");
     await success(running, 143);
     await f.started("next");
@@ -461,7 +498,7 @@ test(
     const { owner } = f.sql(
       (db) =>
         db.prepare("SELECT owner FROM requests JOIN admissions ON requests.id = request_id").get(),
-      quickQueuePath(f.path),
+      sideQueuePath("quick", f.path),
     );
     process.kill(Number(owner), "SIGKILL");
     await crashed.exit;
@@ -532,6 +569,8 @@ test(
 for (const [outer, inner] of [
   ["main", "quick"],
   ["quick", "main"],
+  ["main", "focused"],
+  ["focused", "main"],
 ]) {
   test(
     `a ${inner} command nested in a ${outer} job reuses that job's slot`,
@@ -540,9 +579,10 @@ for (const [outer, inner] of [
       const f = fixture(t);
       const job = f.start("outer", { lane: outer, mode: "nested", extra: [f.path, inner] });
       await f.started("outer-nested");
-      const states = { main: validationQueueState(f.path), quick: quickQueueState(f.path) };
-      assert.deepEqual(states[outer], { capacity: 1, running: 1, queued: 0 });
-      assert.deepEqual(states[inner], { capacity: 1, running: 0, queued: 0 });
+      const running = (lane) =>
+        (lane === "main" ? validationQueueState(f.path) : sideQueueState(lane, f.path)).running;
+      assert.equal(running(outer), 1);
+      assert.equal(running(inner), 0);
       f.release("outer-nested");
       await success(job);
     },
@@ -568,6 +608,38 @@ test("format, lint and typecheck use the quick lane; tests, builds and watchers 
   assert.equal(validationLane("test:affected", ["--list"]), "quick");
   assert.equal(validationLane("--", ["vitest", "run"]), "main");
   assert.equal(validationLane("--", ["tsc", "--noEmit", "--watch"]), "main");
+});
+
+test("only a run that names a few existing test files uses the focused lane", () => {
+  const file = "tests/app/electron-run-queue.test.ts";
+  const other = "tests/app/affected-tests.test.ts";
+  const integration = "tests/integration/application-storage.test.ts";
+  for (const [name, args] of [
+    ["test", [file]],
+    ["test", [`${file}:12`, other, "--reporter=default"]],
+    ["test", ["-t", "specific case", file, "--maxWorkers", "1"]],
+    ["test:integration", [integration]],
+    ["--", ["vitest", "run", file]],
+    ["--", ["vitest", "run", "--config", "vitest.integration.config.ts", integration]],
+  ])
+    assert.equal(validationLane(name, args), "focused", args.join(" "));
+  for (const [name, args] of [
+    ["test", []],
+    ["test", ["-t", "specific case"]],
+    ["test", ["tests/app/renderer"]],
+    ["test", [file, "tests/app/renderer"]],
+    // Not a path, so Vitest would run every file whose name contains it.
+    ["test", ["queue.test.ts"]],
+    ["test", Array(6).fill(file)],
+    ["test", [file, "--watch"]],
+    ["test", [file, "--coverage.enabled"]],
+    ["test:affected", [file]],
+    ["test:electron:run", [file]],
+    ["visual:capture", [file]],
+    ["--", ["vitest", file]],
+    ["--", ["node", file]],
+  ])
+    assert.equal(validationLane(name, args), "main", args.join(" "));
 });
 
 test(
@@ -692,6 +764,7 @@ test(
         running: 0,
         queued: 0,
         quick: { capacity: 1, running: 0, queued: 0 },
+        focused: { capacity: 2, running: 0, queued: 0 },
       });
     }
   },

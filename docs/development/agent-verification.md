@@ -5,7 +5,7 @@ verify appearance, not temporal behavior such as activity-driven ordering or
 preserved navigation state. For behavioral-only changes, use event-driven workflow
 tests; do not generate screenshots unless they provide additional evidence.
 
-Use the repository-owned visual harness when a Cake UI change benefits from a screenshot or hover-state review; do not create a temporary browser or Playwright script. Run `pnpm visual:capture --list` to discover named scenarios and `pnpm visual:capture --help` for deterministic theme, viewport, state, region/window, and output options. Captures go to the Git-ignored `.visual-captures/` directory by default. Always present images and screenshots inline in chat with Markdown image syntax such as `![Screenshot](.visual-captures/capture.png)`, never as plain clickable links. The user must be able to see the image without clicking. See `docs/development/visual-capture.md` for the output contract and scenario-authoring rules.
+Use the repository-owned visual harness when a Cake UI change benefits from a screenshot or hover-state review. Take one screenshot per changed screen unless the assignment asks for more. Do not create a temporary browser or Playwright script. Run `pnpm visual:capture --list` to discover named scenarios and `pnpm visual:capture --help` for deterministic theme, viewport, state, region/window, and output options. Captures go to the Git-ignored `.visual-captures/` directory by default. Always present images and screenshots inline in chat with Markdown image syntax such as `![Screenshot](.visual-captures/capture.png)`, never as plain clickable links. The user must be able to see the image without clicking. See `docs/development/visual-capture.md` for the output contract and scenario-authoring rules.
 
 ## Verification
 
@@ -41,18 +41,24 @@ tests, builds or Electron checks.
 
 Cake's repository tooling runs at most **three tests, builds or measurements at
 once by default**, across this checkout and all linked worktrees on the same user
-account, plus **one quick check**: format, lint, Knip or typecheck. Quick checks
-have their own slot so that they never wait behind a long test run. There is only
-one because a single typecheck can use over 4 GB of memory. Canonical `pnpm`
+account, plus **one quick check** (format, lint, Knip or typecheck) and **two
+focused test runs**. These have their own slots so that they never wait behind a long
+run. There is only one quick slot because a single typecheck can use over 4 GB of
+memory. A focused run is `pnpm test`, `pnpm test:integration` or
+`pnpm validation:run -- vitest run` with one to five paths of existing test files. It
+gets one test worker, so both slots together add no more workers than one ordinary
+run. Directories, partial names, more files, and options such as `--watch` or
+`--coverage` use the main lane. Canonical `pnpm`
 scripts wait before starting validators, stream output normally, and return the
-child's status. Queue messages show ticket, position, and running/capacity;
-Ctrl-C cancels. Waiting consumes no test worker and checks admission every 750 ms.
+child's status. Queue messages show ticket, position, and running/capacity; the
+`released` line shows how long the run waited and how long it ran. Ctrl-C cancels.
+Waiting consumes no test worker and checks admission every 750 ms.
 
 ```sh
 pnpm validation:queue status
 pnpm validation:queue capacity 3  # default; also updates existing queues live
 pnpm validation:queue capacity 1  # optional conservative limit
-pnpm test tests/app/example.test.ts
+pnpm test tests/app/example.test.ts  # focused run, does not wait for the main lane
 pnpm test:affected  # once, before readiness; not for small interface changes
 pnpm test:electron:run tests/electron/example.smoke.spec.ts  # reuse built output
 pnpm validation:run -- oxfmt path/to/changed-file.ts
@@ -61,8 +67,9 @@ pnpm validation:run -- oxfmt path/to/changed-file.ts
 Capacity is a positive integer stored in SQLite under
 `/tmp/cake-validation-<uid>/<hash-of-real-git-common-directory>.sqlite`, outside
 all worktrees. Changing it affects all waiting callers within one admission tick,
-never interrupts running work, and leaves the quick slot alone. The quick lane's
-registry is the `.quick.sqlite` file beside it, and `status` reports it as `quick`.
+never interrupts running work, and leaves the quick and focused slots alone. Their
+registries are the `.quick.sqlite` and `.focused.sqlite` files beside it, and `status`
+reports them as `quick` and `focused`.
 Worktrees with older scripts use only the main registry, for every check, so both
 versions count its slots alike. Do not delete a live registry: removing it can split
 admission between old and new database handles. OS temp cleanup resets capacity on
@@ -83,8 +90,8 @@ Playwright takes up to four, as far as the
 Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
 full tests/builds/E2E/performance work priority two. Through `validation:run --`,
-`oxfmt`, `oxlint`, `knip` and `tsc` use the quick lane; anything else, and any
-`--watch`, uses the main one. Priority is a 30-second
+`oxfmt`, `oxlint`, `knip` and `tsc` use the quick lane; anything else except a focused
+run, and any `--watch`, uses the main one. Priority is a 30-second
 arrival-time credit per tier: a heavy ticket older by 60 seconds outranks a new
 fast ticket. Equal scores use FIFO. This only reorders waiting work, never
 preempts a running job, and eventually admits older work even under a stream of
@@ -92,7 +99,7 @@ fast arrivals. Focused test filters are recognized conservatively (a leading
 positional filter, test/spec filename, or test-name option); other invocations
 retain full-test priority.
 
-Nested `pnpm` workflows reuse their ancestor's admission in either lane, checked against the
+Nested `pnpm` workflows reuse their ancestor's admission in any lane, checked against the
 registry path, active admission and process ancestry, not just an environment
 boolean. Exported baselines without Git metadata (used by session-switching
 measurements) may reuse a verified ancestor's lane; standalone exports fail
@@ -129,16 +136,20 @@ cross-process boundary without compiling Cake or launching Electron.
   arranges, catch what this misses. Whoever writes the assignment adds no other
   acceptance checks unless the user asked for them.
 - All other code and config changes need checks chosen by affected behavior
-  and risk. While working, run the test files for what you are writing. After the
-  final rebase and before readiness, run [`pnpm test:affected`](#affected-tests)
-  once instead of choosing callers by hand. Do not run whole directories such as
+  and risk. While working, run the test files for what you are writing. Before
+  readiness, run [`pnpm test:affected`](#affected-tests) once per branch, not once per
+  rebase, instead of choosing callers by hand. Do not run whole directories such as
   `tests/app/renderer`, or a bare `pnpm test`, unless the task is repository-wide.
   A clean baseline is not required when task scope is complete and relevant checks pass.
-- During iteration, run focused tests only. Rerun a check only if later changes
-  could invalidate its evidence. When scope is uncertain, identify the affected
-  behavior and risk instead of running more tests.
-- Repeat an unreliable Electron test at most about five times, unless making that
-  test reliable is the task. Report how many of the runs failed.
+- Do not rebase only because `main` moved. After a clean rebase where the new work
+  shares no files with the branch, repeat no checks. If files are shared, repeat only
+  the checks for those files. Cake's merge step follows the same rule.
+- During iteration, run focused tests only. Do not repeat a check that passed on the
+  same source; rerun one only if later changes could invalidate its evidence. When
+  scope is uncertain, identify the affected behavior and risk instead of running more
+  tests.
+- Repeat any unreliable test at most about five times, also when the assignment is
+  about tests, unless it gives a number. Report how many of the runs failed.
 
 `AGENTS.md` defines the repository baseline. CI runs `format:check`, `lint`,
 `typecheck` and the sharded `test` suite on every PR and push to main as a backstop
@@ -154,8 +165,8 @@ pnpm test:affected --why chat   # print why each chosen test whose path contains
 
 The command compares the worktree, including uncommitted and untracked files, with
 the point where the branch left local `main`. Pass `--base <ref>` for another target
-branch. A rebase moves that point, so run it after the last one; it says when `main`
-has newer commits. It runs through the validation queue, and `--list` and `--why`
+branch. A rebase moves that point, but is no reason to run it again. It says when
+`main` has newer commits. It runs through the validation queue, and `--list` and `--why`
 use the quick lane.
 
 - **Unit tests:** Vitest follows imports, including dynamic ones, `?raw` files and
