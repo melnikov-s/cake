@@ -138,6 +138,95 @@ it.effect(
       );
     }),
 );
+for (const reportFirst of [true, false]) {
+  for (const eraseReportFirst of [true, false]) {
+    it.effect(
+      `shares one reply across distinct primary subjects (${reportFirst ? "report" : "native"} arrives first, ${eraseReportFirst ? "report" : "native"} erased first)`,
+      () =>
+        Effect.gen(function* () {
+          const path = yield* directory;
+          const reportTodo = "194d528f-21ac-43cd-b93a-802bd34b5dd3";
+          const [remove, keep] = eraseReportFirst
+            ? ([reportTodo, todo] as const)
+            : ([todo, reportTodo] as const);
+          const native = { ...batch, messages: batch.messages.slice(1) };
+          const report = {
+            ...scope,
+            key: "report",
+            direction: "received" as const,
+            agent: "cake://session/worker",
+            agentTitle: "Cabinet",
+            text: "Teak",
+            createdAt: 3,
+            sourceSessionId: "parent",
+            ref: "cake://session/worker?message=reply",
+            otherwise: { _tag: "Todo" as const, ...scope, id: reportTodo },
+          };
+          const issued = reportFirst ? "a1" : "m1";
+          const page = (
+            m: ChatMemoryStorage["Service"],
+            subjectId: string,
+            projectChatId = scope.chatId,
+          ) => m.subjectRecords({ subjectId, projectChatId, limit: 10 });
+          yield* run(path, (m) =>
+            Effect.gen(function* () {
+              yield* m.startSource({
+                ...scope,
+                sessionId: "parent",
+                integration: "pi",
+                startedAt: 0,
+                reason: "first",
+              });
+              if (reportFirst) yield* m.saveAgentMessages([report]);
+              else yield* m.capture(native);
+              expect(yield* m.related(scope, issued)).toEqual([reportFirst ? reportTodo : todo]);
+              if (reportFirst) yield* m.capture(native);
+              else yield* m.saveAgentMessages([report]);
+              expect([...(yield* m.related(scope, issued))].sort()).toEqual(
+                [todo, reportTodo].sort(),
+              );
+              for (const id of [todo, reportTodo]) {
+                expect((yield* page(m, id)).records).toMatchObject([
+                  { _tag: "Agent", message: { id: 1, ref: report.ref, text: "Teak" } },
+                ]);
+                expect((yield* page(m, id, "other")).records).toEqual([]);
+              }
+              yield* m.deleteTodo(scope.chatId, remove, true, "Removed");
+            }),
+          );
+          yield* run(path, (m) =>
+            Effect.gen(function* () {
+              yield* m.capture(native);
+              yield* m.saveAgentMessages([report]);
+              expect(yield* m.related(scope, issued)).toEqual([keep]);
+              expect((yield* page(m, keep)).records).toMatchObject([
+                { _tag: "Agent", message: { id: 1, ref: report.ref, text: "Teak" } },
+              ]);
+              expect((yield* page(m, remove)).records).toEqual([]);
+              expect(yield* m.agentMessage(1, undefined, "other")).toBeUndefined();
+              if (!reportFirst)
+                expect(yield* m.dialogueMessage(1, undefined, scope.chatId)).toMatchObject({
+                  id: 1,
+                  messageId: "reply",
+                  text: "Teak",
+                });
+              expect(yield* m.textsContaining("Teak")).toEqual(["Teak"]);
+              yield* m.deleteTodo(scope.chatId, keep, true, "Last");
+            }),
+          );
+          yield* run(path, (m) =>
+            Effect.gen(function* () {
+              yield* m.capture({ ...native, subject: { _tag: "NewTopic", title: "Replay" } });
+              yield* m.saveAgentMessages([{ ...report, key: "replayed" }]);
+              expect(yield* m.agentMessage(1)).toBeUndefined();
+              expect(yield* m.dialogueMessage(1)).toBeUndefined();
+              expect(yield* m.textsContaining("Teak")).toEqual([]);
+            }),
+          );
+        }),
+    );
+  }
+}
 const directory = Effect.acquireRelease(
   Effect.promise(() => mkdtemp(join(tmpdir(), "project-memory-"))),
   (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),

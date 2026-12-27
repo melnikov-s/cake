@@ -198,12 +198,15 @@ export function makeProjectMemory(
       for (const message of messages) {
         const { messageId, role, text, createdAt } = message;
         if (!text.trim() || erased(db, "messages", sessionId, messageId)) continue;
+        if (role === "user") turn = message.turnId ?? messageId;
+        const turnId = message.turnId ?? turn ?? messageId;
+        const placed = turnSubject(scope, turnId) ?? subject;
         if (role === "assistant") {
           const ref = messageReference(sessionId, messageId);
           if (erased(db, "report", project, ref)) continue;
           const delivered = db
             .prepare(
-              `SELECT id,missing FROM agent_messages m WHERE ref=? AND direction='received' AND m.side_chat_id IS ? AND ${projectFilter}`,
+              `SELECT id,missing,subject_id FROM agent_messages m WHERE ref=? AND direction='received' AND m.side_chat_id IS ? AND ${projectFilter}`,
             )
             .get(ref, sideChatId ?? null, project, project);
           if (delivered) {
@@ -212,17 +215,17 @@ export function makeProjectMemory(
                 text,
                 Number(delivered.id),
               );
-            for (const id of links)
-              db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(
-                `a${delivered.id}`,
-                id,
-              );
+            // The report owns the row, not the native turn's filing. Keep both
+            // primary subjects even when the session has no additional to-do links.
+            for (const id of [placed, ...links])
+              if (id !== delivered.subject_id)
+                db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(
+                  `a${delivered.id}`,
+                  id,
+                );
             continue;
           }
         }
-        if (role === "user") turn = message.turnId ?? messageId;
-        const turnId = message.turnId ?? turn ?? messageId;
-        const placed = turnSubject(scope, turnId) ?? subject;
         const row = save.get(
           messageId,
           sessionId,
