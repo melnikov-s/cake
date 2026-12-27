@@ -198,6 +198,10 @@ it("can go offline after a failed restore without advertising a live listener", 
   using f = setup({ ...state("failed"), restorePending: true, error: "Address unavailable" });
   await f.user.click(screen.getByRole("button", { name: "Browser sharing: Error" }));
   expect(f.sharing.qrUrl).toBeUndefined();
+  expect(screen.queryByText(/Go online to show/)).toBeNull();
+  expect(
+    screen.getByRole("switch", { name: "Enable browser sharing" }).getAttribute("aria-checked"),
+  ).toBe("true");
   await f.user.click(screen.getByRole("button", { name: "Go offline" }));
   expect(f.configure.mock.calls[0]?.[0].enabled).toBe(false);
   expect(offline()).toBeDefined();

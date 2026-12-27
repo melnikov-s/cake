@@ -11,7 +11,11 @@ import {
   type DesktopSharingState,
   type DesktopSharingUpdate,
 } from "../contracts/desktop/desktop-sharing-data";
-import { ownerMustConfirm, signInRisks } from "../contracts/desktop/sign-in-protection";
+import {
+  ownerMustConfirm,
+  requiresSignIn,
+  signInRisks,
+} from "../contracts/desktop/sign-in-protection";
 import { openNetworkListener, type NetworkListenerOptions } from "../server/NetworkListener";
 import { DesktopSharing } from "../services/electron/DesktopSharing";
 import type {
@@ -33,6 +37,7 @@ import {
 
 /** While somebody looks at the list, "last active" is at most this old. */
 const ACTIVITY_REFRESH = "15 seconds";
+const RESTORE_RETRIES = 30;
 
 type Backend = Exclude<Effect.Services<ReturnType<typeof openNetworkListener>>, Scope.Scope>;
 /** Captures the acquired backend Context once; toggles own only listener resources.
@@ -153,10 +158,38 @@ export const makeDesktopSharingLive = (
       const configure = Effect.fn("DesktopSharing.configure")(
         function* (
           { ownerConfirmed, ...input }: DesktopSharingRequest,
-          restore?: { handoff: DesktopSharingHandoff | undefined; retryable: boolean },
+          restore?: {
+            handoff: DesktopSharingHandoff | undefined;
+            retryable: boolean;
+            attempts: number;
+          },
         ) {
           // An explicit change wins even if the startup fiber was asleep or queued.
           if (restore && !startup) return state;
+          // Do not roll an update back to a version with weaker sign-in rules.
+          // Keep the new build offline and show the reason on the desktop.
+          if (
+            restore &&
+            (saved.changed ||
+              (preferences.publicOrigin &&
+                (!requiresSignIn(preferences) ||
+                  (saved.legacy &&
+                    !preferences.google &&
+                    !passkeys
+                      .describe(preferences.publicOrigin)
+                      .passkeys.some((key) => key.works)))))
+          ) {
+            startup = false;
+            yield* publish({
+              status: "failed",
+              ...preferences,
+              preferences,
+              error: saved.changed
+                ? "Sharing stayed offline because the saved connection or sign-in requirements changed. Review Remote access before going online."
+                : "Sharing stayed offline because the HTTPS address has no sign-in protection. Set up sign-in in Remote access.",
+            });
+            return state;
+          }
           const resumed = restore?.handoff;
           const settings = yield* Schema.decodeUnknownEffect(DesktopSharingInput)(input).pipe(
             Effect.mapError((error) => new DesktopSharingError({ message: error.message })),
@@ -217,7 +250,12 @@ export const makeDesktopSharingLive = (
                   new DesktopSharingError({ message: "Could not load the sign-in for browsers." }),
               }).pipe(
                 Effect.tapError((error) =>
-                  publish({ ...state, status: "failed", error: error.message, restorePending: !!onlineId }),
+                  publish({
+                    ...state,
+                    status: "failed",
+                    error: error.message,
+                    restorePending: !!onlineId,
+                  }),
                 ),
               )).makeRemoteAccess({
                 origin: publicOrigin,
@@ -232,7 +270,11 @@ export const makeDesktopSharingLive = (
                   record: signIns.record,
                   changed: signIns.changed,
                 },
-                ...(resumed ? { sessions: signIns.resumable(resumed.sessions) } : null),
+                ...(resumed
+                  ? {
+                      sessions: signIns.resumable(resumed.sessions),
+                    }
+                  : null),
               })
             : undefined;
           const options: NetworkListenerOptions = {
@@ -259,7 +301,9 @@ export const makeDesktopSharingLive = (
               Effect.sync(() => {
                 if (restore)
                   restore.retryable =
-                    error._tag === "NetworkListenerError" && !!error.retryableBind;
+                    error._tag === "NetworkListenerError" &&
+                    !!error.retryableBind &&
+                    restore.attempts <= RESTORE_RETRIES;
                 authentication = undefined;
               }),
             ),
@@ -273,8 +317,10 @@ export const makeDesktopSharingLive = (
               publish({
                 ...state,
                 status: "failed",
-                error: error.message,
-                restorePending: !!onlineId,
+                error: restore?.retryable
+                  ? "Cake can’t listen on this address yet. Retrying every two seconds for up to a minute."
+                  : error.message,
+                restorePending: !!onlineId || !!restore?.retryable,
               }),
             ),
           );
@@ -357,21 +403,22 @@ export const makeDesktopSharingLive = (
         resume: Effect.fn("DesktopSharing.resume")(function* (handoff) {
           // A running pre-opt-in build can hand off once. A stale update cannot
           // revive a disabled listener or carry cookies into another enablement.
-          if (!saved.onlineId && !(saved.legacy && handoff && !handoff.onlineId)) return;
+          if (!saved.changed && !saved.onlineId && !(saved.legacy && handoff && !handoff.onlineId))
+            return;
           const matching =
             handoff &&
             handoff.onlineId === saved.onlineId &&
             (!saved.preferences.port || saved.preferences.port === handoff.port)
               ? handoff
               : undefined;
-          const restore = { handoff: matching, retryable: false };
+          const restore = { handoff: matching, retryable: false, attempts: 0 };
           yield* Effect.suspend(() => {
+            ++restore.attempts;
             restore.retryable = false;
             return configure({ ...saved.preferences, enabled: true }, restore);
           }).pipe(
             Effect.retry({
               schedule: Schedule.spaced("2 seconds"),
-              times: 30,
               while: () => restore.retryable,
             }),
           );

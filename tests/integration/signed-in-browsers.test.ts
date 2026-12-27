@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Fiber, Option, Schema, Stream } from "effect";
@@ -206,53 +206,93 @@ it.live("stops new sign-ins until the desktop app allows them, also after a rest
   }),
 );
 
-it.effect(
-  "an unavailable address retries the protected listener unless Go offline intervenes",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* signedInSharing();
-      const original = yield* f.start();
-      yield* original.sharing.resume();
-      expect(yield* first(original.sharing.changes())).toMatchObject({ status: "disabled" });
-      yield* original.sharing.configure(f.input);
-      const handoff = original.sharing.handoff();
-      assert.ok(handoff);
-      // Hold the port with the preceding process until the next one tries to bind.
-      const restart = Effect.fnUntraced(function* () {
-        const host = yield* f.start();
-        const restoring = yield* host.sharing.resume().pipe(Effect.forkScoped);
-        const failed = yield* first(
-          host.sharing.changes().pipe(Stream.filter((s) => s.status === "failed")),
-        );
-        expect(failed).toMatchObject({
-          restorePending: true,
-          error: expect.stringContaining("EADDRINUSE"),
-        });
-        expect(host.sharing.handoff()).toBeUndefined();
-        return { ...host, restoring };
+it.live("a changed sign-in policy stays offline with a visible reason, including on update", () =>
+  Effect.gen(function* () {
+    const f = yield* signedInSharing();
+    const before = yield* f.start();
+    yield* before.sharing.configure(f.input);
+    const handoff = before.sharing.handoff();
+    assert.ok(handoff);
+    yield* before.quit();
+    // Keep an enablement ID and the exact preferences but change the sign-in policy.
+    const path = join(f.userData, "desktop-sharing.json");
+    const stored = JSON.parse(yield* Effect.promise(() => readFile(path, "utf8")));
+    stored.fingerprint = createHash("sha256")
+      .update(JSON.stringify([handoff.onlineId, false, stored.preferences]))
+      .digest("hex");
+    yield* Effect.promise(() => writeFile(path, JSON.stringify(stored)));
+    for (const update of [undefined, handoff]) {
+      const host = yield* f.start();
+      yield* host.sharing.resume(update);
+      expect(yield* first(host.sharing.changes())).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("sign-in requirements changed"),
       });
-      const next = yield* restart();
-      yield* original.quit();
-      yield* TestClock.adjust("2 seconds");
-      yield* Fiber.join(next.restoring);
-      expect(yield* first(next.sharing.changes())).toMatchObject({
-        status: "serving",
-        port: f.port,
-      });
-      expect(yield* f.status("not-signed-in")).toBe(401);
-
-      const cancelled = yield* restart();
-      yield* next.quit();
-      yield* cancelled.sharing.configure({ ...f.input, enabled: false });
-      yield* TestClock.adjust("2 seconds");
-      yield* Fiber.join(cancelled.restoring);
-      expect(yield* first(cancelled.sharing.changes())).toMatchObject({ status: "disabled" });
-      yield* cancelled.quit();
-      const after = yield* f.start();
-      yield* after.sharing.resume(handoff);
-      expect(yield* first(after.sharing.changes())).toMatchObject({ status: "disabled" });
-    }),
+      expect(host.sharing.handoff()).toBeUndefined();
+      yield* host.quit();
+    }
+  }),
 );
+
+for (const legacy of [false, true])
+  it.effect(
+    `${legacy ? "legacy update" : "ordinary restart"} retries the protected listener unless Go offline intervenes`,
+    () =>
+      Effect.gen(function* () {
+        const f = yield* signedInSharing();
+        const original = yield* f.start();
+        yield* original.sharing.resume();
+        expect(yield* first(original.sharing.changes())).toMatchObject({ status: "disabled" });
+        yield* original.sharing.configure(f.input);
+        const handoff = original.sharing.handoff();
+        assert.ok(handoff);
+        // Hold the port with the preceding process until the next one tries to bind.
+        const restart = Effect.fnUntraced(function* () {
+          if (legacy) {
+            yield* Effect.promise(() => rm(join(f.userData, "desktop-sharing-online")));
+            yield* Effect.promise(() =>
+              writeFile(
+                join(f.userData, "desktop-sharing.json"),
+                JSON.stringify({ version: 1, preferences: f.input }),
+              ),
+            );
+          }
+          const host = yield* f.start();
+          const restoring = yield* host.sharing
+            .resume(legacy ? { port: f.port, sessions: [] } : undefined)
+            .pipe(Effect.forkScoped);
+          const failed = yield* first(
+            host.sharing.changes().pipe(Stream.filter((s) => s.status === "failed")),
+          );
+          expect(failed).toMatchObject({
+            restorePending: true,
+            error: expect.stringContaining("Retrying"),
+          });
+          expect(host.sharing.handoff()).toBeUndefined();
+          return { ...host, restoring };
+        });
+        const next = yield* restart();
+        yield* original.quit();
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(next.restoring);
+        expect(yield* first(next.sharing.changes())).toMatchObject({
+          status: "serving",
+          port: f.port,
+        });
+        expect(yield* f.status("not-signed-in")).toBe(401);
+
+        const cancelled = yield* restart();
+        yield* next.quit();
+        yield* cancelled.sharing.configure({ ...f.input, enabled: false });
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(cancelled.restoring);
+        expect(yield* first(cancelled.sharing.changes())).toMatchObject({ status: "disabled" });
+        yield* cancelled.quit();
+        const after = yield* f.start();
+        yield* after.sharing.resume(legacy ? { port: f.port, sessions: [] } : handoff);
+        expect(yield* first(after.sharing.changes())).toMatchObject({ status: "disabled" });
+      }),
+  );
 
 it.live("understands a history with sign-ins of a kind that a later Cake added", () =>
   Effect.gen(function* () {

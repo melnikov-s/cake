@@ -449,6 +449,38 @@ test("a fresh desktop process restores the last successful sharing choice and co
     const offline = await relaunch();
     await expect(toggle(offline)).toBeEnabled();
     await expect(toggle(offline)).not.toBeChecked();
+
+    // Hold a saved address on restart. The owner can cancel before it becomes available.
+    const port = new URL(url).port;
+    await offline.getByLabel("Browser sharing port", { exact: true }).fill(port);
+    await toggle(offline).click();
+    await expect(toggle(offline)).toBeChecked();
+    await application.close();
+    const blocker = createServer();
+    await new Promise<void>((resolve, reject) => {
+      blocker.once("error", reject);
+      blocker.listen(Number(port), "127.0.0.1", resolve);
+    });
+    try {
+      const retry = await relaunch();
+      await expect(retry.getByText(/Retrying every two seconds/)).toBeVisible();
+      await expect(toggle(retry)).toBeChecked();
+      await retry.getByRole("button", { name: "Back to chat", exact: true }).click();
+      await retry.getByRole("button", { name: "Browser sharing: Error" }).first().click();
+      const menu = retry.getByRole("dialog", { name: "Browser sharing" });
+      await expect(menu.getByText(/Retrying every two seconds/)).toBeVisible();
+      await menu.screenshot({
+        path: join(repositoryRoot, ".visual-captures", "browser-sharing-retry.png"),
+      });
+      await menu.getByRole("button", { name: "Go offline" }).click();
+      await expect(menu.getByRole("button", { name: "Go online" })).toBeVisible();
+      await application.close();
+    } finally {
+      blocker.close();
+    }
+    const cancelled = await relaunch();
+    await expect(toggle(cancelled)).toBeEnabled();
+    await expect(toggle(cancelled)).not.toBeChecked();
   } finally {
     if (application?.process().exitCode === null) await application.close();
     await rm(directory, { recursive: true, force: true });

@@ -119,7 +119,7 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
                 : "Devices must be on the same network."}
             </p>
           </div>
-        ) : (
+        ) : sharing.state?.restorePending ? null : (
           <p className="text-xs text-muted-foreground">
             {pending
               ? "Access QR code available once sharing is online."

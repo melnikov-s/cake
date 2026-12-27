@@ -34,7 +34,12 @@ export const loadDesktopSharingPreferences = Effect.fn("DesktopSharingPreference
   const path = yield* Path.Path;
   const target = path.join(directory, fileName);
   if (!(yield* fs.exists(target).pipe(Effect.mapError(storageError))))
-    return { preferences: defaultDesktopSharingPreferences(), onlineId: undefined, legacy: false };
+    return {
+      preferences: defaultDesktopSharingPreferences(),
+      onlineId: undefined,
+      legacy: false,
+      changed: false,
+    };
   const text = yield* fs.readFileString(target).pipe(Effect.mapError(storageError));
   const document = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Document))(text).pipe(
     Effect.mapError(storageError),
@@ -45,10 +50,12 @@ export const loadDesktopSharingPreferences = Effect.fn("DesktopSharingPreference
     document.fingerprint && (yield* fs.exists(file).pipe(Effect.mapError(storageError)))
       ? yield* fs.readFileString(file).pipe(Effect.mapError(storageError))
       : undefined;
+  const changed = id !== undefined && fingerprint(id, preferences) !== document.fingerprint;
   return {
     preferences,
     legacy: document.fingerprint === undefined,
-    onlineId: id && fingerprint(id, preferences) === document.fingerprint ? id : undefined,
+    changed,
+    onlineId: changed ? undefined : id,
   };
 });
 

@@ -83,7 +83,9 @@ the actual URL; no restart is required. Desktop development builds need
 `pnpm build:browser` if assets are absent.
 
 Sharing starts off and binds loopback by default. After Go online succeeds, Cake restores
-sharing on launch with the same settings until you choose Go offline. Quitting does not
+sharing on launch with the same settings until you choose Go offline. If the connection or
+sign-in requirements change, or HTTPS has no sign-in protection, Cake stays offline and
+asks you to review Remote access. Quitting does not
 turn off that preference. If the address is temporarily unavailable, Cake retries for a minute. `127.0.0.1` only
 works on that computer. For a phone, prefer an internet address, see below, to
 binding to all interfaces. **Internet address** takes an exact HTTPS origin, derives the
