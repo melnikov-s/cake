@@ -277,6 +277,8 @@ describe("Claude Code on this computer", () => {
     await settled.promise;
     await session.close();
     const { parts } = await session.snapshot();
+    // The program still logs its own end after the session has closed.
+    await vi.waitFor(() => expect(fake.log().at(-1)?.event).toBe("end"), 10_000);
     const starts = fake.log().length;
 
     for (const [name, value] of Object.entries({ ...env, CAKE_CLAUDE_EXECUTABLE: "/nowhere" }))
