@@ -157,34 +157,41 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     // Launch starts in global Cake Chat; open the parent Session explicitly.
     await openSession(page, "Parent");
     await expect.poll(() => responses.length).toBe(1);
+    // Reports wait in the bar's list; the queue holds only what the user sent.
     const queue = page.getByRole("list", { name: "Queued prompts" });
-    await expect(queue.getByRole("listitem")).toHaveCount(20);
-    // Reports must scroll inside the queue rather than crowding out the conversation.
+    const bar = page.getByRole("button", { name: /^\d+ messages? from other sessions/ });
+    await expect(bar).toHaveAccessibleName(/^20 messages from other sessions/);
+    await expect(queue).toHaveCount(0);
+    await bar.click();
+    const reports = page.getByRole("region", { name: "Messages from other sessions" });
+    await expect(reports.getByRole("listitem")).toHaveCount(20);
+    // Reports must scroll inside the list rather than crowding out the conversation.
     for (const viewport of [
       { width: 1100, height: 900 },
       { width: 800, height: 600 },
     ]) {
       await page.setViewportSize(viewport);
       await expect
-        .poll(() => queue.evaluate((element) => element.getBoundingClientRect().height))
-        .toBeLessThanOrEqual(Math.min(240, viewport.height * 0.25));
-      expect(await queue.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
-        await queue.evaluate((element) => element.clientHeight),
+        .poll(() => reports.evaluate((element) => element.getBoundingClientRect().height))
+        .toBeLessThanOrEqual(Math.min(224, viewport.height * 0.3));
+      expect(await reports.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
+        await reports.evaluate((element) => element.clientHeight),
       );
       await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeInViewport();
     }
-    await queue.hover();
+    await reports.hover();
     await page.mouse.wheel(0, 2000);
-    await expect.poll(() => queue.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-    await expect(queue.getByRole("listitem").last()).toBeInViewport();
+    await expect.poll(() => reports.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect(reports.getByRole("listitem").last()).toBeInViewport();
     // Concurrent children may deliver any report first; cancel whichever reports remain queued.
     for (let remaining = 20; remaining >= 1; remaining--) {
-      await queue
+      await reports
         .getByRole("button", { name: /^Cancel queued message:.*Child report \d+/s })
         .last()
         .click();
-      await expect(queue.getByRole("listitem")).toHaveCount(remaining - 1);
+      await expect(reports.getByRole("listitem")).toHaveCount(remaining - 1);
     }
+    await expect(bar).toHaveCount(0);
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     // A queue-only assertion would miss the retry. Check the persistent authority
@@ -201,6 +208,7 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     await composer.press("Enter");
     await expect.poll(() => responses.length).toBe(2);
     await expect(queue.getByRole("listitem")).toHaveCount(0);
+    await expect(bar).toHaveCount(0);
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   } finally {

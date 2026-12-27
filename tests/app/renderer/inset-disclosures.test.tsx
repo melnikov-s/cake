@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -7,6 +7,12 @@ import {
   type InsetDisclosureSection,
 } from "../../../src/renderer/components/ui/inset-disclosures";
 import { Button } from "../../../src/renderer/components/ui/button";
+import { DialogBackdrop } from "../../../src/renderer/components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../../src/renderer/components/ui/popover";
 import { ChatIcon } from "../../../src/renderer/components/ui/icons";
 
 afterEach(cleanup);
@@ -72,7 +78,8 @@ it("supports native activation, header navigation and panel Escape without inter
   expect(attention.getAttribute("aria-expanded")).toBe("false");
   await user.keyboard("{Enter}");
   const composer = screen.getByRole("textbox");
-  await user.type(composer, "Unsent draft");
+  composer.focus();
+  await user.keyboard("Unsent draft");
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(composer);
   expect(attention.getAttribute("aria-expanded")).toBe("true");
@@ -192,4 +199,120 @@ it("runs a direct section from the strip, and returns to the list without it", a
   view.rerender(<InsetDisclosures sections={direct()} />);
   expect(screen.queryByRole("region")).toBeNull();
   expect(document.activeElement).toBe(strip);
+});
+
+/** jsdom has no PointerEvent. */
+const pointer = (target: Element, type: string, pointerType: "touch" | "mouse") =>
+  fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType }));
+
+it("closes on a finished click or tap outside, which still does its own work", async () => {
+  const user = userEvent.setup();
+  const follow = vi.fn();
+  render(
+    <>
+      <InsetDisclosures sections={sections()} />
+      <textarea aria-label="Composer" />
+      <button onClick={follow}>Link</button>
+      <p>Transcript</p>
+    </>,
+  );
+  const attention = screen.getByRole("button", { name: "Needs attention, 2" });
+  const activity = screen.getByRole("button", { name: "Activity, 3" });
+  const composer = screen.getByRole("textbox");
+  for (const trigger of [attention, activity]) {
+    await user.click(trigger);
+    expect(screen.getByRole("region")).toBeTruthy();
+    await user.click(composer);
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  }
+  await user.click(attention);
+  await user.click(screen.getByRole("button", { name: "Link" }));
+  expect(follow).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(document.activeElement).not.toBe(attention);
+
+  // iOS sends no click for a tap on plain text.
+  const transcript = screen.getByText("Transcript");
+  await user.click(attention);
+  pointer(transcript, "pointerdown", "touch");
+  pointer(transcript, "pointerup", "touch");
+  expect(screen.queryByRole("region")).toBeNull();
+  // The bar's own button closes it once, and does not open it again.
+  await user.click(attention);
+  await user.click(attention);
+  expect(screen.queryByRole("region")).toBeNull();
+});
+
+it("stays open for scrolling, keys, updates and the window losing focus", async () => {
+  const user = userEvent.setup();
+  const send = vi.fn();
+  const page = (attention: number) => (
+    <>
+      <InsetDisclosures sections={sections(3, attention)} />
+      <textarea aria-label="Composer" />
+      <button onClick={send}>Send</button>
+      <p>Transcript</p>
+    </>
+  );
+  const view = render(page(2));
+  screen.getByRole("textbox").focus();
+  // A click outside comes first, so that later keys cannot be taken for one.
+  await user.click(screen.getByRole("textbox"));
+  await user.click(screen.getByRole("button", { name: "Needs attention, 2" }));
+  const transcript = screen.getByText("Transcript");
+  // A finger that scrolls ends in pointercancel; a dragged scrollbar sends no click.
+  pointer(transcript, "pointerdown", "touch");
+  pointer(transcript, "pointercancel", "touch");
+  pointer(transcript, "pointerdown", "mouse");
+  pointer(transcript, "pointerup", "mouse");
+  fireEvent.wheel(transcript);
+  fireEvent.scroll(transcript);
+  fireEvent.blur(window);
+  screen.getByRole("textbox").focus();
+  await user.keyboard("Hello");
+  // Enter on a button is a click without a pointer.
+  screen.getByRole("button", { name: "Send" }).focus();
+  await user.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledOnce();
+  view.rerender(page(5));
+  expect(screen.getByRole("region", { name: "Queued review" })).toBeTruthy();
+});
+
+it("counts popovers and dialogs opened from the list as part of it", async () => {
+  const user = userEvent.setup();
+  const [, attention] = sections();
+  const renderContent = () => (
+    <Popover>
+      <PopoverTrigger>Read</PopoverTrigger>
+      <PopoverContent aria-label="Message">
+        <Button>Copy</Button>
+      </PopoverContent>
+    </Popover>
+  );
+  const page = (dialog: boolean) => (
+    <>
+      <InsetDisclosures sections={[{ ...attention!, renderContent }]} />
+      {/* Some dialogs are opened from a list and mounted by the app. */}
+      {dialog && (
+        <DialogBackdrop aria-label="History">
+          <Button>Older</Button>
+        </DialogBackdrop>
+      )}
+    </>
+  );
+  const view = render(page(false));
+  const region = () => screen.queryByRole("region", { name: "Queued review" });
+  await user.click(screen.getByRole("button", { name: "Needs attention, 2" }));
+  await user.click(screen.getByRole("button", { name: "Read" }));
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(region()).toBeTruthy();
+  // The first Escape closes only what is on top.
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Message" })).toBeNull();
+  expect(region()).toBeTruthy();
+  view.rerender(page(true));
+  await user.click(screen.getByRole("button", { name: "Older" }));
+  await user.click(screen.getByRole("dialog", { name: "History" }));
+  expect(region()).toBeTruthy();
 });

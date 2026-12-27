@@ -76,9 +76,14 @@ export interface QueuedPrompt {
   /** Cake admitted it for someone else (a worker report, batched updates, an opened attention
    * item, Workboard entries). */
   automatic?: boolean;
+  /** Another session, a worker or Cake sent it, so it waits in the bar and not in the queue. */
+  incoming?: boolean;
   /** Whether the prompt text can be pulled back into the composer; runtime-held prompts cannot. */
   editable?: boolean;
 }
+
+/** Stays the same when a message changes lanes, unlike its ID. */
+const queuedInputKey = (entry: QueuedPrompt) => entry.itemId ?? entry.turnId ?? entry.text;
 
 function visibleTranscriptParts(input: readonly UiPart[]) {
   const parts = input.filter(
@@ -233,6 +238,8 @@ export class ChatStore extends Store<ChatStoreProps> {
   private enterContinuation: EnterContinuation | undefined;
   private enterContinuationGeneration = 0;
   private advancingEnterContinuation = false;
+  /** Messages from others whose steer command is still running. */
+  private steeringIncoming: readonly QueuedPrompt[] = [];
   private enterContinuationError: string | undefined;
   /** Empty Enter escalates the user's own latest message, never whatever heads the queue. */
   private lastComposerTurnId: string | undefined;
@@ -656,6 +663,26 @@ export class ChatStore extends Store<ChatStoreProps> {
       ...prompts.filter((entry) => entry.state === "steering"),
       ...prompts.filter((entry) => entry.state === "queued"),
     ];
+  }
+  /** What the user sent, scheduled or opened: the queue above the message box. */
+  get ownQueuedPrompts(): readonly QueuedPrompt[] {
+    return this.queuedPrompts.filter((entry) => !entry.incoming);
+  }
+  /** Messages from others, next delivery first: the bar above the queue. */
+  get incomingPrompts(): readonly QueuedPrompt[] {
+    const prompts = this.queuedPrompts.filter((entry) => entry.incoming);
+    // Changing lanes removes a message before it returns under a new ID. Without this, the bar
+    // would lose its only message in between, and close the list the user is working in.
+    const moving = this.steeringIncoming
+      .filter((held) => !prompts.some((entry) => queuedInputKey(entry) === queuedInputKey(held)))
+      .map((held) => ({ ...held, state: "steering" as const, pending: true }));
+    return moving.length
+      ? [
+          ...prompts.filter((entry) => entry.state === "steering"),
+          ...moving,
+          ...prompts.filter((entry) => entry.state === "queued"),
+        ]
+      : prompts;
   }
   get canSteerDraft() {
     return (
@@ -1112,7 +1139,16 @@ export class ChatStore extends Store<ChatStoreProps> {
 
   steerQueuedPrompt(id: string) {
     if (!this.canSteerQueuedPrompt) return false;
-    return this.props.steerQueuedPrompt?.(id);
+    const entry = this.incomingPrompts.find((item) => item.id === id);
+    const steering = this.props.steerQueuedPrompt?.(id);
+    if (entry && steering instanceof Promise) {
+      const release = () => {
+        this.steeringIncoming = this.steeringIncoming.filter((held) => held.id !== id);
+      };
+      this.steeringIncoming = [...this.steeringIncoming, entry];
+      void steering.then(release, release);
+    }
+    return steering;
   }
   stopAndSendQueuedPrompt(id: string) {
     if (!this.canStopAndSendQueuedPrompt) return;

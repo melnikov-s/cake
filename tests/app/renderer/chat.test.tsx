@@ -163,8 +163,13 @@ describe("Chat composition", () => {
         sessionChats: { removeQueuedMessage: remove, steerQueuedMessage: steer },
       },
     });
-    expect(screen.getByLabelText("Message from Feature child")).toBeDefined();
-    expect(screen.getByLabelText(/^Scheduled message: scheduled/)).toBeDefined();
+    await fixture.user.click(
+      screen.getByRole("button", { name: /^1 message from other sessions: # Child report/ }),
+    );
+    const messages = within(screen.getByRole("region", { name: "Messages from other sessions" }));
+    const queue = within(screen.getByRole("list", { name: "Queued prompts" }));
+    expect(messages.getByLabelText("Message from Feature child")).toBeDefined();
+    expect(queue.getByLabelText(/^Scheduled message: scheduled/)).toBeDefined();
     expect(screen.queryByRole("button", { name: /Edit queued prompt: # Child report/ })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Edit queued prompt: Check the build" }),

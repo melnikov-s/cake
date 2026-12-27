@@ -5,6 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { phoneDictationScenario } from "./phone-dictation.ts";
+import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, prepareMessageTriggers } from "./message-triggers.ts";
 import { browserPlanUsageScenario, preparePlanUsage } from "./plan-usage.ts";
 import { seedArtifact } from "./scenarios.ts";
@@ -66,6 +67,7 @@ export const browserVisualScenarios = [
   browserPlanUsageScenario,
   browserSidebarSessionGroupsScenario,
   messageTriggersScenario,
+  browserIncomingMessagesScenario,
   {
     name: "browser-vscode",
     description:

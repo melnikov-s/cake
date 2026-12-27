@@ -4,6 +4,8 @@ import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import type { SubagentActivityStore } from "../stores/SubagentActivityStore";
 import type { SideChatStore } from "../stores/SideChatStore";
+import type { ChatStore } from "../stores/ChatStore";
+import { incomingMessagesSection } from "./incoming-messages";
 import { Button } from "./ui/button";
 import { ActivityDisclosure } from "./ui/activity-disclosure";
 import { AutoMergeToggle, canShowAutoMerge } from "./auto-merge-toggle";
@@ -17,6 +19,7 @@ export const ConversationActivity = observer(function ConversationActivity({
   sessionId,
   subagents,
   sideChat,
+  chat,
   onOpen,
   placement = "header",
   composerSections = [],
@@ -25,6 +28,8 @@ export const ConversationActivity = observer(function ConversationActivity({
   sessionId: string;
   subagents: SubagentActivityStore;
   sideChat: SideChatStore;
+  /** The chat whose message box this is above; its waiting messages from others end the bar. */
+  chat?: ChatStore;
   onOpen?(): void;
   placement?: "header" | "composer" | "strip";
   composerSections?: readonly InsetDisclosureSection[];
@@ -37,7 +42,9 @@ export const ConversationActivity = observer(function ConversationActivity({
     .filter((session) => session.status === "running");
   const runs = subagents.activeRuns.filter((run) => run.status === "running");
   const running = sessions.length + runs.length;
-  if (running === 0 && composerSections.length === 0 && !composerNextAction) return null;
+  const messages = chat && incomingMessagesSection(chat, composerSections.length > 0);
+  const sections = messages ? [...composerSections, messages] : composerSections;
+  if (running === 0 && sections.length === 0 && !composerNextAction) return null;
   const projectPath =
     running > 0 && placement !== "header" ? root.projectForSession(sessionId) : undefined;
   const showAutoMerge =
@@ -50,7 +57,7 @@ export const ConversationActivity = observer(function ConversationActivity({
       presentation={placement === "header" ? "pill" : "inset"}
       sessionCount={sessions.length}
       subagentCount={runs.length}
-      sections={composerSections}
+      sections={sections}
       afterSections={composerNextAction}
       summary={`${running} running`}
       status="running"

@@ -223,8 +223,13 @@ it("keeps composer Activity controls with their owning pane as selection and run
   expect(cakePane.getByRole("button", { name: "Needs attention" })).toBeTruthy();
   expect(cakePane.queryByRole("switch")).toBeNull();
   for (const owner of owners) publishWorker(owner, "running");
+  // A click in one pane closes the lists of the others, so keys keep them all open.
+  const press = async (control: HTMLElement, key: string) => {
+    act(() => control.focus());
+    await fixture.user.keyboard(key);
+  };
   for (const scope of [cakePane, otherPane, globalPane, pane("Cake header without composer")]) {
-    await fixture.user.click(scope.getByRole("button", { name: "Activity, 1 running" }));
+    await press(scope.getByRole("button", { name: "Activity, 1 running" }), "{Enter}");
   }
   const cakeSwitch = within(
     cakePane.getByRole("region", { name: "Conversation activity" }),
@@ -242,7 +247,7 @@ it("keeps composer Activity controls with their owning pane as selection and run
   expect(cakePane.getByRole("region", { name: "Conversation activity" })).toBeTruthy();
   expect(cakePane.queryByRole("switch")).toBeNull();
   const otherSwitch = otherPane.getByRole("switch", { name: "Auto-merge: off" });
-  await fixture.user.click(project(other).getByRole("switch"));
+  await press(project(other).getByRole("switch"), " ");
   await waitFor(() => expect(otherSwitch.getAttribute("aria-checked")).toBe("true"));
 
   fixture.select(CAKE_CHAT_SESSION_ID);

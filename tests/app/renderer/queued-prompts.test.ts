@@ -38,22 +38,48 @@ it("attributes every typed nonhuman source without treating noneditable human in
     ...opened,
     queuedInput: { ...opened.queuedInput!, internal: "AttentionItem" },
   };
-  expect(
-    queuedPrompts([
+  const recommended = queuePart(12, "Recommended next: Review");
+  const recommendation: TextPart = {
+    ...recommended,
+    queuedInput: { ...recommended.queuedInput!, internal: "RecommendedTodo" },
+  };
+  const schedule = (index: number, createdBySessionId: string): TextPart => ({
+    ...queuePart(index, "Scheduled"),
+    scheduled: {
+      version: 1,
+      id: "10000000-0000-4000-8000-000000000001",
+      createdAt: "2026-01-01T00:00:00Z",
+      sendAt: "2026-01-02T00:00:00Z",
+      createdBySessionId,
+    },
+  });
+  const rows = queuedPrompts(
+    [
       ...internal,
       report,
       update,
       cakeChat,
+      schedule(13, "another-session"),
       human,
       command,
       extension,
       attention,
-    ]).map((row) => row.provenance),
-  ).toEqual([
+      recommendation,
+      schedule(14, "this-chat"),
+    ],
+    "this-chat",
+  );
+  // What the user sent, opened, clicked or scheduled stays in the queue.
+  expect(rows.map((row) => row.incoming)).toEqual([
+    ...Array<boolean>(8).fill(true),
+    ...Array<boolean>(6).fill(false),
+  ]);
+  expect(rows.map((row) => row.provenance)).toEqual([
     "agent",
     "agent",
     "automatic",
     "automatic",
+    "agent",
     "agent",
     "agent",
     "agent",
@@ -61,6 +87,8 @@ it("attributes every typed nonhuman source without treating noneditable human in
     undefined,
     undefined,
     "attention",
+    "automatic",
+    undefined,
   ]);
 });
 
@@ -81,16 +109,10 @@ it("shares queue identity, payload and editability rules across conversation own
   };
   const report = { ...queuePart(7, "Report"), subagentReport: researchOrigin };
   const settled = { ...queuePart(8, "Settled"), deliveryState: undefined };
-  const rows = queuedPrompts([
-    human,
-    steering,
-    agent,
-    command,
-    untracked,
-    scheduled,
-    report,
-    settled,
-  ]);
+  const rows = queuedPrompts(
+    [human, steering, agent, command, untracked, scheduled, report, settled],
+    "this-chat",
+  );
   expect(rows.map((row) => [row.id, row.state, row.editable])).toEqual([
     ["queued-1", "queued", true],
     ["queued-2", "steering", true],
@@ -137,15 +159,18 @@ it("labels a queued worker result by its title and outcome, not its session UUID
   });
   const sender = { ...routed.crossSession!.sender, sessionId };
   const titled = { ...routed.crossSession!, sender: { ...sender, title: "Get main fully green" } };
-  const [entry] = queuedPrompts([{ ...routed, crossSession: titled }]);
+  const [entry] = queuedPrompts([{ ...routed, crossSession: titled }], "this-chat");
   expect(queuedPromptText(entry!)).toBe("Get main fully green — result: All checks passed.");
   const untitled = {
     ...routed.crossSession!,
     sender: { ...sender, title: `Session ${sessionId}` },
   };
-  const [fallback] = queuedPrompts([{ ...routed, crossSession: untitled }]);
+  const [fallback] = queuedPrompts([{ ...routed, crossSession: untitled }], "this-chat");
   expect(queuedPromptText(fallback!)).toBe("Session 5c8a1e3b — result: All checks passed.");
   // Anything that is not Cake's own report line stays exactly as sent.
-  const [plain] = queuedPrompts([queuePart(2, `Session ${sessionId} — result\n\nMine`)]);
+  const [plain] = queuedPrompts(
+    [queuePart(2, `Session ${sessionId} — result\n\nMine`)],
+    "this-chat",
+  );
   expect(queuedPromptText(plain!)).toBe(`Session ${sessionId} — result\n\nMine`);
 });

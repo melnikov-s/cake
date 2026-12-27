@@ -27,6 +27,7 @@ import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-controls";
 import { RecordingBar, RecordingButton, RecordingNotice } from "./recorded-dictation";
 import { QueuedPrompts } from "@/components/queued-prompts";
+import { IncomingMessagesBar } from "@/components/incoming-messages";
 import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduleMessageDialog } from "@/components/schedule-message-dialog";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
@@ -198,6 +199,7 @@ export const Chat = observer(function Chat({
   footer?: ReactNode;
   error?: { message: string; details?: string; title?: string };
   composerContent?: ReactNode;
+  /** Replaces the plain bar of waiting messages, so it must show them itself. */
   composerHeader?: ReactNode;
   widgets?: Partial<Record<"top" | "bottom" | "left" | "right", ReactNode>>;
   composerLeadingAccessory?: { content: ReactNode; visible: boolean };
@@ -372,7 +374,7 @@ export const Chat = observer(function Chat({
         <ChatComposer
           className={embedded ? "chat-embedded-workbench-composer" : undefined}
           configuration={composerConfiguration}
-          header={composerHeader}
+          header={composerHeader ?? <IncomingMessagesBar store={store} />}
           onSubmit={(event) => {
             event.preventDefault();
             if (activatingDraft) void store.activateDraft();

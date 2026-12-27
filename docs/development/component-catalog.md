@@ -93,7 +93,10 @@ Admission identity, not text or queue position, links the receipt to the runtime
 Button and StatusDot into a compact header pill or an inset composer disclosure.
 The composer uses [`InsetDisclosures`](../../src/renderer/components/ui/inset-disclosures.tsx):
 equal compact rows, inline counts, session/subagent breakdown and indented bounded lists.
-Only one section expands; both may collapse without acknowledging work. Arrow keys,
+Only one section expands; all may collapse without acknowledging work. A finished click
+or tap outside an open list closes it and still does its normal thing, without moving
+focus. Popovers, menus and dialogs opened from the list count as part of it. Scrolling,
+typing, new items and window blur keep it open. Arrow keys,
 Home and End navigate headers; Escape inside the stack returns focus to its owner,
 never intercepting composer Escape. New counts do not expand sections or move focus.
 A section with `onActivate` runs that action from the strip instead of opening a list.
@@ -107,6 +110,13 @@ Per-row type icons retain accessible labels and tooltips, separate from status d
 Conversation owners supply only currently running work and derive the summary/count
 from those same rows, omitting the disclosure when none remain. Activity-only caps
 join the composer without reserved vertical space.
+
+[`incomingMessagesSection`](../../src/renderer/components/incoming-messages.tsx) is the
+bar's part for waiting messages from other sessions, workers and Cake; the queue above
+the composer holds only what the user sent, scheduled or opened. It shows the title of
+the message delivered next, and a count for several. Beside Needs attention it shrinks to
+an icon and count at the right end. Its list reuses the queue's rows and actions with
+wrapped titles. Chats without activity or attention render `IncomingMessagesBar`.
 
 [`ComposerCap`](../../src/renderer/components/ui/composer-cap.tsx) frames supporting
 controls attached above the shared composer. Activity occupies its top band, with

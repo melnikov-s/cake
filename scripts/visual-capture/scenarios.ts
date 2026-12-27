@@ -1,3 +1,4 @@
+import { createIncomingMessagesScenario } from "./incoming-messages";
 import { createIncomingMessageProposalsScenario } from "./incoming-message-proposals";
 import { verifyStackedAttentionPrototype } from "./stacked-attention-prototype";
 import { createSessionOutcomesScenario } from "./session-outcomes";
@@ -8601,7 +8602,7 @@ const queuedAttentionScenario: VisualCaptureScenario = {
 const queuedAgentPromptsScenario: VisualCaptureScenario = {
   ...assistantMarkdownCode,
   name: "queued-agent-prompts",
-  description: "Typed agent provenance aligned with human queue edit controls",
+  description: "An agent's message in the bar's list and the user's message in the queue",
   states: ["default"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
@@ -8633,22 +8634,21 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
     await send("Review the implementation while I queue follow-ups.");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await send("/fixture-agent");
+    await page.getByRole("button", { name: /^1 message from other sessions/ }).click();
+    const messages = page.getByRole("region", { name: "Messages from other sessions" });
     const queue = page.getByRole("list", { name: "Queued prompts" });
-    const indicator = queue.getByRole("img", { name: "Agent-generated message" });
+    const indicator = messages.getByRole("img", { name: "Agent-generated message" });
     await expect(indicator).toBeVisible();
     await send("Please check the queued follow-up controls.");
-    await expect(queue.getByRole("listitem")).toHaveCount(2);
+    await expect(queue.getByRole("listitem")).toHaveCount(1);
     const edit = queue.getByRole("button", { name: /^Edit queued prompt:/ });
-    const agentBounds = await indicator.boundingBox();
-    const editBounds = await edit.boundingBox();
-    expect(agentBounds).not.toBeNull();
-    expect(editBounds).not.toBeNull();
-    expect(agentBounds!.x).toBe(editBounds!.x);
-    expect(agentBounds!.width).toBe(editBounds!.width);
+    await expect(edit).toBeVisible();
+    // Both rows give their marker or edit button the same space.
+    expect((await indicator.boundingBox())?.width).toBe((await edit.boundingBox())?.width);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".workbench-composer"),
+  region: (page) => page.locator("body"),
 };
 
 const scheduledPromptsScenario: VisualCaptureScenario = {
@@ -10852,6 +10852,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedPromptsScenario,
   queuedAttentionScenario,
   queuedAgentPromptsScenario,
+  createIncomingMessagesScenario(cakeChatScenario),
   scheduledPromptsScenario,
   taskInputAttachmentsScenario,
   projectChatTodos,

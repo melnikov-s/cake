@@ -1,5 +1,15 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { cn } from "@/lib/utils";
+import { isTouchPress } from "@/lib/last-press";
 import { Button } from "./button";
 import { IconButton } from "./icon-button";
 import { ChevronIcon, CloseIcon } from "./icons";
@@ -16,6 +26,8 @@ export interface InsetDisclosureSection {
   compactLabel?: ReactNode;
   /** Primary actionable item preview surfaced directly on the resting strip. */
   preview?: ReactNode;
+  /** The preview says enough: its badge is only a neutral count, and only of several. */
+  quiet?: boolean;
   /** Independent controls that remain available when the disclosure is collapsed. */
   actions?: ReactNode;
   /** Secondary controls shown inside the expanded panel header rather than the resting strip. */
@@ -34,7 +46,45 @@ export interface InsetDisclosureSection {
   renderContent(collapse: () => void): ReactNode;
 }
 
-/** Exclusive, non-dismissive disclosures rendered as a compact floating strip with upward sheets. */
+/**
+ * Closes an open sheet on a finished click or tap outside it, without touching the event or focus.
+ * Returns the handler that marks a press as part of the sheet. React also calls it for popovers
+ * opened from the sheet, wherever they are in the DOM.
+ */
+function useOutsideClick(open: boolean, group: RefObject<HTMLElement | null>, close: () => void) {
+  const inside = useRef(true);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    // The press under way when the sheet opens did not aim outside it.
+    inside.current = true;
+    const press = ({ target }: PointerEvent) => {
+      // A dialog above the bar can come from the sheet and still be mounted elsewhere.
+      const modal = target instanceof Element && target.closest('[aria-modal="true"]');
+      inside.current = Boolean(modal && !modal.contains(group.current));
+    };
+    // A mouse click excludes scrollbar drags, and a finger's pointerup excludes scrolling.
+    // iOS sends no click for plain text. Keys also click buttons, with detail 0.
+    const release = (event: MouseEvent) => {
+      const finished = event.type === "click" ? event.detail > 0 : isTouchPress(event);
+      if (finished && !inside.current) closeRef.current();
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("click", release, true);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("click", release, true);
+    };
+  }, [open, group]);
+  return () => {
+    inside.current = true;
+  };
+}
+
+/** Exclusive disclosures rendered as a compact floating strip with upward sheets. */
 export function InsetDisclosures({
   sections,
   afterSections,
@@ -46,6 +96,7 @@ export function InsetDisclosures({
   const prefix = useId();
   const group = useRef<HTMLDivElement>(null);
   const openPanel = useRef<HTMLDivElement>(null);
+  const markInside = useOutsideClick(openId !== null, group, () => setOpenId(null));
   const { anchor, hide, show } = useTooltip();
   const tooltip = sections.find((section) => section.id === anchor?.dataset.section)?.tooltip;
   const incoming = sections.find((section) => !section.onActivate && section.arrivals?.size);
@@ -107,6 +158,8 @@ export function InsetDisclosures({
       data-slot="inset-disclosures"
       className="@container/inset-strip relative w-full min-w-0"
       onKeyDown={(event) => {
+        // A popover opened from a sheet handles its own keys; React bubbles them here.
+        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
         const headers = Array.from(
           group.current?.querySelectorAll<HTMLButtonElement>(
             '[data-slot="inset-disclosure-trigger"]',
@@ -155,6 +208,7 @@ export function InsetDisclosures({
             aria-label={section.regionLabel}
             aria-busy={section.busy}
             hidden={!open}
+            onPointerDownCapture={markInside}
             className={cn(
               "absolute inset-x-0 bottom-full z-30 mb-3 max-h-[min(14rem,30vh)] min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover/95 shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)] backdrop-blur-xl",
               !open && "hidden",
@@ -234,6 +288,7 @@ export function InsetDisclosures({
                     }}
                     onMouseLeave={hide}
                     onMouseDown={hide}
+                    onPointerDownCapture={onActivate ? undefined : markInside}
                     onFocus={(event) => {
                       if (section.tooltip && event.currentTarget.matches(":focus-visible"))
                         show(event.currentTarget);
@@ -260,16 +315,21 @@ export function InsetDisclosures({
                           aria-hidden="true"
                           className="ml-auto flex shrink-0 items-center gap-1.5"
                         >
-                          <span
-                            className={cn(
-                              "rounded bg-attention-ink/8 px-1.5 py-0.5 text-xs font-medium text-attention-ink",
-                              section.count > 1
-                                ? "tabular-nums"
-                                : "@max-[380px]/inset-strip:hidden",
-                            )}
-                          >
-                            {section.count > 1 ? section.count : section.label}
-                          </span>
+                          {(section.count > 1 || !section.quiet) && (
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-xs font-medium",
+                                section.quiet
+                                  ? "bg-foreground/[0.08] text-muted-foreground"
+                                  : "bg-attention-ink/8 text-attention-ink",
+                                section.count > 1
+                                  ? "tabular-nums"
+                                  : "@max-[380px]/inset-strip:hidden",
+                              )}
+                            >
+                              {section.count > 1 ? section.count : section.label}
+                            </span>
+                          )}
                           {!onActivate && (
                             <ChevronIcon
                               className={cn(

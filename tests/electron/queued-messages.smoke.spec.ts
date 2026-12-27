@@ -399,14 +399,22 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     };
     await expectCompactRow();
     await send("/fixture-agent");
-    await expect(
-      page.getByRole("button", { name: "View queued message: Agent follow-up" }),
-    ).toBeVisible();
+    // The agent's message waits in the bar's list. A click elsewhere closes that list.
+    const bar = page.getByRole("button", {
+      name: "1 message from other sessions: Agent follow-up",
+      exact: true,
+    });
+    await expect(bar).toBeVisible();
+    const messages = page.getByRole("region", { name: "Messages from other sessions" });
+    const openMessages = async () => {
+      if ((await bar.getAttribute("aria-expanded")) !== "true") await bar.click();
+      await expect(messages.getByRole("listitem")).toHaveCount(1);
+    };
     await send("Second user");
     const queue = page.getByRole("list", { name: "Queued prompts" });
     const labels = () =>
       queue.getByRole("button", { name: /^View queued message:/ }).allTextContents();
-    await expect.poll(labels).toEqual(["First user", "Agent follow-up", "Second user"]);
+    await expect.poll(labels).toEqual(["First user", "Second user"]);
     await expectCompactRow();
     const initialViewport = await page.evaluate(() => ({
       width: window.innerWidth,
@@ -415,16 +423,24 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     await page.setViewportSize({ width: 640, height: 760 });
     await expectCompactRow();
     await page.setViewportSize(initialViewport);
-    await page.getByRole("button", { name: "Move up: Agent follow-up" }).click();
-    await expect.poll(labels).toEqual(["Agent follow-up", "First user", "Second user"]);
-    await page.getByRole("button", { name: "View queued message: Agent follow-up" }).click();
+    await openMessages();
+    // Both lists share one delivery order, so moving up passes the user's first message.
+    const moveUp = messages.getByRole("button", { name: "Move up: Agent follow-up" });
+    await moveUp.click();
+    await expect(moveUp).toBeDisabled();
+    await expect(queue.getByRole("button", { name: "Move up: First user" })).toBeEnabled();
+    await expect.poll(labels).toEqual(["First user", "Second user"]);
+    await messages.getByRole("button", { name: "View queued message: Agent follow-up" }).click();
     const dialog = page.getByRole("dialog", { name: "Queued message", exact: true });
     await expect(dialog.getByRole("link", { name: "Origin session" })).toHaveAttribute(
       "href",
       `cake://session/${sourceId}`,
     );
     await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(messages).toBeVisible();
     await page.getByRole("button", { name: "Send now as steering: First user" }).click();
+    await expect(messages).toBeHidden();
     await expect(firstRow.getByRole("status")).toHaveText("Waiting for agent");
     await expect
       .poll(async () => {
@@ -441,15 +457,18 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
       .toBe(true);
     expect(responses.length).toBe(1);
     await page.getByRole("button", { name: "Send now as steering: Second user" }).click();
-    await expect.poll(labels).toEqual(["First user", "Second user", "Agent follow-up"]);
+    await expect.poll(labels).toEqual(["First user", "Second user"]);
     await page.getByRole("button", { name: "Move up: Second user" }).click();
-    await expect.poll(labels).toEqual(["Second user", "First user", "Agent follow-up"]);
+    await expect.poll(labels).toEqual(["Second user", "First user"]);
     await page.getByRole("button", { name: "Cancel steering: Second user" }).click();
-    await expect.poll(labels).toEqual(["First user", "Agent follow-up"]);
+    await expect.poll(labels).toEqual(["First user"]);
     await send("Keep queued");
-    const stopAndSend = page.getByRole("button", { name: "Stop and send now: Agent follow-up" });
+    await openMessages();
+    const stopAndSend = messages.getByRole("button", {
+      name: "Stop and send now: Agent follow-up",
+    });
     await expect(stopAndSend).toHaveCount(0);
-    await page.getByRole("button", { name: "Send now as steering: Agent follow-up" }).click();
+    await messages.getByRole("button", { name: "Send now as steering: Agent follow-up" }).click();
     await expect(stopAndSend).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop and send now: Keep queued" })).toHaveCount(
       0,
@@ -457,10 +476,10 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     expect(responses.length).toBe(1);
     await expect(stopAndSend).toHaveText("Send now");
     await expect(stopAndSend).toHaveAttribute("title", "Stop current response and send now");
-    await expect(queue.getByRole("group", { name: "Steering" }).getByRole("status")).toHaveText([
-      "Waiting for agent",
-      "Waiting for agent",
-    ]);
+    for (const list of [queue, messages])
+      await expect(list.getByRole("group", { name: "Steering" }).getByRole("status")).toHaveText(
+        "Waiting for agent",
+      );
     await expect(queue.getByRole("group", { name: "Queued" }).getByRole("status")).toHaveCount(0);
     for (const theme of ["light", "dark"]) {
       await page.mouse.move(1, 1);
@@ -488,18 +507,21 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     await page.setViewportSize({ width: 640, height: 760 });
     await stopAndSend.scrollIntoViewIfNeeded();
     await expect(stopAndSend).toBeInViewport({ ratio: 1 });
-    expect(await queue.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
-      true,
-    );
+    for (const list of [queue, messages])
+      expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
     await page.setViewportSize(viewport);
     await stopAndSend.click();
     await expect.poll(() => responses.length).toBeGreaterThan(1);
     await expect(queue).toContainText("Keep queued");
+    await expect(bar).toHaveCount(0);
     await expect(page.getByText("Model request failed", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Request.*aborted/)).toHaveCount(0);
     // Return to the still-held provenance card and follow the real session navigation link.
     await send("/fixture-agent");
-    await page.getByRole("button", { name: "View queued message: Agent follow-up" }).click();
+    await openMessages();
+    await messages.getByRole("button", { name: "View queued message: Agent follow-up" }).click();
     await page
       .getByRole("dialog", { name: "Queued message", exact: true })
       .getByRole("link", { name: "Origin session" })

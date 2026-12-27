@@ -282,7 +282,7 @@ it("labels a subagent row with its generated title once it arrives, keeping the 
 });
 
 it.each(["project", "cake-chat"] as const)(
-  "%s inset activity toggles from its header and keyboard without dismissing on composer input",
+  "%s inset activity toggles from its header and keyboard and closes on a click in the composer but not on typing",
   async (kind) => {
     using view = renderActivity(kind);
     view.publishWorker("running");
@@ -306,9 +306,14 @@ it.each(["project", "cake-chat"] as const)(
     expect(dock.contains(details)).toBe(true);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const input = within(dock as HTMLElement).getByRole("combobox");
-    await view.user.click(input);
-    await view.user.type(input, "Keep this draft");
+    act(() => input.focus());
+    await view.user.keyboard("Keep this ");
     expect(screen.getByRole("region", { name: "Conversation activity" })).toBe(details);
+    await view.user.click(input);
+    expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
+    expect(document.activeElement).toBe(input);
+    await view.user.keyboard("draft");
+    await view.user.click(trigger);
 
     await view.user.click(within(trigger).getByText("Activity"));
     expect(trigger.getAttribute("aria-expanded")).toBe("false");

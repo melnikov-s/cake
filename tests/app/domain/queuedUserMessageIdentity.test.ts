@@ -148,7 +148,7 @@ describe("a person's queued message keeps its identity", () => {
         yield* Effect.promise(() => enqueue(queue, input!));
         const parts = queue.controller.queuedParts();
         // The composer's queue: exactly one editable item with the person's exact words.
-        const items = queuedPrompts(parts);
+        const items = queuedPrompts(parts, "this-chat");
         expect(items).toHaveLength(1);
         expect(items[0]).toMatchObject({ text: typed, turnId: clientId, editable: true });
         expect(JSON.stringify(items)).not.toContain("system-reminder");
@@ -164,7 +164,7 @@ describe("a person's queued message keeps its identity", () => {
         yield* Effect.promise(() =>
           queue.controller.updateQueuedMessage(rows[0]!.id, "actually, status first"),
         );
-        expect(queuedPrompts(queue.controller.queuedParts())).toEqual([
+        expect(queuedPrompts(queue.controller.queuedParts(), "this-chat")).toEqual([
           expect.objectContaining({ text: "actually, status first", turnId: clientId }),
         ]);
         expect(queue.followUp).toHaveLength(1);
@@ -198,7 +198,7 @@ describe("a person's queued message keeps its identity", () => {
     });
     const rows = queue.controller.queuedParts().filter((part) => part.kind === "text");
     await queue.controller.updateQueuedMessage(rows[0]!.id, "actually, status first");
-    expect(queuedPrompts(queue.controller.queuedParts())).toEqual([
+    expect(queuedPrompts(queue.controller.queuedParts(), "this-chat")).toEqual([
       expect.objectContaining({ text: "actually, status first", turnId: clientId }),
     ]);
     // Pi's queue holds the person's words; the application view stays hidden model context.

@@ -13,6 +13,7 @@ import { Chat } from "./chat";
 import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { ProjectComposerHeader } from "./project-composer-header";
+import { CakeChatComposerHeader } from "./cake-chat-composer-header";
 import { BlockingInterviews } from "./blocking-interviews";
 import {
   decodeArtifactLineageId,
@@ -88,7 +89,13 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
         className="h-full"
         store={chat}
         transcriptBehavior={behavior}
-        composerHeader={project ? <ProjectComposerHeader session={project} /> : undefined}
+        composerHeader={
+          project ? (
+            <ProjectComposerHeader session={project} />
+          ) : cakeChat ? (
+            <CakeChatComposerHeader session={cakeChat} />
+          ) : undefined
+        }
         composerContent={
           session ? (
             <BlockingInterviews

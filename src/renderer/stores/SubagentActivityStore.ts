@@ -284,7 +284,7 @@ export class SubagentActivityStore extends Store<{
     text?: string,
     confirmSharedRun?: string,
   ) {
-    const entry = queuedPrompts(this.run(key)?.parts ?? []).find((item) => item.id === partId);
+    const entry = queuedPrompts(this.run(key)?.parts ?? [], key).find((item) => item.id === partId);
     if (!entry) return false;
     return this.command(key, async (handleId) => {
       await this.client.subagents.editQueued(
@@ -437,7 +437,7 @@ export class SubagentActivityStore extends Store<{
           }
         : undefined,
       queuedPrompts: () =>
-        this.canMessage(run.key) ? queuedPrompts(this.run(run.key)?.parts ?? []) : [],
+        this.canMessage(run.key) ? queuedPrompts(this.run(run.key)?.parts ?? [], run.key) : [],
       steerQueuedPrompt: run.queued
         ? undefined
         : async (id) => {

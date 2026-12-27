@@ -85,6 +85,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
             sessionId={session.sessionId}
             subagents={session.subagentActivityStore}
             sideChat={session.conversationSessionStore.sideChatStore}
+            chat={session.conversationSessionStore.chatStore}
           />
         }
         status={

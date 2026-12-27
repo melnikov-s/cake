@@ -5,6 +5,7 @@ import type { ChatStore } from "../stores/ChatStore";
 import { RootStore } from "../stores/RootStore";
 import { nestedTranscriptBehaviorFor } from "../lib/nested-transcript-behavior";
 import { Chat } from "./chat";
+import { IncomingMessagesBar } from "./incoming-messages";
 import { LoadingState } from "./ui/loading-state";
 import { BlockingInterviews } from "./blocking-interviews";
 import { TranscriptVisibilityContext } from "./transcript-visibility-context";
@@ -49,7 +50,12 @@ export const NestedChat = observer(function NestedChat({
       embedded
       compact={compact}
       header={header}
-      composerHeader={composerHeader}
+      composerHeader={
+        <>
+          {composerHeader}
+          <IncomingMessagesBar store={store} />
+        </>
+      }
       composerFocusEnabled={composerFocusEnabled}
       transcriptBehavior={behavior}
       empty={

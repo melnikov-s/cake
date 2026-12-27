@@ -53,6 +53,7 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
         sessionId={session.sessionId}
         subagents={session.subagentActivityStore}
         sideChat={session.conversationSessionStore.sideChatStore}
+        chat={session.conversationSessionStore.chatStore}
         composerNextAction={
           recommendation && <RecommendedNext session={session} recommendation={recommendation} />
         }

@@ -16,6 +16,19 @@ function queuedTexts() {
     .getAllByRole("listitem")
     .map((item) => within(item).getByRole("button", { name: /^View queued message:/ }).textContent);
 }
+const messagesName = /^\d+ messages? from other sessions/;
+/** The bar's list of messages from others, opened if it is closed. */
+function messageRows() {
+  const button = screen.getByRole("button", { name: messagesName });
+  if (button.getAttribute("aria-expanded") === "false") fireEvent.click(button);
+  return within(screen.getByRole("region", { name: "Messages from other sessions" })).getAllByRole(
+    "listitem",
+  );
+}
+const messageTexts = () =>
+  messageRows().map(
+    (item) => within(item).getByRole("button", { name: /^View queued message:/ }).textContent,
+  );
 async function enqueue(fixture: ReturnType<typeof renderQueue>, text: string) {
   await fixture.user.type(screen.getByRole("combobox"), text);
   await fixture.user.click(screen.getByRole("button", { name: "Send" }));
@@ -168,6 +181,35 @@ describe("Prompt queue workflow", () => {
     },
   );
 
+  it("keeps the bar's list open while its only message moves to the steering lane", async () => {
+    const waiting = queuePart(1, "Agent follow-up", { agent: true });
+    const settled = Promise.withResolvers<void>();
+    const steerQueuedMessage = vi.fn<Client["sessionChats"]["steerQueuedMessage"]>(async () => {
+      await settled.promise;
+      return { steering: [], followUp: [] };
+    });
+    using fixture = renderQueue([waiting], { sessionChats: { steerQueuedMessage } });
+    expect(messageTexts()).toEqual(["Agent follow-up"]);
+    const region = screen.getByRole("region", { name: "Messages from other sessions" });
+    await fixture.user.click(
+      within(region).getByRole("button", { name: "Send now as steering: Agent follow-up" }),
+    );
+    // Pi removes the message from one lane before it appears in the other.
+    fixture.publish([]);
+    expect(region.hidden).toBe(false);
+    expect(within(region).getAllByRole("listitem")).toHaveLength(1);
+    fixture.publish([
+      { ...queuePart(1, "Agent follow-up", { agent: true, lane: "steering" }), id: "moved" },
+    ]);
+    expect(within(region).getAllByRole("listitem")).toHaveLength(1);
+    await act(async () => settled.resolve());
+    expect(
+      within(region).getByRole("button", { name: "Cancel steering: Agent follow-up" }),
+    ).toBeDefined();
+    fixture.publish([]);
+    expect(screen.queryByRole("button", { name: messagesName })).toBeNull();
+  });
+
   it.each(["steering", "queued"] as const)(
     "shows typed provenance in the read-only action slot for %s items",
     (lane) => {
@@ -197,9 +239,12 @@ describe("Prompt queue workflow", () => {
         [report, human, routed, update, automatic, scheduled, attention],
         {},
       );
-      const rows = within(screen.getByRole("list", { name: "Queued prompts" })).getAllByRole(
+      const own = within(screen.getByRole("list", { name: "Queued prompts" })).getAllByRole(
         "listitem",
       );
+      const others = messageRows();
+      expect([own.length, others.length]).toEqual([3, 4]);
+      const rows = [others[0], own[0], others[1], others[2], others[3], own[1], own[2]];
       for (const index of [0, 2, 3]) {
         const indicator = within(rows[index]!).getByRole("img", {
           name: "Agent-generated message",
@@ -239,6 +284,7 @@ describe("Prompt queue workflow", () => {
       expect(automaticMarker.innerHTML).not.toBe(attentionMarker.innerHTML);
       fixture.publish([human]);
       expect(screen.queryByRole("img", { name: "Agent-generated message" })).toBeNull();
+      expect(screen.queryByRole("button", { name: messagesName })).toBeNull();
       expect(screen.getByRole("button", { name: `Edit queued prompt: ${text}` })).toBeDefined();
     },
   );
@@ -497,10 +543,14 @@ describe("Prompt queue workflow", () => {
       },
     });
     await enqueue(fixture, "User queued");
-    expect(queuedTexts()).toEqual(["First steer", "Agent steer", "Agent queued", "User queued"]);
+    expect(queuedTexts()).toEqual(["First steer", "User queued"]);
+    expect(messageTexts()).toEqual(["Agent steer", "Agent queued"]);
     await fixture.user.click(screen.getByRole("button", { name: "Move up: User queued" }));
+    messageRows();
     await fixture.user.click(screen.getByRole("button", { name: "Move up: Agent steer" }));
-    expect(queuedTexts()).toEqual(["Agent steer", "First steer", "User queued", "Agent queued"]);
+    // Both lists share each lane, so a position also counts the rows of the other list.
+    expect(queuedTexts()).toEqual(["First steer", "User queued"]);
+    expect(messageTexts()).toEqual(["Agent steer", "Agent queued"]);
     expect(reorder.mock.calls.map(([input]) => input)).toEqual([
       { sessionId: queueSessionId, itemId: user.queuedInput!.itemId, position: 1 },
       { sessionId: queueSessionId, itemId: agentSteer.queuedInput!.itemId, position: 1 },
@@ -521,15 +571,22 @@ describe("Prompt queue workflow", () => {
       commandOptions,
     );
     expect(
-      within(screen.getByRole("group", { name: "Steering" })).getAllByRole("listitem"),
+      screen
+        .getAllByRole("group", { name: "Steering" })
+        .flatMap((group) => within(group).getAllByRole("listitem")),
     ).toHaveLength(3);
-    expect(queuedTexts()).toEqual(["Agent steer", "First steer", "Agent queued", "User queued"]);
+    expect(queuedTexts()).toEqual(["First steer", "User queued"]);
+    expect(messageTexts()).toEqual(["Agent steer", "Agent queued"]);
+    expect(screen.getAllByRole("button", { name: "Cancel steering: Agent queued" })).toHaveLength(
+      1,
+    );
     await fixture.user.click(screen.getByRole("button", { name: "Cancel steering: Agent queued" }));
     expect(remove).toHaveBeenCalledExactlyOnceWith(
       { sessionId: queueSessionId, partId: agent.id },
       commandOptions,
     );
-    expect(queuedTexts()).toEqual(["Agent steer", "First steer", "User queued"]);
+    expect(queuedTexts()).toEqual(["First steer", "User queued"]);
+    expect(messageTexts()).toEqual(["Agent steer"]);
   });
 
   it.each([
@@ -561,7 +618,7 @@ describe("Prompt queue workflow", () => {
       const composer = screen.getByRole("combobox");
       await fixture.user.type(composer, "My follow-up");
       await fixture.user.keyboard("{Enter}");
-      await waitFor(() => expect(queuedTexts()).toEqual([other.text, "My follow-up"]));
+      await waitFor(() => expect(queuedTexts()).toEqual(["My follow-up"]));
       await fixture.user.keyboard("{Enter}");
       expect(steer).toHaveBeenCalledExactlyOnceWith(
         { sessionId: queueSessionId, partId: own.id },
@@ -572,7 +629,8 @@ describe("Prompt queue workflow", () => {
         { sessionId: queueSessionId, partId: own.id },
         commandOptions,
       );
-      expect(queuedTexts()).toEqual([other.text]);
+      expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
+      expect(messageTexts()).toEqual([other.text]);
       expect(prompt).toHaveBeenCalledOnce();
     },
   );
@@ -589,7 +647,7 @@ describe("Prompt queue workflow", () => {
     await fixture.user.type(screen.getByRole("combobox"), "My follow-up");
     await fixture.user.keyboard("{Enter}");
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
-    expect(queuedTexts()).toEqual([report.text, "My follow-up"]);
+    expect(queuedTexts()).toEqual(["My follow-up"]);
     await fixture.user.keyboard("{Enter}");
     expect(steer).not.toHaveBeenCalled();
     fixture.publish([report, own]);
@@ -598,6 +656,7 @@ describe("Prompt queue workflow", () => {
       { sessionId: queueSessionId, partId: own.id },
       commandOptions,
     );
+    expect(messageTexts()).toEqual([report.text]);
   });
 
   it("keeps rapid Enter presses on the latest manual turn across admission and lane updates", async () => {
@@ -758,13 +817,14 @@ describe("Prompt queue workflow", () => {
     },
   );
 
-  it("shows a queued worker report as a queue row the user can steer or cancel but not edit", async () => {
+  it("shows a queued worker report in the bar as a row the user can steer or cancel but not edit", async () => {
     const report = queuePart(3, "Background subagent complete: Audit", { report: true });
     const remove = vi.fn<Client["sessionChats"]["removeQueuedMessage"]>(async () =>
       fixture.publish([]),
     );
     using fixture = renderQueue([report], { sessionChats: { removeQueuedMessage: remove } });
-    expect(queuedTexts()).toEqual([report.text]);
+    expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
+    expect(messageTexts()).toEqual([report.text]);
     expect(
       within(screen.getByLabelText("Conversation")).queryByText(report.text, { exact: false }),
     ).toBeNull();
@@ -794,19 +854,26 @@ describe("Prompt queue workflow", () => {
     using fixture = renderQueue([steering, queued, agent], {
       sessionChats: { steerQueuedMessage: steer, sendQueuedMessageNow: sendNow },
     });
-    const queuedGroup = screen.getByRole("group", { name: "Queued" });
+    const queuedGroup = within(screen.getByRole("list", { name: "Queued prompts" })).getByRole(
+      "group",
+      { name: "Queued" },
+    );
+    const [waiting] = messageRows();
+    expect(within(waiting!).queryByRole("status")).toBeNull();
     expect(within(queuedGroup).queryByRole("status")).toBeNull();
-    expect(within(queuedGroup).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(queuedGroup).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Stop and send now: Send agent now" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop and send now: Keep queued" })).toBeNull();
     await fixture.user.click(
       screen.getByRole("button", { name: "Send now as steering: Send agent now" }),
     );
     expect(sendNow).not.toHaveBeenCalled();
-    expect(queuedTexts()).toEqual(["Keep steering", "Send agent now", "Keep queued"]);
+    expect(queuedTexts()).toEqual(["Keep steering", "Keep queued"]);
+    expect(messageTexts()).toEqual(["Send agent now"]);
     expect(
-      within(screen.getByRole("group", { name: "Steering" }))
-        .getAllByRole("status")
+      screen
+        .getAllByRole("group", { name: "Steering" })
+        .flatMap((group) => within(group).getAllByRole("status"))
         .map((status) => status.textContent),
     ).toEqual(["Waiting for agent", "Waiting for agent"]);
     expect(within(queuedGroup).queryByRole("status")).toBeNull();
@@ -820,6 +887,7 @@ describe("Prompt queue workflow", () => {
       commandOptions,
     );
     expect(queuedTexts()).toEqual(["Keep steering", "Keep queued"]);
+    expect(screen.queryByRole("button", { name: messagesName })).toBeNull();
   });
 
   it.each(["queued", "steering"] as const)(

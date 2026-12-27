@@ -508,7 +508,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private get runtimeQueuedPrompts(): QueuedPrompt[] {
-    return queuedPrompts(this.model.parts.map((part) => part.value));
+    return queuedPrompts(
+      this.model.parts.map((part) => part.value),
+      this.sessionId,
+    );
   }
 
   private get visibleQueuedPrompts(): QueuedPrompt[] {
