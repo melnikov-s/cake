@@ -1,4 +1,4 @@
-import { Store } from "r-state-tree";
+import { child, createStore, Store } from "r-state-tree";
 import {
   decodeDesktopSharingInput,
   decodeDesktopSharingPreferences,
@@ -7,11 +7,12 @@ import {
 } from "../../contracts/desktop/desktop-sharing-data";
 import {
   requiresSignIn,
-  signInRisk,
+  signInRisks,
   type SignInRisk,
 } from "../../contracts/desktop/sign-in-protection";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
+import { PasskeySettingsStore } from "./PasskeySettingsStore";
 
 /** Device-local preferences are main-owned; only drafts and listener activity are transient. */
 export class DesktopSharingSettingsStore extends Store {
@@ -20,6 +21,7 @@ export class DesktopSharingSettingsStore extends Store {
   port = "4317";
   publicOrigin = "";
   googleEnabled = false;
+  addressSetupOpen = false;
   googleSetupOpen = false;
   googleClientId = "";
   allowedEmails = "";
@@ -29,7 +31,7 @@ export class DesktopSharingSettingsStore extends Store {
   /** What the owner is asked to confirm, with the exact settings it applies to. */
   confirming:
     | {
-        readonly risk: SignInRisk;
+        readonly risks: ReadonlyArray<SignInRisk>;
         readonly action: "save" | "enable";
         readonly preferences: DesktopSharingPreferences;
       }
@@ -46,6 +48,9 @@ export class DesktopSharingSettingsStore extends Store {
     this.googleClientId = preferences.google?.clientId ?? "";
     this.allowedEmails = preferences.google?.allowedEmails.join("\n") ?? "";
   }
+  @child get passkeys(): PasskeySettingsStore {
+    return createStore(PasskeySettingsStore);
+  }
   apply(state: DesktopSharingState) {
     this.state = state;
     if (!this.busy && !this.saving && !this.dirty) this.hydrate(state.preferences);
@@ -55,6 +60,31 @@ export class DesktopSharingSettingsStore extends Store {
   }
   get withoutSignIn() {
     return this.enabled && !!this.state && !requiresSignIn(this.state.preferences);
+  }
+  /** The address is protected, but nothing is set up that could sign in there. */
+  get nobodyCanSignIn() {
+    const preferences = this.state?.preferences;
+    return (
+      preferences !== undefined &&
+      requiresSignIn(preferences) &&
+      !preferences.google &&
+      this.passkeys.state !== undefined &&
+      this.passkeys.working.length === 0
+    );
+  }
+  /** What the owner has to confirm before these settings replace the saved ones. */
+  risks(next: DesktopSharingPreferences) {
+    return this.state
+      ? signInRisks(this.state.preferences, next, this.passkeys.working.length > 0)
+      : [];
+  }
+  /** Changed fields that wait for the owner, because saving them changes who can sign in. */
+  get awaitsOwner() {
+    const draft = this.dirty ? this.draft() : undefined;
+    return (
+      draft?._tag === "Success" &&
+      this.risks(draft.success).some(({ kind }) => kind !== "accounts" && kind !== "client")
+    );
   }
   /** Only advertise a URL another device can use; the listener URL stays main-owned. */
   get qrUrl() {
@@ -96,6 +126,9 @@ export class DesktopSharingSettingsStore extends Store {
     this.publicOrigin = value;
     void this.savePreferences();
   }
+  toggleAddressSetup() {
+    this.addressSetupOpen = !this.addressSetupOpen;
+  }
   toggleGoogleSetup() {
     this.googleSetupOpen = !this.googleSetupOpen;
   }
@@ -118,7 +151,8 @@ export class DesktopSharingSettingsStore extends Store {
     this.allowedEmails = value;
     this.markLocalEdit();
   }
-  async saveGooglePreferences() {
+  /** The owner's own Save button, for what is not saved while typing. */
+  async save() {
     const draft = this.draft();
     if (draft._tag === "Failure") {
       this.error = draft.failure.message;
@@ -134,9 +168,9 @@ export class DesktopSharingSettingsStore extends Store {
     await this.configure(enabled);
   }
   private askOwner(action: "save" | "enable", preferences: DesktopSharingPreferences) {
-    const risk = this.state && signInRisk(this.state.preferences, preferences, action);
-    this.confirming = risk && { risk, action, preferences };
-    return risk !== undefined;
+    const risks = this.risks(preferences);
+    this.confirming = risks.length ? { risks, action, preferences } : undefined;
+    return risks.length > 0;
   }
   cancelConfirmation() {
     this.confirming = undefined;
@@ -179,7 +213,7 @@ export class DesktopSharingSettingsStore extends Store {
     // Incomplete text, or a change to who may sign in, is a draft until the owner saves it.
     const preferences = confirmed ?? (draft._tag === "Success" ? draft.success : undefined);
     if (!preferences) return;
-    if (!confirmed && this.state && signInRisk(this.state.preferences, preferences, "save")) return;
+    if (!confirmed && this.risks(preferences).length) return;
     ++this.pendingSaves;
     this.saving = true;
     this.error = undefined;

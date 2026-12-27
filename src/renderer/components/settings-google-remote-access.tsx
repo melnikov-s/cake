@@ -16,7 +16,8 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
   return (
     <>
       <SettingsToggle
-        label="Require Google sign-in"
+        label="Google sign-in"
+        description="Optional, beside passkeys. It needs your own project in Google Cloud."
         checked={sharing.googleEnabled}
         disabled={sharing.enabled || sharing.pending}
         onChange={(value) => sharing.setGoogleEnabled(value)}
@@ -24,7 +25,7 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
       {sharing.enabled && sharing.state?.preferences.google && sharing.state.url && (
         <div className="grid justify-items-start gap-2 px-3.5 py-3">
           <Input aria-label="Remote access URL" readOnly value={sharing.state.url} />
-          <QrCode value={sharing.state.url} label="Scan to open Cake and sign in with Google" />
+          <QrCode value={sharing.state.url} label="Scan to open Cake" />
           <span className="text-xs text-muted-foreground">
             Cake has not checked that this address is reachable.
           </span>
@@ -54,7 +55,7 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
                 variant="outline"
                 size="sm"
                 disabled={sharing.pending || sharing.saving}
-                onClick={() => void sharing.saveGooglePreferences()}
+                onClick={() => void sharing.save()}
               >
                 Save allowed accounts
               </Button>
@@ -75,16 +76,13 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
           </SettingsRow>
           <div className="grid gap-3 px-3.5 py-3">
             <DisclosureTrigger
-              title="Google & Tailscale setup"
+              title="Google setup"
               open={sharing.googleSetupOpen}
               onClick={() => sharing.toggleGoogleSetup()}
             />
             {sharing.googleSetupOpen && (
               <div className="grid gap-2.5 text-xs text-muted-foreground">
-                <p>
-                  Install and sign in to Tailscale on this computer. Create a Google OAuth web
-                  client for personal use with these exact values:
-                </p>
+                <p>Create a Google OAuth web client for personal use with these exact values:</p>
                 <div className="grid gap-1">
                   <span className="font-medium text-foreground">Authorized JavaScript origin</span>
                   <code className="block break-all select-text rounded-sm bg-muted/60 px-2.5 py-1.5 font-mono text-xs text-foreground">
@@ -102,34 +100,10 @@ export const SettingsGoogleRemoteAccess = observer(function SettingsGoogleRemote
                   Google sign-in only; no client secret is needed. Add your Google test users if the
                   consent app is in Testing.
                 </p>
-                <div className="grid gap-1">
-                  <p>
-                    After enabling Google-protected sharing in Cake, configure Funnel to forward to
-                    this listener:
-                  </p>
-                  <code className="block break-all select-text rounded-sm bg-muted/60 px-2.5 py-1.5 font-mono text-xs text-foreground">
-                    tailscale funnel --bg http://127.0.0.1:{sharing.port}
-                  </code>
-                </div>
-                <p>
-                  Cake does not run this command. Keep the host online. The phone needs only a
-                  browser.
-                </p>
               </div>
             )}
           </div>
         </>
-      )}
-      {!sharing.googleEnabled && sharing.state?.preferences.google && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="mx-3.5 my-3"
-          disabled={sharing.pending || sharing.saving}
-          onClick={() => void sharing.saveGooglePreferences()}
-        >
-          Save sign-in settings
-        </Button>
       )}
     </>
   );

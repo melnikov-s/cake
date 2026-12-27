@@ -201,7 +201,12 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             label: "Remote access",
             targetId: "setting-browser-sharing",
             keywords:
-              "browser sharing server http desktop enable port network google oauth allowed accounts tailscale funnel qr code signed in browsers devices sign out history",
+              "browser sharing server http desktop enable port network internet address google oauth allowed accounts tailscale funnel qr code signed in browsers devices sign out history",
+          },
+          {
+            label: "Passkeys",
+            targetId: "setting-passkeys",
+            keywords: "add a device phone iphone face id touch id sign in qr code browser sharing",
           },
           { label: "Transport", targetId: "setting-transport", keywords: "websocket sse" },
           { label: "HTTP idle timeout", targetId: "setting-http-idle-timeout" },

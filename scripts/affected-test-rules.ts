@@ -144,6 +144,8 @@ export const quickIntegrationTests = [
   "native-image-runtime",
   "node-stderr",
   "non-chat-model-runtime",
+  "passkey-sharing",
+  "passkey-sign-in",
   "preview-leases",
   "preview-proxy",
   "preview-tls-target",

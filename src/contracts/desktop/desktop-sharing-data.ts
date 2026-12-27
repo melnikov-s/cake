@@ -64,7 +64,10 @@ export const DesktopSharingState = Schema.Struct({
 export interface DesktopSharingState extends Schema.Schema.Type<typeof DesktopSharingState> {}
 const RemoteSession = Schema.Struct({
   key: Schema.String,
-  email: Schema.String,
+  /** Who signed in: a Google account, or a passkey by its ID. A Cake that knows only accounts can't
+   * read a list with passkeys, and then leaves sharing off. */
+  email: Schema.optionalKey(Schema.String),
+  passkeyId: Schema.optionalKey(Schema.String),
   expires: Schema.Number,
   /** Absent when the Cake before the restart didn't have them yet. */
   details: Schema.optionalKey(

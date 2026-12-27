@@ -27,6 +27,6 @@ Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, w
 ## Restarting
 
 - Agents' turns are recovered as after any other restart, see [restart recovery](../architecture/cake-storage.md#primary-session-restart-recovery). Background commands and terminals end.
-- Browser sharing comes back at the same port with the same Google sign-ins. The launcher passes them on in memory, with session cookies only as hashes. Browsers that were signed out during an update that failed stay signed out, and stopped sign-ins stay stopped. After an ordinary start sharing is off, as before.
+- Browser sharing comes back at the same port with the same browsers signed in. The launcher passes them on in memory, with session cookies only as hashes. Browsers that were signed out, or whose passkey was removed, during an update that failed stay signed out, and stopped sign-ins stay stopped. After an ordinary start sharing is off, as before.
 - A browser page reloads once when another build answers it.
 - Going back to the previous build does not undo changes that the new one made to saved data. Storage that refuses data of a newer version stays unavailable until an update succeeds.

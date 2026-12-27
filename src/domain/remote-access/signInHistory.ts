@@ -19,6 +19,7 @@ export interface SignInHistory {
 interface SignIn {
   readonly id: string;
   readonly account: string;
+  readonly passkey?: true;
   readonly device: string;
 }
 
@@ -62,21 +63,26 @@ export function recordSignInEvent(history: SignInHistory, event: SignInEvent): S
         { id: event.id, expires: event.expires },
       ],
     };
-  const { id, account, device, at } = event;
+  const { id, account, passkey, device, at } = event;
+  const signIn = { id, account, ...(passkey ? { passkey } : null), device, at };
   if (event.type === "signed-in")
     return {
       ...history,
-      records: bounded([{ _tag: "SignedIn", id, account, device, at }, ...records]),
+      records: bounded([{ _tag: "SignedIn", ...signIn }, ...records]),
     };
   const { reason } = event;
   const earlier = records.find(
-    (record) => record._tag === "Refused" && record.account === account && record.reason === reason,
+    (record) =>
+      record._tag === "Refused" &&
+      record.account === account &&
+      record.passkey === passkey &&
+      record.reason === reason,
   );
   const attempts = earlier?._tag === "Refused" ? earlier.attempts + 1 : 1;
   return {
     ...history,
     records: bounded([
-      { _tag: "Refused", id, account, device, at, reason, attempts },
+      { _tag: "Refused", ...signIn, reason, attempts },
       ...records.filter((record) => record !== earlier),
     ]),
   };
@@ -96,15 +102,7 @@ export function describeSignedInBrowsers(
   const signedIn = new Set(live.map(({ id }) => id));
   return {
     browsers: live
-      .map(({ id, account, device, signedInAt, lastActiveAt, connected }) => ({
-        id,
-        account,
-        device,
-        signedInAt,
-        lastActiveAt,
-        connected,
-        current: id === viewerId,
-      }))
+      .map((signIn) => ({ ...signIn, current: signIn.id === viewerId }))
       .sort((a, b) => b.signedInAt - a.signedInAt),
     history: records.map((record) =>
       record._tag === "SignedIn" && !record.ended && !signedIn.has(record.id)

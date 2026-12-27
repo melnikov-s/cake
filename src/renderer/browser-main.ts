@@ -58,11 +58,11 @@ url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 const connection = mount(createStore(ConnectionStore));
 connection.setOnline(navigator.onLine);
 const authenticationAbort = new AbortController();
-const googleSignIn = document.querySelector('meta[name="cake-google-sign-in"]') !== null;
+const signInRequired = document.querySelector('meta[name="cake-sign-in"]') !== null;
 let started = false;
 /** Whose messages this page may send. Another tab can sign in as somebody else. */
 const signedInAccount = () =>
-  (googleSignIn && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
+  (signInRequired && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
 const account = signedInAccount();
 const runtime = makeNetworkRuntime(url.href, (value) => {
   if (value && signedInAccount() !== account) return window.location.reload();
@@ -81,7 +81,7 @@ const runtime = makeNetworkRuntime(url.href, (value) => {
 /** A refused socket looks like a lost one, so ask while disconnected whether the sign-in expired. */
 const SIGN_IN_CHECK_MS = 5_000;
 const stopCheckingSignIn = effect(() => {
-  if (!googleSignIn || connection.connected || connection.signedOut) return;
+  if (!signInRequired || connection.connected || connection.signedOut) return;
   const check = () =>
     void checkBrowserAuthentication(authenticationAbort.signal, () => connection.signInExpired());
   if (connection.everConnected) check();

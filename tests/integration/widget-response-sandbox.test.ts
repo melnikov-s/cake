@@ -8,7 +8,6 @@ import { Effect } from "effect";
 import { expect } from "vitest";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { openNetworkListener } from "../../src/server/NetworkListener";
-import { makeGoogleRemoteAccess } from "../../src/services/remote-access/GoogleRemoteAccess";
 import {
   publishInlineWidget,
   revokeInlineWidget,
@@ -16,7 +15,7 @@ import {
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
 import { httpsProxy } from "./fixtures/https-proxy";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
-import { forgottenSignIns } from "./fixtures/sign-ins";
+import { testRemoteAccess } from "./fixtures/sign-ins";
 
 // Run the same probes in an approved host, an old-style top-level widget, and
 // a sandboxed top-level widget. A broken cookie/proxy/RPC cannot look like a fix.
@@ -118,16 +117,17 @@ it.live(
         (value) => Effect.promise(() => value.close()),
       );
       let nonce = "";
-      const auth = makeGoogleRemoteAccess({
-        signIns: forgottenSignIns,
-        clientId: "widget-test.apps.googleusercontent.com",
+      const { auth } = yield* testRemoteAccess({
         origin: proxy.origin,
-        allowedEmails: ["owner@example.com"],
-        verifyIdentity: async (credential) => {
-          assert.equal(credential, "test-credential");
-          return { sub: "test-owner", email: "owner@example.com", email_verified: true, nonce };
+        google: {
+          clientId: "widget-test.apps.googleusercontent.com",
+          allowedEmails: ["owner@example.com"],
+          verifyIdentity: async (credential) => {
+            assert.equal(credential, "test-credential");
+            return { sub: "test-owner", email: "owner@example.com", email_verified: true, nonce };
+          },
+          bindAccount: async () => {},
         },
-        bindAccount: async () => {},
       });
       const backend = yield* makeNetworkTestBackend();
       const listener = yield* openNetworkListener(

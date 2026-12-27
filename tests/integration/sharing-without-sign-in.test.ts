@@ -84,6 +84,13 @@ const setup = Effect.fn("SharingWithoutSignInTest.setup")(function* (
   };
 });
 
+const freePort = Effect.scoped(
+  Effect.gen(function* () {
+    const { sharing } = yield* (yield* setup()).start();
+    return (yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 })).port;
+  }),
+);
+
 /** Exact bytes, since clients normalize headers. */
 const get = (port: number, headers: Record<string, string>, before = "", path = "/") =>
   Effect.promise(
@@ -138,29 +145,40 @@ const expectPublicRefused = Effect.fn("SharingWithoutSignInTest.expectPublicRefu
   ).toBe(403);
 });
 
-it.live("without sign-in, an HTTPS address serves the tailnet and never the internet", () =>
+it.live("an HTTPS address without Google and passkeys admits nobody, however they reach it", () =>
   Effect.gen(function* () {
-    // Saved before this rule existed, and running when Cake restarts itself to update.
-    const f = yield* setup({ bind: "127.0.0.1", port: 0, publicOrigin: origin });
+    // Shared without sign-in by an earlier Cake, and running when Cake restarts itself to update.
+    const saved = { bind: "127.0.0.1", port: 0, publicOrigin: origin };
+    const f = yield* setup(saved);
     const { sharing } = yield* f.start();
     yield* sharing.resume({ port: 0, sessions: [] });
     const state = yield* sharing.changes().pipe(Stream.runHead);
     assert.ok(state._tag === "Some" && state.value.status === "serving");
-    const { port } = state.value;
-    yield* expectPublicRefused(port, host, origin);
-    // Nothing vouches for a request that names no sender.
-    expect(yield* get(port, { Host: host })).toBe(403);
-
-    expect(yield* get(port, { Host: host, ...served })).toBe(200);
-    expect(
-      yield* get(port, { Host: host, ...served, "X-Forwarded-For": "fd7a:115c:a1e0::1234" }),
-    ).toBe(200);
-    const socket = yield* rawClient(`ws://127.0.0.1:${port}/rpc`, {
-      headers: { Host: host, ...served },
-      origin,
-    });
-    socket.ws.send(JSON.stringify({ _tag: "Ping" }));
-    expect(yield* Queue.take(socket.messages)).toEqual({ _tag: "Pong" });
+    const { port, editorPort } = state.value;
+    expect(editorPort).toBeUndefined();
+    // Tailscale Serve is no exception, not even for a device that Tailscale vouches for.
+    const visitors: Record<string, string>[] = [
+      served,
+      { ...served, "X-Forwarded-For": "fd7a:115c:a1e0::1234" },
+      funneled,
+      {},
+    ];
+    for (const visitor of visitors) {
+      const headers = { Host: host, ...visitor };
+      expect(yield* get(port, headers)).toBe(303);
+      expect(yield* get(port, headers, "", "/index.html")).toBe(401);
+      expect(yield* get(port, headers, "", "/widget-assets/document/x")).toBe(401);
+      expect(yield* get(port, headers, "", "/auth/login")).toBe(200);
+      expect(yield* upgrade(port, headers, origin)).toBe("Unexpected server response: 401");
+    }
+    // The owner's confirmation can't open it either.
+    yield* sharing.configure({ ...saved, enabled: false });
+    const fixed = { ...saved, port: yield* freePort };
+    yield* sharing.configure({ ...fixed, enabled: true, ownerConfirmed: true });
+    expect(yield* get(fixed.port, { Host: host, ...served })).toBe(303);
+    expect(yield* upgrade(fixed.port, { Host: host, ...served }, origin)).toBe(
+      "Unexpected server response: 401",
+    );
   }).pipe(Effect.scoped),
 );
 
@@ -215,12 +233,7 @@ it.live("the headless server refuses the internet, and Funnel even behind a trus
 
 it.live("an agent can switch sharing off and on, but not weaken the owner's sign-in", () =>
   Effect.gen(function* () {
-    const reserved = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { sharing } = yield* (yield* setup()).start();
-        return (yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 })).port;
-      }),
-    );
+    const reserved = yield* freePort;
     const saved = { bind: "127.0.0.1", port: reserved, publicOrigin: origin, google };
     const f = yield* setup(saved);
     const { sharing } = yield* f.start();
@@ -283,34 +296,28 @@ it.live("an agent can switch sharing off and on, but not weaken the owner's sign
 
 it.live("the host itself accepts weaker sign-in only with the owner's confirmation", () =>
   Effect.gen(function* () {
-    const unprotected = { bind: "127.0.0.1", port: 0, publicOrigin: origin };
-    const f = yield* setup({ ...unprotected, port: 4999, google });
+    const local = { bind: "127.0.0.1", port: 0 };
+    const saved = { bind: "127.0.0.1", port: 4999, publicOrigin: origin, google };
+    const f = yield* setup(saved);
     const { sharing } = yield* f.start();
     const refused = [
-      sharing.updatePreferences(unprotected),
+      sharing.updatePreferences(local),
+      sharing.updatePreferences({ ...local, publicOrigin: origin }),
       sharing.updatePreferences({
-        ...unprotected,
+        ...saved,
         google: { ...google, allowedEmails: ["guest@gmail.com"] },
       }),
-      sharing.configure({ ...unprotected, enabled: true }),
+      sharing.configure({ ...local, enabled: true }),
     ];
     for (const attempt of refused)
       expect((yield* attempt.pipe(Effect.flip)).message).toContain("Only the owner");
-    expect(yield* f.savedPreferences()).toMatchObject({ google });
+    expect(yield* f.savedPreferences()).toEqual(saved);
 
-    yield* sharing.updatePreferences({ ...unprotected, ownerConfirmed: true });
-    expect(yield* f.savedPreferences()).toEqual(unprotected);
-    // Settings saved without sign-in before this rule existed need it too.
-    expect(
-      (yield* sharing.configure({ ...unprotected, enabled: true }).pipe(Effect.flip)).message,
-    ).toContain("Only the owner");
-    const { port } = yield* sharing.configure({
-      ...unprotected,
-      enabled: true,
-      ownerConfirmed: true,
-    });
-    // Confirmed or not, the internet stays out.
-    expect(yield* get(port, { Host: host, ...funneled })).toBe(403);
-    expect(yield* get(port, { Host: host, ...served })).toBe(200);
+    // Without the HTTPS address, Cake is shared on this network as before.
+    const { port } = yield* sharing.configure({ ...local, enabled: true, ownerConfirmed: true });
+    const direct = `127.0.0.1:${port}`;
+    expect(yield* get(port, { Host: direct })).toBe(200);
+    expect(yield* get(port, { Host: host, ...served })).toBe(403);
+    expect(yield* get(port, { Host: direct, ...funneled })).toBe(403);
   }).pipe(Effect.scoped),
 );

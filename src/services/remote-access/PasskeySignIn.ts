@@ -10,13 +10,13 @@ import {
 } from "@simplewebauthn/server";
 import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
 import { Effect, Option, Schema } from "effect";
-import { signInReturn } from "../../contracts/application/page-address";
-import { expectedCounter, type StoredPasskey } from "../../domain/remote-access/passkeys";
+import { passkeyName } from "../../domain/remote-access/deviceName";
+import { expectedCounter } from "../../domain/remote-access/passkeys";
+import type { BrowserSessions } from "./BrowserSessions";
 import { setupPath, type PasskeyRegistry } from "./PasskeyRegistry";
-import { passkeySetupPage, passkeySignInPage } from "./passkeyPages";
 import { makeSignInChallenges } from "./signInChallenges";
 import { httpOnlyCookie, readCookie } from "./signInCookies";
-import type { SignInPage } from "./signInPages";
+import { passkeySetupPage } from "./signInPages";
 
 /** Ties a challenge to the browser that asked for it. Says nothing about who that is. */
 const browserCookie = "__Host-cake-passkey";
@@ -33,6 +33,7 @@ const refusals = {
   expired: "This took too long. Try again.",
   setup: "This code no longer works. Show a new one in Cake’s Settings on the Mac.",
   unsaved: "Cake couldn’t save this passkey. Show a new code in Cake’s Settings on the Mac.",
+  stopped: "New sign-ins are stopped. The owner can allow them again at the Mac.",
 } as const;
 type Refusal = keyof typeof refusals;
 interface ChallengeResult {
@@ -96,24 +97,15 @@ export interface PasskeySignInOptions {
   /** Passkeys belong to this address. It must be HTTPS. */
   readonly origin: string;
   readonly registry: PasskeyRegistry;
-  /** Names a device by what its browser says it is. */
-  readonly deviceName: (userAgent: string | undefined) => string;
-  /** Signs this browser in: sets its cookies. Returns why not, if it may not. Runs in the same
-   * turn as the last check of the passkey, so a removal can't come in between. */
-  readonly admit: (
-    request: IncomingMessage,
-    response: ServerResponse,
-    passkey: Pick<StoredPasskey, "id" | "name">,
-  ) => string | undefined;
-  readonly now?: () => number;
+  readonly sessions: BrowserSessions;
+  readonly now: () => number;
 }
 
 /** The pages and requests that let a browser in with a passkey. Everything here is reachable by
  * strangers: nothing is kept for them, and no answer tells whether a passkey exists. */
 export function makePasskeySignIn(options: PasskeySignInOptions) {
-  const { origin, registry } = options;
+  const { origin, registry, sessions, now } = options;
   const rpID = new URL(origin).hostname;
-  const now = options.now ?? Date.now;
   const challenges = makeSignInChallenges({ lifetime: CHALLENGE_LIFETIME, now });
   const setupPurpose = (setupId: string) => `create:${setupId}`;
 
@@ -138,12 +130,6 @@ export function makePasskeySignIn(options: PasskeySignInOptions) {
       timeout: PROMPT_TIMEOUT,
     });
 
-  const sendPage = (response: ServerResponse, { html, contentSecurityPolicy }: SignInPage) => {
-    response.setHeader("Referrer-Policy", "no-referrer");
-    response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.setHeader("Content-Security-Policy", contentSecurityPolicy);
-    response.end(html);
-  };
   const send = (response: ServerResponse, status: number, body: Reply) => {
     response.writeHead(status, { "Content-Type": "application/json" });
     response.end(JSON.stringify(body));
@@ -167,14 +153,17 @@ export function makePasskeySignIn(options: PasskeySignInOptions) {
     };
   };
 
-  const admit = (
-    request: IncomingMessage,
-    response: ServerResponse,
-    passkey: Pick<StoredPasskey, "id" | "name">,
-  ) => {
-    const message = options.admit(request, response, passkey);
-    if (message === undefined) send(response, 200, {});
-    else send(response, 403, { message });
+  /** Runs in the same turn as the last check of the passkey, so a removal can't come between. */
+  const admit = (request: IncomingMessage, response: ServerResponse, id: string) => {
+    const account = { type: "passkey", id } as const;
+    const refused = sessions.refusal(account);
+    if (refused === "stopped") {
+      sessions.recordRefusal(request, account, refused);
+      return refuse(response, "stopped");
+    }
+    if (refused) return refuse(response, "rejected");
+    sessions.admit(request, response, account);
+    send(response, 200, {});
   };
 
   const beginSetup = async (
@@ -231,13 +220,13 @@ export function makePasskeySignIn(options: PasskeySignInOptions) {
           publicKey: Buffer.from(created.publicKey).toString("base64url"),
           counter: created.counter,
           synced: credentialDeviceType === "multiDevice",
-          device: options.deviceName(request.headers["user-agent"]),
+          device: passkeyName(request.headers["user-agent"]),
         })
         .pipe(Effect.option),
     );
     if (Option.isNone(added)) return refuse(response, "unsaved");
     if (!added.value) return refuse(response, "setup");
-    admit(request, response, added.value);
+    admit(request, response, added.value.id);
   };
 
   const signIn = async (
@@ -267,7 +256,7 @@ export function makePasskeySignIn(options: PasskeySignInOptions) {
       !registry.recordUse(passkey.id, verified.authenticationInfo.newCounter)
     )
       return refuse(response, "rejected");
-    admit(request, response, passkey);
+    admit(request, response, passkey.id);
   };
 
   type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void>;
@@ -290,18 +279,16 @@ export function makePasskeySignIn(options: PasskeySignInOptions) {
   handle("/auth/passkey/create", CreateBody, completeSetup);
 
   return {
+    /** What the sign-in page needs to ask for a passkey. */
+    begin: signInOptions,
     /** Invoked after exact Host validation. False when the request is for something else. */
     async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
       const url = request.url ?? "";
-      if (request.method === "GET") {
-        if (url === setupPath) {
-          sendPage(response, passkeySetupPage);
-          return true;
-        }
-        const returnTo = signInReturn(url);
-        if (returnTo === undefined) return false;
-        const publicKey = await signInOptions(request, response);
-        sendPage(response, passkeySignInPage({ publicKey, returnTo }));
+      if (request.method === "GET" && url === setupPath) {
+        const { html, contentSecurityPolicy } = passkeySetupPage;
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.setHeader("Content-Security-Policy", contentSecurityPolicy);
+        response.end(html);
         return true;
       }
       const handler = request.method === "POST" ? handlers.get(url) : undefined;

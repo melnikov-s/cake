@@ -9,10 +9,9 @@ import { Effect } from "effect";
 import { expect } from "vitest";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { openNetworkListener } from "../../src/server/NetworkListener";
-import { makeGoogleRemoteAccess } from "../../src/services/remote-access/GoogleRemoteAccess";
 import { httpsProxy, httpsServer } from "./fixtures/https-proxy";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
-import { forgottenSignIns } from "./fixtures/sign-ins";
+import { testRemoteAccess } from "./fixtures/sign-ins";
 
 const clientId = "test.apps.googleusercontent.com";
 const encode = (claims: object) => Buffer.from(JSON.stringify(claims)).toString("base64url");
@@ -124,15 +123,16 @@ const setup = Effect.fn("GoogleSignInBrowserTest.setup")(function* () {
     (value) => Effect.promise(() => value.close()),
   );
   let time = 1000;
-  const auth = makeGoogleRemoteAccess({
-    signIns: forgottenSignIns,
-    clientId,
+  const { auth } = yield* testRemoteAccess({
     origin: proxy.origin,
-    allowedEmails: ["owner@example.com"],
     now: () => time,
-    verifyIdentity: async (credential) =>
-      JSON.parse(Buffer.from(credential, "base64url").toString("utf8")),
-    bindAccount: async () => {},
+    google: {
+      clientId,
+      allowedEmails: ["owner@example.com"],
+      verifyIdentity: async (credential) =>
+        JSON.parse(Buffer.from(credential, "base64url").toString("utf8")),
+      bindAccount: async () => {},
+    },
   });
   const backend = yield* makeNetworkTestBackend();
   const listener = yield* openNetworkListener(

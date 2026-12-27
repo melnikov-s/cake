@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { DesktopSharingError } from "../../contracts/desktop/desktop-sharing-data";
-import type { GoogleAccountBinding } from "../../services/remote-access/GoogleRemoteAccess";
+import type { GoogleAccountBinding } from "../../services/remote-access/GoogleSignIn";
 import {
   saveRemoteAccessBindings,
   type RemoteAccessBindings,

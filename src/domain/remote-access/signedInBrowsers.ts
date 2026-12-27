@@ -4,7 +4,7 @@ import type { SignOutInput } from "../../contracts/desktop/signed-in-browsers";
 import { DesktopSharing } from "../../services/electron/DesktopSharing";
 import { SignedInBrowsersAccess } from "../../services/remote-access/SignedInBrowsersAccess";
 
-/** The owner's own windows, or a browser that signed in. A listener without Google sign-in can't
+/** The owner's own windows, or a browser that signed in. A listener without sign-in can't
  * tell its clients apart, so none of them get this. */
 const authorized = Effect.fn("SignedInBrowsers.authorized")(function* (
   viewerId: string | undefined,

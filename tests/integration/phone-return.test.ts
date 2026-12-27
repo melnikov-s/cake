@@ -196,10 +196,11 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       await page.getByRole("button", { name: "Sign in with Google" }).click();
       await browserExpect(workspace(page)).toHaveAttribute("data-session-id", sessionId);
       expect(page.url()).toBe(`${origin}/session/${sessionId}`);
-      // Signed out while the page is open: its own button leads to the same address.
+      // Signed out while the page is open and connected: its own button leads to the same address.
+      await browserExpect(answer(page)).toBeVisible();
       await page.context().clearCookies();
       setup.network.cut();
-      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("button", { name: "Sign in with Google" }).click();
       await browserExpect(workspace(page)).toHaveAttribute("data-session-id", sessionId);
       expect(page.url()).toBe(`${origin}/session/${sessionId}`);

@@ -2992,48 +2992,72 @@ async function freeLocalPort() {
   return address.port;
 }
 
-const browserSharingQrScenario: VisualCaptureScenario = {
-  name: "topbar-sharing-qr",
-  description:
-    "Toolbar access QR with Google sign-in, and after the owner turned it off; no tunnel is published",
-  states: ["default", "without-sign-in"],
-  async seed(paths, theme) {
-    await assistantMarkdownCode.seed(paths, theme);
-    await writeFile(
-      join(paths.userData, "desktop-sharing.json"),
-      JSON.stringify({
-        version: 1,
-        preferences: {
-          bind: "127.0.0.1",
-          port: await freeLocalPort(),
-          publicOrigin: "https://laptop.tailnet.ts.net",
+/** Shares an internet address that no tunnel publishes. Nobody can use these passkeys. */
+async function seedInternetSharing(
+  paths: ScenarioFixturePaths,
+  saved: { readonly google?: boolean; readonly passkeys?: boolean },
+) {
+  const publicOrigin = "https://laptop.your-tailnet.ts.net";
+  await writeFile(
+    join(paths.userData, "desktop-sharing.json"),
+    JSON.stringify({
+      version: 1,
+      preferences: {
+        bind: "127.0.0.1",
+        port: await freeLocalPort(),
+        publicOrigin,
+        ...(saved.google && {
           google: {
             clientId: "personal.apps.googleusercontent.com",
-            allowedEmails: ["owner@gmail.com"],
+            allowedEmails: ["you@gmail.com"],
           },
+        }),
+      },
+    }),
+  );
+  if (!saved.passkeys) return;
+  const day = 24 * 60 * 60 * 1000;
+  const passkey = { credentialId: "AA", publicKey: "AA", counter: 0, synced: true };
+  await writeFile(
+    join(paths.userData, "remote-access-passkeys.json"),
+    JSON.stringify({
+      version: 1,
+      passkeys: [
+        {
+          ...passkey,
+          id: "phone",
+          name: "iPhone",
+          origin: publicOrigin,
+          addedAt: Date.now() - 12 * day,
+          lastUsedAt: Date.now() - day / 8,
         },
-      }),
-    );
+        {
+          ...passkey,
+          id: "tablet",
+          name: "Kitchen iPad",
+          origin: "https://old-name.your-tailnet.ts.net",
+          addedAt: Date.now() - 90 * day,
+          lastUsedAt: Date.now() - 30 * day,
+        },
+      ],
+    }),
+  );
+}
+
+const browserSharingQrScenario: VisualCaptureScenario = {
+  name: "topbar-sharing-qr",
+  description: "Toolbar access QR of an internet address; no tunnel is published",
+  states: ["default"],
+  async seed(paths, theme) {
+    await assistantMarkdownCode.seed(paths, theme);
+    await seedInternetSharing(paths, { google: true });
   },
-  async prepare(page, state) {
+  async prepare(page) {
     await assistantMarkdownCode.prepare(page, "default");
     await page.getByRole("button", { name: "Browser sharing: Offline — go online" }).click();
     const panel = page.getByRole("dialog", { name: "Browser sharing" });
-    if (state === "without-sign-in") {
-      await panel.getByRole("button", { name: "Connection settings", exact: true }).click();
-      await page.getByRole("switch", { name: "Require Google sign-in" }).click();
-      await page.getByRole("switch", { name: "Enable browser sharing" }).click();
-      await page.getByRole("button", { name: "Share without sign-in", exact: true }).click();
-      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
-      await page
-        .getByRole("button", { name: "Browser sharing: Online without sign-in", exact: true })
-        .click();
-      await expect(panel.getByRole("img", { name: "Scan to open Cake" })).toBeVisible();
-      await page.mouse.move(1, 1);
-      return;
-    }
     await panel.getByRole("button", { name: "Go online", exact: true }).click();
-    const qr = panel.getByRole("img", { name: "Scan to open Cake and sign in with Google" });
+    const qr = panel.getByRole("img", { name: "Scan to open Cake" });
     await expect(qr).toBeVisible();
     await expect(qr).toHaveJSProperty("naturalWidth", 224);
     await expect(panel.getByRole("status")).toHaveText("Online");
@@ -9324,29 +9348,26 @@ const speechInputSettingsScenario: VisualCaptureScenario = {
   region: cakePromptsSettingsScenario.region,
 };
 
+async function openNetworkSettings(page: Page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).waitFor({ timeout: 20_000 });
+  await page.waitForFunction(() => document.fonts.status === "loaded");
+  await page.waitForTimeout(1_000);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const network = page.getByRole("button", { name: "Network & privacy" });
+  // Below 620 px a select replaces the list of sections.
+  const sections = page.getByRole("combobox", { name: "Settings section", exact: true });
+  await network.or(sections).first().waitFor({ state: "visible", timeout: 20_000 });
+  if (await sections.isVisible()) await sections.selectOption({ label: "Network & privacy" });
+  else await network.click();
+}
+
 const serverClientSettingsScenario: VisualCaptureScenario = {
   name: "server-client-settings",
   description: "Real local backend selection and browser sharing controls in Network & privacy",
-  states: [
-    "backend",
-    "sharing",
-    "sharing-https",
-    "sharing-https-confirm",
-    "sharing-google",
-    "sharing-google-confirm",
-  ],
+  states: ["backend", "sharing", "sharing-google", "sharing-google-confirm"],
   seed: (paths, theme) => cakePromptsSettingsScenario.seed(paths, theme),
   async prepare(page, state) {
-    await page.getByRole("button", { name: "Settings", exact: true }).waitFor({ timeout: 20_000 });
-    await page.waitForFunction(() => document.fonts.status === "loaded");
-    await page.waitForTimeout(1_000);
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const network = page.getByRole("button", { name: "Network & privacy" });
-    // Below 620 px a select replaces the list of sections.
-    const sections = page.getByRole("combobox", { name: "Settings section", exact: true });
-    await network.or(sections).first().waitFor({ state: "visible", timeout: 20_000 });
-    if (await sections.isVisible()) await sections.selectOption({ label: "Network & privacy" });
-    else await network.click();
+    await openNetworkSettings(page);
     const section =
       state === "backend"
         ? page.getByRole("region", { name: "Cake backend" })
@@ -9358,9 +9379,9 @@ const serverClientSettingsScenario: VisualCaptureScenario = {
         .getByLabel("Browser sharing port", { exact: true })
         .fill(String(await freeLocalPort()));
       await page
-        .getByLabel("Browser sharing HTTPS origin", { exact: true })
+        .getByLabel("Internet address", { exact: true })
         .fill("https://laptop.your-tailnet.ts.net");
-      await page.getByRole("switch", { name: "Require Google sign-in" }).click();
+      await page.getByRole("switch", { name: "Google sign-in" }).click();
       await page
         .getByRole("textbox", { name: "Google web client ID" })
         .fill("personal.apps.googleusercontent.com");
@@ -9375,19 +9396,6 @@ const serverClientSettingsScenario: VisualCaptureScenario = {
         await section.scrollIntoViewIfNeeded();
       }
     }
-    if (state.startsWith("sharing-https")) {
-      await page.getByLabel("Browser sharing port", { exact: true }).fill("0");
-      await page
-        .getByLabel("Browser sharing HTTPS origin", { exact: true })
-        .fill("https://laptop.your-tailnet.ts.net");
-      await page.getByRole("switch", { name: "Enable browser sharing" }).click();
-      const confirm = page.getByRole("button", { name: "Share without sign-in", exact: true });
-      await confirm.waitFor();
-      if (state === "sharing-https") {
-        await confirm.click();
-        await expect(section.getByRole("status")).toContainText("Serving without sign-in");
-      }
-    }
     await page.waitForFunction(() => document.fonts.status === "loaded");
   },
   region(page, state) {
@@ -9395,6 +9403,56 @@ const serverClientSettingsScenario: VisualCaptureScenario = {
       ? page.getByRole("alertdialog")
       : page.locator("#settings-content-scroll");
   },
+};
+
+const passkeySettingsScenario: VisualCaptureScenario = {
+  name: "passkey-settings",
+  description: "Passkeys in Network & privacy, from no device to adding, renaming and removing one",
+  states: ["default", "empty", "add", "rename", "remove", "address", "google-off"],
+  async seed(paths, theme) {
+    await cakePromptsSettingsScenario.seed(paths, theme);
+    await seedInternetSharing(paths, { google: true, passkeys: true });
+  },
+  async prepare(page, state) {
+    await openNetworkSettings(page);
+    const share = page.getByRole("switch", { name: "Enable browser sharing" });
+    await expect(share).toBeEnabled();
+    const passkeys = page.getByRole("region", { name: "Passkeys" });
+    if (state === "address") {
+      await page
+        .getByLabel("Internet address", { exact: true })
+        .fill("https://studio.your-tailnet.ts.net");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await page.getByRole("alertdialog", { name: "Change the internet address?" }).waitFor();
+    } else if (state === "google-off") {
+      await page.getByRole("switch", { name: "Google sign-in" }).click();
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await page.getByRole("alertdialog", { name: "Turn off Google sign-in?" }).waitFor();
+    } else {
+      await share.click();
+      await expect(share).toBeChecked();
+    }
+    if (state === "empty")
+      for (const name of ["iPhone", "Kitchen iPad"]) {
+        await passkeys.getByRole("button", { name: `Remove ${name}` }).click();
+        await page.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(passkeys.getByText(name, { exact: true })).toHaveCount(0);
+      }
+    if (state === "add") {
+      await passkeys.getByRole("button", { name: "Add a device" }).click();
+      const code = page.getByRole("img", { name: "Code that adds one device" });
+      await expect(code).toHaveJSProperty("naturalWidth", 224);
+    }
+    if (state === "rename") await passkeys.getByRole("button", { name: "Rename iPhone" }).click();
+    if (state === "remove") await passkeys.getByRole("button", { name: "Remove iPhone" }).click();
+    if (["default", "empty"].includes(state)) await passkeys.scrollIntoViewIfNeeded();
+    await page.mouse.move(1, 1);
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+  },
+  region: (page, state) =>
+    ["default", "empty"].includes(state)
+      ? page.locator("#settings-content-scroll")
+      : page.getByRole(["add", "rename"].includes(state) ? "dialog" : "alertdialog"),
 };
 
 export const widgetAttachmentsScenario: VisualCaptureScenario = {
@@ -10858,6 +10916,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   compactComposerScenario,
   dictationSettingsScenario,
   serverClientSettingsScenario,
+  passkeySettingsScenario,
 ] as const;
 
 export function findVisualCaptureScenario(name: string) {

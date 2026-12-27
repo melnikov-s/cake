@@ -34,6 +34,7 @@ import {
 import { VocabularyChange, VocabularyListInput, VocabularyPage } from "../dictation/vocabulary";
 import { DictationState, DictationVoiceIds, TextProcessingMode } from "../dictation/dictation-data";
 import { DesktopSharingInput, DesktopSharingState } from "../desktop/desktop-sharing-data";
+import { Passkeys } from "../desktop/passkeys";
 import { DesktopHostSelection } from "../desktop/desktop-host-data";
 import { NativeMcpConfigEdit } from "../pi/mcp-config-validation";
 import { TurnId } from "../conversations/conversation-data";
@@ -526,7 +527,11 @@ export const agentSettingsOperations = [
       connecting: Schema.Boolean,
       error: Schema.NullOr(Schema.String),
       sharing: Schema.NullOr(DesktopSharingState),
+      passkeys: Schema.NullOr(Passkeys),
     }),
+    [
+      "passkeys: the devices that can sign in through browser sharing, without secrets. works: false means that a passkey belongs to an earlier address. Only the owner can add, rename or remove one, in Settings → Network & privacy → Passkeys.",
+    ],
   ),
   setting(
     "settings.desktop.sharing",
@@ -536,7 +541,8 @@ export const agentSettingsOperations = [
     DesktopSharingState,
     [
       "enabled: false only turns sharing off and keeps the saved settings. To turn it on again, pass all of sharing.preferences from settings.desktop.get.",
-      "Only the owner, in Settings, can turn off sign-in, share an HTTPS address without it, approve accounts or change the Google client. Without sign-in, Cake refuses requests from the public internet, such as Tailscale Funnel.",
+      "publicOrigin is the HTTPS address, where everybody has to sign in with a passkey or Google. Without Google and passkeys it admits nobody until the owner adds a device in Settings. It needs bind 127.0.0.1 and a fixed port.",
+      "Only the owner, in Settings, can remove that address or change it while passkeys belong to it, turn off Google sign-in, approve accounts, or change the Google client. Without publicOrigin nobody signs in, and Cake refuses requests from the public internet.",
     ],
   ),
   setting(

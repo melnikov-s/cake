@@ -40,7 +40,7 @@ import { parseRendererRpcMessage } from "../ipc/transport/ElectronRpcTransport";
 import { cakeRpcPayloadSchemas } from "../contracts/application/cake-rpc-contract";
 import { RendererRequestCoordinator } from "../services/renderer-requests/RendererRequestCoordinator";
 import type { PreviewLeases } from "../services/browser/PreviewLeases";
-import type { GoogleRemoteAccess } from "../services/remote-access/GoogleRemoteAccess";
+import type { RemoteAccess } from "../services/remote-access/RemoteAccess";
 import {
   SignedInBrowsersAccess,
   type SignedInBrowsersControl,
@@ -80,7 +80,7 @@ export class NetworkListenerError extends Schema.TaggedError<NetworkListenerErro
 /** Explicitly invoked by a host, never on import. Owns sockets/requests only.
  * Supply acquired backend Services in the caller's Context, NOT a new backend Layer.
  * Authentication, when supplied, protects the whole listener, except the Home Screen manifest and
- * icons. Accepted accounts have full authority. Without it, requests from the public internet are
+ * icons. Whoever signs in has full authority. Without it, requests from the public internet are
  * refused.
  * Shared ClientConnections
  * safely separates socket identities from simultaneous desktop IPC identities.
@@ -92,7 +92,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
     readonly cakeChat: CakeChatRuntimeConfiguration;
   },
   previews?: PreviewLeases["Service"],
-  authentication?: GoogleRemoteAccess,
+  authentication?: RemoteAccess,
   signedInBrowsers?: SignedInBrowsersControl,
 ) {
   const options = yield* Schema.decodeUnknownEffect(NetworkListenerOptions)(input).pipe(
@@ -107,7 +107,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
   const path = options.path ?? "/rpc";
   if (authentication && (bind !== "127.0.0.1" || options.editorPublicOrigin))
     return yield* new NetworkListenerError({
-      message: "Google remote access requires loopback and does not expose editors.",
+      message: "An address with sign-in requires loopback and does not expose editors.",
     });
   if (options.editorPublicOrigin) {
     const editorHostname = new URL(options.editorPublicOrigin).hostname.toLowerCase();
@@ -147,7 +147,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           body: Buffer.from(
             Buffer.from(entry.body)
               .toString("utf8")
-              .replace(/<head>/i, '<head><meta name="cake-google-sign-in" content="enabled">'),
+              .replace(/<head>/i, '<head><meta name="cake-sign-in" content="required">'),
           ),
         });
     }
@@ -178,9 +178,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             return `http://${hostname}:${editorPort}`;
           });
     const isGoogleCallback = (request: IncomingMessage) =>
-      authentication !== undefined &&
-      request.method === "POST" &&
-      request.url === "/auth/google/callback";
+      authentication?.isGoogleCallback(request) === true;
     const refusal = (request: IncomingMessage, upgrade: boolean): string | undefined => {
       if (!authentication && isPublicRequest(request, expectedProxy)) return publicWithoutSignIn;
       const names = request.rawHeaders
@@ -251,7 +249,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         (request.url?.startsWith("/editor/") || request.url?.startsWith("/preview/"))
       ) {
         response.writeHead(403);
-        response.end("Editors and previews are not exposed through Google remote access");
+        response.end("Editors and previews are not available at this address");
         return;
       }
       if (request.url?.startsWith("/preview/")) {
@@ -358,7 +356,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           response.setHeader("Cache-Control", "no-store");
           if (denied) {
             if (denied === unexpectedOrigin && isGoogleCallback(request)) {
-              authentication?.rejectCallback(response);
+              authentication?.rejectGoogleCallback(response);
               return;
             }
             // Closing also ends a body that is still arriving.
@@ -407,7 +405,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           // ws validates Upgrade/method/version; these checks precede its upgrade acceptance.
           verifyClient: (info, done) => {
             if (authentication && info.req.url !== path)
-              return done(false, 403, "Only Cake RPC is exposed through Google remote access");
+              return done(false, 403, "Only Cake RPC is available at this address");
             const previewRoute = info.req.url?.startsWith("/preview/") === true;
             if (
               info.req.url !== path &&
@@ -418,7 +416,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             const denied = refusal(info.req, true);
             if (denied) return done(false, 403, denied);
             if (authentication && !authentication.authorizeUpgrade(info.req))
-              return done(false, 401, "Google sign-in required");
+              return done(false, 401, "Sign-in required");
             if (previewRoute && (!previews || !previewProxyTarget(previews, info.req)))
               return done(false, 403, "Invalid preview lease or bridge");
             waiting.admit(info.req.socket);

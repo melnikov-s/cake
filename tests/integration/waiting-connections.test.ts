@@ -11,10 +11,9 @@ import { expect } from "vitest";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import { MAX_WAITING } from "../../src/server/waitingConnections";
-import { makeGoogleRemoteAccess } from "../../src/services/remote-access/GoogleRemoteAccess";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { rawClient } from "./fixtures/network-client";
-import { forgottenSignIns } from "./fixtures/sign-ins";
+import { testRemoteAccess } from "./fixtures/sign-ins";
 
 const origin = "https://laptop.tailnet.ts.net";
 const host = "laptop.tailnet.ts.net";
@@ -33,6 +32,21 @@ const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
     await writeFile(join(directory, "index.html"), "<!doctype html><title>Cake</title>");
     await writeFile(join(directory, "assets", "large.png"), largeAsset);
   });
+  const { auth } = yield* testRemoteAccess({
+    origin,
+    google: {
+      clientId: "test.apps.googleusercontent.com",
+      allowedEmails: ["owner@gmail.com"],
+      bindAccount: async () => {},
+    },
+    sessions: [
+      {
+        key: createHash("sha256").update(session).digest("base64url"),
+        email: "owner@gmail.com",
+        expires: Date.now() + 60 * 60 * 1000,
+      },
+    ],
+  });
   const backend = yield* makeNetworkTestBackend();
   const listener = yield* openNetworkListener(
     {
@@ -49,20 +63,7 @@ const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
       },
     },
     undefined,
-    makeGoogleRemoteAccess({
-      clientId: "test.apps.googleusercontent.com",
-      origin,
-      allowedEmails: ["owner@gmail.com"],
-      bindAccount: async () => {},
-      signIns: forgottenSignIns,
-      sessions: [
-        {
-          key: createHash("sha256").update(session).digest("base64url"),
-          email: "owner@gmail.com",
-          expires: Date.now() + 60 * 60 * 1000,
-        },
-      ],
-    }),
+    auth,
   ).pipe(Effect.provideContext(backend.context));
   assert.equal(listener.address._tag, "InetAddressV4");
   const { port } = listener.address;

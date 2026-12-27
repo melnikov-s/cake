@@ -48,6 +48,7 @@ function transportMode(value: string) {
 
 import { SettingsToggle } from "./settings/settings-toggle";
 import { SettingsDesktopSharingSection } from "./settings-desktop-sharing-section";
+import { SettingsPasskeys } from "./settings-passkeys";
 import { SettingsSignedInBrowsers } from "./settings-signed-in-browsers";
 import { SettingsAppearanceSection } from "./settings-appearance-section";
 import { SettingsHotkeysSection } from "./settings-hotkeys-section";
@@ -70,8 +71,8 @@ export const SettingsPage = observer(function SettingsPage({
   browserMode?: boolean;
 }) {
   // Static server-supplied presentation capability, never an authorization decision.
-  const googleSignIn =
-    browserMode && document.querySelector('meta[name="cake-google-sign-in"]') !== null;
+  const signInRequired =
+    browserMode && document.querySelector('meta[name="cake-sign-in"]') !== null;
   const configuration = settings.configuration;
   const pi = settings.piSettings;
   const authNotice = settings.authNotice;
@@ -628,9 +629,9 @@ export const SettingsPage = observer(function SettingsPage({
               {browserMode ? (
                 <>
                   <Callout variant="info">
-                    Remote access and allowed accounts are managed on the host desktop.
+                    Remote access and passkeys are managed at the Mac that runs Cake.
                   </Callout>
-                  {googleSignIn && (
+                  {signInRequired && (
                     <>
                       <SettingsSignedInBrowsers
                         store={settings.signedInBrowsers}
@@ -644,10 +645,14 @@ export const SettingsPage = observer(function SettingsPage({
               ) : !settings.desktopConnection?.remote ? (
                 <>
                   <SettingsDesktopSharingSection sharing={settings.desktopSharing} />
+                  <SettingsPasskeys
+                    sharing={settings.desktopSharing}
+                    newSignInsStopped={settings.signedInBrowsers.state?.newSignInsStopped === true}
+                  />
                   <SettingsSignedInBrowsers
                     store={settings.signedInBrowsers}
                     onHost
-                    required={settings.desktopSharing.state?.preferences.google !== undefined}
+                    required={settings.desktopSharing.state?.preferences.publicOrigin !== undefined}
                   />
                 </>
               ) : null}

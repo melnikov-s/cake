@@ -71,7 +71,8 @@ Cake's resolution metadata. Electron's
 `app.getPath("userData")`, with `CAKE_ELECTRON_USER_DATA` as its test override,
 contains only window/renderer presentation state and machine-local Electron,
 embedded-editor or browser-sharing data. That includes `remote-access-sign-ins.json`, the
-[history of browser sign-ins](../development/headless-backend.md#signed-in-browsers). `CakePaths` resolves durable Cake locations and disposable
+[history of browser sign-ins](../development/headless-backend.md#signed-in-browsers), and
+`remote-access-passkeys.json`, the public keys of the [passkeys](../development/headless-backend.md#passkeys). `CakePaths` resolves durable Cake locations and disposable
 cache roots in main;
 renderer code never constructs storage paths.
 

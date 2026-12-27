@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { jsonValueSchema, type JsonValue } from "../../contracts/serialization/json-contract";
 import type { AgentSettingsInvocation } from "../../contracts/application/agent-settings-schema";
 import { normalizeServerUrl } from "../../contracts/desktop/desktop-host-data";
-import { ownerMustConfirm, signInRisk } from "../../contracts/desktop/sign-in-protection";
+import { ownerMustConfirm } from "../../contracts/desktop/sign-in-protection";
 import type { AgentControlSource } from "./app-control-data";
 import type { Client } from "../client/Client";
 import type { SettingsStore } from "../stores/SettingsStore";
@@ -145,6 +145,7 @@ async function executeAgentSettings(
         connecting: connection.connecting,
         error: connection.error ?? null,
         sharing: connection.remote ? null : (settings.desktopSharing.state ?? null),
+        passkeys: connection.remote ? null : (settings.desktopSharing.passkeys.state ?? null),
       };
     }
     case "settings.desktop.sharing": {
@@ -156,8 +157,7 @@ async function executeAgentSettings(
       if (sharing.pending)
         throw new Error("Desktop sharing is not ready or is already changing; retry when settled.");
       const { enabled, ...preferences } = invocation.arguments;
-      if (enabled && sharing.state && signInRisk(sharing.state.preferences, preferences, "enable"))
-        throw new Error(ownerMustConfirm);
+      if (enabled && sharing.risks(preferences).length > 0) throw new Error(ownerMustConfirm);
       if (
         enabled &&
         sharing.enabled &&

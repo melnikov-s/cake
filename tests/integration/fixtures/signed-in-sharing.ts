@@ -19,7 +19,7 @@ export const mac =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 export const historyFile = "remote-access-sign-ins.json";
 
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = createServer();
     server.once("error", reject);
@@ -134,14 +134,15 @@ export const signedInSharing = Effect.fn("SignedInSharing.setup")(function* ({
   ) {
     const login = yield* send("/auth/login");
     const nonce = /data-nonce="([\w-]+)"/.exec(login.body)?.[1];
-    assert.ok(nonce);
+    const state = login.cookies.find((value) => value.startsWith("__Host-cake-login="));
+    assert.ok(nonce && state);
     const reply = yield* send(
       "/auth/google/callback",
       {
         Origin: "null",
         "User-Agent": userAgent,
         "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `__Host-cake-login=${nonce}; g_csrf_token=csrf`,
+        Cookie: `${state.split(";")[0]}; g_csrf_token=csrf`,
       },
       new URLSearchParams({
         credential:
@@ -165,6 +166,7 @@ export const signedInSharing = Effect.fn("SignedInSharing.setup")(function* ({
     input,
     userData,
     start,
+    send,
     attempt,
     signIn,
     connect: (cookie: string) => connectClient(url, origin, { Host: host, Cookie: cookie }),

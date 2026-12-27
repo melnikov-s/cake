@@ -774,9 +774,9 @@ Model-presented content is data. Explicitly authored artifact runtime logic is t
 host code accessed through validated Cake commands, not an artifact capability-grant
 system; technical worker/frame isolation still applies.
 
-Remote access assumes trusted users with multiple views. Desktop sharing can gate its
-whole listener with Google sign-in and a server-enforced account allowlist; approved
-clients still have full backend authority. Listeners without this option, including
+Remote access assumes trusted users with multiple views. Desktop sharing gates its
+whole listener with a passkey or Google sign-in whenever it has an HTTPS address; whoever signs in
+still has full backend authority. Listeners without sign-in, including
 standalone hosting, refuse requests that may come from the internet and require private access.
 Host/Origin validation alone is not authentication. Opt-in external local MCP is
 a full-control authenticated client: a loopback-only Effect Streamable HTTP server

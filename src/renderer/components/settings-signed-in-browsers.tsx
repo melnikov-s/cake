@@ -35,6 +35,10 @@ const refusals = {
   "not-confirmed": "Refused: account not confirmed",
 } as const;
 
+/** Both kinds can have the same text, such as "iPhone". */
+const signInName = ({ account, passkey }: { account: string; passkey?: true }) =>
+  passkey ? `Passkey “${account}”` : account;
+
 function HistoryRow({ record }: { record: SignInRecord }) {
   const facts =
     record._tag === "Refused"
@@ -49,7 +53,9 @@ function HistoryRow({ record }: { record: SignInRecord }) {
           </>,
           record.ended && (
             <>
-              {ends[record.ended.reason]}{" "}
+              {record.passkey && record.ended.reason === "account-removed"
+                ? "Passkey removed"
+                : ends[record.ended.reason]}{" "}
               {record.ended.at !== undefined && <ShortTime at={record.ended.at} />}
             </>
           ),
@@ -58,7 +64,7 @@ function HistoryRow({ record }: { record: SignInRecord }) {
     <li className="grid gap-0.5 py-2 text-xs">
       <MetaList
         className="[overflow-wrap:anywhere]"
-        items={[<span className="text-foreground">{record.account}</span>, record.device]}
+        items={[<span className="text-foreground">{signInName(record)}</span>, record.device]}
       />
       <MetaList items={facts} />
     </li>
@@ -93,7 +99,11 @@ const SignOutQuestion = observer(function SignOutQuestion({
             {includesThis && "This includes the browser you are using. "}
             {staysOut
               ? `Nobody can sign in again until you allow it ${onHost ? "here" : "at the Mac"}.`
-              : "An approved account can sign in again."}
+              : store.leavingAll
+                ? "Passkeys and approved accounts can sign in again."
+                : first.passkey
+                  ? `It can sign in again with its passkey. To keep it out, remove the passkey${onHost ? "" : " at the Mac"}.`
+                  : "An approved account can sign in again."}
           </DialogDescription>
         </DialogHeader>
         {!stopped && (
@@ -138,7 +148,7 @@ export const SettingsSignedInBrowsers = observer(function SettingsSignedInBrowse
   store: SignedInBrowsersStore;
   /** This computer runs Cake, so new sign-ins can be allowed again here. */
   onHost: boolean;
-  /** Google sign-in is on. Without it, only what happened before is worth showing. */
+  /** People sign in. Without that, only what happened before is worth showing. */
   required: boolean;
 }) {
   const { state, error } = store;
@@ -179,53 +189,56 @@ export const SettingsSignedInBrowsers = observer(function SettingsSignedInBrowse
             )}
           </SettingsRow>
         )}
-        {browsers.map(({ id, account, device, signedInAt, lastActiveAt, connected, current }) => (
-          <SettingsRow
-            key={id}
-            label={
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                {device}
-                {current && <Badge size="xs">This browser</Badge>}
-              </span>
-            }
-            description={
-              <span className="grid gap-0.5">
-                <span>{account}</span>
-                <MetaList
-                  items={[
-                    <>
-                      <StatusDot
-                        size="sm"
-                        status={connected ? "ready" : "stopped"}
-                        className="mr-1.5 align-middle"
-                      />
-                      {connected ? "Connected" : "Not connected"}
-                    </>,
-                    <>
-                      Last active <ShortTime at={lastActiveAt} />
-                    </>,
-                    <>
-                      Signed in <ShortTime at={signedInAt} />
-                    </>,
-                  ]}
-                />
-              </span>
-            }
-            control="fit"
-          >
-            {/* "Sign out of Cake" does that here, and asks about unsent messages. */}
-            {!current && (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label={`Sign out ${device}`}
-                onClick={() => store.ask(id)}
-              >
-                Sign out
-              </Button>
-            )}
-          </SettingsRow>
-        ))}
+        {browsers.map((browser) => {
+          const { id, device, signedInAt, lastActiveAt, connected, current } = browser;
+          return (
+            <SettingsRow
+              key={id}
+              label={
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {device}
+                  {current && <Badge size="xs">This browser</Badge>}
+                </span>
+              }
+              description={
+                <span className="grid gap-0.5">
+                  <span>{signInName(browser)}</span>
+                  <MetaList
+                    items={[
+                      <>
+                        <StatusDot
+                          size="sm"
+                          status={connected ? "ready" : "stopped"}
+                          className="mr-1.5 align-middle"
+                        />
+                        {connected ? "Connected" : "Not connected"}
+                      </>,
+                      <>
+                        Last active <ShortTime at={lastActiveAt} />
+                      </>,
+                      <>
+                        Signed in <ShortTime at={signedInAt} />
+                      </>,
+                    ]}
+                  />
+                </span>
+              }
+              control="fit"
+            >
+              {/* "Sign out of Cake" does that here, and asks about unsent messages. */}
+              {!current && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Sign out ${device}`}
+                  onClick={() => store.ask(id)}
+                >
+                  Sign out
+                </Button>
+              )}
+            </SettingsRow>
+          );
+        })}
         {!browsers.length && (
           <p className="px-3.5 py-2.5 text-xs text-muted-foreground">No browser is signed in.</p>
         )}

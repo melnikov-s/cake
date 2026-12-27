@@ -7,13 +7,15 @@ and behavior live in [`src/server/`](../../src/server/) and their tests.
 
 ## Security and data isolation
 
-**Desktop sharing can require Google sign-in and a server-enforced account allowlist.**
-Without that option, including the standalone Node listener, Cake has no authentication
-boundary and serves only private networks; see [Public requests](#public-requests-without-sign-in).
+**An HTTPS address shared from the desktop always needs a sign-in**, with a
+[passkey](#passkeys) or [Google](#google-sign-in). There is no exception: while neither is set
+up, it admits nobody except through a setup code. Without an HTTPS address, and on the standalone Node
+listener, Cake has no authentication boundary and serves only private networks; see
+[Public requests](#public-requests-without-sign-in).
 Host/Origin checks alone are not authentication; native clients can forge those headers.
 Every approved/accepted client has full backend authority, including agent code execution.
 This is a trusted user's multi-view environment, not restricted sharing or per-project
-permissions. Google-protected sharing does not expose editor or development-preview
+permissions. Sharing with sign-in does not expose editor or development-preview
 proxy routes; protect any separately configured services independently.
 
 Do not run separate Electron and Node backend processes against the same data directory.
@@ -46,17 +48,25 @@ One case can't be detected: a forwarder that passes the visitor's bytes on uncha
 to pass on the visitor's `X-Forwarded-For`. Ordinary requests through it are refused, but a visitor who
 knows the address and forges these headers gets in. Never point one at Cake without sign-in.
 
-The desktop has no exception, so an authenticated proxy other than Tailscale Serve also needs Google
-sign-in in Cake. For the standalone listener, which has no sign-in, set
+The desktop's HTTPS address needs Cake's own sign-in behind every proxy, Tailscale Serve and
+authenticated ones included. For the standalone listener, which has no sign-in, set
 `CAKE_SERVER_PROXY_AUTHENTICATES=true` if your proxy authenticates everyone itself. Funnel requests
 stay refused.
 
 ### Who can change sign-in
 
-Turning sign-in off, sharing an HTTPS address without it, approving accounts and changing the Google
-client each need the owner's confirmation in Settings. The host refuses them otherwise. Agents can turn
-sharing off, which keeps the saved settings, and on again with the saved sign-in. An update that
-restarts Cake continues sharing as it was.
+These need the owner's confirmation in the desktop app's Settings, and the host refuses them otherwise:
+
+- removing the HTTPS address, because sharing on the local network has no sign-in
+- changing the address while passkeys belong to it
+- turning Google sign-in off
+- approving accounts and changing the Google client
+
+Adding, renaming and removing passkeys is only for the owner at the Mac. No agent has a tool for it, and
+the listener doesn't offer it to browsers, signed in or not. Agents can read the list of passkeys and
+turn sharing off and on again with the saved settings. An agent with a shell runs as the owner, so this
+is no protection against one that edits Cake's files. An update that restarts Cake continues sharing as
+it was.
 
 ### Connection limits
 
@@ -73,11 +83,11 @@ the actual URL; no restart is required. Desktop development builds need
 `pnpm build:browser` if assets are absent.
 
 Sharing is off at every desktop launch and binds loopback by default. `127.0.0.1` only
-works on that computer. For a phone, prefer the private HTTPS path below rather than
-binding to all interfaces. The desktop control accepts an optional **Proxy HTTPS origin**;
-this derives exact Host/Origin allowlists and displays the configured HTTPS URL. It does
-not start TLS, configure a proxy, or prove reachability. Leave it empty for ordinary direct
-HTTP access. A concrete private IPv4 address is also an explicit trusted-network option;
+works on that computer. For a phone, prefer an internet address, see below, to
+binding to all interfaces. **Internet address** takes an exact HTTPS origin, derives the
+Host/Origin allowlists from it and turns on sign-in. It does not start TLS, configure a proxy, or
+prove reachability. It needs bind `127.0.0.1` and a fixed port. Leave it empty for ordinary direct
+HTTP access on your network, which has no sign-in. A concrete private IPv4 address is also an explicit trusted-network option;
 wildcard binds are refused. Browser clients cannot reconfigure desktop exposure.
 
 Disabling sharing closes remote connections, not accepted local agent work. Closing
@@ -85,32 +95,74 @@ the last desktop window while serving keeps the backend alive; **Window → New 
 Window** reopens the UI. **Quit Cake** stops the process and its turns. Keep the host
 awake and reachable for remote work.
 
-## Phone browser access over public Tailscale Funnel and Google sign-in
+## Use Cake from a phone or another computer
 
-Tailscale must be installed and authenticated **on the host computer**. The phone
-needs only a browser. Cake does not install Tailscale, enable Funnel, change host
-networking, or create Google credentials. Keep the host awake, online, and running
-Cake and Tailscale. Disabling sharing does not disable your separately configured Funnel.
+This needs no Google Cloud project. Tailscale must be installed and authenticated **on the host
+computer**; the phone needs only a browser. Cake does not install Tailscale, publish the address or
+change host networking. Keep the host awake, online, and running Cake and Tailscale.
 
-1. Find the host's exact HTTPS Funnel origin, for example
-   `https://laptop.your-tailnet.ts.net`. Do not publish the Cake listener yet.
-2. Create a Google OAuth **Web application** client for personal use. Configure its
+1. In a terminal on the host, run `tailscale funnel --bg http://127.0.0.1:4317`. It prints the address,
+   for example `https://laptop.your-tailnet.ts.net`. Until sharing is on, nothing answers there.
+2. Open **Settings → Network & privacy → Remote access**. Keep bind **127.0.0.1** and port **4317**, and
+   enter the address in **Internet address**, without a slash at the end. Turn on
+   **Enable browser sharing**.
+3. Under **Passkeys**, click **Add a device**. Scan the QR code with the phone's camera, tap
+   **Create passkey** and confirm with Face ID, Touch ID or the passcode. Cake opens, and the passkey
+   appears in Settings, where you can rename it.
+4. Next time, open the address and tap **Sign in with a passkey**. There is no username. On a computer
+   that doesn't have the passkey, the browser offers a QR code to scan with the phone.
+
+The QR code in the sharing menu holds only the address, not a way in. The address is configured, not
+tested for reachability. Turning sharing off does not turn off your Funnel. To reach Cake only from
+devices in your tailnet, use `tailscale serve --bg --https=443 http://127.0.0.1:4317` instead of Funnel.
+Everybody still has to sign in.
+
+With an address set, only its exact Host and Origin are accepted, so `http://127.0.0.1:4317/` is refused.
+A `403` with `Unexpected Host` or `Unexpected Origin` means that the address in Settings doesn't match
+the one the proxy passes on. If the port is busy, choose another one and change the proxy's target too.
+
+### Passkeys
+
+- **The setup code** in the QR code has 256 random bits. It works once and for five minutes. A new code,
+  **Cancel**, stopping new sign-ins and turning sharing off all end it. Cake keeps only its hash, in
+  memory. The code comes after `#` in the address, which browsers don't send to any server; the page
+  removes it from the address bar and sends it to Cake only. Of two devices that use one code at the same
+  time, one gets in.
+- **The device must check the person** (Face ID, Touch ID, passcode) when it creates a passkey and at every
+  sign-in. Cake verifies that it did.
+- **Challenges** work once, in the browser that got them, for ten minutes. They are signed instead of
+  stored, so opening the sign-in page many times fills no memory and pushes nobody out.
+- **Counters:** passkeys that sync, such as iCloud's, usually report zero, which is accepted. A counter
+  that goes backwards is refused.
+- **Before sign-in** a visitor gets the same page whether or not there are passkeys. It offers the passkey
+  button even if none exists, and says nothing about the owner, the passkeys or the host.
+- **A passkey belongs to one address.** If the address changes, Settings names the passkeys that stop
+  working and asks first. They stay in the list, marked **Doesn’t work**, and work again if the old
+  address returns. A passkey can't belong to a bare IP address.
+- **Removing a passkey** closes the connections of every browser that signed in with it and ends their
+  sign-ins. It is gone from Cake, not from the device: delete it there too if you like.
+- **A lost phone:** remove its passkey. If it syncs through iCloud, that removes it for all your Apple
+  devices, so add the others again.
+
+`remote-access-passkeys.json` in Electron's user data, readable only by its owner, holds the names,
+addresses, times, counters and public keys. Nothing in it can sign in. If Cake can't read the file, no
+passkey works and Settings says so; adding a device then starts a new file and keeps the old one as
+`remote-access-passkeys.unreadable.json`. An update that fails goes back to a Cake that reads the same
+file. [`@simplewebauthn/server`](https://simplewebauthn.dev) verifies the passkeys.
+
+## Google sign-in
+
+Google is optional and works beside passkeys or alone. Set up the address as above, then:
+
+1. Create a Google OAuth **Web application** client for personal use. Configure its
    **Authorized JavaScript origins** with that exact origin and its **Authorized
    redirect URIs** with `https://laptop.your-tailnet.ts.net/auth/google/callback`.
    Add intended Google test users if the consent app is in Testing. Cake uses Google
    Identity Services' redirect ID-token flow, not API-access/refresh tokens; it needs
    the web client ID, **not a client secret**.
-3. On the host, open **Settings → Network & privacy → Remote access**. Keep bind
-   **127.0.0.1**, use a fixed port such as **4317**, enter the exact HTTPS origin,
-   and turn on **Require Google sign-in**. Enter the Google web client ID and one
-   approved email address per line in **Allowed Google accounts**, then save and confirm.
-4. Enable sharing in Cake **with Google sign-in required**, then explicitly configure
-   Funnel yourself to forward to the loopback listener, for example
-   `tailscale funnel --bg http://127.0.0.1:4317`. Confirm Tailscale's actual URL and
-   port match Cake's configuration. Without sign-in, Cake refuses Funnel requests.
-5. Scan Cake's QR code or open its URL on the phone. The QR contains only the normal
-   URL, not a session or bypass credential. Sign in with an approved Google account.
-   The displayed URL is configured, not a reachability test.
+2. With sharing off, turn on **Google sign-in** in the same Settings section. Enter the web client ID and
+   one approved email address per line in **Allowed Google accounts**, then save and confirm.
+3. Turn sharing on, open the address on the phone and sign in with an approved Google account.
 
 Google's [redirect validation rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation)
 require an exact HTTPS callback and a public-suffix hostname. The public suffix list
@@ -119,30 +171,36 @@ provides personal-use/testing exemptions, but this is not a promise that Google 
 accept every tailnet hostname or consent configuration. Verify your exact origin and
 callback in Google's console before relying on this setup. Public/verified app branding
 has additional domain-ownership requirements; this feature does not bypass them. If
-Google refuses your configuration, stop setup rather than exposing Cake without login.
+Google refuses your configuration, use a passkey.
 
 The host verifies Google's token signature, issuer, audience and expiration with Google's
 server library, and requires a verified email and a single-use browser-bound nonce plus
-Google's CSRF token. On first approved sign-in, Cake durably pins that email to Google's
+Google's CSRF token. Like passkey challenges, nonces are signed instead of stored, so many visitors
+can't push out a sign-in in progress. On first approved sign-in, Cake durably pins that email to Google's
 stable `sub` identifier; a later different account cannot inherit that approval by
 reusing the email. Removing/re-adding an email does not erase the binding.
 
-Cake sessions use opaque, HttpOnly, Secure, host-only cookies and expire after seven days.
+## Sessions and public pages
+
+Passkeys and Google share one implementation of sessions and their connections. Sessions use opaque, HttpOnly, Secure, host-only cookies and expire after seven days.
 Use **Settings → Network & privacy → Sign out of Cake** in the browser to revoke the
-current session. Save an account removal on the host to revoke all its sessions and
-close its active WebSockets immediately. Turning sharing off or restarting Cake revokes
+current session. Saving an account removal, turning Google off or removing a passkey on the host revokes
+all its sessions and closes their WebSockets immediately. Turning sharing off or restarting Cake revokes
 all sessions, except when Cake restarts to update itself; accepted agent work is not cancelled. Signing in again opens the page that asked for
 it: `/auth/login?return=` accepts only an address from [Page addresses](#page-addresses). Connection
-settings and the approved accounts can be changed only in the host's desktop app, not over network
+settings, passkeys and the approved accounts can be changed only in the host's desktop app, not over network
 RPC. Signed-in browsers can see and end each other's sign-ins, see
-[Signed-in browsers](#signed-in-browsers). Approved accounts nevertheless have
+[Signed-in browsers](#signed-in-browsers). Whoever signs in nevertheless has
 full agent execution authority, so they must be trusted with the host itself.
-A second cookie, which the page can read, identifies the account by a hash of its email. It grants
-nothing. The page uses it to never send a waiting message that another account wrote.
+A second cookie, which the page can read, identifies the account by a hash of its email, or says
+`passkey`, because all passkeys are the owner's. It grants nothing. The page uses it to never send a
+waiting message that another account wrote.
 
 The authentication boundary runs before all application assets, resource routes and RPC
-upgrades. Only the Google login page, the callback, its failure pages, the web app manifest and
-Cake's icons are public. The phone reads those last two without signing in when someone adds
+upgrades. Only the sign-in page, the page that adds a device, the requests of these two, Google's
+callback, the failure pages, the web app manifest and
+Cake's icons are public. Requests for passkeys must be JSON and carry Cake's own Origin, and answers
+given inside another site's frame are refused. The phone reads the manifest and icons without signing in when someone adds
 Cake to the Home Screen. Exact
 Host/Origin checks remain in force, with one exception: a POST to exactly
 `/auth/google/callback` may also carry `Origin: https://accounts.google.com` or
@@ -157,24 +215,24 @@ A failed sign-in shows whether the account is not approved, the sign-in expired 
 already used, or Cake could not verify it, with **Try again**. These pages never name the
 approved accounts or the host. Other refused requests keep plain-text responses. Editor and preview endpoints are refused on
 this listener, and no separate browser-editor listener is acquired. Native remote
-Electron authentication through this Google browser-cookie flow is not supported.
+Electron authentication through this browser-cookie flow is not supported.
 
 ### Signed-in browsers
 
 **Settings → Network & privacy → Signed-in browsers** shows who is signed in, in the desktop app and
-in every signed-in browser: the account, the device and browser, when it signed in, when it was last
+in every signed-in browser: the account or passkey, the device and browser, when it signed in, when it was last
 active, and whether it is connected. **Recent sign-ins** also lists those that ended, and attempts
 that Cake refused.
 
 - **Sign out** and **Sign out all** take effect at once. Open connections close, and the next request
   is refused. Agent work that was already accepted goes on.
-- An approved account can sign in again right away. For a lost phone, also select **Also stop new
-  sign-ins**. Browsers that stay signed in keep working. Only the desktop app can allow new sign-ins
+- An approved account or a passkey can sign in again right away. For a lost phone, remove its passkey, or
+  select **Also stop new sign-ins**, which also ends a waiting setup code. Browsers that stay signed in keep working. Only the desktop app can allow new sign-ins
   again, so signing out all browsers this way from a browser locks you out until you are at the Mac.
   Turning sharing off is no replacement: it disconnects every browser, and browsers can't do it.
 - Device names come from the User-Agent header, which a client can fake. Cake recognizes a fixed set
   of names and never keeps the header's text.
-- An attempt is recorded only after Google verified the account. Cake keeps the last 30 sign-ins and
+- An attempt is recorded only after Google verified the account or Cake the passkey. Cake keeps the last 30 sign-ins and
   the last 20 refused accounts, so strangers can't push out the sign-ins.
 
 `remote-access-sign-ins.json` in Electron's user data, readable only by its owner, holds this history,
@@ -184,56 +242,20 @@ over, see [source updates](source-updates.md#restarting). If the update fails, t
 the same list again and leaves out the IDs that ended meanwhile.
 
 The page gets separate random IDs, never the session cookie or its hash. The listener marks each
-request with the sign-in it came over, and drops such a mark from a client. A listener without Google
+request with the sign-in it came over, and drops such a mark from a client. A listener without
 sign-in gives this list to nobody. Account names are never written to the ordinary logs. Agents have no
 tool for any of this.
 
-## Phone access over private Tailscale HTTPS
+## HTTPS proxies for a standalone host
 
-This initial access model trusts your own devices; it does **not** add Cake login,
-device pairing, restricted users, a managed relay, or standalone public remote access.
-Private VPN access is sufficient only when its access policy restricts this service to
-trusted devices. A compromised or otherwise permitted device has full laptop authority.
-Host/Origin validation is browser-request protection, not authentication.
-
-Configure networking yourself; Cake never installs Tailscale or changes host networking:
-
-1. Put the laptop and phone on your private Tailscale network. Restrict the service with
-   your tailnet access policy to your trusted devices/user. Do not assume that every
-   member of a shared tailnet is trusted. Enable HTTPS certificates for your tailnet
-   if required by Tailscale Serve. Cake refuses Funnel requests here.
-2. On the laptop, arrange private Tailscale Serve to forward HTTPS to the IPv4 loopback
-   port you chose, for example `tailscale serve --bg --https=443 http://127.0.0.1:4317`.
-   Use `tailscale serve status` to find the actual HTTPS origin. Serve's private access
-   controls are the access boundary; do not forward router ports or open a public listener.
-3. In Cake desktop **Settings → Network & privacy → Remote access**, keep bind
-   **127.0.0.1**, choose fixed port **4317** (or your proxy target port), enter the exact
-   origin, e.g. **https://laptop.your-tailnet.ts.net**, enable sharing and confirm that it runs
-   without sign-in. No path or trailing slash is accepted. Sharing remains off at each Cake launch.
-   While it is on, Settings and the sharing menu say **without sign-in**.
-4. Open the displayed HTTPS URL on the phone with Tailscale connected. The laptop must
-   remain awake, online and running Cake; closing its lid may suspend it. Closing a Cake
-   window is not quitting Cake. Stop sharing in Settings when finished; separately disable
-   Serve if no longer wanted (`tailscale serve --https=443 off`).
-
-With a proxy origin configured, only that exact Host authority and HTTPS Origin are
-accepted; direct `http://127.0.0.1:4317/` access is intentionally refused. Local desktop
-IPC continues unchanged. The status shows the actual internal bind/port and the
-**configured, not reachability-tested** external URL. A `403 Unexpected Host/Origin`
-means the URL or proxy's preserved Host/Origin does not match; fix the exact values,
-not a wildcard or missing-Origin bypass. `403 Public access needs sign-in` means that the request
-did not come through Tailscale Serve from a device in your tailnet.
-If the port is busy, choose another fixed port and change the proxy target to match.
-
-For standalone browser hosting use the same loopback bind and set
+The standalone listener has no sign-in of its own. It accepts Tailscale Serve from devices in your
+tailnet, and other proxies with `CAKE_SERVER_PROXY_AUTHENTICATES=true`. With Serve, your tailnet's access
+policy is the only boundary: restrict the service to devices you trust with the whole computer, and don't
+assume that every member of a shared tailnet is. Use the loopback bind and set
 `CAKE_SERVER_ALLOWED_HOSTS=laptop.your-tailnet.ts.net` and
-`CAKE_SERVER_ALLOWED_ORIGINS=https://laptop.your-tailnet.ts.net` with the browser/listener
-opt-ins below. Include non-default public ports exactly in both values when used.
-
-### Other authenticated HTTPS proxies
-
-These work with Google sign-in on the desktop, or with `CAKE_SERVER_PROXY_AUTHENTICATES=true` on the
-standalone listener.
+`CAKE_SERVER_ALLOWED_ORIGINS=https://laptop.your-tailnet.ts.net` with the browser/listener opt-ins below.
+Include non-default public ports exactly in both values when used. `403 Public access needs sign-in` means
+that the request did not come through Tailscale Serve from a device in your tailnet.
 
 An external proxy must require authentication **before serving any Cake assets, RPC
 WebSocket upgrades or editor endpoints**, preserve the original exact Host (including
@@ -244,13 +266,13 @@ redirecting an unauthenticated WebSocket to a login page is not a usable login f
 Never rewrite an arbitrary client's Origin to the allowed value or strip it. Do not
 publish a bare unauthenticated HTTPS proxy: encryption alone does not provide access control.
 
-The desktop proxy field supports the Cake conversation UI. Browser VS Code additionally
+The desktop's internet address supports the Cake conversation UI. Browser VS Code additionally
 needs a separately protected HTTPS origin and fixed editor listener; use the standalone
 configuration in **Browser VS Code behind HTTPS** below. Do not proxy the desktop's
 random HTTP editor port onto the Cake origin. Clipboard, notifications, uploads and
 on-screen keyboard behavior depend on browser/platform permissions and secure context.
 
-### Phone acceptance checks
+## Phone acceptance checks
 
 Browser viewport/touch emulation is not physical-phone verification. Before relying on
 this setup, check on your actual iOS Safari or Android Chrome device:
@@ -262,8 +284,12 @@ this setup, check on your actual iOS Safari or Android Chrome device:
 - Add Cake to the Home Screen and open it from there. Confirm that no browser bars appear, the
   status bar is readable in light and dark, surfaces reach the bottom edge with their controls
   above the home indicator, and nothing separates the composer from the keyboard. Rotate it.
-  Sign out, then confirm that Google sign-in returns to the app. iOS reads the status bar
+  Sign out, then confirm that signing in with a passkey, and with Google, returns to the app. iOS reads the status bar
   style when the app is added, so remove and add it again after that changes.
+- Add the phone with its camera: the code opens the default browser, Face ID creates the passkey, and Cake
+  opens. Scan the same code again: it is refused. Sign out and in again. On a computer without the
+  passkey, sign in with the QR code that its browser shows. On a second Apple device with the same iCloud
+  account, sign in without adding it. Remove the passkey while Cake is open on the phone.
 - Lock/unlock, background/foreground, change Wi-Fi/mobile data, and briefly disconnect
   Tailscale. Confirm state refreshes and the unsent draft remains. Open a Project Session, use
   other apps until iOS drops the page, and return: the same session opens, scrolled to where it
@@ -617,7 +643,7 @@ paths do not. The editor listener serves only active editor leases, not app asse
 - Other changes, such as deleting or merging, wait up to 15 seconds for a connection and are
   never repeated. One whose answer was lost says so where it was started. Nothing else is blocked.
 - One notice reports the connection: reconnecting, offline or signed out. It appears after
-  4 seconds. An expired sign-in keeps waiting messages for the same Google account and offers
+  4 seconds. An expired sign-in keeps waiting messages for the same account and offers
   **Sign in**. **Sign out of Cake** deletes them, and asks first.
 - A page keeps the pieces of large chats it received and names them when it reconnects, so the
   backend sends only what changed. A restart of the page starts without them.

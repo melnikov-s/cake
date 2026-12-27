@@ -1,50 +1,10 @@
 import { it } from "@effect/vitest";
-import { chromium, expect as browserExpect, type Browser } from "@playwright/test";
+import { chromium, expect as browserExpect } from "@playwright/test";
 import { Effect } from "effect";
 import { expect } from "vitest";
 import { httpsProxy } from "./fixtures/https-proxy";
+import { makePasskeyDevice } from "./fixtures/passkey-device";
 import { makePasskeyHost } from "./fixtures/passkey-host";
-
-const iPhone =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
-
-/** A device with its own cookies, and an authenticator like an iPhone's. */
-const makeDevice = async (browser: Browser) => {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, userAgent: iPhone });
-  context.setDefaultTimeout(10_000);
-  const tab = await context.newPage();
-  const problems: string[] = [];
-  tab.on("console", (message) => {
-    if (/content security policy/i.test(message.text())) problems.push(message.text());
-  });
-  tab.on("pageerror", (error) => problems.push(error.message));
-  const devtools = await context.newCDPSession(tab);
-  await devtools.send("WebAuthn.enable");
-  const { authenticatorId } = await devtools.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      ctap2Version: "ctap2_1",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-      defaultBackupEligibility: true,
-      defaultBackupState: true,
-    },
-  });
-  return {
-    context,
-    tab,
-    problems,
-    status: tab.getByRole("status"),
-    button: tab.getByRole("button"),
-    passkeys: async () =>
-      (await devtools.send("WebAuthn.getCredentials", { authenticatorId })).credentials,
-    recognizesOwner: (isUserVerified: boolean) =>
-      devtools.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }),
-  };
-};
 
 const setup = Effect.fn("PasskeyBrowserTest.setup")(function* () {
   const requests: { method?: string; url?: string; referer?: string }[] = [];
@@ -71,7 +31,7 @@ const setup = Effect.fn("PasskeyBrowserTest.setup")(function* () {
     ),
     (value) => Effect.promise(() => value.close()),
   );
-  return { ...host, requests, device: () => makeDevice(browser) };
+  return { ...host, requests, device: () => makePasskeyDevice(browser) };
 });
 
 it.live("adds a phone from the scanned code, and signs in with its passkey", () =>
@@ -105,8 +65,7 @@ it.live("adds a phone from the scanned code, and signs in with its passkey", () 
     yield* f.registry.remove(f.registry.describe(f.origin).passkeys[0]!.id);
     yield* Effect.promise(async () => {
       await phone.tab.reload();
-      await browserExpect(phone.tab.locator("body")).toHaveText("Sign-in required");
-      await phone.tab.goto(`${f.origin}/auth/login`);
+      await browserExpect(phone.tab.getByRole("heading")).toHaveText("Sign in to Cake");
       await phone.button.click();
       await browserExpect(phone.status).toContainText("couldn’t verify");
     });

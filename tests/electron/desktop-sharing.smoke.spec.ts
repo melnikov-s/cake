@@ -83,7 +83,7 @@ test("desktop Settings shares the existing backend; window closure, reopen, disa
     const toggle = local.getByRole("switch", { name: "Enable browser sharing" });
     await expect(toggle).not.toBeChecked();
     const httpsOrigin = local.getByRole("textbox", {
-      name: "Browser sharing HTTPS origin",
+      name: "Internet address",
       exact: true,
     });
     await httpsOrigin.fill("http://not-https.example");
@@ -242,7 +242,7 @@ test("desktop Settings shares the existing backend; window closure, reopen, disa
   }
 });
 
-test("Google remote access saves approved accounts and renders a URL-only QR code without publishing a tunnel", async () => {
+test("sharing an internet address saves approved Google accounts, shows its QR code, and lets nobody in without a sign-in", async () => {
   test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "cake-google-sharing-"));
   const home = join(directory, "home");
@@ -268,9 +268,9 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
     await openSharing(page);
     await page.getByLabel("Browser sharing port", { exact: true }).fill(String(address.port));
     await page
-      .getByLabel("Browser sharing HTTPS origin", { exact: true })
+      .getByLabel("Internet address", { exact: true })
       .fill("https://laptop.tailnet.ts.net");
-    await page.getByRole("switch", { name: "Require Google sign-in" }).click();
+    await page.getByRole("switch", { name: "Google sign-in" }).click();
     const clientId = page.getByRole("textbox", { name: "Google web client ID" });
     await clientId.fill("personal.apps.googleusercontent.com");
     const accounts = page.getByRole("textbox", { name: "Allowed Google accounts" });
@@ -286,7 +286,7 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
     await expect(page.getByRole("textbox", { name: "Remote access URL" })).toHaveValue(
       "https://laptop.tailnet.ts.net/",
     );
-    const qr = page.getByRole("img", { name: "Scan to open Cake and sign in with Google" });
+    const qr = page.getByRole("img", { name: "Scan to open Cake" });
     await expect(qr).toBeVisible();
     await expect(qr).toHaveJSProperty("naturalWidth", 224);
     await expect(clientId).toBeDisabled();
@@ -298,12 +298,12 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
       .getByRole("button", { name: /^Browser sharing: Online/ })
       .click();
     const panel = page.getByRole("dialog", { name: "Browser sharing" });
-    const toolbarQr = panel.getByRole("img", { name: "Scan to open Cake and sign in with Google" });
+    const toolbarQr = panel.getByRole("img", { name: "Scan to open Cake" });
     await expect(toolbarQr).toBeVisible();
     await expect(toolbarQr).toHaveJSProperty("naturalWidth", 224);
     await expect(toolbarQr).toHaveAttribute("src", (await qr.first().getAttribute("src"))!);
     await expect(panel).toContainText("https://laptop.tailnet.ts.net/");
-    await expect(panel).toContainText("Google sign-in required");
+    await expect(panel).toContainText("Everybody has to sign in");
     await expect(panel).toContainText("has not checked that this address is reachable");
     await page.keyboard.press("Escape");
     await openSharing(page);
@@ -333,20 +333,32 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
     await toggle.click();
     await expect(toggle).not.toBeChecked();
 
-    // Without sign-in only the owner can start it, it says so, and Funnel gets nothing.
-    await page.getByRole("switch", { name: "Require Google sign-in" }).click();
+    // Without Google and passkeys nobody gets in, also not through Tailscale Serve.
+    await page.getByRole("switch", { name: "Google sign-in" }).click();
     await toggle.click();
-    const warning = page.getByRole("alertdialog", { name: "Share without sign-in?" });
+    const warning = page.getByRole("alertdialog", { name: "Turn off Google sign-in?" });
+    await expect(warning).toContainText("nobody can sign in until you add a device");
     await warning.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(toggle).not.toBeChecked();
     await toggle.click();
-    await warning.getByRole("button", { name: "Share without sign-in", exact: true }).click();
+    await warning.getByRole("button", { name: "Turn off Google", exact: true }).click();
     await expect(toggle).toBeChecked();
-    await expect(page.locator("#setting-browser-sharing").getByRole("status")).toContainText(
-      "Serving without sign-in",
-    );
-    expect(await status(funnel)).toBe(403);
-    expect(await status({ "X-Forwarded-For": "100.101.102.103" })).toBe(200);
+    await expect(page.locator("#setting-browser-sharing")).toContainText("Nobody can sign in yet");
+    expect(await status(funnel)).toBe(303);
+    expect(await status({ "X-Forwarded-For": "100.101.102.103" })).toBe(303);
+
+    const passkeys = page.getByRole("region", { name: "Passkeys" });
+    await passkeys.getByRole("button", { name: "Add a device" }).click();
+    const adding = page.getByRole("dialog", { name: "Add a device" });
+    const code = adding.getByRole("img", { name: "Code that adds one device" });
+    await expect(code).toHaveJSProperty("naturalWidth", 224);
+    const first = await code.getAttribute("src");
+    await adding.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(adding).toBeHidden();
+    await passkeys.getByRole("button", { name: "Add a device" }).click();
+    await expect(code).toBeVisible();
+    expect(await code.getAttribute("src")).not.toBe(first);
+    await adding.getByRole("button", { name: "Cancel", exact: true }).click();
   } finally {
     await application.close();
     await rm(directory, { recursive: true, force: true });
@@ -381,7 +393,7 @@ test("connection preferences survive quitting and a fresh desktop process withou
       .getByRole("textbox", { name: "Browser sharing bind address", exact: true })
       .fill("127.0.0.2");
     await first
-      .getByRole("textbox", { name: "Browser sharing HTTPS origin", exact: true })
+      .getByRole("textbox", { name: "Internet address", exact: true })
       .fill("https://laptop.tailnet.ts.net:8443");
     // Also exercise the window snapshot's debounce at the real quit boundary.
     await first.getByRole("button", { name: "Appearance", exact: true }).click();
@@ -397,9 +409,9 @@ test("connection preferences survive quitting and a fresh desktop process withou
     ).toBeVisible();
     if (await open.isVisible()) await open.click();
     await fresh.getByRole("button", { name: "Network & privacy", exact: true }).click();
-    await expect(
-      fresh.getByRole("textbox", { name: "Browser sharing HTTPS origin", exact: true }),
-    ).toHaveValue("https://laptop.tailnet.ts.net:8443");
+    await expect(fresh.getByRole("textbox", { name: "Internet address", exact: true })).toHaveValue(
+      "https://laptop.tailnet.ts.net:8443",
+    );
     await expect(
       fresh.getByRole("textbox", { name: "Browser sharing bind address", exact: true }),
     ).toHaveValue("127.0.0.2");

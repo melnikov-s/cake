@@ -16,14 +16,22 @@ const devices = [
   [/\bLinux\b/, "Linux"],
 ] as const;
 
-/** A readable name for what a client says it is. The header is untrusted, so only these fixed
- * words are ever kept, never its text. */
-export function deviceName(userAgent: string | undefined) {
+/** The header is untrusted, so only these fixed words are ever kept, never its text. */
+const named = (
+  userAgent: string | undefined,
+  names: ReadonlyArray<readonly [RegExp, string]>,
+): string | undefined => {
   const claimed = (userAgent ?? "").slice(0, 512);
-  const named = (names: ReadonlyArray<readonly [RegExp, string]>) =>
-    names.find(([pattern]) => pattern.test(claimed))?.[1];
-  const browser = named(browsers);
-  const device = named(devices);
+  return names.find(([pattern]) => pattern.test(claimed))?.[1];
+};
+
+/** Names a new passkey, such as "iPhone". It works in every browser of the device. */
+export const passkeyName = (userAgent: string | undefined) => named(userAgent, devices) ?? "Device";
+
+/** A readable name for what a client says it is, such as "Safari on iPhone". */
+export function deviceName(userAgent: string | undefined) {
+  const browser = named(userAgent, browsers);
+  const device = named(userAgent, devices);
   if (browser && device) return `${browser} on ${device}`;
   return browser ?? device ?? "Unknown browser";
 }

@@ -68,6 +68,12 @@ and `--capture window` for a tooltip that extends past it.
 an iPhone keyboard; it is not a real keyboard. Set `CAKE_VISUAL_PHONE_AUDIT=1` to print controls that are too
 small to tap, cut off, or a page that scrolls sideways.
 
+`passkey-settings` shows the desktop app's passkeys: one that works beside one from an earlier address
+(`default`), none (`empty`), the code that adds a device (`add`), and the questions before a change. The pages
+before sign-in need HTTPS and an authenticator, so `tests/integration/passkey-web-app.test.ts` captures them from
+the real listener, at desktop and iPhone size in both themes, into `.visual-captures/passkeys/`. Google's button
+is a stand-in there.
+
 `browser-phone-dictation` shows dictation in the browser app at phone size: the button, recording, transcribing and
 every problem. The page records and compresses a synthetic microphone; the Mac's answers are scripted.
 

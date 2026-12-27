@@ -16,12 +16,11 @@ import * as cakeChatLocations from "../../../src/domain/cake-chats/cakeChatLocat
 import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
 import { openNetworkListener } from "../../../src/server/NetworkListener";
-import { makeGoogleRemoteAccess } from "../../../src/services/remote-access/GoogleRemoteAccess";
 import type { Dictation } from "../../../src/services/dictation/Dictation";
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
 import { httpsProxy } from "./https-proxy";
 import type { PhoneNetwork } from "./phone-network";
-import { forgottenSignIns } from "./sign-ins";
+import { testRemoteAccess } from "./sign-ins";
 
 const todoId = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 
@@ -208,6 +207,15 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
         ? makeBackendLive(options, () => setup.dictation!)
         : makeBackendLive(options, () => Layer.empty),
     );
+    const { auth } = yield* testRemoteAccess({
+      origin: proxy.origin,
+      google: {
+        clientId: "test.apps.googleusercontent.com",
+        allowedEmails: ["owner@example.com", "guest@example.com"],
+        verifyIdentity: async (credential) => JSON.parse(credential),
+        bindAccount: async () => {},
+      },
+    });
     const listener = yield* openNetworkListener(
       {
         port: 0,
@@ -218,14 +226,7 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
       },
       { homeDirectory: home, cakeChat: cakeChatLocations.configuration(options) },
       undefined,
-      makeGoogleRemoteAccess({
-        signIns: forgottenSignIns,
-        clientId: "test.apps.googleusercontent.com",
-        origin: proxy.origin,
-        allowedEmails: ["owner@example.com", "guest@example.com"],
-        verifyIdentity: async (credential) => JSON.parse(credential),
-        bindAccount: async () => {},
-      }),
+      auth,
     ).pipe(Effect.provideContext(context));
     assert.equal(listener.address._tag, "InetAddressV4");
     proxy.route(listener.address.port);

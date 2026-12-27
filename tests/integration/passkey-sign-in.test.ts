@@ -7,6 +7,7 @@ import { Effect, Layer } from "effect";
 import { expect } from "vitest";
 import { makePasskeyRegistry } from "../../src/services/remote-access/PasskeyRegistry";
 import { makePasskeyHost, type PasskeyHost } from "./fixtures/passkey-host";
+import { mac } from "./fixtures/signed-in-sharing";
 import {
   makeSoftwarePasskey,
   type Claims,
@@ -24,6 +25,7 @@ const makeBrowser = ({ port }: PasskeyHost) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       headers: {
         Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+        "User-Agent": mac,
         ...(body === undefined
           ? null
           : { Origin: origin, "Content-Type": "application/json", ...headers }),
@@ -58,7 +60,7 @@ const makeBrowser = ({ port }: PasskeyHost) => {
     },
     signIn: async (passkey: SoftwarePasskey, claims?: Claims) =>
       post("/auth/passkey/sign-in", { credential: passkey.get(await challenge(), claims) }),
-    signedIn: async () => (await send("/")).status === 200,
+    signedIn: async () => (await send("/auth/session")).status === 204,
   };
 };
 
@@ -240,7 +242,7 @@ it.live("refuses a passkey that is removed while its answer is being checked", (
     );
     yield* Effect.promise(async () => removal);
     expect(reply).toEqual(rejected);
-    expect(f.sessions.size).toBe(0);
+    expect(f.auth.browsers()).toEqual([]);
   }),
 );
 
@@ -308,7 +310,7 @@ it.live("lets one of two devices win that use the same code at the same time", (
       );
       expect(replies.filter(({ status }) => status === 200)).toHaveLength(1);
       expect(f.passkeys()).toHaveLength(1);
-      expect(f.sessions.size).toBe(1);
+      expect(f.auth.browsers()).toHaveLength(1);
     });
   }),
 );
@@ -575,12 +577,22 @@ it.live("says why a valid passkey is not let in", () =>
     const f = yield* setup();
     yield* Effect.promise(async () => {
       const passkey = await f.addDevice();
-      f.refusal.message = "New sign-ins are stopped.";
+      f.signIns.stopped = true;
       const visitor = f.browser();
       expect(await visitor.signIn(passkey)).toEqual({
         status: 403,
-        body: { message: "New sign-ins are stopped." },
+        body: { message: expect.stringMatching(/^New sign-ins are stopped/) },
       });
+      expect(f.signIns.events.at(-1)).toMatchObject({
+        type: "refused",
+        account: "Mac",
+        passkey: true,
+        reason: "stopped",
+      });
+      // A stranger can't add an entry.
+      const { length } = f.signIns.events;
+      expect(await visitor.signIn(makeSoftwarePasskey(origin))).toEqual(rejected);
+      expect(f.signIns.events).toHaveLength(length);
       expect(await visitor.signedIn()).toBe(false);
     });
   }),

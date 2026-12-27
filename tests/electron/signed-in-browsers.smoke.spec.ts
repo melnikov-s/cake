@@ -61,7 +61,8 @@ function send(port: number, path: string, headers: Record<string, string>, body?
 
 /** Answers with the session cookie, or nothing when Cake refused. */
 async function signIn(port: number, email: string, userAgent = safari) {
-  const { body } = await send(port, "/auth/login", {});
+  const { body, cookies: begun } = await send(port, "/auth/login", {});
+  const state = begun.find((cookie) => cookie.startsWith("__Host-cake-login="))?.split(";")[0];
   const nonce = /data-nonce="([\w-]+)"/.exec(body)?.[1] ?? "";
   const { cookies } = await send(
     port,
@@ -70,7 +71,7 @@ async function signIn(port: number, email: string, userAgent = safari) {
       Origin: "null",
       "User-Agent": userAgent,
       "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: `__Host-cake-login=${nonce}; g_csrf_token=csrf`,
+      Cookie: `${state}; g_csrf_token=csrf`,
     },
     new URLSearchParams({
       credential: JSON.stringify({ sub: email, email, email_verified: true, nonce }),
@@ -108,8 +109,8 @@ test("the desktop app shows who signed in, signs them out and allows new sign-in
     await expect(share).toBeEnabled();
     await expect(list).toHaveCount(0);
     await page.getByLabel("Browser sharing port", { exact: true }).fill(String(port));
-    await page.getByLabel("Browser sharing HTTPS origin", { exact: true }).fill(origin);
-    await page.getByRole("switch", { name: "Require Google sign-in" }).click();
+    await page.getByLabel("Internet address", { exact: true }).fill(origin);
+    await page.getByRole("switch", { name: "Google sign-in" }).click();
     await page
       .getByRole("textbox", { name: "Google web client ID" })
       .fill("personal.apps.googleusercontent.com");

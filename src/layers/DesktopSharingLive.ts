@@ -1,5 +1,7 @@
+import { isIP } from "node:net";
 import { Effect, Layer, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { FileSystem, Path } from "effect";
+import { PasskeyError } from "../contracts/desktop/passkeys";
 import {
   DesktopSharingError,
   DesktopSharingInput,
@@ -9,14 +11,15 @@ import {
   type DesktopSharingState,
   type DesktopSharingUpdate,
 } from "../contracts/desktop/desktop-sharing-data";
-import { ownerMustConfirm, signInRisk } from "../contracts/desktop/sign-in-protection";
+import { ownerMustConfirm, signInRisks } from "../contracts/desktop/sign-in-protection";
 import { openNetworkListener, type NetworkListenerOptions } from "../server/NetworkListener";
 import { DesktopSharing } from "../services/electron/DesktopSharing";
 import type {
-  GoogleRemoteAccess,
   GoogleAccountBinding,
-  GoogleRemoteAccessOptions,
-} from "../services/remote-access/GoogleRemoteAccess";
+  GoogleSignInOptions,
+} from "../services/remote-access/GoogleSignIn";
+import { makePasskeyRegistry } from "../services/remote-access/PasskeyRegistry";
+import type { RemoteAccess } from "../services/remote-access/RemoteAccess";
 import type { SignedInBrowsersControl } from "../services/remote-access/SignedInBrowsersAccess";
 import { makeSignInLog } from "../services/remote-access/SignInLog";
 import { describeSignedInBrowsers, withoutSignedOut } from "../domain/remote-access/signInHistory";
@@ -40,7 +43,7 @@ export const makeDesktopSharingLive = (
   browserAssetsDirectory: string,
   userDataDirectory: string,
   /** Tests sign in without Google. */
-  verifyIdentity?: GoogleRemoteAccessOptions["verifyIdentity"],
+  verifyIdentity?: GoogleSignInOptions["verifyIdentity"],
 ) =>
   Layer.effect(
     DesktopSharing,
@@ -54,9 +57,12 @@ export const makeDesktopSharingLive = (
       let state: DesktopSharingState = { status: "disabled", ...preferences, preferences };
       const updates = yield* SubscriptionRef.make(state);
       let listener: Effect.Success<ReturnType<typeof openNetworkListener>> | undefined;
-      let authentication: GoogleRemoteAccess | undefined;
+      let authentication: RemoteAccess | undefined;
       let bindings = yield* loadRemoteAccessBindings(userDataDirectory);
       const signIns = yield* makeSignInLog(userDataDirectory);
+      const passkeys = yield* makePasskeyRegistry(userDataDirectory, {
+        removed: () => authentication?.passkeyRemoved(),
+      });
       const signedInBrowsers: SignedInBrowsersControl = {
         observeSignedInBrowsers: (viewerId) =>
           Stream.merge(signIns.changes(), Stream.tick(ACTIVITY_REFRESH)).pipe(
@@ -71,7 +77,10 @@ export const makeDesktopSharingLive = (
           ),
         signOut: Effect.fn("DesktopSharing.signOut")(function* ({ browserId, stopNewSignIns }) {
           // Stopped first, so that nobody signs in between. Neither waits for the disk.
-          if (stopNewSignIns) signIns.stopNewSignIns();
+          if (stopNewSignIns) {
+            signIns.stopNewSignIns();
+            passkeys.cancelSetup();
+          }
           authentication?.signOut(browserId);
           yield* signIns.saved();
         }, Effect.uninterruptible),
@@ -92,6 +101,16 @@ export const makeDesktopSharingLive = (
           state = next;
           yield* SubscriptionRef.set(updates, next);
         });
+      /** The owner's confirmation counts for everything that Settings asked about. */
+      const checkOwner = Effect.fnUntraced(function* (
+        input: DesktopSharingPreferences,
+        ownerConfirmed: boolean | undefined,
+      ) {
+        const { publicOrigin } = preferences;
+        const hasPasskeys = publicOrigin !== undefined && passkeys.at(publicOrigin).length > 0;
+        if (!ownerConfirmed && signInRisks(preferences, input, hasPasskeys).length > 0)
+          return yield* new DesktopSharingError({ message: ownerMustConfirm });
+      });
       const persist = Effect.fn("DesktopSharing.persistPreferences")(function* (
         input: DesktopSharingPreferences,
       ) {
@@ -112,8 +131,7 @@ export const makeDesktopSharingLive = (
             return yield* new DesktopSharingError({
               message: "Disable browser sharing before changing connection preferences.",
             });
-          if (!ownerConfirmed && signInRisk(preferences, input, "save"))
-            return yield* new DesktopSharingError({ message: ownerMustConfirm });
+          yield* checkOwner(input, ownerConfirmed);
           yield* persist(input);
           authentication?.setAllowedEmails(preferences.google?.allowedEmails ?? []);
           yield* publish({ ...state, ...preferences, preferences });
@@ -132,6 +150,7 @@ export const makeDesktopSharingLive = (
           if (settings.enabled && listener) return state;
           if (!settings.enabled) {
             yield* publish({ ...state, preferences, status: "stopping" });
+            passkeys.cancelSetup();
             authentication?.signOut(undefined, "sharing-off");
             if (listener) yield* listener.close();
             listener = undefined;
@@ -140,48 +159,52 @@ export const makeDesktopSharingLive = (
             yield* publish({ status: "disabled", ...preferences, preferences });
             return state;
           }
-          if (
-            settings.google &&
-            (!settings.publicOrigin ||
-              settings.bind !== "127.0.0.1" ||
-              settings.port === 0 ||
-              settings.google.allowedEmails.length === 0)
-          )
+          const { publicOrigin, google } = settings;
+          if (publicOrigin && settings.bind !== "127.0.0.1")
+            return yield* new DesktopSharingError({
+              message: "With an internet address, Cake must listen on 127.0.0.1.",
+            });
+          // After an update, Cake goes on at the port that it had.
+          if (publicOrigin && settings.port === 0 && !resumed)
+            return yield* new DesktopSharingError({
+              message: "An internet address needs a fixed port, such as 4317.",
+            });
+          if (google && (!publicOrigin || google.allowedEmails.length === 0))
             return yield* new DesktopSharingError({
               message:
-                "Google remote access needs an exact HTTPS origin, loopback bind, a fixed port, and at least one allowed Google account.",
+                "Google sign-in needs an internet address and at least one allowed Google account.",
             });
-          // An update restarts what was on. The listener refuses public requests either way.
-          if (!resumed && !ownerConfirmed && signInRisk(preferences, settings, "enable"))
-            return yield* new DesktopSharingError({ message: ownerMustConfirm });
+          yield* checkOwner(settings, ownerConfirmed);
           yield* persist(settings);
           yield* publish({ status: "starting", ...preferences, preferences });
-          authentication =
-            settings.google && settings.publicOrigin
-              ? (yield* Effect.tryPromise({
-                  try: () => import("../services/remote-access/GoogleRemoteAccess"),
-                  catch: () =>
-                    new DesktopSharingError({ message: "Could not load Google remote access." }),
-                }).pipe(
-                  Effect.tapError((error) =>
-                    publish({ ...state, status: "failed", error: error.message }),
-                  ),
-                )).makeGoogleRemoteAccess({
-                  clientId: settings.google.clientId,
-                  origin: settings.publicOrigin,
-                  allowedEmails: settings.google.allowedEmails,
-                  bindAccount,
-                  signIns: {
-                    newSignInsStopped: () => signIns.history().newSignInsStopped,
-                    record: signIns.record,
-                    changed: signIns.changed,
-                  },
-                  ...(verifyIdentity ? { verifyIdentity } : null),
-                  ...(resumed
-                    ? { sessions: withoutSignedOut(signIns.history(), resumed.sessions) }
-                    : null),
-                })
-              : undefined;
+          // An HTTPS address never goes without it, whatever is set up for signing in.
+          authentication = publicOrigin
+            ? (yield* Effect.tryPromise({
+                try: () => import("../services/remote-access/RemoteAccess"),
+                catch: () =>
+                  new DesktopSharingError({ message: "Could not load the sign-in for browsers." }),
+              }).pipe(
+                Effect.tapError((error) =>
+                  publish({ ...state, status: "failed", error: error.message }),
+                ),
+              )).makeRemoteAccess({
+                origin: publicOrigin,
+                passkeys,
+                ...(google
+                  ? {
+                      google: { ...google, bindAccount, ...(verifyIdentity && { verifyIdentity }) },
+                    }
+                  : null),
+                signIns: {
+                  newSignInsStopped: () => signIns.history().newSignInsStopped,
+                  record: signIns.record,
+                  changed: signIns.changed,
+                },
+                ...(resumed
+                  ? { sessions: withoutSignedOut(signIns.history(), resumed.sessions) }
+                  : null),
+              })
+            : undefined;
           const options: NetworkListenerOptions = {
             bind: settings.bind,
             // Port 0 chose one. Pages that are open know only that one.
@@ -233,7 +256,37 @@ export const makeDesktopSharingLive = (
         },
         (effect) => Effect.uninterruptible(lock.withPermits(1)(effect)),
       );
+      const startPasskeySetup = Effect.fn("DesktopSharing.startPasskeySetup")(
+        function* () {
+          const origin = authentication && listener ? preferences.publicOrigin : undefined;
+          if (!origin)
+            return yield* new PasskeyError({
+              message: "Turn on browser sharing with an internet address first.",
+            });
+          // The WebAuthn standard has none for bare IP addresses.
+          if (isIP(new URL(origin).hostname.replace(/^\[|\]$/g, "")))
+            return yield* new PasskeyError({
+              message: "Passkeys need an address with a name, not only numbers.",
+            });
+          if (signIns.history().newSignInsStopped)
+            return yield* new PasskeyError({
+              message: "New sign-ins are stopped. Allow them again first.",
+            });
+          return passkeys.startSetup(origin);
+        },
+        (effect) => Effect.uninterruptible(lock.withPermits(1)(effect)),
+      );
       return DesktopSharing.of({
+        // Whether one works depends on the address too.
+        observePasskeys: () =>
+          Stream.merge(passkeys.changes(), SubscriptionRef.changes(updates)).pipe(
+            Stream.map(() => passkeys.describe(preferences.publicOrigin)),
+            Stream.changes,
+          ),
+        startPasskeySetup,
+        cancelPasskeySetup: () => Effect.sync(passkeys.cancelSetup),
+        renamePasskey: ({ id, name }) => passkeys.rename(id, name),
+        removePasskey: ({ id }) => passkeys.remove(id),
         configure: (input) => configure(input),
         updatePreferences,
         ...signedInBrowsers,

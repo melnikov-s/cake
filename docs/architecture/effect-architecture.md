@@ -1270,9 +1270,11 @@ that imports backend composition.
 The renderer remains sandboxed with no Node globals, raw Electron IPC, raw Pi,
 filesystem, or credentials. The backend validates access, paths, and permissions
 even when renderer input has already decoded. Model-presented artifacts remain
-data and use validated or sandboxed protocols. Desktop sharing optionally authenticates Google
-accounts before any application HTTP route or WebSocket upgrade; its account bindings
-are durable and sessions are listener-owned, ephemeral, and revocable. The sign-in history and the
+data and use validated or sandboxed protocols. Desktop sharing at an HTTPS address
+always authenticates, with passkeys or Google accounts, before any application HTTP route or WebSocket
+upgrade. `RemoteAccess` composes both ways to sign in over one `BrowserSessions`. Passkeys and account
+bindings are durable; sessions are listener-owned, ephemeral, and revocable. Adding, renaming and
+removing passkeys are desktop-only RPCs. The sign-in history and the
 stop for new sign-ins are durable. `SignedInBrowsersAccess` gives network connections that history only
 with a sign-in; allowing new sign-ins again is a desktop-only RPC. Approved clients
 retain full host authority. Listeners without sign-in refuse requests that may come from the

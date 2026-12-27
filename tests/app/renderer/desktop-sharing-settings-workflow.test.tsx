@@ -7,6 +7,7 @@ import {
   type DesktopSharingPreferences,
   type DesktopSharingState,
 } from "../../../src/contracts/desktop/desktop-sharing-data";
+import type { Passkeys } from "../../../src/contracts/desktop/passkeys";
 import type { Client } from "../../../src/renderer/client/Client";
 import { SettingsDesktopSharingSection } from "../../../src/renderer/components/settings-desktop-sharing-section";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -58,7 +59,7 @@ it("saves HTTPS origin, bind and port while off and hydrates a fresh window with
   let preferences: DesktopSharingPreferences;
   {
     using f = setup({ bind: "127.0.0.1", port: 4317, publicOrigin: "https://old.example" });
-    const origin = screen.getByRole("textbox", { name: "Browser sharing HTTPS origin" });
+    const origin = screen.getByRole("textbox", { name: "Internet address" });
     expect(origin).toHaveProperty("value", "https://old.example");
     expect(f.save).not.toHaveBeenCalled();
     await f.user.clear(origin);
@@ -84,7 +85,7 @@ it("saves HTTPS origin, bind and port while off and hydrates a fresh window with
     preferences = f.persisted();
   }
   using fresh = setup(preferences);
-  expect(screen.getByRole("textbox", { name: "Browser sharing HTTPS origin" })).toHaveProperty(
+  expect(screen.getByRole("textbox", { name: "Internet address" })).toHaveProperty(
     "value",
     preferences.publicOrigin,
   );
@@ -121,7 +122,7 @@ it("does not replace port zero with the assigned listener port on enable/disable
 
 it("configures Google sign-in, saves account removals while serving, and displays the public URL QR code", async () => {
   using f = setup({ bind: "127.0.0.1", port: 4317, publicOrigin: "https://laptop.tailnet.ts.net" });
-  await f.user.click(screen.getByRole("switch", { name: "Require Google sign-in" }));
+  await f.user.click(screen.getByRole("switch", { name: "Google sign-in" }));
   await f.user.type(
     screen.getByRole("textbox", { name: "Google web client ID" }),
     "personal.apps.googleusercontent.com",
@@ -140,7 +141,7 @@ it("configures Google sign-in, saves account removals while serving, and display
   await waitFor(() =>
     expect(f.persisted().google?.allowedEmails).toEqual(["owner@gmail.com", "guest@gmail.com"]),
   );
-  await f.user.click(screen.getByRole("button", { name: "Google & Tailscale setup" }));
+  await f.user.click(screen.getByRole("button", { name: "Google setup" }));
   expect(screen.getByText("https://laptop.tailnet.ts.net/auth/google/callback")).toBeDefined();
   f.configure.mockImplementation(async ({ enabled, ...preferences }) => ({
     ...disabled(preferences),
@@ -148,7 +149,7 @@ it("configures Google sign-in, saves account removals while serving, and display
     url: "https://laptop.tailnet.ts.net/",
   }));
   await f.user.click(screen.getByRole("switch", { name: "Enable browser sharing" }));
-  const qr = await screen.findByRole("img", { name: "Scan to open Cake and sign in with Google" });
+  const qr = await screen.findByRole("img", { name: "Scan to open Cake" });
   expect(qr.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
   expect(screen.getByRole("textbox", { name: "Remote access URL" })).toHaveProperty(
     "value",
@@ -218,7 +219,7 @@ it("keeps newer incomplete drafts through older save replies and reports failed 
         complete = resolve;
       }),
   );
-  const origin = screen.getByRole("textbox", { name: "Browser sharing HTTPS origin" });
+  const origin = screen.getByRole("textbox", { name: "Internet address" });
   await f.user.click(origin);
   await f.user.paste("https://first.example");
   await f.user.clear(origin);
@@ -245,17 +246,32 @@ const protectedPreferences: DesktopSharingPreferences = {
   google: { clientId: "personal.apps.googleusercontent.com", allowedEmails: ["owner@gmail.com"] },
 };
 
-it("turns sign-in off only after the owner confirms, and says so while sharing without it", async () => {
+const passkey = {
+  id: "phone",
+  name: "iPhone",
+  origin: "https://laptop.tailnet.ts.net",
+  addedAt: 1,
+  works: true,
+};
+const passkeys = (...list: Passkeys["passkeys"]): Passkeys => ({
+  passkeys: list,
+  unreadable: false,
+});
+
+it("shares without the internet address, and so without sign-in, only after the owner confirms", async () => {
   using f = setup(protectedPreferences);
   const status = () => screen.getByRole("status").textContent;
   const toggle = screen.getByRole("switch", { name: "Enable browser sharing" });
-  await f.user.click(screen.getByRole("switch", { name: "Require Google sign-in" }));
+  await f.user.click(screen.getByRole("switch", { name: "Google sign-in" }));
+  await f.user.clear(screen.getByRole("textbox", { name: "Internet address" }));
   // Connection fields save as they are typed, which must not take the unconfirmed change along.
   await f.user.type(screen.getByRole("textbox", { name: "Browser sharing port" }), "0");
   expect(f.save).not.toHaveBeenCalled();
   await f.user.click(toggle);
   const dialog = within(screen.getByRole("alertdialog", { name: "Share without sign-in?" }));
-  expect(dialog.getByText(/https:\/\/laptop\.tailnet\.ts\.net can run commands/)).toBeDefined();
+  expect(
+    dialog.getByText(/anyone on your network who reaches Cake can run commands/),
+  ).toBeDefined();
   await f.user.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(f.configure).not.toHaveBeenCalled();
   expect(status()).toBe("Off");
@@ -264,16 +280,58 @@ it("turns sign-in off only after the owner confirms, and says so while sharing w
   await f.user.click(screen.getByRole("button", { name: "Share without sign-in" }));
   await waitFor(() => expect(status()).toContain("Serving without sign-in"));
   expect(f.configure).toHaveBeenCalledExactlyOnceWith(
-    {
-      enabled: true,
-      bind: "127.0.0.1",
-      port: 43170,
-      publicOrigin: "https://laptop.tailnet.ts.net",
-      ownerConfirmed: true,
-    },
+    { enabled: true, bind: "127.0.0.1", port: 43170, ownerConfirmed: true },
     expect.anything(),
   );
   expect(screen.getByText(/Sharing runs without sign-in/)).toBeDefined();
+});
+
+it("names the passkeys that stop working before it saves another address", async () => {
+  using f = setup(protectedPreferences);
+  await act(async () => f.sharing.passkeys.apply(passkeys(passkey)));
+  const address = screen.getByRole("textbox", { name: "Internet address" });
+  await f.user.clear(address);
+  await f.user.type(address, "https://new.example");
+  expect(f.save).not.toHaveBeenCalled();
+  await f.user.click(screen.getByRole("button", { name: "Save changes" }));
+  const dialog = within(screen.getByRole("alertdialog", { name: "Change the internet address?" }));
+  expect(
+    dialog.getByText(
+      /only at the address they were made for, https:\/\/laptop\.tailnet\.ts\.net\. These stop working: iPhone\./,
+    ),
+  ).toBeDefined();
+  expect(f.save).not.toHaveBeenCalled();
+  await f.user.click(dialog.getByRole("button", { name: "Change address" }));
+  await waitFor(() => expect(f.persisted().publicOrigin).toBe("https://new.example"));
+});
+
+it("says who can still sign in before it turns Google off", async () => {
+  using f = setup(protectedPreferences);
+  const off = async () => {
+    await f.user.click(screen.getByRole("button", { name: "Save changes" }));
+    return within(screen.getByRole("alertdialog", { name: "Turn off Google sign-in?" }));
+  };
+  await f.user.click(screen.getByRole("switch", { name: "Google sign-in" }));
+  const nobody = await off();
+  expect(nobody.getByText(/nobody can sign in until you add a device/)).toBeDefined();
+  await f.user.click(nobody.getByRole("button", { name: "Cancel" }));
+  await act(async () => f.sharing.passkeys.apply(passkeys(passkey)));
+  const dialog = await off();
+  expect(dialog.getByText(/These passkeys still can: iPhone\./)).toBeDefined();
+  expect(f.save).not.toHaveBeenCalled();
+  await f.user.click(dialog.getByRole("button", { name: "Turn off Google" }));
+  await waitFor(() => expect(f.persisted().google).toBeUndefined());
+  expect(f.persisted().publicOrigin).toBe("https://laptop.tailnet.ts.net");
+});
+
+it("says that nobody can sign in while neither Google nor a passkey is set up", async () => {
+  using f = setup({ bind: "127.0.0.1", port: 4317, publicOrigin: "https://laptop.tailnet.ts.net" });
+  await f.user.click(screen.getByRole("switch", { name: "Enable browser sharing" }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Serving — /));
+  await act(async () => f.sharing.passkeys.apply(passkeys({ ...passkey, works: false })));
+  expect(screen.getByText(/Nobody can sign in yet/)).toBeDefined();
+  await act(async () => f.sharing.passkeys.apply(passkeys(passkey)));
+  expect(screen.queryByText(/Nobody can sign in yet/)).toBeNull();
 });
 
 it("shares with saved sign-in settings without asking or warning", async () => {

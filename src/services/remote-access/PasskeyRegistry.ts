@@ -24,6 +24,8 @@ interface Setup {
   readonly codeHash: string;
   readonly origin: string;
   readonly expires: number;
+  /** Tells whoever watches that it expired. */
+  readonly timer: ReturnType<typeof setTimeout>;
 }
 
 export type NewPasskey = Pick<
@@ -38,7 +40,7 @@ export type NewPasskey = Pick<
  */
 export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
   directory: string,
-  options: { readonly removed?: (id: string) => void; readonly now?: () => number } = {},
+  options: { readonly removed?: () => void; readonly now?: () => number } = {},
 ) {
   const now = options.now ?? Date.now;
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof savePasskeys>>>();
@@ -54,6 +56,11 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
     ),
   );
   let setup: Setup | undefined;
+  const endSetup = () => {
+    clearTimeout(setup?.timer);
+    setup = undefined;
+  };
+  yield* Effect.addFinalizer(() => Effect.sync(endSetup));
 
   const change = (next: ReadonlyArray<StoredPasskey>) => {
     passkeys = next;
@@ -89,20 +96,29 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
         ...(current ? { setupExpires: current.expires } : null),
       };
     },
-    has: (id: string) => passkeys.some((passkey) => passkey.id === id),
+    has: (id: string, origin: string) =>
+      passkeys.some((passkey) => passkey.id === id && passkey.origin === origin),
+    name: (id: string) => passkeys.find((passkey) => passkey.id === id)?.name,
     /** Those that can sign in at this address. */
     at: (origin: string) => passkeys.filter((passkey) => passkey.origin === origin),
 
     /** Replaces an earlier code. */
     startSetup: (origin: string): PasskeySetup => {
+      endSetup();
       const code = randomBytes(32).toString("base64url");
-      setup = { codeHash: hash(code), origin, expires: now() + SETUP_LIFETIME };
+      const expires = now() + SETUP_LIFETIME;
+      const timer = setTimeout(() => {
+        endSetup();
+        signal.notify();
+      }, SETUP_LIFETIME);
+      timer.unref();
+      setup = { codeHash: hash(code), origin, expires, timer };
       signal.notify();
       // Browsers keep what follows # to themselves: no server, proxy or other site gets it.
-      return { url: `${origin}${setupPath}#${code}`, expires: setup.expires };
+      return { url: `${origin}${setupPath}#${code}`, expires };
     },
     cancelSetup: () => {
-      setup = undefined;
+      endSetup();
       signal.notify();
     },
     /** Identifies the setup that a code belongs to, or undefined if the code is no good. */
@@ -114,7 +130,7 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
       { device, ...credential }: NewPasskey,
     ) {
       if (!setupFor(code, origin)) return undefined;
-      setup = undefined;
+      endSetup();
       const passkey: StoredPasskey = {
         ...credential,
         id: randomUUID(),
@@ -156,7 +172,7 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
     remove: Effect.fn("PasskeyRegistry.remove")(function* (id: string) {
       yield* existing(id);
       change(passkeys.filter((passkey) => passkey.id !== id));
-      options.removed?.(id);
+      options.removed?.();
       yield* save().pipe(
         Effect.mapError(
           () =>

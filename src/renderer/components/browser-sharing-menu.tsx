@@ -36,6 +36,8 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
           : sharing.enabled
             ? "Online"
             : "Offline";
+  const internet = sharing.state?.preferences.publicOrigin !== undefined;
+  const caution = sharing.withoutSignIn || sharing.nobodyCanSignIn;
   const showSettings = () => {
     setOpen(false);
     root.settingsStore.selectPage("network");
@@ -46,7 +48,7 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
       <PopoverIconTrigger
         tooltip={`Browser sharing: ${status}${status === "Offline" ? " — go online" : ""}`}
         className={cn(
-          sharing.enabled && (sharing.withoutSignIn ? "text-warning" : "text-success"),
+          sharing.enabled && (caution ? "text-warning" : "text-success"),
           !pending && failed && "text-destructive",
           rail && "relative",
         )}
@@ -69,7 +71,7 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
                 : failed
                   ? "error"
                   : sharing.enabled
-                    ? sharing.withoutSignIn
+                    ? caution
                       ? "attention"
                       : "success"
                     : "stopped"
@@ -91,12 +93,16 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
             ? (sharing.state?.url ?? `${sharing.state?.bind}:${sharing.state?.port}`)
             : `${sharing.bind}:${sharing.port}`}
         </p>
-        {sharing.state?.preferences.google ? (
-          <>
-            <Callout variant="info">
-              Google sign-in required. Approved accounts have full host access.
+        {internet ? (
+          sharing.nobodyCanSignIn ? (
+            <Callout variant="warning">
+              Nobody can sign in yet. Add a device in Connection settings.
             </Callout>
-          </>
+          ) : (
+            <Callout variant="info">
+              Everybody has to sign in. Whoever does can control this computer.
+            </Callout>
+          )
         ) : (
           <Callout variant="warning">
             No sign-in: anyone on your network who reaches this address can control this computer.
@@ -105,16 +111,9 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
         )}
         {sharing.qrUrl ? (
           <div className="grid justify-items-center gap-2">
-            <QrCode
-              value={sharing.qrUrl}
-              label={
-                sharing.state?.preferences.google
-                  ? "Scan to open Cake and sign in with Google"
-                  : "Scan to open Cake"
-              }
-            />
+            <QrCode value={sharing.qrUrl} label="Scan to open Cake" />
             <p className="text-xs text-muted-foreground">
-              {sharing.state?.preferences.publicOrigin
+              {internet
                 ? "Cake has not checked that this address is reachable."
                 : "Devices must be on the same network."}
             </p>

@@ -6,16 +6,13 @@ import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Queue } from "effect";
 import { expect } from "vitest";
-import {
-  makeGoogleRemoteAccess,
-  type GoogleRemoteAccessOptions,
-  type GoogleIdentityClaims,
-} from "../../src/services/remote-access/GoogleRemoteAccess";
+import type { GoogleIdentityClaims } from "../../src/services/remote-access/GoogleSignIn";
+import type { RemoteAccessOptions } from "../../src/services/remote-access/RemoteAccess";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { rawClient } from "./fixtures/network-client";
-import { forgottenSignIns } from "./fixtures/sign-ins";
+import { testRemoteAccess } from "./fixtures/sign-ins";
 
 const origin = "https://laptop.tailnet.ts.net";
 const host = new URL(origin).host;
@@ -28,9 +25,11 @@ interface Reply {
   location?: string;
 }
 
-const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
-  overrides: Partial<GoogleRemoteAccessOptions> = {},
-) {
+const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* ({
+  sessions,
+  ...overrides
+}: Partial<NonNullable<RemoteAccessOptions["google"]>> &
+  Pick<RemoteAccessOptions, "sessions"> = {}) {
   const directory = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "cake-google-access-"))),
     (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
@@ -45,22 +44,24 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
   let identity: GoogleIdentityClaims | undefined;
   let time = 1000;
   const bindings = new Map<string, string>();
-  const auth = makeGoogleRemoteAccess({
-    signIns: forgottenSignIns,
-    clientId,
+  const { auth } = yield* testRemoteAccess({
     origin,
-    allowedEmails: ["owner@gmail.com"],
     now: () => time,
-    verifyIdentity: async (credential) => {
-      if (credential !== "valid-test-token") throw new Error("Invalid signature");
-      return identity;
+    ...(sessions ? { sessions } : null),
+    google: {
+      clientId,
+      allowedEmails: ["owner@gmail.com"],
+      verifyIdentity: async (credential) => {
+        if (credential !== "valid-test-token") throw new Error("Invalid signature");
+        return identity;
+      },
+      bindAccount: async ({ email, subject }) => {
+        const previous = bindings.get(email);
+        if (previous && previous !== subject) throw new Error("Changed Google subject");
+        bindings.set(email, subject);
+      },
+      ...overrides,
     },
-    bindAccount: async ({ email, subject }) => {
-      const previous = bindings.get(email);
-      if (previous && previous !== subject) throw new Error("Changed Google subject");
-      bindings.set(email, subject);
-    },
-    ...overrides,
   });
   const backend = yield* makeNetworkTestBackend();
   const listener = yield* openNetworkListener(
@@ -140,7 +141,8 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
     expect(login.status).toBe(200);
     const nonce = /data-nonce="([a-zA-Z0-9_-]+)"/.exec(login.body)?.[1];
     assert.ok(nonce);
-    return { nonce, cookie: `__Host-cake-login=${nonce}; g_csrf_token=csrf-test` };
+    const state = login.cookies.find((value) => value.startsWith("__Host-cake-login="));
+    return { nonce, cookie: `${state?.split(";")[0]}; g_csrf_token=csrf-test` };
   });
   // Google's page posts with Origin:null; google-sign-in-browser.test.ts proves that in Chromium.
   const complete = (
@@ -394,20 +396,49 @@ it.live("names the account for the page without its address, until it signs out"
   }),
 );
 
-it.live("admits new sign-ins at the pending-flow limit by evicting only the oldest flow", () =>
+it.live("keeps the owner's pending sign-in however many visitors open the page", () =>
   Effect.gen(function* () {
     const f = yield* setup();
     const session = yield* f.signIn();
-    const oldest = yield* f.begin();
-    const retained = yield* f.begin();
-    for (let index = 0; index < 254; index++)
-      expect((yield* f.send("/auth/login")).status).toBe(200);
-
-    const newest = yield* f.begin();
-    expect((yield* f.complete(oldest)).status).toBe(403);
-    expect((yield* f.complete(retained)).status).toBe(303);
-    expect((yield* f.complete(newest)).status).toBe(303);
+    const pending = yield* f.begin();
+    yield* Effect.forEach(Array.from({ length: 2_000 }), () => f.send("/auth/login"), {
+      concurrency: 50,
+      discard: true,
+    });
+    expect((yield* f.complete(pending)).status).toBe(303);
     expect((yield* f.send("/assets/app.js", { cookie: session })).status).toBe(200);
+  }),
+);
+
+it.live("takes Google's answer once, also when the same one arrives twice at the same time", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const flow = yield* f.begin();
+    const replies = yield* Effect.all(
+      Array.from({ length: 6 }, () => f.complete(flow)),
+      { concurrency: "unbounded" },
+    );
+    expect(replies.map(({ status }) => status).sort()).toEqual([303, 403, 403, 403, 403, 403]);
+    // A nonce that Cake never signed, even if Google's token repeats it.
+    for (const nonce of ["guess", "A".repeat(72), `${flow.nonce}A`])
+      expect(
+        (yield* f.complete({
+          nonce,
+          cookie: `__Host-cake-login=${nonce}.Lw; g_csrf_token=csrf-test`,
+        })).status,
+      ).toBe(403);
+    // The page to return to comes from the visitor's own cookie, and stays in this app.
+    const away = yield* f.begin();
+    const page = Buffer.from("https://evil.example").toString("base64url");
+    expect(
+      yield* f.complete(
+        away,
+        {},
+        {
+          cookie: `__Host-cake-login=${away.nonce}.${page}; g_csrf_token=csrf-test`,
+        },
+      ),
+    ).toMatchObject({ status: 303, location: "/" });
   }),
 );
 

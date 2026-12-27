@@ -27,6 +27,9 @@ export const Passkeys = Schema.Struct({
 });
 export interface Passkeys extends Schema.Schema.Type<typeof Passkeys> {}
 
+export const PasskeyRename = Schema.Struct({ id: Schema.String, name: PasskeyName });
+export const PasskeyRemoval = Schema.Struct({ id: Schema.String });
+
 /** Only for the owner's own window. The URL holds the setup code. */
 export const PasskeySetup = Schema.Struct({ url: Schema.String, expires: Schema.Number });
 export interface PasskeySetup extends Schema.Schema.Type<typeof PasskeySetup> {}

@@ -1269,6 +1269,20 @@ describe("Agent Settings through the real application-control/Client/domain boun
         port: 4317,
         preferences: { bind: "127.0.0.1", port: 4317 },
       });
+      const passkeys = {
+        passkeys: [
+          {
+            id: "phone",
+            name: "iPhone",
+            origin: "https://laptop.tailnet.ts.net",
+            addedAt: 1,
+            works: false,
+          },
+        ],
+        unreadable: false,
+      };
+      sharing.passkeys.apply(passkeys);
+      expect(await call("settings.desktop.get")).toMatchObject({ value: { passkeys } });
       const enable = call("settings.desktop.sharing", {
         enabled: true,
         bind: "127.0.0.1",

@@ -40,8 +40,9 @@ import { ClientWorkspaces } from "../../src/services/clients/ClientWorkspaces";
 import { RendererRequestCoordinator } from "../../src/services/renderer-requests/RendererRequestCoordinator";
 import { ClientEvents } from "../../src/services/clients/ClientEvents";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
-import { connectClient, rawClient } from "./fixtures/network-client";
+import { connectClient } from "./fixtures/network-client";
 import { servedFrom } from "./fixtures/https-proxy";
+import { freePort } from "./fixtures/signed-in-sharing";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { cakeBuildId } from "../../src/ipc/protocol/BackendConnectionRpc";
 const native = vi.hoisted(() => ({
@@ -154,22 +155,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const { sharing } = yield* setup();
-      const port = yield* Effect.promise(
-        () =>
-          new Promise<number>((resolve, reject) => {
-            const server = createServer();
-            server.once("error", reject);
-            server.listen(0, "127.0.0.1", () => {
-              const address = server.address();
-              if (!address || typeof address === "string") {
-                reject(new Error("Expected TCP address"));
-                server.close();
-                return;
-              }
-              server.close(() => resolve(address.port));
-            });
-          }),
-      );
+      const port = yield* Effect.promise(freePort);
       const preferences = {
         bind: "127.0.0.1",
         port,
@@ -238,7 +224,7 @@ it.live(
         .pipe(Effect.forkScoped);
       yield* Deferred.await(entered);
       const second = yield* sharing
-        .updatePreferences({ bind: "127.0.0.1", port: 0, publicOrigin: "https://last.example" })
+        .updatePreferences({ bind: "127.0.0.1", port: 4319 })
         .pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       const cancelling = yield* Fiber.interrupt(second).pipe(Effect.forkScoped);
@@ -246,7 +232,7 @@ it.live(
       yield* Fiber.join(first);
       yield* Fiber.join(cancelling);
       expect(yield* sharing.changes().pipe(Stream.runHead)).toMatchObject({
-        value: { preferences: { port: 0, publicOrigin: "https://last.example" } },
+        value: { preferences: { port: 4319 } },
       });
       yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
       failWrites = true;
@@ -258,62 +244,52 @@ it.live(
     }).pipe(Effect.scoped),
 );
 
-it.live(
-  "connection preferences survive a recreated host, but listener opt-in and assigned ports do not",
-  () =>
-    Effect.gen(function* () {
-      const { backend, sharing, assets, closeHost } = yield* setup();
-      const preferences = {
-        bind: "127.0.0.1",
-        port: 0,
-        publicOrigin: "https://laptop.tailnet.ts.net:8443",
-      };
-      // Editing settings while off must save, even without ever enabling a listener.
-      expect(yield* sharing.updatePreferences(preferences)).toMatchObject({
-        status: "disabled",
-        preferences,
-      });
-      const serving = yield* sharing.configure({
-        ...preferences,
-        enabled: true,
-        ownerConfirmed: true,
-      });
-      expect(serving.port).toBeGreaterThan(0);
-      expect(serving.preferences.port).toBe(0);
-      const disabled = yield* sharing.configure({ ...preferences, enabled: false });
-      expect(disabled).toMatchObject({ status: "disabled", port: 0, preferences });
-      yield* closeHost();
-      const recreated = yield* Layer.build(
-        makeDesktopSharingLive(configuration, assets, join(assets, "user-data")).pipe(
-          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-        ),
-      ).pipe(Effect.provideContext(backend.context));
-      const fresh = Context.get(recreated, DesktopSharing);
-      expect(yield* fresh.changes().pipe(Stream.runHead)).toMatchObject({
-        value: { status: "disabled", ...preferences, preferences },
-      });
-      expect(fresh.keepsProcessAlive()).toBe(false);
-      const invalid = yield* fresh
-        .updatePreferences({ ...preferences, publicOrigin: "http://invalid.example" })
-        .pipe(Effect.flip);
-      expect(invalid.message).toContain("HTTPS");
-      expect(yield* fresh.changes().pipe(Stream.runHead)).toMatchObject({ value: { preferences } });
-      // Clearing the origin is durable, not a fallback to the old origin.
-      yield* fresh.updatePreferences({ bind: "127.0.0.2", port: 4319 });
-      const final = yield* Layer.build(
-        makeDesktopSharingLive(configuration, assets, join(assets, "user-data")).pipe(
-          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
-        ),
-      ).pipe(Effect.provideContext(backend.context));
-      expect(
-        yield* Context.get(final, DesktopSharing).changes().pipe(Stream.runHead),
-      ).toMatchObject({
-        value: { status: "disabled", preferences: { bind: "127.0.0.2", port: 4319 } },
-      });
-      const snapshot = yield* Context.get(final, DesktopSharing).changes().pipe(Stream.runHead);
-      assert.equal(snapshot._tag, "Some");
-      expect(snapshot.value.publicOrigin).toBeUndefined();
-    }).pipe(Effect.scoped),
+it.live("connection preferences survive a recreated host, but listener opt-in does not", () =>
+  Effect.gen(function* () {
+    const { backend, sharing, assets, closeHost } = yield* setup();
+    const preferences = {
+      bind: "127.0.0.1",
+      port: yield* Effect.promise(freePort),
+      publicOrigin: "https://laptop.tailnet.ts.net:8443",
+    };
+    // Editing settings while off must save, even without ever enabling a listener.
+    expect(yield* sharing.updatePreferences(preferences)).toMatchObject({
+      status: "disabled",
+      preferences,
+    });
+    expect((yield* sharing.configure({ ...preferences, enabled: true })).status).toBe("serving");
+    const disabled = yield* sharing.configure({ ...preferences, enabled: false });
+    expect(disabled).toMatchObject({ status: "disabled", preferences });
+    yield* closeHost();
+    const recreated = yield* Layer.build(
+      makeDesktopSharingLive(configuration, assets, join(assets, "user-data")).pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+      ),
+    ).pipe(Effect.provideContext(backend.context));
+    const fresh = Context.get(recreated, DesktopSharing);
+    expect(yield* fresh.changes().pipe(Stream.runHead)).toMatchObject({
+      value: { status: "disabled", ...preferences, preferences },
+    });
+    expect(fresh.keepsProcessAlive()).toBe(false);
+    const invalid = yield* fresh
+      .updatePreferences({ ...preferences, publicOrigin: "http://invalid.example" })
+      .pipe(Effect.flip);
+    expect(invalid.message).toContain("HTTPS");
+    expect(yield* fresh.changes().pipe(Stream.runHead)).toMatchObject({ value: { preferences } });
+    // Clearing the origin is durable, not a fallback to the old origin.
+    yield* fresh.updatePreferences({ bind: "127.0.0.2", port: 4319, ownerConfirmed: true });
+    const final = yield* Layer.build(
+      makeDesktopSharingLive(configuration, assets, join(assets, "user-data")).pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+      ),
+    ).pipe(Effect.provideContext(backend.context));
+    expect(yield* Context.get(final, DesktopSharing).changes().pipe(Stream.runHead)).toMatchObject({
+      value: { status: "disabled", preferences: { bind: "127.0.0.2", port: 4319 } },
+    });
+    const snapshot = yield* Context.get(final, DesktopSharing).changes().pipe(Stream.runHead);
+    assert.equal(snapshot._tag, "Some");
+    expect(snapshot.value.publicOrigin).toBeUndefined();
+  }).pipe(Effect.scoped),
 );
 
 it.live("a restart that updates Cake shares again at the same address", () =>
@@ -698,7 +674,7 @@ it.live("accepted_host_toggle_outlives_its_request_cancellation", () =>
 );
 
 it.live(
-  "desktop HTTPS origin derives exact allowlists and configured URL without changing local authority",
+  "desktop HTTPS origin derives exact allowlists, needs a sign-in, and leaves the desktop app alone",
   () =>
     Effect.gen(function* () {
       const { sharing, local } = yield* setup();
@@ -716,9 +692,8 @@ it.live(
       const state = yield* sharing.configure({
         enabled: true,
         bind: "127.0.0.1",
-        port: 0,
+        port: yield* Effect.promise(freePort),
         publicOrigin,
-        ownerConfirmed: true,
       });
       expect(state).toMatchObject({
         status: "serving",
@@ -745,8 +720,8 @@ it.live(
           return Effect.sync(() => request.destroy());
         });
       const host = new URL(publicOrigin).host;
-      expect(yield* status({ Host: host })).toBe(200); // Top-level navigation has no Origin.
-      expect(yield* status({ Host: host, Origin: publicOrigin })).toBe(200);
+      expect(yield* status({ Host: host })).toBe(303); // Top-level navigation has no Origin.
+      expect(yield* status({ Host: host, Origin: publicOrigin })).toBe(303);
       expect(yield* status({ Host: host, Origin: "http://" + host })).toBe(403);
       expect(yield* status({ Host: host, Origin: "https://attacker.example" })).toBe(403);
       expect(
@@ -757,15 +732,14 @@ it.live(
           Origin: publicOrigin,
         }),
       ).toBe(403);
-      const socket = yield* rawClient(`ws://127.0.0.1:${state.port}/rpc`, {
-        headers: { Host: host, ...servedFrom },
-        origin: publicOrigin,
-      });
-      socket.ws.send(JSON.stringify({ _tag: "Ping" }));
-      expect(yield* Queue.take(socket.messages)).toEqual({ _tag: "Pong" });
       expect((yield* local["models.list"]()).models).toEqual([]);
       yield* sharing.configure({ enabled: false, bind: "127.0.0.1", port: 0 });
-      const direct = yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
+      const direct = yield* sharing.configure({
+        enabled: true,
+        bind: "127.0.0.1",
+        port: 0,
+        ownerConfirmed: true,
+      });
       expect(direct.url).toBe(`http://127.0.0.1:${direct.port}/`);
       expect(direct.publicOrigin).toBeUndefined();
       // RPC optional keys must be omitted, not present with undefined.

@@ -11,13 +11,28 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
-const describe = (risk: SignInRisk, enabling: boolean) => {
+const describe = (risk: SignInRisk, sharing: DesktopSharingSettingsStore) => {
+  const devices = sharing.passkeys.working.map(({ name }) => name).join(", ");
   switch (risk.kind) {
     case "no-sign-in":
       return {
-        title: enabling ? "Share without sign-in?" : "Turn off sign-in?",
-        text: `Anyone on your network who reaches ${risk.origin ?? "Cake"} can run commands and read files on this computer. Cake refuses visitors from the internet.`,
-        action: enabling ? "Share without sign-in" : "Turn off sign-in",
+        title: "Share without sign-in?",
+        text: `Without the internet address, nobody has to sign in: anyone on your network who reaches Cake can run commands and read files on this computer.${devices ? ` These passkeys stop working: ${devices}.` : ""}`,
+        action: "Share without sign-in",
+      };
+    case "address":
+      return {
+        title: "Change the internet address?",
+        text: `Passkeys work only at the address they were made for, ${risk.from}. These stop working: ${devices}. Add the devices again afterwards.`,
+        action: "Change address",
+      };
+    case "google-off":
+      return {
+        title: "Turn off Google sign-in?",
+        text: devices
+          ? `Google accounts can no longer sign in. These passkeys still can: ${devices}.`
+          : "You have no passkey yet, so nobody can sign in until you add a device.",
+        action: "Turn off Google",
       };
     case "accounts":
       return {
@@ -41,8 +56,10 @@ export const SharingConfirmation = observer(function SharingConfirmation({
 }) {
   const confirming = sharing.confirming;
   if (!confirming) return null;
-  const { risk } = confirming;
-  const { title, text, action } = describe(risk, confirming.action === "enable");
+  const questions = confirming.risks.map((risk) => ({ risk, ...describe(risk, sharing) }));
+  const [first] = questions;
+  if (!first) return null;
+  const several = questions.length > 1;
   return (
     <DialogBackdrop onClose={() => sharing.cancelConfirmation()}>
       <DialogContent
@@ -51,24 +68,31 @@ export const SharingConfirmation = observer(function SharingConfirmation({
         aria-describedby="sharing-confirmation-text"
       >
         <DialogHeader>
-          <DialogTitle id="sharing-confirmation-title">{title}</DialogTitle>
-          <DialogDescription id="sharing-confirmation-text" className="break-words">
-            {text}
-          </DialogDescription>
-          {risk.kind === "accounts" && (
-            <ul className="grid gap-1 pt-1 text-xs font-medium break-all">
-              {risk.emails.map((email) => (
-                <li key={email}>{email}</li>
-              ))}
-            </ul>
-          )}
+          <DialogTitle id="sharing-confirmation-title">
+            {several ? "Change who can sign in?" : first.title}
+          </DialogTitle>
+          <div id="sharing-confirmation-text" className="grid gap-3">
+            {questions.map(({ risk, title, text }) => (
+              <div key={risk.kind} className="grid gap-1">
+                {several && <strong className="text-xs font-medium">{title}</strong>}
+                <DialogDescription className="break-words">{text}</DialogDescription>
+                {risk.kind === "accounts" && (
+                  <ul className="grid gap-1 pt-1 text-xs font-medium break-all">
+                    {risk.emails.map((email) => (
+                      <li key={email}>{email}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" autoFocus onClick={() => sharing.cancelConfirmation()}>
             Cancel
           </Button>
           <Button variant="destructive" onClick={() => void sharing.confirm()}>
-            {action}
+            {several ? "Change all" : first.action}
           </Button>
         </DialogFooter>
       </DialogContent>

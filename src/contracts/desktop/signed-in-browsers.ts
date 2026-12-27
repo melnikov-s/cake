@@ -1,9 +1,15 @@
 import { Schema } from "effect";
 
-/** `account` is what the owner knows the person by: for Google, the email address. `id` names a
- * sign-in for the owner. It is neither the session cookie nor derived from it, so it
- * can't be used to sign in. `device` comes from the User-Agent, which a client can fake. */
-const signIn = { id: Schema.String, account: Schema.String, device: Schema.String };
+/** `account` is what the owner knows the person by: for Google, the email address, and with
+ * `passkey`, the name of the passkey. `id` names a sign-in for the owner. It is neither the session
+ * cookie nor derived from it, so it can't be used to sign in. `device` comes from the User-Agent,
+ * which a client can fake. */
+const signIn = {
+  id: Schema.String,
+  account: Schema.String,
+  passkey: Schema.optionalKey(Schema.Literal(true)),
+  device: Schema.String,
+};
 
 const SignedInBrowser = Schema.Struct({
   ...signIn,
@@ -18,6 +24,7 @@ const SignInEndReason = Schema.Literals([
   "signed-out",
   "signed-in-again",
   "expired",
+  /** The account or the passkey. */
   "account-removed",
   "sign-in-limit",
   "sharing-off",

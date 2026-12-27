@@ -3,17 +3,28 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import {
   failurePage,
-  loginPage,
+  passkeySetupPage,
+  signInPage,
   signInPageColors,
 } from "../../../../src/services/remote-access/signInPages";
 
-const login = () =>
-  loginPage({
-    clientId: 'client"><script>',
-    origin: "https://laptop.tailnet.ts.net",
-    nonce: "login-nonce",
-    styleNonce: "style-nonce",
+const challenge = { publicKey: { challenge: "challenge" }, returnTo: "/" };
+const withGoogle = () =>
+  signInPage({
+    ...challenge,
+    google: {
+      clientId: 'client"><script>',
+      origin: "https://laptop.tailnet.ts.net",
+      nonce: "login-nonce",
+      styleNonce: "style-nonce",
+    },
   });
+const pages = () => [
+  withGoogle(),
+  signInPage(challenge),
+  passkeySetupPage,
+  failurePage("rejected"),
+];
 
 it("uses the same colors as Cake's light and dark themes", () => {
   const css = readFileSync("src/renderer/styles.css", "utf8");
@@ -31,7 +42,7 @@ it("can be added to the Home Screen like the app's own page", () => {
       .filter((tag) => /manifest|apple-|web-app/.test(tag));
   const app = tags(readFileSync("src/renderer/browser/index.html", "utf8"));
   expect(app).toHaveLength(6);
-  for (const { html, contentSecurityPolicy } of [login(), failurePage("rejected")]) {
+  for (const { html, contentSecurityPolicy } of pages()) {
     expect(tags(html)).toEqual(app);
     for (const theme of ["light", "dark"] as const)
       expect(html).toContain(
@@ -42,8 +53,8 @@ it("can be added to the Home Screen like the app's own page", () => {
   }
 });
 
-it("allows only Google's script and the page's own styles", () => {
-  for (const { html, contentSecurityPolicy } of [login(), failurePage("rejected")]) {
+it("allows only the page's own script and styles, and Google's only for its button", () => {
+  for (const { html, contentSecurityPolicy } of pages()) {
     const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
     expect(contentSecurityPolicy).toContain(
       `'sha256-${createHash("sha256").update(style).digest("base64")}'`,
@@ -55,10 +66,19 @@ it("allows only Google's script and the page's own styles", () => {
     );
     expect(html).not.toMatch(/ style="| on[a-z]+="/);
   }
-  expect(login().contentSecurityPolicy).toContain(
-    "script-src https://accounts.google.com/gsi/client;",
+  const script =
+    /<script type="module">([\s\S]*?)<\/script>/.exec(passkeySetupPage.html)?.[1] ?? "";
+  const own = `script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`;
+  expect(withGoogle().contentSecurityPolicy).toContain(
+    `${own} https://accounts.google.com/gsi/client;`,
   );
-  expect(login().html).toContain('data-client_id="client&quot;>&lt;script>"');
+  // The setup page has the code, so nothing on it comes from or goes to another site.
+  for (const { html, contentSecurityPolicy } of [signInPage(challenge), passkeySetupPage]) {
+    expect(contentSecurityPolicy).toContain(`${own};`);
+    expect(contentSecurityPolicy).toContain("connect-src 'self';");
+    expect(contentSecurityPolicy + html).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
+  }
+  expect(withGoogle().html).toContain('data-client_id="client&quot;>&lt;script>"');
   expect(failurePage("rejected").contentSecurityPolicy).not.toContain("unsafe-");
   expect(failurePage("rejected").html).not.toContain("<script");
   expect(failurePage("rejected").contentSecurityPolicy).not.toContain("script-src");

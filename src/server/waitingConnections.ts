@@ -7,7 +7,7 @@ const HEADERS_MS = 10_000;
 const REQUEST_MS = 20_000;
 const IDLE_MS = 30_000;
 
-/** `smallBodies`: nothing but the sign-in form is uploaded over HTTP, so a body can't take long. */
+/** `smallBodies`: nothing but a sign-in is uploaded over HTTP, so a body can't take long. */
 export const connectionDeadlines = (smallBodies: boolean): ServerOptions => ({
   maxHeaderSize: 16_384,
   headersTimeout: HEADERS_MS,

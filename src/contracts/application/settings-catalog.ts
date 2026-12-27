@@ -465,7 +465,7 @@ export const settingsElsewhere = [
 
 /** Settings UI controls agents cannot change. */
 export const settingsNotAgentWritable =
-  "Provider API keys/OAuth tokens and MCP secrets (credentials); Allow agent session navigation (user-owned permission); OS shortcuts (OS-registered); turning off sign-in for browser sharing and approving accounts (the owner confirms them); browsers signed in through browser sharing: seeing them, signing them out, and stopping or allowing new sign-ins (the owner's security actions); Pi extension toggles and screen-capture size (tool gaps, not authorization restrictions).";
+  "Provider API keys/OAuth tokens and MCP secrets (credentials); Allow agent session navigation (user-owned permission); OS shortcuts (OS-registered); turning off sign-in for browser sharing, changing an address that passkeys belong to, and approving accounts (the owner confirms them); adding, renaming and removing passkeys, which settings.desktop.get only lists (the owner's, at the computer that runs Cake); browsers signed in through browser sharing: seeing them, signing them out, and stopping or allowing new sign-ins (the owner's security actions); Pi extension toggles and screen-capture size (tool gaps, not authorization restrictions).";
 
 const settingKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 
