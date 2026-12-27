@@ -251,13 +251,10 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     await writeFile(join(repo, "shared.txt"), lines.join("\n"));
     await commitAll(repo, "shared file");
     let sourcePath: string | undefined;
-    const worktrees = service(undefined, async (cwd, args, options) => {
+    const worktrees = service(undefined, async (cwd, args) => {
       if (scenario.target === "cannot be compared" && args[0] === "diff-tree")
         throw new Error("unreadable");
-      const { stdout } = await execFileAsync("git", [...args], {
-        cwd,
-        env: { ...process.env, ...options?.env },
-      });
+      const { stdout } = await execFileAsync("git", [...args], { cwd });
       if (scenario.target.includes("a commit arrives") && args[0] === "rebase" && sourcePath) {
         await writeFile(join(sourcePath, "unvalidated.txt"), "unvalidated\n");
         await commitAll(sourcePath, "unvalidated");
@@ -281,6 +278,10 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     expect(result).toEqual({ outcome: scenario.outcome, commit: rebased });
     expect((await git(repo, "rev-parse", "HEAD")).stdout.trim()).toBe(
       scenario.outcome === "landed" ? rebased : target,
+    );
+    // Only the branch's own line, without the target's work that the rebase brought in.
+    expect((await worktrees.records())[0]?.landedStats).toEqual(
+      scenario.outcome === "landed" ? { additions: 1, deletions: 1 } : undefined,
     );
     await worktrees.discard(sourcePath, false);
   });
