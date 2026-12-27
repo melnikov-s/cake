@@ -6,6 +6,7 @@ import type {
 } from "../../contracts/worktrees/worktree-contract";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { renderCakePrompt } from "../application/cake-prompts";
 import * as worktreeLifecycle from "./worktreeLifecycle";
@@ -83,6 +84,25 @@ const asError = (operation: string) =>
   Effect.mapError(
     (cause: unknown) => new WorktreeLandingError({ operation, message: messageOf(cause) }),
   );
+
+// Serialize admission (not the whole Git workflow) against the handoff cutover. Once
+// admitted, the operation itself prevents a handoff until it finishes or is canceled.
+const admitOwner =
+  (sessionId: string) =>
+  <A, R>(effect: Effect.Effect<A, WorktreeLandingError, R>) =>
+    Effect.gen(function* () {
+      const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+      if (Option.isNone(bindings)) return yield* effect;
+      return yield* bindings.value
+        .withAdmission(sessionId, "write", effect)
+        .pipe(
+          Effect.mapError((cause) =>
+            cause instanceof WorktreeLandingError
+              ? cause
+              : new WorktreeLandingError({ operation: "admission", message: cause.message }),
+          ),
+        );
+    });
 
 const isTerminal = (operation: WorktreeLandingOperation) =>
   operation.phase === "landed" || operation.phase === "complete" || operation.phase === "failed";
@@ -751,7 +771,7 @@ const insert = Effect.fn("WorktreeLandings.insert")(function* (
       operations.set(operation.workspacePath, normalizeOperation(operation));
       return [true, { ...state, operations }] as const;
     }),
-  );
+  ).pipe(admitOwner(operation.sessionId));
   if (!inserted && !recovery)
     return yield* new WorktreeLandingError({
       operation: "start",
@@ -881,7 +901,7 @@ export const mergeAndResolve = Effect.fn("WorktreeLandings.mergeAndResolve")(fun
         { ...state, operations },
       ] as const;
     }),
-  );
+  ).pipe(admitOwner(input.sessionId));
   if (claimed.start)
     yield* run(
       claimed.operation,
@@ -960,7 +980,7 @@ export const retry = Effect.fn("WorktreeLandings.retry")(function* (input: {
     const operations = new Map(state.operations);
     operations.set(input.workspacePath, claimed);
     return [claimed, { ...state, operations }] as const;
-  });
+  }).pipe(admitOwner(input.sessionId));
   if (!operation)
     return yield* new WorktreeLandingError({
       operation: "retry",

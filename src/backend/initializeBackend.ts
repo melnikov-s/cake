@@ -1,3 +1,4 @@
+import { recoverOwnership } from "../domain/project-sessions/handoffOwnership";
 import { Effect } from "effect";
 import * as autoMergeReadiness from "../domain/worktrees/autoMergeReadiness";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
@@ -8,6 +9,7 @@ import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics"
 /** Runs once before workers or host endpoints can use the acquired backend. */
 export const initializeBackend = Effect.fn("Backend.initialize")(function* () {
   yield* startupDiagnostics.measure("application-initialize", initialize());
+  yield* startupDiagnostics.measure("handoff-recovery", recoverOwnership());
   yield* startupDiagnostics.measure("auto-merge-initialize", autoMergeReadiness.initialize());
   yield* startupDiagnostics.measure(
     "project-access-initialize",

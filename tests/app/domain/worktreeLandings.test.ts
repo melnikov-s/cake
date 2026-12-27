@@ -1,4 +1,9 @@
 import { it } from "@effect/vitest";
+import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
+import {
+  SessionBindingStorage,
+  makeSessionBindingStorageLive,
+} from "../../../src/services/storage/SessionBindingStorage";
 import {
   ResolutionCleanupFailed,
   type WorkingDirectoryResolutionResult,
@@ -8,6 +13,7 @@ import {
   Effect,
   Fiber,
   FiberMap,
+  FileSystem,
   Layer,
   Option,
   Schema,
@@ -223,6 +229,49 @@ const awaitPhase = (phase: WorktreeLandingPhase) =>
       Stream.runHead,
     );
   });
+
+it.effect(
+  "rejects manual landing and resolution from retired owners before recording Git intent",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const events: string[] = [];
+      yield* Effect.gen(function* () {
+        const bindings = yield* SessionBindingStorage;
+        const sessionId = "prior";
+        yield* bindings.bindUnique({
+          sessionId: "current",
+          handoffFrom: sessionId,
+          nativeRef: "new",
+          integration: "scripted",
+          sessionDirectory: "/sessions",
+          workingDirectory: workspacePath,
+          createdAt: 1,
+        });
+        const target = { sessionId, workspacePath };
+        const start = yield* Effect.flip(
+          worktreeLandings.start({
+            ...target,
+            operationId: "stale",
+            strategy: "preserve",
+            allowDirtyTarget: false,
+            commitBeforeLanding: false,
+          }),
+        );
+        expect(start.message).toContain("read-only");
+        const resolve = yield* Effect.flip(worktreeLandings.mergeAndResolve(target));
+        expect(resolve.message).toContain("read-only");
+        expect(events).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            services({ events, status: baseStatus }),
+            makeSessionBindingStorageLive(root),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+);
 
 describe("WorktreeLandings manual prompt confirmation", () => {
   const paths = [

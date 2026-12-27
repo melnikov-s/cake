@@ -2,6 +2,8 @@ import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, SubscriptionRef } from "effect";
 import { expect, vi } from "vitest";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
+import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
+import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 import { initializeBackend } from "../../../src/backend/initializeBackend";
 import {
   WorktreeLandingCoordinator,
@@ -54,6 +56,8 @@ it.effect("restores access to registered Projects and their managed worktrees", 
       Effect.provide(
         Layer.mergeAll(
           WorktreeLandingCoordinatorLive,
+          fakeSessionFamilyStorage(),
+          Layer.mock(SessionBindingStorage, { list: () => Effect.succeed([]) }),
           fakeApplicationState({
             initialize: () =>
               Effect.sync(() => {
@@ -127,6 +131,8 @@ it.effect(
         Effect.provide(
           Layer.mergeAll(
             application,
+            fakeSessionFamilyStorage(),
+            Layer.mock(SessionBindingStorage, { list: () => Effect.succeed([]) }),
             WorktreeLandingCoordinatorLive,
             fakeProjectAccess({ allow: () => Effect.sync(() => downstream()) }),
             fakeManagedWorktrees({ records: () => Effect.succeed([]) }),

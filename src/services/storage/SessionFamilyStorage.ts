@@ -147,6 +147,10 @@ export class SessionFamilyStorage extends Context.Service<
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | SessionFamilyStorageError, R>;
     readonly recordTurn: (turn: FamilyTurn) => Effect.Effect<void, SessionFamilyStorageError>;
+    readonly handoffOwnership: (
+      sourceId: string,
+      successorId: string,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** First creation wins; opening, resuming and human messages never change purpose. */
     readonly registerPurpose: (
       relationship: SessionRelationship,
@@ -1067,6 +1071,50 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             ? document.turns
             : [...document.turns, turn],
         })),
+      );
+      // The binding is already durable. Keep the historical purpose and provenance, but
+      // move (never copy) the launch and its review hold. Replaying after a crash is safe.
+      const handoffOwnership = Effect.fn("SessionFamilyStorage.handoffOwnership")(
+        (sourceId: string, successorId: string) =>
+          update((current) => {
+            const document = retireTaskReviews(current, (id) => id === sourceId);
+            const purpose = document.sessionPurposes?.find((item) => item.sessionId === sourceId);
+            const parent = document.sessionParents?.find((item) => item.sessionId === sourceId);
+            return {
+              ...document,
+              ...(purpose &&
+              !document.sessionPurposes?.some((item) => item.sessionId === successorId)
+                ? {
+                    sessionPurposes: [
+                      ...(document.sessionPurposes ?? []),
+                      { ...purpose, sessionId: successorId },
+                    ],
+                  }
+                : null),
+              ...(parent && !document.sessionParents?.some((item) => item.sessionId === successorId)
+                ? {
+                    sessionParents: [
+                      ...(document.sessionParents ?? []),
+                      { ...parent, sessionId: successorId },
+                    ],
+                  }
+                : null),
+              ...(document.completionInbox
+                ? {
+                    completionInbox: document.completionInbox.map((item) =>
+                      item.sessionId === sourceId && item.kind === "agent-review" && !item.closed
+                        ? { ...item, sessionId: successorId }
+                        : item,
+                    ),
+                  }
+                : null),
+              spawnedSessions: document.spawnedSessions.map((spawn) =>
+                spawn.sessionId === sourceId
+                  ? { ...Struct.omit(spawn, ["lastReport"]), sessionId: successorId }
+                  : spawn,
+              ),
+            };
+          }),
       );
       const registerPurpose = Effect.fn("SessionFamilyStorage.registerPurpose")(
         (relationship: SessionRelationship) =>
@@ -2276,6 +2324,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         fenceResolution,
         registerSpawn,
         releaseAgentReview,
+        handoffOwnership,
         registerPurpose,
         setPurpose,
         registerParent,

@@ -172,6 +172,45 @@ export const ofSession = Effect.fn("ProjectTodos.ofSession")(function* (sessionI
   return (yield* owners(snapshot(), sessionId, todoArchive))[0]?.item;
 });
 
+/** A legacy short reference can reserve several IDs, but can't authorize moving any of them. */
+export const handoffOwner = Effect.fn("ProjectTodos.handoffOwner")(function* (sourceId: string) {
+  const { snapshot, todoArchive } = yield* ApplicationState;
+  const matches = yield* owners(snapshot(), sourceId, todoArchive);
+  const owner = matches[0];
+  if (!owner) return;
+  if (matches.length !== 1 || !projectTodoSessionIds(owner.item).includes(sourceId))
+    return yield* error("Resolve ambiguous or abbreviated to-do associations before handing off.");
+  return owner;
+});
+
+/** Replace in place even at the link limit. This continues existing work; it isn't a new
+ * assignment. Keep reopen holds, completion state, report citations and all peer links. */
+export const handoffSession = Effect.fn("ProjectTodos.handoffSession")(function* (
+  sourceId: string,
+  successorId: string,
+) {
+  const owner = yield* handoffOwner(sourceId);
+  if (!owner) return;
+  yield* change(owner.scope, [owner.item.id], (value) =>
+    Effect.succeed({
+      ...value,
+      items: value.items.map((item) =>
+        item.id !== owner.item.id || !projectTodoSessionIds(item).includes(sourceId)
+          ? item
+          : {
+              ...item,
+              revision: item.revision + 1,
+              associations: item.associations.map((link) =>
+                link.kind === "session" && link.sessionId === sourceId
+                  ? { ...link, sessionId: successorId }
+                  : link,
+              ),
+            },
+      ),
+    }),
+  );
+});
+
 /** The to-do a subagent works for, open or done. */
 export const ofSubagent = Effect.fn("ProjectTodos.ofSubagent")(function* (
   parentSessionId: string,
