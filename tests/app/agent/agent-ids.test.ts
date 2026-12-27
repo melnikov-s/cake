@@ -185,6 +185,7 @@ function everyCommand() {
     attachmentReferenceControl: present(),
     messageReferenceControl: present(),
     sessionReadControl: present(),
+    handoffSession: present(),
     readArtifactState: present(),
     replaceArtifactState: present(),
     updateArtifactState: present(),

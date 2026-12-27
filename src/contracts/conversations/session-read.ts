@@ -53,7 +53,16 @@ export const SessionReadItem = Schema.Struct({
 });
 export interface SessionReadItem extends Schema.Schema.Type<typeof SessionReadItem> {}
 
+export const SessionHandoffs = Schema.Struct({ sessionId: id });
+export const SessionHandoffChain = Schema.Struct({
+  currentSessionId: id,
+  sessionIds: Schema.Array(id),
+});
+export interface SessionHandoffChain extends Schema.Schema.Type<typeof SessionHandoffChain> {}
+
 export const SessionReadResult = Schema.Struct({
+  currentSessionId: Schema.optionalKey(SessionHandoffChain.fields.currentSessionId),
+  sessionIds: Schema.optionalKey(SessionHandoffChain.fields.sessionIds),
   sessionId: Schema.String,
   integration: Schema.String,
   /** `saved-dialogue`: the session is gone, and this is what Cake saved of a permanent chat. */
@@ -70,5 +79,6 @@ export const SessionReadResult = Schema.Struct({
 export interface SessionReadResult extends Schema.Schema.Type<typeof SessionReadResult> {}
 
 export interface SessionReadControl {
+  handoffs(sessionId: string, signal: AbortSignal): Promise<SessionHandoffChain>;
   read(input: SessionRead, signal: AbortSignal): Promise<SessionReadResult>;
 }

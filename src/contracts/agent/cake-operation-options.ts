@@ -230,4 +230,9 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   messageReferenceControl?: MessageOperationControl;
   /** Never granted to private workers, which read only the messages forwarded to them. */
   sessionReadControl?: SessionReadControl;
+  /** Only the owning permanent Project Chat, never a general application control. */
+  handoffSession?(
+    input: { sessionId: string; configuration: ChatConfiguration },
+    signal: AbortSignal,
+  ): Promise<{ sessionId: string }>;
 }

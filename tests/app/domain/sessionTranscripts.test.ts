@@ -12,7 +12,10 @@ import type { SessionRead } from "../../../src/contracts/conversations/session-r
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import { projectLocation } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { page as transcriptPage } from "../../../src/domain/cake-chats/chatTranscript";
-import { read as readSession } from "../../../src/domain/conversations/sessionTranscripts";
+import {
+  handoffs,
+  read as readSession,
+} from "../../../src/domain/conversations/sessionTranscripts";
 import type { IntegrationHistory } from "../../../src/integration-sdk";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
@@ -326,6 +329,31 @@ const kinds = ({ items }: { readonly items: readonly { readonly kind: string }[]
   items.map(({ kind }) => kind);
 
 describe("reading a Project Session", () => {
+  it.effect(
+    "finds the current session from either ID and keeps evidence on the requested session",
+    () =>
+      onComputer(({ sessionDirectory, read }) =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* piSession(sessionDirectory);
+          const next = uuid(42);
+          yield* (yield* SessionBindingStorage).bind({
+            sessionId: next,
+            handoffFrom: sessionId,
+            integration: "pi",
+            nativeRef: next,
+            workingDirectory: project,
+            sessionDirectory,
+            createdAt: 2,
+          });
+          const chain = { currentSessionId: next, sessionIds: [sessionId, next] };
+          for (const id of chain.sessionIds) expect(yield* handoffs(id, worker)).toEqual(chain);
+          const original = yield* read({ sessionId }, worker);
+          expect(original).toMatchObject({ sessionId, ...chain });
+          expect(texts(original)).toEqual(["Hello", "Hi", "Why red?", "The theme says so"]);
+        }),
+      ),
+  );
+
   it.effect("reads Pi's messages, and its tool calls and reasoning on request", () =>
     onComputer(({ sessionDirectory, read }) =>
       Effect.gen(function* () {
@@ -825,6 +853,9 @@ describe("reading the session behind a message", () => {
     onComputer((computer) =>
       Effect.gen(function* () {
         const { reply } = yield* piChatSession(computer);
+        expect((yield* handoffs(chat.chatId, worker).pipe(Effect.flip)).message).toContain(
+          "Only permanent chats",
+        );
         for (const input of [{ sessionId: chat.chatId }, { ref: refOf(reply) }])
           expect((yield* Effect.flip(computer.read(input, worker))).message).toContain(
             "Only permanent chats",

@@ -697,6 +697,96 @@ describe("permanent Cake Chat", () => {
       expect(prompt).not.toContain("Browser belongs to this chat");
     }).pipe(Effect.provide(f.layer));
   });
+  it.effect("limits handoff to explicit selections by the session's own Project Chat", () => {
+    const f = fixture();
+    f.setState({
+      ...defaultApplicationState(),
+      projects: ["/zombies", "/other"].map((path) => ({
+        path,
+        name: path.slice(1),
+        addedAt: "2026-01-01T00:00:00.000Z",
+        lastOpenedAt: "2026-01-01T00:00:00.000Z",
+      })),
+    });
+    return Effect.gen(function* () {
+      const sessionId = chatLocations.projectChatSessionId("/zombies");
+      const projectConfiguration = {
+        ...configuration,
+        location: yield* chatLocations.resolve(location, sessionId),
+      };
+      const options = yield* acquireOptions({
+        configuration: projectConfiguration,
+        target: { sessionId },
+        newSession: false,
+      });
+      const configured = configureCakeSessionRuntime({
+        ...options.runtime,
+        onEvent: () => undefined,
+      });
+      const bridge = {
+        sessionId,
+        resolveModel: () => ({
+          provider: "p",
+          modelId: "m",
+          thinkingLevel: "off" as const,
+          fastMode: false,
+        }),
+        setModel: async () => undefined,
+        info: async () => ({}),
+        usage: async () => ({}),
+        contextStatus: async () => ({}),
+      };
+      const definitions = configured.coordinator?.operations(bridge) ?? [];
+      const commands = definitions.map((definition) => definition.command);
+      expect(commands).toEqual(expect.arrayContaining(["sessions.handoff", "sessions.handoffs"]));
+      const registry = new CakeOperationRegistry(definitions);
+      expect(registry.operationHelp("sessions.handoff")).toContain("model");
+      expect(
+        configured.coordinator?.operations(bridge, { fullControl: true }).map((op) => op.command),
+      ).not.toContain("sessions.handoff");
+      const context = {
+        signal: new AbortController().signal,
+        toolCallId: "handoff",
+        runtime: { sessionId, model: { provider: "p", id: "m" } },
+      };
+      const command = "sessions.handoff";
+      const other = "11111111-1111-4111-8111-111111111111";
+      const input = { sessionId: other, model: "My preset" };
+      yield* Effect.promise(async () => {
+        await expect(
+          registry.invoke({ command, input: { sessionId: other } }, context),
+        ).rejects.toThrow("model");
+        await expect(
+          registry.invoke({ command, input }, { ...context, withoutRow: true }),
+        ).rejects.toThrow("own agent");
+        await expect(registry.invoke({ command, input }, context)).rejects.toThrow(
+          "Only the owning Project Chat",
+        );
+      });
+
+      const side = yield* acquireOptions({
+        configuration: projectConfiguration,
+        target: { sessionId },
+        newSession: false,
+        sideChatSessionId: cakeChatSideChatSessionId(1),
+      });
+      expect(side.runtime.handoffSession).toBeUndefined();
+      const global = yield* acquireOptions({
+        configuration,
+        target: { sessionId: CAKE_CHAT_SESSION_ID },
+        newSession: false,
+      });
+      expect(global.runtime.handoffSession).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        fakeSessionArchiveStorage({
+          locate: (_id, { cwd }) => Effect.succeed(cwd === "/other" ? "active" : undefined),
+        }),
+      ),
+      Effect.provide(f.layer),
+    );
+  });
+
   it.effect(
     "keeps live Project Chat instructions local and scopes tools to the registered project",
     () => {

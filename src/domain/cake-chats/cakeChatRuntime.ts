@@ -61,7 +61,13 @@ import * as sharedTodos from "./sharedTodoConversation";
 import { forwardTaskInputControl } from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
-import type { ProjectAccess } from "../../services/projects/ProjectAccess";
+import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
+import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
+import { handoff } from "../project-sessions/sessionHandoff";
+import { findLocation } from "../project-sessions/projectSessionMetadata";
+import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
+import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import {
@@ -204,6 +210,7 @@ const CAKE_CHAT_OPERATIONS = [
   "sessions.list",
   "sessions.info",
   "sessions.read",
+  "sessions.handoffs",
   "sessions.compact",
   "sessions.compact-batch",
   "sessions.tool-prune",
@@ -290,6 +297,40 @@ export type CakeChatRuntimeServices =
       Effect.Services<ReturnType<typeof worktreeMerges.merge>>,
       WorktreeLandingCoordinator | WorktreeLandingAgent | WorktreeLandingCompletion
     >;
+
+const handoffForProjectChat = Effect.fn("CakeChats.handoffForProjectChat")(function* (
+  projectPath: string,
+  input: { sessionId: string; configuration: ChatConfiguration },
+) {
+  const sessionId = yield* sessionReferences.resolve(
+    input.sessionId,
+    projectChatSessionId(projectPath),
+  );
+  const location = yield* findLocation({ sessionId });
+  if (
+    location.projectPath !== projectPath ||
+    !(yield* ApplicationState).snapshot().projects.some(({ path }) => path === projectPath) ||
+    !(yield* (yield* ProjectAccess).isAllowed(projectPath))
+  )
+    return yield* new ProjectSessionError({
+      operation: "sessions.handoff",
+      message: "Only the owning Project Chat can hand off this session.",
+    });
+
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const recovery = yield* Effect.serviceOption(RuntimeRecoveryStorage);
+  const landing = yield* Effect.serviceOption(WorktreeLandingCoordinator);
+  if (Option.isNone(bindings) || Option.isNone(recovery) || Option.isNone(landing))
+    return yield* new ProjectSessionError({
+      operation: "sessions.handoff",
+      message: "Session handoff is unavailable in this host.",
+    });
+  return yield* handoff({ sessionId, configuration: input.configuration }).pipe(
+    Effect.provideService(SessionBindingStorage, bindings.value),
+    Effect.provideService(RuntimeRecoveryStorage, recovery.value),
+    Effect.provideService(WorktreeLandingCoordinator, landing.value),
+  );
+}, Effect.scoped);
 
 /** Shared composition for global and project-scoped permanent chats. */
 export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
@@ -707,7 +748,9 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       allowedCakeOperations: project
         ? [
             ...CAKE_CHAT_OPERATIONS.filter((command) => !command.startsWith("settings.cake-chat.")),
-            ...(owningProjectChat ? ["todos.recommend", "sessions.release-review"] : []),
+            ...(owningProjectChat
+              ? ["todos.recommend", "sessions.release-review", "sessions.handoff"]
+              : []),
           ]
         : CAKE_CHAT_OPERATIONS,
       persistArtifact: (artifact, stagedState) =>
@@ -904,7 +947,12 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         ),
       agentControl: agentControl(getRuntimeOptions, configuration.location.workingDirectory),
       attachmentReferenceControl: makeAttachmentReferenceControl(target.sessionId, run),
+      handoffSession: owningProjectChat
+        ? (input, signal) => run(handoffForProjectChat(owningProjectChat.path, input), { signal })
+        : undefined,
       sessionReadControl: {
+        handoffs: (reference, signal) =>
+          run(Effect.scoped(sessionTranscripts.handoffs(reference, senderSessionId)), { signal }),
         read: (input, signal) =>
           run(Effect.scoped(sessionTranscripts.read(input, senderSessionId)), { signal }),
       },

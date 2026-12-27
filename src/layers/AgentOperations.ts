@@ -1,4 +1,7 @@
-import { createSessionReadOperations } from "../domain/conversations/session-read-operations";
+import {
+  createSessionReadOperations,
+  createSessionHandoffOperation,
+} from "../domain/conversations/session-read-operations";
 import { createMessageOperations } from "../domain/conversations/cake-message-operations";
 import { createAutomationOperations } from "../domain/automations/cake-automation-operations";
 import { createAttachmentReferenceOperations } from "../domain/conversations/cake-attachment-operations";
@@ -187,6 +190,7 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
             "messages.list",
             "messages.read",
             "sessions.read",
+            "sessions.handoffs",
           ].includes(definition.command)),
     );
     // An explicitly granted parent control gateway retains its separate authority.
@@ -225,6 +229,7 @@ const evidence = new Set([
   "memory.recall",
   "memory.discussed",
   "sessions.read",
+  "sessions.handoffs",
 ]);
 const refusable = (
   operation: CakeOperationDefinition,
@@ -326,6 +331,9 @@ export function coordinatorCakeOperations(
         ? createProjectChatInstructionOperations(options.projectChatInstructions)
         : []),
       ...(options.projectTodos ? createProjectTodoOperations(options.projectTodos) : []),
+      ...(!access?.fullControl && options.handoffSession
+        ? [createSessionHandoffOperation(options.handoffSession, bridge.resolveModel)]
+        : []),
       ...(!access?.fullControl && options.recommendProjectTodo
         ? [createProjectTodoRecommendationOperation(options.recommendProjectTodo)]
         : []),

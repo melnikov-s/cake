@@ -20,6 +20,7 @@ import {
   type HistoryTarget,
 } from "../../services/integrations/history";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
+import { handoffChain } from "../../services/storage/sessionHandoffChain";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { attachedPartSummary } from "../../utils/attachment-summary";
 import { chatSourceLocation } from "../cake-chats/cakeChatLocations";
@@ -359,6 +360,27 @@ const readChatSession = Effect.fn("SessionTranscripts.readChatSession")(function
   };
 });
 
+/** Legacy hosts without integration storage have no linked sessions. */
+const chain = Effect.fn("SessionTranscripts.chain")(function* (sessionId: string) {
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  if (Option.isNone(bindings)) return { currentSessionId: sessionId, sessionIds: [sessionId] };
+  return yield* handoffChain(sessionId).pipe(
+    Effect.provideService(SessionBindingStorage, bindings.value),
+  );
+});
+
+export const handoffs = Effect.fn("SessionTranscripts.handoffs")(function* (
+  reference: string,
+  readerId: string,
+) {
+  const sessionId = yield* sessionReferences.resolve(reference, readerId);
+  if (yield* findChatSession(chatScope(readerId), sessionId))
+    return yield* fail("Handoffs are only available for Project Sessions");
+  // Use the same project-history route as read, never a binding ID alone.
+  yield* findLocation({ sessionId });
+  return yield* chain(sessionId);
+}, Effect.mapError(asError));
+
 /** `readerId` is the conversation that asks. It decides which sessions behind chats it may see. */
 export const read = Effect.fn("SessionTranscripts.read")(function* (
   input: SessionRead,
@@ -397,7 +419,9 @@ export const read = Effect.fn("SessionTranscripts.read")(function* (
       : rows.incomplete
         ? `${rows.integration} cannot supply the older part of this session.`
         : undefined;
+  const linked = found ? undefined : yield* chain(sessionId);
   const result: SessionReadResult = {
+    ...(linked && linked.sessionIds.length > 1 ? linked : null),
     sessionId: rows.sessionId,
     integration: rows.integration,
     from: rows.from,
