@@ -75,7 +75,17 @@ export type PublishResult =
   | { readonly outcome: "landed" }
   /** The target or the sessions are no longer the ones that were checked. */
   | { readonly outcome: "changed" }
+  /** The target has the merge, and already more on top. `recoverBatch` settles it. */
+  | { readonly outcome: "unconfirmed" }
   | { readonly outcome: "blocked"; readonly summary: string; readonly detail: string };
+
+/** What lets a batch reach the target. Both are asked for right before Git moves it. */
+export interface MergeAuthorization {
+  /** Whether the sessions, their sources and their check are still the ones that passed. */
+  readonly stands: Effect.Effect<boolean, unknown>;
+  /** Keeps Auto-merge from being switched while a merge starts, moves the target and is saved. */
+  readonly whileSwitchHeld: <A>(transition: Effect.Effect<A, unknown>) => Effect.Effect<A, unknown>;
+}
 
 /** Git work of the merge queue; its policy is in the domain module `mergeQueue`. */
 interface MergeBatchesService {
@@ -97,17 +107,16 @@ interface MergeBatchesService {
     command: { readonly script: string; readonly timeoutSeconds: number },
   ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
-   * `authorize` runs under the final locks, right before Git moves the target. A failure keeps the
-   * publication for `recoverBatch`. */
+   * A failure keeps the publication for `recoverBatch`. */
   readonly publishBatch: (
     batchPath: string,
     publication: MergePublication,
-    authorize: Effect.Effect<boolean, unknown>,
+    authorization: MergeAuthorization,
   ) => Effect.Effect<PublishResult, ManagedWorktreeError>;
   /** Finishes or undoes an interrupted publication. Fails, and keeps it, if it can do neither. */
   readonly recoverBatch: (
     batchPath: string,
-    authorize: Effect.Effect<boolean, unknown>,
+    authorization: MergeAuthorization,
   ) => Effect.Effect<void, ManagedWorktreeError>;
   /** Removes the checkout and its record, unless a publication still needs them. */
   readonly discardBatch: (

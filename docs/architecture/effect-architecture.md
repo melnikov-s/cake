@@ -943,7 +943,7 @@ starting a landing. From then on [`mergeQueue`](../../src/domain/worktrees/merge
 The declaration is the only record of who waits, so every existing invalidation also takes a session
 out of the queue. Membership, unlike a direct landing, does not depend on the app run or the
 authorization epoch; the current Auto-merge setting, delegation, policy, idleness and check command
-are read again at every step, and last right before the target moves. A declaration without
+are read again at every step. A declaration without
 `validationPassed` carries `needsQueueCheck`, which keeps it from ever landing directly.
 
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
@@ -952,14 +952,22 @@ runs a batch. A batch recomputes its line of branches in every round from what i
 where the target is, and ends a running check as soon as a member leaves. Replays and passed commits
 are remembered within a batch, so another round only repeats what changed. After a failure it checks
 the target alone, then searches the prefixes of the line for the first one that fails. A failure or
-conflict only counts if the target has not moved since the round started.
+conflict only counts if the target has not moved since the round started and every session, its
+source worktree and its command are still the ones that were checked. Otherwise the round starts
+over. The same is asked right before the target moves, because a commit or edit made by hand in a
+source worktree announces itself nowhere.
+
+Both decisions hold the lock of the Auto-merge switch, from that last look until the receipts are
+saved or the session is told. So once the switch says off, no merge starts and none is half-done.
+Combining and checking never hold it.
 
 [`MergeBatches`](../../src/services/worktrees/MergeBatches.ts) does the Git work. It resets, cleans
 and rebases only in checkouts that it made itself, whose worktree records carry `mergeBatch` and stay
 out of the renderer catalog. In the target checkout it only runs `git merge --ff-only`, under the same
 admission and locks as every landing, after comparing the changed files of both sides. All receipts
-and the end of the publication are one catalog write, made only when the target branch itself contains
-the checked commit. Replays keep commits that the target already had and took back. If the branch has
+and the end of the publication are one catalog write, made only when the target branch itself is at
+the checked commit. If more was committed on top at that moment or after a crash, recovery settles the
+merge, for which the branch only has to contain that commit. If Git cannot tell, nothing is undone. Replays keep commits that the target already had and took back. If the branch has
 merge commits, or the replay added nothing, its tree must equal that of a merge, or the branch goes
 back to its session.
 
@@ -967,7 +975,8 @@ Git writes files, then the index, then the branch. The publication is saved befo
 crash Cake can tell Git's files from the user's: only a file with exactly the content of the checked
 commit counts as Git's, because publication started without local changes in any of the batch's files.
 Cake then either completes the fast-forward or takes those files back with a two-tree `read-tree`,
-which refuses to touch a modified file. A file that differs from the checked commit stays, and only
+which refuses to touch a modified file. Its first tree is the current commit with only those files
+added, so it cannot reach anything else that the user committed, staged or edited since. A file that differs from the checked commit stays, and only
 its index entry goes back. If the index has something else than the old or the checked content, the
 user staged it, and Cake undoes nothing until that is committed or unstaged. The same holds while the
 checkout is on another branch. The publication then stays, the queue shows why, and every pass tries

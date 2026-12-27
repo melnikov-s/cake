@@ -36,6 +36,20 @@ export const initialize = Effect.fn("AutoMerge.initialize")(function* () {
 
 const projectLock = (projectPath: string) => `auto-merge-toggle:${projectPath}`;
 
+/** Whoever switches Auto-merge waits until this is done, or this waits for the switch. */
+export const whileSwitchHeld = <A, E, R>(
+  projectPaths: ReadonlyArray<string>,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  Effect.flatMap(SessionFamilyStorage, (storage) =>
+    [...new Set(projectPaths)]
+      .sort()
+      .reduceRight(
+        (inner, projectPath) => storage.withCreationLock(projectLock(projectPath), inner),
+        effect,
+      ),
+  );
+
 /** Removal retires declarations before the root can acquire another opt-in. */
 export const removeRegistration = Effect.fn("AutoMerge.removeRegistration")(function* (
   projectPath: string,

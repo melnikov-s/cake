@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Layer, SubscriptionRef } from "effect";
+import { Effect, Fiber, Layer, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished } from "vitest";
 import {
   defaultApplicationState,
@@ -23,7 +23,7 @@ import {
 import type { AutoMergeRequest, MergeQueue } from "../../src/contracts/worktrees/auto-merge";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import * as autoMerge from "../../src/domain/worktrees/autoMerge";
-import { initialize, report } from "../../src/domain/worktrees/autoMergeReadiness";
+import { initialize, report, setEnabled } from "../../src/domain/worktrees/autoMergeReadiness";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
 import type { GitRunner } from "../../src/services/git/Git";
@@ -50,7 +50,7 @@ import { makeTestWorktreeService } from "../helpers/worktree-service";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const minute = 60_000;
-type GitMoment = (cwd: string, args: ReadonlyArray<string>) => void;
+type GitMoment = (cwd: string, args: ReadonlyArray<string>) => void | Promise<void>;
 type QueueServices = Effect.Services<
   ReturnType<typeof autoMerge.runPass | typeof mergeQueue.runPass>
 >;
@@ -67,6 +67,7 @@ function setup(settings: Partial<ProjectSettings> = {}, subprojects: string[] = 
   git(root, "config", "user.email", "cake@example.test");
   writeFileSync(join(root, "shared.txt"), "base\n");
   writeFileSync(join(root, "old.txt"), "old\n");
+  writeFileSync(join(root, "unrelated.txt"), "base\n");
   for (const name of subprojects) {
     mkdirSync(join(root, name));
     writeFileSync(join(root, name, "project.txt"), "base\n");
@@ -103,15 +104,15 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
   const families = familyStorageHarness();
   const prompts: Array<{ readonly sessionId: string; readonly text: string }> = [];
   /** Acts at an exact moment of the queue's work: just before or after one of its Git commands. */
-  const during: { before?: GitMoment; after?: GitMoment } = {};
+  const during: { before?: GitMoment; after?: GitMoment; saving?: () => Promise<void> } = {};
   const runGit: GitRunner = async (cwd, args) => {
-    during.before?.(cwd, args);
+    await during.before?.(cwd, args);
     const { stdout } = await promisify(execFile)("git", [...args], {
       cwd,
       encoding: "utf8",
       maxBuffer: 16 * 1_024 * 1_024,
     });
-    during.after?.(cwd, args);
+    await during.after?.(cwd, args);
     return stdout;
   };
   let executing: string[] = [];
@@ -133,7 +134,9 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             snapshot: () => application,
             transact: (change) =>
               Effect.gen(function* () {
-                application = yield* change(application);
+                const next = yield* change(application);
+                yield* Effect.promise(async () => during.saving?.());
+                application = next;
                 return application;
               }),
           }),
@@ -174,6 +177,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     const storage = yield* SessionFamilyStorage;
     const coordinator = yield* WorktreeLandingCoordinator;
     const state = SubscriptionRef.get(coordinator.state);
+    const { records } = yield* ManagedWorktrees;
     const request = (sessionId: string) =>
       storage
         .state()
@@ -189,6 +193,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     });
     return {
       storage,
+      records,
       request,
       pass,
       startNow: mergeQueue.startNow(projects[0] ?? root),
@@ -314,6 +319,21 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
         ...application,
         projects: application.projects.map((item) => ({ ...item, autoMergeEnabled: enabled })),
       };
+    },
+  };
+}
+/** Holds something until the test lets it go on, and tells when it got there. */
+function gate() {
+  const reached = Promise.withResolvers<void>();
+  const opened = Promise.withResolvers<void>();
+  // A failed test must not leave Cake waiting.
+  onTestFinished(() => opened.resolve());
+  return {
+    reached: Effect.promise(() => reached.promise),
+    open: () => opened.resolve(),
+    wait: () => {
+      reached.resolve();
+      return opened.promise;
     },
   };
 }
@@ -842,6 +862,83 @@ it("does not move main when Auto-merge goes off while Cake inspects the main che
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);
 
+it("cannot start a merge once switching Auto-merge off came first", async () => {
+  const project = setup();
+  const inspecting = gate();
+  const switching = gate();
+  const merges: string[] = [];
+  project.during.before = (cwd, args) => {
+    if (args[0] === "merge") merges.push(args.join(" "));
+    if (cwd === project.root && args[0] === "status") return inspecting.wait();
+  };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.pass;
+      yield* inspecting.reached;
+      // The switch has begun, and the setting still says on.
+      project.during.saving = switching.wait;
+      const off = yield* setEnabled(project.root, false).pipe(Effect.forkChild);
+      yield* switching.reached;
+      inspecting.open();
+      yield* Effect.sleep("1 second");
+      expect(merges).toEqual([]);
+      switching.open();
+      yield* Fiber.join(off);
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem?.summary).toBe("Auto-merge is off");
+    }),
+  );
+  expect(merges).toEqual([]);
+  expect(project.subjects()).toEqual(["Base"]);
+  expect(git(project.root, "status", "--porcelain")).toBe("");
+}, 60_000);
+
+it("confirms that Auto-merge is off only after a merge that had already started", async () => {
+  const project = setup();
+  const merging = gate();
+  project.during.before = (_cwd, args) => {
+    if (args[0] === "merge") return merging.wait();
+  };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.pass;
+      yield* merging.reached;
+      let confirmed = false;
+      const off = yield* setEnabled(project.root, false).pipe(
+        Effect.tap(() => Effect.sync(() => (confirmed = true))),
+        Effect.forkChild,
+      );
+      yield* Effect.sleep("1 second");
+      expect(confirmed).toBe(false);
+      expect(project.subjects()).toEqual(["Base"]);
+      merging.open();
+      yield* Fiber.join(off);
+      // Everything about the merge is final when the switch says off.
+      expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+      const records = yield* cake.records();
+      expect(records.find((item) => item.worktreePath === workspace)).toMatchObject({
+        landedTargetCommit: git(project.root, "rev-parse", "main"),
+      });
+    }),
+  );
+}, 60_000);
+
+it("can be switched off at once while a check runs", async () => {
+  const project = setup();
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      yield* setEnabled(project.root, false).pipe(Effect.timeout("2 seconds"));
+      expect(existsSync(project.at("hold"))).toBe(true);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Base"]);
+}, 60_000);
+
 it.each(["during the check", "while Cake inspects the main checkout"])(
   "checks again with the new command when it changes %s",
   async (moment) => {
@@ -979,4 +1076,233 @@ it("combines again before it blames a conflict on work, when main moved meanwhil
     }),
   );
   expect(project.prompts).toEqual([]);
+}, 60_000);
+
+/** The user's own commit on top of the merge, and work of his that is staged and edited again. */
+function continueOnMain(root: string) {
+  writeFileSync(join(root, "mine.txt"), "mine\n");
+  git(root, "add", "mine.txt");
+  git(root, "commit", "-qm", "Mine", "--", "mine.txt");
+  writeFileSync(join(root, "mine.txt"), "staged\n");
+  git(root, "add", "mine.txt");
+  writeFileSync(join(root, "mine.txt"), "edited again\n");
+}
+function expectOwnWork(root: string) {
+  expect(git(root, "show", ":mine.txt")).toBe("staged");
+  expect(readFileSync(join(root, "mine.txt"), "utf8")).toBe("edited again\n");
+  expect(git(root, "status", "--porcelain")).toBe("MM mine.txt");
+}
+
+it.each(["right after the merge", "before its receipts could be saved"])(
+  "records a merge that the user committed on top of %s, and keeps what he staged",
+  async (moment) => {
+    const project = setup();
+    let checked = "";
+    project.during.after = (_cwd, args) => {
+      if (args[0] !== "merge") return;
+      checked = git(project.root, "rev-parse", "main");
+      if (moment !== "right after the merge") return chmodSync(project.at("catalog"), 0o500);
+      continueOnMain(project.root);
+    };
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        if (moment !== "right after the merge") {
+          yield* cake.until((item) => item?.problem?.summary === "Unfinished merge");
+          continueOnMain(project.root);
+          chmodSync(project.at("catalog"), 0o700);
+        }
+        yield* cake.until(() =>
+          cake.request("alpha").pipe(Effect.map((item) => item?.state === "landed")),
+        );
+        const records = yield* cake.records();
+        expect(records.find((item) => item.worktreePath === workspace)).toMatchObject({
+          landedTargetCommit: checked,
+        });
+      }),
+    );
+    expect(project.checks()).toEqual([checked]);
+    expect(project.subjects()).toEqual(["Mine", "Work of alpha", "Base"]);
+    expectOwnWork(project.root);
+  },
+  60_000,
+);
+
+it("takes back an interrupted merge under the user's later commit, and keeps what he staged", async () => {
+  const project = setup();
+  const { index } = await crashBeforeMainMoves(project);
+  writeFileSync(join(project.root, ".git/index"), readFileSync(index));
+  continueOnMain(project.root);
+  await project.start((cake) =>
+    cake.until(() => cake.request("alpha").pipe(Effect.map((item) => item?.state === "landed"))),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Mine", "Base"]);
+  expectOwnWork(project.root);
+}, 60_000);
+
+it.each([true, false])(
+  "keeps a staged return to the old version of a file that only the user changed (session still waits: %s)",
+  async (waits) => {
+    const project = setup();
+    const unrelated = join(project.root, "unrelated.txt");
+    const { index } = await crashBeforeMainMoves(project);
+    writeFileSync(join(project.root, ".git/index"), readFileSync(index));
+    writeFileSync(unrelated, "changed\n");
+    git(project.root, "commit", "-qm", "Mine", "--", "unrelated.txt");
+    writeFileSync(unrelated, "base\n");
+    git(project.root, "add", "unrelated.txt");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = (yield* cake.request("alpha"))?.workspacePath ?? "";
+        if (!waits) yield* cake.storage.invalidateAutoMerge(workspace);
+        yield* cake.until(() =>
+          Effect.gen(function* () {
+            return (
+              !(yield* cake.records()).some((item) => item.mergeBatch) &&
+              (yield* cake.request("alpha"))?.state === (waits ? "landed" : "canceled")
+            );
+          }),
+        );
+      }),
+    );
+    expect(git(project.root, "show", ":unrelated.txt")).toBe("base");
+    expect(readFileSync(unrelated, "utf8")).toBe("base\n");
+    expect(git(project.root, "status", "--porcelain")).toBe("M  unrelated.txt");
+    expect(project.subjects()).toEqual(
+      waits ? ["Work of alpha", "Mine", "Base"] : ["Mine", "Base"],
+    );
+  },
+  60_000,
+);
+
+it.each(["a commit", "an uncommitted file"])(
+  "leaves out work that got %s by hand while it was checked, and merges the rest",
+  async (change) => {
+    const project = setup();
+    writeFileSync(project.at("hold"), "");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.join("beta", { "beta.txt": "beta\n" });
+        yield* cake.until(() => project.checks().length === 1);
+        writeFileSync(join(workspace, "later.txt"), "later\n");
+        if (change === "a commit") {
+          git(workspace, "add", "-A");
+          git(workspace, "commit", "-qm", "Later");
+        }
+        rmSync(project.at("hold"));
+        yield* cake.until(settled);
+        expect(yield* cake.request("beta")).toMatchObject({ state: "landed" });
+        expect(yield* cake.request("alpha")).toMatchObject({
+          state: "failed",
+          outcome: { merged: false },
+          message: expect.stringContaining(change === "a commit" ? "HEAD is now" : "later.txt"),
+        });
+        expect(readFileSync(join(workspace, "later.txt"), "utf8")).toBe("later\n");
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+  },
+  60_000,
+);
+
+it("does not resolve a session that got a commit by hand while Git merged its checked work", async () => {
+  const project = setup();
+  let workspace = "";
+  project.during.before = (_cwd, args) => {
+    if (args[0] === "merge") git(workspace, "commit", "-q", "--allow-empty", "-m", "Later");
+  };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+      expect(yield* cake.request("alpha")).toMatchObject({
+        state: "failed",
+        outcome: { merged: true, resolutionSucceeded: false },
+      });
+    }),
+  );
+  expect(git(workspace, "log", "-1", "--format=%s")).toBe("Later");
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it.each([
+  { what: "the session gets a message", mainFails: false },
+  { what: "the command changes", mainFails: false },
+  { what: "Auto-merge goes off", mainFails: false },
+  { what: "Auto-merge goes off", mainFails: true },
+])(
+  "drops a failed check when $what right before anyone is told (main fails alone: $mainFails)",
+  async ({ what, mainFails }) => {
+    const project = setup();
+    writeFileSync(join(project.root, mainFails ? "shared.txt" : "left.txt"), "BROKEN\n");
+    if (!mainFails) writeFileSync(join(project.root, "left.txt"), "left\n");
+    git(project.root, "add", "-A");
+    git(project.root, "commit", "-qm", "Prepare");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = yield* cake.join("alpha", { "right.txt": "right\n" });
+        // Both checks are done. What follows is the last look at main before the consequences.
+        project.during.before = async (cwd, args) => {
+          if (cwd !== project.root || !args.includes("refs/heads/main^{commit}")) return;
+          if (project.checks().length < 2) return;
+          project.during.before = undefined;
+          if (what === "the command changes") project.configure({ mergeCheckCommand: "true" });
+          else if (what === "Auto-merge goes off") project.autoMerge(false);
+          else await Effect.runPromise(cake.storage.invalidateAutoMerge(workspace));
+        };
+        const queue = yield* cake.until((item) => item === undefined || item.problem !== undefined);
+        if (what === "Auto-merge goes off")
+          expect(queue?.problem?.summary).toBe("Auto-merge is off");
+        yield* cake.pass;
+        expect(yield* cake.request("alpha")).toMatchObject({
+          state:
+            what === "the command changes"
+              ? "landed"
+              : what === "Auto-merge goes off"
+                ? "ready"
+                : "canceled",
+        });
+        expect(
+          (yield* cake.storage.state()).coordinatorDigest?.filter(
+            (item) => item.autoMergeOutcome?.merged === false,
+          ) ?? [],
+        ).toEqual([]);
+      }),
+    );
+    expect(project.during.before).toBeUndefined();
+    expect(project.prompts).toEqual([]);
+  },
+  60_000,
+);
+
+it("undoes nothing while Git cannot say whether main has the merge", async () => {
+  const project = setup();
+  let checked = "";
+  project.during.after = (_cwd, args) => {
+    if (args[0] !== "merge") return;
+    checked = git(project.root, "rev-parse", "main");
+    continueOnMain(project.root);
+    project.during.before = (cwd, query) => {
+      if (cwd === project.root && ["merge-base", "rev-list"].includes(query[0] ?? ""))
+        throw new Error("history is unreadable");
+      if (query[0] === "read-tree" || query.includes("reset")) undone.push(query.join(" "));
+    };
+  };
+  const undone: string[] = [];
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      const queue = yield* cake.until((item) => item?.problem?.summary === "Unfinished merge");
+      expect(queue?.problem?.detail).toContain("history is unreadable");
+      expect(undone).toEqual([]);
+      project.during.before = undefined;
+      yield* cake.until(() =>
+        cake.request("alpha").pipe(Effect.map((item) => item?.state === "landed")),
+      );
+    }),
+  );
+  expect(project.checks()).toEqual([checked]);
+  expect(project.subjects()).toEqual(["Mine", "Work of alpha", "Base"]);
+  expectOwnWork(project.root);
 }, 60_000);

@@ -5,7 +5,12 @@ import type {
 } from "../../contracts/worktrees/managed-worktree-data";
 import { Git } from "../git/Git";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
-import type { BranchReplay, MergeCheckResult, PublishResult } from "./ManagedWorktrees";
+import type {
+  BranchReplay,
+  MergeAuthorization,
+  MergeCheckResult,
+  PublishResult,
+} from "./ManagedWorktrees";
 import { WorktreeCommands } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
 import { closedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
@@ -38,7 +43,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commands = yield* WorktreeCommands;
-  const { git, gitMutation, gitOptional, isAncestor } = repository;
+  const { git, gitMutation, gitOptional } = repository;
   /** Files that setup left untracked in a batch checkout, as patterns that `git clean` keeps. */
   const setupFiles = yield* Ref.make(new Map<string, ReadonlyArray<string>>());
 
@@ -67,6 +72,15 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       .filter(Boolean)
       .map((entry) => ({ unstaged: entry[1] !== " ", file: entry.slice(3) }));
   });
+  const stagedFiles = (cwd: string) =>
+    git(cwd, "diff", "--cached", "--name-only", "--no-renames", "-z").pipe(
+      Effect.map((output) => output.split("\0").filter(Boolean)),
+    );
+  /** Fails if Git cannot tell. `isAncestor` would say no, and Cake would undo a finished merge. */
+  const contains = (cwd: string, target: string, commit: string) =>
+    git(cwd, "rev-list", "--max-count=1", commit, `^${target}`).pipe(
+      Effect.map((missing) => !missing.trim()),
+    );
   const headBranch = (cwd: string) =>
     git(cwd, "rev-parse", "--abbrev-ref", "HEAD").pipe(Effect.map((value) => value.trim()));
   /** The index as `mode blob` by file, like the two sides of a change. */
@@ -236,32 +250,33 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
    * Undoes what an unfinished fast-forward wrote. Git writes the files, then the index, then moves
    * the branch. Only what is exactly the content of `commit` counts as Git's. A file with other
    * content is the user's: it stays, and only its index entry goes back. Something else in the
-   * index is what the user staged, and nothing is undone around it. The two-tree read-tree leaves
-   * all other staged, changed and untracked files alone, or refuses.
+   * index is what the user staged, and nothing is undone around it.
+   *
+   * The two-tree read-tree changes only what differs between its trees, and refuses if a file does
+   * not match the index. So the first tree is the current commit with nothing but Git's leftovers.
+   * It is made in the index of the batch checkout.
    */
   const undoFastForward = Effect.fn("MergeBatches.undoFastForward")(function* (
     root: string,
+    batch: string,
     branch: string,
     { from, commit }: MergePublication,
   ) {
-    const head = yield* headBranch(root);
-    if (head !== branch)
+    const checkedOut = yield* headBranch(root);
+    if (checkedOut !== branch)
       return yield* internalError(
-        `${root} is on ${head}. Switch it back to ${branch}, so that Cake can take back the unfinished merge.`,
+        `${root} is on ${checkedOut}. Switch it back to ${branch}, so that Cake can take back the unfinished merge.`,
       );
     const written = new Map(
-      (yield* changesBetween(root, from, commit)).map((change) => [change.file, change]),
+      (yield* changesBetween(root, from, commit)).map(({ file, after }) => [file, after]),
     );
-    const index = yield* indexEntries(root);
-    const staged = (yield* git(root, "diff", "--cached", "--name-only", "--no-renames", "-z"))
-      .split("\0")
-      .filter((file) => {
-        const change = written.get(file);
-        return change && ![change.before, change.after].includes(index.get(file));
-      });
-    if (staged.length)
+    const before = yield* indexEntries(root);
+    const own = (yield* stagedFiles(root)).filter(
+      (file) => written.has(file) && before.get(file) !== written.get(file),
+    );
+    if (own.length)
       return yield* internalError(
-        `${root} has staged changes in files of the unfinished merge: ${named(staged)}. Commit or unstage them, so that Cake can take back the rest.`,
+        `${root} has staged changes in files of the unfinished merge: ${named(own)}. Commit or unstage them, so that Cake can take back the rest.`,
       );
     yield* adoptWrittenFiles(root, from, commit);
     const edited = (yield* changedFiles(root)).flatMap(({ file, unstaged }) =>
@@ -269,8 +284,26 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     );
     if (edited.length)
       yield* gitMutation(root, "--literal-pathspecs", "reset", "-q", "HEAD", "--", ...edited);
+    const index = yield* indexEntries(root);
+    const leftovers = (yield* stagedFiles(root)).filter(
+      (file) => written.has(file) && index.get(file) === written.get(file),
+    );
+    if (!leftovers.length) return;
+    const head = yield* commitOf(root, "HEAD");
+    yield* gitMutation(batch, "read-tree", head);
+    for (const file of leftovers) {
+      const entry = written.get(file)?.replace(" ", ",");
+      yield* gitMutation(
+        batch,
+        "update-index",
+        ...(entry
+          ? ["--add", "--replace", "--cacheinfo", `${entry},${file}`]
+          : ["--force-remove", "--", file]),
+      );
+    }
+    const tree = (yield* gitMutation(batch, "write-tree")).trim();
     yield* gitOptional(root, ["update-index", "-q", "--refresh"]);
-    yield* gitMutation(root, "read-tree", "-m", "-u", commit, "HEAD");
+    yield* gitMutation(root, "read-tree", "-m", "-u", tree, head);
   });
   /**
    * Git refuses files it finds without an index entry for them, even the ones it wrote itself. An
@@ -307,15 +340,11 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     }
   });
   /**
-   * Moves the branch to the checked commit. Returns why it did not. Only the branch itself tells:
-   * a hook can fail after the merge, and a Git setting can make a merge succeed without moving it.
+   * Returns what Git refused. Only the branch tells whether it moved: a hook can fail after the
+   * merge, and a Git setting can make a merge succeed without moving it.
    */
-  const fastForward = Effect.fn("MergeBatches.fastForward")(function* (
-    root: string,
-    branch: string,
-    commit: string,
-  ) {
-    const result = yield* gitMutation(
+  const fastForward = (root: string, commit: string) =>
+    gitMutation(
       root,
       "merge",
       "--ff-only",
@@ -323,12 +352,10 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       "--no-autostash",
       "--no-overwrite-ignore",
       commit,
-    ).pipe(Effect.result);
-    if (yield* isAncestor(root, commit, `refs/heads/${branch}`)) return undefined;
-    return result._tag === "Failure"
-      ? messageOf(result.failure)
-      : `Git reported success, but ${branch} is not at ${commit.slice(0, 12)}.`;
-  });
+    ).pipe(
+      Effect.as(undefined),
+      Effect.catch((error) => Effect.succeed(messageOf(error))),
+    );
 
   /** Same admission and locks as every other landing in the repository. */
   const admitted = <A>(
@@ -363,7 +390,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   const publish = Effect.fn("MergeBatches.publish")(function* (
     batchPath: string,
     { from, commit, members }: MergePublication,
-    authorize: Effect.Effect<boolean, unknown>,
+    authorization: MergeAuthorization,
   ): Effect.fn.Return<PublishResult, unknown> {
     const record = yield* find(batchPath);
     return yield* admitted(
@@ -407,38 +434,41 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
               detail: `The batch changes files that are not committed in ${target.path}: ${named(files)}. Commit them or move them away, and the batch merges.`,
             };
         }
-        return yield* Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
+        const transition = Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
           if (commit !== from) yield* setPublishing(batchPath, publication);
           // Last, because a session, a setting or the target can change while Cake reads and saves.
           const unchanged =
             (yield* targetOf(record)).commit === from &&
             (commit === from || (yield* headBranch(target.path)) === target.branch) &&
-            (yield* authorize);
+            (yield* authorization.stands);
           if (!unchanged) {
             if (commit !== from) yield* setPublishing(batchPath, undefined);
             return { outcome: "changed" };
           }
-          const problem =
-            commit === from ? undefined : yield* fastForward(target.path, target.branch, commit);
-          if (problem !== undefined) {
-            yield* undoFastForward(target.path, target.branch, publication);
-            yield* setPublishing(batchPath, undefined);
-            return {
-              outcome: "blocked",
-              summary: "Waiting for the main checkout",
-              detail: `Git could not merge into ${target.path}: ${problem}`,
-            };
+          const refused = commit === from ? undefined : yield* fastForward(target.path, commit);
+          const reached = (yield* targetOf(record)).commit;
+          if (reached === commit) {
+            yield* writeReceipts(batchPath, publication);
+            return { outcome: "landed" };
           }
-          yield* writeReceipts(batchPath, publication);
-          return { outcome: "landed" };
-        }).pipe(Effect.uninterruptible);
+          if (yield* contains(target.path, reached, commit)) return { outcome: "unconfirmed" };
+          yield* undoFastForward(target.path, cwdOf(record), target.branch, publication);
+          yield* setPublishing(batchPath, undefined);
+          return {
+            outcome: "blocked",
+            summary: "Waiting for the main checkout",
+            detail: `Git could not merge into ${target.path}: ${refused ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
+          };
+        });
+        return yield* authorization.whileSwitchHeld(transition.pipe(Effect.uninterruptible));
       }),
     );
   });
 
+  /** The user may have committed on top since, so here the target only has to contain the merge. */
   const recover = Effect.fn("MergeBatches.recover")(function* (
     batchPath: string,
-    authorize: Effect.Effect<boolean, unknown>,
+    authorization: MergeAuthorization,
   ) {
     const record = yield* find(batchPath);
     const publication = record.mergeBatch?.publishing;
@@ -449,15 +479,20 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       Effect.gen(function* () {
         const { from, commit } = publication;
         const target = yield* targetOf(record);
-        const onBranch = (yield* headBranch(target.path)) === target.branch;
-        let landed = yield* isAncestor(target.path, commit, target.commit);
-        if (!landed && onBranch && target.commit === from) {
+        if (yield* contains(target.path, target.commit, commit))
+          return yield* writeReceipts(batchPath, publication);
+        if (target.commit === from && (yield* headBranch(target.path)) === target.branch) {
           yield* adoptWrittenFiles(target.path, from, commit);
-          if (yield* authorize)
-            landed = (yield* fastForward(target.path, target.branch, commit)) === undefined;
+          const finish = Effect.gen(function* () {
+            if (!(yield* authorization.stands)) return false;
+            yield* fastForward(target.path, commit);
+            const landed = yield* contains(target.path, `refs/heads/${target.branch}`, commit);
+            if (landed) yield* writeReceipts(batchPath, publication);
+            return landed;
+          });
+          if (yield* authorization.whileSwitchHeld(finish)) return;
         }
-        if (landed) return yield* writeReceipts(batchPath, publication);
-        yield* undoFastForward(target.path, target.branch, publication);
+        yield* undoFastForward(target.path, cwdOf(record), target.branch, publication);
         yield* setPublishing(batchPath, undefined);
       }).pipe(Effect.uninterruptible),
     );
