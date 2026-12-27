@@ -3,7 +3,7 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { SessionCatalogUpdate } from "../../contracts/application/catalog-data";
 import { ProjectSessionSignalsUpdate } from "../../contracts/project-sessions/project-session-signals";
-import { TurnId } from "../../contracts/conversations/conversation-data";
+import { SessionChatConfiguration, TurnId } from "../../contracts/conversations/conversation-data";
 import {
   ProjectSessionResolutionDomainFailure,
   WorkingDirectoryResolutionResult,
@@ -107,6 +107,14 @@ export const ProjectSessionRpc = RpcGroup.make(
         Schema.isMaxLength(SESSION_TITLE_MAX_LENGTH),
       ),
     },
+    error: ProjectSessionError,
+  }),
+  Rpc.make("projectSessions.handoff", {
+    payload: {
+      sessionId: ProjectSessionTarget.fields.sessionId,
+      configuration: SessionChatConfiguration,
+    },
+    success: Schema.Struct({ sessionId: Schema.String }),
     error: ProjectSessionError,
   }),
   Rpc.make("projectSessions.fork", {

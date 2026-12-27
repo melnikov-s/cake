@@ -160,6 +160,7 @@ const deliveries = {
   "projectSessions.dispatchExtensionCompanionAction": "action",
   "projectSessions.fork": "action",
   "projectSessions.getChangelog": "read",
+  "projectSessions.handoff": "action",
   "projectSessions.inspect": "read",
   "projectSessions.lookup": "read",
   "projectSessions.navigate": "action",

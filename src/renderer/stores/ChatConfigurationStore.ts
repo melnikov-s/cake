@@ -21,6 +21,8 @@ export interface ChatConfigurationStoreProps {
   session(): Conversation | undefined;
   integration?(): string | undefined;
   allowIntegrationSelection?: boolean;
+  canHandoff?(): boolean;
+  handoff?(configuration: ChatConfiguration): Promise<void>;
   /** Another model or integration starts with the next message, so any can be chosen at any time.
    * Cake keeps the queue. */
   permanentChat?: boolean;
@@ -60,6 +62,60 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   workToStop: BackgroundWork | undefined;
   private repeatSwitch: (() => Promise<boolean>) | undefined;
   private fastModeOverride: boolean | undefined;
+  choosingHandoff = false;
+  pendingHandoff: ChatConfiguration | undefined;
+
+  @computed
+  get canHandoff() {
+    return !this.deferred && Boolean(this.props.canHandoff?.()) && !this.activeOperations.length;
+  }
+
+  isHandoffTarget(integration = "pi") {
+    if (integration === this.integration) return false;
+    if (integration === "pi") return true;
+    const entry = this.catalog.integrations.available(integration);
+    return Boolean(entry && !entry.capabilities?.remoteWorkspace);
+  }
+
+  @computed
+  get offersHandoff() {
+    return (
+      this.canHandoff &&
+      (this.integration !== "pi" ||
+        this.catalog.integrations.selectable.some(({ id }) => this.isHandoffTarget(id)))
+    );
+  }
+
+  chooseHandoff() {
+    if (!this.offersHandoff) return;
+    this.browser.show("");
+    void this.catalog.ensureLoaded();
+    this.choosingHandoff = true;
+  }
+
+  cancelHandoff() {
+    this.choosingHandoff = false;
+    this.pendingHandoff = undefined;
+  }
+
+  requestHandoff(configuration: ChatConfiguration) {
+    this.choosingHandoff = false;
+    if (this.canHandoff && this.isHandoffTarget(configuration.integration))
+      this.pendingHandoff = configuration;
+    else this.reportError(new Error("This handoff is no longer available."));
+  }
+
+  async confirmHandoff() {
+    const next = this.pendingHandoff;
+    this.cancelHandoff();
+    if (!next || !this.props.handoff) return;
+    if (!this.canHandoff || !this.isHandoffTarget(next.integration)) {
+      this.reportError(new Error("This handoff is no longer available."));
+      return;
+    }
+    const handoff = this.props.handoff;
+    await this.run(() => handoff(next));
+  }
 
   get catalog() {
     return ModelCatalogContext.consume(this)!;

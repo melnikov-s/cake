@@ -101,6 +101,17 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
       model: this.props.sessionModel(target.sessionId, target.workspacePath),
       isForkPreview: () => this.isForkPreview(target.sessionId),
       integration: () => this.props.catalog?.find(target.sessionId)?.integration,
+      canHandoff: () => {
+        const summary = this.props.catalog?.find(target.sessionId);
+        return Boolean(
+          summary &&
+          !summary.pending &&
+          !summary.running &&
+          !summary.resolved &&
+          !this.props.catalog?.integrationUnavailable(target.sessionId) &&
+          (!summary.handoff || summary.handoff.currentSessionId === target.sessionId),
+        );
+      },
       remoteWorkspace: () => this.props.catalog?.find(target.sessionId)?.remoteWorkspace === true,
       discussionCatalog: this.props.discussionCatalog(target.sessionId),
       subagentCatalog: this.props.subagentCatalog(target.sessionId),

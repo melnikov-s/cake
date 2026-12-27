@@ -1,17 +1,27 @@
+import { useEffect } from "react";
+import { observer } from "r-state-tree/react";
+import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
+import { Button } from "./ui/button";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { Message, MessageLabel } from "@/components/ai-elements/message";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { SourceLocation } from "../../contracts/editor/source-location";
 
-export function CompactionMessage({
+export const CompactionMessage = observer(function CompactionMessage({
+  configuration,
   part,
   plainText,
   onOpenSourceLocation,
 }: {
+  configuration?: ChatConfigurationStore;
   part: Extract<UiPart, { kind: "compaction" }>;
   plainText?: boolean;
   onOpenSourceLocation?(location: SourceLocation): void;
 }) {
+  const discover = configuration?.canHandoff && !configuration.catalog.integrations.loaded;
+  useEffect(() => {
+    if (discover) void configuration?.catalog.integrations.ensureLoaded();
+  }, [configuration, discover]);
   return (
     <Message className="mx-auto w-full max-w-2xl">
       <MessageLabel>Cake</MessageLabel>
@@ -30,6 +40,16 @@ export function CompactionMessage({
           )}
         </div>
       </details>
+      {configuration?.offersHandoff && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="self-start text-xs text-accent"
+          onClick={() => configuration.chooseHandoff()}
+        >
+          Hand off to another integration…
+        </Button>
+      )}
     </Message>
   );
-}
+});

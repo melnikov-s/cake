@@ -9,6 +9,7 @@ import { effortSummary, optionText } from "../lib/model-settings";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
 import { ModelIntegrationFilter } from "./model-integration-filter";
 import { ModelPicker, modelChipClassName } from "./model-picker";
+import { Button } from "./ui/button";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
 
 type OptionFields = ModelOption["options"];
@@ -176,8 +177,59 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   useEffect(() => {
     if (checkEffort) void configuration.catalog.ensureLoaded();
   }, [checkEffort, configuration]);
+  if (configuration.choosingHandoff) {
+    const targets = configuration.browser;
+    return (
+      <ModelPicker
+        key="handoff"
+        open
+        onOpenChange={(open) => {
+          if (!open) configuration.cancelHandoff();
+        }}
+        className={className}
+        placeholder="Hand off…"
+        ariaLabel="Choose a handoff model"
+        integrationChoice={() => (
+          <strong className="text-xs">Hand off to another integration</strong>
+        )}
+        owner={targets.ownerOf}
+        loading={targets.loading}
+        groups={() =>
+          targets.groups.filter((group) =>
+            configuration.isHandoffTarget("integration" in group ? group.integration : "pi"),
+          )
+        }
+        presets={targets.presets.filter((preset) =>
+          configuration.isHandoffTarget(preset.integration),
+        )}
+        error={configuration.catalog.error?.message}
+        onSelect={(next) => configuration.requestHandoff(next)}
+        onSelectPreset={({ id, name: _name, promptFile, ...next }) =>
+          configuration.requestHandoff({
+            ...next,
+            preset: { id, ...(promptFile ? { promptFile } : null) },
+          })
+        }
+      />
+    );
+  }
+  const handoff = configuration.offersHandoff && (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="shrink-0 text-xs text-accent"
+      onClick={() => configuration.chooseHandoff()}
+    >
+      Hand off…
+    </Button>
+  );
   if (!configuration.canConfigure)
-    return <ReadOnlyConfigurationChip configuration={configuration} />;
+    return (
+      <>
+        <ReadOnlyConfigurationChip configuration={configuration} />
+        {handoff}
+      </>
+    );
   const modelName =
     status ??
     (effectiveConfiguration?.provider === selectedModel?.provider &&
@@ -214,6 +266,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="shrink-0 text-muted-foreground">Session integration</span>
             <strong className="truncate font-medium">{owner}</strong>
+            {handoff}
           </div>
         ) : null
       }

@@ -57,6 +57,7 @@ export interface ProjectSessionStoreProps extends SessionTarget {
   isActive(): boolean;
   isForkPreview?(): boolean;
   integration?(): string | undefined;
+  canHandoff?(): boolean;
   /** Catalog summary evidence, available before the session opens. */
   remoteWorkspace?(): boolean;
   worktreeOperation: WorktreeStoreProps["operation"];
@@ -601,6 +602,23 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         deferredNewSession: () => pending.isTemporary(this.sessionId),
         integration: this.props.integration,
         allowIntegrationSelection: true,
+        canHandoff: () =>
+          Boolean(
+            this.props.canHandoff?.() &&
+            !this.isForkPreview &&
+            !this.remoteWorkspace &&
+            !this.props.familyId() &&
+            !this.isStreaming &&
+            !this.model.activeTurnIds.length &&
+            !this.conversationSessionStore.chatStore.queuedPrompts.length,
+          ),
+        handoff: async (configuration) => {
+          const { sessionId } = await this.client.projectSessions.handoff(
+            { sessionId: this.sessionId, configuration },
+            { signal: this.signal },
+          );
+          if (!this.signal.aborted && this.selected) await this.navigation.openSession(sessionId);
+        },
         effectiveConfiguration: () => creation.request(this.sessionId)?.configuration,
         needsModelSelection: () => creation.request(this.sessionId)?.needsModelSelection ?? false,
         modelProblem: () => creation.request(this.sessionId)?.modelProblem,

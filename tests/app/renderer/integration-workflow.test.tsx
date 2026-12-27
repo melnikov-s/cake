@@ -306,6 +306,105 @@ describe("Integration settings and project sessions", () => {
     ]);
   });
 
+  it("confirms a linked handoff from the picker or compaction without reconfiguring the original", async () => {
+    const handoff = vi.fn<Client["projectSessions"]["handoff"]>(async () => ({
+      sessionId: "bound",
+    }));
+    const open = vi.fn<Client["projectSessions"]["open"]>(async () => undefined);
+    const apply = vi.fn<Client["sessionChats"]["applyConfiguration"]>();
+    using f = renderChatSurface({
+      snapshot: {
+        ...configurationSnapshot(chatSessionId, [base]),
+        parts: [{ id: "compact", kind: "compaction", summary: "Earlier work", tokensBefore: 5000 }],
+      },
+      client: {
+        projectSessions: { handoff, open, lookup: async () => bound },
+        sessionChats: { applyConfiguration: apply },
+        integrationPlugins: { list },
+        models: { list: async () => [base, model] },
+      },
+    });
+    const { user } = f;
+    act(() =>
+      f.root.settingsStore.applyApplicationState(1, {
+        ...defaultApplicationState(),
+        modelPresets: [localPreset, preset],
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Hand off to another integration…" }),
+    );
+    await user.click(await screen.findByText(preset.name));
+    const confirm = () => screen.getByRole("alertdialog", { name: "Hand off to Scripted?" });
+    await user.click(within(confirm()).getByRole("button", { name: "Cancel" }));
+    expect(handoff).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    await user.click(screen.getByRole("button", { name: "Hand off…" }));
+    expect(screen.queryByText(localPreset.name)).toBeNull();
+    expect(screen.queryByRole("region", { name: "OpenAI" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Scripted model/ }));
+    await user.selectOptions(screen.getByLabelText("Tone"), "long");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(handoff).not.toHaveBeenCalled();
+    await user.click(within(confirm()).getByRole("button", { name: "Hand off" }));
+    expect(handoff).toHaveBeenCalledWith(
+      {
+        sessionId: chatSessionId,
+        configuration: {
+          integration: plugin.id,
+          provider: base.provider,
+          modelId: base.id,
+          options: { tone: "long" },
+          thinkingLevel: "off",
+          fastMode: false,
+        },
+      },
+      expect.anything(),
+    );
+    expect(apply).not.toHaveBeenCalled();
+    await waitFor(() => expect(f.root.projectWorkbenchStore.activeSessionId).toBe("bound"));
+  });
+
+  it("offers a fixed local agent a handoff to Pi only when idle, and surfaces rejection", async () => {
+    const handoff = vi
+      .fn<Client["projectSessions"]["handoff"]>()
+      .mockRejectedValue(new Error("Queued messages must finish first"));
+    const remote = {
+      id: "remote",
+      name: "Remote",
+      builtin: false,
+      capabilities: { remoteWorkspace: true },
+    };
+    using f = renderChatSurface({
+      snapshot: {
+        ...configurationSnapshot(chatSessionId, [model]),
+        integration: plugin.id,
+        integrationCapabilities: plugin.capabilities,
+        streaming: true,
+      },
+      client: {
+        projectSessions: { handoff },
+        integrationPlugins: { list: async () => [pi, plugin, remote] },
+        models: { list: async () => [base, model] },
+      },
+    });
+    const { user } = f;
+    expect(screen.queryByRole("button", { name: "Hand off…" })).toBeNull();
+    f.publish([]);
+    await user.click(screen.getByRole("button", { name: "Hand off…" }));
+    const group = await screen.findByRole("region", { name: "OpenAI" });
+    expect(screen.queryByRole("region", { name: remote.name })).toBeNull();
+    expect(screen.queryByRole("region", { name: plugin.name })).toBeNull();
+    await user.click(within(group).getByRole("button", { name: /^GPT-5/ }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    const confirm = screen.getByRole("alertdialog", { name: "Hand off to Pi?" });
+    await user.click(within(confirm).getByRole("button", { name: "Hand off" }));
+    expect(await screen.findByText("Queued messages must finish first")).toBeTruthy();
+    expect(f.root.projectWorkbenchStore.activeSessionId).toBe(chatSessionId);
+    expect(handoff).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["draft", "bound"])(
     "shows owner UI only while custom integrations are installed for an ordinary Pi %s",
     async (kind) => {

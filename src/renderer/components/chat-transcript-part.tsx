@@ -470,6 +470,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
   if (part.kind === "compaction")
     return (
       <CompactionMessage
+        configuration={behavior.store.composerConfiguration}
         part={part}
         plainText={behavior.plainText}
         onOpenSourceLocation={behavior.openSourceLocation}

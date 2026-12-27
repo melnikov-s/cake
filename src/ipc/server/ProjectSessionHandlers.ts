@@ -8,6 +8,7 @@ import * as projects from "../../domain/projects/projects";
 import { observeSignals } from "../../domain/project-sessions/projectSessionSignals";
 import * as projectSessionMetadata from "../../domain/project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../../domain/project-sessions/projectSessionOperations";
+import { handoff } from "../../domain/project-sessions/sessionHandoff";
 import * as projectSessionContinuations from "../../domain/project-sessions/projectSessionContinuations";
 import * as projectSessionUserLifecycle from "../../domain/project-sessions/projectSessionUserLifecycle";
 import * as projectSessionLifecycle from "../../domain/project-sessions/projectSessionLifecycle";
@@ -121,6 +122,7 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
     projectSessionOperations.setPurpose(target, purpose, { kind: "user" }).pipe(Effect.asVoid),
   "projectSessions.rename": ({ name, onlyIfUnnamed, ...target }) =>
     projectSessionOperations.rename(target, name, onlyIfUnnamed),
+  "projectSessions.handoff": (input) => handoff(input),
   "projectSessions.fork": ({ entryId, destinationWorkingDirectory, resolveSource, ...target }) => {
     const input: Parameters<typeof projectSessionContinuations.fork>[0] = { target, entryId };
     if (destinationWorkingDirectory !== undefined)
