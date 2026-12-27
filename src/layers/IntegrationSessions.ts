@@ -399,6 +399,33 @@ export const IntegrationSessionsLive = Layer.effect(
       reloadAll: native.reloadAll,
       reloadCakeChatContext: native.reloadCakeChatContext,
       forgetRecovery: native.forgetRecovery,
+      rollbackUnacceptedStart: Effect.fn("Integrations.rollbackUnacceptedStart")(
+        function* (sessionId: string) {
+          const binding = yield* storage.get(sessionId);
+          if (!binding) return;
+          const journal = yield* recovery.get(sessionId);
+          if (
+            live.has(sessionId) ||
+            closing.has(sessionId) ||
+            (journal &&
+              (journal.integration !== binding.integration ||
+                journal.state !== "complete" ||
+                journal.inputs.length ||
+                journal.background ||
+                journal.lastCompletedAt !== undefined ||
+                journal.withdrawnInputs?.length))
+          )
+            return yield* runtimeError(
+              "rollbackUnacceptedStart",
+              "Session still has an owner or accepted work",
+            );
+          // Rejection leaves an empty restart journal. A different integration cannot
+          // record inputs while that file still names the previous owner.
+          if (journal) yield* recovery.remove(sessionId);
+          yield* storage.rollbackUnacceptedStart(binding);
+        },
+        Effect.mapError((error) => runtimeError("rollbackUnacceptedStart", error)),
+      ),
       prepareResolution: Effect.fn("Integrations.prepareResolution")(function* (targets) {
         const pi: Target[] = [];
         const owners: { target: Target; session: OpenSession; live: boolean }[] = [];

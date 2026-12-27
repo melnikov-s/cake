@@ -127,6 +127,10 @@ export class SessionBindingStorage extends Context.Service<
       sessionId: string,
       change: { readonly from: string; readonly to: string },
     ) => Effect.Effect<void, SessionBindingError>;
+    /** Undo only the unchanged binding of a rejected first start, not a session deletion. */
+    readonly rollbackUnacceptedStart: (
+      binding: SessionBinding,
+    ) => Effect.Effect<void, SessionBindingError>;
     readonly markDeleted: (sessionId: string) => Effect.Effect<void, SessionBindingError>;
   }
 >()("cake/services/storage/SessionBindingStorage") {}
@@ -370,6 +374,27 @@ export const makeSessionBindingStorageLive = (stateDirectory: string) =>
         bindUnique,
         updateMetadata: (sessionId, patch) => update(sessionId, patch, false),
         replaceNativeRef,
+        rollbackUnacceptedStart: Effect.fn("SessionBindingStorage.rollbackUnacceptedStart")(
+          function* (binding: SessionBinding) {
+            const { sessionId } = binding;
+            if (
+              (yield* get(sessionId)) !== binding ||
+              binding.deleted ||
+              binding.integration === "pi" ||
+              binding.fork ||
+              binding.handoffFrom ||
+              binding.pendingTurns?.length ||
+              binding.withdrawnInputs?.length ||
+              binding.messageCount
+            )
+              return yield* new SessionBindingError({
+                operation: "rollbackUnacceptedStart",
+                message: `Cannot release an established or changed session binding for ${sessionId}`,
+              });
+            yield* records.remove(sessionId);
+          },
+          writes.withPermit,
+        ),
         // Keep the ID reserved. Deletion must never make a named session look like legacy Pi.
         markDeleted: (sessionId) => update(sessionId, {}, true),
       });

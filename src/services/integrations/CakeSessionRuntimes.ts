@@ -78,6 +78,8 @@ export class SessionRuntimeError extends Schema.TaggedError<SessionRuntimeError>
     operation: Schema.String,
     message: Schema.String,
     reason: Schema.optionalKey(Schema.Literals(["resolution-blocked", "stopped-subagent-parent"])),
+    /** A failed send that cannot be treated as a rejection or retried automatically. */
+    acceptanceUnknown: Schema.optionalKey(Schema.Boolean),
     ...sharedRunField,
   },
 ) {}
@@ -481,6 +483,11 @@ export class CakeSessionRuntimes extends Context.Service<
       target: SessionRuntimeTarget,
       options?: Pick<WorkspacePiSessionPreviewOptions, "sessionFile">,
     ) => Effect.Effect<SessionContextMetadata | undefined, SessionRuntimeError>;
+    /** Only after a serialized first start with no previous owner definitely failed
+     * and its acquisition scope has closed. Never deletes an integration's native data. */
+    readonly rollbackUnacceptedStart?: (
+      sessionId: string,
+    ) => Effect.Effect<void, SessionRuntimeError>;
     readonly acquire: (
       options: CakeSessionRuntimeAcquireOptions,
     ) => Effect.Effect<CakeSessionHandle, SessionRuntimeError, Scope.Scope>;

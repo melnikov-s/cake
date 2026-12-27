@@ -1246,6 +1246,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     const sender = parseCrossSessionMessage(text)?.metadata.sender.sessionId;
     const lease = yield* Scope.make();
     let accepted = false;
+    let acceptanceUnknown = false;
     // Once the integration has the input, nothing may cancel what Cake records about it.
     const admit = Effect.uninterruptibleMask(
       Effect.fnUntraced(function* (restore) {
@@ -1284,12 +1285,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           journalInput(input).pipe(Effect.mapError((e) => runtimeError("journal", e))),
         );
         yield* recordSource(input);
+        // A bad acknowledgement or an unavailable receipt does not prove rejection.
+        acceptanceUnknown = true;
         const response = yield* accept(restore).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               const receipt = yield* checkReceipt();
-              if (receipt !== "consumed" && receipt !== "pending")
+              if (receipt !== "consumed" && receipt !== "pending") {
+                acceptanceUnknown = false;
                 return yield* Effect.failCause(cause);
+              }
               return turnId;
             }),
           ),
@@ -1344,7 +1349,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             })
           : Effect.void,
       ),
-      Effect.mapError((e) => runtimeError("admit", e)),
+      Effect.mapError((e) => {
+        const error = runtimeError("admit", e);
+        return acceptanceUnknown
+          ? new SessionRuntimeError({ ...error, message: error.message, acceptanceUnknown: true })
+          : error;
+      }),
     );
     return turnId;
   });
