@@ -332,15 +332,13 @@ try {
         const body = server.assistantRequests.at(-1) ?? "";
         assert.match(body, /Scripted answer: Remember the lilac door/);
         assert.match(body, /sessions.handoffs/);
-        yield* sessions
-          .currentStatus({ ...location, sessionId: current })
-          .pipe(
-            Effect.repeat({
-              schedule: Schedule.spaced("50 millis"),
-              until: (s) => !s?.streaming && !s?.writing && !s?.pending,
-            }),
-            Effect.timeout("5 seconds"),
-          );
+        yield* sessions.currentStatus({ ...location, sessionId: current }).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("50 millis"),
+            until: (s) => !s?.streaming && !s?.writing && !s?.pending,
+          }),
+          Effect.timeout("5 seconds"),
+        );
         const last = yield* handoff({ sessionId: current, configuration: scripted });
         assert.equal((yield* lookup({ sessionId })).handoff?.currentSessionId, last.sessionId);
         const options = yield* acquireOptions({ location, ...last, newSession: false });
