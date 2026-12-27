@@ -2,10 +2,14 @@ import { Store } from "r-state-tree";
 import {
   decodeDesktopSharingInput,
   decodeDesktopSharingPreferences,
-  type DesktopSharingInput,
   type DesktopSharingPreferences,
   type DesktopSharingState,
 } from "../../contracts/desktop/desktop-sharing-data";
+import {
+  requiresSignIn,
+  signInRisk,
+  type SignInRisk,
+} from "../../contracts/desktop/sign-in-protection";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 
@@ -22,6 +26,14 @@ export class DesktopSharingSettingsStore extends Store {
   busy = false;
   saving = false;
   error: string | undefined;
+  /** What the owner is asked to confirm, with the exact settings it applies to. */
+  confirming:
+    | {
+        readonly risk: SignInRisk;
+        readonly action: "save" | "enable";
+        readonly preferences: DesktopSharingPreferences;
+      }
+    | undefined;
   private editRevision = 0;
   private pendingSaves = 0;
   private dirty = false;
@@ -40,6 +52,9 @@ export class DesktopSharingSettingsStore extends Store {
   }
   get enabled() {
     return this.state?.status === "serving";
+  }
+  get withoutSignIn() {
+    return this.enabled && !!this.state && !requiresSignIn(this.state.preferences);
   }
   /** Only advertise a URL another device can use; the listener URL stays main-owned. */
   get qrUrl() {
@@ -109,7 +124,29 @@ export class DesktopSharingSettingsStore extends Store {
       this.error = draft.failure.message;
       return;
     }
-    await this.savePreferences();
+    if (!this.askOwner("save", draft.success)) await this.savePreferences();
+  }
+  /** The owner's own switch: asks first when it would let more people in. */
+  async toggle(enabled: boolean) {
+    if (this.pending) return;
+    const draft = enabled ? this.draft() : undefined;
+    if (draft?._tag === "Success" && this.askOwner("enable", draft.success)) return;
+    await this.configure(enabled);
+  }
+  private askOwner(action: "save" | "enable", preferences: DesktopSharingPreferences) {
+    const risk = this.state && signInRisk(this.state.preferences, preferences, action);
+    this.confirming = risk && { risk, action, preferences };
+    return risk !== undefined;
+  }
+  cancelConfirmation() {
+    this.confirming = undefined;
+  }
+  async confirm() {
+    const confirmed = this.confirming;
+    if (!confirmed || this.pending) return;
+    this.confirming = undefined;
+    if (confirmed.action === "enable") await this.configure(true, confirmed.preferences, true);
+    else await this.savePreferences(confirmed.preferences);
   }
   private draft() {
     const preferences: DesktopSharingPreferences = {
@@ -135,12 +172,14 @@ export class DesktopSharingSettingsStore extends Store {
     }
     return decodeDesktopSharingPreferences(preferences);
   }
-  private async savePreferences() {
+  private async savePreferences(confirmed?: DesktopSharingPreferences) {
     const edit = ++this.editRevision;
     this.dirty = true;
     const draft = this.draft();
-    if (draft._tag === "Failure") return; // Incomplete/invalid text is a draft, not a committed setting.
-    const preferences = draft.success;
+    // Incomplete text, or a change to who may sign in, is a draft until the owner saves it.
+    const preferences = confirmed ?? (draft._tag === "Success" ? draft.success : undefined);
+    if (!preferences) return;
+    if (!confirmed && this.state && signInRisk(this.state.preferences, preferences, "save")) return;
     ++this.pendingSaves;
     this.saving = true;
     this.error = undefined;
@@ -148,7 +187,7 @@ export class DesktopSharingSettingsStore extends Store {
       // Dispatch immediately, without a renderer debounce/queue that could be lost on close.
       // Main serializes and finishes accepted writes independently of request cancellation.
       const state = await ClientContext.consume(this)!.desktopSharing.updatePreferences(
-        preferences,
+        { ...preferences, ...(confirmed ? { ownerConfirmed: true } : null) },
         { signal: this.signal },
       );
       if (!this.signal.aborted && edit === this.editRevision) {
@@ -164,7 +203,11 @@ export class DesktopSharingSettingsStore extends Store {
       if (!this.signal.aborted) this.saving = this.pendingSaves > 0;
     }
   }
-  async configure(enabled: boolean, preferences?: DesktopSharingPreferences) {
+  async configure(
+    enabled: boolean,
+    preferences?: DesktopSharingPreferences,
+    ownerConfirmed = false,
+  ) {
     if (this.pending) return;
     if (preferences) this.hydrate(preferences);
     ++this.editRevision;
@@ -179,12 +222,12 @@ export class DesktopSharingSettingsStore extends Store {
       const preferences = draft?._tag === "Success" ? draft.success : this.state?.preferences;
       if (!preferences)
         throw new Error("Complete the connection and Google sign-in settings first.");
-      const input: DesktopSharingInput = { ...preferences, enabled };
-      const decoded = decodeDesktopSharingInput(input);
+      const decoded = decodeDesktopSharingInput({ ...preferences, enabled });
       if (decoded._tag === "Failure") throw new Error(decoded.failure.message);
-      const state = await ClientContext.consume(this)!.desktopSharing.configure(decoded.success, {
-        signal: this.signal,
-      });
+      const state = await ClientContext.consume(this)!.desktopSharing.configure(
+        { ...decoded.success, ...(ownerConfirmed ? { ownerConfirmed } : null) },
+        { signal: this.signal },
+      );
       if (!this.signal.aborted) {
         this.state = state;
         this.dirty = false;

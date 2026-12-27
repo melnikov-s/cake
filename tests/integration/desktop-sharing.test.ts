@@ -41,6 +41,7 @@ import { RendererRequestCoordinator } from "../../src/services/renderer-requests
 import { ClientEvents } from "../../src/services/clients/ClientEvents";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { connectClient, rawClient } from "./fixtures/network-client";
+import { servedFrom } from "./fixtures/https-proxy";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { cakeBuildId } from "../../src/ipc/protocol/BackendConnectionRpc";
 const native = vi.hoisted(() => ({
@@ -178,7 +179,11 @@ it.live(
           allowedEmails: ["owner@gmail.com", "guest@gmail.com"],
         },
       };
-      const serving = yield* sharing.configure({ ...preferences, enabled: true });
+      const serving = yield* sharing.configure({
+        ...preferences,
+        enabled: true,
+        ownerConfirmed: true,
+      });
       expect(Schema.decodeUnknownSync(DesktopSharingState)(serving)).toEqual(serving);
       expect(serving.status).toBe("serving");
       expect(serving.editorPort).toBeUndefined();
@@ -200,7 +205,7 @@ it.live(
 );
 
 it.live(
-  "queued preference writes survive cancellation and a failed save cannot keep sharing enabled",
+  "queued preference writes survive cancellation and an unwritable disk cannot keep sharing enabled",
   () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
@@ -245,10 +250,7 @@ it.live(
       });
       yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
       failWrites = true;
-      const failure = yield* sharing
-        .configure({ enabled: false, bind: "127.0.0.1", port: 0 })
-        .pipe(Effect.flip);
-      expect(failure.message).toContain("Could not save");
+      yield* sharing.configure({ enabled: false, bind: "127.0.0.1", port: 0 });
       expect(sharing.keepsProcessAlive()).toBe(false);
       expect(yield* sharing.changes().pipe(Stream.runHead)).toMatchObject({
         value: { status: "disabled" },
@@ -271,7 +273,11 @@ it.live(
         status: "disabled",
         preferences,
       });
-      const serving = yield* sharing.configure({ ...preferences, enabled: true });
+      const serving = yield* sharing.configure({
+        ...preferences,
+        enabled: true,
+        ownerConfirmed: true,
+      });
       expect(serving.port).toBeGreaterThan(0);
       expect(serving.preferences.port).toBe(0);
       const disabled = yield* sharing.configure({ ...preferences, enabled: false });
@@ -712,6 +718,7 @@ it.live(
         bind: "127.0.0.1",
         port: 0,
         publicOrigin,
+        ownerConfirmed: true,
       });
       expect(state).toMatchObject({
         status: "serving",
@@ -726,7 +733,7 @@ it.live(
               hostname: "127.0.0.1",
               port: state.port,
               path: "/",
-              headers,
+              headers: { ...servedFrom, ...headers },
             },
             (response) => {
               response.resume();
@@ -751,7 +758,7 @@ it.live(
         }),
       ).toBe(403);
       const socket = yield* rawClient(`ws://127.0.0.1:${state.port}/rpc`, {
-        headers: { Host: host },
+        headers: { Host: host, ...servedFrom },
         origin: publicOrigin,
       });
       socket.ws.send(JSON.stringify({ _tag: "Ping" }));

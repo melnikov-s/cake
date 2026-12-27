@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { chromium, expect, test, type Page } from "@playwright/test";
@@ -277,6 +277,10 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
     await accounts.fill("owner@gmail.com\nguest@gmail.com");
     await expect(accounts).toHaveValue("owner@gmail.com\nguest@gmail.com");
     await page.getByRole("button", { name: "Save allowed accounts" }).click();
+    const approval = page.getByRole("alertdialog");
+    await expect(approval.getByRole("listitem")).toHaveText(["owner@gmail.com", "guest@gmail.com"]);
+    await approval.getByRole("button", { name: "Give full access", exact: true }).click();
+    await expect(approval).toBeHidden();
     await page.getByRole("switch", { name: "Enable browser sharing" }).click();
     await expect(page.getByRole("switch", { name: "Enable browser sharing" })).toBeChecked();
     await expect(page.getByRole("textbox", { name: "Remote access URL" })).toHaveValue(
@@ -307,8 +311,42 @@ test("Google remote access saves approved accounts and renders a URL-only QR cod
     await page.getByRole("button", { name: "Save allowed accounts" }).click();
     await expect(accounts).toHaveValue("owner@gmail.com");
     await expect(page.getByRole("switch", { name: "Enable browser sharing" })).toBeChecked();
-    await page.getByRole("switch", { name: "Enable browser sharing" }).click();
-    await expect(page.getByRole("switch", { name: "Enable browser sharing" })).not.toBeChecked();
+    const toggle = page.getByRole("switch", { name: "Enable browser sharing" });
+    const status = (headers: Record<string, string>) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        httpRequest(
+          {
+            hostname: "127.0.0.1",
+            port: address.port,
+            headers: { Host: "laptop.tailnet.ts.net", ...headers },
+          },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode);
+          },
+        )
+          .once("error", reject)
+          .end();
+      });
+    const funnel = { "X-Forwarded-For": "203.0.113.9", "Tailscale-Funnel-Request": "?1" };
+    expect(await status(funnel)).toBe(303);
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+
+    // Without sign-in only the owner can start it, it says so, and Funnel gets nothing.
+    await page.getByRole("switch", { name: "Require Google sign-in" }).click();
+    await toggle.click();
+    const warning = page.getByRole("alertdialog", { name: "Share without sign-in?" });
+    await warning.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await warning.getByRole("button", { name: "Share without sign-in", exact: true }).click();
+    await expect(toggle).toBeChecked();
+    await expect(page.locator("#setting-browser-sharing").getByRole("status")).toContainText(
+      "Serving without sign-in",
+    );
+    expect(await status(funnel)).toBe(403);
+    expect(await status({ "X-Forwarded-For": "100.101.102.103" })).toBe(200);
   } finally {
     await application.close();
     await rm(directory, { recursive: true, force: true });

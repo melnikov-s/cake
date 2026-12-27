@@ -1257,8 +1257,8 @@ accounts before any application HTTP route or WebSocket upgrade; its account bin
 are durable and sessions are listener-owned, ephemeral, and revocable. The sign-in history and the
 stop for new sign-ins are durable. `SignedInBrowsersAccess` gives network connections that history only
 with a sign-in; allowing new sign-ins again is a desktop-only RPC. Approved clients
-retain full host authority. Standalone and unauthenticated listeners still require a
-private or independently authenticated boundary; transport validation is not login.
+retain full host authority. Listeners without sign-in refuse requests that may come from the
+internet and still require a private boundary; transport validation is not login.
 See [remote access security](../development/headless-backend.md#security-and-data-isolation).
 
 ## Testing and observability

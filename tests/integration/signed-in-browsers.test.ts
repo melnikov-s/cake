@@ -364,7 +364,12 @@ it.live("refuses everything to clients that are not signed in", () =>
 
     // Without Google sign-in, Cake can't tell who a client is.
     yield* sharing.configure({ ...f.input, enabled: false });
-    const { url } = yield* sharing.configure({ enabled: true, bind: "127.0.0.1", port: 0 });
+    const { url } = yield* sharing.configure({
+      ownerConfirmed: true,
+      enabled: true,
+      bind: "127.0.0.1",
+      port: 0,
+    });
     assert.ok(url);
     const { client } = yield* connectClient(url.replace("http:", "ws:") + "rpc", url.slice(0, -1));
     const { history } = yield* seen(sharing);

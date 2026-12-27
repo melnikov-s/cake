@@ -2,19 +2,19 @@ import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   DesktopSharingError,
-  DesktopSharingInput,
-  DesktopSharingPreferences,
+  DesktopSharingRequest,
   DesktopSharingState,
+  DesktopSharingUpdate,
 } from "../../contracts/desktop/desktop-sharing-data";
 
 export const DesktopSharingRpc = RpcGroup.make(
   Rpc.make("desktopSharing.configure", {
-    payload: DesktopSharingInput,
+    payload: DesktopSharingRequest,
     success: DesktopSharingState,
     error: DesktopSharingError,
   }),
   Rpc.make("desktopSharing.updatePreferences", {
-    payload: DesktopSharingPreferences,
+    payload: DesktopSharingUpdate,
     success: DesktopSharingState,
     error: DesktopSharingError,
   }),

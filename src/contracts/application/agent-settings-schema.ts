@@ -495,6 +495,10 @@ export const agentSettingsOperations = [
     "Configure browser sharing on the originating local desktop (unavailable on browser/remote-host Settings).",
     { enabled: false, bind: "127.0.0.1", port: 4317 },
     DesktopSharingState,
+    [
+      "enabled: false only turns sharing off and keeps the saved settings. To turn it on again, pass all of sharing.preferences from settings.desktop.get.",
+      "Only the owner, in Settings, can turn off sign-in, share an HTTPS address without it, approve accounts or change the Google client. Without sign-in, Cake refuses requests from the public internet, such as Tailscale Funnel.",
+    ],
   ),
   setting(
     "settings.desktop.reconnect",

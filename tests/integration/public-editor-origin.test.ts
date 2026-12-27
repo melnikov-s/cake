@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { servedFrom } from "./fixtures/https-proxy";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import { EditorBrowserPort } from "../../src/services/vscode/EditorBrowserPort";
 import { acquire } from "../../src/domain/application/embeddedEditor";
@@ -136,7 +137,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         new Promise<{ status: number; body: string; csp?: string }>((resolve, reject) => {
           request(
             `http://127.0.0.1:${port}${route}`,
-            { headers: { host, ...(origin ? { origin } : {}) } },
+            { headers: { host, ...servedFrom, ...(origin ? { origin } : {}) } },
             (response) => {
               let body = "";
               response.on("data", (chunk) => (body += chunk.toString()));
@@ -155,7 +156,9 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
       const raw = (headers: string) =>
         new Promise<string>((resolve, reject) => {
           const socket = connect(editorPort, "127.0.0.1", () =>
-            socket.end(`GET ${path} HTTP/1.1\r\n${headers}\r\nConnection: close\r\n\r\n`),
+            socket.end(
+              `GET ${path} HTTP/1.1\r\nX-Forwarded-For: ${servedFrom["X-Forwarded-For"]}\r\n${headers}\r\nConnection: close\r\n\r\n`,
+            ),
           );
           let body = "";
           socket.on("data", (chunk) => (body += chunk.toString()));
@@ -166,7 +169,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         new Promise<number>((resolve, reject) => {
           const ws = new NodeWS.WebSocket(`ws://127.0.0.1:${port}${route}`, {
             origin,
-            headers: { host },
+            headers: { host, ...servedFrom },
           });
           ws.once("unexpected-response", (_req, response) => {
             response.resume();
@@ -227,7 +230,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         ).toBe(403);
         const rpc = new NodeWS.WebSocket(`ws://127.0.0.1:${appPort}/rpc`, {
           origin: collidingAppOrigin,
-          headers: { host: `cake.example:${editorPort}` },
+          headers: { host: `cake.example:${editorPort}`, ...servedFrom },
         });
         await new Promise<void>((done, reject) => {
           rpc.once("open", done);
@@ -238,7 +241,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         expect(await deniedSocket(editorPort, path, "cake.example", editorOrigin)).toBe(403);
         const ws = new NodeWS.WebSocket(`ws://127.0.0.1:${editorPort}${path}`, {
           origin: editorOrigin,
-          headers: { host: "editor.example" },
+          headers: { host: "editor.example", ...servedFrom },
         });
         await new Promise<void>((done, reject) => {
           ws.once("open", done);

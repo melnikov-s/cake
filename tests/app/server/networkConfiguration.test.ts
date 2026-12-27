@@ -28,6 +28,7 @@ it.effect("enabled_network_defaults_to_loopback_with_no_browser_or_native_origin
       editorPort: 0,
       allowedOrigins: [],
       allowMissingOrigin: false,
+      proxyAuthenticates: false,
       maxPayloadBytes: 1048576,
     });
   }),
@@ -62,6 +63,7 @@ it.effect("explicit_remote_hosts_origins_and_ephemeral_port_are_decoded", () =>
         CAKE_SERVER_ALLOWED_HOSTS: "cake.example, cake.example:4317",
         CAKE_SERVER_ALLOWED_ORIGINS: "https://cake.example, http://localhost:3000",
         CAKE_SERVER_ALLOW_MISSING_ORIGIN: "true",
+        CAKE_SERVER_PROXY_AUTHENTICATES: "true",
         CAKE_SERVER_MAX_PAYLOAD_BYTES: "4096",
       }),
     ).toEqual({
@@ -71,6 +73,7 @@ it.effect("explicit_remote_hosts_origins_and_ephemeral_port_are_decoded", () =>
       allowedHosts: ["cake.example", "cake.example:4317"],
       allowedOrigins: ["https://cake.example", "http://localhost:3000"],
       allowMissingOrigin: true,
+      proxyAuthenticates: true,
       maxPayloadBytes: 4096,
     });
   }),

@@ -5,8 +5,11 @@ import {
   DesktopSharingInput,
   type DesktopSharingHandoff,
   type DesktopSharingPreferences,
+  type DesktopSharingRequest,
   type DesktopSharingState,
+  type DesktopSharingUpdate,
 } from "../contracts/desktop/desktop-sharing-data";
+import { ownerMustConfirm, signInRisk } from "../contracts/desktop/sign-in-protection";
 import { openNetworkListener, type NetworkListenerOptions } from "../server/NetworkListener";
 import { DesktopSharing } from "../services/electron/DesktopSharing";
 import type {
@@ -97,7 +100,7 @@ export const makeDesktopSharingLive = (
         );
       });
       const updatePreferences = Effect.fn("DesktopSharing.updatePreferences")(
-        function* (input: DesktopSharingPreferences) {
+        function* ({ ownerConfirmed, ...input }: DesktopSharingUpdate) {
           const connection = (value: DesktopSharingPreferences) =>
             JSON.stringify({
               bind: value.bind,
@@ -109,6 +112,8 @@ export const makeDesktopSharingLive = (
             return yield* new DesktopSharingError({
               message: "Disable browser sharing before changing connection preferences.",
             });
+          if (!ownerConfirmed && signInRisk(preferences, input, "save"))
+            return yield* new DesktopSharingError({ message: ownerMustConfirm });
           yield* persist(input);
           authentication?.setAllowedEmails(preferences.google?.allowedEmails ?? []);
           yield* publish({ ...state, ...preferences, preferences });
@@ -117,7 +122,10 @@ export const makeDesktopSharingLive = (
         (effect) => Effect.uninterruptible(lock.withPermits(1)(effect)),
       );
       const configure = Effect.fn("DesktopSharing.configure")(
-        function* (input: DesktopSharingInput, resumed?: DesktopSharingHandoff) {
+        function* (
+          { ownerConfirmed, ...input }: DesktopSharingRequest,
+          resumed?: DesktopSharingHandoff,
+        ) {
           const settings = yield* Schema.decodeUnknownEffect(DesktopSharingInput)(input).pipe(
             Effect.mapError((error) => new DesktopSharingError({ message: error.message })),
           );
@@ -128,9 +136,7 @@ export const makeDesktopSharingLive = (
             if (listener) yield* listener.close();
             listener = undefined;
             authentication = undefined;
-            yield* publish({ status: "disabled", ...preferences, preferences });
-            // A disk failure must never prevent switching off an exposed listener.
-            yield* persist(settings);
+            // Only switches off: neither the disk nor other settings in the request can get in the way.
             yield* publish({ status: "disabled", ...preferences, preferences });
             return state;
           }
@@ -145,6 +151,9 @@ export const makeDesktopSharingLive = (
               message:
                 "Google remote access needs an exact HTTPS origin, loopback bind, a fixed port, and at least one allowed Google account.",
             });
+          // An update restarts what was on. The listener refuses public requests either way.
+          if (!resumed && !ownerConfirmed && signInRisk(preferences, settings, "enable"))
+            return yield* new DesktopSharingError({ message: ownerMustConfirm });
           yield* persist(settings);
           yield* publish({ status: "starting", ...preferences, preferences });
           authentication =

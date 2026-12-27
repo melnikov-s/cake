@@ -37,6 +37,18 @@ export const DesktopSharingInput = Schema.Struct({
 });
 export interface DesktopSharingInput extends Schema.Schema.Type<typeof DesktopSharingInput> {}
 export const decodeDesktopSharingInput = Schema.decodeUnknownResult(DesktopSharingInput);
+/** Sent only after the owner confirmed the change in Settings. Agent tools can't send it. */
+const ownerConfirmed = Schema.optionalKey(Schema.Boolean);
+export const DesktopSharingRequest = Schema.Struct({
+  ...DesktopSharingInput.fields,
+  ownerConfirmed,
+});
+export interface DesktopSharingRequest extends Schema.Schema.Type<typeof DesktopSharingRequest> {}
+export const DesktopSharingUpdate = Schema.Struct({
+  ...DesktopSharingPreferences.fields,
+  ownerConfirmed,
+});
+export interface DesktopSharingUpdate extends Schema.Schema.Type<typeof DesktopSharingUpdate> {}
 export const DesktopSharingState = Schema.Struct({
   preferences: DesktopSharingPreferences,
   status: Schema.Literals(["disabled", "starting", "serving", "stopping", "failed"]),

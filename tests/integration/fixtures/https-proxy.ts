@@ -31,7 +31,11 @@ export async function httpsServer(listener: RequestListener) {
   };
 }
 
-/** Preserves the browser's Host, Origin and cookies, including for upgrades. */
+/** What Tailscale Serve tells Cake about a device in the tailnet. */
+export const servedFrom = { "X-Forwarded-For": "100.101.102.103" };
+
+/** Preserves the browser's Host, Origin and cookies, including for upgrades. Like Tailscale Serve,
+ * it names a device in the tailnet. */
 export async function httpsProxy(
   options: {
     onRequest?: (request: IncomingMessage) => void;
@@ -49,7 +53,7 @@ export async function httpsProxy(
         port,
         path: incoming.url,
         method: incoming.method,
-        headers: incoming.headers,
+        headers: { ...incoming.headers, ...servedFrom },
       },
       (response) => {
         const headers = { ...response.headers };
@@ -73,7 +77,7 @@ export async function httpsProxy(
     tunnels.add(upstream);
     upstream.once("connect", () => {
       upstream.write(
-        `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}\r\n`,
+        `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}X-Forwarded-For: ${servedFrom["X-Forwarded-For"]}\r\n\r\n`,
       );
       if (head.length) upstream.write(head);
       if (options.network) options.network.tunnel(socket, upstream);

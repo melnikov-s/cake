@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -20,13 +20,15 @@ const disabled = (preferences: DesktopSharingPreferences): DesktopSharingState =
 });
 function setup(initial = defaultDesktopSharingPreferences(), saveFailure = false) {
   let persisted = initial;
-  const save = vi.fn<Client["desktopSharing"]["updatePreferences"]>(async (preferences) => {
-    if (saveFailure) throw new Error("Could not save browser sharing preferences");
-    persisted = preferences;
-    return disabled(persisted);
-  });
+  const save = vi.fn<Client["desktopSharing"]["updatePreferences"]>(
+    async ({ ownerConfirmed: _, ...preferences }) => {
+      if (saveFailure) throw new Error("Could not save browser sharing preferences");
+      persisted = preferences;
+      return disabled(persisted);
+    },
+  );
   const configure = vi.fn<Client["desktopSharing"]["configure"]>(
-    async ({ enabled, ...preferences }) => ({
+    async ({ enabled, ownerConfirmed: _, ...preferences }) => ({
       ...disabled(preferences),
       status: enabled ? "serving" : "disabled",
       port: enabled && preferences.port === 0 ? 54321 : preferences.port,
@@ -128,6 +130,13 @@ it("configures Google sign-in, saves account removals while serving, and display
   await f.user.type(accounts, "owner@gmail.com{enter}guest@gmail.com");
   expect(f.save).not.toHaveBeenCalled();
   await f.user.click(screen.getByRole("button", { name: "Save allowed accounts" }));
+  const approval = within(screen.getByRole("alertdialog"));
+  expect(approval.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "owner@gmail.com",
+    "guest@gmail.com",
+  ]);
+  expect(f.save).not.toHaveBeenCalled();
+  await f.user.click(approval.getByRole("button", { name: "Give full access" }));
   await waitFor(() =>
     expect(f.persisted().google?.allowedEmails).toEqual(["owner@gmail.com", "guest@gmail.com"]),
   );
@@ -227,4 +236,53 @@ it("keeps newer incomplete drafts through older save replies and reports failed 
   await f.user.clear(origin);
   expect(await screen.findByText("Disk unavailable")).toBeDefined();
   expect(origin).toHaveProperty("value", "");
+});
+
+const protectedPreferences: DesktopSharingPreferences = {
+  bind: "127.0.0.1",
+  port: 4317,
+  publicOrigin: "https://laptop.tailnet.ts.net",
+  google: { clientId: "personal.apps.googleusercontent.com", allowedEmails: ["owner@gmail.com"] },
+};
+
+it("turns sign-in off only after the owner confirms, and says so while sharing without it", async () => {
+  using f = setup(protectedPreferences);
+  const status = () => screen.getByRole("status").textContent;
+  const toggle = screen.getByRole("switch", { name: "Enable browser sharing" });
+  await f.user.click(screen.getByRole("switch", { name: "Require Google sign-in" }));
+  // Connection fields save as they are typed, which must not take the unconfirmed change along.
+  await f.user.type(screen.getByRole("textbox", { name: "Browser sharing port" }), "0");
+  expect(f.save).not.toHaveBeenCalled();
+  await f.user.click(toggle);
+  const dialog = within(screen.getByRole("alertdialog", { name: "Share without sign-in?" }));
+  expect(dialog.getByText(/https:\/\/laptop\.tailnet\.ts\.net can run commands/)).toBeDefined();
+  await f.user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(f.configure).not.toHaveBeenCalled();
+  expect(status()).toBe("Off");
+
+  await f.user.click(toggle);
+  await f.user.click(screen.getByRole("button", { name: "Share without sign-in" }));
+  await waitFor(() => expect(status()).toContain("Serving without sign-in"));
+  expect(f.configure).toHaveBeenCalledExactlyOnceWith(
+    {
+      enabled: true,
+      bind: "127.0.0.1",
+      port: 43170,
+      publicOrigin: "https://laptop.tailnet.ts.net",
+      ownerConfirmed: true,
+    },
+    expect.anything(),
+  );
+  expect(screen.getByText(/Sharing runs without sign-in/)).toBeDefined();
+});
+
+it("shares with saved sign-in settings without asking or warning", async () => {
+  using f = setup(protectedPreferences);
+  await f.user.click(screen.getByRole("switch", { name: "Enable browser sharing" }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Serving — /));
+  expect(screen.queryByText(/Sharing runs without sign-in/)).toBeNull();
+  expect(f.configure).toHaveBeenCalledExactlyOnceWith(
+    { ...protectedPreferences, enabled: true },
+    expect.anything(),
+  );
 });

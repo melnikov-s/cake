@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { jsonValueSchema, type JsonValue } from "../../contracts/serialization/json-contract";
 import type { AgentSettingsInvocation } from "../../contracts/application/agent-settings-schema";
 import { normalizeServerUrl } from "../../contracts/desktop/desktop-host-data";
+import { ownerMustConfirm, signInRisk } from "../../contracts/desktop/sign-in-protection";
 import type { AgentControlSource } from "./app-control-data";
 import type { Client } from "../client/Client";
 import type { SettingsStore } from "../stores/SettingsStore";
@@ -154,7 +155,11 @@ async function executeAgentSettings(
       const sharing = settings.desktopSharing;
       if (sharing.pending)
         throw new Error("Desktop sharing is not ready or is already changing; retry when settled.");
+      const { enabled, ...preferences } = invocation.arguments;
+      if (enabled && sharing.state && signInRisk(sharing.state.preferences, preferences, "enable"))
+        throw new Error(ownerMustConfirm);
       if (
+        enabled &&
         sharing.enabled &&
         (invocation.arguments.bind !== sharing.bind ||
           invocation.arguments.port !== Number(sharing.port) ||
@@ -163,7 +168,7 @@ async function executeAgentSettings(
         throw new Error(
           "Disable desktop sharing before changing its bind address, port or HTTPS origin, as in manual Settings.",
         );
-      const value = await sharing.configure(invocation.arguments.enabled, invocation.arguments);
+      const value = await sharing.configure(enabled, enabled ? preferences : undefined);
       if (sharing.error) throw new Error(sharing.error);
       if (!value) throw new Error("Desktop sharing is already changing; retry when settled.");
       return value;

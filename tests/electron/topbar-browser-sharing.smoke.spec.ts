@@ -112,7 +112,7 @@ test("topbar sharing supports keyboard access, real listener actions and Setting
     const start = panel.getByRole("button", { name: "Go online", exact: true });
     await expect(panel).toBeVisible();
     await expect(start).toBeFocused();
-    await expect(panel).toContainText("full host access");
+    await expect(panel).toContainText("can control this computer");
     await panel.getByRole("button", { name: "Connection settings" }).focus();
     await page.keyboard.press("Shift+Tab");
     await expect(start).toBeFocused();
@@ -124,7 +124,7 @@ test("topbar sharing supports keyboard access, real listener actions and Setting
     await start.press("Enter");
     const online = page.getByRole("button", { name: "Browser sharing: Online" }).first();
     await expect(online).toBeVisible();
-    await expect(panel.getByRole("status")).toHaveText("Online");
+    await expect(panel.getByRole("status")).toHaveText("Online without sign-in");
     const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(await panel.innerText())?.[0];
     if (!url) throw new Error("Missing bound browser-sharing address");
     expect((await page.request.get(url)).status()).toBe(200);

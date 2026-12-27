@@ -171,7 +171,7 @@ test("traces planted failures to their cause and the action behind them", async 
       .click();
     const panel = page.getByRole("dialog", { name: "Browser sharing" });
     await panel.getByRole("button", { name: "Go online", exact: true }).click();
-    await expect(panel.getByRole("status")).toHaveText("Online");
+    await expect(panel.getByRole("status")).toHaveText("Online without sign-in");
     const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(await panel.innerText())?.[0];
     if (!url) throw new Error("Missing browser address");
     const browser = await chromium.launch({ channel: "chromium-headless-shell" });

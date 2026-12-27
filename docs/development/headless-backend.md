@@ -9,7 +9,7 @@ and behavior live in [`src/server/`](../../src/server/) and their tests.
 
 **Desktop sharing can require Google sign-in and a server-enforced account allowlist.**
 Without that option, including the standalone Node listener, Cake has no authentication
-boundary: keep listeners private or behind an independently authenticated TLS proxy.
+boundary and serves only private networks; see [Public requests](#public-requests-without-sign-in).
 Host/Origin checks alone are not authentication; native clients can forge those headers.
 Every approved/accepted client has full backend authority, including agent code execution.
 This is a trusted user's multi-view environment, not restricted sharing or per-project
@@ -26,6 +26,43 @@ For an isolated standalone host, set both:
 Preconfigure projects and providers for a headless host without an interactive setup
 client. Starting background workers can execute persisted due scheduled messages;
 starting an empty data directory does not itself send a provider request.
+
+### Public requests without sign-in
+
+Without sign-in, every listener, including the editor's and the standalone one, answers `403` to a
+request that may come from the internet, whatever its settings say:
+
+- Requests with `Tailscale-Funnel-Request`. Tailscale 1.104.1, whose source was checked, sets it on
+  every HTTP request through Funnel after removing the visitor's own headers of that name.
+- Requests through any other proxy, unless `X-Forwarded-For` is exactly one address in Tailscale's
+  range (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Tailscale Serve replaces that header with the
+  device's address; other proxies add or put the visitor's. A request counts as proxied if it has a
+  forwarding header, its Host belongs to an `https://` origin, or its Host has another port than the
+  listener.
+- Direct connections from an address outside private networks, such as through a forwarded router port.
+
+One case can't be detected: a forwarder that passes the visitor's bytes on unchanged. That is raw TCP
+(`tailscale funnel --tcp` or `--tls-terminated-tcp`, `ngrok tcp`, `ssh -R`) or a reverse proxy set up
+to pass on the visitor's `X-Forwarded-For`. Ordinary requests through it are refused, but a visitor who
+knows the address and forges these headers gets in. Never point one at Cake without sign-in.
+
+The desktop has no exception, so an authenticated proxy other than Tailscale Serve also needs Google
+sign-in in Cake. For the standalone listener, which has no sign-in, set
+`CAKE_SERVER_PROXY_AUTHENTICATES=true` if your proxy authenticates everyone itself. Funnel requests
+stay refused.
+
+### Who can change sign-in
+
+Turning sign-in off, sharing an HTTPS address without it, approving accounts and changing the Google
+client each need the owner's confirmation in Settings. The host refuses them otherwise. Agents can turn
+sharing off, which keeps the saved settings, and on again with the saved sign-in. An update that
+restarts Cake continues sharing as it was.
+
+### Connection limits
+
+A connection is limited until a request on it is let in: 256 at once, where a new one closes the oldest,
+10 seconds for headers, 30 seconds without any traffic and, with sign-in, 20 seconds for a whole
+request. Admitted requests and WebSockets have none of these limits.
 
 ## Share an already running desktop
 
@@ -66,11 +103,11 @@ Cake and Tailscale. Disabling sharing does not disable your separately configure
 3. On the host, open **Settings → Network & privacy → Remote access**. Keep bind
    **127.0.0.1**, use a fixed port such as **4317**, enter the exact HTTPS origin,
    and turn on **Require Google sign-in**. Enter the Google web client ID and one
-   approved email address per line in **Allowed Google accounts**, then save.
+   approved email address per line in **Allowed Google accounts**, then save and confirm.
 4. Enable sharing in Cake **with Google sign-in required**, then explicitly configure
    Funnel yourself to forward to the loopback listener, for example
    `tailscale funnel --bg http://127.0.0.1:4317`. Confirm Tailscale's actual URL and
-   port match Cake's configuration. Never forward an unprotected listener.
+   port match Cake's configuration. Without sign-in, Cake refuses Funnel requests.
 5. Scan Cake's QR code or open its URL on the phone. The QR contains only the normal
    URL, not a session or bypass credential. Sign in with an approved Google account.
    The displayed URL is configured, not a reachability test.
@@ -164,15 +201,16 @@ Configure networking yourself; Cake never installs Tailscale or changes host net
 1. Put the laptop and phone on your private Tailscale network. Restrict the service with
    your tailnet access policy to your trusted devices/user. Do not assume that every
    member of a shared tailnet is trusted. Enable HTTPS certificates for your tailnet
-   if required by Tailscale Serve. **Do not use Funnel** (public exposure).
+   if required by Tailscale Serve. Cake refuses Funnel requests here.
 2. On the laptop, arrange private Tailscale Serve to forward HTTPS to the IPv4 loopback
    port you chose, for example `tailscale serve --bg --https=443 http://127.0.0.1:4317`.
    Use `tailscale serve status` to find the actual HTTPS origin. Serve's private access
    controls are the access boundary; do not forward router ports or open a public listener.
 3. In Cake desktop **Settings → Network & privacy → Remote access**, keep bind
    **127.0.0.1**, choose fixed port **4317** (or your proxy target port), enter the exact
-   origin, e.g. **https://laptop.your-tailnet.ts.net**, and enable sharing. No path or
-   trailing slash is accepted. Sharing remains off at each Cake launch.
+   origin, e.g. **https://laptop.your-tailnet.ts.net**, enable sharing and confirm that it runs
+   without sign-in. No path or trailing slash is accepted. Sharing remains off at each Cake launch.
+   While it is on, Settings and the sharing menu say **without sign-in**.
 4. Open the displayed HTTPS URL on the phone with Tailscale connected. The laptop must
    remain awake, online and running Cake; closing its lid may suspend it. Closing a Cake
    window is not quitting Cake. Stop sharing in Settings when finished; separately disable
@@ -183,7 +221,8 @@ accepted; direct `http://127.0.0.1:4317/` access is intentionally refused. Local
 IPC continues unchanged. The status shows the actual internal bind/port and the
 **configured, not reachability-tested** external URL. A `403 Unexpected Host/Origin`
 means the URL or proxy's preserved Host/Origin does not match; fix the exact values,
-not a wildcard or missing-Origin bypass. Forwarded headers are never used to infer trust.
+not a wildcard or missing-Origin bypass. `403 Public access needs sign-in` means that the request
+did not come through Tailscale Serve from a device in your tailnet.
 If the port is busy, choose another fixed port and change the proxy target to match.
 
 For standalone browser hosting use the same loopback bind and set
@@ -192,6 +231,9 @@ For standalone browser hosting use the same loopback bind and set
 opt-ins below. Include non-default public ports exactly in both values when used.
 
 ### Other authenticated HTTPS proxies
+
+These work with Google sign-in on the desktop, or with `CAKE_SERVER_PROXY_AUTHENTICATES=true` on the
+standalone listener.
 
 An external proxy must require authentication **before serving any Cake assets, RPC
 WebSocket upgrades or editor endpoints**, preserve the original exact Host (including
@@ -492,6 +534,7 @@ CAKE_SERVER_EDITOR_PORT=4318 \
 CAKE_SERVER_ALLOWED_HOSTS=cake.example.com \
 CAKE_SERVER_ALLOWED_ORIGINS=https://cake.example.com \
 CAKE_SERVER_EDITOR_PUBLIC_ORIGIN=https://editor.example.com \
+CAKE_SERVER_PROXY_AUTHENTICATES=true \
   pnpm start:server
 ```
 
@@ -550,6 +593,7 @@ paths do not. The editor listener serves only active editor leases, not app asse
 | `CAKE_SERVER_ALLOWED_HOSTS`        | Bound host/actual port                             | Comma-separated exact Host authorities; no wildcards.                                       |
 | `CAKE_SERVER_ALLOWED_ORIGINS`      | None for RPC-only; same-origin for browser serving | Exact HTTP(S) origins without paths/trailing slash; explicit entries replace defaults.      |
 | `CAKE_SERVER_ALLOW_MISSING_ORIGIN` | `false`                                            | Allow native clients without Origin; supplied origins still validate.                       |
+| `CAKE_SERVER_PROXY_AUTHENTICATES`  | `false`                                            | Your proxy authenticates everyone. Funnel requests stay refused.                            |
 | `CAKE_SERVER_MAX_PAYLOAD_BYTES`    | `1048576`                                          | RPC WebSocket message cap; see the configuration schema for bounds.                         |
 
 ## Disconnects and recovery

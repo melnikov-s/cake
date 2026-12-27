@@ -826,7 +826,7 @@ system; technical worker/frame isolation still applies.
 Remote access assumes trusted users with multiple views. Desktop sharing can gate its
 whole listener with Google sign-in and a server-enforced account allowlist; approved
 clients still have full backend authority. Listeners without this option, including
-standalone hosting, require private access or an independently authenticated proxy.
+standalone hosting, refuse requests that may come from the internet and require private access.
 Host/Origin validation alone is not authentication. Opt-in external local MCP is
 a full-control authenticated client: a loopback-only Effect Streamable HTTP server
 exposes the canonical Cake operation definitions through one `cake` tool in

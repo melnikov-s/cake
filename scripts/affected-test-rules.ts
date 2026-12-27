@@ -155,6 +155,7 @@ export const quickIntegrationTests = [
   "session-churn-cli",
   "sessionless-runtime",
   "shared-session-discovery",
+  "sharing-without-sign-in",
   "slim-native-build",
   "subagent-context-limit",
   "temporary-agent",

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import type { DesktopSharingInput } from "../../../src/contracts/desktop/desktop-sharing-data";
+import type { DesktopSharingRequest } from "../../../src/contracts/desktop/desktop-sharing-data";
 import * as cakeChatLocations from "../../../src/domain/cake-chats/cakeChatLocations";
 import { makeDesktopSharingLive } from "../../../src/layers/DesktopSharingLive";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
@@ -56,7 +56,8 @@ export const signedInSharing = Effect.fn("SignedInSharing.setup")(function* ({
   const userData = join(directory, "user-data");
   const backend = yield* makeNetworkTestBackend(backendOptions);
   const port = yield* Effect.promise(freePort);
-  const input: DesktopSharingInput = {
+  const input: DesktopSharingRequest = {
+    ownerConfirmed: true,
     enabled: true,
     bind: "127.0.0.1",
     port,

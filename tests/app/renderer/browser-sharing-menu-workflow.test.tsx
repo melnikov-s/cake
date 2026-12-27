@@ -66,8 +66,7 @@ it("starts from the persistent rail with saved preferences, prevents repeated st
   expect(offline().classList.contains("text-success")).toBe(false);
   await f.user.click(offline());
   expect(screen.getByRole("dialog", { name: "Browser sharing" })).toBeDefined();
-  expect(screen.getByText(/Anyone who can connect has full host access/)).toBeDefined();
-  expect(screen.getByText(/Funnel is public: require Google sign-in/)).toBeDefined();
+  expect(screen.getByText(/No sign-in: anyone on your network/)).toBeDefined();
   expect(f.configure).not.toHaveBeenCalled();
   expect(screen.getByText("Sharing is off. Go online to show an access QR code.")).toBeDefined();
   let finish!: (state: DesktopSharingState) => void;
@@ -78,6 +77,12 @@ it("starts from the persistent rail with saved preferences, prevents repeated st
       }),
   );
   await f.user.click(screen.getByRole("button", { name: "Go online" }));
+  // Settings asks the owner to confirm sharing an HTTPS address without sign-in.
+  expect(screen.queryByRole("dialog", { name: "Browser sharing" })).toBeNull();
+  expect(f.root.settingsStore.activePage).toBe("network");
+  expect(f.configure).not.toHaveBeenCalled();
+  await f.user.click(screen.getByRole("button", { name: "Share without sign-in" }));
+  await f.user.click(screen.getByRole("button", { name: "Browser sharing: Connecting…" }));
   const connecting = screen.getByRole("button", { name: "Connecting…" });
   expect(connecting).toHaveProperty("disabled", true);
   expect(screen.getByRole("switch", { name: "Enable browser sharing" })).toHaveProperty(
@@ -86,13 +91,19 @@ it("starts from the persistent rail with saved preferences, prevents repeated st
   );
   await f.user.click(connecting);
   expect(f.configure).toHaveBeenCalledTimes(1);
-  expect(f.configure).toHaveBeenCalledWith({ enabled: true, ...preferences }, expect.anything());
+  expect(f.configure).toHaveBeenCalledWith(
+    { enabled: true, ...preferences, ownerConfirmed: true },
+    expect.anything(),
+  );
   await act(async () => {
     finish(state("serving"));
   });
-  const online = await screen.findByRole("button", { name: "Browser sharing: Online" });
+  const online = await screen.findByRole("button", {
+    name: "Browser sharing: Online without sign-in",
+  });
   expect(online.querySelector("svg")?.outerHTML).toBe(connectionIcon);
-  expect(online.classList.contains("text-success")).toBe(true);
+  expect(online.classList.contains("text-warning")).toBe(true);
+  expect(online.classList.contains("text-success")).toBe(false);
   expect(
     screen.getByRole("switch", { name: "Enable browser sharing" }).getAttribute("aria-checked"),
   ).toBe("true");
@@ -107,7 +118,10 @@ it("starts from the persistent rail with saved preferences, prevents repeated st
   );
   // Settings still operates on exactly the same workflow and updates the rail.
   await f.user.click(screen.getByRole("switch", { name: "Enable browser sharing" }));
-  expect(await screen.findByRole("button", { name: "Browser sharing: Online" })).toBeDefined();
+  await f.user.click(screen.getByRole("button", { name: "Share without sign-in" }));
+  expect(
+    await screen.findByRole("button", { name: "Browser sharing: Online without sign-in" }),
+  ).toBeDefined();
 });
 
 it.each([false, true])(
@@ -126,7 +140,11 @@ it.each([false, true])(
         : preferences,
     };
     using f = setup(serving);
-    await f.user.click(screen.getByRole("button", { name: "Browser sharing: Online" }));
+    await f.user.click(
+      screen.getByRole("button", {
+        name: google ? "Browser sharing: Online" : "Browser sharing: Online without sign-in",
+      }),
+    );
     const panel = within(screen.getByRole("dialog", { name: "Browser sharing" }));
     expect(panel.getByText(serving.url!)).toBeDefined();
     const qr = await panel.findByRole("img", {
@@ -164,7 +182,9 @@ it("shows a LAN access QR without requiring Google or changing settings", async 
     url: "http://192.168.1.10:4317/",
   };
   using f = setup(serving);
-  await f.user.click(screen.getByRole("button", { name: "Browser sharing: Online" }));
+  await f.user.click(
+    screen.getByRole("button", { name: "Browser sharing: Online without sign-in" }),
+  );
   expect(await screen.findByRole("img", { name: "Scan to open Cake" })).toBeDefined();
   expect(screen.getByText("Devices must be on the same network.")).toBeDefined();
   expect(f.configure).not.toHaveBeenCalled();
@@ -179,7 +199,9 @@ it.each([
   "not a URL",
 ])("offers existing setup instead of a misleading QR for URL %s", async (url) => {
   using f = setup({ ...state("serving"), url });
-  await f.user.click(screen.getByRole("button", { name: "Browser sharing: Online" }));
+  await f.user.click(
+    screen.getByRole("button", { name: "Browser sharing: Online without sign-in" }),
+  );
   const panel = within(screen.getByRole("dialog", { name: "Browser sharing" }));
   expect(panel.queryByRole("img")).toBeNull();
   expect(panel.getByText(url ? /local-only or unusable/ : /No access URL available/)).toBeDefined();
@@ -189,14 +211,18 @@ it.each([
 });
 
 it("shows failures without claiming online, allows retry and reflects authority lifecycle updates", async () => {
-  using f = setup();
+  // A direct address on this network needs no confirmation.
+  const direct = { bind: "192.168.1.10", port: 4317 };
+  using f = setup({ status: "disabled", ...direct, preferences: direct });
   f.configure.mockRejectedValueOnce(new Error("Address already in use"));
   await f.user.click(offline());
   await f.user.click(screen.getByRole("button", { name: "Go online" }));
   expect(await screen.findByRole("button", { name: "Browser sharing: Error" })).toBeDefined();
   expect(screen.getAllByText("Address already in use").length).toBeGreaterThan(0);
   await f.user.click(screen.getByRole("button", { name: "Go online" }));
-  expect(await screen.findByRole("button", { name: "Browser sharing: Online" })).toBeDefined();
+  expect(
+    await screen.findByRole("button", { name: "Browser sharing: Online without sign-in" }),
+  ).toBeDefined();
   await act(async () => {
     f.sharing.apply(state("stopping"));
   });

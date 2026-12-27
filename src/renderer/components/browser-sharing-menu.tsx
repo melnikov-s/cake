@@ -31,15 +31,22 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
         : "Connecting…"
       : failed
         ? "Error"
-        : sharing.enabled
-          ? "Online"
-          : "Offline";
+        : sharing.withoutSignIn
+          ? "Online without sign-in"
+          : sharing.enabled
+            ? "Online"
+            : "Offline";
+  const showSettings = () => {
+    setOpen(false);
+    root.settingsStore.selectPage("network");
+    root.navigationStore.showSettings();
+  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverIconTrigger
         tooltip={`Browser sharing: ${status}${status === "Offline" ? " — go online" : ""}`}
         className={cn(
-          sharing.enabled && "text-success",
+          sharing.enabled && (sharing.withoutSignIn ? "text-warning" : "text-success"),
           !pending && failed && "text-destructive",
           rail && "relative",
         )}
@@ -62,7 +69,9 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
                 : failed
                   ? "error"
                   : sharing.enabled
-                    ? "success"
+                    ? sharing.withoutSignIn
+                      ? "attention"
+                      : "success"
                     : "stopped"
             }
             size="sm"
@@ -90,8 +99,8 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
           </>
         ) : (
           <Callout variant="warning">
-            Anyone who can connect has full host access. Use only a trusted private network or
-            authenticated HTTPS proxy. Sharing turns off when Cake quits, except to update.
+            No sign-in: anyone on your network who reaches this address can control this computer.
+            Cake refuses visitors from the internet.
           </Callout>
         )}
         {sharing.qrUrl ? (
@@ -126,20 +135,15 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
           className="transition-colors"
           size="sm"
           disabled={pending}
-          onClick={() => void sharing.configure(!sharing.enabled)}
+          onClick={() => {
+            void sharing.toggle(!sharing.enabled);
+            // Settings asks the owner to confirm.
+            if (sharing.confirming) showSettings();
+          }}
         >
           {pending ? status : sharing.enabled ? "Go offline" : "Go online"}
         </Button>
-        <Button
-          variant="ghost"
-          className="transition-colors"
-          size="sm"
-          onClick={() => {
-            setOpen(false);
-            root.settingsStore.selectPage("network");
-            root.navigationStore.showSettings();
-          }}
-        >
+        <Button variant="ghost" className="transition-colors" size="sm" onClick={showSettings}>
           Connection settings
         </Button>
       </PopoverContent>

@@ -9,6 +9,7 @@ import { VsCodeServer } from "../../src/services/vscode/VsCodeServer";
 import type { VsCodeLease } from "../../src/services/vscode/VsCodeServerRuntime";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { servedFrom } from "./fixtures/https-proxy";
 
 /** Controlled code-server boundary, not qualification of VS Code itself. Real
  * listener, raw-header policy, proxy streams, socket bridge and lease revocation. */
@@ -125,6 +126,7 @@ it("leased editor HTTP/WS preserves base paths and bytes, refuses wrong owners/r
           origin,
           cookie: "do-not-forward",
           authorization: "Bearer do-not-forward",
+          ...servedFrom,
           "x-forwarded-host": "attacker.example",
         });
         expect(asset).toMatchObject({

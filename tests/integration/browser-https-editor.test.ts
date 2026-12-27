@@ -19,6 +19,7 @@ import type { VsCodeLease } from "../../src/services/vscode/VsCodeServerRuntime"
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
+import { servedFrom } from "./fixtures/https-proxy";
 import { processGroupFinalizer } from "./fixtures/process-group";
 import { openBrowserSession } from "./fixtures/browser-navigation";
 
@@ -57,7 +58,7 @@ async function localHttpsProxy() {
         port,
         method: incoming.method,
         path: incoming.url,
-        headers: incoming.headers,
+        headers: { ...incoming.headers, ...servedFrom },
       },
       (response) => {
         outgoing.writeHead(response.statusCode ?? 502, response.headers);
@@ -80,7 +81,7 @@ async function localHttpsProxy() {
     upstream.once("connect", () => {
       // rawHeaders retains exactly the browser's Host and Origin; the proxy changes neither.
       upstream.write(
-        `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}\r\n`,
+        `${incoming.method} ${incoming.url} HTTP/${incoming.httpVersion}\r\n${incoming.rawHeaders.map((value, index) => `${value}${index % 2 ? "\r\n" : ": "}`).join("")}X-Forwarded-For: ${servedFrom["X-Forwarded-For"]}\r\n\r\n`,
       );
       if (head.length) upstream.write(head);
       socket.pipe(upstream).pipe(socket);
@@ -254,7 +255,7 @@ it("routes a secure Cake app and leased editor via separate origins on one port 
             await page.evaluate(() => sessionStorage.setItem("app-only", "secret"));
             const deniedRpc = new NodeWS.WebSocket(`ws://127.0.0.1:${appPort}/rpc`, {
               origin: proxy.editor,
-              headers: { host: new URL(proxy.app).host },
+              headers: { host: new URL(proxy.app).host, ...servedFrom },
             });
             expect(
               await new Promise<number>((done, fail) => {

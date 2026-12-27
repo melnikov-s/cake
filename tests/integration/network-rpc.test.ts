@@ -19,6 +19,7 @@ import { ProjectAccess } from "../../src/services/projects/ProjectAccess";
 import { RendererRequestCoordinator } from "../../src/services/renderer-requests/RendererRequestCoordinator";
 import type { Attachment } from "../../src/contracts/conversations/session-contract";
 import { connectClient, rawClient } from "./fixtures/network-client";
+import { servedFrom } from "./fixtures/https-proxy";
 import { cakeBuildId } from "../../src/ipc/protocol/BackendConnectionRpc";
 import { generateReviewedWidget } from "../../src/domain/widgets/widgetGenerationReview";
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
@@ -1045,7 +1046,7 @@ it.live("explicit_configured_remote_authority_and_origin_can_upgrade", () =>
     });
     expect(yield* refused(url, { origin: "https://cake.example" })).toBe(403);
     const accepted = yield* rawClient(url, {
-      headers: { Host: "cake.example" },
+      headers: { Host: "cake.example", ...servedFrom },
       origin: "https://cake.example",
     });
     accepted.ws.send(JSON.stringify({ _tag: "Ping" }));

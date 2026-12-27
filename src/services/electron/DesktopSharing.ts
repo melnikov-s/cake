@@ -2,9 +2,9 @@ import { Context, type Effect, type Stream } from "effect";
 import type {
   DesktopSharingError,
   DesktopSharingHandoff,
-  DesktopSharingInput,
-  DesktopSharingPreferences,
+  DesktopSharingRequest,
   DesktopSharingState,
+  DesktopSharingUpdate,
 } from "../../contracts/desktop/desktop-sharing-data";
 import type { SignedInBrowsersControl } from "../remote-access/SignedInBrowsersAccess";
 
@@ -14,10 +14,10 @@ export class DesktopSharing extends Context.Service<
   DesktopSharing,
   SignedInBrowsersControl & {
     readonly configure: (
-      input: DesktopSharingInput,
+      input: DesktopSharingRequest,
     ) => Effect.Effect<DesktopSharingState, DesktopSharingError>;
     readonly updatePreferences: (
-      input: DesktopSharingPreferences,
+      input: DesktopSharingUpdate,
     ) => Effect.Effect<DesktopSharingState, DesktopSharingError>;
     /** Undoes a sign-out that stopped new sign-ins. Only for this computer's own windows. */
     readonly allowNewSignIns: () => Effect.Effect<void, DesktopSharingError>;

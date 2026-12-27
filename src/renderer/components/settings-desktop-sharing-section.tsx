@@ -7,6 +7,7 @@ import { Callout } from "./ui/callout";
 import { Input } from "./ui/input";
 import { StatusDot } from "./ui/status-dot";
 import { Switch } from "./ui/switch";
+import { SharingConfirmation } from "./sharing-confirmation";
 import { SettingsGoogleRemoteAccess } from "./settings-google-remote-access";
 
 export const SettingsDesktopSharingSection = observer(function SettingsDesktopSharingSection({
@@ -17,14 +18,16 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
   const status = sharing.state?.status;
   const dotStatus =
     status === "serving"
-      ? "ready"
+      ? sharing.withoutSignIn
+        ? "attention"
+        : "ready"
       : status === "starting" || status === "stopping"
         ? "running"
         : "stopped";
   const statusText = !sharing.state
     ? "Loading sharing status…"
     : sharing.state.status === "serving"
-      ? `Serving — ${sharing.state.url ?? `${sharing.state.bind}:${sharing.state.port}`}`
+      ? `${sharing.withoutSignIn ? "Serving without sign-in" : "Serving"} — ${sharing.state.url ?? `${sharing.state.bind}:${sharing.state.port}`}`
       : sharing.state.status === "starting"
         ? "Starting…"
         : sharing.state.status === "stopping"
@@ -37,6 +40,12 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
       titleId="browser-sharing-title"
       title="Remote access"
     >
+      {sharing.withoutSignIn && (
+        <Callout variant="warning">
+          Sharing runs without sign-in. Anyone on your network who reaches this address can control
+          this computer.
+        </Callout>
+      )}
       <SettingsGroup>
         <SettingsRow
           label="Enable browser sharing"
@@ -54,7 +63,7 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
               aria-label="Enable browser sharing"
               checked={sharing.enabled}
               disabled={sharing.pending}
-              onCheckedChange={(enabled) => void sharing.configure(enabled)}
+              onCheckedChange={(enabled) => void sharing.toggle(enabled)}
             />
           )}
         </SettingsRow>
@@ -89,7 +98,7 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         </SettingsRow>
         <SettingsRow
           label="Proxy HTTPS origin"
-          description="Exact HTTPS origin for Tailscale Funnel, Serve, or a reverse proxy."
+          description="Exact HTTPS origin for Tailscale Funnel, Serve, or a reverse proxy. Without sign-in, only Tailscale Serve works."
         >
           {(field) => (
             <Input
@@ -125,13 +134,13 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
       </SettingsGroup>
       <p className="px-0.5 text-xs text-muted-foreground">
         Sharing turns off when Cake quits, except to update. Approved accounts have full host
-        access, including agent execution. Funnel is public: require Google sign-in before exposing
-        this listener. Without Google sign-in, use only a private network or an independently
-        authenticated proxy.
+        access, including agent execution. Without sign-in, everyone who reaches Cake on your
+        network has it too, and Cake refuses visitors from the internet.
       </p>
       {(sharing.error ?? sharing.state?.error) && (
         <Callout variant="error">{sharing.error ?? sharing.state?.error}</Callout>
       )}
+      <SharingConfirmation sharing={sharing} />
     </SettingsSection>
   );
 });

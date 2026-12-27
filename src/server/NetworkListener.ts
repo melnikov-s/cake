@@ -25,6 +25,8 @@ import { inlineWidgetResource } from "../services/widgets/inline-widget-document
 import { extensionCompanionModuleSource } from "../services/pi/runtime/extension-companion-module-registry";
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
+import { httpsHosts, isPublicRequest, type ProxyExpectations } from "./publicRequests";
+import { connectionDeadlines, limitWaitingConnections } from "./waitingConnections";
 import { editorProxyTarget, proxyEditorHttp, proxyEditorSocket } from "./editorProxy";
 import { EditorBrowserPort } from "../services/vscode/EditorBrowserPort";
 import type { VsCodeServer as VsCodeServerType } from "../services/vscode/VsCodeServer";
@@ -45,6 +47,7 @@ import {
 } from "../services/remote-access/SignedInBrowsersAccess";
 
 const unexpectedOrigin = "Unexpected Origin";
+const publicWithoutSignIn = "Public access needs sign-in";
 
 export const NetworkListenerOptions = Schema.Struct({
   browserAssetsDirectory: Schema.optionalKey(Schema.NonEmptyString),
@@ -60,6 +63,7 @@ export const NetworkListenerOptions = Schema.Struct({
   ),
   editorPublicOrigin: Schema.optionalKey(exactHttpsOrigin),
   allowMissingOrigin: Schema.optionalKey(Schema.Boolean),
+  proxyAuthenticates: Schema.optionalKey(Schema.Boolean),
   maxPayloadBytes: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 16 * 1024 * 1024 })),
   ),
@@ -76,7 +80,8 @@ export class NetworkListenerError extends Schema.TaggedError<NetworkListenerErro
 /** Explicitly invoked by a host, never on import. Owns sockets/requests only.
  * Supply acquired backend Services in the caller's Context, NOT a new backend Layer.
  * Authentication, when supplied, protects the whole listener, except the Home Screen manifest and
- * icons. Accepted accounts have full authority.
+ * icons. Accepted accounts have full authority. Without it, requests from the public internet are
+ * refused.
  * Shared ClientConnections
  * safely separates socket identities from simultaneous desktop IPC identities.
  */
@@ -146,6 +151,10 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           ),
         });
     }
+    const expectedProxy = {
+      httpsHosts: httpsHosts([...(options.allowedOrigins ?? []), options.editorPublicOrigin]),
+      proxyAuthenticates: options.proxyAuthenticates === true,
+    };
     const isolatedEditor = assets !== undefined;
     const editorServer =
       isolatedEditor && !authentication
@@ -154,6 +163,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             options.allowedHosts,
             options.editorPort ?? 0,
             options.editorPublicOrigin,
+            expectedProxy,
             editor,
             listenerAbort.signal,
           )
@@ -172,6 +182,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
       request.method === "POST" &&
       request.url === "/auth/google/callback";
     const refusal = (request: IncomingMessage, upgrade: boolean): string | undefined => {
+      if (!authentication && isPublicRequest(request, expectedProxy)) return publicWithoutSignIn;
       const names = request.rawHeaders
         .filter((_value, index) => index % 2 === 0)
         .map((name) => name.toLowerCase());
@@ -340,7 +351,8 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
     };
     const http = yield* Effect.acquireRelease(
       Effect.sync(() =>
-        createServer((request, response) => {
+        createServer(connectionDeadlines(authentication !== undefined), (request, response) => {
+          waiting.begin(response);
           const denied = refusal(request, false);
           response.setHeader("X-Content-Type-Options", "nosniff");
           response.setHeader("Cache-Control", "no-store");
@@ -349,7 +361,8 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
               authentication?.rejectCallback(response);
               return;
             }
-            response.writeHead(403);
+            // Closing also ends a body that is still arriving.
+            response.writeHead(403, { Connection: "close" });
             response.end(denied);
             return;
           }
@@ -357,13 +370,18 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             void authentication
               .handleHttp(request, response)
               .then((handled) => {
-                if (!handled && !response.destroyed) serveApplication(request, response);
+                if (handled || response.destroyed) return;
+                waiting.admit(request.socket);
+                serveApplication(request, response);
               })
               .catch(() => {
                 if (!response.headersSent) response.writeHead(500);
                 response.end("Remote authentication failed");
               });
-          } else serveApplication(request, response);
+            return;
+          }
+          if (!authentication) waiting.admit(request.socket);
+          serveApplication(request, response);
         }),
       ),
       (server) =>
@@ -372,6 +390,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           server.closeAllConnections();
         }),
     );
+    const waiting = limitWaitingConnections(http);
     // Only Cake's own messages are compressed. Editors and previews keep their streams as they are.
     http.on("upgrade", (request: IncomingMessage) => {
       if (request.url !== path) delete request.headers["sec-websocket-extensions"];
@@ -402,6 +421,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
               return done(false, 401, "Google sign-in required");
             if (previewRoute && (!previews || !previewProxyTarget(previews, info.req)))
               return done(false, 403, "Invalid preview lease or bridge");
+            waiting.admit(info.req.socket);
             done(true);
           },
         }),
@@ -687,17 +707,23 @@ const openIsolatedEditorListener = Effect.fn("NetworkListener.editor")(function*
   allowedHosts: ReadonlyArray<string> | undefined,
   configuredPort: number,
   publicOrigin: string | undefined,
+  expectedProxy: ProxyExpectations,
   editor: VsCodeServerType["Service"],
   signal: AbortSignal,
 ) {
+  const refuse = (request: IncomingMessage) =>
+    isPublicRequest(request, expectedProxy)
+      ? publicWithoutSignIn
+      : refuseEditorRequest(request, bind, allowedHosts, publicOrigin);
   const http = yield* Effect.acquireRelease(
     Effect.sync(() =>
-      createServer((request, response) => {
+      createServer(connectionDeadlines(false), (request, response) => {
+        waiting.begin(response);
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Cache-Control", "no-store");
-        const denied = refuseEditorRequest(request, bind, allowedHosts, publicOrigin);
+        const denied = refuse(request);
         if (denied) {
-          response.writeHead(403);
+          response.writeHead(403, { Connection: "close" });
           response.end(denied);
           return;
         }
@@ -707,6 +733,7 @@ const openIsolatedEditorListener = Effect.fn("NetworkListener.editor")(function*
           response.end("Invalid editor lease or route");
           return;
         }
+        waiting.admit(request.socket);
         proxyEditorHttp(request, response, target, signal);
       }),
     ),
@@ -716,6 +743,7 @@ const openIsolatedEditorListener = Effect.fn("NetworkListener.editor")(function*
         server.closeAllConnections();
       }),
   );
+  const waiting = limitWaitingConnections(http);
   const [socketServer] = yield* Effect.all(
     [
       NodeSocketServer.makeWebSocket({
@@ -723,10 +751,11 @@ const openIsolatedEditorListener = Effect.fn("NetworkListener.editor")(function*
         maxPayload: 16 * 1024 * 1024,
         perMessageDeflate: false,
         verifyClient: (info, done) => {
-          const denied = refuseEditorRequest(info.req, bind, allowedHosts, publicOrigin);
+          const denied = refuse(info.req);
           if (denied) return done(false, 403, denied);
           if (!editorProxyTarget(editor, info.req.url ?? "", true))
             return done(false, 404, "Invalid editor lease or socket path");
+          waiting.admit(info.req.socket);
           done(true);
         },
       }),

@@ -115,6 +115,10 @@ test("the desktop app shows who signed in, signs them out and allows new sign-in
       .fill("personal.apps.googleusercontent.com");
     await page.getByRole("textbox", { name: "Allowed Google accounts" }).fill("owner@gmail.com");
     await share.click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Give full access", exact: true })
+      .click();
     await expect(share).toBeChecked();
     await expect(list.getByText("No browser is signed in.")).toBeVisible();
 

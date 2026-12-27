@@ -23,13 +23,23 @@ export const networkConfiguration = Effect.fn("Server.networkConfiguration")(fun
   const allowMissingOrigin = yield* Config.Boolean("CAKE_SERVER_ALLOW_MISSING_ORIGIN").pipe(
     Config.withDefault(false),
   );
+  const proxyAuthenticates = yield* Config.Boolean("CAKE_SERVER_PROXY_AUTHENTICATES").pipe(
+    Config.withDefault(false),
+  );
   const maxPayloadBytes = yield* Config.Number("CAKE_SERVER_MAX_PAYLOAD_BYTES").pipe(
     Config.withDefault(1024 * 1024),
   );
   const browserEnabled = yield* Config.Boolean("CAKE_SERVER_BROWSER_ENABLED").pipe(
     Config.withDefault(false),
   );
-  const options = { bind, port, editorPort, allowMissingOrigin, maxPayloadBytes };
+  const options = {
+    bind,
+    port,
+    editorPort,
+    allowMissingOrigin,
+    proxyAuthenticates,
+    maxPayloadBytes,
+  };
   if (editorPublicOrigin !== "") Object.assign(options, { editorPublicOrigin });
   if (browserEnabled)
     Object.assign(options, {
