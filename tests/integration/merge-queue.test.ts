@@ -732,6 +732,61 @@ it("moves no other branch when the user switches while Cake finishes an interrup
   expect(git(project.root, "status", "--porcelain")).toBe("");
 }, 60_000);
 
+/** Acts when Cake reads the session's worktree for the last time before Git moves main. */
+function duringLastSourceStatus(project: ReturnType<typeof setup>, act: () => void) {
+  project.during.after = (cwd, args) => {
+    if (cwd === project.root || args[0] !== "status") return;
+    if (!readFileSync(project.storage, "utf8").includes('"publishing"')) return;
+    project.during.after = undefined;
+    act();
+  };
+}
+
+it.each(["a merge", "an interrupted merge"])(
+  "moves no other branch when the user switches at the last look at the sources of %s",
+  async (kind) => {
+    const project = setup();
+    const base = git(project.root, "rev-parse", "main");
+    if (kind === "an interrupted merge") await crashBeforeMainMoves(project);
+    duringLastSourceStatus(project, () => git(project.root, "checkout", "-q", "-b", "other"));
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        if (kind === "a merge") yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        const queue = yield* cake.until((item) => item?.problem !== undefined);
+        expect(queue?.problem?.detail).toContain("is on other");
+        expect(git(project.root, "rev-parse", "other", "main")).toBe(`${base}\n${base}`);
+        git(project.root, "checkout", "-q", "main");
+        yield* cake.until(() =>
+          cake.request("alpha").pipe(Effect.map((item) => item?.state === "landed")),
+        );
+      }),
+    );
+    expect(project.during.after).toBeUndefined();
+    expect(git(project.root, "rev-parse", "other")).toBe(base);
+    expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+    expect(git(project.root, "status", "--porcelain")).toBe("");
+  },
+  60_000,
+);
+
+it("does not bring back a commit that the user drops from main at the last look at the sources", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      writeFileSync(join(project.root, "dropped.txt"), "dropped\n");
+      git(project.root, "add", "dropped.txt");
+      git(project.root, "commit", "-qm", "Dropped");
+      duringLastSourceStatus(project, () => git(project.root, "reset", "-q", "--keep", "HEAD~1"));
+      yield* cake.until(settled);
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "landed" });
+    }),
+  );
+  expect(project.during.after).toBeUndefined();
+  expect(project.checks()).toHaveLength(2);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
 it("merges work that main once had and took back", async () => {
   const project = setup();
   await project.start((cake) =>

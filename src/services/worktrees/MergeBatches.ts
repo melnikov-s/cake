@@ -83,6 +83,11 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     );
   const headBranch = (cwd: string) =>
     git(cwd, "rev-parse", "--abbrev-ref", "HEAD").pipe(Effect.map((value) => value.trim()));
+  /** Whether a merge would move this branch, from this commit. One read, so both are of one moment. */
+  const isReadyAt = (cwd: string, branch: string, commit: string) =>
+    git(cwd, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").pipe(
+      Effect.map((output) => output.trim() === `${commit}\n${branch}`),
+    );
   /** The index as `mode blob` by file, like the two sides of a change. */
   const indexEntries = Effect.fn("MergeBatches.indexEntries")(function* (cwd: string) {
     const entries = (yield* git(cwd, "ls-files", "--stage", "-z")).split("\0").filter(Boolean);
@@ -436,11 +441,13 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         }
         const transition = Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
           if (commit !== from) yield* setPublishing(batchPath, publication);
-          // Last, because a session, a setting or the target can change while Cake reads and saves.
+          // Sessions, settings and the target can change while Cake reads and saves. The target
+          // comes last, because Git moves whatever branch is checked out by then.
           const unchanged =
-            (yield* targetOf(record)).commit === from &&
-            (commit === from || (yield* headBranch(target.path)) === target.branch) &&
-            (yield* authorization.stands);
+            (yield* authorization.stands) &&
+            (commit === from
+              ? (yield* targetOf(record)).commit === from
+              : yield* isReadyAt(target.path, target.branch, from));
           if (!unchanged) {
             if (commit !== from) yield* setPublishing(batchPath, undefined);
             return { outcome: "changed" };
@@ -481,12 +488,12 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         const target = yield* targetOf(record);
         if (yield* contains(target.path, target.commit, commit))
           return yield* writeReceipts(batchPath, publication);
-        const onBranch = headBranch(target.path).pipe(Effect.map((head) => head === target.branch));
-        if (target.commit === from && (yield* onBranch)) {
+        const ready = isReadyAt(target.path, target.branch, from);
+        if (yield* ready) {
           yield* adoptWrittenFiles(target.path, from, commit);
           const finish = Effect.gen(function* () {
-            // Again, because Git would move whatever branch is checked out by now.
-            if (!(yield* onBranch) || !(yield* authorization.stands)) return false;
+            // The target again and last, like in a normal merge.
+            if (!(yield* authorization.stands) || !(yield* ready)) return false;
             yield* fastForward(target.path, commit);
             const landed = yield* contains(target.path, `refs/heads/${target.branch}`, commit);
             if (landed) yield* writeReceipts(batchPath, publication);
