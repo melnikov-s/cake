@@ -3,7 +3,7 @@ import cakeIcon from "../../assets/cake-icon.svg?raw";
 
 /** Pages a browser can see before sign-in. They load only the Home Screen manifest and
  * icon from Cake, and name no account or host. */
-interface SignInPage {
+export interface SignInPage {
   readonly html: string;
   readonly contentSecurityPolicy: string;
 }
@@ -53,19 +53,22 @@ p{margin-top:6px;color:var(--muted-foreground);text-wrap:pretty}
 .action{display:inline-flex;align-items:center;justify-content:center;height:36px;margin-top:24px;padding:0 16px;border-radius:8px;background:var(--primary);color:var(--primary-foreground);font-weight:500;text-decoration:none}
 .action:hover{opacity:0.9}
 .action:active{transform:scale(0.99)}
+button.action{border:0;font-family:inherit;font-size:inherit;line-height:inherit}
+.action:disabled{opacity:0.5;transform:none}
+[role=status]:empty{display:none}
 .action:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 @media (pointer:coarse){.action{height:44px;padding:0 24px}}
 `;
-const styleHash = `'sha256-${createHash("sha256").update(styles).digest("base64")}'`;
+export const styleHash = `'sha256-${createHash("sha256").update(styles).digest("base64")}'`;
 
-const escapeAttribute = (value: string) =>
+export const escapeAttribute = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
 // Added from here, Cake opens like it does from its own page: keep these like browser/index.html.
 // The status bar takes these pages' background. A test compares them.
 const homeScreen = `<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cake"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" media="(prefers-color-scheme: light)" content="${signInPageColors.light.background}"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="${signInPageColors.dark.background}">`;
 
-const page = (title: string, content: string) =>
+export const page = (title: string, content: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${homeScreen}<title>${title}</title><style>${styles}</style></head><body><main>${cakeIcon.trim()}<h1>${title}</h1>${content}</main></body></html>`;
 
 export function loginPage(options: {
