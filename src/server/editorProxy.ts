@@ -61,7 +61,7 @@ export function editorProxyTarget(
   )
     return;
   if (
-    !/^(?:\/$|\/static\/|\/_static\/|\/vscode-remote-resource$|\/web-extension-resource\/|\/callback$|\/manifest\.json$|\/mint-key$)/.test(
+    !/^(?:\/$|\/static\/|\/_static\/|\/vscode-remote-resource$|\/web-extension-resource\/|\/callback$|\/manifest\.json$|\/mint-key$|\/logout$)/.test(
       route,
     )
   )
@@ -93,7 +93,8 @@ const responseHeaders = [
 ] as const;
 
 /** Node streams provide backpressure. Each request dies with its lease, listener,
- * or downstream connection. Never forward cookies, auth, Host or forwarding headers. */
+ * or downstream connection. Never forward cookies, auth, Host or forwarding headers;
+ * the server's own secret is attached here and never reaches the browser. */
 export function proxyEditorHttp(
   request: IncomingMessage,
   response: ServerResponse,
@@ -114,6 +115,7 @@ export function proxyEditorHttp(
     const value = request.headers[name];
     if (value !== undefined) headers[name] = value;
   }
+  headers.cookie = target.lease.cookie;
   const upstreamUrl = new URL(target.path, target.lease.url);
   const signal = AbortSignal.any([listenerSignal, target.lease.revocation.signal]);
   const upstream = httpRequest(
@@ -169,6 +171,7 @@ export const proxyEditorSocket = Effect.fn("EditorProxy.socket")(function* (
     url.protocol = "ws:";
     const upstream = new NodeWS.WebSocket(url, {
       origin: new URL(target.lease.url).origin,
+      headers: { cookie: target.lease.cookie },
       perMessageDeflate: false,
       maxPayload: 16 * 1024 * 1024,
       handshakeTimeout: 10_000,

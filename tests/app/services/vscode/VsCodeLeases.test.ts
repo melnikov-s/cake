@@ -62,6 +62,7 @@ async function fixture() {
   const lifecycle = {
     startup: Promise.resolve(),
     stopped: stopped.promise,
+    secretDirectory: join(root, "secret"),
     closed: false,
     exitHandler: () => undefined,
   };

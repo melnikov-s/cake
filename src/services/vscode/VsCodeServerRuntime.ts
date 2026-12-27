@@ -4,7 +4,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, request as httpRequest, type Server as HttpServer } from "node:http";
 import net from "node:net";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ensureEditorPreferences,
@@ -206,6 +207,8 @@ export interface ServerInstance {
 interface ServerProcess {
   readonly startup: Promise<void>;
   readonly stopped: Promise<void>;
+  /** Only this user can open it. Holds the file that hands the server its secret. */
+  readonly secretDirectory: string;
   closed: boolean;
   readonly exitHandler: (code: number | null) => void;
 }
@@ -217,6 +220,8 @@ export interface VsCodeLease {
   readonly workspacePath: string;
   readonly presentedWorkspacePath: string;
   readonly url: string;
+  /** Proves to the server that a request comes from Cake. Never serialized. */
+  readonly cookie: string;
   /** Revokes all HTTP requests and sockets attached to this lease. Never serialized. */
   readonly revocation: AbortController;
   readonly flavor: ServerFlavor;
@@ -359,6 +364,7 @@ export class VsCodeServerRuntime {
       workspacePath: resolved,
       presentedWorkspacePath: workspacePath,
       url: `http://127.0.0.1:${instance.port}${authSuffix}`,
+      cookie: `${instance.flavor === "codeserver" ? "code-server-session" : "vscode-tkn"}=${instance.token}`,
       revocation: new AbortController(),
       flavor: instance.flavor,
       visible: false,
@@ -610,11 +616,20 @@ export class VsCodeServerRuntime {
     await this.startBridge();
     const extensionDir = await syncCompanionExtension(this.props);
     const port = await findFreePort();
-    const token = randomBytes(24).toString("hex");
+    // code-server's session cookie is the configured password hash itself, so a random
+    // hash is a secret that no login form can produce.
+    const token = randomBytes(32).toString("hex");
     const userDataDir = join(this.props.root, "user-data", workspaceHash(workspacePath));
     await mkdir(userDataDir, { recursive: true });
     await ensureEditorPreferences(userDataDir, this.themes.get(workspacePath) ?? "dark");
     const flavor = serverFlavor(binary);
+    // Command lines are visible to every local user and environments to every process of this
+    // user. The file stays until the server stops: openvscode-server reads it on first use.
+    const secretDirectory = await mkdtemp(join(tmpdir(), "cake-editor-"));
+    const secretFile = join(secretDirectory, "secret");
+    await writeFile(secretFile, flavor === "codeserver" ? `hashed-password: "${token}"\n` : token, {
+      mode: 0o600,
+    });
 
     signal?.throwIfAborted();
     if (this.disposed) throw new Error("The VS Code runtime has been disposed");
@@ -627,7 +642,9 @@ export class VsCodeServerRuntime {
             "--bind-addr",
             `127.0.0.1:${port}`,
             "--auth",
-            "none",
+            "password",
+            "--config",
+            secretFile,
             "--disable-update-check",
             "--disable-telemetry",
             "--disable-workspace-trust",
@@ -640,10 +657,11 @@ export class VsCodeServerRuntime {
         : [
             "--port",
             String(port),
-            "--bind-addr",
-            `127.0.0.1:${port}`,
-            "--connection-token",
-            token,
+            // Without it "localhost" can resolve to ::1, leaving this address to anyone.
+            "--host",
+            "127.0.0.1",
+            "--connection-token-file",
+            secretFile,
             "--disable-workspace-trust",
             "--extensions-dir",
             extensionDir,
@@ -664,6 +682,9 @@ export class VsCodeServerRuntime {
             CAKE_WORKSPACE_PATH: workspacePath,
           };
           delete env.ELECTRON_RUN_AS_NODE;
+          // These take precedence over the secret and cookie name that Cake relies on.
+          delete env.HASHED_PASSWORD;
+          delete env.CODE_SERVER_COOKIE_SUFFIX;
           return env;
         })(),
         // Own the server and its wrapper/extension-host descendants as one group.
@@ -696,6 +717,7 @@ export class VsCodeServerRuntime {
     const lifecycle: ServerProcess = {
       startup,
       stopped: stopped.promise,
+      secretDirectory,
       closed: false,
       exitHandler,
     };
@@ -791,6 +813,7 @@ export class VsCodeServerRuntime {
     const process = this.ownedProcess(instance);
     instance.child.off("exit", process.exitHandler);
     await stopServerProcess(instance.child, process);
+    await rm(process.secretDirectory, { recursive: true, force: true });
   }
 
   /** Localhost-only relay for companion extension traffic. The extension posts hello/activity here. */

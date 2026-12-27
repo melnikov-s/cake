@@ -20,14 +20,17 @@ const fakeElectron = vi.hoisted(() => {
       close: vi.fn(),
       setWindowOpenHandler: vi.fn(),
     };
-    constructor() {
+    constructor(readonly options: { webPreferences: { session?: object } }) {
       views.push(this);
     }
   }
   const views: FakeView[] = [];
+  const onBeforeSendHeaders = vi.fn();
+  const editorSession = { webRequest: { onBeforeSendHeaders } };
   return {
     views,
     windows,
+    editorSession,
     FakeView,
     setLoadURL(next: () => Promise<void>) {
       loadURL = next;
@@ -37,6 +40,7 @@ const fakeElectron = vi.hoisted(() => {
 vi.mock("electron", () => ({
   WebContentsView: fakeElectron.FakeView,
   BrowserWindow: { getAllWindows: () => fakeElectron.windows },
+  session: { fromPartition: () => fakeElectron.editorSession },
 }));
 const shownBounds = {
   visible: true,
@@ -72,7 +76,8 @@ const fixture = () => {
     runtime,
     window,
     send,
-    open: (signal = controller().signal) => runtime.open(7, window as never, endpoint, signal),
+    open: (signal = controller().signal, cookie?: string) =>
+      runtime.open(7, window as never, { ...endpoint, ...(cookie ? { cookie } : null) }, signal),
   };
 };
 
@@ -97,6 +102,33 @@ describe("VsCodeViewsRuntime native presentation", () => {
     expect(view.webContents.executeJavaScript.mock.calls.flat().join("\n")).toContain(
       "cake-toggle-project-sidebar",
     );
+  });
+
+  it("sends a local server's secret only to that server and only from the editor's session", async () => {
+    const { runtime, open } = fixture();
+    await open(undefined, "server=secret");
+    expect(firstView().options.webPreferences.session).toBe(fakeElectron.editorSession);
+    const listener = fakeElectron.editorSession.webRequest.onBeforeSendHeaders.mock.lastCall?.[0];
+    const sent = (url: string, requestHeaders: Record<string, string> = {}) => {
+      const callback = vi.fn();
+      listener({ url, requestHeaders }, callback);
+      return callback.mock.lastCall?.[0];
+    };
+    expect(sent("ws://127.0.0.1:4321/?reconnection=false", { Origin: "own" })).toEqual({
+      requestHeaders: { Origin: "own", Cookie: "server=secret" },
+    });
+    expect(sent("http://127.0.0.1:4321/static/a.js", { Cookie: "page=value" })).toEqual({
+      requestHeaders: { Cookie: "server=secret; page=value" },
+    });
+    for (const url of ["http://127.0.0.1:4322/", "http://localhost:4321/", "http://a.test:4321/"])
+      expect(sent(url), url).toEqual({});
+    runtime.closeForWindow(7);
+    expect(sent("http://127.0.0.1:4321/")).toEqual({});
+  });
+
+  it("keeps a remote backend's editor in the default session", async () => {
+    await fixture().open();
+    expect(firstView().options.webPreferences).not.toHaveProperty("session");
   });
 
   it("retains geometry across unmounts and suppresses presentation under fullscreen surfaces", async () => {

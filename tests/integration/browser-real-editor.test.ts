@@ -192,6 +192,18 @@ it.skipIf(!existsSync("/opt/homebrew/bin/code-server"))(
         await expect
           .poll(() => readFile(join(project, "qualification.ts"), "utf8"))
           .toContain("savedInBrowser");
+        await page.keyboard.press("Control+Backquote");
+        const terminal = editor.locator(".terminal-wrapper .xterm");
+        await expect(terminal).toBeVisible({ timeout: 20_000 });
+        await terminal.click();
+        await page.keyboard.type("echo ran-in-terminal > terminal.txt\n");
+        await expect
+          .poll(() => readFile(join(project, "terminal.txt"), "utf8").catch(() => ""), {
+            timeout: 20_000,
+          })
+          .toContain("ran-in-terminal");
+        await page.keyboard.press("Control+Backquote");
+        await expect(terminal).toBeHidden();
         await page.evaluate(() => {
           document.documentElement.dataset.theme = "dark";
         });

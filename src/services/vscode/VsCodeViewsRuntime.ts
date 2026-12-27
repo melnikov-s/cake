@@ -1,5 +1,11 @@
 import type { EditorColorTheme } from "../../contracts/themes/color-theme";
-import { BrowserWindow, WebContentsView } from "electron";
+import {
+  BrowserWindow,
+  session,
+  WebContentsView,
+  type BeforeSendResponse,
+  type OnBeforeSendHeadersListenerDetails,
+} from "electron";
 import { Option, Schema } from "effect";
 import type { CakeEvent } from "../../contracts/application/cake-rpc-contract";
 import {
@@ -22,6 +28,8 @@ export interface VsCodeViewEndpoint {
   readonly workspacePath: string;
   readonly url: string;
   readonly theme: EditorColorTheme;
+  /** Secret of a server on this computer. A remote backend's proxy attaches its own. */
+  readonly cookie?: string;
 }
 interface ViewEntry extends VsCodeViewEndpoint {
   readonly view: WebContentsView;
@@ -53,7 +61,12 @@ export class VsCodeViewsRuntime {
     if (previous?.url === endpoint.url) return;
     this.closeForWindow(nativeId, false);
     const view = new WebContentsView({
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false },
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        ...(endpoint.cookie ? { session: this.localEditorSession() } : null),
+      },
     });
     view.setBackgroundColor(
       endpoint.theme === "light" || endpoint.theme === "dark"
@@ -148,6 +161,38 @@ export class VsCodeViewsRuntime {
       signal.removeEventListener("abort", closeOnAbort);
     }
   }
+
+  /**
+   * Attaches each local server's secret to requests for exactly that server. A stored cookie
+   * would also reach every other port of 127.0.0.1. The separate session keeps Cake's own
+   * pages and the widgets in them from being authorized.
+   */
+  private localEditorSession() {
+    const editorSession = session.fromPartition("cake-editor");
+    editorSession.webRequest.onBeforeSendHeaders(this.authorizeRequest);
+    return editorSession;
+  }
+
+  private readonly authorizeRequest = (
+    details: OnBeforeSendHeadersListenerDetails,
+    callback: (response: BeforeSendResponse) => void,
+  ) => {
+    const { host } = new URL(details.url);
+    const cookie = [...this.views.values()].find(
+      (entry) => new URL(entry.url).host === host,
+    )?.cookie;
+    if (!cookie) {
+      callback({});
+      return;
+    }
+    const stored = details.requestHeaders.Cookie;
+    callback({
+      requestHeaders: {
+        ...details.requestHeaders,
+        Cookie: stored ? `${cookie}; ${stored}` : cookie,
+      },
+    });
+  };
 
   updateBounds(nativeId: number, requested: VsCodeViewBounds) {
     const previous = this.requestedBounds.get(nativeId);

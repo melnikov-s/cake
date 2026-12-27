@@ -98,6 +98,7 @@ it("embeds only an isolated editor origin, supports editor resources and revokes
                 url: upstreamUrl,
                 flavor: "codeserver",
                 visible: false,
+                cookie: "code-server-session=server-secret",
                 revocation: new AbortController(),
               };
               return lease;

@@ -65,6 +65,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         url: `http://127.0.0.1:${upstreamAddress.port}/`,
         flavor: "codeserver",
         visible: false,
+        cookie: "code-server-session=server-secret",
         revocation: new AbortController(),
       };
       let active = true;

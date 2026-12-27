@@ -92,6 +92,7 @@ function seedLease(runtime: VsCodeServerRuntime, connectionId: number, workspace
     workspacePath,
     presentedWorkspacePath: workspacePath,
     url: "http://127.0.0.1:4321/",
+    cookie: "code-server-session=server-secret",
     revocation: new AbortController(),
     flavor: "codeserver",
     visible: true,
@@ -367,8 +368,9 @@ describe("VsCodeServerRuntime startup", () => {
     await chmod(binary, 0o755);
 
     runtime = createRuntime({ root, companionSource });
-    await expect(runtime["serverFor"](root, binary)).resolves.toBeDefined();
+    const instance = await runtime["serverFor"](root, binary);
     expect(runtime.status).toBe("ready");
+    await runtime.releaseServer(instance);
   });
 
   it("relays VS Code title-bar and active-context events to the renderer", () => {

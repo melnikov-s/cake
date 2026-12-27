@@ -72,7 +72,11 @@ export const present = Effect.fn("EmbeddedEditor.present")(function* (
       operation: "openView",
       message: "Invalid editor endpoint for this desktop host",
     });
-  yield* (yield* VsCodeViews).open(connectionId, { ...request, url: endpoint });
+  yield* (yield* VsCodeViews).open(connectionId, {
+    ...request,
+    url: endpoint,
+    ...(localLease ? { cookie: localLease.cookie } : null),
+  });
 });
 
 /** Persists the selected binary and then refreshes the concrete server projection. */

@@ -168,6 +168,7 @@ it("routes a secure Cake app and leased editor via separate origins on one port 
                   url: upstreamUrl,
                   flavor: "codeserver",
                   visible: false,
+                  cookie: "code-server-session=server-secret",
                   revocation: new AbortController(),
                 };
                 return lease;

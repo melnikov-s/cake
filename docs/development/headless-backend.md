@@ -386,7 +386,10 @@ download is for local desktop viewing. Use the ordinary **Open in VS Code** acti
 Remote desktop editor traffic uses a lease-scoped `/editor/` route on the same listener
 as RPC. Only one desktop may hold a workspace editor lease; hiding retains it and
 disconnect/close revokes it. Reopen deliberately after disconnect. This endpoint has
-the same full-trust exposure as RPC. Browser VS Code instead requires a separate
+the same full-trust exposure as RPC. The code-server behind it listens on loopback and
+refuses the editor to anyone without a secret that only Cake holds; the route adds it, so
+no login page appears. Cake's code-server does not read `~/.config/code-server/config.yaml`.
+Browser VS Code instead requires a separate
 origin; use the HTTPS configuration below rather than exposing a same-origin editor path.
 
 ### Backend development previews

@@ -19,6 +19,7 @@ const lease = (connectionId: number): VsCodeLease => ({
   url: "http://127.0.0.1:4321/?tkn=internal-token",
   flavor: "codeserver",
   visible: false,
+  cookie: "code-server-session=server-secret",
   revocation: new AbortController(),
 });
 
@@ -45,7 +46,7 @@ it.effect(
         endpoint: `/editor/${remote}/${"a".repeat(64)}/`,
       });
       expect(JSON.stringify(remoteLease)).not.toMatch(
-        /127\.0\.0\.1|internal-token|server\/project/,
+        /127\.0\.0\.1|internal-token|server-secret|server\/project/,
       );
     }).pipe(
       Effect.provide(
@@ -119,6 +120,10 @@ it.effect(
           (yield* editor.present(id, request).pipe(Effect.provide(native), Effect.flip)).operation,
         ).toBe("openView");
       }
-      expect(open).toHaveBeenCalledExactlyOnceWith(7, { ...endpoint, url: lease(7).url });
+      expect(open).toHaveBeenCalledExactlyOnceWith(7, {
+        ...endpoint,
+        url: lease(7).url,
+        cookie: lease(7).cookie,
+      });
     }),
 );

@@ -905,6 +905,20 @@ installation, per-working-directory process lifecycle, ports, health, VS Code
 URLs, Source Control commands, source navigation, and Cake review annotations.
 Cake does not hide it behind a generic editor abstraction.
 
+An editor server gives file access and a terminal, so listening on `127.0.0.1` is not
+enough: other local users can connect, and a website can reach the port through DNS
+rebinding, where its Host and Origin match. `VsCodeServer` generates a secret for each
+server and passes it in an owner-only temporary file, removed when the server stops, never
+in arguments or the environment. code-server runs with `--auth password` and takes the
+secret as its password hash, which is also the value of its session cookie; it reads this
+file instead of the user's `config.yaml`. openvscode-server takes it as its connection
+token. Cake attaches the cookie itself: the editor proxy to requests with a live lease, and
+`VsCodeViews` to requests for exactly that server from the editor's own in-memory session.
+The lease carries the secret between Services but it never crosses RPC. Only
+openvscode-server's own page gets it, as its `vscode-tkn` cookie, because that page needs
+it to connect. `tests/integration/editor-server-secret.test.ts` checks an installed server;
+set `CAKE_TEST_OPENVSCODE_SERVER` to a launcher to include openvscode-server.
+
 `Terminal` owns PTY resources; `workingDirectoryTerminals` associates their handles
 with canonical Working Directories in renderer-connection Scopes. Shared-directory
 tabs, disconnect cleanup, retirement checks, and late-open handling belong to that

@@ -17,6 +17,7 @@ it("leased editor HTTP/WS preserves base paths and bytes, refuses wrong owners/r
   await Effect.runPromise(
     Effect.gen(function* () {
       const seen: { path: string; headers: IncomingMessage["headers"] }[] = [];
+      const socketCookies: (string | undefined)[] = [];
       const upstream = createServer((req, res) => {
         seen.push({ path: req.url ?? "", headers: req.headers });
         if (req.url === "/") {
@@ -38,9 +39,10 @@ it("leased editor HTTP/WS preserves base paths and bytes, refuses wrong owners/r
         server: upstream,
         perMessageDeflate: false,
       });
-      sockets.on("connection", (socket) =>
-        socket.on("message", (bytes, binary) => socket.send(bytes, { binary })),
-      );
+      sockets.on("connection", (socket, upgrade) => {
+        socketCookies.push(upgrade.headers.cookie);
+        socket.on("message", (bytes, binary) => socket.send(bytes, { binary }));
+      });
       yield* Effect.promise(
         () => new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve)),
       );
@@ -65,6 +67,7 @@ it("leased editor HTTP/WS preserves base paths and bytes, refuses wrong owners/r
         url: `http://127.0.0.1:${address.port}/`,
         flavor: "codeserver",
         visible: false,
+        cookie: "code-server-session=server-secret",
         revocation: new AbortController(),
       };
       let activeLease = lease;
@@ -135,9 +138,10 @@ it("leased editor HTTP/WS preserves base paths and bytes, refuses wrong owners/r
         });
         expect(asset.headers["set-cookie"]).toBeUndefined();
         expect(asset.headers["service-worker-allowed"]).toBe(prefix);
-        expect(seen.at(-1)?.headers).not.toHaveProperty("cookie");
+        expect(seen.at(-1)?.headers.cookie).toBe(lease.cookie);
         expect(seen.at(-1)?.headers).not.toHaveProperty("authorization");
         expect(seen.at(-1)?.headers).not.toHaveProperty("x-forwarded-host");
+        expect((await get(prefix + "logout?base=.")).status).toBe(200);
         const accepted = seen.length;
         for (const path of [
           prefix.replace("/42/", "/43/"),
@@ -225,6 +229,7 @@ it("leased editor HTTP/WS preserves base paths and bytes, refuses wrong owners/r
           socket.send(data);
           await echoed;
         }
+        expect(socketCookies).toEqual([lease.cookie]);
         let streamClosed: Promise<void> | undefined;
         await new Promise<void>((resolve, reject) => {
           const req = request(origin + prefix + "static/stream", (response) => {

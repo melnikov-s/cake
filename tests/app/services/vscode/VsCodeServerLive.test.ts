@@ -60,6 +60,7 @@ vi.mock("../../../../src/services/vscode/VsCodeServerRuntime", () => ({
         workspacePath,
         id: "lease",
         url: "http://127.0.0.1:4321/",
+        cookie: "code-server-session=server-secret",
         revocation: new AbortController(),
         flavor: "codeserver",
         presentedWorkspacePath: workspacePath,

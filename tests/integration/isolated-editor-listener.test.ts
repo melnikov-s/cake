@@ -52,6 +52,7 @@ it("isolates leased editor HTTP and WS from browser assets and RPC, then revokes
         url: `http://127.0.0.1:${upstreamAddress.port}/`,
         flavor: "codeserver",
         visible: false,
+        cookie: "code-server-session=server-secret",
         revocation: new AbortController(),
       };
       let activeLease = lease;
@@ -219,6 +220,7 @@ it("keeps an IPv6 editor Host and CSP origin bracketed exactly once", async () =
         url: `http://127.0.0.1:${upstreamAddress.port}/`,
         flavor: "codeserver",
         visible: false,
+        cookie: "code-server-session=server-secret",
         revocation: new AbortController(),
       };
       const fixture = yield* makeNetworkTestBackend();
