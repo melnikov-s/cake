@@ -1,0 +1,690 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmod, cp, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { screen, waitFor, within } from "@testing-library/react";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { openProjectChat, showSessions } from "./harness/navigation";
+import { startCake } from "./harness/start-cake";
+
+/**
+ * Checked merge batches, on the whole app with real Git. Only the model is scripted, and the
+ * clock can jump. The names a test needs from the feature are the three settings in `batching`
+ * and the visible text of the queue: its button, its dialog and "Start now".
+ */
+
+type Call = readonly [tool: string, input: object];
+const cakeCall = (command: string, input: object = {}): Call => ["cake", { command, input }];
+const bash = (command: string): Call => ["bash", { command }];
+const plan = (...calls: Call[]) => `PLAN ${JSON.stringify(calls)}`;
+const commit = (file: string, text: string, subject = `Add ${file}`) =>
+  bash(`echo '${text}' > ${file}.txt && git add -A && git commit -qm '${subject}'`);
+/** The claim that the final checks passed is missing on purpose. */
+const finished = { readyToMerge: true, taskCompleted: true };
+const ready = (claims: object = finished) => cakeCall("worktrees.reportReadiness", claims);
+/** Looks twice a second. `waitFor` looks at every change of the screen, also those it causes. */
+const eventually = <T>(look: () => T | Promise<T>) =>
+  vi.waitFor(look, { timeout: 45_000, interval: 500 });
+/** For hangs only. */
+const limit = 180_000;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const lines = (text: string) => text.split("\n").filter(Boolean);
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+/** Time passes as usual, and a test can jump ahead with `vi.advanceTimersByTime`. */
+function startClock() {
+  let last = performance.now();
+  // Vitest's own `shouldAdvanceTime` falls behind on a busy computer, and then every wait grows.
+  const pace = setInterval(() => {
+    const now = performance.now();
+    vi.advanceTimersByTime(now - last);
+    last = now;
+  }, 10);
+  const { clearInterval: stop } = globalThis;
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  });
+  onTestFinished(() => {
+    stop(pace);
+    vi.useRealTimers();
+  });
+}
+
+async function startProject(settings: object = {}, baseText = "base") {
+  startClock();
+  // Outside Cake's folders, so that a crash does not undo it.
+  const outside = await realpath(await mkdtemp(join(tmpdir(), "cake-merge-batches-")));
+  onTestFinished(() => rm(outside, { recursive: true, force: true }));
+  const at = (name: string) => join(outside, name);
+  const check = at("check.sh");
+  await writeFile(
+    check,
+    `echo "start $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
+echo "First line of the check"
+if [ -e '${at("hold")}' ]; then
+  (trap '' TERM; while [ -e '${at("hold")}' ]; do sleep 0.05; done) &
+  echo "$$ $!" >> '${at("processes")}'
+  wait $!
+fi
+seq 1 5000
+if git grep -l BROKEN; then echo "Last line: this is BROKEN"; exit 1; fi
+echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
+`,
+  );
+  const batching = {
+    mergeCheckCommand: `sh '${check}'`,
+    mergeBatchMinutes: 10,
+    mergeCheckTimeoutSeconds: 7_200,
+    ...settings,
+  };
+
+  const cake = await startCake({
+    state: ({ projects }) => ({
+      projects: projects.map((project) => ({ ...project, autoMergeEnabled: true })),
+    }),
+    files: async ({ project }) => {
+      git(project(), "init", "-q", "-b", "main");
+      git(project(), "config", "user.name", "Fixture");
+      git(project(), "config", "user.email", "fixture@example.com");
+      await writeFile(join(project(), "shared.txt"), `${baseText}\n`);
+      await writeFile(join(project(), "notes.txt"), "notes\n");
+      git(project(), "add", "-A");
+      git(project(), "commit", "-qm", "Base");
+    },
+  });
+  onTestFinished(() => rm(at("hold"), { force: true }));
+  const { user } = cake;
+  const main = cake.folders.project();
+  const root = dirname(main);
+  const base = git(main, "rev-parse", "main");
+
+  // The agent of every chat: it makes the calls of the plan in its last message, then ends.
+  const received: { session: string; text: string }[] = [];
+  const answers = new Map<string, (results: string[]) => void>();
+  const textOf = (content: unknown) =>
+    Array.isArray(content)
+      ? content.map((part: { text?: string }) => part.text ?? "").join("\n")
+      : String(content ?? "");
+  void (async () => {
+    for (;;) {
+      const turn = await cake.model.nextTurn(2 ** 31 - 1);
+      const last = turn.messages.findLastIndex(({ role }) => role === "user");
+      const text = textOf(turn.messages[last]?.content);
+      const results = turn.messages.slice(last + 1).filter(({ role }) => role === "tool");
+      const calls = JSON.parse(/^PLAN (.*)$/m.exec(text)?.[1] ?? "[]") as Call[];
+      const next = calls[results.length];
+      if (next) turn.call(...next).end();
+      else turn.say("I finished what this message asked for.").end();
+      const task = turn.messages.map(({ content }) => textOf(content)).join("\n");
+      if (!calls.length)
+        received.push({ session: /^Task (\w+)$/m.exec(task)?.[1] ?? "Project Chat", text });
+      if (!next)
+        answers.get(/^Request \d+$/m.exec(text)?.[0] ?? "")?.(
+          results.map(({ content }) => textOf(content)),
+        );
+    }
+  })();
+
+  let requests = 0;
+  /** Has Project Chat make these calls and returns their results. */
+  const ask = async (...calls: Call[]) => {
+    const request = `Request ${++requests}`;
+    const answered = new Promise<string[]>((resolve) => answers.set(request, resolve));
+    await eventually(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+    await user.click(await screen.findByRole("combobox", { name: "Message Project Chat" }));
+    await user.paste(`${request}\n${plan(...calls)}`);
+    await user.keyboard("{Enter}");
+    return answered;
+  };
+  const open = async () => {
+    await openProjectChat(cake);
+    await showSessions(cake);
+  };
+  await open();
+
+  const ids = new Map<string, string>();
+  /** Delegates one task per entry, each in its own worktree. */
+  const delegate = async (tasks: Record<string, Call[]>) => {
+    const results = await ask(
+      ...Object.entries(tasks).map(([name, calls]) =>
+        cakeCall("sessions.create", {
+          workspacePath: main,
+          name: `${name} work`,
+          worktreeName: name.toLowerCase(),
+          newTodo: true,
+          initialPrompt: `Task ${name}\n${plan(...calls)}`,
+          resultDelivery: "ignore",
+        }),
+      ),
+    );
+    Object.keys(tasks).forEach((name, index) =>
+      ids.set(name, (JSON.parse(results[index]!) as { sessionId: string }).sessionId),
+    );
+  };
+  const send = (name: string, ...calls: Call[]) =>
+    ask(
+      cakeCall("sessions.send", {
+        sessionId: ids.get(name),
+        text: `More for ${name}\n${plan(...calls)}`,
+        delivery: "prompt",
+        resultDelivery: "ignore",
+      }),
+    );
+
+  const queueButton = () =>
+    within(screen.getByRole("region", { name: "Delegated" })).getByRole("button", {
+      name: /^Merge queue\b/,
+    });
+  const openQueue = async () => {
+    // A new to-do or session can bring another list to the front.
+    await showSessions(cake);
+    if (!screen.queryByRole("dialog", { name: "Merge queue" })) await user.click(queueButton());
+    return within(await screen.findByRole("dialog", { name: "Merge queue" }));
+  };
+  const closeQueue = async () => {
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Merge queue" })).toBeNull());
+  };
+  /** Everything the queue tells the user, opened and closed again. */
+  const queue = async () => {
+    await openQueue();
+    const summary = queueButton().getAttribute("aria-label") ?? queueButton().textContent;
+    const text = screen.getByRole("dialog", { name: "Merge queue" }).textContent;
+    await closeQueue();
+    return `${summary}\n${text}`;
+  };
+  /** Delegates finished work and waits until all of it is in the queue. */
+  const enqueue = async (tasks: Record<string, Call[]>) => {
+    await delegate(
+      Object.fromEntries(Object.entries(tasks).map(([name, calls]) => [name, [...calls, ready()]])),
+    );
+    await queued(...Object.keys(tasks));
+  };
+  const queued = (...names: string[]) =>
+    eventually(async () => {
+      const text = await queue();
+      for (const name of names) expect(text).toContain(`${name} work`);
+    });
+
+  const resolved = (...names: string[]) =>
+    eventually(async () => {
+      await showSessions(cake);
+      const header = screen.getByRole("button", { name: /^Resolved sessions/ });
+      if (header.getAttribute("aria-expanded") !== "true") await user.click(header);
+      const list = within(screen.getByRole("region", { name: "Resolved sessions" }));
+      for (const name of names) list.getByRole("button", { name: new RegExp(`^${name} work`) });
+    });
+
+  const checkLog = (kind: "start" | "pass") =>
+    existsSync(at("checks"))
+      ? lines(readFileSync(at("checks"), "utf8"))
+          .map((line) => line.split(" "))
+          .filter(([state]) => state === kind)
+          .map(([, checked, folder]) => ({ commit: checked!, folder: folder! }))
+      : [];
+  const advance = (minutes: number) => void vi.advanceTimersByTime(minutes * 60_000);
+
+  return {
+    cake,
+    main,
+    base,
+    batching,
+    received,
+    advance,
+    ask,
+    open,
+    delegate,
+    enqueue,
+    send,
+    queue,
+    queued,
+    openQueue,
+    resolved,
+    at,
+    configure: async () => {
+      const [saved] = await ask(
+        cakeCall("projects.settings.update", { projectPath: main, changes: batching }),
+      );
+      expect(saved).toContain('"ok": true');
+      expect(JSON.parse(saved!)).toMatchObject({ settings: batching });
+    },
+    settings: async () =>
+      (
+        JSON.parse((await ask(cakeCall("projects.settings.get", { projectPath: main })))[0]!) as {
+          settings: Record<string, unknown>;
+        }
+      ).settings,
+    /** Gives Cake time to do something that it must not do. */
+    settle: async () => {
+      for (let round = 0; round < 2; round++) {
+        advance(0.1);
+        await ask(cakeCall("sessions.list"));
+      }
+    },
+    /** Checks wait until `release`, in a process that ignores the polite request to stop. */
+    hold: () => writeFileSync(at("hold"), ""),
+    release: () => rm(at("hold")),
+    processes: () =>
+      existsSync(at("processes"))
+        ? readFileSync(at("processes"), "utf8").trim().split(/\s+/).map(Number)
+        : [],
+    checks: () => checkLog("start"),
+    passed: () => checkLog("pass").map((entry) => entry.commit),
+    checkStarted: (count: number) =>
+      eventually(() => expect(checkLog("start")).toHaveLength(count)),
+    tip: () => git(main, "rev-parse", "main"),
+    subjects: () => lines(git(main, "log", "--format=%s", "main")),
+    /** Every commit that main has pointed to since the test began, oldest first. */
+    moves: () =>
+      lines(git(main, "reflog", "show", "--format=%H", "main"))
+        .reverse()
+        .slice(1),
+    commitToMain: async (file: string, text: string) => {
+      await writeFile(join(main, file), `${text}\n`);
+      git(main, "commit", "-qm", `Change ${file}`, "--", file);
+      return git(main, "rev-parse", "main");
+    },
+    /** Copies the disk as it is now, for `crash`. */
+    snapshot: () => execFileSync("cp", ["-Rp", root, at("disk")]),
+    /** Copies the disk while Git moves main: before it does (`prepared`) or after (`committed`). */
+    snapshotWhenMainIs: async (state: "prepared" | "committed") => {
+      const hook = join(main, ".git", "hooks", "reference-transaction");
+      await writeFile(
+        hook,
+        `#!/bin/sh
+[ "$1" = ${state} ] && [ ! -e '${at("disk")}' ] && grep -q ' refs/heads/main$' || exit 0
+cp -Rp '${root}' '${at("copying")}'
+rm '${at("copying")}/project/.git/hooks/reference-transaction'
+mv '${at("copying")}' '${at("disk")}'
+`,
+      );
+      await chmod(hook, 0o755);
+      return () => eventually(() => expect(existsSync(at("disk"))).toBe(true));
+    },
+    /** Starts Cake on the copied disk, as after a crash at that moment. */
+    crash: async (whileClosed: () => void) => {
+      await cake.restart(async () => {
+        for (const name of await readdir(root))
+          await rm(join(root, name), { recursive: true, force: true });
+        await cp(at("disk"), root, {
+          recursive: true,
+          preserveTimestamps: true,
+          verbatimSymlinks: true,
+        });
+        // Git removes its own locks when it ends, also after a crash of Cake.
+        for (const file of await readdir(join(main, ".git"), { recursive: true }))
+          if (file.endsWith(".lock")) await rm(join(main, ".git", file));
+        whileClosed();
+      });
+      await open();
+    },
+  };
+}
+
+it(
+  "merges each session on its own claim until the project has a check command",
+  async () => {
+    const project = await startProject({ mergeBatchMinutes: 5 });
+    const defaults = await project.settings();
+    expect(defaults).toMatchObject({ mergeCheckCommand: "", mergeBatchMinutes: 30 });
+    expect(defaults.mergeCheckTimeoutSeconds).toBeGreaterThan(0);
+
+    await project.delegate({ Alpha: [commit("alpha", "alpha"), ready()] });
+    await project.delegate({
+      Beta: [commit("beta", "beta"), ready({ ...finished, validationPassed: true })],
+    });
+    await project.resolved("Beta");
+    expect(project.subjects()).toEqual(["Add beta", "Base"]);
+    expect(project.checks()).toEqual([]);
+
+    await project.configure();
+    const [refused] = await project.ask(
+      cakeCall("projects.settings.update", {
+        projectPath: project.main,
+        changes: { mergeCheckTimeoutSeconds: 0 },
+      }),
+    );
+    expect(refused).toContain("mergeCheckTimeoutSeconds");
+    expect(await project.settings()).toMatchObject(project.batching);
+
+    await project.enqueue({ Gamma: [commit("gamma", "gamma")] });
+    expect(project.subjects()).toEqual(["Add beta", "Base"]);
+    project.advance(5);
+    await project.resolved("Gamma");
+    expect(project.subjects()).toEqual(["Add gamma", "Add beta", "Base"]);
+    expect(project.checks()).toHaveLength(1);
+  },
+  limit,
+);
+
+it(
+  "checks what joins within 30 minutes once, together, and moves main to that commit",
+  async () => {
+    const project = await startProject({ mergeBatchMinutes: 30 });
+    await project.configure();
+    await project.enqueue({
+      Alpha: [commit("alpha", "one"), commit("alpha", "two", "Extend alpha")],
+    });
+    project.advance(20);
+    await project.enqueue({ Beta: [commit("beta", "beta")] });
+    project.advance(8);
+    await project.settle();
+    expect(project.checks()).toEqual([]);
+
+    project.advance(2);
+    await project.resolved("Alpha", "Beta");
+    expect(project.checks()).toHaveLength(1);
+    const [{ commit: checked, folder }] = project.checks() as [{ commit: string; folder: string }];
+    expect(project.moves()).toEqual([checked]);
+    expect(git(project.main, "rev-list", "--merges", "main")).toBe("");
+    expect(project.subjects().sort()).toEqual(["Add alpha", "Add beta", "Base", "Extend alpha"]);
+    expect(folder).not.toBe(project.main);
+    expect(folder).not.toMatch(/\/(?:alpha|beta)-[^/]*$/);
+    expect(git(project.main, "status", "--porcelain")).toBe("");
+  },
+  limit,
+);
+
+it(
+  "runs one batch at a time and starts the next when its own timer is up",
+  async () => {
+    const project = await startProject();
+    await project.configure();
+    project.hold();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(10);
+    await project.checkStarted(1);
+    await project.enqueue({ Beta: [commit("beta", "beta")] });
+    await project.release();
+    await project.resolved("Alpha");
+    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+    await project.settle();
+    expect(project.checks(), "the timer of the second batch still runs").toHaveLength(1);
+
+    project.hold();
+    project.advance(10);
+    await project.checkStarted(2);
+    await project.enqueue({ Gamma: [commit("gamma", "gamma")] });
+    project.advance(10);
+    await project.settle();
+    expect(project.checks(), "the second batch still runs").toHaveLength(2);
+    await project.release();
+    await project.resolved("Beta", "Gamma");
+    expect(project.subjects()).toEqual(["Add gamma", "Add beta", "Add alpha", "Base"]);
+    expect(project.moves()).toEqual(project.checks().map((check) => check.commit));
+  },
+  limit,
+);
+
+it(
+  "combines and checks again when main moved during the check",
+  async () => {
+    const project = await startProject();
+    await project.configure();
+    project.hold();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(10);
+    await project.checkStarted(1);
+    const direct = await project.commitToMain("notes.txt", "changed meanwhile");
+    await project.release();
+    await project.resolved("Alpha");
+    expect(project.checks()).toHaveLength(2);
+    expect(project.moves()).toEqual([direct, project.checks()[1]!.commit]);
+    expect(project.subjects()).toEqual(["Add alpha", "Change notes.txt", "Base"]);
+  },
+  limit,
+);
+
+it(
+  "returns a conflicting and a failing branch with the evidence and merges the others",
+  async () => {
+    const project = await startProject();
+    await project.configure();
+    await project.enqueue({
+      Alpha: [commit("alpha", "alpha")],
+      Beta: [commit("beta", "BROKEN")],
+      Gamma: [commit("shared", "from gamma", "Change shared")],
+      Delta: [commit("delta", "delta")],
+    });
+    const before = await project.commitToMain("shared.txt", "from main");
+    project.advance(10);
+    await project.resolved("Alpha", "Delta");
+    await eventually(() =>
+      expect(project.received.map(({ session }) => session).sort()).toEqual(["Beta", "Gamma"]),
+    );
+    const evidence = (session: string) =>
+      project.received.find((message) => message.session === session)!.text;
+    expect(evidence("Gamma")).toContain("shared.txt");
+    expect(evidence("Beta")).toContain("Last line: this is BROKEN");
+    expect(evidence("Beta")).not.toContain("First line of the check");
+    const output = evidence("Beta")
+      .match(/\/[^\s`'")]+/g)!
+      .map((path) => path.replace(/[.,:;]$/, ""))
+      .find((path) => existsSync(path) && path.startsWith(project.cake.folders.home));
+    expect(readFileSync(output!, "utf8")).toContain("First line of the check");
+
+    const [direct, ...merged] = project.moves();
+    expect(direct).toBe(before);
+    expect(project.passed()).toEqual(expect.arrayContaining(merged));
+    expect(project.subjects().sort()).toEqual([
+      "Add alpha",
+      "Add delta",
+      "Base",
+      "Change shared.txt",
+    ]);
+  },
+  limit,
+);
+
+it(
+  "blames no session when the check also fails on main alone",
+  async () => {
+    const project = await startProject({}, "BROKEN");
+    await project.configure();
+    await project.enqueue({
+      Alpha: [commit("alpha", "alpha")],
+      Beta: [commit("beta", "beta")],
+    });
+    project.advance(10);
+    await eventually(async () => expect(await project.queue()).toMatch(/fails on main/i));
+    expect(project.checks().map((check) => check.commit)).toContain(project.base);
+    await project.settle();
+    expect(project.tip()).toBe(project.base);
+    expect(project.received).toEqual([]);
+
+    await project.commitToMain("shared.txt", "repaired");
+    await project.cake.user.click(
+      (await project.openQueue()).getByRole("button", { name: "Start now" }),
+    );
+    await project.resolved("Alpha", "Beta");
+    expect(project.passed()).toContain(project.tip());
+  },
+  limit,
+);
+
+it(
+  "leaves out a session that gets a message while it waits or is checked, until it finishes",
+  async () => {
+    const project = await startProject();
+    await project.configure();
+    await project.enqueue({
+      Alpha: [commit("alpha", "alpha")],
+      Beta: [commit("beta", "beta")],
+      Gamma: [commit("gamma", "gamma")],
+    });
+    const left = (name: string) =>
+      eventually(async () => expect(await project.queue()).not.toContain(`${name} work`));
+    const work = (name: string) => [
+      bash(`while [ ! -e '${project.at("continue")}' ]; do sleep 0.05; done`),
+      commit(name, `more ${name}`, `Extend ${name}`),
+      ready(),
+    ];
+    await project.send("Alpha", ...work("alpha"));
+    await left("Alpha");
+    project.hold();
+    project.advance(10);
+    await project.checkStarted(1);
+    await project.send("Beta", ...work("beta"));
+    await left("Beta");
+    await project.release();
+    await project.resolved("Gamma");
+    expect(project.subjects()).toEqual(["Add gamma", "Base"]);
+    expect(project.passed()).toContain(project.tip());
+
+    writeFileSync(project.at("continue"), "");
+    await project.queued("Alpha", "Beta");
+    project.advance(10);
+    await project.resolved("Alpha", "Beta");
+    expect(project.subjects().slice(0, 4).sort()).toEqual([
+      "Add alpha",
+      "Add beta",
+      "Extend alpha",
+      "Extend beta",
+    ]);
+    expect(project.moves()).toHaveLength(2);
+  },
+  limit,
+);
+
+it(
+  "keeps uncommitted files in the main checkout and waits only for files that the batch changes",
+  async () => {
+    const project = await startProject();
+    await project.configure();
+    const inMain = (file: string) => join(project.main, file);
+    const status = () => git(project.main, "status", "--porcelain");
+    writeFileSync(inMain("notes.txt"), "unfinished notes\n");
+    writeFileSync(inMain("staged.txt"), "staged\n");
+    git(project.main, "add", "staged.txt");
+    writeFileSync(inMain("untracked.txt"), "untracked\n");
+    const before = status();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(10);
+    await project.resolved("Alpha");
+    expect(status()).toBe(before);
+    expect(readFileSync(inMain("notes.txt"), "utf8")).toBe("unfinished notes\n");
+
+    writeFileSync(inMain("shared.txt"), "unfinished\n");
+    await project.enqueue({ Beta: [commit("shared", "from beta", "Change shared")] });
+    project.advance(10);
+    await eventually(async () => expect(await project.queue()).toContain("shared.txt"));
+    await project.settle();
+    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+    expect(readFileSync(inMain("shared.txt"), "utf8")).toBe("unfinished\n");
+    expect(project.received).toEqual([]);
+
+    git(project.main, "checkout", "--", "shared.txt");
+    project.advance(1);
+    await project.resolved("Beta");
+    expect(project.subjects()).toEqual(["Change shared", "Add alpha", "Base"]);
+    expect(status()).toBe(before);
+  },
+  limit,
+);
+
+it.each(["running out of time", "quitting Cake"])(
+  "ends every process of a check and merges nothing after %s",
+  async (cause) => {
+    const project = await startProject({ mergeCheckTimeoutSeconds: 60 });
+    await project.configure();
+    project.hold();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(10);
+    await eventually(() => expect(project.processes()).toHaveLength(2));
+    const processes = project.processes();
+    expect(processes.filter(alive)).toEqual(processes);
+    if (cause === "running out of time") {
+      project.advance(1);
+      await eventually(() => expect(processes.filter(alive)).toEqual([]));
+      await project.settle();
+      expect(project.tip()).toBe(project.base);
+      return;
+    }
+    await project.cake.restart(async () => {
+      expect(processes.filter(alive)).toEqual([]);
+      expect(project.tip()).toBe(project.base);
+      await project.release();
+    });
+    await project.open();
+    project.advance(10);
+    await project.resolved("Alpha");
+    expect(project.passed()).toContain(project.tip());
+  },
+  limit,
+);
+
+it.each(["while the batch waits", "during the check", "before main moves", "after main moved"])(
+  "loses no session and merges nothing twice after a crash %s",
+  async (moment) => {
+    const project = await startProject();
+    await project.configure();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    if (moment === "while the batch waits") project.snapshot();
+    else if (moment === "during the check") {
+      project.hold();
+      project.advance(10);
+      await project.checkStarted(1);
+      project.snapshot();
+      await project.release();
+    } else {
+      const copied = await project.snapshotWhenMainIs(
+        moment === "before main moves" ? "prepared" : "committed",
+      );
+      project.advance(10);
+      await copied();
+    }
+    const moved = moment === "after main moved";
+    let checksBefore = 0;
+    await project.crash(() => {
+      checksBefore = project.checks().length;
+      expect(project.subjects()).toEqual(moved ? ["Add alpha", "Base"] : ["Base"]);
+    });
+
+    project.advance(10);
+    await project.resolved("Alpha");
+    await project.settle();
+    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+    expect(project.moves()).toHaveLength(1);
+    expect(project.passed()).toContain(project.tip());
+    expect(git(project.main, "status", "--porcelain")).toBe("");
+    expect(project.received).toEqual([]);
+    if (moved) expect(project.checks()).toHaveLength(checksBefore);
+  },
+  limit,
+);
+
+it(
+  "shows the queue in the Delegated header and starts the batch from there",
+  async () => {
+    const project = await startProject({ mergeBatchMinutes: 30 });
+    await project.configure();
+    await project.enqueue({
+      Alpha: [commit("alpha", "alpha")],
+      Beta: [commit("beta", "beta")],
+    });
+    expect(await project.queue()).toMatch(/2 waiting.*\b(?:2[89]|30) min/);
+    const dialog = await project.openQueue();
+    dialog.getByText("Alpha work");
+    dialog.getByText("Beta work");
+    expect(project.checks()).toEqual([]);
+    project.hold();
+    await project.cake.user.click(dialog.getByRole("button", { name: "Start now" }));
+    await project.checkStarted(1);
+    await eventually(async () => expect(await project.queue()).toMatch(/^Merge queue.*checking/i));
+    await project.release();
+    await project.resolved("Alpha", "Beta");
+    await eventually(() =>
+      expect(screen.queryByRole("button", { name: /^Merge queue/ })).toBeNull(),
+    );
+  },
+  limit,
+);

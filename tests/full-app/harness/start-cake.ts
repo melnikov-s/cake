@@ -110,6 +110,8 @@ export async function startCake(data: CakeData = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "cake-full-app-")));
   const cleanup: (() => unknown)[] = [
     () => (running = false),
+    // React measures every render in development, and Node keeps all of it.
+    () => performance.clearMeasures(),
     () => rm(root, { recursive: true, force: true }),
   ];
   let close: (() => Promise<void>) | undefined;
