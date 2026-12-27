@@ -155,6 +155,10 @@ export class SessionFamilyStorage extends Context.Service<
     readonly registerPurpose: (
       relationship: SessionRelationship,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    readonly transitionSubject: (
+      sessionId: string,
+      change: { integration: string } | "exit" | "promote",
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** One atomic purpose transition; never touches Pi or running work. */
     readonly setPurpose: (
       input: SessionPurposeTransition,
@@ -1087,7 +1091,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                 ? {
                     sessionPurposes: [
                       ...(document.sessionPurposes ?? []),
-                      { ...purpose, sessionId: successorId },
+                      { ...Struct.omit(purpose, ["subjectIntegration"]), sessionId: successorId },
                     ],
                   }
                 : null),
@@ -2326,6 +2330,18 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         releaseAgentReview,
         handoffOwnership,
         registerPurpose,
+        transitionSubject: (sessionId, change) =>
+          update((document) => {
+            const sessionPurposes = document.sessionPurposes?.map((item) => {
+              if (item.sessionId !== sessionId || !item.subject) return item;
+              if (change !== "promote" && change !== "exit")
+                return { ...item, subjectIntegration: change.integration };
+              return change === "promote"
+                ? { ...item, subject: { ...item.subject, mode: "continue" as const } }
+                : { ...item, focusExited: true as const };
+            });
+            return sessionPurposes ? { ...document, sessionPurposes } : document;
+          }),
         setPurpose,
         registerParent,
         recordReport,

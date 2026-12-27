@@ -9,6 +9,8 @@ import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
+import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
+import { rememberUserMessage } from "../../../src/domain/cake-chats/chatMemory";
 import { handoff } from "../../../src/domain/project-sessions/sessionHandoff";
 import { lookup, inspect } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { ProjectSessionPreview } from "../../../src/contracts/project-sessions/project-session-data";
@@ -67,11 +69,13 @@ const workers = scenario?.startsWith("worker-")
   ? privateWorkers(scenario, home, project)
   : undefined;
 const mySessions = scenario === "my-sessions";
+const subjectHandoff = scenario === "subject-handoff";
+const testHandoff = scenario === "handoff" || subjectHandoff;
 const defaults =
   scenario === "default-sessions" ? defaultIntegrationSessions(home, project) : undefined;
 const server = await startFixtureModelServer({
   assistant:
-    mySessions || scenario === "handoff"
+    mySessions || testHandoff
       ? () => fixtureTextReply("Pi reply")
       : (chosen?.assistant ?? defaults?.assistant ?? workers?.assistant ?? piReply),
 });
@@ -282,9 +286,40 @@ try {
         if (workers.missing) yield* plugins.remove(scripted.integration, approve);
         return yield* workers.run;
       }
-      const handle = yield* acquire(true);
-      if (scenario === "handoff") {
-        yield* handle.prompt("Remember the lilac door");
+      if (subjectHandoff) {
+        const chatId = projectChatSessionId(project);
+        const sourceSessionId = crypto.randomUUID();
+        yield* (yield* ChatMemoryStorage).startSource({
+          chatId,
+          sessionId: sourceSessionId,
+          integration: "pi",
+          startedAt: 1,
+          reason: "first",
+        });
+        yield* rememberUserMessage(
+          { chatId },
+          {
+            sourceSessionId,
+            turnId: "t1",
+            createdAt: 2,
+            text: "Prior Project Chat detail",
+            subject: { _tag: "NewTopic", id: "topic-linked", title: "Linked" },
+          },
+        );
+        yield* start({
+          sessionId,
+          workingDirectory: project,
+          subject: { chatId, subjectId: "topic-linked", mode: "continue" },
+          configuration: scripted,
+          clientId: crypto.randomUUID(),
+          text: "Remember the lilac door",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        });
+      }
+      const handle = yield* acquire(!subjectHandoff);
+      if (testHandoff) {
+        if (!subjectHandoff) yield* handle.prompt("Remember the lilac door");
         yield* waitForAnswer(
           handle,
           `Scripted answer: Remember the lilac door ${"x".repeat(60_000)} last detail`,
@@ -322,7 +357,7 @@ try {
       else yield* waitForDelivery;
     }).pipe(Effect.scoped, Effect.provide(backend())),
   );
-  if (scenario === "handoff") {
+  if (testHandoff) {
     await Effect.runPromise(
       Effect.gen(function* () {
         const first = yield* lookup({ sessionId });
@@ -348,6 +383,10 @@ try {
         yield* handle.prompt("What color?");
         yield* waitForAnswer(handle, "Pi reply");
         const body = server.assistantRequests.at(-1) ?? "";
+        if (subjectHandoff) {
+          assert.equal((yield* lookup({ sessionId: current })).subject?.subjectId, "topic-linked");
+          assert.equal(body.split("Prior Project Chat detail").length, 2);
+        }
         assert.equal(body.split("Remember the lilac door").length, 3);
         assert.ok(
           body.includes(

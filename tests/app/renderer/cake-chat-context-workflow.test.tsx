@@ -270,6 +270,11 @@ it("promotes an unsent Focus in place without exposing private or duplicate dial
   f.subjectMessages.mockImplementation(async () => ({
     messages: [
       message("Shared plan", { chatId: chats[1]! }),
+      message("Previous visit", {
+        id: 5,
+        chatId: "earlier-focus",
+        sourceSessionId: "earlier-focus",
+      }),
       message("Private plan", { id: 2, chatId: chats[1]!, sideChatId: "private" }),
       message("Another project", { id: 3, chatId: projectChatSessionId("/other") }),
       message("Already in this transcript", {
@@ -281,6 +286,7 @@ it("promotes an unsent Focus in place without exposing private or duplicate dial
   }));
   await openSubject("Focus");
   expect(await screen.findByText("Shared plan")).toBeTruthy();
+  expect(screen.getByText("Previous visit")).toBeTruthy();
   expect(screen.queryByText("Private plan")).toBeNull();
   expect(screen.queryByText("Another project")).toBeNull();
   expect(screen.queryByText("Already in this transcript")).toBeNull();

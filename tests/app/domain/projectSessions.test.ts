@@ -585,6 +585,7 @@ const makeLayer = (
       releaseAgentReview: () => Effect.succeed(false),
       registerParent: () => Effect.void,
       handoffOwnership: () => Effect.void,
+      transitionSubject: () => Effect.void,
       registerPurpose: (record) =>
         Effect.sync(() => {
           if (!sessionPurposes.some((item) => item.sessionId === record.sessionId))

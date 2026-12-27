@@ -28,6 +28,7 @@ const todoId = (index: number) => `00000000-0000-4000-8000-${String(index).padSt
 async function scriptedModel() {
   const held = new Set<() => void>();
   const questions: string[] = [];
+  const requests: string[] = [];
   let holding = false;
   const server = createServer((request, response) => {
     let body = "";
@@ -39,7 +40,10 @@ async function scriptedModel() {
       response.writeHead(200, { "content-type": "text/event-stream" });
       const question = /Question (\w+)(?![\s\S]*Question \w+)/.exec(body)?.[1] ?? "none";
       // Cake also asks the model to title a side chat, at a time of its own.
-      if (!body.includes("Title this side chat")) questions.push(question);
+      if (!body.includes("Title this side chat")) {
+        questions.push(question);
+        requests.push(body);
+      }
       response.write(chunk({ role: "assistant", content: `Answering ${question}` }));
       // "long3" answers with numbered words over three seconds.
       const seconds = Number(/^long(\d+)/.exec(question)?.[1] ?? 0);
@@ -70,6 +74,7 @@ async function scriptedModel() {
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
     /** What each chat request asked last. */
     questions,
+    requests,
     hold: () => {
       holding = true;
     },

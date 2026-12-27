@@ -85,6 +85,11 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
   const configuration = yield* ProjectSessionConfiguration;
   const locations = [...(yield* projectSessionLocations.locations({ includeInactive: true }))];
   const families = yield* (yield* SessionFamilyStorage).state();
+  const focus = new Set(
+    families.sessionPurposes
+      ?.filter((item) => item.subject?.mode === "focus")
+      .map((item) => item.sessionId),
+  );
   const registered = new Set(locations.map((location) => location.projectPath));
   const familyMembers = new Set<string>();
   const resolution = yield* archive.resolutionSnapshot();
@@ -129,7 +134,8 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
       // A member's own storage bit is not lifecycle authority, even on reconnect.
       if (
         !(familyMembers.has(id) ? resolvedSessionIds.has(id) : resolved.has(id)) &&
-        !isCakeChatSessionId(id)
+        !isCakeChatSessionId(id) &&
+        !focus.has(id)
       )
         signals.set(id, yield* signalFor(id, location, families));
     }
@@ -140,7 +146,7 @@ const snapshot = Effect.fn("ProjectSessions.signalsSnapshot")(function* () {
       _tag: "Snapshot",
       purposes: Object.fromEntries(
         (families.sessionPurposes ?? [])
-          .filter((item) => registered.has(item.projectPath))
+          .filter((item) => registered.has(item.projectPath) && !focus.has(item.sessionId))
           .map((item) => [item.sessionId, item.purpose]),
       ),
       sessions: [...signals.values()],
@@ -169,7 +175,14 @@ const reconcile = Effect.fn("ProjectSessions.reconcileSignals")(function* (
   const entries: Reconciled["entries"][number][] = [];
   const seen = new Set<string>();
   for (const target of change._tag === "ProjectSessionChanged" ? [change] : change.sessions) {
-    if (seen.has(target.sessionId) || isCakeChatSessionId(target.sessionId)) continue;
+    if (
+      seen.has(target.sessionId) ||
+      isCakeChatSessionId(target.sessionId) ||
+      families.sessionPurposes?.some(
+        (item) => item.sessionId === target.sessionId && item.subject?.mode === "focus",
+      )
+    )
+      continue;
     const family = families.families.find((family) => familyMember(family, target.sessionId));
     const locate = (sessionId: string, workingDirectory: string) =>
       archive.locate(sessionId, {
@@ -238,6 +251,12 @@ const projectChange = Effect.fn("ProjectSessions.projectSignalChange")(function*
     const configuration = yield* ProjectSessionConfiguration;
     const archive = yield* SessionArchiveStorage;
     const families = yield* (yield* SessionFamilyStorage).state();
+    if (
+      families.sessionPurposes?.some(
+        (item) => item.sessionId === change.sessionId && item.subject?.mode === "focus",
+      )
+    )
+      return;
     const family = families.families.find((family) => familyMember(family, change.sessionId));
     const workingDirectory =
       (family && familyMember(family, change.sessionId)?.workingDirectory) ??

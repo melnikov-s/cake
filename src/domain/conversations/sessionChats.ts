@@ -20,9 +20,9 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { Cause, Effect, Option } from "effect";
 import { chatStorage } from "../cake-chats/chatForks";
-import type { ChatMemoryError, ChatMessagePage } from "../../contracts/cake-chats/chat-memory";
+import { authorizedSubject, inSubject, projectSources } from "../project-sessions/subjectSessions";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
-import { browseSubjects } from "../cake-chats/chatMemory";
+import { browseSubjects, todoScopeOf } from "../cake-chats/chatMemory";
 import { chatScope, chatSections as readChatSections } from "../cake-chats/chatTranscript";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
 import {
@@ -614,19 +614,37 @@ export const subjectMessages = ({
   subjectId,
   before,
 }: SessionChatTarget & { readonly subjectId: string; readonly before?: string }) =>
-  readMemory<ChatMessagePage, ChatMemoryError, ChatMemoryStorage>(
-    "subjectMessages",
-    sessionId,
-    ({ chatId, sideChatId }) =>
-      Effect.flatMap(ChatMemoryStorage, (memory) =>
-        memory.subjectMessages({
-          chatId,
-          subjectId,
-          limit: 30,
-          ...(sideChatId ? { sideChatId } : null),
-          ...(before ? { before } : null),
-        }),
-      ),
+  readMemory("subjectMessages", sessionId, ({ chatId, sideChatId }) =>
+    Effect.gen(function* () {
+      const project = !sideChatId && isProjectChatSessionId(chatId);
+      let sources: ReadonlySet<string> | undefined;
+      if (project) {
+        const path = yield* todoScopeOf(chatId);
+        if (!path)
+          return yield* new SessionChatError({
+            operation: "subjectMessages",
+            message: "Project unavailable",
+          });
+        yield* authorizedSubject(path, { chatId, subjectId });
+        sources = yield* projectSources(path);
+      }
+      const query = {
+        chatId,
+        subjectId,
+        limit: 30,
+        ...(sideChatId ? { sideChatId } : null),
+        ...(before ? { before } : null),
+      };
+      const page = yield* (yield* ChatMemoryStorage).subjectMessages(query);
+      return sources
+        ? {
+            ...page,
+            messages: page.messages.filter((message) =>
+              inSubject({ chatId, subjectId }, message, sources),
+            ),
+          }
+        : page;
+    }),
   );
 
 export const listQueuedMessages = Effect.fn("SessionChats.listQueuedMessages")(function* (

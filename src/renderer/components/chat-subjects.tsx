@@ -34,9 +34,10 @@ const SubjectMessages = observer(function SubjectMessages({
         (message) =>
           message.sourceSessionId !== exclude &&
           !message.sideChatId &&
-          message.subjectId === subjectId &&
-          (message.chatId === chatId ||
-            (!isChatTopicId(subjectId) && message.chatId === CAKE_CHAT_SESSION_ID)),
+          (message.chatId === message.sourceSessionId ||
+            (message.subjectId === subjectId &&
+              (message.chatId === chatId ||
+                (!isChatTopicId(subjectId) && message.chatId === CAKE_CHAT_SESSION_ID)))),
       )
     : store.messages;
   return (

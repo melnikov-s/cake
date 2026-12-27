@@ -261,7 +261,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         const receipt = yield* coordination
           .settleTurn(event.turnId, event.outcome)
           .pipe(Effect.result);
-        if (event.outcome !== "aborted") yield* markFinishedTurnUnread;
+        const focus = familyState.sessionPurposes?.some(
+          (item) => item.sessionId === sessionId && item.subject?.mode === "focus",
+        );
+        if (!focus && event.outcome !== "aborted") yield* markFinishedTurnUnread;
         // The runtime owns settlement, not each observing window. Publish once,
         // including headless/failed/aborted turns, after the recovery journal and unread flag.
         yield* catalogs.publish({
@@ -277,7 +280,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         // Retained answers are evidence, not another request to summarize or deliver.
         const todoReport =
           parked || familyTurn?.report ? undefined : substantiveTurnResult(event.result);
-        if (event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
+        if (!focus && event.outcome !== "aborted" && todoReport && Option.isSome(todoReports))
           yield* todoReports.value.offer({
             projectPath: location.projectPath,
             sessionId,

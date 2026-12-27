@@ -15,6 +15,8 @@ import {
   SessionChatPromptInput,
 } from "../conversations/conversation-data";
 
+import { SessionSubject } from "./session-subject";
+
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const boundedPath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096));
 const boundedText = Schema.String.check(Schema.isMaxLength(262_144));
@@ -31,6 +33,7 @@ export const ProjectSessionLocation = Schema.Struct({
 export interface ProjectSessionLocation extends Schema.Schema.Type<typeof ProjectSessionLocation> {}
 
 export const ProjectSessionSummary = Schema.Struct({
+  subject: Schema.optionalKey(SessionSubject),
   handoff: Schema.optionalKey(
     Schema.Struct({
       currentSessionId: boundedId,
@@ -215,7 +218,14 @@ export interface ProjectSessionPromptInput extends Schema.Schema.Type<
   typeof ProjectSessionPromptInput
 > {}
 
+export const FinishFocusInput = Schema.Struct({
+  sessionId: boundedId,
+  action: Schema.Literals(["exit", "promote"]),
+});
+export interface FinishFocusInput extends Schema.Schema.Type<typeof FinishFocusInput> {}
+
 export const ProjectSessionStartInput = Schema.Struct({
+  subject: Schema.optionalKey(SessionSubject),
   purpose: Schema.optionalKey(SessionPurpose),
   todoId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
   sessionId: boundedId,

@@ -8,6 +8,7 @@ const run = promisify(execFile);
 it.each([
   "lifecycle",
   "handoff",
+  "subject-handoff",
   "my-sessions",
   "default-sessions",
   "chosen-sessions",

@@ -2,6 +2,7 @@ import { requestsCheck } from "../../contracts/triggers/agent-triggers";
 import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
+import { subjectDialogue } from "./subjectSessions";
 import { prepareHandoffDialogue } from "./handoffDialogue";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
@@ -296,12 +297,27 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
         Effect.mapError((cause) => compositionError("acquireOptions", cause)),
       )).get(sessionId)
     : undefined;
-  const inherited =
+  const prior =
     handoff?.currentSessionId === sessionId
       ? yield* prepareHandoffDialogue(handoff.sessionIds.slice(0, -1)).pipe(
           Effect.mapError((cause) => compositionError("acquireOptions", cause)),
         )
       : undefined;
+  const subject = sideChatSessionId
+    ? undefined
+    : (yield* families
+        .state()
+        .pipe(
+          Effect.mapError((cause) => compositionError("acquireOptions", cause)),
+        )).sessionPurposes?.find((item) => item.sessionId === sessionId)?.subject;
+  const inherited = subject
+    ? yield* subjectDialogue(
+        location.projectPath,
+        subject,
+        handoff?.sessionIds ?? [sessionId],
+        prior,
+      ).pipe(Effect.mapError((cause) => compositionError("acquireOptions", cause)))
+    : prior;
   const relationshipPrompt =
     family && member?.parentSessionId
       ? renderProjectSessionPrompt(childSessionFamilyPromptTemplate, {
@@ -532,6 +548,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           { signal },
         ),
       autoLabelSession: async ({ utilityModel, firstUserMessage, signal }) => {
+        if (subject) return;
         const state = application.snapshot();
         const project = state.projects.find((candidate) => candidate.path === location.projectPath);
         const workflow = project?.workflow;

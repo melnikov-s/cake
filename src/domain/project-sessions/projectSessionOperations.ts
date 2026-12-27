@@ -1,4 +1,6 @@
-import { Context, Effect, Exit, Option, Schedule, Stream } from "effect";
+import { Cause, Context, Effect, Exit, Option, Schedule, Stream } from "effect";
+import { authorizedSubject } from "./subjectSessions";
+export { finishFocus } from "./subjectSessions";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { catalogHandoffs } from "../../services/storage/sessionHandoffChain";
@@ -348,6 +350,15 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
   input: ProjectSessionStartInput,
   onAccepted?: () => void,
 ) {
+  if (!input.subject) return yield* startSession(input, onAccepted);
+  const storage = yield* SessionFamilyStorage;
+  return yield* storage.withCreationLock(input.sessionId, startSession(input, onAccepted));
+});
+
+const startSession = Effect.fn("ProjectSessions.startSession")(function* (
+  input: ProjectSessionStartInput,
+  onAccepted?: () => void,
+) {
   if (input.purpose !== "delegated" && !input.text.trim() && !input.attachments.length)
     return yield* new ProjectSessionError({
       operation: "start",
@@ -376,6 +387,40 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
     (yield* (yield* SessionArchiveStorage)
       .locate(input.sessionId, archiveLocation(location))
       .pipe(asError("start"))) !== undefined;
+  const storage = yield* SessionFamilyStorage;
+  const { subject, sessionId } = input;
+  let firstSubjectStart = false;
+  let canRollback = false;
+  if (subject) {
+    const relationship = (yield* storage.state().pipe(asError("start"))).sessionPurposes?.find(
+      (item) => item.sessionId === sessionId,
+    );
+    const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+    const bound =
+      Option.isSome(bindings) && (yield* bindings.value.get(sessionId).pipe(asError("start")));
+    if (
+      isCakeChatSessionId(sessionId) ||
+      location.workingDirectory !== location.projectPath ||
+      input.purpose === "delegated" ||
+      input.todoId ||
+      !input.clientId ||
+      (relationship
+        ? relationship.projectPath !== location.projectPath ||
+          relationship.subject?.chatId !== subject.chatId ||
+          relationship.subject.subjectId !== subject.subjectId ||
+          relationship.subject.mode !== subject.mode ||
+          relationship.focusExited ||
+          (relationship.subjectIntegration && relationship.subjectIntegration !== integration)
+        : started || bound)
+    )
+      return yield* new ProjectSessionError({
+        operation: "start",
+        message: "This subject cannot be attached to that session.",
+      });
+    yield* authorizedSubject(location.projectPath, subject).pipe(asError("start"));
+    firstSubjectStart = !relationship?.subjectIntegration;
+    canRollback = firstSubjectStart && !bound && !started && integration !== "pi";
+  }
   if (started) yield* restoreIfResolved({ sessionId: input.sessionId });
   // Validate every selected input before creating/naming a session.
   const attachments = yield* prepareTaskInputs(input.sessionId, false, input.attachments).pipe(
@@ -391,7 +436,7 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
   };
   let accepted = false;
   let attached = false;
-  return yield* Effect.gen(function* () {
+  const attempt = Effect.gen(function* () {
     if (todoScope && input.todoId)
       attached = yield* attachExisting(todoScope, input.todoId, association).pipe(asError("start"));
     const purpose = input.purpose ?? "user";
@@ -401,13 +446,14 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
         projectPath: location.projectPath,
         purpose,
         createdPurpose: purpose,
+        ...(subject ? { subject } : null),
       })
       .pipe(asError("start"));
     // Pi can persist the first message after the start RPC disconnects. Share one
     // write between that runtime-owned event and the normal prompt receipt. Neither
     // observation alone nor a failed preparation reaches either success boundary.
-    const task = ensureStartedSessionTodo(location.projectPath, input);
-    const shareCreation = integration === "pi" && purpose === "user" && !input.todoId;
+    const task = subject ? Effect.void : ensureStartedSessionTodo(location.projectPath, input);
+    const shareCreation = !subject && integration === "pi" && purpose === "user" && !input.todoId;
     const ensureTodo = shareCreation ? yield* Effect.cached(task) : task;
     const creation = shareCreation
       ? {
@@ -425,7 +471,10 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
     const handle = yield* started && integration === "pi"
       ? acquireTarget(location, input.sessionId, false)
       : acquireTarget(location, input.sessionId, true, configuration, creation);
-    const current = started ? yield* handle.snapshot().pipe(asError("start")) : undefined;
+    const current =
+      started || (subject && !firstSubjectStart)
+        ? yield* handle.snapshot().pipe(asError("start"))
+        : undefined;
     // An earlier start can also have failed before its message was accepted.
     const continued = Boolean(current?.parts.length);
     if (input.labelIds?.length)
@@ -457,12 +506,23 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
                 markdown: input.renderUserMessageAsMarkdown,
                 human: true,
                 ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),
-                ...(input.automaticTitle === undefined
-                  ? null
-                  : { automaticTitle: input.automaticTitle }),
+                ...(subject
+                  ? { automaticTitle: false }
+                  : input.automaticTitle === undefined
+                    ? null
+                    : { automaticTitle: input.automaticTitle }),
               }),
-        ).pipe(asError("start"));
+        ).pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (error.acceptanceUnknown) canRollback = false;
+            }),
+          ),
+          asError("start"),
+        );
         accepted = true;
+        if (firstSubjectStart)
+          yield* storage.transitionSubject(sessionId, { integration }).pipe(asError("start"));
         onAccepted?.();
         yield* ensureTodo;
         return TurnId.make(acceptedTurn);
@@ -471,7 +531,29 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
     // The runtime publishes its initial catalog change at its first durable
     // message, even if this caller disconnects after the turn was accepted.
     return turnId;
-  }).pipe(
+  });
+  if (subject) {
+    const sessions = yield* CakeSessionRuntimes;
+    return yield* Effect.scoped(attempt).pipe(
+      Effect.onExit((exit) =>
+        canRollback &&
+        !accepted &&
+        Exit.isFailure(exit) &&
+        !Cause.hasInterrupts(exit.cause) &&
+        !Cause.hasDies(exit.cause) &&
+        sessions.rollbackUnacceptedStart
+          ? sessions
+              .rollbackUnacceptedStart(sessionId)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logError("Could not release unaccepted subject start", error),
+                ),
+              )
+          : Effect.void,
+      ),
+    );
+  }
+  return yield* attempt.pipe(
     Effect.onExit((exit) =>
       !accepted && attached && Exit.isFailure(exit) && todoScope && input.todoId
         ? detachAdmission(todoScope, input.todoId, association).pipe(Effect.orDie)

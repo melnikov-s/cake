@@ -1,5 +1,5 @@
 import { Cache, Effect, Stream } from "effect";
-import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
+import { subjectRelationships } from "./subjectSessions";
 import { summary, archivedSummary } from "./projectSessionSummary";
 import {
   SESSION_TITLE_MAX_LENGTH,
@@ -183,7 +183,7 @@ const catalogMetadata = Effect.fn("ProjectSessions.catalogMetadata")(function* (
   );
   return {
     handoffs: yield* catalogHandoffs().pipe(asError("catalog")),
-    sessionPurposes: familyState.sessionPurposes,
+    relationships: subjectRelationships(familyState),
     families: familyState.families,
     spawns: new Map(familyState.spawnedSessions.map((spawn) => [spawn.sessionId, spawn])),
     locations,
@@ -258,7 +258,7 @@ const familyCatalog = Effect.fn("ProjectSessions.familyCatalog")(function* (
               title,
               unread,
               family,
-              sessionPurpose(metadata, sessionId),
+              metadata.relationships.get(sessionId),
             )),
             resolved,
           };
@@ -298,7 +298,7 @@ const familyCatalog = Effect.fn("ProjectSessions.familyCatalog")(function* (
               status?.recoveryIssue,
               status?.latestTurnOutcome,
               status?.workingStartedAt,
-              sessionPurpose(metadata, sessionId),
+              metadata.relationships.get(sessionId),
               status?.lastCompletedAt,
             )
           : undefined;
@@ -363,6 +363,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
   }> = entries.filter((entry) => {
     const chain = metadata.handoffs.get(entry.sessionId);
     return (
+      metadata.relationships.get(entry.sessionId)?.subject?.mode !== "focus" &&
       !familyByMember.has(entry.sessionId) &&
       (!chain || chain.currentSessionId === entry.sessionId || !byId.has(chain.currentSessionId))
     );
@@ -438,7 +439,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
               titles.get(id),
               unread,
               root.family,
-              sessionPurpose(metadata, id),
+              metadata.relationships.get(id),
               metadata.handoffs.get(id),
             ),
           );
@@ -498,7 +499,11 @@ const catalogForState = Effect.fn("ProjectSessions.catalogForState")(function* (
           ),
         );
         return source.pipe(
-          Stream.filter((item) => !familyByMember.has(item.id)),
+          Stream.filter(
+            (item) =>
+              !familyByMember.has(item.id) &&
+              metadata.relationships.get(item.id)?.subject?.mode !== "focus",
+          ),
           Stream.mapEffect((item) =>
             sessions
               .currentStatus({ ...location, sessionId: item.id })
@@ -515,7 +520,7 @@ const catalogForState = Effect.fn("ProjectSessions.catalogForState")(function* (
                     status?.recoveryIssue,
                     status?.latestTurnOutcome,
                     status?.workingStartedAt,
-                    sessionPurpose(metadata, item.id),
+                    metadata.relationships.get(item.id),
                     status?.lastCompletedAt,
                     metadata.handoffs.get(item.id),
                   ),
@@ -559,6 +564,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
 ) {
   const state = evidence?.state ?? (yield* getState());
   const metadata = evidence?.metadata ?? (yield* catalogMetadata());
+  if (metadata.relationships.get(sessionId)?.subject?.mode === "focus") return undefined;
   const archive = yield* SessionArchiveStorage;
   const family = metadata.families.find((family) => familyMember(family, sessionId));
   const namespace = yield* archive
@@ -583,7 +589,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
         item?.title,
         new Set(state.unreadSessionIds),
         family,
-        sessionPurpose(metadata, sessionId),
+        metadata.relationships.get(sessionId),
         metadata.handoffs.get(sessionId),
       )),
       resolved: family ? namespace === "resolved" : true,
@@ -604,7 +610,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
     status?.recoveryIssue,
     status?.latestTurnOutcome,
     status?.workingStartedAt,
-    sessionPurpose(metadata, sessionId),
+    metadata.relationships.get(sessionId),
     status?.lastCompletedAt,
     metadata.handoffs.get(sessionId),
   );
@@ -625,6 +631,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
     discovery.locations.length + discovery.roster.length + 1,
   );
   const unread = new Set(state.unreadSessionIds);
+  const relationships = subjectRelationships(discovery.familyState);
   const families = new Map(
     discovery.familyState.families.flatMap((family) =>
       familyMemberIds(family).map((id) => [id, family] as const),
@@ -653,7 +660,8 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
   const resolutionLocations = new Map<string, ProjectSessionLocation>();
   const routes = new Map<string, ProjectSessionLocation>();
   for (const { sessionId } of discovery.roster) {
-    if (isCakeChatSessionId(sessionId)) continue;
+    if (isCakeChatSessionId(sessionId) || relationships.get(sessionId)?.subject?.mode === "focus")
+      continue;
     const entry = discovery.archives.get(sessionId);
     const family = families.get(sessionId);
     const member = family && familyMember(family, sessionId);
@@ -800,7 +808,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
             item?.title,
             unread,
             family,
-            sessionPurpose(discovery.familyState, sessionId),
+            relationships.get(sessionId),
             handoffs.get(sessionId),
           )),
           resolved: family ? resolved : true,
@@ -819,7 +827,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
               status?.recoveryIssue,
               status?.latestTurnOutcome,
               status?.workingStartedAt,
-              sessionPurpose(discovery.familyState, sessionId),
+              relationships.get(sessionId),
               status?.lastCompletedAt,
               handoffs.get(sessionId),
             ),

@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { remoteWorkspaceIntegration } from "../../services/integrations/remoteWorkspace";
-import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
+import type { SessionRelationship } from "../../contracts/session-families/session-family-document";
 import {
   SESSION_TITLE_MAX_LENGTH,
   type PiSessionSummary,
@@ -41,7 +41,7 @@ export const summary = (
   recoveryIssue?: string,
   latestTurnOutcome?: ProjectSessionSummary["latestTurnOutcome"],
   workingStartedAt?: number,
-  purpose: SessionPurpose = "user",
+  relationship?: SessionRelationship,
   lastCompletedAt?: number,
   handoff?: ProjectSessionSummary["handoff"],
 ): ProjectSessionSummary => {
@@ -51,7 +51,8 @@ export const summary = (
     ...(item.integration ? { integration: item.integration } : null),
     ...(item.integrationUnavailable ? { integrationUnavailable: true } : null),
     ...(item.remoteWorkspace ? { remoteWorkspace: true } : null),
-    purpose,
+    purpose: relationship?.purpose ?? "user",
+    ...(relationship?.subject ? { subject: relationship.subject } : null),
     title: item.title,
     createdAt: item.created,
     modifiedAt: item.modified,
@@ -109,7 +110,7 @@ export const archivedSummary = Effect.fn("ProjectSessions.archivedSummary")(func
   title: string | undefined,
   unreadIds: ReadonlySet<string>,
   family?: SessionFamily,
-  purpose: SessionPurpose = "user",
+  relationship?: SessionRelationship,
   handoff?: ProjectSessionSummary["handoff"],
 ) {
   const registry = yield* Effect.serviceOption(IntegrationRegistry);
@@ -123,7 +124,8 @@ export const archivedSummary = Effect.fn("ProjectSessions.archivedSummary")(func
     ...(unavailable ? { integrationUnavailable: true } : null),
     ...(remote ? { remoteWorkspace: true } : null),
     ...(entry.integration ? { integration: entry.integration } : null),
-    purpose,
+    purpose: relationship?.purpose ?? "user",
+    ...(relationship?.subject ? { subject: relationship.subject } : null),
     // The archive index retains the last name even when the Pi file is missing.
     title: ((title && title !== entry.sessionId ? title : entry.title) || entry.sessionId).slice(
       0,

@@ -9,6 +9,7 @@ import {
   WorkingDirectoryResolutionResult,
 } from "../../contracts/project-sessions/project-session-resolution";
 import {
+  FinishFocusInput,
   ProjectSessionAttachInput,
   ProjectSessionAttachResult,
   ProjectSessionError,
@@ -47,6 +48,10 @@ export const ProjectSessionRpc = RpcGroup.make(
   Rpc.make("projectSessions.start", {
     payload: ProjectSessionStartInput,
     success: TurnId,
+    error: ProjectSessionError,
+  }),
+  Rpc.make("projectSessions.finishFocus", {
+    payload: FinishFocusInput,
     error: ProjectSessionError,
   }),
   Rpc.make("projectSessions.attach", {

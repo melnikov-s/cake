@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
+import { ChatMemoryStorage } from "../../src/services/storage/ChatMemoryStorage";
 import { findLocation } from "../../src/domain/project-sessions/projectSessionMetadata";
 import { acquireMaintenanceTarget } from "../../src/domain/project-sessions/projectSessionOperations";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
@@ -67,6 +69,143 @@ const startSession = async (cake: Cake, question: string) => {
   await answered(cake, input.sessionId, question);
   return { ...input, send };
 };
+
+describe("Project Chat subject sessions", () => {
+  const linked = async (cake: Cake, mode: "continue" | "focus") => {
+    const chatId = cake.projectChatId;
+    const { subjects } = await cake.request(
+      sessionChatHandlers["sessionChats.chatSubjects"]({ sessionId: chatId, limit: 50 }),
+    );
+    const topic = subjects.find((item) => item.title === "Topic 298");
+    if (!topic) throw new Error("Missing seeded subject");
+    const subject = { chatId, subjectId: topic.id, mode };
+    const input = { ...message(mode), name: topic.title, subject, workingDirectory: cake.project };
+    const send = () => cake.request(projectSessionHandlers["projectSessions.start"](input));
+    const finish = (action: "exit" | "promote") =>
+      cake.request(
+        projectSessionHandlers["projectSessions.finishFocus"]({
+          sessionId: input.sessionId,
+          action,
+        }),
+      );
+    const lookup = () =>
+      cake.request(
+        projectSessionHandlers["projectSessions.lookup"]({ sessionId: input.sessionId }),
+      );
+    return { input, send, finish, lookup };
+  };
+  it(
+    "binds once, excludes unrelated context and keeps the user-owned link across restart",
+    withCake(async (cake) => {
+      const { send, input, lookup } = await linked(cake, "continue");
+      expect(cake.model.questions).toEqual([]);
+      await expect(
+        cake.request(
+          projectSessionHandlers["projectSessions.start"]({
+            ...input,
+            subject: { ...input.subject, chatId: CAKE_CHAT_SESSION_ID },
+            clientId: randomUUID(),
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(await Promise.all([send(), send()])).toEqual([input.clientId, input.clientId]);
+      await answered(cake, input.sessionId, "continue");
+      expect(cake.model.questions).toEqual(["continue"]);
+      expect(cake.model.requests[0]).toContain("Earlier answer 298");
+      expect(cake.model.requests[0]).not.toContain("Earlier answer 299");
+      await crash(cake);
+      expect(await send()).toBe(input.clientId);
+      expect(await lookup()).toMatchObject({ purpose: "user", subject: input.subject });
+      expect(await questions(cake, input.sessionId)).toEqual(["continue"]);
+    }),
+    60000,
+  );
+  it(
+    "serializes distinct first sends on the same Project to-do",
+    withCake(async (cake) => {
+      const subject = {
+        chatId: cake.projectChatId,
+        subjectId: "00000000-0000-4000-8000-000000000001",
+        mode: "continue" as const,
+      };
+      const sessionId = randomUUID();
+      const send = (text: string) =>
+        cake.request(
+          projectSessionHandlers["projectSessions.start"]({
+            ...message(text, sessionId),
+            subject,
+            workingDirectory: cake.project,
+            name: "To-do 1",
+          }),
+        );
+      cake.model.hold();
+      try {
+        const [a, b] = await Promise.all([send("first"), send("second")]);
+        expect(a).not.toEqual(b);
+      } finally {
+        cake.model.release();
+      }
+      await vi.waitFor(
+        async () => expect((await questions(cake, sessionId)).sort()).toEqual(["first", "second"]),
+        { timeout: 15000 },
+      );
+      expect(cake.model.requests[0]).toContain("Earlier answer 281");
+      expect(cake.model.requests[0]).not.toContain("Earlier answer 282");
+    }),
+    60000,
+  );
+  it(
+    "exits during streaming without waking main, or promotes the live visit in place",
+    withCake(async (cake) => {
+      const notes = () =>
+        cake.request(
+          Effect.flatMap(ChatMemoryStorage, (memory) => memory.notes(cake.projectChatId)),
+        );
+      const listed = async (id: string) => {
+        const changes = await cake.request(
+          projectSessionHandlers["projectSessions.observeCatalog"]({
+            projectPath: cake.project,
+            resolved: false,
+          }).pipe(Stream.take(1), Stream.runCollect),
+        );
+        const batch = changes[0];
+        if (batch?._tag !== "Snapshot") throw new Error("Missing initial catalog");
+        return batch.sessions.some((item) => item.sessionId === id);
+      };
+      for (const action of ["exit", "promote"] as const) {
+        const { send, input, finish, lookup } = await linked(cake, "focus");
+        cake.model.hold();
+        try {
+          await send();
+          await vi.waitFor(() => expect(cake.model.questions.at(-1)).toBe("focus"));
+          expect(await listed(input.sessionId)).toBe(false);
+          await finish(action);
+          await finish(action);
+        } finally {
+          cake.model.release();
+        }
+        await answered(cake, input.sessionId, "focus");
+        expect(await listed(input.sessionId)).toBe(action === "promote");
+        if (action === "promote")
+          expect(await lookup()).toMatchObject({ subject: { ...input.subject, mode: "continue" } });
+        expect(await questions(cake, input.sessionId)).toEqual(["focus"]);
+        if (action === "exit") {
+          const current = Effect.gen(function* () {
+            const location = yield* findLocation({ sessionId: input.sessionId });
+            return yield* (yield* CakeSessionRuntimes).hasCurrent({
+              ...location,
+              sessionId: input.sessionId,
+            });
+          });
+          await vi.waitFor(async () => expect(await cake.request(current)).toBe(false));
+        }
+      }
+      expect(cake.model.questions).toEqual(["focus", "focus"]);
+      expect((await notes()).filter((note) => note.text.includes("topic-"))).toHaveLength(1);
+    }),
+    60000,
+  );
+});
 
 describe("Messages that reach Cake more than once", () => {
   it(
