@@ -58,7 +58,7 @@ stay refused.
 These need the owner's confirmation in the desktop app's Settings, and the host refuses them otherwise:
 
 - removing the HTTPS address, because sharing on the local network has no sign-in
-- changing the address while passkeys belong to it
+- changing to or from an address that passkeys belong to
 - turning Google sign-in off
 - approving accounts and changing the Google client
 
@@ -137,8 +137,8 @@ the one the proxy passes on. If the port is busy, choose another one and change 
 - **Before sign-in** a visitor gets the same page whether or not there are passkeys. It offers the passkey
   button even if none exists, and says nothing about the owner, the passkeys or the host.
 - **A passkey belongs to one address.** If the address changes, Settings names the passkeys that stop
-  working and asks first. They stay in the list, marked **Doesn’t work**, and work again if the old
-  address returns. A passkey can't belong to a bare IP address.
+  working and those made for the new address, which work again, and asks first. Passkeys for other
+  addresses stay in the list, marked **Doesn’t work**. A passkey can't belong to a bare IP address.
 - **Removing a passkey** closes the connections of every browser that signed in with it and ends their
   sign-ins. It is gone from Cake, not from the device: delete it there too if you like.
 - **A lost phone:** remove its passkey. If it syncs through iCloud, that removes it for all your Apple
@@ -237,7 +237,7 @@ that Cake refused.
 
 `remote-access-sign-ins.json` in Electron's user data, readable only by its owner, holds this history,
 whether new sign-ins are stopped, and the IDs of ended sign-ins until they would have expired. If Cake
-can't read it, new sign-ins are stopped. Who is signed in now is only in memory, and an update hands it
+can't read it, new sign-ins are stopped, and an update signs everyone out. Who is signed in now is only in memory, and an update hands it
 over, see [source updates](source-updates.md#restarting). If the update fails, the previous build gets
 the same list again and leaves out the IDs that ended meanwhile.
 

@@ -1,9 +1,13 @@
 import { Effect, Semaphore } from "effect";
-import { DesktopSharingError } from "../../contracts/desktop/desktop-sharing-data";
+import {
+  DesktopSharingError,
+  type RemoteSession,
+} from "../../contracts/desktop/desktop-sharing-data";
 import {
   recordSignInEvent,
   type SignInEvent,
   type SignInHistory,
+  withoutSignedOut,
 } from "../../domain/remote-access/signInHistory";
 import { makeChangeSignal } from "../change-feeds/ChangeSignal";
 import { loadSignInHistory, saveSignInHistory } from "../storage/sign-in-history";
@@ -13,7 +17,8 @@ export const makeSignInLog = Effect.fn("SignInLog.make")(function* (directory: s
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof saveSignInHistory>>>();
   const signal = yield* makeChangeSignal();
   const writes = yield* Semaphore.make(1);
-  let history: SignInHistory = yield* loadSignInHistory(directory);
+  const loaded = yield* loadSignInHistory(directory);
+  let history: SignInHistory = loaded.history;
   const change = (next: SignInHistory) => {
     history = next;
     signal.notify();
@@ -27,16 +32,32 @@ export const makeSignInLog = Effect.fn("SignInLog.make")(function* (directory: s
   // Quitting waits for the last write.
   yield* Effect.addFinalizer(() => writes.withPermits(1)(Effect.void));
 
+  const record = (...events: ReadonlyArray<SignInEvent>) => {
+    change(events.reduce(recordSignInEvent, history));
+    Effect.runForkWith(services)(
+      save().pipe(Effect.catch((error) => Effect.logError(error.message))),
+    );
+  };
+
   return {
     history: () => history,
     changes: signal.changes,
     /** For what is not in the history, such as a connection. */
     changed: signal.notify,
-    record: (event: SignInEvent) => {
-      change(recordSignInEvent(history, event));
-      Effect.runForkWith(services)(
-        save().pipe(Effect.catch((error) => Effect.logError(error.message))),
+    record,
+    /** The handed-over sign-ins that nobody ended since. None, if that can't be read. */
+    resumable: (sessions: ReadonlyArray<RemoteSession>) => {
+      if (!loaded.unreadable) return withoutSignedOut(history, sessions);
+      // Saved, because the launcher may hand the same ones to the previous Cake.
+      const at = Date.now();
+      record(
+        ...sessions.flatMap(({ details, expires }) =>
+          details
+            ? [{ type: "ended", id: details.id, at, expires, reason: "signed-out" } as const]
+            : [],
+        ),
       );
+      return [];
     },
     stopNewSignIns: () => change({ ...history, newSignInsStopped: true }),
     /** Waits until everything above survives a restart. */

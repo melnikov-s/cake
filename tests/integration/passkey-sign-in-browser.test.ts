@@ -93,6 +93,25 @@ it.live("explains a code that no longer works, and a page opened without one", (
   }),
 );
 
+it.live("takes the code out of the address also in a browser without passkeys", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const { tab, status, button } = yield* Effect.promise(() => f.device());
+    const { url } = f.registry.startSetup(f.origin);
+    yield* Effect.promise(async () => {
+      await tab.addInitScript(() => Reflect.deleteProperty(window, "PublicKeyCredential"));
+      await tab.goto(url);
+      await browserExpect(status).toContainText("can’t use passkeys");
+      await browserExpect(button).toBeDisabled();
+      expect(tab.url()).toBe(`${f.origin}/auth/setup`);
+      // Scanned again in the open tab.
+      await tab.evaluate((again) => location.assign(again), url);
+      await browserExpect.poll(() => tab.url()).toBe(`${f.origin}/auth/setup`);
+      await browserExpect(status).toContainText("can’t use passkeys");
+    });
+  }),
+);
+
 it.live("needs the device to recognize the owner, and lets them try again", () =>
   Effect.gen(function* () {
     const f = yield* setup();

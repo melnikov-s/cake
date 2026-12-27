@@ -1,10 +1,16 @@
 const section = document.querySelector("[data-passkey]");
+const creating = section.dataset.passkey === "create";
+const code = creating ? location.hash.slice(1) : "";
+if (creating) {
+  // First of all, so that nothing that fails later leaves the code in the address and the history.
+  history.replaceState(null, "", location.pathname);
+  // Scanned again in a tab that is still open.
+  addEventListener("hashchange", () => location.reload());
+}
 const button = section.querySelector("button");
 const status = section.querySelector("[role=status]");
-const creating = section.dataset.passkey === "create";
-let options = JSON.parse(section.dataset.options ?? "null");
+let options = JSON.parse(section.dataset.options || "null");
 let loaded = Date.now();
-let code = "";
 
 const toBytes = (text) =>
   Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (character) =>
@@ -98,15 +104,9 @@ button.addEventListener("click", async () => {
 if (!window.PublicKeyCredential) {
   status.textContent = "This browser can’t use passkeys. Open this page in Safari or Chrome.";
 } else if (creating) {
-  code = location.hash.slice(1);
-  // Keeps the code out of the history and of what the owner might share.
-  history.replaceState(null, "", location.pathname);
-  // Scanned again in a tab that is still open.
-  addEventListener("hashchange", () => location.reload());
-  try {
-    await load();
-    button.disabled = false;
-  } catch (error) {
-    status.textContent = explain(error);
-  }
+  // No top-level await: browsers too old for it would run nothing, and so keep the code.
+  load().then(
+    () => (button.disabled = false),
+    (error) => (status.textContent = explain(error)),
+  );
 } else button.disabled = false;

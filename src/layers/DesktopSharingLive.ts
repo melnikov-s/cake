@@ -22,7 +22,7 @@ import { makePasskeyRegistry } from "../services/remote-access/PasskeyRegistry";
 import type { RemoteAccess } from "../services/remote-access/RemoteAccess";
 import type { SignedInBrowsersControl } from "../services/remote-access/SignedInBrowsersAccess";
 import { makeSignInLog } from "../services/remote-access/SignInLog";
-import { describeSignedInBrowsers, withoutSignedOut } from "../domain/remote-access/signInHistory";
+import { describeSignedInBrowsers } from "../domain/remote-access/signInHistory";
 import { loadRemoteAccessBindings } from "../services/storage/remote-access-bindings";
 import { bindGoogleAccount } from "../domain/remote-access/googleAccounts";
 import {
@@ -106,9 +106,8 @@ export const makeDesktopSharingLive = (
         input: DesktopSharingPreferences,
         ownerConfirmed: boolean | undefined,
       ) {
-        const { publicOrigin } = preferences;
-        const hasPasskeys = publicOrigin !== undefined && passkeys.at(publicOrigin).length > 0;
-        if (!ownerConfirmed && signInRisks(preferences, input, hasPasskeys).length > 0)
+        const saved = passkeys.describe(undefined).passkeys;
+        if (!ownerConfirmed && signInRisks(preferences, input, saved).length > 0)
           return yield* new DesktopSharingError({ message: ownerMustConfirm });
       });
       const persist = Effect.fn("DesktopSharing.persistPreferences")(function* (
@@ -200,9 +199,7 @@ export const makeDesktopSharingLive = (
                   record: signIns.record,
                   changed: signIns.changed,
                 },
-                ...(resumed
-                  ? { sessions: withoutSignedOut(signIns.history(), resumed.sessions) }
-                  : null),
+                ...(resumed ? { sessions: signIns.resumable(resumed.sessions) } : null),
               })
             : undefined;
           const options: NetworkListenerOptions = {

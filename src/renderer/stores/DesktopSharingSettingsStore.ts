@@ -74,9 +74,7 @@ export class DesktopSharingSettingsStore extends Store {
   }
   /** What the owner has to confirm before these settings replace the saved ones. */
   risks(next: DesktopSharingPreferences) {
-    return this.state
-      ? signInRisks(this.state.preferences, next, this.passkeys.working.length > 0)
-      : [];
+    return this.state ? signInRisks(this.state.preferences, next, this.passkeys.list) : [];
   }
   /** Changed fields that wait for the owner, because saving them changes who can sign in. */
   get awaitsOwner() {

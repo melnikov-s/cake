@@ -34,12 +34,17 @@ const read = Effect.fn("SignInHistory.read")(function* (directory: string) {
   };
 });
 
-/** A file that can't be read may have said that new sign-ins are stopped, so then they are. */
+/** A file that can't be read may have said that new sign-ins are stopped, so then they are. It may
+ * also have said who was signed out. */
 export const loadSignInHistory = (directory: string) =>
   read(directory).pipe(
+    Effect.map((history: SignInHistory) => ({ history, unreadable: false })),
     Effect.catch((error) =>
       Effect.logError(`${error.message} New sign-ins are stopped.`).pipe(
-        Effect.as<SignInHistory>({ newSignInsStopped: true, records: [], signedOut: [] }),
+        Effect.as({
+          history: { newSignInsStopped: true, records: [], signedOut: [] } satisfies SignInHistory,
+          unreadable: true,
+        }),
       ),
     ),
   );

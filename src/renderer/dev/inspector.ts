@@ -1,17 +1,10 @@
 import type { Model, Store } from "r-state-tree";
 import { connectViteInspector, createInspector } from "r-state-tree/devtools";
 import { token } from "virtual:r-state-tree-inspector";
+import { inspectorOptions } from "./inspector-options";
 
-// Imported only inside import.meta.hot branches. No application control or eager child reads.
-const inspector = import.meta.hot
-  ? createInspector({
-      controls: false,
-      activity:
-        import.meta.env.VITE_CAKE_RST_ACTIVITY === "1"
-          ? { maxEntries: 200, redactValues: () => true }
-          : false,
-    })
-  : undefined;
+// Imported only inside import.meta.hot branches.
+const inspector = import.meta.hot ? createInspector(inspectorOptions) : undefined;
 const registrations = new Set<() => void>();
 let disposed = false;
 const disconnect =

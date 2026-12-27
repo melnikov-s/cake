@@ -23,7 +23,15 @@ const describe = (risk: SignInRisk, sharing: DesktopSharingSettingsStore) => {
     case "address":
       return {
         title: "Change the internet address?",
-        text: `Passkeys work only at the address they were made for, ${risk.from}. These stop working: ${devices}. Add the devices again afterwards.`,
+        text: [
+          "Passkeys work only at the address they were made for.",
+          risk.stop.length > 0 &&
+            `These stop working: ${risk.stop.join(", ")}. Add the devices again afterwards.`,
+          risk.resume.length > 0 &&
+            `These work again and can control this computer: ${risk.resume.join(", ")}.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
         action: "Change address",
       };
     case "google-off":

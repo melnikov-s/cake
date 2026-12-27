@@ -3,7 +3,7 @@ import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import { expect } from "vitest";
 import { makePasskeyRegistry } from "../../src/services/remote-access/PasskeyRegistry";
 import { makePasskeyHost, type PasskeyHost } from "./fixtures/passkey-host";
@@ -568,6 +568,95 @@ it.live("doesn't sign in a device whose passkey couldn't be saved", () =>
       expect(f.passkeys()).toEqual([]);
       expect(await visitor.signedIn()).toBe(false);
       expect(await visitor.begin(code)).toEqual(noCode);
+    });
+  }),
+);
+
+it.live("a new passkey signs nobody in before it is saved, or when saving it fails", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const slow = {
+      hold: false,
+      started: Promise.withResolvers<void>(),
+      disk: Promise.withResolvers<void>(),
+    };
+    const slowFiles = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) => ({
+        ...fs,
+        rename: (from: string, to: string) =>
+          Effect.suspend(() => {
+            if (!slow.hold) return fs.rename(from, to);
+            slow.started.resolve();
+            return Effect.promise(() => slow.disk.promise).pipe(
+              Effect.andThen(fs.rename(`${from}.missing`, to)),
+            );
+          }),
+      })),
+    ).pipe(Layer.provide(NodeFileSystem.layer));
+    const registry = yield* makePasskeyRegistry(f.directory).pipe(
+      Effect.provide(Layer.merge(slowFiles, NodePath.layer)),
+    );
+    Object.assign(f.registry, registry);
+    yield* Effect.promise(async () => {
+      const kept = await f.addDevice();
+      slow.hold = true;
+      const passkey = makeSoftwarePasskey(origin);
+      const phone = f.browser();
+      const laptop = f.browser();
+      const creating = phone.create(f.newCode(), passkey);
+      await slow.started.promise;
+      const early = await laptop.signIn(passkey);
+      const shown = f.passkeys().length;
+      slow.disk.resolve();
+      expect((await creating).status).toBe(403);
+      expect(await laptop.signedIn()).toBe(false);
+      expect(early).toEqual(rejected);
+      expect(shown).toBe(1);
+      slow.hold = false;
+      expect(await laptop.signIn(passkey)).toEqual(rejected);
+      for (const browser of [phone, laptop]) expect(await browser.signedIn()).toBe(false);
+      // What is saved later doesn't bring it back.
+      expect((await laptop.signIn(kept)).status).toBe(200);
+      await f.addDevice();
+    });
+    const next = yield* reopen(f.directory);
+    expect(next.describe(origin).passkeys.map(({ name }) => name)).toEqual(["Mac", "Mac 2"]);
+  }),
+);
+
+it.live("keeps a change to another passkey that was made while a new one was being saved", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    yield* Effect.promise(async () => {
+      await f.addDevice();
+      const [first] = f.passkeys();
+      const adding = f.addDevice();
+      const renaming = Effect.runPromise(f.registry.rename(first!.id, "Office Mac"));
+      await Promise.all([adding, renaming]);
+    });
+    expect(
+      f
+        .passkeys()
+        .map(({ name }) => name)
+        .sort(),
+    ).toEqual(["Mac", "Office Mac"].sort());
+    const next = yield* reopen(f.directory);
+    expect(next.describe(origin).passkeys).toEqual(f.passkeys());
+  }),
+);
+
+it.live("refuses a new passkey under another ID than the device signed", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    yield* Effect.promise(async () => {
+      const code = f.newCode();
+      const visitor = f.browser();
+      const { body } = await visitor.begin(code);
+      const { id } = makeSoftwarePasskey(origin);
+      const credential = { ...makeSoftwarePasskey(origin).create(body.challenge), id, rawId: id };
+      expect(await visitor.post("/auth/passkey/create", { code, credential })).toEqual(rejected);
+      expect(f.passkeys()).toEqual([]);
     });
   }),
 );

@@ -286,20 +286,17 @@ it("shares without the internet address, and so without sign-in, only after the 
   expect(screen.getByText(/Sharing runs without sign-in/)).toBeDefined();
 });
 
-it("names the passkeys that stop working before it saves another address", async () => {
+it("names the passkeys that stop working and those that work again before it saves another address", async () => {
   using f = setup(protectedPreferences);
-  await act(async () => f.sharing.passkeys.apply(passkeys(passkey)));
+  const tablet = { id: "tablet", name: "iPad", origin: "https://new.example", works: false };
+  await act(async () => f.sharing.passkeys.apply(passkeys(passkey, { ...passkey, ...tablet })));
   const address = screen.getByRole("textbox", { name: "Internet address" });
   await f.user.clear(address);
   await f.user.type(address, "https://new.example");
   expect(f.save).not.toHaveBeenCalled();
   await f.user.click(screen.getByRole("button", { name: "Save changes" }));
   const dialog = within(screen.getByRole("alertdialog", { name: "Change the internet address?" }));
-  expect(
-    dialog.getByText(
-      /only at the address they were made for, https:\/\/laptop\.tailnet\.ts\.net\. These stop working: iPhone\./,
-    ),
-  ).toBeDefined();
+  expect(dialog.getByText(/These stop working: iPhone\. .* work again .*: iPad\./)).toBeDefined();
   expect(f.save).not.toHaveBeenCalled();
   await f.user.click(dialog.getByRole("button", { name: "Change address" }));
   await waitFor(() => expect(f.persisted().publicOrigin).toBe("https://new.example"));

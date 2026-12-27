@@ -336,7 +336,43 @@ it.live("a passkey file that can't be read signs nobody in, also not from before
   }),
 );
 
-it.live("changing the address needs the owner, and turns off passkeys only for the new one", () =>
+it.live("nobody stays signed in through an update when it can't read who was signed out", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    const before = yield* f.start();
+    yield* before.sharing.configure({ ...f.google, enabled: true });
+    const { passkey, device } = yield* f.addDevice(before.sharing);
+    const google = yield* f.signIn(mac);
+    const handoff = before.sharing.handoff();
+    assert.ok(handoff);
+    yield* before.quit();
+
+    const failing = yield* f.start();
+    yield* failing.sharing.resume(handoff);
+    yield* failing.sharing.signOut({ stopNewSignIns: false });
+    yield* failing.quit();
+    const history = join(f.userData, "remote-access-sign-ins.json");
+    yield* Effect.promise(() => writeFile(history, "{"));
+
+    const signedOut = Effect.fn(function* (sharing: Sharing) {
+      expect(yield* device.signedIn()).toBe(false);
+      expect(yield* f.status(google)).toBe(401);
+      expect((yield* browsersOf(sharing)).newSignInsStopped).toBe(true);
+      expect((yield* f.browser().signIn(passkey)).status).toBe(403);
+    });
+    const damaged = yield* f.start();
+    yield* damaged.sharing.resume(handoff);
+    yield* signedOut(damaged.sharing);
+    yield* damaged.quit();
+    // By now the history is readable again, and the launcher still has the same list.
+    yield* Effect.promise(() => readFile(history, "utf8").then(JSON.parse));
+    const { sharing } = yield* f.start();
+    yield* sharing.resume(handoff);
+    yield* signedOut(sharing);
+  }),
+);
+
+it.live("an address change needs the owner when passkeys stop working or work again", () =>
   Effect.gen(function* () {
     const f = yield* setup();
     const { sharing } = yield* f.start();
@@ -352,8 +388,20 @@ it.live("changing the address needs the owner, and turns off passkeys only for t
     yield* sharing.configure({ ...moved, ownerConfirmed: true });
     expect((yield* passkeysOf(sharing)).passkeys).toMatchObject([{ origin, works: false }]);
     yield* sharing.configure({ ...moved, enabled: false });
-    // No passkey belongs to the new address, so nothing is lost by going back.
-    yield* sharing.configure(f.input);
+    // No passkey belongs to the new address, but going back lets the earlier devices in again.
+    const back = { bind: f.input.bind, port: f.input.port, publicOrigin: origin };
+    const refused = Effect.fn(function* () {
+      for (const attempt of [sharing.configure(f.input), sharing.updatePreferences(back)])
+        expect((yield* attempt.pipe(Effect.flip)).message).toContain("Only the owner");
+      expect((yield* passkeysOf(sharing)).passkeys).toMatchObject([{ works: false }]);
+    });
+    yield* refused();
+    // The same from an address without passkeys, and from none.
+    yield* sharing.updatePreferences({ ...back, publicOrigin: "https://other.tailnet.ts.net" });
+    yield* refused();
+    yield* sharing.updatePreferences({ bind: back.bind, port: back.port, ownerConfirmed: true });
+    yield* refused();
+    yield* sharing.configure({ ...f.input, ownerConfirmed: true });
     expect((yield* passkeysOf(sharing)).passkeys).toMatchObject([{ works: true }]);
     expect((yield* f.browser().signIn(passkey)).status).toBe(200);
   }),

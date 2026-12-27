@@ -35,8 +35,8 @@ export type NewPasskey = Pick<
 
 /**
  * Owns the passkeys and the one setup code that can add another. Changes take effect in memory
- * first and at once, then on disk. `removed` runs in the same turn as the removal, so nothing can
- * sign in between.
+ * first and at once, then on disk; only a new passkey is saved before it can sign in. `removed` runs
+ * in the same turn as the removal, so nothing can sign in between.
  */
 export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
   directory: string,
@@ -66,11 +66,13 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
     passkeys = next;
     signal.notify();
   };
-  const save = () =>
+  const save = (added?: StoredPasskey) =>
     Effect.gen(function* () {
       if (unreadable) yield* setAsideUnreadablePasskeys(directory);
       unreadable = false;
-      yield* savePasskeys(directory, passkeys);
+      yield* savePasskeys(directory, added ? [...passkeys, added] : passkeys);
+      // Before the next write, which would leave it out.
+      if (added) change([...passkeys, added]);
     }).pipe(Effect.provideContext(services), writes.withPermits(1), Effect.uninterruptible);
   // Quitting waits for the last write.
   yield* Effect.addFinalizer(() => writes.withPermits(1)(Effect.void));
@@ -138,14 +140,8 @@ export const makePasskeyRegistry = Effect.fn("PasskeyRegistry.make")(function* (
         origin,
         addedAt: now(),
       };
-      change([...passkeys, passkey]);
-      yield* save().pipe(
-        Effect.tapError(() =>
-          Effect.sync(() => change(passkeys.filter(({ id }) => id !== passkey.id))),
-        ),
-      );
-      // The owner may have removed it meanwhile.
-      return passkeys.find(({ id }) => id === passkey.id);
+      yield* save(passkey);
+      return passkey;
     }, Effect.uninterruptible),
     /** False when it was removed, or used elsewhere, while its answer was being checked. */
     recordUse: (id: string, counter: number) => {

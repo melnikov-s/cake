@@ -542,7 +542,7 @@ export const agentSettingsOperations = [
     [
       "enabled: false only turns sharing off and keeps the saved settings. To turn it on again, pass all of sharing.preferences from settings.desktop.get.",
       "publicOrigin is the HTTPS address, where everybody has to sign in with a passkey or Google. Without Google and passkeys it admits nobody until the owner adds a device in Settings. It needs bind 127.0.0.1 and a fixed port.",
-      "Only the owner, in Settings, can remove that address or change it while passkeys belong to it, turn off Google sign-in, approve accounts, or change the Google client. Without publicOrigin nobody signs in, and Cake refuses requests from the public internet.",
+      "Only the owner, in Settings, can remove that address, change to or from one that passkeys belong to, turn off Google sign-in, approve accounts, or change the Google client. Without publicOrigin nobody signs in, and Cake refuses requests from the public internet.",
     ],
   ),
   setting(

@@ -210,6 +210,8 @@ export function makePasskeySignIn(options: PasskeySignInOptions) {
     }).catch(() => undefined);
     if (!verified?.verified || framed(credential)) return refuse(response, result.refusal);
     const { credential: created, credentialDeviceType } = verified.registrationInfo;
+    // The library compares neither with the ID that the device signed.
+    if (created.id !== credential.id) return refuse(response, "rejected");
     if (registry.at(origin).some(({ credentialId }) => credentialId === created.id))
       return refuse(response, "rejected");
     // From here on the code is used up, whatever happens next.
