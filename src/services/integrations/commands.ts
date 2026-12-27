@@ -226,21 +226,7 @@ export function sessionCommands(
         ? command("hasAdmittedInput", Schema.Boolean, [id])
         : run("hasAdmittedInput", async () => !!(await session.receipt?.(id))),
     listQueuedMessages: queued,
-    pendingMessages: (includeTransport) =>
-      list().pipe(
-        Effect.map((inputs) => {
-          const result = pending(inputs);
-          if (!includeTransport) return result;
-          // The public queue projection deliberately hides native input IDs. A blocking
-          // wait needs the admission ID, not the Pi queue's process-local item ID.
-          return {
-            items: result.items.map((item, index) => {
-              const input = inputs[index];
-              return input ? { ...item, inputId: input.turnId } : item;
-            }),
-          };
-        }),
-      ),
+    pendingMessages: () => list().pipe(Effect.map(pending)),
     reorderPendingMessage: (input) =>
       supports("reorderPendingMessage")
         ? command("reorderPendingMessage", PiPendingMessages, [input])

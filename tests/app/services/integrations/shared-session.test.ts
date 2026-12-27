@@ -333,8 +333,6 @@ it.effect("send-now asks before it ends someone else's run, and keeps the messag
     yield* handle.submit(mine);
     const { confirmation } = question(yield* Effect.flip(handle.sendQueuedMessageNow(mine.turnId)));
     expect(yield* handle.listQueuedMessages()).toEqual({ steering: [], followUp: ["Urgent"] });
-    expect((yield* handle.pendingMessages(true)).items[0]?.inputId).toBe(mine.turnId);
-    expect((yield* handle.pendingMessages()).items[0]).not.toHaveProperty("inputId");
     yield* handle.sendQueuedMessageNow(mine.turnId, confirmation);
     expect(room.stops).toEqual([{ ended: "run-1", asked: "run-1" }]);
     expect(room.run).toMatchObject({ id: "run-2", startedBy: me });
