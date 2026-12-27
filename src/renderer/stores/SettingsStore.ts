@@ -11,6 +11,7 @@ import type {
 } from "../../contracts/application/cake-settings-data";
 import type { ApplicationState } from "../../contracts/conversations/session-contract";
 import { hotkeyDefinitions } from "../lib/hotkeys";
+import { SignedInBrowsersStore } from "./SignedInBrowsersStore";
 import { DesktopSharingSettingsStore } from "./DesktopSharingSettingsStore";
 import { AppearanceSettingsStore } from "./AppearanceSettingsStore";
 import { AgentNavigationSettingsStore } from "./AgentNavigationSettingsStore";
@@ -133,6 +134,12 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   }
   @child get desktopSharing(): DesktopSharingSettingsStore {
     return createStore(DesktopSharingSettingsStore);
+  }
+  @child get signedInBrowsers(): SignedInBrowsersStore {
+    return createStore(SignedInBrowsersStore);
+  }
+  get showsSignedInBrowsers() {
+    return this.props.visible() && this.activePage === "network";
   }
   @child get agentNavigation(): AgentNavigationSettingsStore {
     return createStore(AgentNavigationSettingsStore);

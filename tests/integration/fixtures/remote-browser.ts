@@ -20,6 +20,7 @@ import { makeGoogleRemoteAccess } from "../../../src/services/remote-access/Goog
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
 import { httpsProxy } from "./https-proxy";
 import type { PhoneNetwork } from "./phone-network";
+import { forgottenSignIns } from "./sign-ins";
 
 const todoId = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 
@@ -209,6 +210,7 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
       { homeDirectory: home, cakeChat: cakeChatLocations.configuration(options) },
       undefined,
       makeGoogleRemoteAccess({
+        signIns: forgottenSignIns,
         clientId: "test.apps.googleusercontent.com",
         origin: proxy.origin,
         allowedEmails: ["owner@example.com", "guest@example.com"],

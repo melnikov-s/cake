@@ -7,6 +7,8 @@ export const desktopSharingHandlers = DesktopSharingRpc.of({
     Effect.flatMap(DesktopSharing, (sharing) => sharing.configure(input)),
   "desktopSharing.updatePreferences": (input) =>
     Effect.flatMap(DesktopSharing, (sharing) => sharing.updatePreferences(input)),
+  "desktopSharing.allowNewSignIns": () =>
+    Effect.flatMap(DesktopSharing, (sharing) => sharing.allowNewSignIns()),
   "desktopSharing.observe": () =>
     Stream.unwrap(Effect.map(DesktopSharing, (sharing) => sharing.changes())),
 });

@@ -12,6 +12,7 @@ import { openNetworkListener } from "../../src/server/NetworkListener";
 import { makeGoogleRemoteAccess } from "../../src/services/remote-access/GoogleRemoteAccess";
 import { httpsProxy, httpsServer } from "./fixtures/https-proxy";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { forgottenSignIns } from "./fixtures/sign-ins";
 
 const clientId = "test.apps.googleusercontent.com";
 const encode = (claims: object) => Buffer.from(JSON.stringify(claims)).toString("base64url");
@@ -124,6 +125,7 @@ const setup = Effect.fn("GoogleSignInBrowserTest.setup")(function* () {
   );
   let time = 1000;
   const auth = makeGoogleRemoteAccess({
+    signIns: forgottenSignIns,
     clientId,
     origin: proxy.origin,
     allowedEmails: ["owner@example.com"],

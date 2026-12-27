@@ -94,9 +94,11 @@ Cake sessions use opaque, HttpOnly, Secure, host-only cookies and expire after s
 Use **Settings → Network & privacy → Sign out of Cake** in the browser to revoke the
 current session. Save an account removal on the host to revoke all its sessions and
 close its active WebSockets immediately. Turning sharing off or restarting Cake revokes
-all sessions; accepted agent work is not cancelled. Signing in again opens the page that asked for
-it: `/auth/login?return=` accepts only an address from [Page addresses](#page-addresses). Access administration is available
-only through host desktop controls, not network RPC. Approved accounts nevertheless have
+all sessions, except when Cake restarts to update itself; accepted agent work is not cancelled. Signing in again opens the page that asked for
+it: `/auth/login?return=` accepts only an address from [Page addresses](#page-addresses). Connection
+settings and the approved accounts can be changed only in the host's desktop app, not over network
+RPC. Signed-in browsers can see and end each other's sign-ins, see
+[Signed-in browsers](#signed-in-browsers). Approved accounts nevertheless have
 full agent execution authority, so they must be trusted with the host itself.
 A second cookie, which the page can read, identifies the account by a hash of its email. It grants
 nothing. The page uses it to never send a waiting message that another account wrote.
@@ -119,6 +121,35 @@ already used, or Cake could not verify it, with **Try again**. These pages never
 approved accounts or the host. Other refused requests keep plain-text responses. Editor and preview endpoints are refused on
 this listener, and no separate browser-editor listener is acquired. Native remote
 Electron authentication through this Google browser-cookie flow is not supported.
+
+### Signed-in browsers
+
+**Settings → Network & privacy → Signed-in browsers** shows who is signed in, in the desktop app and
+in every signed-in browser: the account, the device and browser, when it signed in, when it was last
+active, and whether it is connected. **Recent sign-ins** also lists those that ended, and attempts
+that Cake refused.
+
+- **Sign out** and **Sign out all** take effect at once. Open connections close, and the next request
+  is refused. Agent work that was already accepted goes on.
+- An approved account can sign in again right away. For a lost phone, also select **Also stop new
+  sign-ins**. Browsers that stay signed in keep working. Only the desktop app can allow new sign-ins
+  again, so signing out all browsers this way from a browser locks you out until you are at the Mac.
+  Turning sharing off is no replacement: it disconnects every browser, and browsers can't do it.
+- Device names come from the User-Agent header, which a client can fake. Cake recognizes a fixed set
+  of names and never keeps the header's text.
+- An attempt is recorded only after Google verified the account. Cake keeps the last 30 sign-ins and
+  the last 20 refused accounts, so strangers can't push out the sign-ins.
+
+`remote-access-sign-ins.json` in Electron's user data, readable only by its owner, holds this history,
+whether new sign-ins are stopped, and the IDs of ended sign-ins until they would have expired. If Cake
+can't read it, new sign-ins are stopped. Who is signed in now is only in memory, and an update hands it
+over, see [source updates](source-updates.md#restarting). If the update fails, the previous build gets
+the same list again and leaves out the IDs that ended meanwhile.
+
+The page gets separate random IDs, never the session cookie or its hash. The listener marks each
+request with the sign-in it came over, and drops such a mark from a client. A listener without Google
+sign-in gives this list to nobody. Account names are never written to the ordinary logs. Agents have no
+tool for any of this.
 
 ## Phone access over private Tailscale HTTPS
 

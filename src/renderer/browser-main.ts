@@ -30,6 +30,7 @@ import {
 } from "./observers";
 import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
+import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
 import { observeSavedDrafts } from "./observers/saved-drafts";
 import { observeTerminalEvents } from "./observers/terminal-events";
 import { storeSnapshotSchema } from "./persistence/StoreSnapshot";
@@ -207,6 +208,7 @@ const stopSourceUpdate = observeSourceUpdate(runtime, rootStore, () => {
   persist();
   window.location.reload();
 });
+const stopSignedInBrowsers = observeSignedInBrowsers(runtime, rootStore.settingsStore);
 const stopExpectingRestart = effect(() =>
   connection.expectRestart(rootStore.sourceUpdateStore.restarting),
 );
@@ -299,6 +301,7 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopApplicationState();
     stopAgentAvailability();
     stopSourceUpdate();
+    stopSignedInBrowsers();
     stopExpectingRestart();
     stopApplicationEvents();
     stopArtifactEvents();

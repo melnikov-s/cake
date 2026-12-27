@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
-import { Effect, Layer, Queue, Result } from "effect";
+import { NodeSocketServer } from "@effect/platform-node-shared";
+import { Effect, Layer, Option, Queue, Result } from "effect";
 import { releaseConnectionResources } from "../../domain/clients/clientConnectionResources";
 import { RpcServer } from "effect/rpc";
 import { ClientConnections } from "../../services/clients/ClientConnections";
 import { ClientWorkspaces } from "../../services/clients/ClientWorkspaces";
+import { SignedInBrowsersAccess } from "../../services/remote-access/SignedInBrowsersAccess";
 import {
   correlationIdHeader,
+  isTrustedHeader,
   rendererConnectionHeader,
+  signInIdHeader,
 } from "../protocol/RendererConnectionMiddleware";
 import { parseRendererRpcMessage } from "./ElectronRpcTransport";
 
@@ -22,6 +26,7 @@ export const StandaloneSocketProtocolLive = Layer.effect(
     const workspaces = yield* ClientWorkspaces;
     const disconnects = yield* Queue.unbounded<number>();
     const connections = yield* ClientConnections;
+    const { signInOf } = yield* SignedInBrowsersAccess;
     const active = new Map<number, number>();
     const release = Effect.fn("StandaloneSocketProtocol.release")(function* (socketId: number) {
       const connectionId = active.get(socketId);
@@ -59,18 +64,19 @@ export const StandaloneSocketProtocolLive = Layer.effect(
           if (message._tag !== "Request") return writeRequest(socketId, message);
           // Filter case-insensitively BEFORE Effect Headers normalizes header names. Neither the
           // upgrade request nor RPC payload may impersonate another connection/correlation.
-          const headers = message.headers.filter(([name]) => {
-            const lower = name.toLowerCase();
-            return lower !== rendererConnectionHeader && lower !== correlationIdHeader;
-          });
-          return writeRequest(socketId, {
-            ...message,
-            headers: [
-              ...headers,
-              [rendererConnectionHeader, String(connectionId)],
-              [correlationIdHeader, `${connectionId}:${loggableId(String(message.id))}`],
-            ],
-          });
+          const headers = message.headers.filter(([name]) => !isTrustedHeader(name));
+          headers.push(
+            [rendererConnectionHeader, String(connectionId)],
+            [correlationIdHeader, `${connectionId}:${loggableId(String(message.id))}`],
+          );
+          return Effect.flatMap(
+            Effect.serviceOption(NodeSocketServer.IncomingMessage),
+            (upgrade) => {
+              const signInId = Option.isSome(upgrade) ? signInOf(upgrade.value.socket) : undefined;
+              if (signInId) headers.push([signInIdHeader, signInId]);
+              return writeRequest(socketId, { ...message, headers });
+            },
+          );
         }),
     });
   }),

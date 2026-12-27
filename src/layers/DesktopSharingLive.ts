@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Scope, Semaphore, SubscriptionRef } from "effect";
+import { Effect, Layer, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { FileSystem, Path } from "effect";
 import {
   DesktopSharingError,
@@ -12,13 +12,20 @@ import { DesktopSharing } from "../services/electron/DesktopSharing";
 import type {
   GoogleRemoteAccess,
   GoogleAccountBinding,
+  GoogleRemoteAccessOptions,
 } from "../services/remote-access/GoogleRemoteAccess";
+import type { SignedInBrowsersControl } from "../services/remote-access/SignedInBrowsersAccess";
+import { makeSignInLog } from "../services/remote-access/SignInLog";
+import { describeSignedInBrowsers, withoutSignedOut } from "../domain/remote-access/signInHistory";
 import { loadRemoteAccessBindings } from "../services/storage/remote-access-bindings";
 import { bindGoogleAccount } from "../domain/remote-access/googleAccounts";
 import {
   loadDesktopSharingPreferences,
   saveDesktopSharingPreferences,
 } from "../services/storage/desktop-sharing-preferences";
+
+/** While somebody looks at the list, "last active" is at most this old. */
+const ACTIVITY_REFRESH = "15 seconds";
 
 type Backend = Exclude<Effect.Services<ReturnType<typeof openNetworkListener>>, Scope.Scope>;
 /** Captures the acquired backend Context once; toggles own only listener resources.
@@ -29,6 +36,8 @@ export const makeDesktopSharingLive = (
   configuration: Parameters<typeof openNetworkListener>[1],
   browserAssetsDirectory: string,
   userDataDirectory: string,
+  /** Tests sign in without Google. */
+  verifyIdentity?: GoogleRemoteAccessOptions["verifyIdentity"],
 ) =>
   Layer.effect(
     DesktopSharing,
@@ -44,6 +53,26 @@ export const makeDesktopSharingLive = (
       let listener: Effect.Success<ReturnType<typeof openNetworkListener>> | undefined;
       let authentication: GoogleRemoteAccess | undefined;
       let bindings = yield* loadRemoteAccessBindings(userDataDirectory);
+      const signIns = yield* makeSignInLog(userDataDirectory);
+      const signedInBrowsers: SignedInBrowsersControl = {
+        observeSignedInBrowsers: (viewerId) =>
+          Stream.merge(signIns.changes(), Stream.tick(ACTIVITY_REFRESH)).pipe(
+            Stream.map(() =>
+              describeSignedInBrowsers(
+                signIns.history(),
+                authentication?.browsers() ?? [],
+                viewerId,
+              ),
+            ),
+            Stream.changes,
+          ),
+        signOut: Effect.fn("DesktopSharing.signOut")(function* ({ browserId, stopNewSignIns }) {
+          // Stopped first, so that nobody signs in between. Neither waits for the disk.
+          if (stopNewSignIns) signIns.stopNewSignIns();
+          authentication?.signOut(browserId);
+          yield* signIns.saved();
+        }, Effect.uninterruptible),
+      };
       const bindAccount = (account: GoogleAccountBinding) =>
         runStorage(
           Effect.gen(function* () {
@@ -95,6 +124,7 @@ export const makeDesktopSharingLive = (
           if (settings.enabled && listener) return state;
           if (!settings.enabled) {
             yield* publish({ ...state, preferences, status: "stopping" });
+            authentication?.signOut(undefined, "sharing-off");
             if (listener) yield* listener.close();
             listener = undefined;
             authentication = undefined;
@@ -132,7 +162,15 @@ export const makeDesktopSharingLive = (
                   origin: settings.publicOrigin,
                   allowedEmails: settings.google.allowedEmails,
                   bindAccount,
-                  ...(resumed ? { sessions: resumed.sessions } : null),
+                  signIns: {
+                    newSignInsStopped: () => signIns.history().newSignInsStopped,
+                    record: signIns.record,
+                    changed: signIns.changed,
+                  },
+                  ...(verifyIdentity ? { verifyIdentity } : null),
+                  ...(resumed
+                    ? { sessions: withoutSignedOut(signIns.history(), resumed.sessions) }
+                    : null),
                 })
               : undefined;
           const options: NetworkListenerOptions = {
@@ -151,6 +189,7 @@ export const makeDesktopSharingLive = (
             configuration,
             undefined,
             authentication,
+            authentication ? signedInBrowsers : undefined,
           ).pipe(
             Effect.provide(backend),
             Scope.provide(lifetime),
@@ -188,6 +227,8 @@ export const makeDesktopSharingLive = (
       return DesktopSharing.of({
         configure: (input) => configure(input),
         updatePreferences,
+        ...signedInBrowsers,
+        allowNewSignIns: signIns.allowNewSignIns,
         handoff: () =>
           state.status === "serving"
             ? { port: state.port, sessions: authentication?.sessions() ?? [] }

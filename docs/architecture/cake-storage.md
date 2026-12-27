@@ -68,8 +68,9 @@ columns and assignments—live beneath `state/` and follow `CAKE_HOME`.
 Primary Pi transcripts and Pi configuration do not follow `CAKE_HOME`. Workflow status is independent from the Pi transcript and
 Cake's resolution metadata. Electron's
 `app.getPath("userData")`, with `CAKE_ELECTRON_USER_DATA` as its test override,
-contains only window/renderer presentation state and machine-local Electron or
-embedded-editor data. `CakePaths` resolves durable Cake locations and disposable
+contains only window/renderer presentation state and machine-local Electron,
+embedded-editor or browser-sharing data. That includes `remote-access-sign-ins.json`, the
+[history of browser sign-ins](../development/headless-backend.md#signed-in-browsers). `CakePaths` resolves durable Cake locations and disposable
 cache roots in main;
 renderer code never constructs storage paths.
 

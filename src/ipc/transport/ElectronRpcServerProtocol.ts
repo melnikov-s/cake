@@ -11,6 +11,7 @@ import { ClientConnections } from "../../services/clients/ClientConnections";
 import {
   RendererDocumentLifetime,
   correlationIdHeader,
+  isTrustedHeader,
   rendererConnectionHeader,
 } from "../protocol/RendererConnectionMiddleware";
 import { streamOperations } from "../protocol/stream-operations";
@@ -44,10 +45,7 @@ function fromDocument(
   if (message._tag === "Ack" || message._tag === "Interrupt")
     return { ...message, requestId: scopedRequestId(document, message.requestId) };
   if (message._tag !== "Request") return message;
-  const headers = message.headers.filter(
-    ([name]) =>
-      name.toLowerCase() !== rendererConnectionHeader && name.toLowerCase() !== correlationIdHeader,
-  );
+  const headers = message.headers.filter(([name]) => !isTrustedHeader(name));
   return {
     ...message,
     id: scopedRequestId(document, message.id),

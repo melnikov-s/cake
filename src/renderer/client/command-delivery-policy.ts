@@ -227,6 +227,7 @@ const deliveries = {
   "sessionChats.subjectMessages": "read",
   "sessionChats.updateQueuedMessage": "action",
   "sessionChats.withdrawMessage": "routine",
+  "signedInBrowsers.signOut": "action",
   "subagents.abort": "routine",
   "subagents.close": "action",
   "subagents.editQueued": "action",

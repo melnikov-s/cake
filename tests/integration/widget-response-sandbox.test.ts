@@ -16,6 +16,7 @@ import {
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
 import { httpsProxy } from "./fixtures/https-proxy";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { forgottenSignIns } from "./fixtures/sign-ins";
 
 // Run the same probes in an approved host, an old-style top-level widget, and
 // a sandboxed top-level widget. A broken cookie/proxy/RPC cannot look like a fix.
@@ -118,6 +119,7 @@ it.live(
       );
       let nonce = "";
       const auth = makeGoogleRemoteAccess({
+        signIns: forgottenSignIns,
         clientId: "widget-test.apps.googleusercontent.com",
         origin: proxy.origin,
         allowedEmails: ["owner@example.com"],

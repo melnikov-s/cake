@@ -519,6 +519,7 @@ export function makeClient(
     desktopHost: commands("desktopHost"),
     backendConnection: commands("backendConnection"),
     desktopSharing: commands("desktopSharing"),
+    signedInBrowsers: commands("signedInBrowsers"),
     application: commands("application"),
     widgetUpdates: {
       events: (input, consume, failure) =>

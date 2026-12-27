@@ -40,6 +40,7 @@ import { projectTodoHandlers } from "./ProjectTodoHandlers";
 import { projectWorkflowHandlers } from "./ProjectWorkflowHandlers";
 import { scheduledMessageHandlers } from "./ScheduledMessageHandlers";
 import { savedDraftHandlers } from "./SavedDraftHandlers";
+import { signedInBrowsersHandlers } from "./SignedInBrowsersHandlers";
 import { sessionChatHandlers } from "./SessionChatHandlers";
 import { workspaceHandlers } from "./WorkspaceHandlers";
 import { filesystemHandlers } from "./FilesystemHandlers";
@@ -84,6 +85,7 @@ export const makeBackendRpcHandlersLive = (
     ...scheduledMessageHandlers,
     ...savedDraftHandlers,
     ...sessionChatHandlers,
+    ...signedInBrowsersHandlers,
     ...workspaceHandlers,
   });
   return Layer.mergeAll(

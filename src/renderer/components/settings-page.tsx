@@ -49,6 +49,7 @@ function transportMode(value: string) {
 
 import { SettingsToggle } from "./settings/settings-toggle";
 import { SettingsDesktopSharingSection } from "./settings-desktop-sharing-section";
+import { SettingsSignedInBrowsers } from "./settings-signed-in-browsers";
 import { SettingsAppearanceSection } from "./settings-appearance-section";
 import { SettingsHotkeysSection } from "./settings-hotkeys-section";
 import { SettingsIntegrationsSection } from "./settings-integrations-section";
@@ -652,10 +653,26 @@ export const SettingsPage = observer(function SettingsPage({
                   <Callout variant="info">
                     Remote access and allowed accounts are managed on the host desktop.
                   </Callout>
-                  {googleSignIn && <SettingsSignOut store={settings.signOut} />}
+                  {googleSignIn && (
+                    <>
+                      <SettingsSignedInBrowsers
+                        store={settings.signedInBrowsers}
+                        onHost={false}
+                        required
+                      />
+                      <SettingsSignOut store={settings.signOut} />
+                    </>
+                  )}
                 </>
               ) : !settings.desktopConnection?.remote ? (
-                <SettingsDesktopSharingSection sharing={settings.desktopSharing} />
+                <>
+                  <SettingsDesktopSharingSection sharing={settings.desktopSharing} />
+                  <SettingsSignedInBrowsers
+                    store={settings.signedInBrowsers}
+                    onHost
+                    required={settings.desktopSharing.state?.preferences.google !== undefined}
+                  />
+                </>
               ) : null}
               <SettingsSection titleId="network-title" title="Network">
                 {pi ? (

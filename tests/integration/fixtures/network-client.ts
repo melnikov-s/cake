@@ -10,6 +10,7 @@ import { Result } from "effect";
 export const connectClient = Effect.fn("NetworkTest.connect")(function* (
   url: string,
   origin?: string,
+  headers?: Record<string, string>,
 ) {
   const scope = yield* Scope.fork(yield* Effect.scope);
   const protocol = Layer.effect(
@@ -27,7 +28,7 @@ export const connectClient = Effect.fn("NetworkTest.connect")(function* (
                       ? { protocols }
                       : protocols;
                   return new NodeWS.WebSocket(address, options?.protocols, {
-                    headers: options?.headers,
+                    headers: { ...options?.headers, ...headers },
                     origin,
                   });
                 })

@@ -39,6 +39,10 @@ import { cakeRpcPayloadSchemas } from "../contracts/application/cake-rpc-contrac
 import { RendererRequestCoordinator } from "../services/renderer-requests/RendererRequestCoordinator";
 import type { PreviewLeases } from "../services/browser/PreviewLeases";
 import type { GoogleRemoteAccess } from "../services/remote-access/GoogleRemoteAccess";
+import {
+  SignedInBrowsersAccess,
+  type SignedInBrowsersControl,
+} from "../services/remote-access/SignedInBrowsersAccess";
 
 const unexpectedOrigin = "Unexpected Origin";
 
@@ -84,6 +88,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
   },
   previews?: PreviewLeases["Service"],
   authentication?: GoogleRemoteAccess,
+  signedInBrowsers?: SignedInBrowsersControl,
 ) {
   const options = yield* Schema.decodeUnknownEffect(NetworkListenerOptions)(input).pipe(
     Effect.mapError(
@@ -581,11 +586,16 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           }).pipe(Effect.scoped),
         ),
     });
+    const browsersAccess = Layer.succeed(SignedInBrowsersAccess, {
+      signInOf: (socket) => authentication?.activeOn(socket),
+      control: signedInBrowsers,
+    });
     const protocol = StandaloneSocketProtocolLive.pipe(
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           Layer.succeed(SocketServer.SocketServer, ownedSockets),
           RpcSerialization.layerJson,
+          browsersAccess,
         ),
       ),
     );
@@ -598,6 +608,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
             publicOrigin: options.editorPublicOrigin,
           }),
         ),
+        Layer.provide(browsersAccess),
       ),
       scope,
     );

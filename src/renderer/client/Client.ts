@@ -802,6 +802,7 @@ export interface Client {
   readonly subagents: CommandGroup<CakeIpcClientService["subagents"]>;
   readonly electron: ElectronCommands;
   readonly desktopSharing: CommandGroup<CakeIpcClientService["desktopSharing"]>;
+  readonly signedInBrowsers: CommandGroup<CakeIpcClientService["signedInBrowsers"]>;
   readonly filesystem: FilesystemCommands;
   readonly workspaces: WorkspaceCommands;
   readonly managedWorktrees: ManagedWorktreeCommands;

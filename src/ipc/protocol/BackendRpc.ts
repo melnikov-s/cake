@@ -28,6 +28,7 @@ import { ProjectWorkflowRpc } from "./ProjectWorkflowRpc";
 import { RendererConnectionMiddleware } from "./RendererConnectionMiddleware";
 import { ScheduledMessageRpc } from "./ScheduledMessageRpc";
 import { SavedDraftRpc } from "./SavedDraftRpc";
+import { SignedInBrowsersRpc } from "./SignedInBrowsersRpc";
 import { SessionChatRpc } from "./SessionChatRpc";
 import { WorkspaceRpc } from "./WorkspaceRpc";
 
@@ -62,5 +63,6 @@ export const BackendRpc = ApplicationRpc.merge(
   ScheduledMessageRpc,
   SavedDraftRpc,
   SessionChatRpc,
+  SignedInBrowsersRpc,
   WorkspaceRpc,
 ).middleware(RendererConnectionMiddleware);

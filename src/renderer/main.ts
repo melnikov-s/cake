@@ -34,6 +34,7 @@ import {
   observeEvents,
   observeVsCodeState,
 } from "./observers";
+import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
 import { observeDesktopSharing } from "./observers/desktop-sharing";
 import { observeSavedDrafts } from "./observers/saved-drafts";
 import { RootProjection } from "./models/RootProjection";
@@ -222,6 +223,10 @@ async function mountDesktop(
   const stopObservingSharing = connection.remote
     ? () => {}
     : observeDesktopSharing(runtime, rootStore.settingsStore.desktopSharing);
+  const stopObservingSignedInBrowsers =
+    overlay || connection.remote
+      ? () => {}
+      : observeSignedInBrowsers(runtime, rootStore.settingsStore);
   const stopObservingApplicationState = observeApplicationState(runtime, rootStore);
   const stopObservingAgentAvailability = observeAgentAvailability(runtime, rootStore);
   // A window of another computer's Cake could not connect to a build that it does not have.
@@ -338,6 +343,7 @@ async function mountDesktop(
       persistence?.[Symbol.dispose]();
       stopObservingConnection();
       stopObservingSharing();
+      stopObservingSignedInBrowsers();
       stopObservingEvents();
       stopObservingDictation();
       stopObservingSpeech();

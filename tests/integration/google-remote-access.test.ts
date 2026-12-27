@@ -15,6 +15,7 @@ import { openNetworkListener } from "../../src/server/NetworkListener";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { rawClient } from "./fixtures/network-client";
+import { forgottenSignIns } from "./fixtures/sign-ins";
 
 const origin = "https://laptop.tailnet.ts.net";
 const host = new URL(origin).host;
@@ -45,6 +46,7 @@ const setup = Effect.fn("GoogleRemoteAccessTest.setup")(function* (
   let time = 1000;
   const bindings = new Map<string, string>();
   const auth = makeGoogleRemoteAccess({
+    signIns: forgottenSignIns,
     clientId,
     origin,
     allowedEmails: ["owner@gmail.com"],

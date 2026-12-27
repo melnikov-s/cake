@@ -54,6 +54,15 @@ const RemoteSession = Schema.Struct({
   key: Schema.String,
   email: Schema.String,
   expires: Schema.Number,
+  /** Absent when the Cake before the restart didn't have them yet. */
+  details: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      device: Schema.String,
+      signedInAt: Schema.Number,
+      lastActiveAt: Schema.Number,
+    }),
+  ),
 });
 export interface RemoteSession extends Schema.Schema.Type<typeof RemoteSession> {}
 /** Lets the next Cake go on sharing after a restart, for the same browsers. */

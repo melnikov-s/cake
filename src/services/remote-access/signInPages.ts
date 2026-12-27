@@ -95,6 +95,10 @@ const failures = {
     title: "This sign-in has expired",
     detail: "It was already used, or it took too long.",
   },
+  stopped: {
+    title: "New sign-ins are stopped",
+    detail: "The owner can allow them again at the Mac.",
+  },
   rejected: {
     title: "Cake couldn’t verify this sign-in",
     detail: "You are not signed in. Start again from the sign-in page.",
