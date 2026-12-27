@@ -61,6 +61,7 @@ import { createPlanUsageOperations } from "../domain/model-preferences/cake-plan
 import { createTokenUsageOperations } from "../domain/model-preferences/cake-token-usage-operations";
 import { createCakeNonChatModelOperations } from "../domain/model-preferences/cake-non-chat-model-operations";
 import { createWidgetAttachmentOperations } from "../domain/widgets/cake-widget-attachment-operations";
+import { createCakeMergeQueueOperations } from "../domain/worktrees/cake-merge-queue-operations";
 import { createCakeWorktreeOperations } from "../domain/worktrees/cake-worktree-operations";
 import { createCakeVscodeOperations } from "../domain/editor/cake-vscode-operations";
 
@@ -170,6 +171,9 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       ...(options.browserControl ? createCakeBrowserOperations(options.browserControl) : []),
       ...(options.worktreeLandingControl
         ? createCakeWorktreeOperations(options.worktreeLandingControl)
+        : []),
+      ...(options.mergeQueueControl
+        ? createCakeMergeQueueOperations(options.mergeQueueControl)
         : []),
       ...(options.agentControl
         ? createAgentControlOperations(options.agentControl, bridge.sessionId, resolveApiModel)

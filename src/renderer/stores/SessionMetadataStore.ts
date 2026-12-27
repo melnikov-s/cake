@@ -48,6 +48,16 @@ export class SessionMetadataStore extends Store<{
     return this.props.catalog.find(sessionId)?.title;
   }
 
+  /** Sessions of this project that still take messages. */
+  openSessions(projectPath: string) {
+    return this.props.catalog
+      .projectSessions(projectPath)
+      .filter(
+        ({ sessionId, resolved, handoff }) =>
+          !resolved && (!handoff || handoff.currentSessionId === sessionId),
+      );
+  }
+
   sessionModifiedAt(sessionId: string) {
     return this.props.catalog.find(sessionId)?.modifiedAt;
   }

@@ -67,7 +67,11 @@ function replaceStrings(target: string[], next: readonly string[]) {
 
 function projectSnapshot(project: ProjectRecord) {
   // An absent persisted pick clears it on the existing Project model.
-  return { ...project, todoRecommendation: project.todoRecommendation };
+  return {
+    ...project,
+    todoRecommendation: project.todoRecommendation,
+    mergeManagerSessionId: project.mergeManagerSessionId,
+  };
 }
 
 /** Reopening from the archive is not creation, even when no tasks were open. */

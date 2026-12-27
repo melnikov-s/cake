@@ -22,4 +22,6 @@ A project with a check command (project setting `mergeCheckCommand`) and Auto-me
 - **Uncommitted files** in the target checkout stay as they are. If the batch changes the same files, it waits until they are committed or moved away.
 - **Unfinished merge:** if Cake was interrupted while it moved the target and can neither finish nor take that back, for example because the checkout is on another branch or has staged changes in the same files, the queue says so and why. Nothing else merges from it, and Cake keeps trying.
 
+- **Merge manager:** the user can let one session of the project decide what merges and when, instead of the timer. [Merge manager](merge-manager.md) covers setup, its tools and a sample prompt.
+
 A stopped batch starts again with Start now, after a restart, or when the timer of a session that joined later runs out. The queue survives a restart. Merge queue, under the Delegated header in Sessions, shows how many sessions wait and what the batch does; opening it lists them and offers Start now. Merging with worktrees.merge or the Merge button does not go through the queue.

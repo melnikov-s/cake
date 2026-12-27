@@ -390,6 +390,9 @@ export const invoke: (
             command,
             scope: "project",
             projectPath: project.path,
+            ...(project.mergeManagerSessionId
+              ? { mergeManagerSessionId: project.mergeManagerSessionId }
+              : null),
             settings: summarizeProjectIconSettings({
               browserDefaultUrl: "",
               browserFavorites: [],

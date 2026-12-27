@@ -17,6 +17,7 @@ export class Project extends Model {
   addedAt = "";
   lastOpenedAt = "";
   settings: ProjectSettings = defaultProjectSettings();
+  mergeManagerSessionId: string | undefined;
   workflow: ProjectWorkflow = defaultProjectWorkflow();
   todos: ProjectTodos = emptyProjectTodos();
   todoRecommendation: ProjectTodoRecommendation | undefined;

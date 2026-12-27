@@ -21,6 +21,7 @@ import nonprojectExecution from "../../../../docs/agent/nonproject-execution.md?
 import communication from "../../../../docs/agent/communication.md?raw";
 import reports from "../../../../docs/agent/reports.md?raw";
 import autoMerge from "../../../../docs/agent/auto-merge.md?raw";
+import mergeManager from "../../../../docs/agent/merge-manager.md?raw";
 import settings from "../../../../docs/agent/settings.md?raw";
 import sessionDiscovery from "../../../../docs/agent/session-discovery.md?raw";
 import sessionHistory from "../../../../docs/agent/session-history.md?raw";
@@ -83,6 +84,7 @@ const documents = {
   communication,
   reports,
   "auto-merge": autoMerge,
+  "merge-manager": mergeManager,
   settings,
   "session-discovery": sessionDiscovery,
   "session-history": sessionHistory,

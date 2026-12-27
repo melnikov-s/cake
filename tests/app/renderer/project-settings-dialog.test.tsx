@@ -12,7 +12,7 @@ import {
 } from "../../../src/contracts/application/application-data";
 import { ProjectSettingsDialog } from "../../../src/renderer/components/project-settings-dialog";
 import type { Client } from "../../../src/renderer/client/Client";
-import { projectRecord } from "./fixtures/catalog-fixtures";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import type { TestClientOverrides } from "./test-client";
 
@@ -278,6 +278,59 @@ describe("Project settings workflow", () => {
       mergeBatchMinutes: 10,
       mergeCheckTimeoutSeconds: 900,
     });
+  });
+
+  it("saves who manages merges on its own, before the other settings, and only when it changed", async () => {
+    const calls: unknown[] = [];
+    const setMergeManager = vi.fn(async (path: string, sessionId: string | null) => {
+      calls.push([path, sessionId]);
+    });
+    const save = vi.fn<Client["workspaces"]["setProjectSettings"]>(async () => {
+      calls.push("settings");
+      return defaultApplicationState();
+    });
+    const rootFixture = createRendererStoreFixture({
+      client: { workspaces: { setProjectSettings: save }, managedWorktrees: { setMergeManager } },
+      projects: [{ ...projectRecord({ path: projectPath }), mergeManagerSessionId: "old-manager" }],
+      sessions: [
+        sessionSummary({ sessionId: "reviewer", title: "Reviewer", projectPath }),
+        sessionSummary({ sessionId: "old-manager", projectPath, resolved: true }),
+        sessionSummary({ sessionId: "elsewhere", title: "Elsewhere", projectPath: "/other" }),
+      ],
+    });
+    using _root = rootFixture;
+    const store = rootFixture.root.projectSettingsStore;
+    const user = userEvent.setup();
+    store.open(projectPath);
+    render(<ProjectSettingsDialog store={store} />);
+    const select = () => screen.getByRole("combobox", { name: "Merge manager" });
+    expect([...select().querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+      "None, use the timer",
+      "Closed session",
+      "Reviewer",
+    ]);
+    expect(select()).toHaveProperty("value", "old-manager");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).toEqual(["settings"]);
+
+    act(() => store.open(projectPath));
+    setMergeManager.mockRejectedValueOnce(new Error("The merge manager has to be open."));
+    await user.selectOptions(select(), "Reviewer");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "The merge manager has to be open.",
+    );
+    expect(calls).toEqual(["settings"]);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).toEqual(["settings", [projectPath, "reviewer"], "settings"]);
+
+    act(() => store.open(projectPath));
+    await user.selectOptions(select(), "None, use the timer");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(calls.at(-2)).toEqual([projectPath, null]));
   });
 
   it("keeps the Project Chat draft visible on save failure and permits retry", async () => {

@@ -174,6 +174,7 @@ function everyCommand() {
     vscodeControl: present(),
     browserControl: present(),
     worktreeLandingControl: present(),
+    mergeQueueControl: present(),
     cakeChatInstructions: present(),
     projectChatInstructions: present(),
     projectTodos: present(),

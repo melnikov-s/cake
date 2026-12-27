@@ -9,6 +9,7 @@ import { sessionPurpose } from "../../contracts/project-sessions/session-purpose
 import { projectSessionPurposePrompt } from "./projectSessionPurposePrompt";
 import type { MergeReadiness } from "../../contracts/worktrees/auto-merge";
 import type { DiscussionTitleRequests } from "../../services/discussion-sessions/DiscussionTitleRequests";
+import { makeMergeQueueControl } from "../worktrees/mergeManager";
 import * as autoMergeReadiness from "../worktrees/autoMergeReadiness";
 import { projectAutoMergeBlock, workerAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
@@ -1065,6 +1066,21 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
               ),
           }
         : undefined,
+      // A side chat shares its session's ID but not the role that the user gave the session.
+      mergeQueueControl:
+        !sideChatSessionId &&
+        projectSettings?.worktreeLanding !== "pull-request" &&
+        Option.isSome(landingCoordinator) &&
+        Option.isSome(landingAgent)
+          ? makeMergeQueueControl({ sessionId, projectPath: location.projectPath }, (effect) =>
+              run(
+                effect.pipe(
+                  Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
+                  Effect.provideService(WorktreeLandingAgent, landingAgent.value),
+                ),
+              ),
+            )
+          : undefined,
       browserControl: Option.isSome(browser)
         ? {
             enter: (signal) =>

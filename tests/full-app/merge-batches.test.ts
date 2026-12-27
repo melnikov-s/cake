@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { system } from "./harness/electron";
 import { openProjectChat, showSessions } from "./harness/navigation";
 import { startCake } from "./harness/start-cake";
 
@@ -180,6 +181,21 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       }),
     );
 
+  /** Has a session make these calls and returns their results. */
+  const askSession = async (name: string, ...calls: Call[]) => {
+    const request = `Request ${++requests}`;
+    const answered = new Promise<string[]>((resolve) => answers.set(request, resolve));
+    await ask(
+      cakeCall("sessions.send", {
+        sessionId: ids.get(name),
+        text: `${request}\n${plan(...calls)}`,
+        delivery: "prompt",
+        resultDelivery: "ignore",
+      }),
+    );
+    return answered;
+  };
+
   const queueButton = () =>
     within(screen.getByRole("region", { name: "Delegated" })).getByRole("button", {
       name: /^Merge queue\b/,
@@ -241,6 +257,7 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     received,
     advance,
     ask,
+    askSession,
     open,
     delegate,
     enqueue,
@@ -685,6 +702,90 @@ it(
     await eventually(() =>
       expect(screen.queryByRole("button", { name: /^Merge queue/ })).toBeNull(),
     );
+  },
+  limit,
+);
+
+it(
+  "lets the session that the user chose review, start and return work with its own tools",
+  async () => {
+    const project = await startProject();
+    const { user } = project.cake;
+    await project.configure();
+    await project.delegate({ Manager: [] });
+    await project.enqueue({
+      Alpha: [commit("alpha", "alpha")],
+      Beta: [commit("beta", "BROKEN")],
+      Gamma: [commit("gamma", "gamma")],
+    });
+    const inspect = cakeCall("worktrees.mergeQueue");
+    const [refused] = await project.askSession("Manager", inspect);
+    expect(refused).toContain("Only the user can choose one");
+
+    system.menuChoices.push("Project Settings…");
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByRole("button", { name: "Open Project Chat for project" }),
+    });
+    const settings = within(await screen.findByRole("dialog", { name: "project settings" }));
+    await user.selectOptions(
+      settings.getByRole("combobox", { name: "Merge manager" }),
+      settings.getByRole("option", { name: "Manager work" }),
+    );
+    await user.click(settings.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    project.advance(40);
+    await project.settle();
+    expect(project.checks(), "the timer decides nothing any more").toEqual([]);
+    expect(await project.queue()).toContain("Manager work decides what merges and when.");
+
+    const [before] = await project.askSession("Manager", inspect);
+    const { sessions } = JSON.parse(before!) as {
+      sessions: { sessionId: string; title: string; commit: string; worktreePath: string }[];
+    };
+    expect(sessions).toMatchObject(
+      ["Alpha", "Beta", "Gamma"].map((name) => ({
+        title: `${name} work`,
+        status: "waiting",
+        validationClaimed: false,
+      })),
+    );
+    const [alpha, beta] = sessions.map(({ sessionId, commit: head }) => ({
+      sessionId,
+      commit: head,
+    }));
+    const [diff] = await project.askSession(
+      "Manager",
+      bash(`git -C '${sessions[1]!.worktreePath}' diff main...${beta!.commit}`),
+    );
+    expect(diff).toContain("+BROKEN");
+
+    const start = cakeCall("worktrees.startMergeBatch", { sessions: [alpha, beta] });
+    const [accepted, second] = await project.askSession("Manager", start, start);
+    expect(JSON.parse(accepted!)).toMatchObject({ batchId: expect.any(String) });
+    expect(second).toContain("Nothing started");
+    await project.resolved("Alpha");
+    const received = (name: string) =>
+      project.received.filter(({ session }) => session === name).map(({ text }) => text);
+    await eventually(() =>
+      expect(received("Manager").at(-1)).toContain("Last line: this is BROKEN"),
+    );
+    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+    expect(received("Beta"), "only the manager sends work back").toHaveLength(0);
+
+    await project.askSession(
+      "Manager",
+      cakeCall("worktrees.requestCorrection", {
+        ...beta,
+        instructions: "Write a word that passes.",
+      }),
+    );
+    await eventually(() => expect(received("Beta")).toHaveLength(1));
+    expect(received("Beta")[0]).toContain("Write a word that passes.");
+    await project.settle();
+    expect(await project.queue()).toContain("Gamma work");
+    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
   },
   limit,
 );

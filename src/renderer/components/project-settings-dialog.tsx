@@ -13,6 +13,7 @@ import {
 } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 import { LabelSettings } from "./label-settings";
 import { ProjectIdentityFields } from "./project-identity-fields";
 import { ProjectMergeWorkflowField } from "./project-merge-workflow-field";
@@ -117,6 +118,30 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       aria-invalid={store.mergeBatchMinutes === undefined}
                       aria-describedby="merge-minutes-help"
                     />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">
+                    <div className="grid gap-0.5">
+                      <span className="text-xs font-medium text-foreground">Merge manager</span>
+                      <span id="merge-manager-help" className="text-xs text-muted-foreground">
+                        A session that reviews finished work and decides what merges and when,
+                        instead of the timer. Cake still checks every merge.
+                      </span>
+                    </div>
+                    <Select
+                      aria-label="Merge manager"
+                      className="w-52 shrink-0"
+                      value={store.mergeManagerSessionId}
+                      onChange={(event) => store.setMergeManager(event.target.value)}
+                      aria-describedby="merge-manager-help"
+                    >
+                      <option value="">None, use the timer</option>
+                      {store.mergeManagerChoices.map(({ sessionId, title }) => (
+                        <option key={sessionId} value={sessionId}>
+                          {title}
+                        </option>
+                      ))}
+                    </Select>
                   </label>
 
                   <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">

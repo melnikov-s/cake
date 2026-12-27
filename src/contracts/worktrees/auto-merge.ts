@@ -83,6 +83,10 @@ export const MergeQueue = Schema.Struct({
   sessions: Schema.Array(Schema.Struct({ sessionId: Schema.String, inBatch: Schema.Boolean })),
   /** When the next batch may start, in epoch milliseconds. */
   startsAt: Schema.optionalKey(Schema.Number),
+  /** Whose decision each project's work waits for. Its timer does not run. */
+  managers: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ projectPath: Schema.NonEmptyString, sessionId: Schema.String })),
+  ),
   /** What the running batch does. */
   activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "searching", "merging"])),
   /** Why nothing merges right now: a few words for the button, and the whole explanation. */

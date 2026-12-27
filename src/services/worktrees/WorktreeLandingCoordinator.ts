@@ -5,12 +5,33 @@ import type {
   MergeQueue,
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
+import type { MergeBatchResult, MergeFinding } from "../../contracts/worktrees/merge-manager";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
+
+/** Who chose what is in a batch. */
+export type BatchStarter =
+  | { readonly by: "timer" }
+  | { readonly by: "user" }
+  | {
+      readonly by: "manager";
+      readonly batchId: string;
+      readonly projectPath: string;
+      readonly managerSessionId: string;
+      readonly requestIds: ReadonlySet<string>;
+    };
+/** What a merge manager chose for one batch. */
+export type ManagerSelection = Extract<BatchStarter, { by: "manager" }>;
 
 /** One repository's batch in this app run. Which sessions wait is in their declarations. */
 export interface MergeBatchState {
   /** "Start now" was pressed: the next batch does not wait for its timer. */
   readonly startNow?: boolean;
+  /** The next batch. */
+  readonly selected?: ManagerSelection;
+  /** What Cake found in batches of a merge manager, by declaration. The manager acts on it. */
+  readonly findings?: ReadonlyMap<string, MergeFinding>;
+  /** How the last batch of each project's merge manager ended. */
+  readonly results?: ReadonlyMap<string, MergeBatchResult>;
   readonly running?: {
     readonly requestIds: ReadonlySet<string>;
     readonly activity: NonNullable<MergeQueue["activity"]>;

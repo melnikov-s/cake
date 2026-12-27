@@ -24,6 +24,7 @@ import type { NonChatModelPreferences } from "../models/non-chat-model-data";
 import type { ParallelSubagentInput, SubagentTaskInput } from "../subagents/subagent-data";
 import type { ProjectSessionAgentPolicy } from "../project-sessions/project-session-agent-policy";
 import type { JsonObject, JsonValue } from "../serialization/json-contract";
+import type { MergeQueueControl } from "../worktrees/merge-manager";
 import type { WorktreeLandingControl } from "../worktrees/worktree-agent-control";
 import type { GlobalControlTool } from "./cake-operation-control";
 import type { ProjectTodoControl, ProjectTodoRecommendation } from "../projects/project-todos";
@@ -202,6 +203,7 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   vscodeControl?: VscodeControl;
   browserControl?: BrowserControl;
   worktreeLandingControl?: WorktreeLandingControl;
+  mergeQueueControl?: MergeQueueControl;
   globalControl?: GlobalOperationControl;
   cakeChatInstructions?: CakeChatInstructionsControl;
   projectChatInstructions?: ProjectChatInstructionsControl;

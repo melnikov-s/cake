@@ -29,6 +29,8 @@ export class WorktreeLandingAgent extends Context.Service<
     readonly promptAndWait: (input: {
       readonly sessionId: string;
       readonly text: string;
+      /** Sends nothing to a resolved session, which a message would otherwise reopen. */
+      readonly onlyIfOpen?: boolean;
     }) => Effect.Effect<"complete" | "failed" | "aborted" | undefined, WorktreeLandingAgentError>;
   }
 >()("cake/services/worktrees/WorktreeLandingAgent") {}

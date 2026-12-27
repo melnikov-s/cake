@@ -298,6 +298,9 @@ export const ProjectRecord = Schema.Struct({
   settings: Schema.optionalKey(ProjectSettings),
   /** User-owned Auto-merge preference. Missing/legacy projects stay off. */
   autoMergeEnabled: Schema.optionalKey(Schema.Boolean),
+  /** User-owned: the session that decides what this project's merge queue merges and when. Absent,
+   * the queue's timer does. */
+  mergeManagerSessionId: Schema.optionalKey(nonEmptyBoundedString(256)),
   workflow: Schema.optionalKey(ProjectWorkflow),
   todos: Schema.optionalKey(ProjectTodos),
   todoRecommendation: Schema.optionalKey(ProjectTodoRecommendation),

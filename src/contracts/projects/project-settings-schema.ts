@@ -17,7 +17,7 @@ export const projectBrowserGuidance =
 
 /** Shared by both project settings operations. */
 export const projectMergeQueueGuidance =
-  "mergeCheckCommand: one shell command that checks finished work before it merges, run in a separate checkout; exit code 0 passes. With it, delegated sessions join a merge queue that Cake checks together once and then merges. Empty: each session merges on its own validation claim. mergeBatchMinutes (default 30): how long a batch collects work after the first session joined. mergeCheckTimeoutSeconds: from 1 to 86400.";
+  "mergeCheckCommand: one shell command that checks finished work before it merges, run in a separate checkout; exit code 0 passes. With it, delegated sessions join a merge queue that Cake checks together once and then merges. Empty: each session merges on its own validation claim. mergeBatchMinutes (default 30): how long a batch collects work after the first session joined. mergeCheckTimeoutSeconds: from 1 to 86400. Results name the project's mergeManagerSessionId, if any: that session decides what merges and when, instead of the timer. Only the user can set it, under Merge queue in Project settings.";
 
 const ProjectSettingsChanges = Schema.Struct({
   browserDefaultUrl: Schema.optionalKey(BrowserHomeAddress),

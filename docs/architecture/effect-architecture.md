@@ -982,6 +982,28 @@ user staged it, and Cake undoes nothing until that is committed or unstaged. The
 checkout is on another branch. The publication then stays, the queue shows why, and every pass tries
 again before anything else merges.
 
+#### Merge manager
+
+`ProjectRecord.mergeManagerSessionId` names the session that decides for a project. Only the renderer
+RPC `managedWorktrees.setMergeManager` writes it.
+[`mergeManager`](../../src/domain/worktrees/mergeManager.ts) binds the three operations to the session
+of the runtime that calls them and compares it with the project record on every call. It never runs
+Git. It puts a `selected` set of declarations into the repository's `MergeBatchState`, in one update
+that fails if anything else runs or is about to, and `mergeQueue.runPass`, the only starter of
+workers, picks it up.
+
+Every batch carries its `BatchStarter`. `mayStartWith` compares that with the project's current merge
+manager wherever eligibility is read: when a batch begins, every second during a check, and right
+before the target moves. A timer batch therefore loses a project's work once it has a manager, and a
+manager's batch once the user takes the role away. The role changes under the lock of the Auto-merge
+switch, so a publication sees either the old or the new one. Finishing an interrupted publication
+does not ask again who started it.
+
+In a manager's batch, blame becomes a finding in memory instead of `giveBack`. `requestCorrection`
+calls the same `giveBack`, so its loop guard, wait and failure handling apply.
+[`mergeBatchResults`](../../src/domain/worktrees/mergeBatchResults.ts) reads the outcome from stored
+declarations and receipts, and prompts the manager once per batch, unless it is resolved.
+
 ## Typed storage and snapshots
 
 Cake uses focused storage Services rather than a generic untyped key/value

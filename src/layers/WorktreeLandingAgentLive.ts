@@ -93,6 +93,13 @@ export const WorktreeLandingAgentLive = Layer.effect(
               "This Side Chat is read-only. Recover its work in an independent Project Session before requesting commits or conflict resolution; the worktree has been preserved.",
           });
         return yield* Effect.gen(function* () {
+          if (
+            input.onlyIfOpen &&
+            (yield* projectSessionMetadata
+              .lookupWithLocation({ sessionId: input.sessionId })
+              .pipe(asError("prompt"))).session.resolved
+          )
+            return undefined;
           const turnId = yield* projectSessionOperations
             .sendAutomatically({
               sessionId: input.sessionId,

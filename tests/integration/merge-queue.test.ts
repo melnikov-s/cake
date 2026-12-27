@@ -21,9 +21,11 @@ import {
   type ProjectSettings,
 } from "../../src/contracts/application/application-data";
 import type { AutoMergeRequest, MergeQueue } from "../../src/contracts/worktrees/auto-merge";
+import type { ReviewedSession } from "../../src/contracts/worktrees/merge-manager";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import * as autoMerge from "../../src/domain/worktrees/autoMerge";
 import { initialize, report, setEnabled } from "../../src/domain/worktrees/autoMergeReadiness";
+import * as mergeManager from "../../src/domain/worktrees/mergeManager";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
 import type { GitRunner } from "../../src/services/git/Git";
@@ -197,6 +199,16 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
       request,
       pass,
       startNow: mergeQueue.startNow(projects[0] ?? root),
+      /** The tools of one session, as `projectSessionRuntime` binds them. */
+      as: (sessionId: string, projectPath = projects[0] ?? root) => {
+        const caller = { sessionId, projectPath };
+        return {
+          inspect: mergeManager.inspect(caller),
+          start: (...sessions: ReviewedSession[]) => mergeManager.startBatch(caller, { sessions }),
+          correct: (reviewed: ReviewedSession, instructions: string) =>
+            mergeManager.requestCorrection(caller, { ...reviewed, instructions }),
+        };
+      },
       /** Finished work of a session that joined the queue this many minutes ago. */
       join: Effect.fn("join")(function* (
         sessionId: string,
@@ -314,6 +326,17 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
         .split("\n")
         .map((line) => line.split(" ")[0]),
     subjects: () => git(root, "log", "--format=%s", "main").split("\n"),
+    /** Whom the user chose to decide what merges. */
+    manage: (sessionId: string | undefined, path = projects[0]) => {
+      application = {
+        ...application,
+        projects: application.projects.map((item) => {
+          if (item.path !== path) return item;
+          const { mergeManagerSessionId: _previous, ...project } = item;
+          return sessionId ? { ...project, mergeManagerSessionId: sessionId } : project;
+        }),
+      };
+    },
     autoMerge: (enabled: boolean) => {
       application = {
         ...application,
@@ -1386,4 +1409,339 @@ it("undoes nothing while Git cannot say whether main has the merge", async () =>
   expect(project.checks()).toEqual([checked]);
   expect(project.subjects()).toEqual(["Mine", "Work of alpha", "Base"]);
   expectOwnWork(project.root);
+}, 60_000);
+
+/** What a manager would pass on after its review. */
+const reviewed = Effect.fn("reviewed")(function* (
+  cake: { request(sessionId: string): Effect.Effect<AutoMergeRequest | undefined, unknown> },
+  sessionId: string,
+) {
+  return { sessionId, commit: (yield* cake.request(sessionId))?.commit ?? "" };
+});
+
+it("merges only what the merge manager chose, once, and tells it the result", async () => {
+  const project = setup();
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const manager = cake.as("manager");
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      yield* cake.join("gamma", { "gamma.txt": "gamma\n" });
+      // Their timer ran out half an hour ago.
+      for (let round = 0; round < 3; round += 1)
+        expect(yield* cake.pass).toMatchObject({
+          managers: [{ projectPath: project.root, sessionId: "manager" }],
+        });
+      expect((yield* cake.pass)?.startsAt).toBeUndefined();
+      expect(project.checks()).toEqual([]);
+      expect(yield* manager.inspect).toMatchObject({
+        autoMerge: true,
+        sessions: ["alpha", "beta", "gamma"].map((sessionId) => ({
+          sessionId,
+          title: `${sessionId} work`,
+          status: "waiting",
+          baseBranch: "main",
+          validationClaimed: true,
+        })),
+      });
+
+      const chosen = [yield* reviewed(cake, "alpha"), yield* reviewed(cake, "gamma")];
+      const calls = yield* Effect.all(
+        [manager.start(...chosen), manager.start(...chosen)].map(Effect.result),
+        { concurrency: "unbounded" },
+      );
+      expect(calls.map((call) => call._tag).sort()).toEqual(["Failure", "Success"]);
+      yield* cake.until((queue) => queue?.sessions.length === 1 && !queue.activity);
+      const again = yield* Effect.flip(manager.start(...chosen));
+      expect(again.message).toContain("already merged");
+      yield* cake.until(() => project.prompts.length === 1);
+      expect(yield* manager.inspect).toMatchObject({
+        sessions: [{ sessionId: "beta", status: "waiting" }],
+        lastBatch: {
+          sessions: [
+            { sessionId: "alpha", outcome: "merged", landedCommit: expect.any(String) },
+            { sessionId: "gamma", outcome: "merged", landedCommit: expect.any(String) },
+          ],
+        },
+      });
+    }),
+  );
+  expect(project.checks()).toHaveLength(1);
+  expect(project.subjects()).toEqual(["Work of gamma", "Work of alpha", "Base"]);
+  expect(project.prompts).toMatchObject([
+    { sessionId: "manager", text: expect.stringContaining("alpha work") },
+  ]);
+}, 60_000);
+
+it("refuses everyone but the chosen session, and that session's own work", async () => {
+  const project = setup();
+  project.manage("alpha");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      const alpha = yield* reviewed(cake, "alpha");
+      const beta = yield* reviewed(cake, "beta");
+      const refusal = <A, E extends { readonly message: string }, R>(
+        call: Effect.Effect<A, E, R>,
+      ) => Effect.flip(call).pipe(Effect.map((error) => error.message));
+      const outsider = cake.as("beta");
+      for (const call of [
+        outsider.inspect,
+        outsider.start(alpha),
+        outsider.correct(alpha, "Do it differently"),
+      ])
+        expect(
+          yield* refusal<unknown, { readonly message: string }, never>(call as never),
+        ).toContain("not the project's merge manager");
+      const manager = cake.as("alpha");
+      expect(yield* refusal(manager.start(beta, alpha))).toContain("its own work");
+      expect(yield* refusal(manager.correct(alpha, "Merge me"))).toContain("its own work");
+      yield* cake.storage.addChild({
+        familyId: "family",
+        parentSessionId: "beta",
+        parentWorkingDirectory: (yield* cake.request("beta"))?.workspacePath ?? "",
+        childSessionId: "beta-child",
+        childWorkingDirectory: project.root,
+        requestId: "beta-child",
+        projectPath: project.root,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
+      project.manage("beta-child");
+      expect(yield* refusal(cake.as("beta-child").start(beta))).toContain("its family's");
+      project.manage("alpha");
+      expect(yield* refusal(manager.start({ ...beta, commit: "a".repeat(40) }))).toContain(
+        `now declares ${beta.commit}`,
+      );
+      expect(yield* refusal(manager.start({ ...beta, sessionId: "nobody" }))).toContain(
+        "has not declared readiness",
+      );
+      project.autoMerge(false);
+      expect(yield* refusal(manager.start(beta))).toContain("Auto-merge is off");
+      project.autoMerge(true);
+      project.configure({ mergeCheckCommand: "" });
+      expect(yield* refusal(manager.start(beta))).toContain("no check command");
+      project.manage(undefined);
+      expect(yield* refusal(manager.start(beta))).toContain("not the project's merge manager");
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "ready", readyToMerge: true });
+    }),
+  );
+  expect(project.checks()).toEqual([]);
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Base"]);
+}, 60_000);
+
+it("starts nothing of a review that is out of date, and leaves out work that changes after the start", async () => {
+  const project = setup();
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const manager = cake.as("manager");
+      const alphaTree = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      const stale = yield* reviewed(cake, "alpha");
+      const beta = yield* reviewed(cake, "beta");
+      git(alphaTree, "commit", "-q", "--allow-empty", "-m", "More of alpha");
+      yield* cake.redeclare("alpha");
+      expect((yield* Effect.flip(manager.start(beta, stale))).message).toContain("not the");
+      yield* cake.pass;
+      yield* cake.pass;
+      expect(project.checks()).toEqual([]);
+
+      yield* manager.start(beta, yield* reviewed(cake, "alpha"));
+      // New input for alpha comes in before the queue takes the batch.
+      yield* cake.storage.invalidateAutoMerge(alphaTree);
+      yield* cake.until(() => project.prompts.length === 1);
+      expect((yield* manager.inspect).lastBatch?.sessions).toMatchObject([
+        { sessionId: "beta", outcome: "merged" },
+        {
+          sessionId: "alpha",
+          outcome: "not-merged",
+          detail: "New input invalidated merge readiness",
+        },
+      ]);
+
+      // A choice of which nothing is left also ends, and does not block the next one.
+      yield* cake.join("gamma", { "gamma.txt": "gamma\n" });
+      const gammaTree = (yield* cake.request("gamma"))?.workspacePath ?? "";
+      yield* manager.start(yield* reviewed(cake, "gamma"));
+      yield* cake.storage.invalidateAutoMerge(gammaTree);
+      yield* cake.until(() => project.prompts.length === 2);
+      yield* cake.join("delta", { "delta.txt": "delta\n" });
+      yield* manager.start(yield* reviewed(cake, "delta"));
+      yield* cake.until(() => project.prompts.length === 3);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of delta", "Work of beta", "Base"]);
+}, 60_000);
+
+it("leaves work that fails to the manager, who has its session correct it", async () => {
+  const project = setup();
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const manager = cake.as("manager");
+      const tree = yield* cake.join("broken", { "broken.txt": "BROKEN\n" });
+      yield* cake.join("fine", { "fine.txt": "fine\n" });
+      const broken = yield* reviewed(cake, "broken");
+      yield* manager.start(broken, yield* reviewed(cake, "fine"));
+      yield* cake.until(() => project.prompts.length === 1);
+      expect(project.prompts[0]).toMatchObject({
+        sessionId: "manager",
+        text: expect.stringContaining("this is BROKEN"),
+      });
+      expect(yield* manager.inspect).toMatchObject({
+        sessions: [
+          {
+            sessionId: "broken",
+            status: "waiting",
+            finding: {
+              problem: "The merge check fails with this work.",
+              evidence: expect.stringContaining("this is BROKEN"),
+            },
+          },
+        ],
+        lastBatch: {
+          sessions: [
+            { sessionId: "broken", outcome: "needs-correction" },
+            { sessionId: "fine", outcome: "merged" },
+          ],
+        },
+      });
+      const checks = project.checks().length;
+      yield* cake.pass;
+      yield* cake.pass;
+      expect(project.checks()).toHaveLength(checks);
+
+      yield* manager.correct(broken, "Use a word that passes.");
+      expect(project.prompts[1]?.sessionId).toBe("broken");
+      for (const part of ["Use a word that passes.", "Session manager", "this is BROKEN"])
+        expect(project.prompts[1]?.text).toContain(part);
+      expect((yield* Effect.flip(manager.start(broken))).message).toContain("not in the queue");
+      // The turn of the fake session ends at once, without new readiness.
+      yield* cake.until(() =>
+        cake.request("broken").pipe(Effect.map((item) => item?.state === "failed")),
+      );
+      // Its session insists on the same commit. Asking for the same again would go on forever.
+      yield* cake.redeclare("broken");
+      const insisted = yield* cake.request("broken");
+      yield* cake.storage.updateAutoMerge(
+        insisted?.id ?? "",
+        "ready",
+        "",
+        undefined,
+        undefined,
+        true,
+      );
+      const first = (yield* cake.storage.state()).autoMergeRequests?.find(
+        (item) => item.id === "turn-broken",
+      );
+      yield* cake.storage.updateAutoMerge(
+        first?.id ?? "",
+        "canceled",
+        "Replaced by new readiness",
+        undefined,
+        undefined,
+        false,
+      );
+      expect((yield* Effect.flip(manager.correct(broken, "Again."))).message).toContain(
+        "without a change",
+      );
+      writeFileSync(join(tree, "broken.txt"), "repaired\n");
+      git(tree, "commit", "-qam", "Repair broken");
+      yield* cake.redeclare("broken");
+      const request = yield* cake.request("broken");
+      yield* cake.storage.updateAutoMerge(
+        request?.id ?? "",
+        "ready",
+        "",
+        undefined,
+        undefined,
+        true,
+      );
+      yield* manager.start(yield* reviewed(cake, "broken"));
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Repair broken", "Work of broken", "Work of fine", "Base"]);
+}, 60_000);
+
+it("stops the timer's batch when the user chooses a manager, and the manager's when he takes it back", async () => {
+  const project = setup();
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      project.manage("manager");
+      yield* cake.until((queue) => queue !== undefined && !queue.activity);
+      yield* cake.pass;
+      expect(project.checks()).toHaveLength(1);
+
+      yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
+      yield* cake.until(() => project.checks().length === 2);
+      expect(
+        (yield* Effect.flip(cake.as("manager").start(yield* reviewed(cake, "alpha")))).message,
+      ).toContain("a batch is running");
+      project.manage(undefined);
+      // The timer takes over, in a batch of its own.
+      yield* cake.until(() => project.checks().length === 3);
+      expect(project.subjects()).toEqual(["Base"]);
+      rmSync(project.at("hold"));
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  expect(project.prompts).toEqual([]);
+}, 60_000);
+
+it("keeps the timer for other projects of the repository, and Start now for the user", async () => {
+  const project = setup({}, ["one", "two"]);
+  const [one = "", two = ""] = project.projects;
+  project.manage("manager", one);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("managed", { "managed.txt": "managed\n" }, { project: one });
+      yield* cake.join("timed", { "timed.txt": "timed\n" }, { project: two });
+      const other = yield* Effect.flip(
+        cake.as("manager", two).start(yield* reviewed(cake, "timed")),
+      );
+      expect(other.message).toContain("not the project's merge manager");
+      yield* cake.until((queue) => queue?.sessions.length === 1 && !queue.activity);
+      expect(project.subjects()).toEqual(["Work of timed", "Base"]);
+      yield* cake.pass;
+      expect(yield* cake.request("managed")).toMatchObject({ state: "ready" });
+      yield* cake.startNow;
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of managed", "Work of timed", "Base"]);
+}, 60_000);
+
+it("starts nothing by itself after a restart during a manager's batch", async () => {
+  const project = setup();
+  project.manage("manager");
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
+      yield* cake.until(() => project.checks().length === 1);
+    }),
+  );
+  rmSync(project.at("hold"));
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.until((queue) => queue !== undefined && !queue.activity);
+      for (let round = 0; round < 5; round += 1) {
+        yield* cake.pass;
+        yield* Effect.sleep("50 millis");
+      }
+      expect(project.checks()).toHaveLength(1);
+      yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);

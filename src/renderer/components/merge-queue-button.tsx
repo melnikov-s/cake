@@ -18,7 +18,9 @@ function queueLabel(queue: MergeQueue, now: number, startWords = "starts in ") {
   const waiting = queue.sessions.length - batch;
   const start =
     queue.startsAt === undefined
-      ? ""
+      ? queue.managers
+        ? " · managed"
+        : ""
       : ` · ${startWords}${Math.max(0, Math.ceil((queue.startsAt - now) / 60_000))} min`;
   const parts = [];
   if (queue.problem) parts.push(queue.problem.summary);
@@ -85,6 +87,13 @@ const MergeQueuePopover = observer(function MergeQueuePopover({
               {queue.problem.detail}
             </p>
           )}
+          {queue.managers?.map(({ projectPath: path, sessionId }) => (
+            <p key={path} className="text-muted-foreground">
+              {sessionMetadataStore.isResolved(sessionId)
+                ? "The merge manager is closed, so nothing merges by itself. Choose another one in Project settings."
+                : `${sessionMetadataStore.sessionTitle(sessionId) ?? "The merge manager"} decides what merges and when.`}
+            </p>
+          ))}
           {groups.map(({ title, sessions }) => (
             <section key={title} aria-label={title}>
               <h3 className="font-medium text-muted-foreground">{title}</h3>

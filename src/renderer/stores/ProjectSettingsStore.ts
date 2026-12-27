@@ -11,6 +11,7 @@ import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 import { browserHomeProblem, browserHomeUrl } from "../../contracts/browser/browser-address";
 import { BrowserPreferencesContext } from "./context/BrowserPreferencesContext";
+import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 
 const wholeNumber = (draft: string, minimum: number, maximum: number) => {
@@ -35,6 +36,8 @@ export class ProjectSettingsStore extends Store {
   /** Text-field drafts in minutes. */
   mergeBatchMinutesDraft = "";
   mergeCheckTimeoutDraft = "";
+  /** Empty lets the queue's timer decide. */
+  mergeManagerSessionId = "";
   customInstructions = "";
   projectChatInstructions = "";
   browserDefaultUrl = "";
@@ -77,6 +80,22 @@ export class ProjectSettingsStore extends Store {
       this.worktreeLanding !== "merge" ||
       (this.mergeBatchMinutes !== undefined && this.mergeCheckTimeoutSeconds !== undefined)
     );
+  }
+
+  private get savedMergeManager() {
+    return (this.projectPath && this.projects.find(this.projectPath)?.mergeManagerSessionId) || "";
+  }
+
+  /** Open sessions, and the saved one also after it closed. */
+  get mergeManagerChoices() {
+    if (!this.projectPath) return [];
+    const open = SessionMetadataContext.consume(this)!
+      .openSessions(this.projectPath)
+      .map(({ sessionId, title }) => ({ sessionId, title }));
+    const saved = this.savedMergeManager;
+    return !saved || open.some((item) => item.sessionId === saved)
+      ? open
+      : [{ sessionId: saved, title: "Closed session" }, ...open];
   }
 
   private get savedHomeUrl() {
@@ -130,6 +149,7 @@ export class ProjectSettingsStore extends Store {
       // Two decimals are enough to get back any whole number of seconds that an agent set.
       Number((settings.mergeCheckTimeoutSeconds / 60).toFixed(2)),
     );
+    this.mergeManagerSessionId = this.savedMergeManager;
     this.customInstructions = settings.customInstructions;
     this.projectChatInstructions = settings.projectChatInstructions;
     this.browserDefaultUrl = settings.browserDefaultUrl ?? "";
@@ -174,6 +194,10 @@ export class ProjectSettingsStore extends Store {
 
   setMergeBatchMinutes(minutes: string) {
     this.mergeBatchMinutesDraft = minutes;
+  }
+
+  setMergeManager(sessionId: string) {
+    this.mergeManagerSessionId = sessionId;
   }
 
   setMergeCheckTimeout(minutes: string) {
@@ -298,6 +322,13 @@ export class ProjectSettingsStore extends Store {
     this.saving = true;
     this.error = undefined;
     try {
+      // First, so that a check command saved below never starts the timer of a managed project.
+      if (this.worktreeLanding === "merge" && this.mergeManagerSessionId !== this.savedMergeManager)
+        await this.client.managedWorktrees.setMergeManager(
+          path,
+          this.mergeManagerSessionId || null,
+          { signal: this.signal },
+        );
       const name = this.identity.name.trim();
       if (name === this.projectName)
         await this.client.workspaces.setProjectSettings(path, settings, { signal: this.signal });
