@@ -92,6 +92,7 @@ import {
   type Timeline,
 } from "./chatTranscript";
 import { chatNotesText } from "./chatForks";
+import { makeLookupReminder } from "./lookupReminder";
 import { attachmentSummary } from "../../utils/attachment-summary";
 import {
   activeContextLimit,
@@ -301,6 +302,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Why the next message could not start. The queue stays paused until the user acts. */
   let problem: string | undefined;
   const running = new Map<string, RunningTurn>();
+  const lookups = makeLookupReminder();
   const withdrawn = new Set<string>();
   /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
   const takenBack = new Set<string>();
@@ -639,6 +641,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         editsFiles: chatId === CAKE_CHAT_SESSION_ID,
         refusal: () => promise(refusal),
         continueElsewhere,
+        afterTool: lookups.count,
         setModel: (model) => promise(configure(model)),
       },
     },
@@ -924,6 +927,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       queue = [{ ...item, delivery: "follow-up" }, ...queue];
       return yield* publish;
     }
+    if (running.size === 0) lookups.startTurn();
     running.set(item.turnId, {
       input: item,
       steers,

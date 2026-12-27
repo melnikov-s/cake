@@ -179,11 +179,15 @@ projections needed by a surface. References do not transfer ownership.
   Parent anchors, handles, and projections do not merge transcript ownership.
   Permanent-chat implementation/code changes default to `sessions.create`: fresh
   independent Project Sessions with scoped tasks, meaningful context and managed
-  worktrees, never family children. Research uses `subagents.start`: a fresh read-only
-  subagent with a self-contained brief, without a user request. `sessions.fork` is for
-  investigation that needs more context than a brief can carry: an agent-owned read-only
-  context-forked subagent, never a human Side Chat. Fork describes context inheritance,
-  not role or ownership. Needed code changes require findings handed off to a fresh
+  worktrees, never family children. Before a lookup, the chat judges
+  whether to do it itself or to use `subagents.start`: a fresh read-only subagent with a
+  self-contained brief, without a user request. The expected steps and output, the size of
+  the chat and how close the lookup is to done decide. What was said in the past comes from
+  `memory.recall`. `lookupReminder.ts` counts what the tools of one turn put into the chat's
+  context, without subagent reports, and after every 10,000 tokens adds a reminder to judge
+  again. `sessions.fork` is for investigation that needs more context than a brief can carry:
+  an agent-owned read-only context-forked subagent, never a human Side Chat. Fork describes
+  context inheritance, not role or ownership. Needed code changes require findings handed off to a fresh
   Project Session.
   The integration forks the chat's session after a completed reply, and the worker keeps its
   prompt and tools, so that it reuses the prompt cache. Its first message says that it is now
@@ -842,4 +846,3 @@ with timings, pagination sizes, animation recipes, or operation inventories.
 | Interviews                                                              | [Interview ownership](./interviews.md)                                                                                                                                |
 | Standalone backend, sharing, browser/remote hosts                       | [Headless backend](../development/headless-backend.md)                                                                                                                |
 | Permanent Cake Chat and memory                                          | [Runtime](../../src/layers/PermanentChats.ts), [chat](../../src/domain/cake-chats/permanentChat.ts), [tests](../../tests/integration/permanent-chat-sessions.test.ts) |
-| Renderer workflow verification                                          | [Store testing](../development/renderer-store-testing.md), [Electron testing](../development/electron-testing.md)                                                     |

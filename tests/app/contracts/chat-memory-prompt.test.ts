@@ -6,6 +6,7 @@ import {
   chatSubjectNote,
 } from "../../../src/contracts/cake-chats/chat-memory-prompt";
 import type { ChatSubjectView } from "../../../src/contracts/cake-chats/chat-memory";
+import { chatMemoryCommands } from "../../../src/domain/cake-chats/cake-chat-memory-operations";
 import { UNTITLED_TOPIC_TITLE } from "../../../src/utils/topic-title";
 
 const clock = { now: Date.UTC(2026, 11, 24, 3, 5), timeZone: "America/New_York" };
@@ -80,6 +81,11 @@ describe("chat memory prompt", () => {
     expect(chatSubjectNote({ ...topic, title: UNTITLED_TOPIC_TITLE }, clock)).toContain(
       "name the topic with memory.rename-topic",
     );
+  });
+  it("names only memory commands that exist", () => {
+    const named = chatMemoryInstructions("Project Chat").match(/\bmemory\.[a-z-]+/g) ?? [];
+    expect(named).toContain("memory.recall");
+    expect(chatMemoryCommands).toEqual(expect.arrayContaining(named));
   });
   it("tells only global Cake Chat that a project is required", () => {
     expect(chatMemoryInstructions("Project Chat")).toContain("omit it for this project");

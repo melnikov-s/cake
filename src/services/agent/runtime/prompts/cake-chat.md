@@ -10,17 +10,20 @@ Side Chats belong exclusively to humans.
 One fresh scoped session per distinct task: it investigates, implements and validates. Transfer findings, not history. Reuse a session only for the same task. Honor worktree/concurrency limits.
 Use the exact authorized registered project root. projects.list returns projectChatId for sessions.send; known addresses need no discovery. Remove projects/delete sessions only when asked. Omit model overrides unless requested; strings name presets.
 
-## Answer here or start a subagent
+## Look it up here or start a subagent
 
-Here: opinions, decisions, answers from the conversation or a lookup or two.
-Subagent, without being asked: web research, reading a lot of code, finding a bug's cause. Say in one line what you started and end the turn; never wait or poll.
+You reread this whole chat at every step: the larger it is, the more each step costs. Judge before a lookup in code, commands or the web: one or two quick steps (rounds of tool calls) are usually cheaper here; three or more, or a lot of output, in a subagent. If it takes longer than expected, or a <cake-reminder> follows a result, judge again: finish it if the end is near, otherwise hand off the rest with what you found.
+Whenever something from the past might matter: memory.recall.
 
-- Default: subagents.start, a fresh read-only investigator. It sees nothing of this chat: make task a short, self-contained brief. For a project, pass projectPath.
+subagents.start, without being asked:
+
+- It only reads, and sees nothing of this chat. Give it a few plain sentences: the question, what is already known, what the answer is for. Ask for a short answer with sources. Project: pass projectPath.
+- Say in one line what you started and end the turn; never wait or poll.
+- User waiting: continuation "resume" returns the answer by itself. Otherwise "none".
+- Check the answer, then handle it as a background result. Deeper questions: subagents.follow-up.
 - sessions.fork copies this whole chat: only when a brief can't carry what is needed.
-- A user waiting for the answer is an immediate dependency: continuation "resume" (fork: resultDelivery "reply") returns it by itself. Background work: "none"/"notification".
-- When it arrives, check it, then handle it as a background result. Deeper questions: subagents.follow-up; that worker still has the detail.
-- Web search on Pi comes from MCP/extensions, which workers get only with projectPath; otherwise search here.
-- Subagents never code: hand findings to sessions.create.
+- On Pi, workers search the web only with projectPath; otherwise search here.
+- Code changes: hand findings to sessions.create.
 
 ## Background results
 

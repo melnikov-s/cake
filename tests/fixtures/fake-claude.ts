@@ -488,13 +488,27 @@ function refuseForPlan({ type = "five_hour", resetsAt, silent }: Fields) {
   throw new Error(reason);
 }
 /** All tools of a step have finished. A hook can end the turn before the next request. */
-async function afterStep() {
+async function afterStep(call: Fields) {
   for (const callback_id of postToolBatch.flatMap(({ hookCallbackIds }) => hookCallbackIds)) {
     const answer = await ask({
       subtype: "hook_callback",
       callback_id,
-      input: { hook_event_name: "PostToolBatch", tool_calls: [] },
+      input: { hook_event_name: "PostToolBatch", tool_calls: [call] },
     });
+    const context = answer.hookSpecificOutput?.additionalContext;
+    if (context) {
+      log({ event: "hook-context", context });
+      save({
+        type: "attachment",
+        attachment: {
+          type: "hook_additional_context",
+          content: [context],
+          hookName: "PostToolBatch",
+          hookEvent: "PostToolBatch",
+          toolUseID: call.tool_use_id,
+        },
+      });
+    }
     if (answer.continue !== false) continue;
     await pause(limits.leavesAfter ?? 0);
     throw new HookStopped(String(answer.stopReason));
@@ -618,7 +632,7 @@ async function tool(name: string, input: Fields, output: Json, report?: Fields) 
   }
   await pause();
   result(id, output, report ? { tool_use_result: report } : {});
-  await afterStep();
+  await afterStep({ tool_name: name, tool_input: input, tool_use_id: id, tool_response: output });
   return id;
 }
 /** The same value with the keys of every object the other way round. */
@@ -838,7 +852,12 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
       }),
     ]);
     result(id, "128 passed");
-    await afterStep();
+    await afterStep({
+      tool_name: "Bash",
+      tool_input: {},
+      tool_use_id: id,
+      tool_response: "128 passed",
+    });
     await say(text(`Read: ${known.join(" | ")}`));
   },
   /** A long file: its text is saved, but the call that writes it never finishes. */
@@ -1193,6 +1212,7 @@ async function run(message: Fields) {
   startTurn();
   const script = scripts[current.text];
   const [, steps, stepTokens] = /^Work in (\d+) steps of (\d+) tokens$/.exec(current.text) ?? [];
+  const [, characters, times] = /^Read (\d+) characters (\d+) times$/.exec(current.text) ?? [];
   const [, held] = /^Fill up to (\d+) tokens$/.exec(current.text) ?? [];
   const images = Array.isArray(message.message.content)
     ? message.message.content.filter((block: Fields) => block.type === "image").length
@@ -1207,7 +1227,11 @@ async function run(message: Fields) {
     beforeRequest();
     if (script) await script(current);
     else if (steps) await longTask(current, Number(steps), Number(stepTokens));
-    else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
+    else if (characters) {
+      for (let time = 0; time < Number(times); time += 1)
+        await tool("Bash", { command: "cat log.txt" }, "x".repeat(Number(characters)));
+      await say(text("Read it."));
+    } else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
     else if (current.text.includes("The user opened "))
       await say(text("Both dates work. Which one do you want?"));
     else if (current.text.startsWith("Call ")) {

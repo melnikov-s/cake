@@ -2560,6 +2560,7 @@ it.live("refuses file edits in a Project Chat, but offers the same tools as Cake
           editsFiles,
           refusal: async () => refusal,
           continueElsewhere: () => false,
+          afterTool: () => undefined,
           setModel: async () => undefined,
         },
       });

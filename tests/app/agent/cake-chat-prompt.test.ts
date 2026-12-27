@@ -23,12 +23,15 @@ describe("compact Cake Chat guidance", () => {
   it.each([
     ["Project Chat", prompt],
     ["global Cake Chat", coordinatorSystemPrompt("", "/docs", "", true)],
-  ])("tells %s to hand research to a fresh subagent without being asked", (_, generated) => {
-    expect(generated).toContain("Subagent, without being asked: web research");
-    expect(generated).toContain("Default: subagents.start, a fresh read-only investigator");
+  ])("tells %s how to judge between a lookup here and a fresh subagent", (_, generated) => {
     expect(generated).toContain(
-      'waiting for the answer is an immediate dependency: continuation "resume"',
+      "one or two quick steps (rounds of tool calls) are usually cheaper",
     );
+    expect(generated).toContain("finish it if the end is near, otherwise hand off the rest");
+    expect(generated).toContain("subagents.start, without being asked");
+    expect(generated).toContain("Whenever something from the past might matter: memory.recall");
+    expect(generated).toContain('User waiting: continuation "resume"');
+    expect(generated).toContain("Check the answer, then handle it as a background result");
     expect(generated).toContain("messages.show-result {todoId}, then write the answer once");
     expect(generated).toContain("Never add results on other subjects");
     expect(generated).toContain("only when a brief can't carry what is needed");

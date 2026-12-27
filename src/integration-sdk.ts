@@ -295,6 +295,19 @@ export interface OpenSessionRequest extends SessionBinding {
    * complete. Cake finishes the reply in a new session.
    */
   readonly continueElsewhere?: (context: ReplyContext | "exceeded") => boolean;
+  /**
+   * Present for a permanent chat. Tell it what each tool gave the model, your own tools included,
+   * but not what a subagent's tools gave the subagent. If it answers with text, put that after the
+   * result, where the model reads it before its next step.
+   */
+  readonly afterTool?: (output: IntegrationToolOutput) => string | undefined;
+}
+/** What the model got from one tool call. */
+export interface IntegrationToolOutput {
+  /** Without images. */
+  readonly text: string;
+  /** The arguments of the call, if it was to the `cake` tool. */
+  readonly cakeCall?: Options;
 }
 /** How full the context is during a reply. */
 export interface ReplyContext {

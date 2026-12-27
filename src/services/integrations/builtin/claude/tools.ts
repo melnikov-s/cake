@@ -4,6 +4,7 @@ import type {
   HookJSONOutput,
   McpSdkServerConfigWithInstance,
   Options as ClaudeOptions,
+  PostToolBatchToolCall,
 } from "@anthropic-ai/claude-agent-sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
@@ -12,10 +13,17 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import { Option, Schema } from "effect";
-import type { IntegrationTool, OpenSessionRequest, Options } from "../../../../integration-sdk";
+import type {
+  IntegrationTool,
+  IntegrationToolOutput,
+  OpenSessionRequest,
+  Options,
+} from "../../../../integration-sdk";
 
 /** Where Claude Code puts the ID of the transcript row that a tool call belongs to. */
 const CallMetadata = Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString });
+const isString = Schema.is(Schema.String);
+const cakeTool = "mcp__cake__cake";
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
 const Arguments = Schema.Record(Schema.String, Schema.Json);
 
@@ -93,6 +101,25 @@ const refuseEdits: HookCallbackMatcher = {
   matcher: "Edit|MultiEdit|Write|NotebookEdit",
   hooks: [async () => deny("This session is read-only. Report the change you would make instead.")],
 };
+const HookedCall = Schema.Struct({
+  tool_name: Schema.String,
+  tool_input: Arguments,
+  tool_response: Schema.Union([
+    Schema.String,
+    Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) })),
+  ]),
+});
+const decodeHookedCall = Schema.decodeUnknownOption(HookedCall);
+/** Claude Code gives a hook each result as the model reads it: a string or content blocks. */
+export function toolOutput(call: PostToolBatchToolCall): IntegrationToolOutput {
+  const hooked = Option.getOrUndefined(decodeHookedCall(call));
+  if (!hooked) return { text: "" };
+  const { tool_name, tool_input, tool_response: response } = hooked;
+  return {
+    text: isString(response) ? response : response.map(({ text }) => text ?? "").join(""),
+    ...(tool_name === cakeTool ? { cakeCall: tool_input } : null),
+  };
+}
 /** `cake` refuses its operations one by one. */
 const readingTools = new Set([
   "Read",
@@ -101,7 +128,7 @@ const readingTools = new Set([
   "ToolSearch",
   "WebFetch",
   "WebSearch",
-  "mcp__cake__cake",
+  cakeTool,
 ]);
 /** What a session refuses when a tool is called. */
 export function refusals({

@@ -70,7 +70,7 @@ import { planLimitNotice } from "./plan-usage";
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import { writePruned } from "./prune";
-import { cakeServer, refusals } from "./tools";
+import { cakeServer, refusals, toolOutput } from "./tools";
 
 /**
  * Claude Code's own tools that Cake offers. Cake has sessions, forks, worktrees, schedules and
@@ -692,7 +692,7 @@ export class ClaudeSession implements IntegrationSession {
         : claudeTools,
       hooks: {
         ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
-        ...(this.#request.continueElsewhere
+        ...(this.#request.continueElsewhere || this.#request.afterTool
           ? { PostToolBatch: [{ hooks: [(input) => this.#afterStep(input)] }] }
           : null),
       },
@@ -970,17 +970,30 @@ export class ClaudeSession implements IntegrationSession {
     const live = this.#live;
     // A subagent has a context of its own.
     if (!live || input.agent_id !== undefined) return {};
-    const context = await within(measureTimeout, contextIn(live.query));
+    if (await this.#leaves(live)) {
+      this.#leaving = true;
+      return { continue: false, stopReason: "Cake continues this reply in a new session." };
+    }
+    const { afterTool } = this.#request;
+    if (!afterTool || input.hook_event_name !== "PostToolBatch") return {};
+    const additionalContext = input.tool_calls
+      .flatMap((call) => afterTool(toolOutput(call)) ?? [])
+      .at(-1);
+    return additionalContext
+      ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext } }
+      : {};
+  }
+
+  async #leaves({ query }: Live) {
+    const context = await within(measureTimeout, contextIn(query));
     // A waiting message would start the next step anyway, so it goes first.
     const steered = this.#steered;
     this.#steered = false;
-    if (!context || context.tokens === null || steered) return {};
+    if (!context || context.tokens === null || steered) return false;
     // What Claude does by itself answers no message that another session could go on with.
-    if (this.#stopping || this.#autonomous || !this.#active.size) return {};
+    if (this.#stopping || this.#autonomous || !this.#active.size) return false;
     const { tokens, contextWindow } = context;
-    if (!this.#request.continueElsewhere?.({ tokens, contextWindow })) return {};
-    this.#leaving = true;
-    return { continue: false, stopReason: "Cake continues this reply in a new session." };
+    return this.#request.continueElsewhere?.({ tokens, contextWindow }) === true;
   }
 
   /**

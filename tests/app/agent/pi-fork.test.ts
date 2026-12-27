@@ -131,6 +131,7 @@ const parentAndFork = async () => {
       editsFiles: true,
       refusal: async () => undefined,
       continueElsewhere: () => false,
+      afterTool: () => undefined,
       setModel: async () => undefined,
     },
   });

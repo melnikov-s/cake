@@ -543,6 +543,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           ? {
               refusal: runtime.chatSource.refusal,
               continueElsewhere: runtime.chatSource.continueElsewhere,
+              afterTool: runtime.chatSource.afterTool,
             }
           : null),
       });

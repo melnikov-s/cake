@@ -777,6 +777,106 @@ const discuss = Effect.fn("Test.discuss")(function* (entryId: string, text: stri
   };
 });
 
+/** Long lookups in one turn get a reminder. The limit is 10,000 tokens, or 40,000 characters. */
+const looksUp = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  // 24,000 characters: every second one passes the limit.
+  const log = join(project, "log.txt");
+  yield* Effect.promise(() => writeFile(log, `${"x".repeat(99)}\n`.repeat(240)));
+  const read = (times: number, to?: string) => {
+    for (let time = 0; time < times; time += 1)
+      script.push({
+        reply:
+          time % 2
+            ? fixtureToolCall(`bash-${time}`, "bash", { command: `cat ${log}` })
+            : fixtureToolCall(`read-${time}`, "read", { path: log }),
+        ...(to === undefined ? null : { to }),
+      });
+  };
+  /** For each result since the last user message, whether it ends with the reminder. */
+  const reminded = ({ messages }: Request) =>
+    messages
+      .slice(messages.findLastIndex(({ role }) => role === "user"))
+      .flatMap(({ role, content }) => {
+        if (role !== "tool") return [];
+        assert.match(textOf(content), /x{99}/);
+        return [
+          /<cake-reminder>.*Judge again: finish if.*<\/cake-reminder>$/.test(textOf(content)),
+        ];
+      });
+
+  read(5);
+  yield* send(chat, "Why does it fail?");
+  assert.deepEqual(reminded(request()), [false, true, false, true, false]);
+  // The next turn starts from zero.
+  read(1);
+  yield* send(chat, "And this one?");
+  assert.deepEqual(reminded(request()), [false]);
+  step("reminder on Pi");
+
+  const anchor = (yield* saved).findLast(({ role }) => role === "assistant")?.messageId;
+  assert.ok(anchor);
+  read(2);
+  yield* discuss(anchor, "Look at the log");
+  assert.deepEqual(reminded(request()), [false, true]);
+  step("reminder in a side chat");
+
+  const task = "Read the log three times.";
+  read(3, task);
+  script.push({
+    reply: fixtureCakeCall("assign", {
+      command: "sessions.create",
+      input: {
+        workspacePath: project,
+        name: "Worker",
+        initialPrompt: task,
+        resultDelivery: "ignore",
+      },
+    }),
+    to: "Hand this over",
+  });
+  yield* send(chat, "Hand this over");
+  const worker = yield* until(
+    "the Project Session has read it",
+    Effect.sync(() =>
+      server.assistantRequests
+        .map((body): Request => JSON.parse(body))
+        .find((item) => lastUser(item).endsWith(task) && reminded(item).length === 3),
+    ),
+    (found) => found !== undefined,
+  );
+  assert.ok(worker);
+  assert.deepEqual(reminded(worker), [false, false, false]);
+  step("no reminder in a Project Session");
+
+  yield* chat.applyConfiguration(choose(claude));
+  const reminders = () => fake.log().filter(({ event }) => event === "hook-context");
+  const readOnClaude = Effect.fnUntraced(function* (times: number) {
+    const before = reminders().length;
+    const text = `Read 24000 characters ${times} times`;
+    yield* chat.prompt(text);
+    yield* until("Claude has read it", chat.snapshot(), ({ parts }) => {
+      const said = words(parts);
+      return said.at(-2) === `user: ${text}` && said.at(-1) === "assistant: Read it.";
+    });
+    yield* idle;
+    return reminders().slice(before);
+  });
+  const [once, twice, ...more] = yield* readOnClaude(5);
+  assert.match(once?.context, /^<cake-reminder>.*subagents\.start/);
+  assert.equal(twice?.context, once?.context);
+  assert.deepEqual(more, []);
+  assert.deepEqual(yield* readOnClaude(1), []);
+  // Claude Code keeps the reminder out of the result, so no row shows it.
+  const { parts } = yield* chat.snapshot();
+  const onClaude = parts.findIndex(
+    (part) => part.kind === "text" && part.text === "Read 24000 characters 5 times",
+  );
+  assert.ok(onClaude >= 0);
+  assert.doesNotMatch(JSON.stringify(parts.slice(onClaude)), /cake-reminder/);
+  step("reminder on Claude");
+});
+
 const forkedWork = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const memory = yield* ChatMemoryStorage;
@@ -3777,6 +3877,7 @@ type Needs = Effect.Services<
   | ReturnType<typeof receivesReports>
   | typeof recallsMemory
   | typeof forkedWork
+  | typeof looksUp
   | typeof presentsArtifacts
   | ReturnType<typeof importedChat>
 >;
@@ -3967,6 +4068,8 @@ try {
     await backend(slowClaude);
   } else if (process.env.CAKE_TEST_PART === "forks") {
     await backend(forkedWork);
+  } else if (process.env.CAKE_TEST_PART === "lookups") {
+    await backend(looksUp);
   } else {
     const oldest = await backend(firstRun);
     assert.ok(oldest);
