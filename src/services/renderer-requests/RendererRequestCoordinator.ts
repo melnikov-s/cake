@@ -999,6 +999,8 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       ),
       requestWindowStateFlush: Effect.fn("RendererRequestCoordinator.requestWindowStateFlush")(
         function* (connectionId) {
+          // A window that is still loading has nothing to save, and nobody to answer.
+          if (!clientEvents.hasListenedForSurfaces(connectionId)) return;
           const requestId = crypto.randomUUID();
           const completion = yield* Deferred.make<JsonValue | undefined>();
           const entry: PendingRequest = {

@@ -10,6 +10,8 @@ export type FocusedCakeEvent<Types extends CakeEvent["type"]> = Extract<
 export interface ClientEventsService {
   /** Synchronous callback boundary. False means no current recipient subscription accepts this event. */
   readonly sendTo: (connectionId: number, event: CakeEvent) => boolean;
+  /** Whether this window has listened for window requests. Until then it is still loading. */
+  readonly hasListenedForSurfaces: (connectionId: number) => boolean;
   readonly broadcast: (event: CakeEvent) => void;
   readonly application: (
     connectionId: number,

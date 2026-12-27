@@ -13,6 +13,7 @@ export const ClientEventsLive = Layer.effect(
       readonly event: CakeEvent;
     }>();
     const subscribers = new Map<number, Map<CakeEvent["type"], number>>();
+    const surfaceListeners = new Set<number>();
     yield* Effect.addFinalizer(() => PubSub.shutdown(hub));
 
     const history = yield* Effect.serviceOption(ActivityHistory);
@@ -88,6 +89,7 @@ export const ClientEventsLive = Layer.effect(
     };
     return ClientEvents.of({
       sendTo,
+      hasListenedForSurfaces: (connectionId) => surfaceListeners.has(connectionId),
       broadcast,
       application: (connectionId) =>
         focused(
@@ -155,7 +157,7 @@ export const ClientEventsLive = Layer.effect(
           "screen-capture-attachment-requested",
           "fullscreen-surface-close-requested",
           "window-state-flush-requested",
-        ),
+        ).pipe(Stream.onStart(Effect.sync(() => surfaceListeners.add(connectionId)))),
     });
   }),
 );

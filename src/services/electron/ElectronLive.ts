@@ -585,7 +585,8 @@ const makeElectronService = (
         },
       ]),
     );
-    if (process.platform === "darwin" && options.application.dock) {
+    // Setting the icon takes about 100 ms, and a hidden application shows none.
+    if (process.platform === "darwin" && options.application.dock?.isVisible()) {
       const icon = nativeImage.createFromPath(options.cakeIconPath);
       if (!icon.isEmpty()) options.application.dock.setIcon(icon);
     }

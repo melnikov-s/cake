@@ -77,6 +77,26 @@ describe("native request correlation and deadlines", () => {
       }),
   );
 
+  it.effect(
+    "lets a window close while it is still loading, but not once it stopped listening",
+    () =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(
+          RendererRequestCoordinatorLive.pipe(
+            Layer.provideMerge(Layer.merge(ConnectedClientsLive, ClientEventsLive)),
+          ),
+        );
+        const coordinator = Context.get(context, RendererRequestCoordinator);
+        yield* coordinator.requestWindowStateFlush(11);
+        yield* Context.get(context, ClientEvents)
+          .surfaces(11)
+          .pipe(Stream.take(1), Stream.runDrain);
+        expect(
+          Exit.isFailure(yield* coordinator.requestWindowStateFlush(11).pipe(Effect.exit)),
+        ).toBe(true);
+      }),
+  );
+
   it.effect.each([CAKE_CHAT_SESSION_ID, `project-chat:${"a".repeat(64)}`])(
     "routes Browser control for permanent chat %s through its own desktop binding",
     (sessionId) =>
