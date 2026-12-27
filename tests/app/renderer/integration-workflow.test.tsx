@@ -3,6 +3,7 @@ import { StoreProvider } from "r-state-tree/react";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
+import { Conversation as ClaudeConversation } from "../../../src/services/integrations/builtin/claude/conversation";
 import { projectSnapshot } from "../../../src/services/integrations/projection";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -306,7 +307,60 @@ describe("Integration settings and project sessions", () => {
     ]);
   });
 
-  it("confirms a linked handoff from the picker or compaction without reconfiguring the original", async () => {
+  it("offers a handoff on the latest Claude plan refusal, not an unrelated error or a past refusal", async () => {
+    const claude = { id: "cake.claude", name: "Claude Code", builtin: true };
+    const conversation = new ClaudeConversation();
+    const refusal = {
+      uuid: "limit",
+      role: "assistant" as const,
+      content: "You’ve hit your limit",
+      apiError: true,
+    };
+    conversation.add(refusal);
+    const snapshot = projectSnapshot(
+      { sessionId: chatSessionId, integrationId: claude.id, nativeRef: "offline" },
+      { messages: [], streaming: false, parts: conversation.parts },
+      { configure: true },
+    );
+    using f = renderChatSurface({
+      snapshot,
+      client: {
+        integrationPlugins: { list: async () => [pi, claude] },
+        models: { list: async () => [base] },
+      },
+    });
+    const action = { name: "Hand off to another integration…" };
+    const notice = screen.getByRole("alert");
+    expect(notice.textContent).toContain(refusal.content);
+    await f.user.click(within(notice).getByRole("button", action));
+    expect(await screen.findByRole("region", { name: "OpenAI" })).toBeTruthy();
+    await f.user.keyboard("{Escape}");
+    f.publish([...snapshot.parts], true);
+    expect(screen.queryByRole("button", action)).toBeNull();
+    f.publish([
+      ...snapshot.parts,
+      {
+        id: "unrelated",
+        kind: "notice",
+        title: "Claude couldn’t reply",
+        detail: "Check your sign-in",
+        tone: "error",
+      },
+    ]);
+    expect(screen.queryByRole("button", action)).toBeNull();
+    f.publish([
+      {
+        id: "context",
+        kind: "notice",
+        title: "Claude couldn’t reply",
+        detail: "Prompt is too long",
+        tone: "error",
+      },
+    ]);
+    expect(screen.getByRole("button", action)).toBeTruthy();
+  });
+
+  it("confirms a linked handoff from the picker or failed compaction without reconfiguring the original", async () => {
     const handoff = vi.fn<Client["projectSessions"]["handoff"]>(async () => ({
       sessionId: "bound",
     }));
@@ -331,6 +385,16 @@ describe("Integration settings and project sessions", () => {
         modelPresets: [localPreset, preset],
       }),
     );
+    await act(async () => f.root.modelCatalogStore.integrations.ensureLoaded());
+    expect(screen.getByText("Context compacted")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Hand off to another integration…" })).toBeNull();
+    f.publish([
+      { id: "active-compaction", kind: "notice", title: "Compaction cancelled", tone: "warning" },
+    ]);
+    expect(screen.queryByRole("button", { name: "Hand off to another integration…" })).toBeNull();
+    f.publish([
+      { id: "active-compaction", kind: "notice", title: "Compaction failed", tone: "error" },
+    ]);
     await user.click(
       await screen.findByRole("button", { name: "Hand off to another integration…" }),
     );

@@ -51,15 +51,19 @@ export function createModelPickerSettingsScenario(
   return {
     name: "model-picker-settings",
     description: "A draft's model dialog for Pi, Claude Code and custom integration models",
-    states: Object.keys(models).flatMap((owner) => [
-      `${owner}-selected`,
-      `${owner}-configure`,
-      `${owner}-untouched`,
-    ]),
+    states: [
+      ...Object.keys(models).flatMap((owner) => [
+        `${owner}-selected`,
+        `${owner}-configure`,
+        `${owner}-untouched`,
+      ]),
+      "claude-exhausted",
+    ],
     environment: (paths) =>
       installFakeClaude(
         join(paths.cakeHome, "fake-claude"),
         {
+          planLimit: {},
           offers: [
             {
               value: "claude-opus-5-6",
@@ -79,7 +83,7 @@ export function createModelPickerSettingsScenario(
         ),
       );
       await Promise.all([
-        // No submission occurs; the dummy loopback endpoint cannot invoke a billed provider.
+        // Only the fake Claude receives a submission. Pi's loopback endpoint cannot invoke a billed provider.
         writeFile(
           join(paths.cakeHome, "pi", "models.json"),
           JSON.stringify({
@@ -145,6 +149,17 @@ export function createModelPickerSettingsScenario(
       await openModel();
       if (view !== "untouched")
         await dialog.getByLabel("Effort", { exact: true }).selectOption("high");
+      if (view === "exhausted") {
+        await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+        await expect(trigger).toContainText(model.name);
+        const composer = page.getByRole("combobox", { name: "Message", exact: true });
+        await composer.fill("Check the release notes for missing migration steps.");
+        await composer.press("Enter");
+        await expect(page.getByText("You’ve hit your limit")).toBeVisible({ timeout: 20_000 });
+        await expect(
+          page.getByRole("button", { name: "Hand off to another integration…" }),
+        ).toBeVisible();
+      }
       if (view === "selected") {
         await dialog.getByRole("button", { name: "Apply", exact: true }).click();
         await expect(trigger).toContainText(model.name);
@@ -154,6 +169,9 @@ export function createModelPickerSettingsScenario(
       await page.mouse.move(1, 1);
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
-    region: (page) => page.getByRole("dialog", { name: "Model configuration", exact: true }),
+    region: (page, state) =>
+      state === "claude-exhausted"
+        ? page.locator('[data-slot="session-pane"]')
+        : page.getByRole("dialog", { name: "Model configuration", exact: true }),
   };
 }

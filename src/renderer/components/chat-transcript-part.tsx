@@ -470,13 +470,21 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
   if (part.kind === "compaction")
     return (
       <CompactionMessage
-        configuration={behavior.store.composerConfiguration}
         part={part}
         plainText={behavior.plainText}
         onOpenSourceLocation={behavior.openSourceLocation}
       />
     );
-  return <RetryNotice part={part} />;
+  return (
+    <RetryNotice
+      part={part}
+      configuration={
+        part.tone === "error" && behavior.store.parts.at(-1)?.id === part.id
+          ? behavior.store.composerConfiguration
+          : undefined
+      }
+    />
+  );
 });
 
 /** Reuse canonical previews and part markers in live, inherited and imported turns. */

@@ -104,8 +104,9 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
       canHandoff: () => {
         const summary = this.props.catalog?.find(target.sessionId);
         return Boolean(
+          // A started session can still have a pending catalog summary. The configuration
+          // store excludes unsent drafts using isTemporary, not catalog arrival.
           summary &&
-          !summary.pending &&
           !summary.running &&
           !summary.resolved &&
           !this.props.catalog?.integrationUnavailable(target.sessionId) &&

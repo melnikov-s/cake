@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { observer } from "r-state-tree/react";
+import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
+import { Button } from "./ui/button";
 import { Callout } from "@/components/ui/callout";
 import { MarkdownLink } from "./ai-elements/markdown";
 import type { UiPart } from "../../contracts/conversations/session-contract";
@@ -10,7 +13,32 @@ function retryDuration(milliseconds: number) {
   return `${Math.ceil(seconds / 3_600)} hour${seconds <= 3_600 ? "" : "s"}`;
 }
 
-export function RetryNotice({ part }: { part: Extract<UiPart, { kind: "notice" }> }) {
+type Notice = Extract<UiPart, { kind: "notice" }>;
+
+// Native history projects failures as notices, not the provider's original error code.
+function blockedByLimit({ title, detail = "", retryAt }: Notice) {
+  if (retryAt !== undefined) return false;
+  if (title === "Compaction failed") return true;
+  if (!["Claude couldn’t reply", "Claude couldn’t finish", "Model request failed"].includes(title))
+    return false;
+  const contextFull =
+    /prompt (?:is )?too long|context_length_exceeded|maximum context length|context (?:window|limit) (?:is full|exceeded|reached)/i;
+  const planExhausted =
+    /usage_limit_reached|usage limit (?:reached|exceeded)|(?:hit|reached) your (?:[\w -]{1,48} )?limit\b/i;
+  return contextFull.test(detail) || planExhausted.test(detail);
+}
+
+export const RetryNotice = observer(function RetryNotice({
+  part,
+  configuration,
+}: {
+  part: Notice;
+  configuration?: ChatConfigurationStore;
+}) {
+  const handoff = configuration?.canHandoff && blockedByLimit(part) ? configuration : undefined;
+  useEffect(() => {
+    if (handoff) void handoff.catalog.integrations.ensureLoaded();
+  }, [handoff]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -58,6 +86,16 @@ export function RetryNotice({ part }: { part: Extract<UiPart, { kind: "notice" }
       </strong>
       {part.detail && <span className="block text-xs text-muted-foreground">{part.detail}</span>}
       {countdown && <span className="block text-xs text-muted-foreground">{countdown}</span>}
+      {handoff?.offersHandoff && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="justify-self-start"
+          onClick={() => handoff.chooseHandoff()}
+        >
+          Hand off to another integration…
+        </Button>
+      )}
     </Callout>
   );
-}
+});
