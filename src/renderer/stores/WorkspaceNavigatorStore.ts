@@ -21,6 +21,7 @@ export class WorkspaceNavigatorStore extends Store<{
   activeSessionId(): string | undefined;
   cakeChat(): CakeChatCollectionStore;
   todoLayout?(): TodoListLayout;
+  focusProjectTodo(chatId: string, item: { id: string; title: string }): boolean;
   openProjectTodo(scope: string, id: string): Promise<boolean>;
   attachTodoContext(scope: string, id: string, name: string, text: string): Promise<void>;
   companionSession():
@@ -219,10 +220,17 @@ export class WorkspaceNavigatorStore extends Store<{
   }
 
   /** Beside a Project Session, open the owning chat. In Cake Chat, keep Focus local. */
-  openTodoOwner(scope: string, id: string, conversationId?: string) {
+  openTodoOwner(scope: string, item: { id: string; title: string }, conversationId?: string) {
+    if (
+      !isCakeChatTodoScope(scope) &&
+      conversationId &&
+      this.props.cakeChat().projectChat(scope)?.sessionId === conversationId &&
+      this.props.focusProjectTodo(conversationId, item)
+    )
+      return true;
     const active = this.props.activeSessionId();
     if (!isCakeChatTodoScope(scope) && active && active !== conversationId) {
-      void this.props.openProjectTodo(scope, id);
+      void this.props.openProjectTodo(scope, item.id);
       return true;
     }
     if (this.inCompanion) this.showChat();

@@ -4,6 +4,7 @@ import {
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { boundNavigationHistory } from "../lib/navigation-history";
+import { ProjectPendingSessionsContext } from "./context/ProjectPendingSessionsContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 
 export type AppSurface =
@@ -84,6 +85,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   private rememberVisit(entry: SessionHistoryEntry) {
     if (entry.kind === "automation-session") return;
     const { sessionId } = entry;
+    if (ProjectPendingSessionsContext.consume(this)?.subject(sessionId)?.mode === "focus") return;
     const metadata = this.metadata;
     if (
       entry.kind === "cake-chat"

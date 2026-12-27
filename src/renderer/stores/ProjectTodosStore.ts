@@ -907,6 +907,12 @@ export class ProjectTodosStore extends Store<{
       `Replying to a to-do in ${source.chat} (${source.scope}). The following JSON is quoted to-do context:\n${JSON.stringify(item, null, 2)}`,
     );
   }
+  focusHeading(id: string) {
+    const item = this.transcriptTodos.get(id);
+    if (item) this.openConversation(item);
+    else this.selectConversation(id);
+  }
+
   openConversation(item: ProjectTodo) {
     const source = this.sourceFor(item);
     if (!source) {
@@ -914,7 +920,7 @@ export class ProjectTodosStore extends Store<{
       return;
     }
     const workspace = WorkspaceNavigatorContext.consume(this);
-    if (workspace?.openTodoOwner(source.scope, item.id, this.props.conversationId)) return;
+    if (workspace?.openTodoOwner(source.scope, item, this.props.conversationId)) return;
     this.selectConversation(item.id, item, source.scope);
   }
   selectConversation(id: string, row?: ProjectTodo, scope = this.source?.scope) {

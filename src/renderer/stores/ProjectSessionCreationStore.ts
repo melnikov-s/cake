@@ -13,6 +13,8 @@ import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import { SessionRegistryContext } from "./context/SessionRegistryContext";
 import { ProjectSessionNavigationContext } from "./context/ProjectSessionNavigationContext";
+import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
+import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 import { ProjectOpenContext } from "./context/ProjectOpenContext";
 import { WorktreeCreationStore } from "./WorktreeCreationStore";
 
@@ -206,6 +208,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   private async prepare(sessionId: string, firstUserMessage: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return true;
+    if (this.pending.subject(sessionId)) return true;
     // A cloud workspace never gets a local checkout.
     if (session.remoteWorkspace) return true;
     const projectPath = this.props.catalog.projectPathFor(session.workspacePath);
@@ -295,6 +298,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       const labelIds = this.pending.conversation(sessionId)?.labelIds ?? [];
       const startInput: ProjectSessionStartInput = {
         sessionId,
+        ...(pending.subject ? { subject: pending.subject, purpose: "user" } : null),
         workingDirectory: prepared.path,
         text: input.text,
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
@@ -317,7 +321,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
       // Attach the scoped observation first, rather than relying on the turn's
       // temporary lease to survive the start RPC / renderer promotion handoff.
       // A skill is prompt input; start acquires Pi and sends it in the same operation.
-      if (pi && input.text.startsWith("/") && !skill) {
+      if (!pending.subject && pi && input.text.startsWith("/") && !skill) {
         this.registry.observationRetention.materialize(sessionId);
         const runtimeReady = await this.waitForRuntime(sessionId);
         if (!runtimeReady) {
@@ -358,6 +362,48 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     } finally {
       this.releaseGitChecks(sessionId);
       this.starting.set(sessionId, this.starting.get(sessionId)! - 1);
+      const finish = this.finishing.get(sessionId);
+      if (finish && !this.starting.get(sessionId) && !this.signal.aborted)
+        void this.completeFocus(sessionId, finish);
+    }
+  }
+
+  private readonly finishing = observable(new Map<string, "exit" | "promote">());
+
+  finishingFocus(sessionId: string) {
+    return this.finishing.has(sessionId);
+  }
+
+  finishFocus(sessionId: string, action: "exit" | "promote") {
+    if (this.finishing.has(sessionId) || this.pending.subject(sessionId)?.mode !== "focus") return;
+    // Keep the same Store, including the submit signal, until admission settles.
+    this.finishing.set(sessionId, action);
+    if (!this.starting.get(sessionId)) void this.completeFocus(sessionId, action);
+  }
+
+  private async completeFocus(sessionId: string, action: "exit" | "promote") {
+    try {
+      const subject = this.pending.subject(sessionId);
+      if (!this.pending.isTemporary(sessionId))
+        await this.client.projectSessions.finishFocus(
+          { sessionId, action },
+          { signal: this.signal },
+        );
+      if (this.signal.aborted) return;
+      if (action === "exit") this.registry.removeSession(sessionId);
+      else {
+        if (subject && this.pending.subject(sessionId))
+          this.pending.linkSubject(sessionId, { ...subject, mode: "continue" });
+        if (
+          ProjectSessionNavigationContext.consume(this)!.activeSessionId === sessionId &&
+          !workspaceAccessoryOverlays()
+        )
+          WorkspaceNavigatorContext.consume(this)!.show("my-sessions");
+      }
+    } catch (error) {
+      if (!this.signal.aborted) this.props.reportError(error);
+    } finally {
+      this.finishing.delete(sessionId);
     }
   }
 
@@ -410,6 +456,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     // Leave the draft unconfigured until its owner is verified or the user chooses.
     const needsModelSelection = changed || missing || refusal !== undefined;
     return {
+      subject: this.pending.subject(sessionId),
       path: session.workspacePath,
       needsModelSelection,
       /** The integration default this draft follows, even while it cannot be used. */

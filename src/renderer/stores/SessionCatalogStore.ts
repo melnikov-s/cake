@@ -13,6 +13,7 @@ import { ClientContext } from "./context/ClientContext";
 import { applySessionCatalogGroupUpdate } from "../reducers/CatalogReducer";
 
 export interface PendingSessionSummary {
+  subject?: SessionSummary["subject"];
   handoff?: SessionSummary["handoff"];
   integration?: string;
   integrationUnavailable?: boolean;

@@ -1,3 +1,4 @@
+import { ChatSubjectsStore } from "./ChatSubjectsStore";
 import { Store, child, computed, createStore, snapshot, untracked } from "r-state-tree";
 import type { SideChatTarget } from "./SideChatStore";
 import { applyDiscussionThread } from "../reducers/DiscussionReducer";
@@ -150,6 +151,23 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         if (current.selected && previous.selected && current.revision !== previous.revision)
           this.markRead();
       },
+    );
+  }
+
+  get subject() {
+    return this.pending.linkedSubject(this.sessionId);
+  }
+
+  @child
+  get subjectHistory(): ChatSubjectsStore | undefined {
+    const subject = this.subject;
+    return (
+      subject &&
+      createStore(ChatSubjectsStore, {
+        key: subject.subjectId,
+        sessionId: subject.chatId,
+        isPending: () => false,
+      })
     );
   }
 

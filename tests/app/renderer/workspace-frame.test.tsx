@@ -316,6 +316,15 @@ it.each<Mode>(["browser", "vscode"])(
       );
     await settleListLayout();
     await openTask();
+    const focused = f.root.projectWorkbenchStore.activeSession!;
+    expect(focused.subject).toEqual({ chatId: cakeChatId, subjectId: items[0]!.id, mode: "focus" });
+    expect(session.todos.focusedItemIds).toEqual([]);
+    expect(f.root.sessionCatalogStore.find(focused.sessionId)).toBeUndefined();
+    act(() => {
+      f.root.navigationStore.selectCakeChat(cakeChatId);
+      session.todos.selectConversation(items[0]!.id);
+    });
+    // Linked passages still use the selection bar in the original transcript.
     // The selection bar titles focus; the transcript has no task headings of its own.
     expect(expanded()).toEqual([undefined, undefined]);
     expect(companion.queryByRole("button", { name: /^Focus to-do:/ })).toBeNull();
@@ -333,7 +342,7 @@ it.each<Mode>(["browser", "vscode"])(
     expect(companion.getByText("Task A answer")).toBeDefined();
     expect(companion.getByText("Task B answer")).toBeDefined();
     await settleListLayout();
-    await openTask();
+    act(() => session.todos.selectConversation(items[0]!.id));
     await f.user.click(companion.getByRole("button", { name: "All messages" }));
     expect(expanded()).toEqual(["true", "true"]);
     expect(session.todos.focusedItems).toEqual([]);

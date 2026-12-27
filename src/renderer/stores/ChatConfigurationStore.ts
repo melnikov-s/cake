@@ -216,6 +216,19 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   get session() {
     return this.props.session();
   }
+  get currentConfiguration(): ChatConfiguration | undefined {
+    const session = this.session;
+    if (!session?.model) return this.effectiveConfiguration;
+    return {
+      ...(this.integration !== "pi" ? { integration: this.integration } : null),
+      ...(session.options ? { options: session.options } : null),
+      provider: session.model.provider,
+      modelId: session.model.modelId,
+      thinkingLevel: session.thinkingLevel,
+      fastMode: this.fastMode,
+      ...(session.preset ? { preset: session.preset } : null),
+    };
+  }
   get fastMode() {
     return this.fastModeOverride ?? this.session?.fastMode ?? false;
   }

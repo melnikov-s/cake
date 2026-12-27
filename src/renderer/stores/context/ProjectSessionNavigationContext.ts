@@ -10,6 +10,7 @@ export const ProjectSessionNavigationContext =
       | "integrationUnavailable"
       | "openSession"
       | "showLoadedSession"
+      | "openSubjectSession"
       | "startNewSession"
       | "sessionContext"
       | "submitProblem"

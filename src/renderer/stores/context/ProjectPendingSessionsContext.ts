@@ -7,6 +7,9 @@ export const ProjectPendingSessionsContext =
     Pick<
       ProjectPendingSessionsStore,
       | "isTemporary"
+      | "linkedSubject"
+      | "subject"
+      | "linkSubject"
       | "conversation"
       | "setLabels"
       | "setConfiguration"

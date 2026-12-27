@@ -975,7 +975,11 @@ export class RootStore extends Store<{
   /** Staged Project Sessions whose Discussion catalog is observed before they have a transcript. */
   get stagedProjectSessionTargets() {
     return this.sessionRegistry.targets
-      .filter((target) => this.sessionRegistry.pendingSessions.isTemporary(target.sessionId))
+      .filter(
+        (target) =>
+          this.sessionRegistry.pendingSessions.isTemporary(target.sessionId) &&
+          !this.sessionRegistry.pendingSessions.subject(target.sessionId),
+      )
       .map((target) => ({ sessionId: target.sessionId, workingDirectory: target.workspacePath }));
   }
 
@@ -1099,6 +1103,7 @@ export class RootStore extends Store<{
       },
       cakeChat: () => this.cakeChatCollectionStore,
       todoLayout: () => this.settingsStore.todoList.layout,
+      focusProjectTodo: (chatId, item) => this.navigationStore.openSubject(chatId, item, "focus"),
       openProjectTodo: (path, id) => this.navigationStore.openProjectChat(path, id),
       attachTodoContext: (scope, id, name, text) =>
         this.navigationStore.attachTodoContext(scope, id, name, text),

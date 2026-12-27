@@ -2,6 +2,7 @@ import { Model, id } from "r-state-tree";
 import type { ProjectSessionSummary } from "../../contracts/project-sessions/project-session-data";
 export class SessionSummary extends Model {
   @id sessionId = "";
+  subject: ProjectSessionSummary["subject"];
   handoff: ProjectSessionSummary["handoff"];
   integration: string | undefined;
   integrationUnavailable: boolean | undefined;

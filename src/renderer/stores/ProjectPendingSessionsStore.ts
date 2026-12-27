@@ -48,6 +48,10 @@ type PendingSessionPhase =
 
 /** Owns window-persisted sessions whose first message has not reached the catalog yet. */
 export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsStoreProps> {
+  @snapshot private readonly subjects: Record<
+    string,
+    NonNullable<PendingSessionSummary["subject"]>
+  > = observable({});
   @snapshot private readonly lifecycleVersion = 1;
   @snapshot private readonly sessionsById: Record<string, PendingSessionPhase> = observable({});
   @snapshot private readonly summaryMetadataBySession: Record<
@@ -90,9 +94,29 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     return this.conversationsById.get(sessionId);
   }
 
+  subject(sessionId: string) {
+    return this.subjects[sessionId];
+  }
+
+  focusTitle(sessionId: string) {
+    if (this.subject(sessionId)?.mode !== "focus") return undefined;
+    const entry = this.sessionsById[sessionId];
+    return entry?.phase === "unlisted" ? entry.summary.title : this.conversation(sessionId)?.title;
+  }
+
+  linkedSubject(sessionId: string) {
+    return this.subject(sessionId) ?? this.props.catalog?.find(sessionId)?.subject;
+  }
+
+  linkSubject(sessionId: string, subject: NonNullable<PendingSessionSummary["subject"]>) {
+    this.subjects[sessionId] = subject;
+  }
+
   get summaries(): readonly PendingSessionSummary[] {
     return Object.entries(this.sessionsById).flatMap(([sessionId, entry]) => {
-      if (entry.phase !== "submitting" && entry.phase !== "unlisted") return [];
+      const subject = this.subject(sessionId);
+      if (subject?.mode === "focus") return [];
+      if (!subject && entry.phase !== "submitting" && entry.phase !== "unlisted") return [];
       const session = this.props.target(sessionId);
       const facts = entry.phase === "unlisted" ? entry.summary : this.conversation(sessionId);
       if (!session || !facts) return [];
@@ -103,6 +127,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
         {
           sessionId,
           title: facts.title,
+          ...(subject ? { subject } : null),
           integration: (
             this.startedConfiguration(sessionId) ?? this.conversation(sessionId)?.configuration
           )?.integration,
@@ -288,6 +313,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
   }
 
   private clearSummary(sessionId: string) {
+    delete this.subjects[sessionId];
     delete this.sessionsById[sessionId];
     delete this.summaryMetadataBySession[sessionId];
     this.signalledSessions.delete(sessionId);
@@ -317,6 +343,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
    */
   private reconcileUnlisted(presence: ProjectPendingSessionsStore["unlistedPresence"]) {
     for (const { sessionId, listed, signalled } of presence) {
+      if (this.subject(sessionId)?.mode === "focus") continue;
       if (listed || (!signalled && this.signalledSessions.has(sessionId)))
         this.clearSummary(sessionId);
       else if (signalled) this.signalledSessions.add(sessionId);

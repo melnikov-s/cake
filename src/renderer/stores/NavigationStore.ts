@@ -1,4 +1,6 @@
-import { Store, child, createStore, effect as reactiveEffect } from "r-state-tree";
+import { ChatSubjectId } from "../../contracts/cake-chats/chat-memory";
+import { ProjectSessionCreationContext } from "./context/ProjectSessionCreationContext";
+import { Store, batch, child, createStore, effect as reactiveEffect } from "r-state-tree";
 import type { Conversation } from "../models/Conversation";
 import { subagentTitle } from "../lib/subagent-title";
 import { ToastContext } from "./context/ToastContext";
@@ -79,6 +81,47 @@ export class NavigationStore extends Store<{
   /** A browser has one history, its own. */
   browserHistory?: BrowserHistoryControls;
 }> {
+  constructor(props: NavigationStore["props"]) {
+    super(props);
+    this.reaction(
+      () => this.props.shell.activeConversation?.sessionId,
+      (current, previous) => {
+        if (
+          !previous ||
+          previous === current ||
+          this.props.registry.pendingSessions.subject(previous)?.mode !== "focus"
+        )
+          return;
+        this.props.layout.removeSessions([previous]);
+        this.props.shell.removeSessionsFromHistory([previous]);
+        ProjectSessionCreationContext.consume(this)!.finishFocus(previous, "exit");
+      },
+    );
+  }
+
+  openSubject(chatId: string, subject: { id: string; title: string }, mode: "focus" | "continue") {
+    if (!isProjectChatSessionId(chatId)) return false;
+    const collection = this.props.cakeChat();
+    const path = collection.summaries.find((item) => item.sessionId === chatId)?.projectPath;
+    if (!path) return false;
+    const owner = collection.registry.load(chatId);
+    const configuration = owner.conversationSessionStore.configurationStore.currentConfiguration;
+    const sessionId = crypto.randomUUID();
+    const pending = this.props.registry.pendingSessions;
+    batch(() => {
+      pending.prepareStaged(path, sessionId);
+      pending.linkSubject(sessionId, { chatId, subjectId: ChatSubjectId.make(subject.id), mode });
+      const conversation = pending.conversation(sessionId)!;
+      conversation.setName(subject.title);
+      if (configuration) conversation.setConfiguration(configuration);
+      this.workbench.openSubjectSession(path, sessionId);
+      const workspace = WorkspaceNavigatorContext.consume(this)!;
+      if (workspaceAccessoryOverlays()) workspace.close();
+      else if (mode === "continue") workspace.show("my-sessions");
+    });
+    return true;
+  }
+
   private get workbench() {
     return ProjectSessionNavigationContext.consume(this)!;
   }
@@ -311,7 +354,8 @@ export class NavigationStore extends Store<{
       ...this.props.layout.focusedSessionHistory,
     ];
     const sessionId = candidates.findLast((candidateId) => {
-      if (!pendingSessions.isStaged(candidateId)) return false;
+      if (pendingSessions.subject(candidateId) || !pendingSessions.isStaged(candidateId))
+        return false;
       const session = this.props.registry.findTarget(candidateId);
       if (!session) return false;
       const candidateProjectPath = this.props.catalog.projectPathFor(session.workspacePath);

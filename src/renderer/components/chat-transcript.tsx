@@ -184,6 +184,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   store,
   behavior = defaultTranscriptBehavior,
   empty,
+  subjectHistory,
   footer,
   error: errorOverride,
   onBottomNavigationChange,
@@ -194,6 +195,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   belowHeader?: boolean;
   behavior?: ChatTranscriptBehavior;
   empty?: ReactNode;
+  subjectHistory?: (scroller: HTMLElement | null) => ReactNode;
   footer?: ReactNode;
   error?: { message: string; details?: string; title?: string };
   onBottomNavigationChange?(navigation: TranscriptBottomNavigation | undefined): void;
@@ -1014,7 +1016,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
                     ? (id) => {
                         // The sticky button unmounts when Focus removes the headings.
                         scroller?.focus({ preventScroll: true });
-                        todos.selectConversation(id);
+                        todos.focusHeading(id);
                       }
                     : undefined
                 }
@@ -1216,6 +1218,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             ListHeaderComponent={
               <>
                 {headerSpace}
+                {subjectHistory?.(scroller)}
                 {focusSources}
                 {earlierEdge}
                 <div
@@ -1281,6 +1284,8 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
                   </p>
                 ) : null}
               </>
+            ) : subjectHistory ? (
+              subjectHistory(scroller)
             ) : (
               empty
             )}

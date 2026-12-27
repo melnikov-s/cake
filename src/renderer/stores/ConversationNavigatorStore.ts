@@ -509,15 +509,18 @@ export class ConversationNavigatorStore extends Store<{
     }
     const home = projection.cakeChatCatalog.sessions.find((chat) => chat.sessionId === sessionId);
     if (home || sessionId === CAKE_CHAT_SESSION_ID) return this.homeLineage(home?.projectPath);
-    if (this.props.registry.pendingSessions.isStaged(sessionId)) {
+    const pending = this.props.registry.pendingSessions;
+    const title =
+      pending.focusTitle(sessionId) ??
+      (pending.isStaged(sessionId) ? pending.conversation(sessionId)?.title : undefined);
+    if (title) {
       const projectPath = this.projectPathForSession(sessionId);
-      const conversation = this.props.registry.pendingSessions.conversation(sessionId);
-      if (projectPath && conversation)
+      if (projectPath)
         return [
           ...this.homeLineage(projectPath),
           {
             key: conversationNavigationKey(sessionId),
-            title: conversation.title,
+            title,
             relationship: "grouped",
             target: { kind: "project-session", sessionId },
           },

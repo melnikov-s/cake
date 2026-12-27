@@ -5,6 +5,7 @@ import { observer, useOptionalStore } from "r-state-tree/react";
 import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import { AnnotationSummary } from "@/components/annotation-summary";
+import { SubjectHistory } from "./chat-subjects";
 import { ContextInspector } from "./context-inspector";
 import { ContextUsageButton } from "./ui/context-usage-button";
 import { ChatComposer } from "@/components/chat-composer";
@@ -242,6 +243,9 @@ export const Chat = observer(function Chat({
   transcriptTransition?: { contentKey?: string; requestedKey?: string; ready: boolean };
 }) {
   const root = useOptionalStore(RootStore);
+  const project = root?.sessionRegistry.peekSession(store.id);
+  const subject = project?.subject;
+  const history = subject && project?.subjectHistory;
   const layoutRef = useRef<HTMLDivElement>(null);
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<ComposerInputElement>(null);
@@ -399,6 +403,25 @@ export const Chat = observer(function Chat({
           embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
         )}
       >
+        {subject?.mode === "focus" && root && (
+          <div className="pointer-events-auto mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void root.navigationStore.openSession(subject.chatId)}
+            >
+              Exit Focus
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={root.projectSessionCreationStore.finishingFocus(store.id)}
+              onClick={() => root.projectSessionCreationStore.finishFocus(store.id, "promote")}
+            >
+              Continue in My Sessions
+            </Button>
+          </div>
+        )}
         {handoff && root && <HandoffNotice root={root} {...handoff} />}
         {composerVisible && <DictationSubmission store={store} />}
         {composerVisible && (
@@ -632,6 +655,18 @@ export const Chat = observer(function Chat({
                       },
                     }
                   : transcriptBehavior
+              }
+              subjectHistory={
+                history && subject
+                  ? (scroller) => (
+                      <SubjectHistory
+                        store={history}
+                        subjectId={subject.subjectId}
+                        exclude={store.id}
+                        scroller={scroller}
+                      />
+                    )
+                  : undefined
               }
               empty={empty}
               footer={footer}

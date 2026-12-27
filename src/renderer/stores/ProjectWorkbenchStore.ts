@@ -405,10 +405,15 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     }
   }
 
+  openSubjectSession(path: string, sessionId: string) {
+    this.showTemporarySession(path, sessionId, true);
+  }
+
   async startNewSession(path = this.projectOpenStore.projectPath) {
     if (
       this.activeSession &&
       this.activeSession.workspacePath === path &&
+      !this.sessionRegistry.pendingSessions.subject(this.activeSession.sessionId) &&
       this.sessionRegistry.pendingSessions.isStaged(this.activeSession.sessionId)
     ) {
       this.activeSession.conversationSessionStore.composerStore.draftStore.requestFocus();

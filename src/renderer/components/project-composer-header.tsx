@@ -79,7 +79,9 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
           root.sessionCatalogStore.find(session.sessionId)?.familyParentSessionId !==
             session.sessionId
         }
-        configuring={root.sessionRegistry.pendingSessions.isTemporary(session.sessionId)}
+        configuring={
+          !session.subject && root.sessionRegistry.pendingSessions.isTemporary(session.sessionId)
+        }
         integration={integration}
         cloudWorkspace={remote ? configuration.integrationName : undefined}
         cloudWorkspaceUrl={root.sessionCatalogStore.webUrlOf(session.sessionId)}

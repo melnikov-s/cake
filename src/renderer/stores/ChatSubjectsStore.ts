@@ -60,11 +60,11 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
     });
   }
 
-  private loadMessages(subject: ChatSubjectView, before?: string) {
+  loadMessages(subjectId: ChatSubjectView["id"], before?: string) {
     this.readingMore = before !== undefined;
     return this.load(async (signal) => {
       const page = await ClientContext.consume(this)!.sessionChats.subjectMessages(
-        { sessionId: this.props.sessionId, subjectId: subject.id, ...(before ? { before } : null) },
+        { sessionId: this.props.sessionId, subjectId, ...(before ? { before } : null) },
         { signal },
       );
       return () => {
@@ -75,7 +75,7 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
   }
 
   refresh() {
-    return this.selected ? this.loadMessages(this.selected) : this.loadSubjects(this.limit);
+    return this.selected ? this.loadMessages(this.selected.id) : this.loadSubjects(this.limit);
   }
   retry() {
     return this.failed?.();
@@ -83,10 +83,8 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
   moreSubjects() {
     return this.loadSubjects(this.limit + pageSize);
   }
-  olderMessages() {
-    return this.selected && this.before
-      ? this.loadMessages(this.selected, this.before)
-      : Promise.resolve();
+  olderMessages(subjectId = this.selected?.id) {
+    return subjectId && this.before ? this.loadMessages(subjectId, this.before) : Promise.resolve();
   }
 
   select(subject: ChatSubjectView | undefined) {

@@ -10929,6 +10929,73 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   incomingTaskSectionsScenario,
   cakeChatArtifactScenario,
   contextOutlineScenario,
+  {
+    name: "subject-session",
+    description: "Project Chat subject actions, isolated Focus and continuation in My Sessions",
+    states: ["default", "focus", "continue", "promote"],
+    async seed(paths, theme) {
+      await assistantMarkdownCode.seed(paths, theme);
+      const at = Date.UTC(2026, 11, 16, 16);
+      await seedPermanentChat(
+        paths.cakeHome,
+        [
+          asked("Can we ship the new navigation on Friday?", at, { topic: "Release schedule" }),
+          replied(
+            "The desktop checks passed. The phone layout still needs a keyboard check.",
+            at + 10_000,
+          ),
+          asked("Who can test it?", at + 60_000),
+          replied("Maya can check the phone layout on Thursday morning.", at + 70_000),
+        ],
+        { project: paths.project },
+      );
+      return openRequestInspectorFixture(paths, { script: () => "hold" });
+    },
+    async prepare(page, state) {
+      await openSeededProjectChat(page);
+      await page.getByRole("button", { name: "Browse context", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Context", exact: true });
+      await dialog.getByText("Topics", { exact: true }).click();
+      await dialog.getByText("Release schedule", { exact: true }).click();
+      await expect(dialog.getByText("Who can test it?")).toBeVisible();
+      if (state !== "default") {
+        await dialog
+          .getByRole("button", {
+            name: state === "continue" ? "Continue in My Sessions" : "Focus",
+            exact: true,
+          })
+          .click();
+        await expect(
+          page.getByRole("region", { name: "Subject history" }).getByText("Who can test it?"),
+        ).toBeVisible();
+        if (state === "promote") {
+          await page
+            .getByRole("combobox", { name: "Message", exact: true })
+            .fill("Draft a checklist for Maya.");
+          await page.getByRole("button", { name: "Send", exact: true }).click();
+          await expect(
+            page.getByText("Working…", { exact: true }),
+            "Focus should stream before promotion",
+          ).toBeVisible({ timeout: 15000 });
+          await page.getByRole("button", { name: "Continue in My Sessions" }).click();
+          await expect(page.getByRole("button", { name: "Exit Focus" })).toHaveCount(0);
+          await expect(page.getByText("Working…", { exact: true })).toBeVisible();
+        }
+        if (state !== "focus") {
+          await expect(
+            page.getByRole("button", { name: /^My Sessions,/, pressed: true }),
+          ).toBeVisible();
+          await expect(
+            page
+              .getByRole("region", { name: "My Sessions" })
+              .getByText("Release schedule", { exact: true }),
+          ).toBeVisible();
+        }
+      }
+      await page.mouse.move(1, 1);
+    },
+    region: (page) => page.locator("body"),
+  },
   createTopicHeadingsScenario(assistantMarkdownCode.seed, openSeededProjectChat),
   createScrollNavigatorStatesScenario(assistantMarkdownCode, openSeededProjectChat),
   queuedPromptsScenario,

@@ -150,17 +150,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       void configuration.catalog.integrations.load();
   }, [checkDraftOwner, configuration, integration]);
   const status = configuration.integrationStatus;
-  const sessionConfiguration = selectedModel
-    ? {
-        ...(plugin ? { integration } : null),
-        options: session?.options,
-        provider: selectedModel.provider,
-        modelId: selectedModel.modelId,
-        thinkingLevel: session?.thinkingLevel,
-        fastMode: configuration.fastMode,
-        preset: session?.preset,
-      }
-    : undefined;
+  const sessionConfiguration = configuration.currentConfiguration;
   const agent = configuration.agentLabel;
   const effectiveConfiguration = configuration.needsModelSelection
     ? undefined
