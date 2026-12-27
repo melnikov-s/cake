@@ -43,6 +43,6 @@ it("updates the same nested activity in place and replaces live output with meta
   expect(unfinishedWrite.textContent).toContain(
     `Arguments not recorded (${nestedArgumentBytes} bytes)`,
   );
-  expect(region.textContent).toContain("Incomplete record");
+  expect(region.textContent).toContain("incomplete record");
   expect(screen.getByText("Returned output")).toBeDefined();
 });

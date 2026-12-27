@@ -452,9 +452,7 @@ export const Chat = observer(function Chat({
               </Button>
             </div>
           )}
-          {!activatingDraft && store.submitProblem && (
-            <SubmitProblemNotice problem={store.submitProblem} />
-          )}
+          {!activatingDraft && <SubmitProblemNotice store={store} />}
           {!activatingDraft && composerContent}
           {(composerAnnotations.length > 0 ||
             composerAttachments.some((attachment) => attachment.kind !== "annotation")) && (

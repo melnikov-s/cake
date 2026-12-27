@@ -53,7 +53,9 @@ it("shows live worker activity without a wait call and keeps completed details i
   if (!summary) throw new Error("Missing work log disclosure");
   await fixture.user.click(summary);
   expect(screen.getByText("Inspect the live boundary")).toBeDefined();
-  expect(screen.getByText(/Running read/).textContent).toContain("openai-codex/gpt-5.6-sol");
+  expect(screen.getByText(/Running read/).parentElement?.textContent).toContain(
+    "openai-codex/gpt-5.6-sol",
+  );
   expect(document.querySelector('[data-slot="subagent-call"]')?.getAttribute("data-status")).toBe(
     "running",
   );
@@ -85,7 +87,9 @@ it("shows live worker activity without a wait call and keeps completed details i
     start,
     ...workerTranscript(completed).slice(1),
   ]);
-  expect(screen.getByText(/Last activity: read/).textContent).toContain("openai-codex/gpt-5.6-sol");
+  expect(screen.getByText(/Last activity: read/).parentElement?.textContent).toContain(
+    "openai-codex/gpt-5.6-sol",
+  );
   expect(document.querySelector('[data-slot="subagent-call"]')?.getAttribute("data-status")).toBe(
     "complete",
   );

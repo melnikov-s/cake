@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { toSnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EditorLocation } from "../../../src/contracts/editor/editor-location";

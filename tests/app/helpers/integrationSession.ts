@@ -14,7 +14,7 @@ import { IntegrationSessionsLive } from "../../../src/layers/IntegrationSessions
 import { makeProjectSessionRuntimeHostLive } from "../../../src/layers/ProjectSessionRuntimeHostLive";
 import { ArtifactProjection } from "../../../src/services/artifacts/ArtifactProjection";
 import { makeArtifactProjectionLive } from "../../../src/services/artifacts/ArtifactProjectionLive";
-import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
+import { ConnectedClientsLive } from "../../helpers/connectedClients";
 import { ClientEvents } from "../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../src/services/clients/ClientEventsLive";
 import {
@@ -76,7 +76,7 @@ const backend = (
   const storage = makeIntegrationStorageLive(join(root, "state"));
   const base = Layer.mergeAll(
     storage,
-    ClientConnectionsLive,
+    ConnectedClientsLive,
     ClientEventsLive,
     makeRuntimeRecoveryStorageLive(join(root, "state")),
     makeArtifactStorageLive(join(root, "artifacts")),

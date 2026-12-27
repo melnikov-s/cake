@@ -252,7 +252,7 @@ describe("Cake-owned conversation components", () => {
       />,
     );
     expect(included).toContain('title="! printf hello"');
-    expect(included).not.toContain("no context");
+    expect(included).not.toContain("Not in context");
 
     const hidden = renderToStaticMarkup(
       <ShellCommand
@@ -267,7 +267,7 @@ describe("Cake-owned conversation components", () => {
       />,
     );
     expect(hidden).toContain("!! printf hidden");
-    expect(hidden).toContain("no context");
+    expect(hidden).toContain("Not in context");
   });
 
   it("renders read results as highlighted file contents instead of JSON arguments", () => {

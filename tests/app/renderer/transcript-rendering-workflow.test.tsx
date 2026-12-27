@@ -231,6 +231,22 @@ describe("Projected transcript rendering workflows", () => {
     expect(screen.queryByRole("combobox", { name: "Message" })).toBeNull();
   });
 
+  it("says why a written draft cannot be sent without rendering the surrounding Chat again", () => {
+    const reads = vi.spyOn(ChatStore.prototype, "composerVisible", "get");
+    using fixture = renderTranscriptRendering([answer]);
+    const message = "This session is still loading.";
+    act(() =>
+      updateStore(fixture.chat, { ...fixture.chat.props, submitProblem: () => ({ message }) }),
+    );
+    const surroundingReads = reads.mock.calls.length;
+    expect(screen.queryByText(message)).toBeNull();
+    act(() => fixture.chat.setDraft("Try this"));
+    expect(screen.getByText(message)).toBeDefined();
+    act(() => fixture.chat.setDraft(""));
+    expect(screen.queryByText(message)).toBeNull();
+    expect(reads).toHaveBeenCalledTimes(surroundingReads);
+  });
+
   it("renders URLs in an assistant reply only inline, with no domain-link row beneath it", () => {
     const text =
       "See [the dashboard](https://delta.shopify.io/a) and https://delta.shopify.io/b for details.";

@@ -3,7 +3,7 @@ import { defaultApplicationState } from "../../../src/contracts/application/appl
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/session-contract";
 import { observeRunningWork } from "../../../src/domain/projects/projectActivity";
 import type { SubagentParentRuntime } from "../../../src/domain/subagents/subagentTaskPreparation";
-import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
+import { ConnectedClientsLive } from "../../helpers/connectedClients";
 import { ClientEventsLive } from "../../../src/services/clients/ClientEventsLive";
 import type { CakeSessionRuntimeAcquireOptions } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
@@ -84,7 +84,7 @@ export const makeRunningWorkHarness = (savedWorkers: readonly SubagentRecord[] =
         }),
     }),
     RendererRequestCoordinatorLive.pipe(
-      Layer.provideMerge(Layer.merge(ClientEventsLive, ClientConnectionsLive)),
+      Layer.provideMerge(Layer.merge(ClientEventsLive, ConnectedClientsLive)),
     ),
     makeCakeSessionRuntimesLayer({
       sessionIds: () => Stream.empty,

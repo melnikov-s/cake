@@ -172,7 +172,9 @@ describe("Embedded editor workflow", () => {
           name: /\/authorized-external\/app\.ts\?view=changes/,
         });
         expect(
-          within(dialog).getByText(/Diff unavailable outside the selected project/),
+          within(dialog).getByText(
+            /outside the selected project, so Cake shows its current text without the requested diff/,
+          ),
         ).toBeDefined();
         expect(within(dialog).getByText("external selected line").className).toContain("bg-accent");
         expect(open).not.toHaveBeenCalled();

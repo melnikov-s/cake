@@ -47,7 +47,7 @@ it("extracts the exact wrapped send prose without treating routing or commands a
   expect(screen.getByText(/Scoped validation surfaced baseline debt/)).toBeDefined();
   expect(view.container.textContent).not.toContain("project-chat:b8b");
   expect(view.container.textContent).not.toContain('"command"');
-  expect(screen.getByText(/command execution not verified/)).toBeDefined();
+  expect(screen.getByText(/Cake has not checked that this command ran/)).toBeDefined();
   const disclosure = screen.getByRole("button", { name: "View technical details" });
   expect(disclosure.getAttribute("aria-expanded")).toBe("false");
   await userEvent.setup().click(disclosure);
