@@ -254,7 +254,7 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       const [saved] = await ask(
         cakeCall("projects.settings.update", { projectPath: main, changes: batching }),
       );
-      expect(saved).toContain('"ok": true');
+      expect(JSON.parse(saved!)).toMatchObject({ ok: true });
       expect(JSON.parse(saved!)).toMatchObject({ settings: batching });
     },
     settings: async () =>
