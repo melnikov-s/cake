@@ -94,6 +94,50 @@ it.effect(
       );
     }),
 );
+it.effect(
+  "a report arriving first is filled from native history once and cannot return under another delivery key after erasure",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const delivered = {
+        ...scope,
+        key: "first",
+        direction: "received" as const,
+        agent: "cake://session/worker",
+        agentTitle: "Cabinet",
+        text: "Te…",
+        missing: "summary" as const,
+        createdAt: 3,
+        sourceSessionId: "parent",
+        ref: "cake://session/worker?message=reply",
+        otherwise: { _tag: "Todo" as const, ...scope, id: todo },
+      };
+      yield* run(path, (m) =>
+        Effect.gen(function* () {
+          yield* m.startSource({
+            ...scope,
+            sessionId: "parent",
+            integration: "pi",
+            startedAt: 0,
+            reason: "first",
+          });
+          yield* m.saveAgentMessages([delivered, { ...delivered, key: "repeat" }]);
+          yield* m.capture(batch);
+          expect(yield* m.agentMessage(1)).toMatchObject({ text: "Teak" });
+          expect(yield* m.agentMessage(2)).toBeUndefined();
+          expect(yield* m.textsContaining("Teak")).toHaveLength(2);
+          yield* m.deleteTodo(scope.chatId, todo, true, "Cabinet");
+        }),
+      );
+      yield* run(path, (m) =>
+        Effect.gen(function* () {
+          yield* m.saveAgentMessages([{ ...delivered, key: "after-erase" }]);
+          yield* m.capture({ ...batch, subject: { _tag: "NewTopic", title: "Other" } });
+          expect(yield* m.textsContaining("Te")).toEqual([]);
+        }),
+      );
+    }),
+);
 const directory = Effect.acquireRelease(
   Effect.promise(() => mkdtemp(join(tmpdir(), "project-memory-"))),
   (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),

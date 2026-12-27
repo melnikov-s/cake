@@ -198,15 +198,28 @@ export function makeProjectMemory(
       for (const message of messages) {
         const { messageId, role, text, createdAt } = message;
         if (!text.trim() || erased(db, "messages", sessionId, messageId)) continue;
-        if (
-          role === "assistant" &&
-          db
+        if (role === "assistant") {
+          const ref = messageReference(sessionId, messageId);
+          if (erased(db, "report", project, ref)) continue;
+          const delivered = db
             .prepare(
-              `SELECT 1 FROM agent_messages m WHERE ref=? AND direction='received' AND m.side_chat_id IS ? AND ${projectFilter}`,
+              `SELECT id,missing FROM agent_messages m WHERE ref=? AND direction='received' AND m.side_chat_id IS ? AND ${projectFilter}`,
             )
-            .get(messageReference(sessionId, messageId), sideChatId ?? null, project, project)
-        )
-          continue;
+            .get(ref, sideChatId ?? null, project, project);
+          if (delivered) {
+            if (delivered.missing)
+              db.prepare("UPDATE agent_messages SET text=?,missing=NULL WHERE id=?").run(
+                text,
+                delivered.id,
+              );
+            for (const id of links)
+              db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(
+                `a${delivered.id}`,
+                id,
+              );
+            continue;
+          }
+        }
         if (role === "user") turn = message.turnId ?? messageId;
         const turnId = message.turnId ?? turn ?? messageId;
         const placed = turnSubject(scope, turnId) ?? subject;
@@ -307,6 +320,10 @@ export function makeProjectMemory(
           db.prepare(
             `INSERT INTO erased_records SELECT '${table}',chat_id,key,id FROM ${table} WHERE subject_id=?`,
           ).run(id);
+          if (table === "agent_messages")
+            db.prepare(
+              `INSERT OR IGNORE INTO erased_records SELECT 'report',?,ref,id FROM agent_messages WHERE subject_id=? AND direction='received' AND instr(ref,'?message=')>0`,
+            ).run(chatId, id);
           db.prepare(`DELETE FROM ${table} WHERE subject_id=?`).run(id);
         }
       }
@@ -382,11 +399,12 @@ export function alreadyCaptured(db: DatabaseSync, message: AgentMessageSave) {
     db.prepare("SELECT project FROM project_sources WHERE session_id=?").get(chatId)?.project ??
       chatId,
   );
+  if (direction === "received" && erased(db, "report", project, ref)) return true;
   const known = db
     .prepare(
-      `SELECT 1 FROM agent_messages m WHERE m.chat_id<>? AND m.side_chat_id IS ? AND m.direction=? AND ((m.key=? AND m.agent=?) OR (m.direction='received' AND m.ref=? AND instr(m.ref,'?message=')>0)) AND ${projectFilter}`,
+      `SELECT 1 FROM agent_messages m WHERE m.side_chat_id IS ? AND m.direction=? AND ((m.chat_id<>? AND m.key=? AND m.agent=?) OR (m.direction='received' AND m.ref=? AND instr(m.ref,'?message=')>0 AND (m.chat_id<>? OR m.key<>?))) AND ${projectFilter}`,
     )
-    .get(chatId, sideChatId ?? null, direction, key, agent, ref, project, project);
+    .get(sideChatId ?? null, direction, chatId, key, agent, ref, chatId, key, project, project);
   if (known) return true;
   const entry = parseSessionLink(ref);
   // A new delivery key must not revive an erased report.
@@ -409,7 +427,7 @@ export function aliasDelivered(
   const entry = parseSessionLink(message.ref);
   if (!entry?.messageId) return;
   const original = db
-    .prepare(`SELECT m.id,m.key,m.subject_id,m.created_at,m.turn_id,m.interim FROM messages m
+    .prepare(`SELECT m.id,m.key,m.subject_id,m.created_at,m.turn_id,m.interim,m.text FROM messages m
     JOIN project_sources p ON p.session_id=m.source_session_id
     WHERE m.chat_id=? AND m.message_id=? AND m.side_chat_id IS ? AND m.role='assistant'
     AND p.project=coalesce((SELECT project FROM project_sources WHERE session_id=?),?)`)
@@ -421,6 +439,11 @@ export function aliasDelivered(
       message.chatId,
     );
   if (!original) return;
+  if (message.missing)
+    db.prepare("UPDATE agent_messages SET text=?,missing=NULL WHERE id=?").run(
+      original.text,
+      agentId,
+    );
   const id = Number(original.id);
   db.prepare("INSERT INTO erased_records VALUES('messages',?,?,?)").run(
     entry.sessionId,

@@ -124,6 +124,7 @@ export class ChatMemoryStorage extends Context.Service<
       erase: boolean,
       title: string,
       delegated?: readonly string[],
+      deletedAt?: number,
     ) => Result<void>;
     readonly latestTurn: (scope: ChatScope) => Result<string | undefined>;
     readonly link: (
@@ -1415,9 +1416,12 @@ export const makeChatMemoryStorageLive = (
       return ChatMemoryStorage.of({
         capture: effect("capture"),
         health: effect("health"),
-        deleteTodo: (chatId, id, erase, title, delegated) =>
+        deleteTodo: (chatId, id, erase, title, delegated, deletedAt) =>
           Effect.flatMap(Clock.currentTimeMillis, (at) =>
-            writing(effect("deleteTodo")(chatId, id, erase, title, at, delegated), () => [chatId]),
+            writing(
+              effect("deleteTodo")(chatId, id, erase, title, deletedAt ?? at, delegated),
+              () => [chatId],
+            ),
           ),
         link: effect("link"),
         related: effect("related"),

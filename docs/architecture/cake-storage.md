@@ -144,7 +144,12 @@ ID within the source, not its text, identifies an utterance; two identical reque
   resumes at committed boundaries. A gap or lost source does not discard earlier dialogue.
 - Deleting a to-do normally keeps the subject as a topic. Explicit erasure removes exclusive
   dialogue, retains independent links, and prevents replay from resurrecting erased records.
-  Neither choice edits the integration's files.
+  Neither choice edits the integration's files. Application storage commits the decision and
+  removal together. Recovery applies pending decisions before importing sessions and only
+  clears them after SQLite succeeds. Repeating the same deletion keeps its original cutoff.
+- When a delivered report supersedes an assistant entry, SQLite keeps the original `m` ID as
+  an alias for the `a` record, preserving its native reference and subject links. Both IDs
+  check the same visibility and stop resolving when the last membership is erased.
 
 ### Recovery and resource bounds
 
@@ -155,8 +160,15 @@ that source; there is no idle timer. `verified` refers to the observed source re
 
 Pi reads 64 KiB chunks. A page closes at a safe record boundary after 128 records or
 256 KiB; a single record above 16 MiB stops the scan with a gap. Equal file identity,
-change time and size skip verified files. A changed file must match the committed prefix
-fingerprint before resuming. Otherwise the same native keys make replay idempotent.
+change time and size skip verified files. Same-file growth checks at most 8 KiB from the
+start and end of the committed prefix before reading appended records. This cannot detect
+an interior edit outside both samples made together with growth. Replacement, truncation,
+same-size changes or mismatched samples trigger idempotent replay by native ID. Live Pi
+capture awaits each committed entry before accepting another from that session.
+
+An ordinary Pi fork has a hidden, session-specific boundary following inherited history.
+Only subsequent speech belongs to the fork. A parented history with neither a verified
+boundary nor an explicit through-entry reports a gap rather than exposing inherited text.
 
 The built-in cold readers check file metadata before loading a changed snapshot. They
 return all original messages at once, so the 128-entry commit limit bounds writes, not the
