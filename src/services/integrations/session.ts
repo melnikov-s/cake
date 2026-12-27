@@ -72,6 +72,7 @@ import { trackSendStep } from "./send-step";
 import { trackSharedRun } from "./shared-run";
 import { run, runtimeError, sessionCommands, unsupported } from "./commands";
 import {
+  answeredTurnIds,
   completedReply,
   integrationMessages,
   projectActivity,
@@ -908,6 +909,18 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         // Settlement is one transition even if the user closed every pane after sending.
         const finish = Effect.gen(function* () {
           yield* activity;
+          // Another session is owed this reply once, however many of its messages it answers.
+          const answered =
+            result !== undefined && outcome === "complete" && turn.sender
+              ? yield* run("snapshot", () => session.snapshot()).pipe(
+                  Effect.map((current) =>
+                    answeredTurnIds(current, turnId)?.filter(
+                      (id) => turns.has(id) || outcomes.has(id),
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined;
           if (options.onTurnSettled)
             yield* options.onTurnSettled({
               turnId,
@@ -924,6 +937,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                       text: result,
                       stopReason: outcome === "complete" ? "stop" : outcome,
                       ...(turn?.sender ? { respondsToSessionId: turn.sender } : null),
+                      ...(answered && answered.length > 1 ? { answeredTurnIds: answered } : null),
                     },
                   }),
             });

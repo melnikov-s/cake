@@ -4,6 +4,17 @@ import { Schema } from "effect";
 export const ResultDelivery = Schema.Literals(["reply", "notification", "ignore"]);
 export type ResultDelivery = typeof ResultDelivery.Type;
 
+/** One result that several requests asked for goes out the way the most demanding one chose.
+ * A request saved without a choice is from before there was one, and was owed a reply. */
+export const strongestResultDelivery = (
+  choices: ReadonlyArray<ResultDelivery | undefined>,
+): ResultDelivery =>
+  choices.some((choice) => choice === undefined || choice === "reply")
+    ? "reply"
+    : choices.includes("notification")
+      ? "notification"
+      : "ignore";
+
 /** Shared reply-vs-notification choice for Project Session results and private subagents. */
 export const replyOrNotificationRule =
   "Choose reply at launch for owed answers/dependent actions; notification for background review. Reply is asynchronous, needs no fresh approval and never means waiting.";

@@ -614,6 +614,77 @@ describe("SessionFamilyStorage", () => {
     }).pipe(Effect.provide(testLayer())),
   );
 
+  describe("claiming what one reply owes a requester", () => {
+    const final = { outcome: "result" as const, text: "The final reply to both messages." };
+    const both = ["first", "second"];
+    const record = (first: Partial<FamilyTurn>, second: Partial<FamilyTurn>) =>
+      Effect.gen(function* () {
+        const storage = yield* SessionFamilyStorage;
+        yield* storage.recordTurn(turn({ turnId: "first", requestMessageId: "one", ...first }));
+        yield* storage.recordTurn(turn({ turnId: "second", requestMessageId: "two", ...second }));
+        return storage;
+      });
+
+    it.effect("waits for the last turn, then keeps one with the strongest delivery", () =>
+      Effect.gen(function* () {
+        const storage = yield* record({ resultDelivery: "notification" }, {});
+        yield* storage.settleTurn("first", "complete", final, undefined, undefined, both);
+        assert.equal(yield* storage.claimReportDelivery("first"), undefined);
+        assert.equal((yield* storage.state()).turns.length, 2);
+        yield* storage.settleTurn("second", "complete", final, undefined, undefined, both);
+        assert.equal(yield* storage.claimReportDelivery("second"), undefined);
+        const claimed = yield* storage.claimReportDelivery("first");
+        assert.equal(claimed?.resultDelivery, "reply");
+        assert.deepEqual((yield* storage.state()).turns, [claimed]);
+      }).pipe(Effect.provide(testLayer())),
+    );
+
+    it.effect("keeps an outcome the session declared for only one of the messages", () =>
+      Effect.gen(function* () {
+        const declared = { outcome: "blocked" as const, text: "I need access to the registry." };
+        const storage = yield* record({}, { resultDelivery: "notification" });
+        yield* storage.recordReport("second", declared);
+        for (const id of both)
+          yield* storage.settleTurn(id, "complete", final, undefined, undefined, both);
+        assert.equal(yield* storage.claimReportDelivery("first"), undefined);
+        const claimed = yield* storage.claimReportDelivery("second");
+        assert.deepEqual(claimed?.report, declared);
+        assert.equal(claimed?.resultDelivery, "reply");
+      }).pipe(Effect.provide(testLayer())),
+    );
+
+    it.effect("delivers both outcomes when the session declared a different one for each", () =>
+      Effect.gen(function* () {
+        const storage = yield* record({}, {});
+        yield* storage.recordReport("first", { outcome: "completed", text: "The build passes." });
+        yield* storage.recordReport("second", { outcome: "blocked", text: "I can't publish it." });
+        for (const id of both)
+          yield* storage.settleTurn(id, "complete", final, undefined, undefined, both);
+        for (const id of both) assert.equal((yield* storage.claimReportDelivery(id))?.turnId, id);
+      }).pipe(Effect.provide(testLayer())),
+    );
+
+    it.effect("keeps the reply when a restart lost the other message's settlement", () =>
+      Effect.gen(function* () {
+        const storage = yield* record({}, {});
+        yield* storage.settleTurn("first", "complete", final, undefined, undefined, both);
+        yield* storage.settleTurn("second", "failed", { outcome: "failed", text: "Restarted." });
+        assert.equal(yield* storage.claimReportDelivery("second"), undefined);
+        assert.deepEqual((yield* storage.claimReportDelivery("first"))?.report, final);
+      }).pipe(Effect.provide(testLayer())),
+    );
+
+    it.effect("still owes the final reply for a message that an earlier reply did not cover", () =>
+      Effect.gen(function* () {
+        const storage = yield* record({}, {});
+        yield* storage.prepareResponse("child", "parent", "one", "sent-reply", ["first"]);
+        for (const id of both)
+          yield* storage.settleTurn(id, "complete", final, undefined, undefined, both);
+        for (const id of both) assert.equal((yield* storage.claimReportDelivery(id))?.turnId, id);
+      }).pipe(Effect.provide(testLayer())),
+    );
+  });
+
   it.effect("writes nothing for an update that changes no record", () => {
     const harness = familyStorageHarness();
     return Effect.gen(function* () {

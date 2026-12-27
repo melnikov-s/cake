@@ -93,9 +93,13 @@ export function createTurnResultCapture(
     }
     if (event.type !== "agent_settled") return;
     const tail = finalAssistantResult ? withSource(finalAssistantResult) : undefined;
-    for (const id of executingIds()) {
+    const results = executingIds().flatMap((id) => {
       const result = answeredInputs.get(id) ?? tail;
-      if (result) emit(id, result);
+      return result ? [{ id, result }] : [];
+    });
+    for (const { id, result } of results) {
+      const answeredTurnIds = results.flatMap((item) => (item.result === result ? [item.id] : []));
+      emit(id, answeredTurnIds.length > 1 ? { ...result, answeredTurnIds } : result);
     }
     answeredInputs.clear();
     finalAssistantResult = undefined;

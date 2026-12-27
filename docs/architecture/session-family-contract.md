@@ -276,11 +276,21 @@ The archive also closes pending/deferred completion decisions for the resolved s
 `handled`. That closes the decision, not its message delivery. Restoring does not reopen those
 decisions; new work reports with fresh identities. The auto-merge outcome line remains.
 
-A report reaches its recipient once per exact source message, not once per request turn. One Pi
-answer can settle several request turns consumed into the same run (for example an assignment
-plus a follow-up "continue"). Before any delivery mode runs, `claimReportDelivery` atomically
-settles a turn as covered when an earlier journal turn or an existing completion for the same
-recipient carries the same `resultMessageRef`; settled turns and stale pass snapshots owe nothing.
+A report reaches its recipient once per answer, not once per request turn. One answer can settle
+several request turns read into the same run (for example an assignment plus a steered "continue").
+Each turn still settles by itself, with `answeredTurnIds` naming every turn the answer settles. Pi's
+run capture supplies them; for integrations they are the `responseToTurnIds` of the reply. Without
+them, an integration's requests are delivered one by one.
+
+Before any delivery mode runs, `claimReportDelivery` takes the turns with the same answer (or the same
+`resultMessageRef`), session and recipient together. It claims nothing until all of them have
+settled, then atomically keeps one and settles the rest. The kept turn gets the strongest
+`resultDelivery` among them (`reply` over `notification`). An outcome declared with `sessions.reply`
+wins over the implicit final answer; different declared outcomes stay separate results. A turn whose
+`resultMessageRef` an existing completion for that recipient already carries is settled as covered.
+Settled turns and stale pass snapshots owe nothing. Other recipients, and messages the run did not
+read, keep their own delivery. The group is saved with the turn, so a restart between settlement and
+delivery changes nothing.
 
 `recordCompletion` atomically deduplicates the retained decision and, for notification mode or board results, its one-time coordinator
 digest. Reply mode retains decisions without a second quiet notice. Both ordinary Project Sessions and permanent chats attach at most twenty new result

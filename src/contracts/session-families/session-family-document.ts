@@ -145,8 +145,18 @@ export const FamilyTurn = Schema.Struct({
   stop: Schema.optionalKey(TurnStop),
   /** Taken over by a new owner while running; its final answer is that owner's result. */
   adopted: Schema.optionalKey(Schema.Boolean),
+  /** Every turn the same reply settles, this one included. Together they owe one result. */
+  answeredTurnIds: Schema.optionalKey(Schema.Array(BoundedId)),
 });
 export interface FamilyTurn extends Schema.Schema.Type<typeof FamilyTurn> {}
+
+/** Execution failure/stop must not promote an earlier progress report to success. */
+export const deliverableReport = (turn: FamilyTurn) =>
+  turn.outcome === "complete" ||
+  (turn.outcome === "failed" && turn.report?.outcome === "failed") ||
+  (turn.outcome === "aborted" && turn.report?.outcome === "stopped")
+    ? turn.report
+    : undefined;
 
 /** Cancellation must not consume an answer, an attempted delivery or a correlated reply. */
 export const isWithdrawableRequest = (turn: FamilyTurn) =>

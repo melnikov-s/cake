@@ -4,7 +4,7 @@ Use [delivery](communication.md) for the short decision rule; this page explains
 
 ## Results versus outbound messages
 
-resultDelivery belongs to one launch/message obligation, not an entire session. reply transports the correlated result and queues one non-interrupting normal parent continuation on application-confirmed completion; it neither steers active work nor runs beside it.
+resultDelivery belongs to one launch/message obligation, not an entire session. One final answer that covers several of your messages (e.g. an assignment and a later steer) reaches you once, by the strongest mode among them: reply over notification over ignore. A message that turn did not read still gets its own result. reply transports the correlated result and queues one non-interrupting normal parent continuation on application-confirmed completion; it neither steers active work nor runs beside it.
 notification retains compact completion and an exact result-message link for the pending batch; ignore owes no correlated result/notice. A promised answer or dependent action uses reply, including implementation needed next.
 Outbound delivery is separate. FYI is context only, never wakes the recipient, and is read only with their next human message. Never request action or a response via FYI. Use prompt for an assignment or question, queue for ordered work, and steer for corrections. Use resultDelivery: reply when a response is owed.
 Application owns correlation, retries and exact links; links/artifacts do not cancel the selected mode. Unrelated user-started turns do not report to a creator. Transport is deduplicated, not exactly-once generated prose.

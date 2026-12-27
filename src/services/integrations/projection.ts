@@ -69,13 +69,22 @@ function originalMessages(snapshot: IntegrationSnapshot): readonly IntegrationMe
   });
 }
 
-/** A consumed receipt proves admission, never that a partial or failed reply finished. */
-export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
+const replyTo = (snapshot: IntegrationSnapshot, turnId: string) => {
   const answer = snapshot.parts?.findLast(
     (part) =>
       part.kind === "text" && part.role === "assistant" && part.responseToTurnIds?.includes(turnId),
   );
-  if (answer?.kind === "text") return answer.status === "complete" ? answer.text : undefined;
+  return answer?.kind === "text" ? answer : undefined;
+};
+
+/** Every input that the reply to this one answers. */
+export const answeredTurnIds = (snapshot: IntegrationSnapshot, turnId: string) =>
+  replyTo(snapshot, turnId)?.responseToTurnIds;
+
+/** A consumed receipt proves admission, never that a partial or failed reply finished. */
+export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
+  const answer = replyTo(snapshot, turnId);
+  if (answer) return answer.status === "complete" ? answer.text : undefined;
   return snapshot.messages.findLast(
     (message) => message.role === "assistant" && message.turnId === turnId,
   )?.text;

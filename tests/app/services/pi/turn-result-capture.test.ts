@@ -172,6 +172,8 @@ describe("Pi run result evidence", () => {
     capture({ type: "agent_settled", aborted: false });
     expect(results.map(([id]) => id)).toEqual(["initial", "steering"]);
     expect(results[0]?.[1].text).toContain("regression suite passed");
+    for (const [, result] of results)
+      expect(result.answeredTurnIds).toEqual(["initial", "steering"]);
     capture({ type: "agent_settled", aborted: false });
     expect(results).toHaveLength(2);
   });
@@ -206,6 +208,8 @@ describe("Pi run result evidence", () => {
         entryId: "substantive-final",
       });
       expect(implicitTurnResultFor(results.get("assignment"), parent)).toBe(finalAnswer);
+      // The late reply got no part in that answer.
+      expect(results.get("assignment")?.answeredTurnIds).toBeUndefined();
       expect(results.get("late-reply")).toMatchObject({
         stopReason,
         text: "",

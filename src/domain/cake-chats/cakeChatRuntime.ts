@@ -608,6 +608,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 }
               : undefined,
             event.stop,
+            undefined,
+            event.result?.answeredTurnIds,
           );
         yield* catalogs.publish({
           _tag: "CakeChatSessionChanged",

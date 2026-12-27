@@ -470,6 +470,8 @@ export type IntegrationPart = { readonly id: string; readonly originalHistory?: 
       readonly renderKey?: string;
       readonly renderAs?: "markdown";
       readonly requestedAt?: number;
+      /** On a final reply, every input it answers. A session that sent several of them then gets
+       * the reply once; otherwise it gets it again for each. Settle each of these inputs. */
       readonly responseToTurnIds?: readonly string[];
       readonly response?: IntegrationResponse;
     }

@@ -4,7 +4,7 @@ Use [rich.ts](rich.ts) with [integration-sdk.ts](integration-sdk.ts) for live ac
 
 ## Choose one display for each snapshot
 
-For text alone, return `messages` and `streaming` as in [minimal.ts](minimal.ts). When `parts` is present it replaces the **entire** message display, even if empty. Include user prompts, activity and final answers in order, not just the new tool. Return `messages` for originals and recovery with the same `turnId` on corresponding messages. If you use `messages: []`, provide `entryId` on text parts for native message identity. Set `responseToTurnIds` on assistant text parts to the turn IDs they answer. Keep `activeTurnIds` current.
+For text alone, return `messages` and `streaming` as in [minimal.ts](minimal.ts). When `parts` is present it replaces the **entire** message display, even if empty. Include user prompts, activity and final answers in order, not just the new tool. Return `messages` for originals and recovery with the same `turnId` on corresponding messages. If you use `messages: []`, provide `entryId` on text parts for native message identity. Set `responseToTurnIds` on assistant text parts to all the turn IDs they answer, including steering that joined the turn, and settle each one; a session that sent several of them then gets the reply once. Keep `activeTurnIds` current.
 
 Give each part a stable nonempty `id` (at most 256 characters). Use the native message or action ID plus a segment key, scoped to the session. Repeated calls to the same tool need distinct IDs. Never generate new IDs on each update or read. Project native history through the same mapping in `snapshot()`, `history.inspect(binding, workingDirectory)` and reopen; don't store a second transcript or replay live events to reconstruct old rows.
 

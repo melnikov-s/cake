@@ -1228,8 +1228,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       });
     }
     const joined = [...running].flatMap(([id, item]) => (item.with === turnId ? [id] : []));
+    const answered = [...(result?.answeredTurnIds ?? [turnId]), ...joined];
     for (const id of [turnId, ...joined]) {
-      if (result) results.set(id, result);
+      if (result)
+        results.set(id, answered.length > 1 ? { ...result, answeredTurnIds: answered } : result);
       finish(id, outcome, message, result?.text || undefined);
     }
     yield* publish;

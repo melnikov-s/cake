@@ -13,6 +13,8 @@ export const PiTurnResult = Schema.Struct({
    * unattributed), so that answer belongs to the local user, not a requester.
    */
   respondsToSessionId: Schema.optionalKey(Schema.String),
+  /** Every input this same answer settles, when there are several. Each still settles by itself. */
+  answeredTurnIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export interface PiTurnResult extends Schema.Schema.Type<typeof PiTurnResult> {}
 

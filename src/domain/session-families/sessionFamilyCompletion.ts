@@ -27,6 +27,7 @@ import { resolutionNamespace } from "../project-sessions/projectSessionResolutio
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
+  deliverableReport,
   familyMember,
   type FamilyTurn,
   type SpawnedSession,
@@ -41,14 +42,6 @@ import {
   formatCrossSessionReportText,
   parseCrossSessionMessage,
 } from "../../contracts/conversations/cross-session-message";
-/** Execution failure/stop must not promote an earlier progress report to success. */
-const reportForTurn = (turn: FamilyTurn) =>
-  turn.outcome === "complete" ||
-  (turn.outcome === "failed" && turn.report?.outcome === "failed") ||
-  (turn.outcome === "aborted" && turn.report?.outcome === "stopped")
-    ? turn.report
-    : undefined;
-
 const failure = (message: string) =>
   new SessionFamilyStorageError({ operation: "familyLifecycle", message });
 
@@ -62,7 +55,9 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
   const storage = yield* SessionFamilyStorage;
   if (!turn.outcome || turn.reported) return;
   // Retries, stale pass snapshots and further turns settled by the same answer owe nothing.
-  if (!(yield* storage.claimReportDelivery(turn.turnId))) return;
+  const claimed = yield* storage.claimReportDelivery(turn.turnId);
+  if (!claimed) return;
+  turn = claimed;
   // Retain quiet results before touching either runtime or the source checkout.
   // A dead requester (including legacy Side Chats) must not hold this handoff open.
   if (
@@ -84,7 +79,7 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
       (item) => item.sessionId === turn.sessionId,
     );
     // It has not seen what was handed over, but that is no reason to interrupt it.
-    if (reportForTurn(turn)) return yield* retainNotification(turn, spawn);
+    if (deliverableReport(turn)) return yield* retainNotification(turn, spawn);
     // The requester stopped this work itself; telling it so would be noise. The obligation
     // is settled, and Cake Chat's launch status still records the neutral stop.
     if (isCakeChatSessionId(turn.senderSessionId) && spawn)
@@ -172,7 +167,7 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
     turn.outcome === "aborted" ? "canceled" : turn.outcome === "failed" ? "failed" : "stopped";
   const stoppedBy =
     turn.outcome === "aborted" && turn.stop ? describeTurnStop(turn.stop, "agent") : undefined;
-  const report = reportForTurn(turn);
+  const report = deliverableReport(turn);
   const childSummary = yield* sessions
     .catalogEntry(
       {
@@ -414,7 +409,7 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
   isolated = false,
   notify?: boolean,
 ) {
-  const report = reportForTurn(turn);
+  const report = deliverableReport(turn);
   const status = launchStatus(turn, report);
   const remembered = digestReport(turn, report);
   yield* completionInbox.queue({
@@ -458,7 +453,7 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
   if (!current?.outcome) return;
   turn = current;
   yield* queueTurnCompletion(turn, spawn, undefined, false, true);
-  const report = reportForTurn(turn);
+  const report = deliverableReport(turn);
   const remembered = digestReport(turn, report);
   yield* storage.digestNotice(turn.turnId, {
     ...(remembered ? { report: remembered } : null),
@@ -493,7 +488,7 @@ const deliverRequesterNotice = Effect.fn("SessionFamilies.deliverRequesterNotice
 ) {
   const storage = yield* SessionFamilyStorage;
   const catalogs = yield* SessionCatalogChanges;
-  const report = reportForTurn(turn);
+  const report = deliverableReport(turn);
   const status = launchStatus(turn, report);
   const launchReport = {
     status,

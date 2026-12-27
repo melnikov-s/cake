@@ -18,7 +18,10 @@ import type {
   CompletionInboxItem,
   CompletionDecisionState,
 } from "../../contracts/conversations/completion-inbox";
-import type { ResultDelivery } from "../../contracts/conversations/result-delivery";
+import {
+  strongestResultDelivery,
+  type ResultDelivery,
+} from "../../contracts/conversations/result-delivery";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import {
   Clock,
@@ -60,6 +63,7 @@ import {
   familyMember,
   familyMemberIds,
   type FamilyTurn,
+  deliverableReport,
   isWithdrawableRequest,
   type SpawnedSession,
   type SessionParent,
@@ -179,6 +183,7 @@ export class SessionFamilyStorage extends Context.Service<
       report?: SessionCompletionReport,
       stop?: TurnStop,
       projectTask?: ProjectTaskSettlement,
+      answeredTurnIds?: ReadonlyArray<string>,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly pendingResponseRequest: (
       sessionId: string,
@@ -207,11 +212,12 @@ export class SessionFamilyStorage extends Context.Service<
       pending: boolean,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly completeNotice: (turnId: string) => Effect.Effect<void, SessionFamilyStorageError>;
-    /** False when a finished turn owes nothing: it is already settled, or its exact report (same
-     * source message, same recipient) belongs to an earlier turn, which settles it now. */
+    /** The obligation to deliver for a finished turn. Turns that one reply settled for the same
+     * recipient become one obligation, with the strongest delivery any of them chose. Nothing when
+     * another turn carries it, it is already settled, or one of those turns has yet to settle. */
     readonly claimReportDelivery: (
       turnId: string,
-    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
+    ) => Effect.Effect<FamilyTurn | undefined, SessionFamilyStorageError>;
     /** Settles a Cake Chat obligation into the digest inbox instead of starting a turn. */
     readonly digestNotice: (
       turnId: string,
@@ -402,6 +408,49 @@ export interface SessionPurposeTransitionResult {
   /** Awaiting auto-merge declarations canceled because User Sessions never auto-merge. */
   readonly canceledAutoMergeIds: ReadonlyArray<string>;
 }
+
+/** One reply settled both, and the same session is owed it. */
+const sharesAnswer = (turn: FamilyTurn, other: FamilyTurn) => {
+  if (turn.turnId === other.turnId) return true;
+  const ref = turn.report?.resultMessageRef;
+  return (
+    !other.reported &&
+    turn.sessionId === other.sessionId &&
+    turn.senderSessionId === other.senderSessionId &&
+    // A reply the session sent itself settles only the requests it was prepared for.
+    String(turn.replyMessageIds ?? []) === String(other.replyMessageIds ?? []) &&
+    (turn.answeredTurnIds?.includes(other.turnId) === true ||
+      other.answeredTurnIds?.includes(turn.turnId) === true ||
+      (ref !== undefined && ref === other.report?.resultMessageRef))
+  );
+};
+
+/** Finished work, then a declared outcome, tells the requester most. */
+const reportStanding = (turn: FamilyTurn) => {
+  if (turn.outcome !== "complete") return 0;
+  const report = deliverableReport(turn);
+  return !report ? 1 : report.outcome === "result" ? 2 : 3;
+};
+
+/** The turn whose report goes out for these, and those that add nothing to it. Reports that
+ * were declared for one request each and differ are separate results. */
+const answerOwner = (turns: ReadonlyArray<FamilyTurn>) => {
+  const owner = turns.reduce((best, turn) =>
+    reportStanding(turn) > reportStanding(best) ? turn : best,
+  );
+  const report = deliverableReport(owner);
+  return {
+    owner,
+    covered: turns.filter((turn) => {
+      if (turn === owner) return false;
+      const own = deliverableReport(turn);
+      return (
+        reportStanding(turn) < reportStanding(owner) ||
+        (own?.outcome === report?.outcome && own?.text === report?.text)
+      );
+    }),
+  };
+};
 
 /** The initial assignment's obligation is the spawned session's one handoff to Cake Chat. */
 const settleHandoffs = (
@@ -1280,6 +1329,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         outcome: "complete" | "failed" | "aborted",
         report: SessionCompletionReport | undefined,
         stop: TurnStop | undefined,
+        answeredTurnIds: ReadonlyArray<string> | undefined,
         landingHold?: FamilyTurn["landingHold"],
       ): FamilyTurn => {
         const evidence =
@@ -1294,6 +1344,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           ...turn,
           outcome,
           ...(landingHold ? { landingHold } : null),
+          ...(answeredTurnIds ? { answeredTurnIds } : null),
           // The settled answer and its source are one piece of evidence.
           ...(evidence
             ? { report: { ...evidence, ...(source ? { resultMessageRef: source } : null) } }
@@ -1327,6 +1378,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         report?: SessionCompletionReport,
         stop?: TurnStop,
         projectTask?: ProjectTaskSettlement,
+        answeredTurnIds?: ReadonlyArray<string>,
       ) {
         const settledAt = projectTask ? DateTime.formatIso(yield* DateTime.now) : undefined;
         yield* update((document) => {
@@ -1341,7 +1393,9 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
               retainedResolution: {
                 ...retained,
                 turns: retained.turns.map((item) =>
-                  item === parked ? settledTurn(item, outcome, report, stop) : item,
+                  item === parked
+                    ? settledTurn(item, outcome, report, stop, answeredTurnIds)
+                    : item,
                 ),
               },
             };
@@ -1436,7 +1490,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                 ? [turn]
                 : turn.reported
                   ? []
-                  : [settledTurn(turn, outcome, report, stop, landingHold)],
+                  : [settledTurn(turn, outcome, report, stop, answeredTurnIds, landingHold)],
             ),
           };
         });
@@ -1686,48 +1740,50 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       const claimReportDelivery = Effect.fn("SessionFamilyStorage.claimReportDelivery")(function* (
         turnId: string,
       ) {
-        let owed = false;
+        let claimed: FamilyTurn | undefined;
         yield* update((document) => {
-          const index = document.turns.findIndex(
+          claimed = undefined;
+          const turn = document.turns.find(
             (item) => item.turnId === turnId && item.outcome !== undefined && !item.reported,
           );
-          const turn = document.turns[index];
           if (
             !turn ||
             (document.pendingWithdrawals?.includes(turn.sessionId) && isWithdrawableRequest(turn))
           )
             return document;
           const ref = turn.report?.resultMessageRef;
-          const same = (item: { readonly sessionId: string }) => item.sessionId === turn.sessionId;
-          // One Pi answer can settle several request turns consumed into the same run, and
-          // the worker delivers them concurrently. Its message identity, not the turn, is what
-          // the recipient sees once: the earliest journal turn or an existing completion owns it.
-          const duplicate =
+          if (
             ref !== undefined &&
-            (document.completionInbox?.some(
+            document.completionInbox?.some(
               (item) =>
                 item.id !== turnId &&
-                same(item) &&
+                item.sessionId === turn.sessionId &&
                 item.coordinatorSessionId === turn.senderSessionId &&
                 item.resultMessageRef === ref,
-            ) ||
-              document.turns
-                .slice(0, index)
-                .some(
-                  (item) =>
-                    same(item) &&
-                    item.senderSessionId === turn.senderSessionId &&
-                    item.outcome !== undefined &&
-                    !item.reported &&
-                    item.report?.resultMessageRef === ref,
-                ));
-          if (!duplicate) {
-            owed = true;
-            return document;
-          }
-          return withoutNotice(document, turnId);
+            )
+          )
+            return withoutNotice(document, turnId);
+          const together = document.turns.filter((item) => sharesAnswer(turn, item));
+          // Turns settle one by one. The next pass sees what the last of them asked for.
+          if (together.some((item) => item.outcome === undefined)) return document;
+          const { owner, covered } = answerOwner(together);
+          if (!covered.includes(turn)) claimed = turn;
+          if (!covered.length) return document;
+          const resultDelivery = strongestResultDelivery(
+            [owner, ...covered].map((item) => item.resultDelivery),
+          );
+          const kept = { ...owner, resultDelivery };
+          if (turn === owner) claimed = kept;
+          const settled = covered.reduce(
+            (next, item) => withoutNotice(next, item.turnId),
+            document,
+          );
+          return {
+            ...settled,
+            turns: settled.turns.map((item) => (item === owner ? kept : item)),
+          };
         });
-        return owed;
+        return claimed;
       });
       const digestNotice = Effect.fn("SessionFamilyStorage.digestNotice")(
         (turnId: string, item: CoordinatorDigestItem) =>
