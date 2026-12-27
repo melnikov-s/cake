@@ -28,6 +28,7 @@ export function createCakeSettingsOperations(
         ok: Schema.Literal(true),
         command: Schema.Literal(operation.command),
         value: operation.output,
+        ...operation.details,
       }),
       Schema.Struct({
         ok: Schema.Literal(false),

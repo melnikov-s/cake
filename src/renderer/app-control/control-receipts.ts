@@ -146,25 +146,5 @@ export function agentActionReceipt(
       message: `Removed Project “${result.name}”`,
       coalesceKey: `project:remove:${result.path}`,
     };
-  if (result.command === "session-labels.add")
-    return {
-      message: `Added session label “${result.label.name}”`,
-      coalesceKey: `label:add:${result.label.id}`,
-    };
-  if (result.command === "session-labels.update")
-    return {
-      message: `Updated session label “${result.label.name}”`,
-      coalesceKey: `label:update:${result.label.id}`,
-    };
-  if (result.command === "session-labels.remove")
-    return {
-      message: `Removed session label “${result.label.name}”`,
-      coalesceKey: `label:remove:${result.label.id}`,
-    };
-  if (result.command === "session-labels.reorder")
-    return {
-      message: `Reordered session label “${result.label.name}”`,
-      coalesceKey: `label:reorder:${result.label.id}`,
-    };
   return undefined;
 }

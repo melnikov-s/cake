@@ -1075,10 +1075,10 @@ it.effect(
         command: "projects.list",
       });
       expect(
-        yield* f.artifact("session-labels.add", { name: "Artifact", color: "blue" }),
+        yield* f.artifact("settings.labels.update", addLabel({ name: "Artifact", color: "blue" })),
       ).toMatchObject({
         ok: true,
-        command: "session-labels.add",
+        command: "settings.labels.update",
         label: { name: "Artifact", scope: "global" },
       });
       expect(f.state().globalSessionLabels).toMatchObject([{ name: "Artifact", color: "blue" }]);
@@ -2057,6 +2057,70 @@ it.effect(
     }),
 );
 
+const addLabel = (label: { readonly name: string; readonly color: string }) => ({
+  mutation: { _tag: "AddLabel", label },
+});
+
+it.effect("edits one project's labels, and lets a Project Chat edit only its own", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const edit = (mutation: JsonObject, projectPath = "/project") =>
+      f.direct("settings.labels.update", { projectPath, mutation });
+    const labels = () => f.state().projects[0]?.workflow?.labels;
+    yield* edit(addLabel({ name: "First", color: "blue" }).mutation);
+    expect(yield* edit(addLabel({ name: " Second ", color: "cyan" }).mutation)).toMatchObject({
+      ok: true,
+      change: "added",
+      value: [{ name: "First" }, { name: "Second" }],
+      label: { name: "Second", scope: "project", projectPath: "/project" },
+    });
+    const labelId = labels()![1]!.id;
+    expect(labels()![0]!.id).not.toBe(labelId);
+    yield* f.call("sessions.set-labels", { sessionId: target, labelIds: [labelId] });
+    yield* edit({ _tag: "UpdateLabel", labelId, color: "green" });
+    yield* edit({ _tag: "MoveLabel", labelId, index: 0 });
+    expect(labels()).toMatchObject([{ name: "Second", color: "green" }, { name: "First" }]);
+    for (const [mutation, message] of [
+      [{ _tag: "UpdateLabel", labelId }, "Provide a name or color"],
+      [{ _tag: "UpdateLabel", labelId, name: " " }, "cannot be empty"],
+      [addLabel({ name: "x".repeat(41), color: "blue" }).mutation, "cannot exceed 40"],
+    ] as const)
+      expect((yield* Effect.flip(edit(mutation))).message).toContain(message);
+    // A project's label is not a global one.
+    expect(
+      yield* f
+        .call("settings.labels.update", { mutation: { _tag: "DeleteLabel", labelId } })
+        .pipe(Effect.exit),
+    ).toMatchObject({ _tag: "Failure" });
+    expect(yield* edit({ _tag: "DeleteLabel", labelId })).toMatchObject({
+      change: "removed",
+      value: [{ name: "First" }],
+      label: { id: labelId, name: "Second" },
+    });
+    expect(f.state().projects[0]?.workflow?.assignments).toEqual([]);
+    expect(f.state().globalSessionLabels).toEqual([]);
+    expect(
+      (yield* Effect.flip(edit(addLabel({ name: "New", color: "blue" }).mutation, "/unknown")))
+        .message,
+    ).toContain("not registered");
+    const chat = {
+      kind: "cake-chat" as const,
+      sessionId: "project-chat:other",
+      title: "Other",
+      projectPath: "/other",
+    };
+    expect(
+      (yield* Effect.flip(
+        f.direct(
+          "settings.labels.update",
+          { projectPath: "/project", ...addLabel({ name: "Foreign", color: "blue" }) },
+          chat,
+        ),
+      )).message,
+    ).toContain("own Project's labels");
+  }),
+);
+
 it.effect("project labels remain scoped to their Project before any assignment mutation", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
@@ -2074,10 +2138,9 @@ it.effect("project labels remain scoped to their Project before any assignment m
         ],
       }),
     );
-    const result = yield* f.call("session-labels.add", {
+    const result = yield* f.call("settings.labels.update", {
       projectPath: "/other",
-      name: "Other only",
-      color: "blue",
+      ...addLabel({ name: "Other only", color: "blue" }),
     });
     const { label } = yield* Schema.decodeUnknownEffect(
       Schema.Struct({ label: Schema.Struct({ id: Schema.String }) }),
@@ -2100,7 +2163,10 @@ it.effect(
       ).toMatchObject({ ok: false });
       expect(
         yield* f
-          .call("session-labels.add", { projectPath: "/project", name: "Denied", color: "blue" })
+          .call("settings.labels.update", {
+            projectPath: "/project",
+            ...addLabel({ name: "Denied", color: "blue" }),
+          })
           .pipe(Effect.exit),
       ).toMatchObject({ _tag: "Failure" });
       expect(
@@ -2118,9 +2184,8 @@ it.effect("bounds label discovery and filters project/name before pagination", (
   Effect.gen(function* () {
     const f = yield* fixture();
     for (let index = 0; index < 24; index++) {
-      yield* f.call("session-labels.add", {
-        name: `Label ${index}`,
-        color: "cyan",
+      yield* f.call("settings.labels.update", {
+        ...addLabel({ name: `Label ${index}`, color: "cyan" }),
         ...(index % 2 ? { projectPath: "/project" } : {}),
       });
     }
@@ -2496,7 +2561,10 @@ it.effect("executes settings, label lifecycle, and authoritative inspection with
         projectChatInstructions: "Chat-owned",
       },
     });
-    const added = yield* f.call("session-labels.add", { name: "Review", color: "cyan" });
+    const added = yield* f.call(
+      "settings.labels.update",
+      addLabel({ name: "Review", color: "cyan" }),
+    );
     const result = yield* Schema.decodeUnknownEffect(
       Schema.Struct({ label: Schema.Struct({ id: Schema.String }) }),
     )(added);
@@ -2511,12 +2579,16 @@ it.effect("executes settings, label lifecycle, and authoritative inspection with
         resolved: false,
       },
     });
-    yield* f.call("session-labels.update", { labelId, name: "Ready" });
-    yield* f.call("session-labels.reorder", { labelId, index: 0 });
+    yield* f.call("settings.labels.update", {
+      mutation: { _tag: "UpdateLabel", labelId, name: "Ready" },
+    });
+    yield* f.call("settings.labels.update", {
+      mutation: { _tag: "MoveLabel", labelId, index: 0 },
+    });
     expect(yield* f.call("session-labels.list")).toMatchObject({
       labels: [{ id: labelId, name: "Ready" }],
     });
-    yield* f.call("session-labels.remove", { labelId });
+    yield* f.call("settings.labels.update", { mutation: { _tag: "DeleteLabel", labelId } });
     expect(f.state().projects[0]?.workflow?.assignments[0]?.labelIds ?? []).toEqual([]);
     expect(yield* f.callText("sessions.list")).toBe(
       "3 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000022 idle active - ? ? ? ? user | /project | Same title\n00000000-0000-4000-8000-000000000011 idle active - ? ? ? ? user | /project | Source\n00000000-0000-4000-8000-000000000033 idle active - ? ? ? ? user | /project | Same title",
@@ -2542,7 +2614,7 @@ it.effect(
       yield* f.requests.bind({ _tag: "ProjectSession", sessionId: source }, 11);
       f.pause();
       const pending = yield* f
-        .call("session-labels.add", { name: "Exactly once", color: "mint" })
+        .call("settings.labels.update", addLabel({ name: "Exactly once", color: "mint" }))
         .pipe(Effect.forkChild);
       yield* Queue.take(f.saves);
       yield* f.requests.releaseConnection(11);

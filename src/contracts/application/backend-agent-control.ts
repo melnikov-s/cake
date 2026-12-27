@@ -21,7 +21,6 @@ import {
   automationToolDescriptions,
 } from "../automations/agent-automations";
 import { sessionTargetDescription } from "../project-sessions/session-reference";
-import { SessionLabelColor } from "./application-data";
 import {
   CurrentProjectSettingsGetInput,
   CurrentProjectSettingsUpdateInput,
@@ -87,30 +86,6 @@ export const BackendAgentInvocation = Schema.Union([
   operation("projects.settings.get", ProjectSettingsGetInput),
   operation("projects.settings.update", ProjectSettingsUpdateInput),
   operation("session-labels.list", SessionLabelListInput),
-  operation(
-    "session-labels.add",
-    Schema.Struct({
-      name: trimmed(1, 40),
-      color: SessionLabelColor,
-      projectPath: Schema.optionalKey(bounded(1, 4096)),
-    }),
-  ),
-  operation(
-    "session-labels.update",
-    Schema.Struct({
-      labelId: id,
-      name: Schema.optionalKey(trimmed(1, 40)),
-      color: Schema.optionalKey(SessionLabelColor),
-    }),
-  ),
-  operation("session-labels.remove", Schema.Struct({ labelId: id })),
-  operation(
-    "session-labels.reorder",
-    Schema.Struct({
-      labelId: id,
-      index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(99)),
-    }),
-  ),
   operation("sessions.list", AgentSessionListInput),
   operation("sessions.info", Schema.Struct(target)),
   operation("sessions.abort", AgentSessionAbortInput),
@@ -183,10 +158,6 @@ export const backendAgentCommands: ReadonlySet<string> = new Set([
   "projects.settings.get",
   "projects.settings.update",
   "session-labels.list",
-  "session-labels.add",
-  "session-labels.update",
-  "session-labels.remove",
-  "session-labels.reorder",
   "sessions.list",
   "sessions.list-family",
   "sessions.set-labels",

@@ -16,6 +16,7 @@ const Result = Schema.Struct({
   command: Schema.String,
   projectPath: Schema.optionalKey(Schema.String),
   label: Schema.optionalKey(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  change: Schema.optionalKey(Schema.Literals(["added", "updated", "removed", "reordered"])),
   target: Schema.optionalKey(Schema.Struct({ sessionId: Schema.String })),
   targetTitle: Schema.optionalKey(Schema.String),
   messageId: Schema.optionalKey(Schema.String),
@@ -29,6 +30,13 @@ const Result = Schema.Struct({
     Schema.Struct({ threadId: Schema.String, messageCount: Schema.Number }),
   ),
 });
+
+const labelActions = {
+  added: "Added",
+  updated: "Updated",
+  removed: "Removed",
+  reordered: "Reordered",
+} as const;
 
 /** Mutation acknowledgment is backend-owned. Presentation is routed once, best effort,
  * to the caller's bound window, never replayed and never awaited by admission.
@@ -53,19 +61,11 @@ export const present = Effect.fn("AgentActionNotices.present")(function* (
       message: `Updated setting “${setting.value.value.label}”`,
       coalesceKey: `setting:${setting.value.value.key}`,
     };
-  if (result.label) {
-    const action = {
-      "session-labels.add": "Added",
-      "session-labels.update": "Updated",
-      "session-labels.remove": "Removed",
-      "session-labels.reorder": "Reordered",
-    }[result.command];
-    if (action)
-      notice = {
-        message: `${action} session label “${result.label.name}”`,
-        coalesceKey: `label:${result.command.slice("session-labels.".length)}:${result.label.id}`,
-      };
-  }
+  if (result.command === "settings.labels.update" && result.label && result.change)
+    notice = {
+      message: `${labelActions[result.change]} session label “${result.label.name}”`,
+      coalesceKey: `label:${result.change}:${result.label.id}`,
+    };
   // Scheduling onto the caller's own conversation is something the user asked that
   // conversation to do, so only schedules that reach another target are announced.
   const targetsCaller = result.target?.sessionId === source.sessionId;

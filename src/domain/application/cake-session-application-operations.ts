@@ -10,7 +10,6 @@ import {
   windowSettingsUpdateHelp,
 } from "../../contracts/application/cake-settings-schema";
 
-import { SessionLabelColor } from "../../contracts/application/application-data";
 import { SessionLabelListInput } from "../../contracts/application/backend-agent-control";
 import {
   diagnosticsSearchDefinition,
@@ -145,79 +144,6 @@ export function createSessionApplicationOperations(
       examples: [{}],
       result: "Label IDs, names, colors and scopes, total and nextOffset (null at the end).",
       execute: invokeAppControl("session-labels.list"),
-    },
-    {
-      command: "session-labels.add",
-      requires: "invokeAppControl",
-      topic: "session-labels",
-      summary: "Add session label",
-      guidance: ["Omit projectPath to create a global label available in every Project."],
-      inputSchema: Schema.Struct({
-        name: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(40))),
-        color: SessionLabelColor,
-        projectPath: Schema.optionalKey(
-          Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
-        ),
-      }),
-      examples: [
-        { input: { name: "In review", color: "cyan" } },
-        {
-          input: {
-            name: "Ready to deploy",
-            color: "green",
-            projectPath: "/path/to/project",
-          },
-        },
-      ],
-      result: "The added session label and its scope.",
-      execute: invokeAppControl("session-labels.add"),
-    },
-    {
-      command: "session-labels.update",
-      requires: "invokeAppControl",
-      topic: "session-labels",
-      summary: "Rename/recolor label",
-      inputSchema: Schema.Struct({
-        labelId: Schema.String.check(Schema.isUUID(4)),
-        name: Schema.optionalKey(
-          Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(40))),
-        ),
-        color: Schema.optionalKey(SessionLabelColor),
-      }),
-      examples: [
-        {
-          input: {
-            labelId: "00000000-0000-4000-8000-000000000001",
-            name: "In review",
-            color: "cyan",
-          },
-        },
-      ],
-      result: "The updated session label and its scope.",
-      execute: invokeAppControl("session-labels.update"),
-    },
-    {
-      command: "session-labels.remove",
-      requires: "invokeAppControl",
-      topic: "session-labels",
-      summary: "Delete label and assignments",
-      inputSchema: Schema.Struct({ labelId: Schema.String.check(Schema.isUUID(4)) }),
-      examples: [{ input: { labelId: "00000000-0000-4000-8000-000000000001" } }],
-      result: "The removed session label and its former scope.",
-      execute: invokeAppControl("session-labels.remove"),
-    },
-    {
-      command: "session-labels.reorder",
-      requires: "invokeAppControl",
-      topic: "session-labels",
-      summary: "Reorder label (zero-based)",
-      inputSchema: Schema.Struct({
-        labelId: Schema.String.check(Schema.isUUID(4)),
-        index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(99)),
-      }),
-      examples: [{ input: { labelId: "00000000-0000-4000-8000-000000000001", index: 0 } }],
-      result: "The reordered session label and its scope.",
-      execute: invokeAppControl("session-labels.reorder"),
     },
     {
       command: "notifications.send",

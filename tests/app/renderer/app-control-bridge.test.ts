@@ -275,9 +275,7 @@ describe("Application controls over the real Root host", () => {
     expect(tools.some((tool) => tool.command === "project.settings.get")).toBe(false);
     expect(tools.some((tool) => tool.command === "sessions.rename")).toBe(true);
     expect(tools.some((tool) => tool.command === "sessions.set-labels")).toBe(true);
-    expect(tools.some((tool) => tool.command === "session-labels.add")).toBe(true);
-    expect(tools.some((tool) => tool.command === "session-labels.update")).toBe(true);
-    expect(tools.some((tool) => tool.command === "session-labels.remove")).toBe(true);
+    expect(tools.some((tool) => tool.command === "settings.labels.update")).toBe(true);
     const create = tools.find((tool) => tool.command === "sessions.create");
     expect(create && "guidance" in create ? create.guidance : undefined).toContainEqual(
       expect.stringContaining("Omit model unless requested"),

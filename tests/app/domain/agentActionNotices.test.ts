@@ -96,3 +96,23 @@ describe("agent action notices for scheduled messages", () => {
     }),
   );
 });
+
+it.effect("names the label an agent added, changed, moved or removed", () =>
+  Effect.gen(function* () {
+    for (const [change, message] of [
+      ["added", "Added session label “Ready”"],
+      ["updated", "Updated session label “Ready”"],
+      ["reordered", "Reordered session label “Ready”"],
+      ["removed", "Removed session label “Ready”"],
+    ] as const)
+      expect(
+        yield* present({
+          ok: true,
+          command: "settings.labels.update",
+          value: [],
+          label: { id: "label-1", name: "Ready", color: "blue", scope: "global" },
+          change,
+        }),
+      ).toEqual([{ source: caller, message, coalesceKey: `label:${change}:label-1` }]);
+  }),
+);

@@ -66,7 +66,6 @@ import { sessionOrigin } from "../../services/integrations/history";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import {} from "../../contracts/model-presets/cake-model-selection";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
-import * as application from "./application";
 import * as automationControl from "../automations/automationControl";
 import {
   defaultProjectSettings,
@@ -412,68 +411,6 @@ export const invoke: (
           );
           const { items, ...page } = agentListPage(selected, input);
           return toJsonValue({ ok: true, command, ...page, labels: items });
-        }
-        case "session-labels.add": {
-          const input = invocation.arguments;
-          if (
-            input.projectPath &&
-            !(yield* ApplicationState)
-              .snapshot()
-              .projects.some((project) => project.path === input.projectPath)
-          )
-            return fail("Cake could not find that project.");
-          const label = { id: crypto.randomUUID(), name: input.name, color: input.color };
-          if (input.projectPath)
-            yield* projects.mutateWorkflow({
-              projectPath: input.projectPath,
-              mutation: {
-                _tag: "AddLabel",
-                label,
-              },
-            });
-          else yield* application.mutateGlobalSessionLabels({ _tag: "AddLabel", label });
-          return toJsonValue({
-            ok: true,
-            command,
-            label: {
-              ...label,
-              scope: input.projectPath ? "project" : "global",
-              ...(input.projectPath ? { projectPath: input.projectPath } : null),
-            },
-          });
-        }
-        case "session-labels.update":
-        case "session-labels.remove":
-        case "session-labels.reorder": {
-          const label = (yield* labels()).find((item) => item.id === invocation.arguments.labelId);
-          if (!label) return fail("Cake could not find that session label.");
-          if (
-            invocation.name === "session-labels.update" &&
-            invocation.arguments.name === undefined &&
-            invocation.arguments.color === undefined
-          )
-            return fail("Provide a name or color to update.");
-          const changes =
-            invocation.name === "session-labels.update"
-              ? {
-                  ...(invocation.arguments.name ? { name: invocation.arguments.name } : null),
-                  ...(invocation.arguments.color ? { color: invocation.arguments.color } : null),
-                }
-              : null;
-          const mutation =
-            invocation.name === "session-labels.update"
-              ? { _tag: "UpdateLabel" as const, labelId: label.id, ...changes }
-              : invocation.name === "session-labels.remove"
-                ? { _tag: "DeleteLabel" as const, labelId: label.id }
-                : {
-                    _tag: "MoveLabel" as const,
-                    labelId: label.id,
-                    index: invocation.arguments.index,
-                  };
-          if (label.scope === "project")
-            yield* projects.mutateWorkflow({ projectPath: label.projectPath, mutation });
-          else yield* application.mutateGlobalSessionLabels(mutation);
-          return toJsonValue({ ok: true, command, label: { ...label, ...changes } });
         }
         case "sessions.list-family": {
           if (caller?.kind !== "project-session")

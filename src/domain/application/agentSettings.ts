@@ -1,11 +1,13 @@
 import { Effect, Schema, Struct } from "effect";
 import type { AgentSettingsInvocation } from "../../contracts/application/agent-settings-schema";
+import type { SessionLabelMutation } from "../../contracts/application/application-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { PiModels } from "../../services/pi/PiModels";
 
 import { readResourceIncident, readResourceUse } from "./resourceUse";
 import { WidgetPackages } from "../../services/widgets/WidgetPackages";
 import * as application from "./application";
+import * as projects from "../projects/projects";
 import * as piSettings from "./piSettings";
 import * as settingsCatalog from "./settingsCatalog";
 import {
@@ -30,10 +32,80 @@ const catalog = Effect.fn("AgentSettings.catalog")(function* (integration?: stri
   };
 });
 
+interface AgentSettingsCaller {
+  readonly kind: "project-session" | "cake-chat";
+  readonly projectPath?: string;
+  readonly workingDirectory?: string;
+}
+
+const updateLabels = Effect.fn("AgentSettings.updateLabels")(function* (
+  {
+    projectPath,
+    mutation: requested,
+  }: Extract<AgentSettingsInvocation, { readonly name: "settings.labels.update" }>["arguments"],
+  caller?: AgentSettingsCaller,
+) {
+  if (
+    projectPath !== undefined &&
+    caller?.kind === "cake-chat" &&
+    caller.projectPath !== undefined &&
+    caller.projectPath !== projectPath
+  )
+    return yield* new AgentControlError({
+      message: "A Project Chat can only edit its own Project's labels.",
+    });
+  if (
+    requested._tag === "UpdateLabel" &&
+    requested.name === undefined &&
+    requested.color === undefined
+  )
+    return yield* new AgentControlError({ message: "Provide a name or color to update." });
+  const mutation: SessionLabelMutation =
+    requested._tag === "AddLabel"
+      ? {
+          ...requested,
+          label: { ...requested.label, id: requested.label.id ?? crypto.randomUUID() },
+        }
+      : requested;
+  const state = (yield* ApplicationState).snapshot();
+  const before =
+    projectPath === undefined
+      ? state.globalSessionLabels
+      : (state.projects.find((project) => project.path === projectPath)?.workflow?.labels ?? []);
+  const labels =
+    projectPath === undefined
+      ? (yield* application.mutateGlobalSessionLabels(mutation)).globalSessionLabels
+      : (yield* projects.mutateWorkflow({ projectPath, mutation })).labels;
+  const id = mutation._tag === "AddLabel" ? mutation.label.id : mutation.labelId;
+  const label = [...labels, ...before].find((item) => item.id === id);
+  return {
+    value: labels,
+    label: {
+      ...label,
+      scope: projectPath === undefined ? "global" : "project",
+      ...(projectPath === undefined ? null : { projectPath }),
+    },
+    change: labelChanges[mutation._tag],
+  };
+});
+
+const labelChanges = {
+  AddLabel: "added",
+  UpdateLabel: "updated",
+  MoveLabel: "reordered",
+  DeleteLabel: "removed",
+} as const;
+
 export const invoke = Effect.fn("AgentSettings.invoke")(function* (
   invocation: AgentSettingsInvocation,
-  caller?: { readonly kind: "project-session" | "cake-chat"; readonly workingDirectory?: string },
+  caller?: AgentSettingsCaller,
 ) {
+  if (invocation.name === "settings.labels.update")
+    return toJsonValue({
+      ok: true,
+      command: invocation.name,
+      ...(yield* updateLabels(invocation.arguments, caller)),
+    });
   const value = yield* Effect.gen(function* () {
     switch (invocation.name) {
       case "settings.widgets.list": {
@@ -166,9 +238,6 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
         return yield* settingsCatalog.update(invocation.arguments);
       case "settings.labels.get":
         return (yield* ApplicationState).snapshot().globalSessionLabels;
-      case "settings.labels.update":
-        return (yield* application.mutateGlobalSessionLabels(invocation.arguments.mutation))
-          .globalSessionLabels;
       default:
         return yield* new AgentControlError({
           message: `${invocation.name} requires the originating device`,

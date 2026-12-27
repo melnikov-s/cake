@@ -82,55 +82,6 @@ const definitions = [
     },
   },
   {
-    command: "session-labels.add",
-    scope: "global",
-    discovery: {
-      topic: "session-labels",
-      summary: "Add session label",
-      guidance: ["Omit projectPath to create a global label available in every Project."],
-      examples: [
-        {
-          input: {
-            name: "In review",
-            color: "cyan",
-          },
-        },
-        {
-          input: {
-            name: "Ready to deploy",
-            color: "green",
-            projectPath: "/path/to/project",
-          },
-          description: "Create a project-specific label.",
-        },
-      ],
-    },
-  },
-  {
-    command: "session-labels.update",
-    scope: "global",
-    discovery: {
-      topic: "session-labels",
-      summary: "Rename/recolor label",
-    },
-  },
-  {
-    command: "session-labels.remove",
-    scope: "global",
-    discovery: {
-      topic: "session-labels",
-      summary: "Delete label and assignments",
-    },
-  },
-  {
-    command: "session-labels.reorder",
-    scope: "global",
-    discovery: {
-      topic: "session-labels",
-      summary: "Reorder label (zero-based)",
-    },
-  },
-  {
     command: "sessions.list",
     scope: "global",
     discovery: {

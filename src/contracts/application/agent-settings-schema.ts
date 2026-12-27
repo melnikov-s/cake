@@ -72,6 +72,18 @@ export const SpeechInputPreferencesView = Schema.Struct({
   dictationSendPhrase: Schema.String,
   dictationDiscardFilters: DictationDiscardFilters,
 });
+/** Cake makes the ID of a label that an agent adds without one. */
+const AgentLabelMutation = Schema.Union([
+  Schema.TaggedStruct("AddLabel", {
+    label: Schema.Struct({
+      ...SessionLabelMutation.cases.AddLabel.fields.label.fields,
+      id: Schema.optionalKey(SessionLabel.fields.id),
+    }),
+  }),
+  SessionLabelMutation.cases.UpdateLabel,
+  SessionLabelMutation.cases.MoveLabel,
+  SessionLabelMutation.cases.DeleteLabel,
+]);
 const empty = Schema.Struct({});
 const scope = Schema.Literals(["backend", "project"]);
 const id = Schema.String.check(Schema.isUUID(4));
@@ -144,6 +156,8 @@ function setting<const Name extends string, Input extends Schema.Constraint>(
   example: Record<string, Schema.Json> = {},
   output: Schema.ConstraintDecoder<unknown, never> = jsonValueSchema,
   guidance: readonly string[] = [],
+  /** What the result has besides `value`. */
+  details: Record<string, Schema.ConstraintDecoder<unknown, never>> = {},
 ) {
   return {
     command: name,
@@ -153,6 +167,7 @@ function setting<const Name extends string, Input extends Schema.Constraint>(
     example,
     output,
     guidance,
+    details,
   };
 }
 
@@ -473,10 +488,32 @@ export const agentSettingsOperations = [
   ),
   setting(
     "settings.labels.update",
-    Schema.Struct({ mutation: SessionLabelMutation }),
-    "Add, rename/recolor, reorder or remove a global label using the existing domain validation.",
-    { mutation: { _tag: "MoveLabel", labelId: "00000000-0000-4000-8000-000000000001", index: 0 } },
+    Schema.Struct({
+      projectPath: Schema.optionalKey(
+        Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
+      ),
+      mutation: AgentLabelMutation,
+    }),
+    "Add, rename/recolor, reorder (zero-based) or remove a session label.",
+    {
+      projectPath: "/path/to/project",
+      mutation: { _tag: "AddLabel", label: { name: "Ready to deploy", color: "green" } },
+    },
     Schema.Array(SessionLabel),
+    [
+      "projectPath edits that registered project's own labels. Omit it for global labels, which every project has. session-labels.list gives each label's ID, scope and projectPath.",
+      "Mutations: AddLabel {label:{name,color}}, UpdateLabel {labelId,name?,color?}, MoveLabel {labelId,index}, DeleteLabel {labelId}, which also takes the label off its sessions. Omit the ID of a new label.",
+      "A Project Chat can edit global labels and its own project's labels.",
+      "value lists the edited scope's labels in order. label is the one you changed.",
+    ],
+    {
+      label: Schema.Struct({
+        ...SessionLabel.fields,
+        scope: Schema.Literals(["global", "project"]),
+        projectPath: Schema.optionalKey(Schema.String),
+      }),
+      change: Schema.Literals(["added", "updated", "reordered", "removed"]),
+    },
   ),
   setting(
     "settings.desktop.get",

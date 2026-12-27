@@ -484,16 +484,6 @@ type AppControlSuccess =
     }
   | {
       ok: true;
-      command: "session-labels.add" | "session-labels.update";
-      label: AppControlSessionLabel;
-    }
-  | {
-      ok: true;
-      command: "session-labels.remove" | "session-labels.reorder";
-      label: AppControlSessionLabel;
-    }
-  | {
-      ok: true;
       command: "worktrees.merge";
       sessionId: string;
       workingDirectory: string;
