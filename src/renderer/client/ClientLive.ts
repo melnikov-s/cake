@@ -536,6 +536,7 @@ export function makeClient(
     integrationPlugins: commands("integrationPlugins"),
     nonChatModels: commands("nonChatModels"),
     planUsage: commands("planUsage"),
+    tokenUsage: commands("tokenUsage"),
     models: {
       ...commands("models"),
       coordinatorList: (options) =>

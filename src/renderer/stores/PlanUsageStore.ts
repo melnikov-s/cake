@@ -1,18 +1,29 @@
-import { Store } from "r-state-tree";
+import { child, createStore, Store } from "r-state-tree";
 import type { PlanUsage, PlanUsageSource } from "../../contracts/models/plan-usage";
 import type { Client } from "../client/Client";
 import { describeError } from "../lib/error-details";
+import { TokenUsageStore } from "./TokenUsageStore";
 
 /** Asks the backend when the user looks. The backend decides whether a recent answer will do. */
-export class PlanUsageStore extends Store<{ client: Client["planUsage"] }> {
+export class PlanUsageStore extends Store<{
+  client: Client["planUsage"];
+  tokenUsage: Client["tokenUsage"];
+}> {
   visible = false;
+  view: "limits" | "tokens" = "limits";
   error: string | undefined;
   private sources: readonly PlanUsageSource[] | undefined;
   private usages: ReadonlyMap<string, PlanUsage> = new Map();
   private reading: ReadonlySet<string> = new Set();
   private listing = false;
 
+  @child
+  get tokenUsageStore(): TokenUsageStore {
+    return createStore(TokenUsageStore, { client: this.props.tokenUsage });
+  }
+
   get loading() {
+    if (this.view === "tokens") return this.tokenUsageStore.loading;
     return this.listing || this.reading.size > 0;
   }
 
@@ -28,16 +39,25 @@ export class PlanUsageStore extends Store<{ client: Client["planUsage"] }> {
 
   open() {
     this.visible = true;
+    this.view = "limits";
     void this.load(false);
   }
 
-  /** A read goes on, so that opening again finds its answer. */
+  /** Reading limits goes on, so that opening again finds the answer. A scan for tokens stops. */
   close() {
     this.visible = false;
+    this.tokenUsageStore.stop();
+  }
+
+  /** Looking at tokens starts the scan. Coming back from the limits doesn't start another. */
+  show(view: "limits" | "tokens") {
+    this.view = view;
+    const { loading, report } = this.tokenUsageStore;
+    if (view === "tokens" && !loading && !report) void this.tokenUsageStore.load();
   }
 
   refresh() {
-    return this.load(true);
+    return this.view === "tokens" ? this.tokenUsageStore.load(true) : this.load(true);
   }
 
   private async load(refresh: boolean) {

@@ -51,6 +51,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { AutomationConfiguration } from "../../services/automations/AutomationConfiguration";
 import type { PlanUsages } from "../../services/integrations/PlanUsages";
+import { TokenUsages } from "../../services/integrations/TokenUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import * as conversations from "../conversations/conversations";
@@ -77,6 +78,7 @@ export type AutomationRunServices =
   | TriggerServices
   | AutomationNotes
   | PlanUsages
+  | TokenUsages
   | PiModels
   | Exclude<Effect.Services<ReturnType<typeof projectSessionCreation.createPrompted>>, Scope.Scope>
   | AutomationRecords
@@ -345,12 +347,18 @@ const acquireOptions = Effect.fn("Automations.acquireOptions")(function* (
         "models.info",
         "models.reference",
         "models.plan-usage",
+        "models.token-usage",
       ],
       modelPresets: () => cakeModelCatalog(application.snapshot()),
       integrationModels: makeIntegrationModelControl(execute, () =>
         cakeModelCatalog(application.snapshot()),
       ),
       planUsage: (signal) => execute(readPlanUsages(), signal),
+      tokenUsage: (request, signal) =>
+        execute(
+          Effect.flatMap(TokenUsages, (usages) => usages.read(request)),
+          signal,
+        ),
       resolveModelSelection: (selection, caller) =>
         resolveCakeModelSelection(selection, cakeModelCatalog(application.snapshot()), caller),
       fastMode: {

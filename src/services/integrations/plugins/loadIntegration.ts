@@ -24,6 +24,7 @@ const contract = Schema.Struct({
   dispose: optionalMethod,
   workspace: optionalMethod,
   planUsage: optionalMethod,
+  tokenUsage: optionalMethod,
   reportsPlanLimits: Schema.optionalKey(Schema.Boolean),
   models: Schema.optionalKey(
     Schema.Struct({

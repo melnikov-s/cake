@@ -161,7 +161,10 @@ export class RootStore extends Store<{
 
   @child
   get planUsageStore(): PlanUsageStore {
-    return createStore(PlanUsageStore, { client: this.client.planUsage });
+    return createStore(PlanUsageStore, {
+      client: this.client.planUsage,
+      tokenUsage: this.client.tokenUsage,
+    });
   }
 
   @child

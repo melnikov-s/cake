@@ -29,6 +29,7 @@ import {
   type SessionRuntimeTarget,
 } from "../services/integrations/CakeSessionRuntimes";
 import { currentPiOptions, makePiIntegration } from "../services/pi/integration";
+import { type PiSessionFolders, piTokenUsage } from "../services/pi/token-usage";
 import { isCakeChatSessionId } from "../contracts/cake-chats/cake-chat-identity";
 import { PlanLimits } from "../services/plan-limits/PlanLimits";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
@@ -38,13 +39,17 @@ import { openSessionCards } from "../services/integrations/cards";
 import { markInheritedHistory } from "../services/integrations/forked-history";
 import { makeIntegrationHost } from "./IntegrationHost";
 
-export const IntegrationRegistryLive = Layer.effect(
-  IntegrationRegistry,
-  Effect.gen(function* () {
-    const native = yield* CakeSessionRuntimes;
-    return makeIntegrationRegistry(yield* makePiIntegration(native));
-  }),
-);
+export const makeIntegrationRegistryLive = (piSessions: PiSessionFolders) =>
+  Layer.effect(
+    IntegrationRegistry,
+    Effect.gen(function* () {
+      const native = yield* CakeSessionRuntimes;
+      return makeIntegrationRegistry({
+        ...(yield* makePiIntegration(native)),
+        tokenUsage: piTokenUsage(piSessions),
+      });
+    }),
+  );
 
 type Target = Pick<SessionRuntimeTarget, "sessionId" | "workingDirectory" | "sessionDirectory">;
 class SessionKey implements Equal.Equal {

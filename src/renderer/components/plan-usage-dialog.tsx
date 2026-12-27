@@ -10,7 +10,9 @@ import { IconButton } from "./ui/icon-button";
 import { CloseIcon, ContextRingIcon, ReloadIcon } from "./ui/icons";
 import { Link } from "./ui/link";
 import { LoadingSpinner } from "./ui/loading-state";
+import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { ShortTime } from "./ui/short-time";
+import { TokenUsagePanel } from "./token-usage-panel";
 
 export const PlanUsageDialog = observer(function PlanUsageDialog() {
   const { planUsageStore } = useStore(RootStore);
@@ -33,10 +35,10 @@ const PlanUsagePanel = observer(function PlanUsagePanel({ store }: { store: Plan
     },
     [previous],
   );
-  const { entries, error, loading } = store;
+  const { loading } = store;
   return (
     <DialogBackdrop aria-labelledby={titleId} onClose={() => store.close()}>
-      <DialogContent className="flex max-h-[85dvh] max-w-sm flex-col overflow-hidden p-0 phone:p-0">
+      <DialogContent className="flex max-h-[85dvh] max-w-md flex-col overflow-hidden p-0 phone:p-0">
         <header className="flex items-center justify-between gap-3 px-4 pt-3 pb-1">
           <DialogTitle id={titleId}>Plan usage</DialogTitle>
           <div className="flex items-center gap-1">
@@ -48,60 +50,85 @@ const PlanUsagePanel = observer(function PlanUsagePanel({ store }: { store: Plan
             </IconButton>
           </div>
         </header>
-        <div className="grid min-h-0 gap-4 overflow-y-auto px-4 pt-2 pb-4">
-          {error && <Callout variant="error">{error}</Callout>}
-          {entries.map(({ id, name, page, usage, reading }) => (
-            <section key={id} aria-label={name} className="grid gap-2">
-              <div className="flex min-h-5 items-center justify-between gap-3 text-xs">
-                <h3 className="font-medium">{name}</h3>
-                {reading || !usage ? (
-                  <LoadingSpinner label={`Reading ${name} usage`} />
-                ) : page && usage.status === "unavailable" ? (
-                  <Link href={page} target="_blank" rel="noreferrer" className="font-normal">
-                    Manage usage
-                  </Link>
-                ) : (
-                  <span className="text-muted-foreground tabular-nums">
-                    {usage.status === "read" ? "Updated" : "Checked"}{" "}
-                    {formatRelativeSessionTime(new Date(usage.readAt).toISOString()).toLowerCase()}
-                  </span>
-                )}
-              </div>
-              {usage?.status === "read" && (
-                <>
-                  <ul className="grid gap-2">
-                    {usage.limits.map((limit, index) => (
-                      <LimitRow key={index} limit={limit} />
-                    ))}
-                  </ul>
-                  {usage.account && (
-                    <div className="grid gap-0.5 text-xs text-muted-foreground">
-                      {usage.account.name && (
-                        <p className="select-text break-words">{usage.account.name}</p>
-                      )}
-                      <p>{usage.account.note}</p>
-                    </div>
-                  )}
-                </>
-              )}
-              {usage?.status === "unavailable" && (
-                <div className="grid gap-0.5 text-xs">
-                  <p>Usage unavailable</p>
-                  <p className="select-text break-words text-muted-foreground">{usage.reason}</p>
-                </div>
-              )}
-            </section>
-          ))}
-          {!entries.length &&
-            !error &&
-            (loading ? (
-              <LoadingSpinner label="Reading plan usage" />
-            ) : (
-              <p className="text-xs text-muted-foreground">No plan limits to show.</p>
-            ))}
-        </div>
+        <SegmentedControlGroup aria-label="View" className="mx-4 mt-2 shrink-0 self-start">
+          <SegmentedControlButton
+            active={store.view === "limits"}
+            onClick={() => store.show("limits")}
+          >
+            Limits
+          </SegmentedControlButton>
+          <SegmentedControlButton
+            active={store.view === "tokens"}
+            onClick={() => store.show("tokens")}
+          >
+            Tokens
+          </SegmentedControlButton>
+        </SegmentedControlGroup>
+        {store.view === "limits" ? (
+          <PlanLimits store={store} />
+        ) : (
+          <TokenUsagePanel store={store.tokenUsageStore} />
+        )}
       </DialogContent>
     </DialogBackdrop>
+  );
+});
+
+const PlanLimits = observer(function PlanLimits({ store }: { store: PlanUsageStore }) {
+  const { entries, error, loading } = store;
+  return (
+    <div className="grid min-h-0 gap-4 overflow-y-auto px-4 pt-3 pb-4">
+      {error && <Callout variant="error">{error}</Callout>}
+      {entries.map(({ id, name, page, usage, reading }) => (
+        <section key={id} aria-label={name} className="grid gap-2">
+          <div className="flex min-h-5 items-center justify-between gap-3 text-xs">
+            <h3 className="font-medium">{name}</h3>
+            {reading || !usage ? (
+              <LoadingSpinner label={`Reading ${name} usage`} />
+            ) : page && usage.status === "unavailable" ? (
+              <Link href={page} target="_blank" rel="noreferrer" className="font-normal">
+                Manage usage
+              </Link>
+            ) : (
+              <span className="text-muted-foreground tabular-nums">
+                {usage.status === "read" ? "Updated" : "Checked"}{" "}
+                {formatRelativeSessionTime(new Date(usage.readAt).toISOString()).toLowerCase()}
+              </span>
+            )}
+          </div>
+          {usage?.status === "read" && (
+            <>
+              <ul className="grid gap-2">
+                {usage.limits.map((limit, index) => (
+                  <LimitRow key={index} limit={limit} />
+                ))}
+              </ul>
+              {usage.account && (
+                <div className="grid gap-0.5 text-xs text-muted-foreground">
+                  {usage.account.name && (
+                    <p className="select-text break-words">{usage.account.name}</p>
+                  )}
+                  <p>{usage.account.note}</p>
+                </div>
+              )}
+            </>
+          )}
+          {usage?.status === "unavailable" && (
+            <div className="grid gap-0.5 text-xs">
+              <p>Usage unavailable</p>
+              <p className="select-text break-words text-muted-foreground">{usage.reason}</p>
+            </div>
+          )}
+        </section>
+      ))}
+      {!entries.length &&
+        !error &&
+        (loading ? (
+          <LoadingSpinner label="Reading plan usage" />
+        ) : (
+          <p className="text-xs text-muted-foreground">No plan limits to show.</p>
+        ))}
+    </div>
   );
 });
 

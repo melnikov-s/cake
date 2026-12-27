@@ -149,6 +149,8 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 
 **Plan usage.** Claude Code answers `/usage` by itself: its reply has no turn, no tokens and no cost. Cake starts a short, unsaved session for it, as it does for the model list, and reads only the reply's structured `usage_report`. The SDK marks that field experimental. If it is missing or has changed, usage is unavailable; Cake never reads the text instead. It sends nothing if `/usage` isn't Claude Code's own command, because a skill by that name would go to a model. See [Plan usage](#plan-usage).
 
+**Token usage.** Read from the transcripts that Claude Code saves. See [Token usage](#token-usage).
+
 **Where it lives:** `src/services/integrations/builtin/claude/`.
 
 | File                                      | What it does                                                                                                      |
@@ -161,6 +163,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 | `native.ts`, `history.ts`                 | Read transcript files without starting anything                                                                   |
 | `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                                               |
 | `plan-usage.ts`                           | Turns the report of `/usage` into limits                                                                          |
+| `token-usage.ts`                          | Names the sessions whose tokens count, and has the price of each Claude model                                     |
 | `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, the system prompt and Cake's tools                                                |
 | `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text                     |
 
@@ -250,6 +253,37 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 An integration takes part by supplying `planUsage()`. It returns the limits, `undefined` when no plan applies, or throws a short reason. `PlanUsages` in `src/services/integrations/PlanUsages.ts` keeps the recent answers.
 
 To check the real numbers, use `scripts/guarded-claude` in an isolated Cake, once. Compare with `/usage` in Claude Code and `agy usage`.
+
+### Token usage
+
+**Tokens** in the same view shows where the user's tokens went today, or in the last 7 or 30 days: by project, by kind of chat and by model. Choosing a row narrows the view to it.
+
+- **The cost is an estimate** at public API prices, not what the user paid. A model without a known price shows its tokens and "Cost unknown". It never counts as zero.
+- **Nothing is saved.** Cake adds up the transcripts of Pi and Claude Code each time. It does so only when the user opens **Tokens**, picks a period or refreshes, or when an agent runs `models.token-usage`. One answer serves every breakdown, and is reused for two minutes.
+- **A separate process reads the files**, because they can be more than a gigabyte. Closing the view ends it. It returns numbers, models, IDs, times and folders, never text of a conversation.
+- **A kind is what a session was created as**, even if the user takes it over later. It comes from Cake's records of chats, delegations, subagents and automations.
+- **Periods.** Today starts at midnight on this computer. The others end now.
+
+**Each response counts once.** Forks and resumed sessions begin with a copy of earlier history:
+
+| Transcripts | How a copy is recognized                                                                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pi          | It has the same response ID, or it is older than the session that it is in                                                                                           |
+| Claude Code | It has the same message ID as one in an older file. A response also has several lines in its own file, with a growing count of output tokens; the highest one counts |
+
+Claude Code keeps the requests of a compaction in a separate record beside the transcript (`subagents/model-calls/calls.jsonl.record`). They count too, for the session that was compacted.
+
+**Claude prices** are in `src/services/integrations/builtin/claude/token-usage.ts`, because Claude Code saves no cost. Add a line there for each new model. Cache writes for 5 minutes and for 1 hour have different prices. Pi saves a cost with each response, and 0 when it knows no price.
+
+**What is missing:**
+
+- Claude Code sessions from outside Cake. Pi sessions from a terminal do count, because Cake lists them too.
+- Small background requests such as titles, which nobody saves.
+- Permanent chats from before 24 December 2026, which are in an old database.
+- Claude Code sessions that it has deleted, by default after 30 days without use.
+- Sessions of an integration without `tokenUsage()`, one that is turned off, and one that failed. The view names each with the reason.
+
+An integration takes part by supplying `tokenUsage()`. It returns a row for each session and model. `readTokenUsage` in `src/domain/model-preferences/token-usage.ts` finds the project and kind of each row, and `TokenUsagesLive` lets one scan run at a time.
 
 ### Plan limits
 

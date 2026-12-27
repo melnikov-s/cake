@@ -43,8 +43,12 @@ import { makeMcpSettingsLayer } from "../services/pi/McpSettings";
 import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { PermanentChatsLive } from "../layers/PermanentChats";
-import { IntegrationRegistryLive, IntegrationSessionsLive } from "../layers/IntegrationSessions";
+import {
+  IntegrationSessionsLive,
+  makeIntegrationRegistryLive,
+} from "../layers/IntegrationSessions";
 import type { BuiltinIntegration } from "../services/integrations/builtin/builtinIntegrations";
+import { TokenUsagesLive } from "../layers/TokenUsagesLive";
 import { PlanUsages } from "../services/integrations/PlanUsages";
 import { IntegrationPluginsLive } from "../services/integrations/plugins/IntegrationPlugins";
 import {
@@ -257,9 +261,10 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
       );
     }),
   ).pipe(Layer.provide(StorageLive));
-  const RegistryLive = IntegrationRegistryLive.pipe(
-    Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)),
-  );
+  const RegistryLive = makeIntegrationRegistryLive({
+    projectSessions: [paths.piSessions, paths.piResolvedSessions],
+    cakeSessions: paths.piCakeSessions,
+  }).pipe(Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)));
   const PluginsLive = IntegrationPluginsLive(
     paths.state,
     paths.integrationData,
@@ -271,6 +276,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ModelsLive,
     RegistryLive,
     PlanUsages.layer.pipe(Layer.provide(RegistryLive)),
+    TokenUsagesLive.pipe(Layer.provide(Layer.mergeAll(RegistryLive, PluginsLive, StorageLive))),
     PluginsLive,
     PermanentChatsLive.pipe(
       Layer.provide(

@@ -57,7 +57,7 @@ describe("automation admission", () => {
       }).pipe(Effect.provide(f.context));
     }),
   );
-  it.effect("lets an automation read plan usage", () =>
+  it.effect("lets an automation read plan and token usage", () =>
     Effect.gen(function* () {
       const f = yield* automationFixture();
       yield* Effect.gen(function* () {
@@ -70,6 +70,8 @@ describe("automation admission", () => {
         const runtime = f.captured[0];
         expect(runtime?.allowedCakeOperations).toContain("models.plan-usage");
         expect(runtime?.planUsage).toBeTypeOf("function");
+        expect(runtime?.allowedCakeOperations).toContain("models.token-usage");
+        expect(runtime?.tokenUsage).toBeTypeOf("function");
         yield* finish(f, sessionId);
       }).pipe(Effect.provide(f.context));
     }),

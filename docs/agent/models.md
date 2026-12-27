@@ -25,6 +25,12 @@ Options that hold credentials are never listed. Only users set them, in a preset
 
 `models.plan-usage {}`: for each subscription plan, the share used and reset time of every limit, when it was read, or why it is unavailable. Use it to plan long work or choose between plans the user allows; it is no permission to switch models. Answers are reused for two minutes, so don't poll: to act when a plan runs out or is back, [set a trigger](delivery-details.md#time-event-or-result). unavailable means unknown, not used up. Codex's numbers come from the Codex program's own sign-in, which can be another account than Pi's: say so when you rely on them.
 
+## Token usage
+
+`models.token-usage {period, by?, project?, kind?, model?}`: where the user's tokens went. period is today, 7-days or 30-days. by is a list of project (default), kind and model; several make a cross table. The other fields narrow it, for example `{"period":"7-days","by":["kind"],"project":"shop"}`.
+
+costUsd is an estimate at public API prices, not what the user paid: say so. tokensWithoutPrice counts tokens that it leaves out because nobody knows their price. missing names integrations whose sessions are not in the numbers. The scan reads every saved session of the period, so run it when the user asks, not to check your own usage (`session.usage`). The answer is reused for two minutes.
+
 ## Switch an existing session
 
 `sessions.set-model {sessionId, model}` accepts a preset name or explicit settings. Validate the receipt: idle targets change only; active targets stop, await provider/tool termination, set the model, and receive exactly one Continue. Do not send another Continue. History and queued human input survive; no settings are edited.

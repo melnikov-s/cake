@@ -4,6 +4,7 @@ import type { CakeIntegration, IntegrationCatalog } from "../../../../integratio
 import { ClaudeCode, notOffered } from "./claude";
 import { claudeHistory, loadConversation } from "./history";
 import { ClaudeSession } from "./session";
+import { claudeTokenUsage } from "./token-usage";
 
 export const claudeId = "cake.claude";
 const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
@@ -55,6 +56,7 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
         program.fork(nativeRef, messageId, title, dataDir),
     },
     planUsage: (request) => program.planUsage(request?.signal),
+    tokenUsage: (request) => claudeTokenUsage(env, dataDir, request),
     reportsPlanLimits: true,
     // Claude Code creates the conversation when the first message arrives.
     create: async ({ sessionId }) => (isUuid(sessionId) ? sessionId : randomUUID()),

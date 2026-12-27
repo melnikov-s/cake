@@ -6,6 +6,8 @@ export interface CakePaths {
   piAgent: string;
   piSessions: string;
   piResolvedSessions: string;
+  /** Holds the folders of the sessions below, one for each kind. */
+  piCakeSessions: string;
   piReviewSessions: string;
   piWidgetSessions: string;
   piSubagentSessions: string;
@@ -49,6 +51,7 @@ export function resolveCakePaths(options: ResolveCakePathsOptions): CakePaths {
     piSessions: join(piAgent, "sessions"),
     piResolvedSessions: join(piAgent, "resolved-sessions"),
     // GUI-specific Pi sidecars are not primary project sessions or configuration.
+    piCakeSessions: join(home, "pi"),
     piReviewSessions: join(home, "pi", "review-sessions"),
     piWidgetSessions: join(home, "pi", "widget-sessions"),
     piSubagentSessions: join(home, "pi", "subagent-sessions"),

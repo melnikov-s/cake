@@ -106,6 +106,7 @@ import type { ModelPresetPrompts } from "../../services/storage/ModelPresetPromp
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
 import type { PlanUsages } from "../../services/integrations/PlanUsages";
+import { TokenUsages } from "../../services/integrations/TokenUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import * as worktreeMerges from "../worktrees/worktreeMerges";
@@ -194,6 +195,7 @@ const CAKE_CHAT_OPERATIONS = [
   "models.info",
   "models.reference",
   "models.plan-usage",
+  "models.token-usage",
   "session.info",
   "session.usage",
   "session.set-model",
@@ -268,6 +270,7 @@ export type CakeChatRuntimeServices =
   | ProjectSessionRuntimeHost
   | IntegrationRegistry
   | PlanUsages
+  | TokenUsages
   | PiModels
   | CakeSessionRuntimes
   | RendererRequestCoordinator
@@ -890,6 +893,11 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       modelPresets,
       integrationModels: makeIntegrationModelControl(run, modelPresets),
       planUsage: (signal) => run(readPlanUsages(), signal),
+      tokenUsage: (request, signal) =>
+        run(
+          Effect.flatMap(TokenUsages, (usages) => usages.read(request)),
+          signal,
+        ),
       resolveModelSelection: (selection, caller, launch) =>
         resolveCakeModelSelection(selection, modelPresets(), caller, launch),
       fastMode: {

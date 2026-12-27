@@ -19,6 +19,7 @@ import type { InterviewRecord } from "../interviews/interview";
 import type { CakeModelPresetCatalog } from "../model-presets/cake-model-selection";
 import type { IntegrationModelControl } from "../models/integration-model-control";
 import type { AgentPlanUsage } from "../models/plan-usage";
+import type { TokenUsageReport, TokenUsageRequest } from "../models/token-usage";
 import type { NonChatModelPreferences } from "../models/non-chat-model-data";
 import type { ParallelSubagentInput, SubagentTaskInput } from "../subagents/subagent-data";
 import type { ProjectSessionAgentPolicy } from "../project-sessions/project-session-agent-policy";
@@ -194,6 +195,7 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   modelPresets?(): CakeModelPresetCatalog;
   integrationModels?: IntegrationModelControl;
   planUsage?(signal: AbortSignal): Promise<readonly AgentPlanUsage[]>;
+  tokenUsage?(request: TokenUsageRequest, signal: AbortSignal): Promise<TokenUsageReport>;
   nonChatModelPreferences?(): NonChatModelPreferences;
   currentSessionControl?: CurrentSessionControl;
   vscodeControl?: VscodeControl;

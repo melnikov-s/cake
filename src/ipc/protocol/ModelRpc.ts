@@ -16,6 +16,11 @@ import {
 import { PiNonChatModel } from "../../contracts/pi/model-data";
 import { ModelSelection, ModelDirectory } from "../../contracts/models/catalog";
 import { PlanUsage, PlanUsageRequest, PlanUsageSource } from "../../contracts/models/plan-usage";
+import {
+  TokenUsageError,
+  TokenUsageReport,
+  TokenUsageRequest,
+} from "../../contracts/models/token-usage";
 import { ModelCatalogError, ModelResolutionError } from "../../contracts/models/model-errors";
 import {
   ApplicationEncodeError,
@@ -61,6 +66,11 @@ export const ModelRpc = RpcGroup.make(
     error: ModelCatalogError,
   }),
   Rpc.make("planUsage.read", { payload: PlanUsageRequest, success: PlanUsage }),
+  Rpc.make("tokenUsage.read", {
+    payload: TokenUsageRequest,
+    success: TokenUsageReport,
+    error: TokenUsageError,
+  }),
   Rpc.make("modelPresets.list", { success: ModelPresetProjection }),
   Rpc.make("modelPresets.readPrompt", {
     payload: { id: Schema.String.check(Schema.isUUID(4)) },

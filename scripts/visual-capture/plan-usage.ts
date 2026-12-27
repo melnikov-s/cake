@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import type { PlanLimit } from "../../src/integration-sdk";
+import type { PlanLimit, TokenUsageRow } from "../../src/integration-sdk";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
 import { codexAccount, codexUsage, installFakeCodex } from "../../tests/helpers/fakeCodex";
 import { seedAutomationVisualFixture } from "../../tests/fixtures/automations";
 import type { VisualCaptureScenario } from "./scenarios";
 
-const states = ["default", "unavailable"];
+const states = ["default", "unavailable", "tokens"];
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 const fakeCodex = resolve(import.meta.dirname, "../../tests/fixtures/fake-codex.ts");
@@ -42,6 +42,31 @@ const agents = (): { id: string; name: string; limits: PlanLimit[]; failure?: st
   },
 ];
 
+/** Made-up sessions, one for each cost, in projects that Cake knows only by their folder. */
+const tokenUsage = (): TokenUsageRow[] =>
+  Object.entries({
+    storefront: [212.4, 96.18, 41.07, 22.9],
+    "design-system": [88.35, 31.6],
+    "field-notes-for-the-spring-exhibition": [36.72],
+    dotfiles: [1.94, undefined],
+  }).flatMap(([folder, costs]) =>
+    costs.map((costUsd, index) => {
+      const output = Math.round((costUsd ?? 9) * 9_000);
+      return {
+        sessionId: `${folder}-${index}`,
+        model: costUsd === undefined ? "house-model" : "claude-opus-5-6",
+        workingDirectory: `/Users/you/dev/${folder}`,
+        tokens: {
+          input: output,
+          cacheWrite: output * 5,
+          cacheRead: output * 150,
+          output,
+        },
+        ...(costUsd === undefined ? null : { costUsd }),
+      };
+    }),
+  );
+
 export async function seedPlanUsage({ cakeHome }: { cakeHome: string }) {
   const state = join(cakeHome, "state");
   for (const directory of [
@@ -61,6 +86,7 @@ export default {
     ${failure ? `if (asked > 1) throw new Error(${JSON.stringify(failure)});` : ""}
     return ${JSON.stringify(limits)};
   },
+  ${id === "visual-claude" ? `async tokenUsage() { return ${JSON.stringify(tokenUsage())}; },` : ""}
 };
 `;
     await writeFile(join(state, "integrations", `${id}.ts`), source);
@@ -112,6 +138,11 @@ export async function preparePlanUsage(page: Page, state: string) {
     await expect(dialog.getByText("Codex is signed out.")).toBeVisible();
     await expect(dialog.getByRole("link", { name: "Manage usage" })).toBeVisible();
     await expect(dialog.getByText(/^Updated/)).toBeVisible();
+  }
+  if (state === "tokens") {
+    await dialog.getByRole("button", { name: "Tokens", exact: true }).click();
+    await expect(dialog.getByRole("list", { name: "By project" })).toBeVisible();
+    await expect(dialog.getByText("$531.16")).toBeVisible();
   }
   await page.mouse.move(1, 1);
   await page.waitForFunction(() => document.fonts.status === "loaded");

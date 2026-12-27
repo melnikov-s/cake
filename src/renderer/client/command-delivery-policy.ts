@@ -241,6 +241,7 @@ const deliveries = {
   "terminals.open-terminal": "action",
   "terminals.resize-terminal": "routine",
   "terminals.write-terminal": "action",
+  "tokenUsage.read": "read",
   "vscode.acquire": "routine",
   "vscode.get-embedded-editor-state": "read",
   "vscode.install-embedded-editor": "action",

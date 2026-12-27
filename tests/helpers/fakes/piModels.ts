@@ -4,6 +4,7 @@ import {
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
 import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
+import { TokenUsages } from "../../../src/services/integrations/TokenUsages";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { makePiModels as makeModelApi } from "../../../src/services/pi/integration-models";
@@ -44,8 +45,9 @@ export const piModelRegistry = Layer.effect(
 export const withPiModelRegistry = <R, E, I>(layer: Layer.Layer<R | PiModels, E, I>) =>
   // Each fixture must capture its own model overrides, even when composed with a default fake.
   Layer.fresh(piModelRegistry).pipe(
-    // No fixture reads the plan usage of the person who runs the tests.
+    // No fixture reads the plan usage or the transcripts of the person who runs the tests.
     Layer.merge(Layer.mock(PlanUsages, {})),
+    Layer.merge(Layer.mock(TokenUsages, {})),
     Layer.provideMerge(layer),
   );
 

@@ -982,6 +982,40 @@ export interface PlanLimit {
   /** ISO 8601. Leave it out while the provider names no reset. */
   readonly resetsAt?: string;
 }
+/** How many tokens the model processed. The four never overlap. */
+export interface TokenCounts {
+  /** New input: neither read from nor written to the prompt cache. */
+  readonly input: number;
+  readonly cacheWrite: number;
+  readonly cacheRead: number;
+  readonly output: number;
+}
+export interface TokenUsageRequest {
+  /** Milliseconds since the epoch: from `since`, up to but not including `until`. */
+  readonly since: number;
+  readonly until: number;
+  /** Every session that Cake has for your integration. Report only on these. */
+  readonly sessions: readonly SessionBinding[];
+  /** The folders of the user's projects, for an agent that keeps its sessions there. */
+  readonly workingDirectories: readonly string[];
+  readonly signal: AbortSignal;
+}
+/** What one session used of one model in the period. Several rows may have the same session. */
+export interface TokenUsageRow {
+  /** Cake's ID, from the request. */
+  readonly sessionId: string;
+  readonly model: string;
+  readonly tokens: TokenCounts;
+  /**
+   * What the tokens cost at public API prices, in USD. Leave it out if you don't know the price,
+   * and report such tokens in a row of their own. Never use 0 for an unknown price.
+   */
+  readonly costUsd?: number;
+  /** Where the session ran, in case Cake no longer knows. */
+  readonly workingDirectory?: string;
+  /** For work inside a session that Cake didn't start itself, such as your agent's own subagents. */
+  readonly kind?: "subagent" | "side-chat" | "other";
+}
 export interface CakeIntegration extends IntegrationDescriptor {
   /** Creation is explicit; omitted means the integration accepts Cake's new ID as nativeRef. */
   create?(request: {
@@ -1011,6 +1045,14 @@ export interface CakeIntegration extends IntegrationDescriptor {
   planUsage?(request?: {
     readonly signal?: AbortSignal;
   }): Promise<readonly PlanLimit[] | undefined>;
+  /**
+   * The tokens that sessions used, from what your agent has saved. Cake asks when the user or an
+   * agent wants to know, never in the background. Count each response once: a fork or a resumed
+   * session can hold a copy of another session's history. Return numbers and names only, never
+   * text from a conversation. Reading can take a while, so keep it out of Cake's own thread, and
+   * stop when `signal` aborts. Without this method, Cake says that your sessions are missing.
+   */
+  tokenUsage?(request: TokenUsageRequest): Promise<readonly TokenUsageRow[]>;
   /** Its sessions emit `plan-limit`, so messages can wait for the plan's limits. */
   readonly reportsPlanLimits?: boolean;
   dispose?(): Promise<void>;

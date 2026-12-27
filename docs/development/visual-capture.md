@@ -33,6 +33,7 @@ lists: long titles, every state, failures and a second page. Use them to compare
 
 `plan-usage`, and `browser-plan-usage` for the browser app and phones, show the limits of two offline
 integrations and a fake Codex. `unavailable` refreshes them. One integration then fails, and Codex is signed out.
+`tokens` shows where made-up tokens went.
 
 `browser-message-triggers` shows what waits for a time or an event in a chat (`default`, `opened`, a failing
 `check`, one `given-up`, the `dialog`, and in `switch` the question before another model stops background

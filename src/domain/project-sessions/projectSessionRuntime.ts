@@ -73,6 +73,7 @@ import {
 } from "../utility-work/utilityWork";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import type { PlanUsages } from "../../services/integrations/PlanUsages";
+import { TokenUsages } from "../../services/integrations/TokenUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import {
   CakeSessionRuntimes,
@@ -156,6 +157,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   | PiModels
   | IntegrationRegistry
   | PlanUsages
+  | TokenUsages
   | CakeSessionRuntimes
   | ProjectAccess
   | ProjectSessionConfiguration
@@ -210,6 +212,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     | PiModels
     | IntegrationRegistry
     | PlanUsages
+    | TokenUsages
     | CakeSessionRuntimes
     | ProjectAccess
     | ProjectSessionConfiguration
@@ -513,6 +516,11 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       modelPresets,
       integrationModels: makeIntegrationModelControl(run, modelPresets),
       planUsage: (signal) => run(readPlanUsages(), signal),
+      tokenUsage: (request, signal) =>
+        run(
+          Effect.flatMap(TokenUsages, (usages) => usages.read(request)),
+          signal,
+        ),
       // The Subagent default model setting is Cake Chat-only: Project Session subagents
       // resolve an omitted model exactly like session launches (the default preset).
       resolveModelSelection: (selection, caller) =>

@@ -17,6 +17,8 @@ export const longOperations: ReadonlySet<string> = new Set([
   "workspaces.post-process-prompt",
   // Another program, which starts and asks its provider.
   "planUsage.read",
+  // Every saved session.
+  "tokenUsage.read",
   // A person.
   "desktopHost.select",
   "electron.choose-project",
