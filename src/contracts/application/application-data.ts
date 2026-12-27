@@ -1,6 +1,6 @@
 import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
 import { Effect, Schema } from "effect";
-import { ProjectTodoRecommendation, ProjectTodos } from "../projects/project-todos";
+import { ProjectTodo, ProjectTodoRecommendation, ProjectTodos } from "../projects/project-todos";
 import { WidgetAttachment } from "../widgets/widget-attachment";
 import { SessionPluginControls } from "./session-plugin-controls";
 import { ThinkingLevel } from "../models/catalog";
@@ -337,51 +337,46 @@ const RendererApplicationFields = {
   sessionPluginSharedState: boundedArray(SessionPluginSharedState, 2_000),
 };
 
-const CurrentApplicationState = Schema.Struct(RendererApplicationFields).check(
-  Schema.makeFilter(
-    (state) => {
-      const projectPaths = state.projects.map((project) => project.path);
-      const presetIds = state.modelPresets.map((preset) => preset.id);
-      const globalLabelIds = state.globalSessionLabels.map((label) => label.id);
-      const temporaryIds = (state.temporaryModelDefaults ?? []).map((entry) => entry.presetId);
-      return (
-        new Set(projectPaths).size === projectPaths.length &&
-        new Set(presetIds).size === presetIds.length &&
-        new Set(globalLabelIds).size === globalLabelIds.length &&
-        state.projects.every((project) => {
-          const workflow = project.workflow ?? defaultProjectWorkflow();
-          const availableLabelIds = [
-            ...globalLabelIds,
-            ...workflow.labels.map((label) => label.id),
-          ];
-          return (
-            workflow.labels.every((label) => !globalLabelIds.includes(label.id)) &&
-            workflow.assignments.every((assignment) =>
-              assignment.labelIds.every((labelId) => availableLabelIds.includes(labelId)),
-            )
-          );
-        }) &&
-        (state.defaultModelPresetId === undefined ||
-          presetIds.includes(state.defaultModelPresetId)) &&
-        new Set(temporaryIds).size === temporaryIds.length &&
-        temporaryIds.every((id) => presetIds.includes(id)) &&
-        new Set(state.widgetAttachments.map((attachment) => attachment.id)).size ===
-          state.widgetAttachments.length &&
-        new Set(state.sessionPlugins.map((plugin) => `${plugin.sessionId}\u0000${plugin.id}`))
-          .size === state.sessionPlugins.length &&
-        new Set(
-          state.sessionPluginSharedState.map((entry) => `${entry.sessionId}\u0000${entry.key}`),
-        ).size === state.sessionPluginSharedState.length
-      );
-    },
-    {
-      expected: "unique Project, Model Preset, and session-label identities with valid references",
-    },
-  ),
+const rendererState = Schema.Struct(RendererApplicationFields);
+const validApplication = Schema.makeFilter<typeof rendererState.Type>(
+  (state) => {
+    const projectPaths = state.projects.map((project) => project.path);
+    const presetIds = state.modelPresets.map((preset) => preset.id);
+    const globalLabelIds = state.globalSessionLabels.map((label) => label.id);
+    const temporaryIds = (state.temporaryModelDefaults ?? []).map((entry) => entry.presetId);
+    return (
+      new Set(projectPaths).size === projectPaths.length &&
+      new Set(presetIds).size === presetIds.length &&
+      new Set(globalLabelIds).size === globalLabelIds.length &&
+      state.projects.every((project) => {
+        const workflow = project.workflow ?? defaultProjectWorkflow();
+        const availableLabelIds = [...globalLabelIds, ...workflow.labels.map((label) => label.id)];
+        return (
+          workflow.labels.every((label) => !globalLabelIds.includes(label.id)) &&
+          workflow.assignments.every((assignment) =>
+            assignment.labelIds.every((labelId) => availableLabelIds.includes(labelId)),
+          )
+        );
+      }) &&
+      (state.defaultModelPresetId === undefined ||
+        presetIds.includes(state.defaultModelPresetId)) &&
+      new Set(temporaryIds).size === temporaryIds.length &&
+      temporaryIds.every((id) => presetIds.includes(id)) &&
+      new Set(state.widgetAttachments.map((attachment) => attachment.id)).size ===
+        state.widgetAttachments.length &&
+      new Set(state.sessionPlugins.map((plugin) => `${plugin.sessionId}\u0000${plugin.id}`))
+        .size === state.sessionPlugins.length &&
+      new Set(state.sessionPluginSharedState.map((entry) => `${entry.sessionId}\u0000${entry.key}`))
+        .size === state.sessionPluginSharedState.length
+    );
+  },
+  {
+    expected: "unique Project, Model Preset, and session-label identities with valid references",
+  },
 );
 
 /** Broad renderer projection of current main-owned application state. */
-export const RendererApplicationState = CurrentApplicationState;
+export const RendererApplicationState = rendererState.check(validApplication);
 
 export const RendererApplicationProjection = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -389,7 +384,22 @@ export const RendererApplicationProjection = Schema.Struct({
 });
 
 /** Current main-owned Application value. Storage envelope versioning is separate. */
-export const ApplicationState = CurrentApplicationState;
+export const ApplicationState = Schema.Struct({
+  ...RendererApplicationFields,
+  /** Only on disk and in main. Committed with removal, before changing chat memory. */
+  pendingTodoDeletions: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        scope: Schema.NonEmptyString,
+        id: ProjectTodo.fields.id,
+        /** Only retained for creation of the replacement topic. Null means erase. */
+        topicTitle: Schema.NullOr(ProjectTodo.fields.title),
+        delegated: Schema.Array(Schema.NonEmptyString),
+        deletedAt: Schema.Int,
+      }),
+    ),
+  ),
+}).check(validApplication);
 
 export interface ApplicationState extends Schema.Schema.Type<typeof ApplicationState> {}
 export interface RendererApplicationState extends Schema.Schema.Type<

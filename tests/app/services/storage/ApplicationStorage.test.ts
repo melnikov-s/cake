@@ -1,4 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { TestClock } from "effect/testing";
+import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
+import {
+  CHAT_MEMORY_DATABASE,
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../../src/services/storage/ChatMemoryStorage";
 import { DatabaseSync } from "node:sqlite";
 import {
   CAKE_CHAT_TODO_SCOPE,
@@ -1012,6 +1022,140 @@ describe("ApplicationStorage", () => {
       });
     },
   );
+
+  for (const fault of ["removal", "sync", "memory", "acknowledgement"] as const) {
+    it.effect(
+      `recovers a to-do deletion after failed ${fault} without changing the user's choice`,
+      () =>
+        withStorage({}, (storage, fs) =>
+          Effect.gen(function* () {
+            const directory = yield* Effect.acquireRelease(
+              Effect.promise(() => mkdtemp(join(tmpdir(), "delete-todo-"))),
+              (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+            );
+            const sql = (command: string) => {
+              const db = new DatabaseSync(join(directory, CHAT_MEMORY_DATABASE));
+              try {
+                db.exec(command);
+              } finally {
+                db.close();
+              }
+            };
+            const scope = "/project";
+            const chatId = projectChatSessionId(scope);
+            const message = {
+              messageId: "old",
+              role: "user" as const,
+              text: "Original dialogue",
+              createdAt: 1,
+            };
+            const source = { chatId, sessionId: "worker", integration: "pi", title: "Worker" };
+            let failAck = false;
+            let failSync = false;
+            const owner = Layer.merge(
+              makeChatMemoryStorageLive(directory),
+              ApplicationState.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ApplicationStorage, {
+                    ...storage,
+                    sync: () =>
+                      failSync
+                        ? Effect.fail(
+                            new ApplicationWriteError({ stage: "write", message: "failed sync" }),
+                          )
+                        : Effect.void,
+                    save: (state, changes) => {
+                      if (failAck && !state.pendingTodoDeletions) fs.failRename = true;
+                      return storage.save(state, changes);
+                    },
+                  }),
+                ),
+              ),
+            );
+            yield* TestClock.adjust("1 second");
+            const item = yield* Effect.gen(function* () {
+              const state = yield* ApplicationState;
+              const memory = yield* ChatMemoryStorage;
+              yield* state.initialize();
+              yield* upsertProject(scope, "Project");
+              const task = yield* projectTodos.create(scope, {
+                title: "Plan the trip",
+                description: "Book tickets.",
+              });
+              yield* memory.capture({
+                ...source,
+                subject: { _tag: "Todo", chatId, id: task.id },
+                messages: [message],
+              });
+              fs.failRename = fault === "removal";
+              failAck = fault === "acknowledgement";
+              failSync = fault === "sync";
+              if (fault === "memory")
+                sql(
+                  "CREATE TRIGGER stop BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'failed erase'); END;",
+                );
+              const failure = yield* Effect.flip(
+                projectTodos.mutateUser(scope, {
+                  _tag: "Delete",
+                  id: task.id,
+                  expectedRevision: task.revision,
+                  eraseMemories: true,
+                }),
+              );
+              if (fault === "memory") assert.match(failure.message, /failed erase/);
+              if (fault === "sync") assert.match(failure.message, /failed sync/);
+              assert.equal(
+                (yield* projectTodos.list(scope)).items.length,
+                fault === "removal" ? 1 : 0,
+              );
+              assert.equal(
+                (yield* memory.sourceMessages(source.sessionId)).length,
+                fault === "acknowledgement" ? 0 : 1,
+              );
+              return task;
+            }).pipe(Effect.provide(owner, { local: true }));
+            fs.failRename = false;
+            failAck = false;
+            failSync = false;
+            if (fault === "memory") sql("DROP TRIGGER stop");
+            yield* TestClock.adjust("2 seconds");
+            yield* Effect.gen(function* () {
+              const state = yield* ApplicationState;
+              const memory = yield* ChatMemoryStorage;
+              yield* state.initialize();
+              yield* projectTodos.recoverTodoDeletions();
+              if (fault === "removal") {
+                // The erase never committed. The user can edit and choose Keep instead.
+                const changed = yield* projectTodos.update(scope, {
+                  id: item.id,
+                  expectedRevision: item.revision,
+                  title: "Choose a train",
+                });
+                yield* projectTodos.mutateUser(scope, {
+                  _tag: "Delete",
+                  id: item.id,
+                  expectedRevision: changed.revision,
+                  eraseMemories: false,
+                });
+              }
+              assert.deepEqual((yield* projectTodos.list(scope)).items, []);
+              assert.equal((yield* storage.load()).state.pendingTodoDeletions, undefined);
+              yield* memory.capture({
+                ...source,
+                messages: [
+                  message,
+                  { ...message, messageId: "new", createdAt: 2000, text: "Later dialogue" },
+                ],
+              });
+              assert.deepEqual(
+                (yield* memory.sourceMessages(source.sessionId)).map((row) => row.text),
+                fault === "removal" ? [message.text, "Later dialogue"] : ["Later dialogue"],
+              );
+            }).pipe(Effect.provide(owner, { local: true }));
+          }).pipe(Effect.scoped),
+        ),
+    );
+  }
 
   it.effect(
     "round-trips Project Chat to-dos and undelivered user changes, and clears the panel-scoped selection on restart",

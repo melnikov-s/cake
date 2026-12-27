@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { clearCompletedProjectTodoSelection } from "../../utils/project-todo-selection";
 import type { ProjectTodoContextReceipt } from "../../contracts/projects/project-todo-context";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { Clock, DateTime, Effect, Option, Schema } from "effect";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { normalizeSessionTitle } from "../utility-work/utilityWork";
 import {
@@ -301,7 +301,8 @@ const change = Effect.fn("ProjectTodos.change")(function* (
   transition: (
     todos: ProjectTodos,
     current: ApplicationStateValue,
-    archive?: TodoArchive,
+    archive: TodoArchive | undefined,
+    stageDeletion: (intent: PendingTodoDeletion) => void,
   ) => Effect.Effect<ProjectTodos, ProjectError>,
 ) {
   const application = yield* ApplicationState;
@@ -317,7 +318,10 @@ const change = Effect.fn("ProjectTodos.change")(function* (
         const previous = archived.length
           ? { ...active, items: [...active.items, ...archived] }
           : active;
-        const updated = yield* transition(previous, current, application.todoArchive);
+        let deletion: PendingTodoDeletion | undefined;
+        const updated = yield* transition(previous, current, application.todoArchive, (intent) => {
+          deletion = intent;
+        });
         // Check the final batch under the storage lock. Reopening and completing can
         // exchange a slot atomically; retries that reuse an owner need no new slot.
         if (openProjectTodoCount(updated.items) > PROJECT_TODO_OPEN_LIMIT)
@@ -366,10 +370,16 @@ const change = Effect.fn("ProjectTodos.change")(function* (
               items: committed.items.filter((item) => item.state === "open"),
             };
         }
-        return global
-          ? { ...current, cakeChatTodos: todos }
-          : {
+        const state = deletion
+          ? {
               ...current,
+              pendingTodoDeletions: [...(current.pendingTodoDeletions ?? []), deletion],
+            }
+          : current;
+        return global
+          ? { ...state, cakeChatTodos: todos }
+          : {
+              ...state,
               projects: current.projects.map((item) => {
                 if (item.path !== scope) return item;
                 const { todoRecommendation, ...project } = item;
@@ -1044,6 +1054,44 @@ function enqueue(value: ProjectTodos, entry: ProjectTodoUserChange): ProjectTodo
   };
 }
 
+type PendingTodoDeletion = NonNullable<ApplicationStateValue["pendingTodoDeletions"]>[number];
+
+/** application.json is the commit record. Confirm its rename is durable before
+ * erasing dialogue. SQLite retires the UUID once, so an interrupted acknowledgement
+ * can be retried before any history import or background worker starts. */
+export const recoverTodoDeletions = Effect.fn("ProjectTodos.recoverTodoDeletions")(function* () {
+  const application = yield* ApplicationState;
+  if (!application.snapshot().pendingTodoDeletions?.length) return;
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  if (Option.isNone(memory)) return yield* error("Chat memory is unavailable");
+  yield* application
+    .transact((current) =>
+      Effect.gen(function* () {
+        const { pendingTodoDeletions, ...state } = current;
+        if (!pendingTodoDeletions?.length) return current;
+        if (application.sync) yield* application.sync().pipe(mapError);
+        for (const { scope, id, topicTitle, delegated, deletedAt } of pendingTodoDeletions) {
+          const todos = stored(current, scope);
+          // Never apply a stale intent to a restored task.
+          if (
+            todos &&
+            (todos.items.some((item) => item.id === id) ||
+              (yield* archivedItems(scope, todos, [id], application.todoArchive)).length)
+          )
+            continue;
+          const chatId = isCakeChatTodoScope(scope)
+            ? CAKE_CHAT_SESSION_ID
+            : projectChatSessionId(scope);
+          yield* memory.value
+            .deleteTodo(chatId, id, topicTitle === null, topicTitle ?? "", delegated, deletedAt)
+            .pipe(mapError);
+        }
+        return state;
+      }),
+    )
+    .pipe(mapError);
+});
+
 /** Storage mutations. The renderer RPC routes human Done through projectTodoUserCompletion
  * before reaching this commit path; automatic session completion never calls that workflow. */
 export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
@@ -1058,31 +1106,28 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
     const familyState = Option.isSome(families)
       ? yield* families.value.state().pipe(mapError)
       : undefined;
-    const chatId = isCakeChatTodoScope(scope) ? CAKE_CHAT_SESSION_ID : projectChatSessionId(scope);
-    yield* change(scope, [input.id], (value) =>
+    yield* change(scope, [input.id], (value, _state, _archive, stageDeletion) =>
       Effect.gen(function* () {
         const item = value.items.find(({ id }) => id === input.id);
         if (!item) return yield* error("Unknown to-do in this list");
         if (item.revision !== input.expectedRevision) return yield* conflict(item, input);
-        yield* memory.value
-          .deleteTodo(
-            chatId,
-            item.id,
-            input.eraseMemories,
-            item.title,
-            item.associations.flatMap((link) => {
-              if (link.kind === "subagent")
-                return [subagentLink(link.parentSessionId, link.handleId)];
-              if (
-                link.kind === "session" &&
-                familyState &&
-                sessionPurpose(familyState, link.sessionId) === "delegated"
-              )
-                return [link.sessionId];
-              return [];
-            }),
-          )
-          .pipe(mapError);
+        stageDeletion({
+          scope,
+          id: item.id,
+          topicTitle: input.eraseMemories ? null : item.title,
+          deletedAt: yield* Clock.currentTimeMillis,
+          delegated: item.associations.flatMap((link) => {
+            if (link.kind === "subagent")
+              return [subagentLink(link.parentSessionId, link.handleId)];
+            if (
+              link.kind === "session" &&
+              familyState &&
+              sessionPurpose(familyState, link.sessionId) === "delegated"
+            )
+              return [link.sessionId];
+            return [];
+          }),
+        });
         const pending = value.pending.filter((entry) =>
           entry._tag === "Selection"
             ? entry.selectedId !== item.id
@@ -1101,6 +1146,11 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
           }),
         };
       }),
+    );
+    yield* recoverTodoDeletions().pipe(
+      Effect.mapError((cause) =>
+        error(`To-do removed. Chat memory cleanup will retry on restart: ${cause.message}`),
+      ),
     );
     return yield* list(scope);
   }
