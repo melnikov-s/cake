@@ -10,8 +10,12 @@ export const openSettings = ({ user }: RunningCake) =>
 export const openCakeChat = ({ user }: RunningCake) =>
   user.click(rail().getByRole("button", { name: "Open Cake Chat" }));
 
-export const openProjectChat = async ({ user }: RunningCake, project = "project") =>
-  user.click(await rail().findByRole("button", { name: `Open Project Chat for ${project}` }));
+export async function openProjectChat({ user }: RunningCake, project = "project") {
+  const button = () => rail().getByRole("button", { name: `Open Project Chat for ${project}` });
+  // Cake can draw the rail again while it starts, so the button found first may be gone.
+  await waitFor(button);
+  await user.click(button());
+}
 
 /** Starts an unsent session through the picker in the rail. */
 export async function newSession({ user }: RunningCake, project = "project") {
@@ -28,6 +32,8 @@ async function showWorkspace({ user }: RunningCake, name: RegExp) {
     await user.click(screen.getByRole("button", { name: "Open Workspace" }));
   // One button for every width, of which CSS shows one.
   const tab = () => workspace().getAllByRole("button", { name })[0]!;
+  // My Sessions has a tab only once Cake has found such a session.
+  await waitFor(tab);
   if (tab().getAttribute("aria-pressed") !== "true") await user.click(tab());
   await waitFor(() => {
     if (tab().getAttribute("aria-pressed") !== "true") throw new Error(`${name} did not open`);
@@ -37,6 +43,7 @@ async function showWorkspace({ user }: RunningCake, name: RegExp) {
 export const showTodos = (cake: RunningCake) => showWorkspace(cake, /^To-dos\b/);
 export const showSessions = (cake: RunningCake) =>
   showWorkspace(cake, /^(?:Project|All) Sessions,/);
+export const showMySessions = (cake: RunningCake) => showWorkspace(cake, /^My Sessions,/);
 
 /** Picks a model in an open model picker. It lists hundreds, so search first as a user does. */
 export async function chooseModel({ user }: RunningCake, name: string) {

@@ -197,8 +197,9 @@ export async function startCake(data: CakeData = {}) {
     /** What Cake would load at its next start. */
     savedState: () => inStorage((service) => service.load()).then(({ state }) => state),
     /** Quits Cake as the user does, then starts it again on the same files. */
-    async restart() {
+    async restart(whileClosed?: () => Promise<void>) {
       await close?.();
+      await whileClosed?.();
       await open();
     },
   };
