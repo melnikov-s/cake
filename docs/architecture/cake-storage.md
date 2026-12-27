@@ -190,6 +190,14 @@ the chat's ID, never the source's.
 - Compaction is a new session with a fresh baseline and the user's message as it is, without a model
   call. `sessionEnd` decides it when a message is about to run: another model or integration, an
   expired prompt cache, or the Active context limit. Another reasoning level keeps the session.
+- The baseline ends with the latest messages of the chat, about 2,000 tokens at four characters each.
+  `latestMessages.ts` takes whole messages from chat memory, newest first, and shortens the one that
+  no longer fits: its start, its end and its ID for `memory.read`. The user's last message always
+  comes along, with up to 1,000 tokens more. Messages between agents, unmerged and merged side chats,
+  and turns that the new session is about to get are left out. A side chat gets only its own.
+- Memory saves a quoted reply as a reference to its attachment. The baseline reads the quote through
+  the chat's own `attachments.read` and shortens it. `latest-messages-text.ts` indents what was said,
+  as `memory-result-text.ts` does.
 - The old session ends with its background work. `workStoppedBy` says what a switch would stop.
   `sessionChats.applyConfiguration` and `setModel`, which only the user's own choice calls, return
   that and change nothing until they are repeated with `stopWork`. `switchModel`, for triggers and

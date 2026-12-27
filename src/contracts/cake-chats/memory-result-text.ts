@@ -27,7 +27,7 @@ type Sender = Pick<MemoryMessage | MemoryAgentMessage, "id" | "at" | "chat"> &
   (Pick<MemoryMessage, "role"> | Pick<MemoryAgentMessage, "role" | "from" | "to">) & {
     readonly repeats?: number;
   };
-function senderLine(message: Sender) {
+export function senderLine(message: Sender) {
   const other =
     message.role === "agent"
       ? message.from
@@ -62,7 +62,7 @@ function searchText(result: MemorySearchResult) {
   ].join("\n");
 }
 
-const indented = (text: string) => text.replace(/^/gm, "  ");
+export const indented = (text: string) => text.replace(/^/gm, "  ");
 
 function messageLines(message: MemoryMessage | MemoryAgentMessage, alone: boolean) {
   const { turnId, ref, text, totalChars } = message;

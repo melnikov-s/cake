@@ -188,6 +188,14 @@ export class ChatMemoryStorage extends Context.Service<
       readonly before?: string;
       readonly limit: number;
     }) => Result<ChatRecordPage>;
+    /** The end of the chat's own conversation, newest first. Side chats have one of their own, and
+     * a merged one does not become part of this. */
+    readonly latestMessages: (input: {
+      readonly scope: ChatScope;
+      readonly role?: ChatMessage["role"];
+      readonly exceptTurnIds: readonly string[];
+      readonly limit: number;
+    }) => Result<readonly ChatMessage[]>;
     /** Best match first. */
     readonly searchAgentMessages: (input: MemoryTextSearch) => Result<readonly AgentMessageMatch[]>;
     readonly agentMessage: (id: number, sideChatId?: string) => Result<AgentMessage | undefined>;
@@ -952,6 +960,24 @@ function makeOperations(db: DatabaseSync) {
           : null),
       };
     },
+    latestMessages: ({
+      scope,
+      role,
+      exceptTurnIds,
+      limit,
+    }: Parameters<ChatMemoryStorage["Service"]["latestMessages"]>[0]): readonly ChatMessage[] =>
+      all(
+        `SELECT ${messageColumns} FROM messages m
+         WHERE m.chat_id = ? AND m.side_chat_id IS ? AND m.merged_at IS NULL
+           AND (? IS NULL OR m.role = ?)
+           AND (m.turn_id IS NULL OR m.turn_id NOT IN (SELECT value FROM json_each(?)))
+         ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
+        ...inScope(scope),
+        role ?? null,
+        role ?? null,
+        JSON.stringify(exceptTurnIds),
+        limit,
+      ).map((row) => decodeMessage(row)),
     searchAgentMessages({
       scope,
       query,
@@ -1302,6 +1328,7 @@ export const makeChatMemoryStorageLive = (
         subjectsDiscussed: effect("subjectsDiscussed"),
         search: effect("search"),
         subjectMessages: effect("subjectMessages"),
+        latestMessages: effect("latestMessages"),
         saveAgentMessages: effect("saveAgentMessages"),
         subjectRecords: effect("subjectRecords"),
         searchAgentMessages: effect("searchAgentMessages"),

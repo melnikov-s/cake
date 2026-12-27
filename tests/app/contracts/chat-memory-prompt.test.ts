@@ -44,6 +44,16 @@ describe("chat memory prompt", () => {
       "Read its latest messages with memory.read {subjectId} before answering.",
     );
   });
+  it("sends a vague message to the latest messages first, if the session has them", () => {
+    const text = chatMemoryBaseline({
+      clock,
+      openTodos: [],
+      recent: [topic],
+      latest: "m1 user, today\n  Hello",
+    });
+    expect(text).toMatch(/check the latest messages below first[\s\S]*handled[\s\S]*\n {2}Hello$/);
+    expect(text).not.toContain("probably refers to the first item");
+  });
   it("names the pick of a Project Chat, or says that it has none", () => {
     const text = (currentPick?: string | null) =>
       chatMemoryBaseline({

@@ -1,4 +1,5 @@
 import type { Attachment, UiPart } from "../contracts/conversations/session-contract";
+import { messageReplyAttachmentName } from "../contracts/conversations/task-input";
 
 type Annotations = Extract<Attachment, { kind: "annotation" }>["annotations"];
 type AttachedPart = Extract<UiPart, { kind: "annotation" | "attachment" }>;
@@ -23,6 +24,21 @@ const attachmentLines = (item: Attachment): readonly string[] => {
  * of everything else. */
 export const attachmentSummary = (attachments: readonly Attachment[]) =>
   attachments.flatMap(attachmentLines).join("\n");
+
+const [beforeReply = "", afterReply = ""] = attachedLine(messageReplyAttachmentName, "\0").split(
+  "\0",
+);
+/** The quoted message among the attachments of a summary, and what else was attached. */
+export function replyAttachment(summary = "") {
+  const lines = summary.split("\n");
+  const reply = lines.find((line) => line.startsWith(beforeReply) && line.endsWith(afterReply));
+  return reply === undefined
+    ? undefined
+    : {
+        reference: reply.slice(beforeReply.length, -afterReply.length),
+        others: lines.filter((line) => line !== reply).join("\n"),
+      };
+}
 
 /** The same for one row of a transcript. */
 export const attachedPartSummary = (part: AttachedPart) =>

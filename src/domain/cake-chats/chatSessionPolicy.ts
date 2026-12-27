@@ -81,6 +81,6 @@ export const compactionNotice = ({ sessionId, reason }: ChatSource): UiPart | un
         id: `chat-compaction:${sessionId}`,
         tone: "info",
         title: "Context compacted",
-        detail: `${endings[reason]} The agent starts fresh from your to-dos and recent subjects, and can look up earlier messages.`,
+        detail: `${endings[reason]} The agent starts fresh from your to-dos, recent subjects and the latest messages, and can look up earlier ones.`,
       }
     : undefined;

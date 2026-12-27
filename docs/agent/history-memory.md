@@ -9,6 +9,8 @@ A to-do's dialogue is shared: the project's chat also sees what global Cake Chat
 
 ## Finding and reading
 
+After a compaction your instructions end with the latest messages of the conversation. Check those before you search.
+
 - `memory.search {query, roles?, subjectId?, project?, on? | from?, to?}` finds messages by their words, best match first, one line each. `"exact phrase"` and `+word` must match, `-word` must not, `begin*` matches how words start. `roles: ["user"]` finds only the user's words. No match is not proof of absence; try other words.
 - `memory.read {messageId}` opens one message in full, also after its session is gone, with the `ref` to link it. Open only what you need.
 - `memory.read {subjectId, before?}` starts with the latest messages, including what the agent said between tool calls or before it was stopped. Long messages are cut. `attached` has the user's comments on selected text and the names of what they attached; `attachments.read` opens an attachment that has a reference. Page with `before` until it is absent before you claim that something was never said.

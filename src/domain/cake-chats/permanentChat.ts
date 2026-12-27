@@ -150,7 +150,11 @@ export interface PermanentChatOptions {
   readonly chat: PermanentChat;
   readonly options: CakeSessionRuntimeAcquireOptions;
   /** The complete text Cake adds to the system prompt of a session that starts now. */
-  readonly compose: (configuration: ChatConfiguration) => Effect.Effect<string, unknown>;
+  readonly compose: (
+    configuration: ChatConfiguration,
+    /** Turns whose messages the session is about to get, so they are not earlier ones. */
+    unfinishedTurnIds: readonly string[],
+  ) => Effect.Effect<string, unknown>;
   /** The parts of that text that can change while the session lives. */
   readonly guidance: Effect.Effect<ChatGuidance, unknown>;
   /** The user's prompts and skills, which the chat offers before it has a session. */
@@ -686,12 +690,19 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
 
   /** Compaction, and also the first session: a fresh baseline and nothing of the old context. */
-  const start = Effect.fn("PermanentChat.start")(function* (reason: ChatSource["reason"]) {
+  const start = Effect.fn("PermanentChat.start")(function* (
+    reason: ChatSource["reason"],
+    next?: string,
+  ) {
     const configuration = configurationNow();
     if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
     const told = yield* guidance;
     const setup = {
-      instructions: yield* compose(configuration),
+      instructions: yield* compose(configuration, [
+        ...running.keys(),
+        ...queue.map(({ turnId }) => turnId),
+        ...(next === undefined ? [] : [next]),
+      ]),
       guidance: told,
       configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
     };
@@ -775,8 +786,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
 
   /** Makes sure the session that gets the next message is the right one for it. */
-  const prepare = Effect.fn("PermanentChat.prepare")(function* () {
-    if (!current) return yield* start("first");
+  const prepare = Effect.fn("PermanentChat.prepare")(function* (turnId: string) {
+    if (!current) return yield* start("first", turnId);
     const before = yield* current.handle.snapshot();
     const started = current.setup?.configuration;
     const reason = sessionEnd({
@@ -786,7 +797,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       configuredLimit: configuredLimit(),
       now: yield* now,
     });
-    if (reason) yield* start(reason);
+    if (reason) yield* start(reason, turnId);
   });
 
   const notes = Effect.fn("PermanentChat.notes")(function* () {
@@ -978,7 +989,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* publish;
   });
   const begin = Effect.fn("PermanentChat.begin")(function* (item: IntegrationInput) {
-    if (!(yield* hasReceived(item.turnId))) yield* prepare();
+    if (!(yield* hasReceived(item.turnId))) yield* prepare(item.turnId);
     yield* give(item, false);
   });
 

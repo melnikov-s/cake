@@ -17,8 +17,11 @@ import { DictationContext } from "./context/DictationContext";
 import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
-import { messageReplyContext, messageReplyQuote } from "../lib/message-reply-context";
-import { messageReplyAttachmentName } from "../../contracts/conversations/task-input";
+import { messageReplyContext } from "../lib/message-reply-context";
+import {
+  messageReplyAttachmentName,
+  messageReplyQuote,
+} from "../../contracts/conversations/task-input";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { messageReferencesInText } from "../../contracts/conversations/message-reference-forwarding";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";

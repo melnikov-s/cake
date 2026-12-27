@@ -17,6 +17,7 @@ it.concurrent.each([
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
   ["plan-limit", "goes on with GPT at Claude's plan limit, and back after the reset"],
   ["chatgpt-limit", "repeats what ChatGPT refused, and says what it gave up on, once"],
+  ["latest messages", "gives each new session the end of the conversation, whatever started it"],
   ["model-switch", "asks before a switch by hand ends the work of the old model"],
   ["slow-claude", "waits for a slow Claude start, and never sends a message that failed"],
   ["attachments on Pi", "remembers comments and attachments, also without text"],

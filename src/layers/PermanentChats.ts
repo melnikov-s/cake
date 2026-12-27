@@ -1,4 +1,4 @@
-import { Effect, Equal, Hash, Layer, RcMap, Scope, Stream } from "effect";
+import { Effect, Equal, Hash, Layer, Option, RcMap, Schema, Scope, Stream } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -24,6 +24,7 @@ import {
   type PermanentChat,
 } from "../domain/cake-chats/chatTranscript";
 import { importDurableChat } from "../domain/cake-chats/importDurableChats";
+import { latestMessages } from "../domain/cake-chats/latestMessages";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
 import { promptCommands } from "../domain/projects/promptCommands";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
@@ -117,6 +118,24 @@ const guidanceNow = Effect.fn("PermanentChats.guidanceNow")(function* (
   };
 });
 
+const decodeAttachedText = Schema.decodeUnknownOption(
+  Schema.Struct({ kind: Schema.Literal("text"), text: Schema.String }),
+);
+/** Reads as the chat's agent may, so a new session gets nothing that `attachments.read` refuses. */
+const readAttachedText =
+  ({ attachmentReferenceControl }: CakeSessionRuntimeAcquireOptions["runtime"]) =>
+  (reference: string) =>
+    Effect.tryPromise(async (signal) =>
+      attachmentReferenceControl?.read({ reference, limit: 48_000 }, signal),
+    ).pipe(
+      Effect.map((content) => Option.getOrUndefined(decodeAttachedText(content))?.text),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read what a message replied to", cause).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+
 /**
  * Everything Cake tells a chat's session, composed once when the session starts. Pi and Claude
  * get the same text, and it never changes while the session lives.
@@ -126,6 +145,7 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
   { runtime }: CakeSessionRuntimeAcquireOptions,
   operations: CakeOperationRegistry,
   configuration: ChatConfiguration,
+  unfinishedTurnIds: readonly string[],
 ) {
   const sideChat = scope.sideChatId === undefined ? undefined : "side-chat";
   const [documentation, skills, preset, personal] = yield* Effect.all([
@@ -138,6 +158,13 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
   ]);
   const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const clock = { now, timeZone };
+  const latest = yield* latestMessages({
+    scope,
+    clock,
+    exceptTurnIds: unfinishedTurnIds,
+    readAttachment: readAttachedText(runtime),
+  });
   const instructions = [
     coordinatorSystemPrompt(
       runtime.cakeChatPreferences?.().instructions ?? "",
@@ -151,7 +178,11 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
     skillLines(skills),
     scope.chatId === CAKE_CHAT_SESSION_ID || sideChat ? "" : PROJECT_VOICE_INSTRUCTIONS,
     chatMemoryInstructions(scope.chatId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat"),
-    chatMemoryBaseline({ clock: { now, timeZone }, ...(yield* baselineSubjects(scope)) }),
+    chatMemoryBaseline({
+      clock,
+      ...(yield* baselineSubjects(scope)),
+      ...(latest ? { latest } : null),
+    }),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -303,13 +334,14 @@ export const PermanentChatsLive = Layer.effect(
                     Effect.provideService(PiAgentResources, resources),
                   ),
                   guidance: guidanceNow(chat, options),
-                  compose: (configuration) =>
+                  compose: (configuration, unfinishedTurnIds) =>
                     provided(
                       composeInstructions(
                         chat,
                         options,
                         registry(configuration.integration),
                         configuration,
+                        unfinishedTurnIds,
                       ),
                     ),
                 })
