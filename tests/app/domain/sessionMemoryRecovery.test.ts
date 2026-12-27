@@ -152,6 +152,78 @@ it.effect(
     }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 );
 
+for (const integration of ["cake.claude", "cake.antigravity"]) {
+  it.effect(`reads ${integration} originals once per local revision, never per display page`, () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const path = join(directory, "fixture.jsonl");
+      yield* fs.writeFileString(path, "first");
+      const cards = yield* SessionCardStorage.pipe(
+        Effect.provide(makeSessionCardStorageLive(directory)),
+      );
+      let reads = 0;
+      let pages = 0;
+      let present = true;
+      const registry = makeIntegrationRegistry({
+        id: integration,
+        name: "Fixture",
+        async open() {
+          throw new Error("No live session");
+        },
+        history: {
+          async transcriptFile() {
+            return present ? path : undefined;
+          },
+          async inspect() {
+            reads++;
+            return {
+              streaming: false,
+              messages: [{ id: "first", role: "user", text: `Revision ${reads}` }],
+              cursor: "display-only",
+            };
+          },
+          async page() {
+            pages++;
+            throw new Error("Display history only");
+          },
+        },
+      });
+      const collect = (prior?: Parameters<typeof integrationHistoryPages>[1]) =>
+        integrationHistoryPages(
+          {
+            integration,
+            sessionId: "source",
+            nativeRef: "native",
+            workingDirectory: directory,
+            sessionDirectory: directory,
+            createdAt: 10,
+          },
+          prior,
+        ).pipe(
+          Stream.provideService(IntegrationRegistry, registry),
+          Stream.provideService(SessionCardStorage, cards),
+          Stream.runCollect,
+        );
+      const [first] = yield* collect();
+      assert.ok(first);
+      assert.equal(first.health.status, "verified");
+      assert.deepEqual(yield* collect(first.health), []);
+      assert.equal(reads, 1);
+      yield* fs.writeFileString(path, "revised");
+      const [next] = yield* collect(first.health);
+      assert.ok(next);
+      assert.equal(next.entries[0]?.text, "Revision 2");
+      assert.deepEqual(yield* collect(next.health), []);
+      present = false;
+      const [missing] = yield* collect(next.health);
+      assert.equal(missing?.health.status, "gap");
+      assert.equal(reads, 2);
+      assert.equal(pages, 0);
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+  );
+}
+
 it.effect(
   "an idle catalog initiates no more recovery, then a settled session wakes just that source",
   () =>

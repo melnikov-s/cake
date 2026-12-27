@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { Effect, Option, Schema, Stream } from "effect";
 import { ChatMemoryError } from "../../contracts/cake-chats/chat-memory";
 import { inputCardId } from "../../contracts/conversations/session-card";
@@ -12,6 +13,7 @@ import { IntegrationRegistry } from "./IntegrationRegistry";
 const checkpoint = Schema.fromJsonString(
   Schema.Struct({
     head: Schema.String,
+    revision: Schema.optionalKey(Schema.String),
     cursor: Schema.optionalKey(Schema.String),
     offset: Schema.Int,
   }),
@@ -34,11 +36,44 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
           operation: "backfill",
           message: "Saved history unavailable",
         });
+      const saved = Option.getOrUndefined(
+        Schema.decodeUnknownOption(checkpoint)(prior?.checkpoint),
+      );
+      // Both local adapters expose the complete original messages from inspect(). Only
+      // their display parts are paginated, and asking for each page reloads the whole file.
+      const local = row.integration === "cake.claude" || row.integration === "cake.antigravity";
+      const revision = local
+        ? yield* Effect.tryPromise(async () => {
+            const path = await history.transcriptFile?.(binding, row.workingDirectory);
+            if (!path) return undefined;
+            const { dev, ino, size, ctimeNs, mtimeNs } = await stat(path, { bigint: true });
+            return createHash("sha256")
+              .update(`${dev}:${ino}:${size}:${ctimeNs}:${mtimeNs}`)
+              .update(
+                JSON.stringify([
+                  row.nativeRef,
+                  row.modifiedAt,
+                  row.fork?.through,
+                  [...cards.keys()],
+                ]),
+              )
+              .digest("hex");
+          })
+        : undefined;
+      if (local && !revision)
+        return Stream.succeed<HistoryPage>({
+          first: false,
+          entries: [],
+          health: {
+            status: "gap",
+            fingerprint: prior?.fingerprint ?? "",
+            checkpoint: prior?.checkpoint ?? "",
+          },
+        });
+      if (revision && prior?.status === "verified" && saved?.revision === revision)
+        return Stream.empty;
       async function* pages(resuming: boolean): AsyncGenerator<HistoryPage> {
         if (!history) return;
-        const saved = Option.getOrUndefined(
-          Schema.decodeUnknownOption(checkpoint)(prior?.checkpoint),
-        );
         let cursor: string | undefined;
         let head = "";
         let fingerprint = "";
@@ -64,9 +99,17 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
                 cards.get(inputCardId(entry.turnId))?.kind === "input"
               ),
           );
-          const next = through < 0 ? snapshot.cursor : undefined;
+          const next = !local && through < 0 ? snapshot.cursor : undefined;
           const incomplete =
-            snapshot.streaming || (next !== undefined && (!history.page || seen.has(next)));
+            snapshot.streaming ||
+            (next !== undefined && (!history.page || seen.has(next))) ||
+            (local &&
+              snapshot.parts?.some(
+                (part) =>
+                  part.kind === "notice" &&
+                  (part.id.endsWith("-transcript-unreadable") ||
+                    part.id.endsWith("-transcript-missing")),
+              ));
           if (first) {
             head = createHash("sha256")
               .update(JSON.stringify([row.nativeRef, next, entries]))
@@ -106,6 +149,7 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
               health: {
                 checkpoint: JSON.stringify({
                   head,
+                  revision,
                   cursor: last ? next : cursor,
                   offset: last ? 0 : end,
                 }),
@@ -130,7 +174,7 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
       async function* changedPages() {
         // The adapter owns its cursors. A matching newest page alone says nothing about
         // an older page. Compare the full bounded stream before replaying an existing index.
-        if (prior?.status === "verified") {
+        if (!local && prior?.status === "verified") {
           let last: HistoryPage | undefined;
           for await (const page of pages(true)) last = page;
           if (
