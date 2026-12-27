@@ -4,7 +4,7 @@
 
 projects.list: registered roots and projectChatId. app.state: viewed context. Selection/worktree is not project-root identity; refresh live facts rather than trusting memory.
 sessions.send: use projectChatId directly; no checkout inspection, hashing or AGENTS discovery. `projects.info` also supplies it before the first chat visit.
-sessions.open: navigation requires the user's permission. If unavailable, offer the titled `sessions.info` deepLink; do not change that permission. [Routing and receipts](session-discovery.md).
+sessions.open: navigation requires the user's permission. If unavailable, offer a titled `cake://session/<id>` link; do not change that permission. [Routing and receipts](session-discovery.md).
 
 `sessions.review {sessionId, scope: "branch"}`: open Semantic Review directly in the invoking Cake window, without changing which conversation is selected. Pass the exact ID of a saved, non-resolved Project Session. Uses the same window-local permission as `sessions.open`. Users can also right-click the Project Session row and choose **Review branch**. The overview shows a change flow only when Review Chat can explain a useful relationship using the reviewed patch. Select a step to inspect its changed declaration. The changed files and Review Chat remain available when no flow is shown.
 

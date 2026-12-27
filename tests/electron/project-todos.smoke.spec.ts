@@ -320,12 +320,12 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await expect(
       page.getByRole("button", { name: "To-do: Implement startup improvement", exact: true }),
     ).toHaveCount(1);
-    expect(latestToolResult()).toContain('"committed": true');
+    expect(latestToolResult()).toContain('"committed":true');
     await send("LINK_SOURCE");
     // The seeded row already carries this exact link, so the update commits without a new
     // revision.
-    expect(latestToolResult()).toContain('"committed": true');
-    expect(latestToolResult()).toContain('"revision": 0');
+    expect(latestToolResult()).toContain('"committed":true');
+    expect(latestToolResult()).toContain('"revision":0');
     const panel = await showTodos(page);
     const toggle = panel.getByRole("button", { name: /^To-dos\b/ });
     await expect(toggle).toHaveAccessibleName("To-dos 3");
@@ -458,8 +458,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     ).data.projects[0].todos.sequence;
     await send("RESOLVE_LINKED");
     const resolveReceipt = latestToolResult();
-    expect(resolveReceipt).toContain('"resolved": true');
-    expect(resolveReceipt).toContain('"sessionCount": 1');
+    expect(resolveReceipt).toContain('"resolved":true');
+    expect(resolveReceipt).toContain('"sessionCount":1');
     const done = panel.getByRole("button", { name: "Show completed" });
     if (await done.isVisible()) await done.click();
     await expect(panel.getByRole("button", { name: "Reopen: Compaction follow-up" })).toBeVisible();

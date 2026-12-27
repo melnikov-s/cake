@@ -55,7 +55,8 @@ export function createMessageOperations(
       outputSchema: MessageReadResult,
       truncateResultText: false,
       examples: [{ input: { ref: exampleRef, maxChars: 4_000 } }],
-      result: "Exact source metadata, bounded text, totalChars, offset, nextOffset and truncated.",
+      result:
+        "Exact source metadata, bounded text, totalChars, offset, nextOffset and truncated. inputRefs and hasImages appear only if the message has some.",
       execute: (input, context) =>
         control.read(Schema.decodeUnknownSync(MessageReadInput)(input), context.signal),
     },

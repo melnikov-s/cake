@@ -10,7 +10,7 @@ Requested file deliverables remain files, not decorative HTML. Ordinary plans/re
 
 ## Sources and existing artifacts
 
-The system prompt lists every Cake link form; results return them as deepLink or ref. Any other cake:// link shows only its label. Reports: exact original ref labeled "Full agent response"; never internal reminder/private Pi ID.
+The system prompt lists every Cake link form. Build a link from its form and the ID in a result; message refs are links already. Any other cake:// link shows only its label. Reports: exact original ref labeled "Full agent response"; never internal reminder/private Pi ID.
 Subagent links use the public parent/handle and exact original message when available. If only a public conversation ref exists, use it without inventing a message.
 messages.present explicitly shows a source without rereading; source expansion is not model inspection. Incoming report cards need no recap or relay.
 artifacts.present shows existing content; do not regenerate it. Presentation is not inspection.

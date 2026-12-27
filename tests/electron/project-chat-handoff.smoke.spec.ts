@@ -35,6 +35,8 @@ for (const timing of ["next-user", "timer"] as const)
     await mkdir(join(cakeHome, "pi"));
     const requests: ModelRequest[] = [];
     const receipts: Array<Record<string, unknown>> = [];
+    /** A result does not repeat which command it answers. */
+    let called = "";
     const ids = new Map<string, string>();
     const steps = new Map<string, number>();
     const server = createServer(async (request, response) => {
@@ -49,7 +51,7 @@ for (const timing of ["next-user", "timer"] as const)
       const latest = parsed.messages.at(-1);
       if (!summary && latest?.role === "tool") {
         const result = JSON.parse(String(latest.content));
-        receipts.push(result);
+        receipts.push({ ...result, command: called });
         if (result.project?.projectChatId) {
           ids.set(result.project.path, result.project.projectChatId);
         }
@@ -96,6 +98,7 @@ for (const timing of ["next-user", "timer"] as const)
                 ? "Immediate handoff processed."
                 : "Retained handoff processed.";
       response.writeHead(200, { "content-type": "text/event-stream" });
+      if (invocation) called = invocation.command;
       response.end(
         chunk(
           invocation
@@ -210,12 +213,10 @@ for (const timing of ["next-user", "timer"] as const)
       const passiveId = ids.get(passiveProject) ?? "";
       expect(passiveId).toMatch(/^project-chat:[a-f0-9]{64}$/);
       expect(receipts.find((receipt) => receipt.command === "sessions.send")).toMatchObject({
-        ok: true,
         status: "deferred",
         transcriptDelivery: "pending",
-        execution: "not-requested",
-        expectsResponse: false,
-        target: { sessionId: passiveId, workspacePath: passiveProject },
+        resultDelivery: "ignore",
+        target: { sessionId: passiveId },
       });
       if (timing === "next-user") {
         expect(receipts.find((receipt) => receipt.command === "sessions.open")).toMatchObject({
@@ -333,10 +334,8 @@ for (const timing of ["next-user", "timer"] as const)
       expect(
         receipts.filter((receipt) => receipt.command === "sessions.send").at(-1),
       ).toMatchObject({
-        ok: true,
         status: "accepted",
         transcriptDelivery: "unverified",
-        execution: "unverified",
         target: { sessionId: promptId },
       });
       expect(

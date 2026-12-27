@@ -21,8 +21,8 @@ Canceled inputs do not rearm delivery; already admitted inputs cannot be unsent.
 
 ## Receipts
 
-ok:true means acceptance, not communication or execution. deferred + transcriptDelivery:pending means retained FYI. Immediate admission can still report transcriptDelivery/execution:unverified.
-A FYI becomes accepted when Pi admits the carrying input, not when a storage marker settles. execution:not-requested means context, not assignment. Verify transcript visibility and actual effects separately.
+status accepted or queued means acceptance, not communication or execution. deferred + transcriptDelivery:pending means retained FYI. Immediate admission can still report transcriptDelivery:unverified. A failed send has ok:false and error, or fails the call.
+A FYI becomes accepted when Pi admits the carrying input, not when a storage marker settles. It is context, not assignment. Verify transcript visibility and actual effects separately.
 
 ## Private workers
 

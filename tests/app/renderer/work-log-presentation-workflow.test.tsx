@@ -185,6 +185,29 @@ describe("Work-log presentation workflow", () => {
     },
   );
 
+  it.each([
+    ["compact", undefined],
+    ["saved by an older version", 2],
+  ])("shows a %s Cake result with one field per line", async (_label, indentation) => {
+    const receipt = { committed: true, revision: 4 };
+    using fixture = renderWorkLog([
+      {
+        id: "todo-update",
+        kind: "tool",
+        name: "cake",
+        command: "todos.update",
+        input: JSON.stringify({ command: "todos.update", input: {} }),
+        output: JSON.stringify(receipt, null, indentation),
+        state: "success",
+      },
+    ]);
+    await fixture.user.click(workLog().summary);
+    await fixture.user.click(screen.getByRole("button", { name: /^todos\.update/ }));
+    const details = document.querySelector("[data-slot=tool-details]");
+    // The renderer puts each line in its own element.
+    expect(details?.textContent).toContain(JSON.stringify(receipt, null, 2).replaceAll("\n", ""));
+  });
+
   it("discloses compacted history separately from current work without treating that history as running", async () => {
     const historical = { ...readFile("historical"), origin: "compacted" as const };
     using fixture = renderWorkLog([historical, readFile("current", "running")], {

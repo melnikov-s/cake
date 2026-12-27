@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { Predicate } from "effect";
 import { observer } from "r-state-tree/react";
 import type {
   NestedToolCall,
@@ -35,6 +36,14 @@ function selectingText(event: MouseEvent<HTMLElement>) {
     (event.currentTarget.contains(selection.anchorNode) ||
       event.currentTarget.contains(selection.focusNode))
   );
+}
+
+/** Agents get Cake's results without indentation, which people need to read them. */
+function indentedJson(value: string) {
+  const parsed = parseToolInput(value);
+  return Predicate.isObject(parsed) || Array.isArray(parsed)
+    ? JSON.stringify(parsed, null, 2)
+    : value;
 }
 
 function toolCode(value: string, className: string, streaming: boolean) {
@@ -121,7 +130,12 @@ function toolOutput(
     );
   }
   if (part.output === undefined) return null;
-  return toolText(part.output, className, language, streaming);
+  return toolText(
+    part.name === "cake" ? indentedJson(part.output) : part.output,
+    className,
+    language,
+    streaming,
+  );
 }
 
 function readToolCode(

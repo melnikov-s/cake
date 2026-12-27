@@ -133,6 +133,54 @@ const automationHistory = Schema.Struct({
     }),
   ),
 });
+const todos = Schema.Struct({
+  ...page,
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      revision: count,
+      state: Schema.String,
+      title: Schema.String,
+      needsAttention: Schema.Boolean,
+      attentionReason: Schema.optionalKey(Schema.String),
+      attentionRequestId: Schema.optionalKey(Schema.String),
+      remainingWork: Schema.optionalKey(Schema.String),
+      snoozedUntil: Schema.optionalKey(Schema.String),
+      sessions: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            sessionId: Schema.String,
+            resolved: Schema.NullOr(Schema.Boolean),
+            reason: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
+});
+type TodoRow = (typeof todos.Type)["items"][number];
+/** Few to-dos have these, so a column appears only on a page where at least one does. */
+const todoColumns: ReadonlyArray<readonly [name: string, value: (item: TodoRow) => Cell]> = [
+  [
+    "needsAttention",
+    // A kept reason of an answered request must not look like an open one.
+    (item) => (item.needsAttention || item.attentionReason ? item.needsAttention : undefined),
+  ],
+  ["attentionReason", (item) => item.attentionReason],
+  ["attentionRequestId", (item) => item.attentionRequestId],
+  ["remainingWork", (item) => item.remainingWork],
+  ["snoozedUntil", (item) => item.snoozedUntil],
+  [
+    "sessions",
+    (item) =>
+      item.sessions
+        ?.map(({ sessionId, resolved, reason }) => {
+          const state = resolved === null ? "unknown" : resolved ? "resolved" : "unresolved";
+          return `${sessionId}=${state}${reason ? ` (${reason})` : ""}`;
+        })
+        .join(", ") || undefined,
+  ],
+];
 const settingsList = Schema.Struct({ value: SettingsListOutput });
 const error = Schema.Struct({ ok: Schema.Literal(false) });
 
@@ -258,6 +306,23 @@ export function discoveryResultText(command: string, value: JsonValue): string |
             ]),
           )
         : diagnosticText(found);
+    }
+    case "todos.list": {
+      const result = Schema.decodeUnknownSync(todos)(value);
+      const columns = todoColumns.filter(([, read]) =>
+        result.items.some((item) => read(item) !== undefined),
+      );
+      return table(
+        heading("to-dos", result),
+        ["id", "revision", "state", "title", ...columns.map(([name]) => name)],
+        result.items.map((item) => [
+          item.id,
+          item.revision,
+          item.state,
+          item.title,
+          ...columns.map(([, read]) => read(item)),
+        ]),
+      );
     }
     case "projects.list": {
       const result = Schema.decodeUnknownSync(projects)(value);

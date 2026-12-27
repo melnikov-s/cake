@@ -73,7 +73,7 @@ describe("Cake structured output", () => {
       const definitions = operations();
       const gateway = await invokeTool(definitions, command, input);
       expect(gateway.structuredContent).toEqual({ command, result });
-      expect(gateway.content).toEqual([{ type: "text", text: JSON.stringify(result, null, 2) }]);
+      expect(gateway.content).toEqual([{ type: "text", text: JSON.stringify(result) }]);
       expect(gateway.details).toEqual({ protocol: "cake.operation/v1", command, result });
       expect(JSON.stringify(gateway)).not.toContain("Content never returned");
     },
@@ -306,7 +306,7 @@ describe("Cake structured output", () => {
         "app.fixture",
       );
       const metadata = typeof value === "string" ? value : "_tag" in value ? value.metadata : value;
-      const text = typeof metadata === "string" ? metadata : JSON.stringify(metadata, null, 2);
+      const text = typeof metadata === "string" ? metadata : JSON.stringify(metadata);
       expect(result.structuredContent).toMatchObject({ command: "app.fixture", result: metadata });
       if (typeof value === "object" && "_tag" in value)
         expect(result.structuredContent).toMatchObject({

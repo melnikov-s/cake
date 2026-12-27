@@ -163,7 +163,7 @@ describe("scoped attachment references", () => {
             ),
           );
           expect(textRead.text).toContain("END_SELECTED_TEXT");
-          expect(textRead.text).toContain('"nextOffset": null');
+          expect(textRead.text).toContain('"nextOffset":null');
           expect(yield* storage.list(stranger, {})).toEqual({ references: [], nextAfter: null });
           expect(
             (yield* Effect.result(storage.inspect(stranger, { reference: first.id })))._tag,

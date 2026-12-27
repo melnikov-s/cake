@@ -163,7 +163,7 @@ describe("Cake structured output through real Pi codemode", () => {
     const h = await harness();
     const direct = await h.invoke("cake", { command: "artifacts.list" });
     expect(direct.isError).toBe(false);
-    expect(textOf(direct)).toContain('"exactRef": "cake://artifact/design-plan@r2"');
+    expect(textOf(direct)).toContain('"exactRef":"cake://artifact/design-plan@r2"');
     expect(direct.structuredContent).toEqual({
       command: "artifacts.list",
       result: { total: 1, offset: 0, nextOffset: null, artifacts: [artifactSummary()] },

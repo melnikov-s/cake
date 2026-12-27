@@ -112,7 +112,7 @@ export function createAgentControlOperations(
     inputSchema: definition.schema,
     examples: [{ input: definition.example }],
     result:
-      "A bounded handle, activity projection, or final delegated result with attributed usage.",
+      "A bounded handle, activity projection, or final delegated result with attributed usage. Start and follow-up receipts do not repeat the task.",
     limitations: [
       "Subagents can message only their parent and cannot use Cake application controls or delegate further work.",
     ],

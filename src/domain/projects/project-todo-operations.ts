@@ -6,8 +6,11 @@ import {
   ProjectTodoList,
   ProjectTodoDetail,
   ProjectTodoCreate,
+  ProjectTodoCreateInput,
   ProjectTodoUpdate,
+  ProjectTodoUpdateInput,
   ProjectTodoUpdates,
+  ProjectTodoUpdatesInput,
   ProjectTodoReceipt,
   ProjectTodoSnooze,
   ProjectTodoUnsnooze,
@@ -153,7 +156,7 @@ export function createProjectTodoOperations(
       outputSchema: ProjectTodoList,
       examples: [{ input: {} }, { input: { state: "open", view: "reconciliation", limit: 50 } }],
       result:
-        "Bounded id/deepLink/title/state/revision rows with attention flag/retained reason and pagination; reconciliation adds required work session lifecycle only, without deepLink.",
+        "id/revision/state/title rows, total, and next=N to pass as offset. needsAttention, attentionReason, attentionRequestId, remainingWork and snoozedUntil are columns only if a row has one; needsAttention 0 beside a reason means it was answered or cleared. reconciliation adds sessions as id=resolved, unresolved or unknown.",
       async execute(input, context) {
         const request = await Schema.decodeUnknownPromise(ProjectTodoListInput)(input);
         const page = await control.list(request, context.signal);
@@ -173,11 +176,11 @@ export function createProjectTodoOperations(
         "Exact details by ID, including archived to-dos; use todos.list for discovery and reconciliation.",
         guidance[6],
       ],
-      inputSchema: Schema.Struct({ id: ProjectTodo.fields.id }),
+      inputSchema: Schema.Struct({ id: ProjectTodo.fields.id, detail }),
       outputSchema: ProjectTodoDetail,
       examples: [{ input: { id: "00000000-0000-4000-8000-000000000001" } }],
       result:
-        "deepLink, exact Latest update (description), stored status, attention, links, revision and canonical work session IDs with effective resolution.",
+        "Exact Latest update (description), state, revision and links; session links say whether the session is resolved (null means unknown). Without needsAttention, there is no request. detail=true adds dates, automatic response refs and completion bookkeeping.",
       async execute(input, context) {
         const { id } = await Schema.decodeUnknownPromise(
           Schema.Struct({ id: ProjectTodo.fields.id }),
@@ -197,7 +200,7 @@ export function createProjectTodoOperations(
         "Already-resolved associated session work closes on creation. Source-only review threads remain open. Returns new id/revision; detail=true opts into content.",
         "In global Cake Chat, pass the exact registered projectPath when the user wants this to-do owned by a project. Omit it for global-only work. Never infer project ownership for older to-dos.",
       ],
-      inputSchema: Schema.Struct({ ...ProjectTodoCreate.fields, detail }),
+      inputSchema: Schema.Struct({ ...ProjectTodoCreateInput.fields, detail }),
       outputSchema: ProjectTodoReceipt,
       examples: [
         {
@@ -209,7 +212,7 @@ export function createProjectTodoOperations(
           },
         },
       ],
-      result: "Committed new id/deepLink/revision; detail only when requested.",
+      result: "Committed new id/revision, plus unexpected changes; detail only when requested.",
       async execute(input, context) {
         const parsed = await Schema.decodeUnknownPromise(
           Schema.Struct({ ...ProjectTodoCreate.fields, detail }),
@@ -235,7 +238,7 @@ export function createProjectTodoOperations(
         PROJECT_TODO_DESCRIPTION_GUIDANCE,
         PROJECT_TODO_LINK_GUIDANCE,
       ],
-      inputSchema: Schema.Struct({ ...ProjectTodoUpdate.fields, detail }),
+      inputSchema: Schema.Struct({ ...ProjectTodoUpdateInput.fields, detail }),
       outputSchema: ProjectTodoReceipt,
       examples: [
         {
@@ -243,7 +246,7 @@ export function createProjectTodoOperations(
         },
       ],
       result:
-        "Compact committed new revision and deepLink, plus canonicalized or unexpected changes. Stale updates fail.",
+        "Committed new revision, needsAttention while a request is open, and canonicalized or unexpected changes. Stale updates fail.",
       async execute(input, context) {
         const parsed = await Schema.decodeUnknownPromise(
           Schema.Struct({ ...ProjectTodoUpdate.fields, detail }),
@@ -317,7 +320,7 @@ export function createProjectTodoOperations(
         PROJECT_TODO_LINK_GUIDANCE,
         "All linked sessions resolved closes items. Already-done state is a no-op; restore reopens session-linked Done, except Human Done; agent to-do edits never resolve sessions. Human Mark done resolves required linked sessions first.",
       ],
-      inputSchema: Schema.Struct({ updates: ProjectTodoUpdates }),
+      inputSchema: Schema.Struct({ updates: ProjectTodoUpdatesInput }),
       outputSchema: Schema.Struct({ receipts: Schema.Array(ProjectTodoReceipt) }),
       examples: [
         {

@@ -311,7 +311,7 @@ export function createSessionFamilyOperations(
         },
       ],
       result:
-        "A correlated admission/retention receipt, not proof of communication. status:deferred and transcriptDelivery:pending mean retained FYI; immediate admission returns transcriptDelivery:unverified and execution:unverified. Verify transcript visibility and execution separately. No acknowledgment is needed.",
+        "A correlated admission/retention receipt, not proof of communication. status:accepted or queued means Cake took the message, not that the target read or acted on it; status:deferred and transcriptDelivery:pending mean retained FYI. Verify transcript visibility and execution separately. sessions.info has the target's context use. threadId continues the exchange. No acknowledgment is needed.",
       execute: invokeAppControl("sessions.send"),
     },
     {

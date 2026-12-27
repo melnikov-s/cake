@@ -557,6 +557,34 @@ describe("Subagent activity workflow", () => {
     expect(within(panel).queryByRole("combobox", { name: "Message subagent" })).toBeNull();
   });
 
+  const started = { handleId, status: "queued", fastMode: false };
+  it.each([
+    ["compact", JSON.stringify(started)],
+    [
+      "saved by an older version",
+      JSON.stringify({ ...started, task: "Inspect the boundary" }, null, 2),
+    ],
+  ])("labels a worker that Claude started, from a %s result", async (_label, output) => {
+    const [start] = workerTranscript();
+    if (start?.kind !== "tool") throw new Error("Missing worker start");
+    using fixture = renderSubagentActivity({
+      parts: [
+        {
+          ...start,
+          command: undefined,
+          input: JSON.stringify({
+            command: "subagents.start",
+            input: { task: "Inspect the boundary" },
+          }),
+          output,
+        },
+      ],
+    });
+    await fixture.user.click(await screen.findByText("Work log"));
+    expect(await screen.findByText("Inspect the boundary")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Open subagent chat" })).toBeDefined();
+  });
+
   it("explains a lost mapping instead of presenting the parent report as a worker conversation", async () => {
     const historical = workerActivity({
       status: "complete",

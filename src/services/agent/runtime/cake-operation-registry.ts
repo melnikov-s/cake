@@ -2,6 +2,7 @@ import { requestsCheck } from "../../../contracts/triggers/agent-triggers";
 import { Predicate, Schema } from "effect";
 import { cakeToolCallKey } from "./cake-tool-timing";
 import { withCakeOperationDeadline } from "./cake-operation-deadline";
+import { agentResultView } from "../../../contracts/agent/agent-result-view";
 import { discoveryResultText } from "../../../contracts/agent/discovery-result-text";
 import {
   MAX_CAKE_OPERATION_IMAGE_BYTES,
@@ -444,7 +445,7 @@ export class CakeOperationRegistry {
             }
           : result;
       const text = formatCakeResult(
-        presented,
+        agentResultView(command, presented, rawInput),
         operation.truncateResultText === false ? MAX_CAKE_OPERATION_RESULT_BYTES : undefined,
         discoveryResultText(command, presented),
       );
@@ -558,8 +559,7 @@ function base64ByteLength(value: string) {
 }
 
 function formatCakeResult(value: JsonValue, limit = 24_000, presentation?: string) {
-  const formatted =
-    presentation ?? (Predicate.isString(value) ? value : JSON.stringify(value, null, 2));
+  const formatted = presentation ?? (Predicate.isString(value) ? value : JSON.stringify(value));
   if (formatted.length <= limit) return formatted;
   if (Predicate.isString(value)) return `${formatted.slice(0, limit)}\n… (truncated)`;
   const compact = JSON.stringify(value);

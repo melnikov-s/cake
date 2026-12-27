@@ -266,7 +266,7 @@ describe("compact discovery presentation", () => {
           ? { ok: false, error: "No access" }
           : { text: "Exact detail\nsecond line" };
       const result = await registry(command, value).invoke({ command }, context);
-      expect(result.text).toBe(JSON.stringify(value, null, 2));
+      expect(result.text).toBe(JSON.stringify(value));
       expect(result.details).toMatchObject({ result: value });
     }
   });

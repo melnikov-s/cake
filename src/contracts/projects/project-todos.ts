@@ -44,12 +44,12 @@ export const ProjectTodoSourceReference = Schema.String.check(
 const text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const identity = Schema.String.check(Schema.isUUID(4));
 const revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-export const ProjectTodoAssociation = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("session"),
-    sessionId: text(256).check(Schema.isMinLength(1)),
-    title: text(512).check(Schema.isMinLength(1)),
-  }),
+const SessionAssociation = Schema.Struct({
+  kind: Schema.Literal("session"),
+  sessionId: text(256).check(Schema.isMinLength(1)),
+  title: text(512).check(Schema.isMinLength(1)),
+});
+const otherAssociations = [
   Schema.Struct({
     kind: Schema.Literal("subagent"),
     ...SubagentReference.fields,
@@ -60,7 +60,8 @@ export const ProjectTodoAssociation = Schema.Union([
     ref: ProjectTodoSourceReference,
     title: text(512).check(Schema.isMinLength(1)),
   }),
-]);
+] as const;
+export const ProjectTodoAssociation = Schema.Union([SessionAssociation, ...otherAssociations]);
 export type ProjectTodoAssociation = typeof ProjectTodoAssociation.Type;
 export const projectTodoAssociationKey = (link: ProjectTodoAssociation) =>
   link.kind === "session"
@@ -111,12 +112,14 @@ export function projectTodoProjectReference(link: ProjectTodoAssociation) {
   return sessionId ? { key: JSON.stringify([sessionId]), sessionId } : undefined;
 }
 
+const uniqueAssociations = Schema.makeFilter(
+  (links: readonly ProjectTodoAssociation[]) =>
+    new Set(links.map(projectTodoAssociationKey)).size === links.length,
+  { expected: "unique work associations" },
+);
 const Associations = Schema.Array(ProjectTodoAssociation).check(
   Schema.isMaxLength(20),
-  Schema.makeFilter(
-    (links) => new Set(links.map(projectTodoAssociationKey)).size === links.length,
-    { expected: "unique work associations" },
-  ),
+  uniqueAssociations,
 );
 
 /** The canonical agent-facing rule; reuse it wherever agents read to-do guidance. */
@@ -438,11 +441,23 @@ export const ProjectTodoListInput = Schema.Struct({
   view: Schema.optionalKey(Schema.Literals(["summary", "reconciliation"])),
 });
 export interface ProjectTodoListInput extends Schema.Schema.Type<typeof ProjectTodoListInput> {}
-const ProjectTodoWorkSession = Schema.Struct({
-  sessionId: Schema.String,
+const sessionResolution = {
   resolved: Schema.NullOr(Schema.Boolean),
   reason: Schema.optionalKey(Schema.String),
-});
+};
+const ProjectTodoWorkSession = Schema.Struct({ sessionId: Schema.String, ...sessionResolution });
+/** Agents edit the list they got from todos.read, whose session links also have the resolution.
+ * It is accepted there and never saved. */
+const ProjectTodoAssociationsInput = Schema.Array(
+  Schema.Union([
+    Schema.Struct({
+      ...SessionAssociation.fields,
+      resolved: Schema.optionalKey(sessionResolution.resolved),
+      reason: sessionResolution.reason,
+    }),
+    ...otherAssociations,
+  ]),
+).check(Schema.isMaxLength(20), uniqueAssociations);
 /** The `cake://todo/<id>` link that opens the item. */
 const deepLink = Schema.optionalKey(Schema.String);
 const ProjectTodoSummary = Schema.Struct({
@@ -474,12 +489,30 @@ export const ProjectTodoDetail = Schema.Struct({
   sessions: Schema.Array(ProjectTodoWorkSession),
 });
 export interface ProjectTodoDetail extends Schema.Schema.Type<typeof ProjectTodoDetail> {}
+const uniqueTodos = Schema.makeFilter(
+  (items: readonly { readonly id: string }[]) =>
+    new Set(items.map((item) => item.id)).size === items.length,
+  { expected: "unique to-do identities" },
+);
 export const ProjectTodoUpdates = Schema.Array(ProjectTodoUpdate).check(
   Schema.isMinLength(1),
   Schema.isMaxLength(50),
-  Schema.makeFilter((items) => new Set(items.map((item) => item.id)).size === items.length, {
-    expected: "unique to-do identities",
-  }),
+  uniqueTodos,
+);
+const associationsInput = { associations: Schema.optionalKey(ProjectTodoAssociationsInput) };
+/** What agents may pass. The operations decode it again with the exact schemas. */
+export const ProjectTodoCreateInput = Schema.Struct({
+  ...ProjectTodoCreate.fields,
+  ...associationsInput,
+});
+export const ProjectTodoUpdateInput = Schema.Struct({
+  ...ProjectTodoUpdate.fields,
+  ...associationsInput,
+});
+export const ProjectTodoUpdatesInput = Schema.Array(ProjectTodoUpdateInput).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(50),
+  uniqueTodos,
 );
 export const ProjectTodoReceipt = Schema.Struct({
   id: Schema.optionalKey(identity),

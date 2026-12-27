@@ -23,4 +23,4 @@ tokens (K/M) estimates active model-visible context, including summaries but not
 age is recorded model activity, not mtime. cache is warm, expired? (estimated window elapsed) or ?; ttl is estimated remaining time when creation-token evidence exists, negative after expiry, ? when unknown.
 No field proves cache hit/miss; only a prefix may be reusable. Size/activity may lag. Never wake a session to ask size.
 Regular estimates use persisted active Pi projection after pagination without runtime start. A permanent chat reports its current session, not all history; an unstarted chat is unknown.
-sessions.info supplies title/identity/deepLink/integration/nativeId/transcriptFile/workspace/effective lifecycle/outcome/activity metadata, not transcript/context reads.
+sessions.info supplies title/identity/integration/transcriptFile/workspace/effective lifecycle/outcome/activity metadata, not transcript/context reads. nativeId appears unless it is the sessionId or in the transcriptFile name. Cache state is in sessions.list.

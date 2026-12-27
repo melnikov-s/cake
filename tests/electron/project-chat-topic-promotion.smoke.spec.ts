@@ -154,7 +154,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
     await chat.send("Let's implement the focus change.");
     await expect.poll(() => requests.length).toBe(6);
     expect(requests[4]).toContain("todos.promote-topic");
-    expect(requests[5]).toContain('\\"messages\\": 3');
+    expect(requests[5]).toContain('\\"messages\\":3');
     await expect(chat.navigator.getByRole("button", { name: `To-do: ${newTitle}` })).toHaveCount(1);
     await expect(
       chat.transcript.getByRole("button", { name: `Focus to-do: ${newTitle}` }),
@@ -179,7 +179,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
     ).toHaveCount(1);
     await chat.send("Add the tooltip to our existing shortcut work.");
     await expect.poll(() => requests.length).toBe(10);
-    expect(requests[9]).toContain('\\"messages\\": 3');
+    expect(requests[9]).toContain('\\"messages\\":3');
     await expect(
       chat.navigator.getByRole("button", { name: `To-do: ${existingTitle}` }),
     ).toHaveCount(1);

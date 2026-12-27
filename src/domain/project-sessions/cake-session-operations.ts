@@ -64,7 +64,7 @@ export function createProjectSessionOperations(
         },
       ],
       result:
-        "The started session ID, actual Working Directory, and managed-worktree record when one was requested.",
+        "The started session ID, actual Working Directory (workspacePath), and the branch of a requested managed worktree.",
       limitations: [
         "This creates an independent Project Session, not a Session Family child. Its initial completion defaults to notification for the creator; reply is an explicit dependent-work choice, ignore owes nothing. No acknowledgment is required.",
         "An active Project Session cannot be relocated to the newly created worktree.",

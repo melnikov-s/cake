@@ -438,7 +438,7 @@ describe("Cake operation registry", () => {
     expect(result.content).toEqual([
       {
         type: "text",
-        text: JSON.stringify({ boardId: "board-1", width: 640, height: 480 }, null, 2),
+        text: JSON.stringify({ boardId: "board-1", width: 640, height: 480 }),
       },
       tinyPng,
     ]);
@@ -489,7 +489,7 @@ describe("Cake operation registry", () => {
     const result = await available.invoke({ command: "context.fixture" }, context());
     expect(JSON.parse(result.text)).toMatchObject({
       truncated: true,
-      characterLength: JSON.stringify(payload, null, 2).length,
+      characterLength: JSON.stringify(payload).length,
       preview: expect.any(String),
       guidance: expect.stringContaining("pagination"),
     });
@@ -562,7 +562,7 @@ describe("Cake operation registry", () => {
     );
 
     expect(result.content).toEqual([
-      { type: "text", text: JSON.stringify({ boardId: "board-1" }, null, 2) },
+      { type: "text", text: JSON.stringify({ boardId: "board-1" }) },
       tinyPng,
     ]);
     expect(JSON.stringify(result.details)).not.toContain(tinyPng.data);

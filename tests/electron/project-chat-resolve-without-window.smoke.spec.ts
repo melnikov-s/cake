@@ -120,7 +120,7 @@ test("Project Chat resolves a finished session after its window closes mid-reply
     windowClosed.resolve();
 
     await expect.poll(() => toolResults.length, { timeout: 20_000 }).toBe(2);
-    expect(toolResults[0]).toContain('\\"ok\\": true');
+    expect(toolResults[0]).toContain('\\"ok\\":true');
     expect(toolResults[0]).toContain(targetId);
     expect(toolResults[1]).toMatch(/lifecycle[^a-z]+resolved/);
   } finally {

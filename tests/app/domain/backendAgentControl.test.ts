@@ -5277,7 +5277,6 @@ it.effect(
           })).text,
         ),
       ).toMatchObject({
-        expectsResponse: true,
         resultDelivery: "reply",
       });
       expect(parseCrossSessionMessage((yield* Queue.take(f.prompts)).text)?.metadata).toMatchObject(
