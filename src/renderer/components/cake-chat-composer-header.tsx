@@ -82,10 +82,13 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
                     onActivate: () => void session.activateAttention(only),
                     actions: <ClearAttentionButton todos={session.todos} item={only} />,
                   }),
-                  renderContent: () => (
+                  renderContent: (collapse) => (
                     <ConversationAttention
                       todos={session.todos}
-                      activate={(item) => session.activateAttention(item)}
+                      activate={(item) => {
+                        collapse();
+                        return session.activateAttention(item);
+                      }}
                     />
                   ),
                 },

@@ -788,3 +788,79 @@ it("clears a single item from the strip without opening it", async () => {
   );
   expect(activateAttention).not.toHaveBeenCalled();
 });
+
+it.each(["opens", "fails to open"])(
+  "collapses the list when an item %s, but not when one is cleared",
+  async (outcome) => {
+    const user = userEvent.setup();
+    const receipt = Promise.withResolvers<AttentionActivation>();
+    let items = ["First", "Second", "Third", "Fourth"].map((title, index) => ({
+      ...item,
+      id: `00000000-0000-4000-8000-${String(index + 11).padStart(12, "0")}`,
+      title,
+    }));
+    const project = () => ({
+      ...projectRecord({ path: "/cake" }),
+      todos: { ...emptyProjectTodos(), items },
+    });
+    const remove = (id: string) => {
+      items = items.filter((todo) => todo.id !== id);
+      applySnapshot(fixture.models.projects, { projects: [project()] });
+      return project().todos;
+    };
+    using fixture = createRendererStoreFixture({
+      projects: [project()],
+      client: {
+        projectTodos: {
+          activateAttention: () => receipt.promise,
+          mutateUser: async ({ mutation }) => {
+            if (mutation._tag !== "SetAttention") throw new Error("Unexpected mutation");
+            return remove(mutation.id);
+          },
+        },
+      },
+    });
+    applySnapshot(fixture.models.cakeChatCatalog, {
+      loaded: true,
+      sessions: [{ sessionId: chat, title: "Project Chat", projectPath: "/cake" }],
+    });
+    render(
+      <StoreProvider store={fixture.root}>
+        <CakeChatComposerHeader
+          session={fixture.root.cakeChatCollectionStore.registry.load(chat)}
+        />
+      </StoreProvider>,
+    );
+    const region = () => screen.queryByRole("region", { name: "Needs attention" });
+    expandAttention();
+    await user.click(screen.getByRole("button", { name: "Clear attention: Fourth" }));
+    expect(screen.queryByRole("button", { name: "Open attention: Fourth" })).toBeNull();
+    expect(region()).toBeTruthy();
+
+    screen.getByRole("button", { name: "Open attention: First" }).focus();
+    await user.keyboard("{Enter}");
+    // The receipt is still pending: the list closes on the press, not on the result.
+    const trigger = screen.getByRole("button", { name: "Needs attention, 3 to-dos" });
+    expect(region()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await act(async () => {
+      if (outcome === "opens")
+        receipt.resolve({
+          todos: remove(items[0]!.id),
+          resultPartIds: [],
+          responseTurnId: "attention-turn",
+          resultSource: "incoming",
+        });
+      else receipt.reject(new Error("Report delivery unavailable"));
+    });
+    expect(region()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-label")).toBe(
+      `Needs attention, ${outcome === "opens" ? 2 : 3} to-dos`,
+    );
+    expect(fixture.root.toastStore.toasts.map((toast) => toast.title)).toEqual(
+      outcome === "opens" ? [] : ["Could not open attention item"],
+    );
+  },
+);

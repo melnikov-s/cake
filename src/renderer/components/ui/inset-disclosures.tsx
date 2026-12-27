@@ -142,6 +142,10 @@ export function InsetDisclosures({
         if (section.onActivate) return null;
         const open = section.id === openId;
         const panelId = `${prefix}-${section.id}-panel`;
+        const collapse = () => {
+          setOpenId(null);
+          document.getElementById(`${prefix}-${section.id}-header`)?.focus();
+        };
         return (
           <div
             key={`${section.id}-sheet`}
@@ -175,19 +179,13 @@ export function InsetDisclosures({
                       tooltip={`Collapse ${section.label}`}
                       ariaLabel={`Collapse ${section.label}`}
                       className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-                      onClick={() => {
-                        const header = group.current?.querySelector<HTMLButtonElement>(
-                          `#${CSS.escape(`${prefix}-${section.id}-header`)}`,
-                        );
-                        setOpenId(null);
-                        header?.focus();
-                      }}
+                      onClick={collapse}
                     >
                       <CloseIcon size={12} />
                     </IconButton>
                   </div>
                 </div>
-                <div className="p-1.5">{section.renderContent(() => setOpenId(null))}</div>
+                <div className="p-1.5">{section.renderContent(collapse)}</div>
               </>
             )}
           </div>
