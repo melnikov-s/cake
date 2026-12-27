@@ -119,7 +119,7 @@ function sessionInfo(result: JsonObject): JsonObject {
     session: {
       ...without(session, [
         "deepLink",
-        ...(session.lifecycle === undefined ? [] : ["resolved", "draft"]),
+        ...(session.lifecycle === undefined ? [] : ["resolved"]),
         ...(named ? ["nativeId"] : []),
       ]),
       ...(isObject(contextMetadata)

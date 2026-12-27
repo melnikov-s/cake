@@ -141,7 +141,6 @@ describe("session results", () => {
         workspacePath: "/project",
         resolved: true,
         lifecycle: "resolved",
-        draft: false,
         outcome: "completed",
       },
       status: "idle",
