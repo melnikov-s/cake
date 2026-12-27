@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Effect, Option, Schema, Stream } from "effect";
+import { createHash } from "node:crypto";
+import { Effect, Fiber, Option, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
 import {
   DesktopSharingHandoff,
@@ -79,6 +81,142 @@ const setup = Effect.fn("PasskeySharingTest.setup")(function* () {
     addDevice,
   };
 });
+
+it.live(
+  "ordinary passkey-only restart rejects the old cookie and keeps the same enrolled key",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const original = yield* f.start();
+      yield* original.sharing.configure(f.input);
+      const { passkey, device } = yield* f.addDevice(original.sharing);
+      expect(yield* device.signedIn()).toBe(true);
+      yield* original.quit();
+      const fresh = yield* f.start();
+      yield* fresh.sharing.resume();
+      expect(yield* device.signedIn()).toBe(false);
+      expect((yield* device.signIn(passkey)).status).toBe(200);
+      expect(yield* device.signedIn()).toBe(true);
+    }),
+);
+
+it.live(
+  "pre-passkey HTTPS approval without Google remains offline with an explanation on restart and update",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const original = yield* f.start();
+      yield* original.sharing.configure(f.input);
+      const handoff = original.sharing.handoff();
+      assert.ok(handoff);
+      yield* original.quit();
+      const path = join(f.userData, "desktop-sharing.json");
+      const saved = JSON.parse(yield* Effect.promise(() => readFile(path, "utf8")));
+      saved.fingerprint = createHash("sha256")
+        .update(JSON.stringify([handoff.onlineId, false, saved.preferences]))
+        .digest("hex");
+      yield* Effect.promise(() => writeFile(path, JSON.stringify(saved)));
+      for (const update of [undefined, handoff]) {
+        const fresh = yield* f.start();
+        yield* fresh.sharing.resume(update);
+        expect(yield* first(fresh.sharing.changes())).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("sign-in requirements changed"),
+        });
+        expect(fresh.sharing.handoff()).toBeUndefined();
+        yield* fresh.quit();
+      }
+    }),
+);
+
+for (const legacy of [true, false])
+  it.effect("passkey-only occupied port retry and cancellation, legacy = " + legacy, () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const original = yield* f.start();
+      yield* original.sharing.configure(f.input);
+      const { device, passkey } = yield* f.addDevice(original.sharing);
+      const retry = Effect.fnUntraced(function* (current: Sharing) {
+        const handoff = current.handoff();
+        assert.ok(handoff);
+        if (legacy) {
+          yield* Effect.promise(() => rm(join(f.userData, "desktop-sharing-online")));
+          yield* Effect.promise(() =>
+            writeFile(
+              join(f.userData, "desktop-sharing.json"),
+              JSON.stringify({ version: 1, preferences: f.input }),
+            ),
+          );
+        }
+        const fresh = yield* f.start();
+        const fiber = yield* fresh.sharing
+          .resume(legacy ? { port: f.port, sessions: handoff.sessions } : undefined)
+          .pipe(Effect.forkScoped);
+        expect(
+          yield* first(fresh.sharing.changes().pipe(Stream.filter((s) => s.status === "failed"))),
+        ).toMatchObject({ restorePending: true, error: expect.stringContaining("Retrying") });
+        return { ...fresh, fiber };
+      });
+      const next = yield* retry(original.sharing);
+      yield* original.quit();
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(next.fiber);
+      expect(yield* device.signedIn()).toBe(legacy);
+      expect((yield* f.browser().signIn(passkey)).status).toBe(200);
+      const cancelled = yield* retry(next.sharing);
+      yield* next.quit();
+      yield* cancelled.sharing.configure({ ...f.input, enabled: false });
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(cancelled.fiber);
+      expect(cancelled.sharing.handoff()).toBeUndefined();
+      yield* cancelled.quit();
+      const last = yield* f.start();
+      yield* last.sharing.resume();
+      expect(yield* first(last.sharing.changes())).toMatchObject({ status: "disabled" });
+    }),
+  );
+
+it.effect(
+  "the desktop can revoke one disconnected passkey browser during a retry, including on rollback",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const before = yield* f.start();
+      yield* before.sharing.configure(f.input);
+      const phone = yield* f.addDevice(before.sharing);
+      const laptop = yield* f.addDevice(before.sharing, mac);
+      const handoff = before.sharing.handoff();
+      assert.ok(handoff);
+      const next = yield* f.start();
+      const retry = yield* next.sharing.resume(handoff).pipe(Effect.forkScoped);
+      yield* first(next.sharing.changes().pipe(Stream.filter((s) => s.restorePending === true)));
+      yield* before.quit();
+      const waiting = yield* browsersOf(next.sharing);
+      expect(waiting.browsers).toHaveLength(2);
+      const browser = waiting.browsers.find((b) => b.account === "iPhone");
+      assert.ok(browser);
+      expect(browser).toMatchObject({ passkey: true, connected: false, current: false });
+      expect(waiting.history.some((entry) => entry._tag === "SignedIn" && entry.ended)).toBe(false);
+      yield* next.sharing.signOut({ browserId: browser.id, stopNewSignIns: false });
+      const after = yield* browsersOf(next.sharing);
+      expect(after.browsers).toHaveLength(1);
+      expect(after.history).toContainEqual(
+        expect.objectContaining({
+          id: browser.id,
+          ended: expect.objectContaining({ reason: "signed-out" }),
+        }),
+      );
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(retry);
+      expect(yield* phone.device.signedIn()).toBe(false);
+      expect(yield* laptop.device.signedIn()).toBe(true);
+      yield* next.quit();
+      const rollback = yield* f.start();
+      yield* rollback.sharing.resume(handoff);
+      expect(yield* phone.device.signedIn()).toBe(false);
+      expect(yield* laptop.device.signedIn()).toBe(true);
+    }),
+);
 
 it.live("adds a device, signs in with its passkey, and lists both without Google", () =>
   Effect.gen(function* () {
@@ -336,40 +474,45 @@ it.live("a passkey file that can't be read signs nobody in, also not from before
   }),
 );
 
-it.live("nobody stays signed in through an update when it can't read who was signed out", () =>
-  Effect.gen(function* () {
-    const f = yield* setup();
-    const before = yield* f.start();
-    yield* before.sharing.configure({ ...f.google, enabled: true });
-    const { passkey, device } = yield* f.addDevice(before.sharing);
-    const google = yield* f.signIn(mac);
-    const handoff = before.sharing.handoff();
-    assert.ok(handoff);
-    yield* before.quit();
+it.effect(
+  "nobody stays signed in through a retrying update when it can't read who was signed out",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const before = yield* f.start();
+      yield* before.sharing.configure({ ...f.google, enabled: true });
+      const { passkey, device } = yield* f.addDevice(before.sharing);
+      const google = yield* f.signIn(mac);
+      const handoff = before.sharing.handoff();
+      assert.ok(handoff);
+      yield* before.quit();
 
-    const failing = yield* f.start();
-    yield* failing.sharing.resume(handoff);
-    yield* failing.sharing.signOut({ stopNewSignIns: false });
-    yield* failing.quit();
-    const history = join(f.userData, "remote-access-sign-ins.json");
-    yield* Effect.promise(() => writeFile(history, "{"));
+      const failing = yield* f.start();
+      yield* failing.sharing.resume(handoff);
+      yield* failing.sharing.signOut({ stopNewSignIns: false });
+      const history = join(f.userData, "remote-access-sign-ins.json");
+      yield* Effect.promise(() => writeFile(history, "{"));
 
-    const signedOut = Effect.fn(function* (sharing: Sharing) {
-      expect(yield* device.signedIn()).toBe(false);
-      expect(yield* f.status(google)).toBe(401);
-      expect((yield* browsersOf(sharing)).newSignInsStopped).toBe(true);
-      expect((yield* f.browser().signIn(passkey)).status).toBe(403);
-    });
-    const damaged = yield* f.start();
-    yield* damaged.sharing.resume(handoff);
-    yield* signedOut(damaged.sharing);
-    yield* damaged.quit();
-    // By now the history is readable again, and the launcher still has the same list.
-    yield* Effect.promise(() => readFile(history, "utf8").then(JSON.parse));
-    const { sharing } = yield* f.start();
-    yield* sharing.resume(handoff);
-    yield* signedOut(sharing);
-  }),
+      const signedOut = Effect.fn(function* (sharing: Sharing) {
+        expect(yield* device.signedIn()).toBe(false);
+        expect(yield* f.status(google)).toBe(401);
+        expect((yield* browsersOf(sharing)).newSignInsStopped).toBe(true);
+        expect((yield* f.browser().signIn(passkey)).status).toBe(403);
+      });
+      const damaged = yield* f.start();
+      const retrying = yield* damaged.sharing.resume(handoff).pipe(Effect.forkScoped);
+      yield* first(damaged.sharing.changes().pipe(Stream.filter((s) => s.restorePending === true)));
+      yield* failing.quit();
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(retrying);
+      yield* signedOut(damaged.sharing);
+      yield* damaged.quit();
+      // By now the history is readable again, and the launcher still has the same list.
+      yield* Effect.promise(() => readFile(history, "utf8").then(JSON.parse));
+      const { sharing } = yield* f.start();
+      yield* sharing.resume(handoff);
+      yield* signedOut(sharing);
+    }),
 );
 
 it.live("an address change needs the owner when passkeys stop working or work again", () =>

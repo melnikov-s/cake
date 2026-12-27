@@ -129,6 +129,9 @@ test("the desktop app shows who signed in, signs them out and allows new sign-in
     await expect(list.getByText("Safari on iPhone")).toBeVisible();
     await expect(list.getByText("Not connected")).toBeVisible();
     await expect(list.getByText("This browser")).toHaveCount(0);
+    await list.screenshot({
+      path: join(repositoryRoot, ".visual-captures", "sharing-disconnected-browser.png"),
+    });
     await list.getByRole("button", { name: "Recent sign-ins" }).click();
     await expect(list.getByText("Refused: account not approved")).toBeVisible();
 

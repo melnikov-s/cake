@@ -11,11 +11,7 @@ import {
   type DesktopSharingState,
   type DesktopSharingUpdate,
 } from "../contracts/desktop/desktop-sharing-data";
-import {
-  ownerMustConfirm,
-  requiresSignIn,
-  signInRisks,
-} from "../contracts/desktop/sign-in-protection";
+import { ownerMustConfirm, signInRisks } from "../contracts/desktop/sign-in-protection";
 import { openNetworkListener, type NetworkListenerOptions } from "../server/NetworkListener";
 import { DesktopSharing } from "../services/electron/DesktopSharing";
 import type {
@@ -26,7 +22,11 @@ import { makePasskeyRegistry } from "../services/remote-access/PasskeyRegistry";
 import type { RemoteAccess } from "../services/remote-access/RemoteAccess";
 import type { SignedInBrowsersControl } from "../services/remote-access/SignedInBrowsersAccess";
 import { makeSignInLog } from "../services/remote-access/SignInLog";
-import { describeSignedInBrowsers, withoutSignedOut } from "../domain/remote-access/signInHistory";
+import {
+  describeSignedInBrowsers,
+  type LiveSignIn,
+  withoutSignedOut,
+} from "../domain/remote-access/signInHistory";
 import { loadRemoteAccessBindings } from "../services/storage/remote-access-bindings";
 import { bindGoogleAccount } from "../domain/remote-access/googleAccounts";
 import {
@@ -76,16 +76,31 @@ export const makeDesktopSharingLive = (
       const passkeys = yield* makePasskeyRegistry(userDataDirectory, {
         removed: () => authentication?.passkeyRemoved(),
       });
+      // The listener is gone between attempts, but its accepted browsers can
+      // still reconnect. Keep them visible and individually revocable.
+      const browsers = (): ReadonlyArray<LiveSignIn> => {
+        if (authentication) return authentication.browsers();
+        if (!waiting) return [];
+        const now = Date.now();
+        return waiting.flatMap<LiveSignIn>(({ details, expires, email, passkeyId }) => {
+          if (!details || expires <= now) return [];
+          const account = passkeyId === undefined ? email : passkeys.name(passkeyId);
+          if (!account) return [];
+          return [
+            {
+              ...details,
+              account,
+              connected: false,
+              ...(passkeyId ? { passkey: true as const } : null),
+            },
+          ];
+        });
+      };
       const signedInBrowsers: SignedInBrowsersControl = {
         observeSignedInBrowsers: (viewerId) =>
           Stream.merge(signIns.changes(), Stream.tick(ACTIVITY_REFRESH)).pipe(
-            Stream.map(() =>
-              describeSignedInBrowsers(
-                signIns.history(),
-                authentication?.browsers() ?? [],
-                viewerId,
-              ),
-            ),
+            Stream.merge(passkeys.changes()),
+            Stream.map(() => describeSignedInBrowsers(signIns.history(), browsers(), viewerId)),
             Stream.changes,
           ),
         signOut: Effect.fn("DesktopSharing.signOut")(function* ({ browserId, stopNewSignIns }) {
@@ -127,6 +142,7 @@ export const makeDesktopSharingLive = (
         Effect.gen(function* () {
           state = next;
           yield* SubscriptionRef.set(updates, next);
+          signIns.changed();
         });
       /** The owner's confirmation counts for everything that Settings asked about. */
       const checkOwner = Effect.fnUntraced(function* (
@@ -161,6 +177,7 @@ export const makeDesktopSharingLive = (
           yield* checkOwner(input, ownerConfirmed);
           yield* persist(input, listener ? onlineId : undefined);
           startup = false;
+          waiting = undefined;
           if (!listener) onlineId = undefined;
           authentication?.setAllowedEmails(preferences.google?.allowedEmails ?? []);
           yield* publish(
@@ -188,13 +205,10 @@ export const makeDesktopSharingLive = (
           if (
             restore &&
             (saved.changed ||
-              (preferences.publicOrigin &&
-                (!requiresSignIn(preferences) ||
-                  (saved.legacy &&
-                    !preferences.google &&
-                    !passkeys
-                      .describe(preferences.publicOrigin)
-                      .passkeys.some((key) => key.works)))))
+              (saved.legacy &&
+                preferences.publicOrigin &&
+                !preferences.google &&
+                passkeys.at(preferences.publicOrigin).length === 0))
           ) {
             startup = false;
             yield* publish({
@@ -203,7 +217,7 @@ export const makeDesktopSharingLive = (
               preferences,
               error: saved.changed
                 ? "Sharing stayed offline because the saved connection or sign-in requirements changed. Review Remote access before going online."
-                : "Sharing stayed offline because the HTTPS address has no sign-in protection. Set up sign-in in Remote access.",
+                : "Sharing stayed offline because this internet address has no Google account or passkey. Set up sign-in in Remote access.",
             });
             return state;
           }
@@ -257,7 +271,10 @@ export const makeDesktopSharingLive = (
           if (!restore || !onlineId) {
             yield* persist(settings, id);
             onlineId = undefined;
-            if (!restore) startup = false;
+            if (!restore) {
+              startup = false;
+              waiting = undefined;
+            }
           }
           yield* publish({ status: "starting", ...preferences, preferences });
           // An HTTPS address never goes without it, whatever is set up for signing in.
@@ -446,6 +463,7 @@ export const makeDesktopSharingLive = (
             Effect.ensuring(
               Effect.sync(() => {
                 waiting = undefined;
+                signIns.changed();
               }),
             ),
           );

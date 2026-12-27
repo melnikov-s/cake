@@ -248,7 +248,13 @@ it.effect(
       const restoring = yield* next.sharing.resume(handoff).pipe(Effect.forkScoped);
       yield* first(next.sharing.changes().pipe(Stream.filter((s) => s.restorePending === true)));
       yield* original.quit();
+      const waiting = yield* seen(next.sharing);
+      expect(waiting.browsers).toMatchObject([
+        { account: "owner@gmail.com", connected: false, device: "Safari on iPhone" },
+      ]);
+      expect(ended(waiting)).toEqual([undefined]);
       yield* next.sharing.signOut({ stopNewSignIns: true });
+      expect((yield* seen(next.sharing)).browsers).toEqual([]);
       yield* TestClock.adjust("2 seconds");
       yield* Fiber.join(restoring);
       expect(yield* f.status(cookie)).toBe(401);

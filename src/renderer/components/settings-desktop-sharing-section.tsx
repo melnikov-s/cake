@@ -178,9 +178,9 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
         )}
       </SettingsGroup>
       <p className="px-0.5 text-xs text-muted-foreground">
-        Sharing resumes when Cake restarts. Go offline to keep it off. Whoever signs in can run commands and
-        read files on this computer. Without an internet address, so can everyone who reaches Cake
-        on your network, and Cake refuses visitors from the internet.
+        Sharing resumes when Cake restarts. Go offline to keep it off. Whoever signs in can run
+        commands and read files on this computer. Without an internet address, so can everyone who
+        reaches Cake on your network, and Cake refuses visitors from the internet.
       </p>
       {(sharing.error ?? sharing.state?.error) && (
         <Callout variant="error">{sharing.error ?? sharing.state?.error}</Callout>

@@ -412,9 +412,9 @@ test("a fresh desktop process restores the last successful sharing choice and co
       return page;
     };
     const fresh = await relaunch();
-    await expect(
-      fresh.getByRole("textbox", { name: "Internet address", exact: true }),
-    ).toHaveValue("https://laptop.tailnet.ts.net:8443");
+    await expect(fresh.getByRole("textbox", { name: "Internet address", exact: true })).toHaveValue(
+      "https://laptop.tailnet.ts.net:8443",
+    );
     await expect(
       fresh.getByRole("textbox", { name: "Browser sharing bind address", exact: true }),
     ).toHaveValue("127.0.0.2");
@@ -433,6 +433,10 @@ test("a fresh desktop process restores the last successful sharing choice and co
     await fresh.getByLabel("Browser sharing bind address", { exact: true }).fill("127.0.0.1");
     const toggle = (page: Page) => page.getByRole("switch", { name: "Enable browser sharing" });
     await toggle(fresh).click();
+    await fresh
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Share without sign-in", exact: true })
+      .click();
     await expect(toggle(fresh)).toBeChecked();
     await application.close();
 

@@ -153,10 +153,15 @@ it.live("an HTTPS address without Google and passkeys admits nobody, however the
     const { sharing } = yield* f.start();
     yield* sharing.resume({ port: 0, sessions: [] });
     expect(yield* sharing.changes().pipe(Stream.runHead)).toMatchObject({
-      value: { status: "failed", error: expect.stringContaining("no sign-in protection") },
+      value: { status: "failed", error: expect.stringContaining("no Google account or passkey") },
     });
     expect(sharing.handoff()).toBeUndefined();
-    yield* sharing.configure({ ...saved, port: yield* freePort, enabled: true, ownerConfirmed: true });
+    yield* sharing.configure({
+      ...saved,
+      port: yield* freePort,
+      enabled: true,
+      ownerConfirmed: true,
+    });
     const state = yield* sharing.changes().pipe(Stream.runHead);
     assert.ok(state._tag === "Some" && state.value.status === "serving");
     const { port, editorPort } = state.value;
