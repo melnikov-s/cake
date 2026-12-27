@@ -14,20 +14,10 @@ type Payload<Tag extends Rpcs["_tag"]> = Rpc.Payload<Extract<Rpcs, { readonly _t
 /** Only semantic payload adaptations live here. All other operations are generated. */
 export const cakeIpcAdapters = {
   speechOutput: {
-    setProvider: (
-      rpc: Generated["speechOutput"],
-      provider: Payload<"speechOutput.setProvider">["provider"],
-    ) => rpc.setProvider({ provider }),
     removeLocal: (
       rpc: Generated["speechOutput"],
       engine: Payload<"speechOutput.removeLocal">["engine"],
     ) => rpc.removeLocal({ engine }),
-    setApiKey: (rpc: Generated["speechOutput"], key: Payload<"speechOutput.setApiKey">["key"]) =>
-      rpc.setApiKey({ key }),
-    setVoice: (
-      rpc: Generated["speechOutput"],
-      voiceId: Payload<"speechOutput.setVoice">["voiceId"],
-    ) => rpc.setVoice({ voiceId }),
     setSpeed: (rpc: Generated["speechOutput"], speed: Payload<"speechOutput.setSpeed">["speed"]) =>
       rpc.setSpeed({ speed }),
   },

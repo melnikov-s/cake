@@ -1,12 +1,11 @@
 import { Schema } from "effect";
-import { LocalSpeechEngine, SpeechOutputProvider } from "../../contracts/speech/local-speech-data";
+import { LocalSpeechEngine } from "../../contracts/speech/local-speech-data";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
   SpeechOutputAudio,
   SpeechOutputError,
   SpeechOutputRequest,
   SpeechOutputSettings,
-  SpeechOutputVoice,
 } from "../../contracts/speech/speech-output-data";
 
 import { VoiceTraceEvent } from "../../contracts/speech/voice-trace";
@@ -19,11 +18,6 @@ export const SpeechOutputRpc = RpcGroup.make(
     error: SpeechOutputError,
     stream: true,
   }),
-  Rpc.make("speechOutput.setProvider", {
-    payload: { provider: SpeechOutputProvider },
-    success: Schema.Void,
-    error: SpeechOutputError,
-  }),
   Rpc.make("speechOutput.installLocal", {
     success: Schema.Void,
     error: SpeechOutputError,
@@ -33,25 +27,9 @@ export const SpeechOutputRpc = RpcGroup.make(
     success: Schema.Void,
     error: SpeechOutputError,
   }),
-  Rpc.make("speechOutput.setApiKey", {
-    payload: {
-      key: Schema.NullOr(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096))),
-    },
-    success: Schema.Void,
-    error: SpeechOutputError,
-  }),
-  Rpc.make("speechOutput.setVoice", {
-    payload: { voiceId: SpeechOutputVoice.fields.id },
-    success: Schema.Void,
-    error: SpeechOutputError,
-  }),
   Rpc.make("speechOutput.setSpeed", {
     payload: { speed: SpeechOutputSpeed },
     success: Schema.Void,
-    error: SpeechOutputError,
-  }),
-  Rpc.make("speechOutput.listVoices", {
-    success: Schema.Array(SpeechOutputVoice).check(Schema.isMaxLength(1_000)),
     error: SpeechOutputError,
   }),
   Rpc.make("speechOutput.synthesize", {

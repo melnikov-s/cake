@@ -20,7 +20,14 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
 }) {
   const state = speech.localModel;
   const preferred = speech.preferredModel;
-  if (!state || !preferred) return null;
+  if (!state) return null;
+  if (!preferred)
+    return (
+      <SettingsRow
+        label="Voice"
+        description="This computer cannot speak. Cake's voices need Apple Silicon and macOS 14 or later."
+      />
+    );
   const { name } = localSpeechEngines[preferred.engine];
   const older = speech.olderModels;
   const standIn = !preferred.installed && older[0];
@@ -41,10 +48,10 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
                   : `Starting ${name} for the first time…`,
               )
             : preferred.installed
-              ? status("Installed. Needs no API key.")
+              ? status("Installed. Runs on this Mac.")
               : standIn
-                ? `Cake's new local voice. ${localSpeechEngines[standIn.engine].name} speaks until you download it.`
-                : "Runs on this Mac. Needs no API key."
+                ? `Cake's new voice. ${localSpeechEngines[standIn.engine].name} speaks until you download it.`
+                : "Runs on this Mac once downloaded."
         }
         control="fit"
       >

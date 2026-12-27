@@ -128,7 +128,6 @@ interface VoiceDiagnosticMetadata {
   stage?: string;
   attempt?: number;
   preferences?: Readonly<Record<string, number | boolean>>;
-  provider?: string;
   /** The model that speaks: a fixed ID, never a voice name or a path. */
   model?: string;
   state?: string;

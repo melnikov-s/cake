@@ -1,9 +1,6 @@
 import { release } from "node:os";
 import { safeStorage } from "electron";
-import { ElevenLabsSpeechLive } from "../services/speech/ElevenLabsSpeechLive";
-import { makeSpeechOutputDiagnosticsLive } from "../services/speech/SpeechOutputDiagnosticsLive";
-import { makeSpeechOutputStorageLive } from "../services/speech/SpeechOutputStorageLive";
-import { speechKeyEncryption } from "./speech-key-encryption";
+import { voiceProfileEncryption } from "./voice-profile-encryption";
 import { SpeechOutputRpc } from "../ipc/protocol/SpeechOutputRpc";
 import { speechOutputHandlers } from "../ipc/server/SpeechOutputHandlers";
 import { dirname, join } from "node:path";
@@ -82,23 +79,13 @@ export const makeRemoteMainLive = (
       supportedLocalSpeech(process.platform, process.arch, release()),
       join(dirname(options.dictationHelperPath), "cake-speech"),
     ),
-    ElevenLabsSpeechLive.pipe(
-      Layer.provide(makeSpeechOutputDiagnosticsLive(join(options.userData, "speech-output"))),
-      Layer.provide(
-        makeSpeechOutputStorageLive(
-          join(options.userData, "speech-output"),
-          speechKeyEncryption(safeStorage),
-        ),
-      ),
-      Layer.provide(BootstrapLive),
-    ),
     makeDictationLive(
       join(options.userData, "dictation"),
       process.platform === "darwin" &&
         process.arch === "arm64" &&
         Number.parseInt(release(), 10) >= 23,
       options.dictationHelperPath,
-      speechKeyEncryption(safeStorage),
+      voiceProfileEncryption(safeStorage),
     ),
     VsCodeViewsLive.pipe(Layer.provide(Layer.merge(Clients, Native))),
     makeDesktopHostLive(options.application, options.userData, host),

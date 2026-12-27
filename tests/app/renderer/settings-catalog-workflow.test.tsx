@@ -604,7 +604,7 @@ describe("settings catalog through the cake tool", () => {
     await using h = await fixture();
     for (const setting of settingsCatalog)
       expect(setting.key).not.toMatch(/api.?key|secret|password|credential|oauth|token(?!s$)/i);
-    for (const key of ["speech.elevenLabsApiKey", "providers.anthropic.oauth", "mcp.env"]) {
+    for (const key of ["providers.anthropic.oauth", "mcp.env"]) {
       await expect(h.call("settings.get", { key })).rejects.toThrow(/Unknown setting/);
       await expect(h.call("settings.update", { key, value: "secret" })).rejects.toThrow();
     }

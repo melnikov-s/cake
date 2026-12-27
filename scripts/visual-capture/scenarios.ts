@@ -110,7 +110,6 @@ import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetB
 import {
   emitRendererEvent,
   installLocalModelHttpGuard,
-  installSpeechHttpFixture,
 } from "../../tests/electron/main-harness.ts";
 import { windowState } from "../../tests/fixtures/window-state";
 import { vscodeColorThemeFixture } from "../../tests/fixtures/vscode-color-themes";
@@ -118,6 +117,7 @@ import {
   installCaptureMicrophone,
   seedCaptureDictation,
 } from "../../tests/fixtures/capture-dictation";
+import { seedLocalSpeech } from "../../tests/fixtures/local-speech.ts";
 import { promptText } from "../../src/services/pi/runtime/user-message-transport.ts";
 import { orderingAnnotation, orderingFile } from "../../tests/fixtures/user-message-content.ts";
 import { TaskInputStorage } from "../../src/services/storage/TaskInputStorage.ts";
@@ -1073,32 +1073,6 @@ const modelPickerScenario: VisualCaptureScenario = {
   },
 };
 
-/** Configures the deterministic ElevenLabs fixture; smoke windows stay hidden and unfocused. */
-async function configureVisualSpeech(page: Page, application: ElectronApplication) {
-  await installSpeechHttpFixture(application);
-  const provider = page.getByLabel("Speech provider", { exact: true });
-  // The seeded session's restore can finish after the composer appears and reselect it,
-  // closing Settings; reopen until the Voice page holds. A dispatched click avoids waiting
-  // for the animated nav row to report as stable.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: /Voice & Dictation/ }).dispatchEvent("click");
-    await expect(provider).toBeEnabled({ timeout: 1_000 });
-    await page.waitForTimeout(500);
-    await expect(provider).toBeEnabled({ timeout: 100 });
-  }).toPass({ timeout: 20_000 });
-  await provider.selectOption("elevenlabs");
-  await page.getByLabel("ElevenLabs API key").fill("visual-fixture-only");
-  await page.getByRole("button", { name: "Save key", exact: true }).click();
-  await expect(page.getByLabel("ElevenLabs API key")).toHaveValue("");
-  await page.getByRole("button", { name: "Refresh voices" }).click();
-  await expect(
-    page.getByLabel("Voice", { exact: true }).locator("option", { hasText: "Fixture voice" }),
-  ).toHaveCount(1);
-  await page.getByLabel("Voice", { exact: true }).selectOption("fixture-voice");
-  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
-}
-
 /** Enters conversation mode on the visible composer and speaks one recognized phrase into it.
  * Only external audio is replaced; the real capture, recognition, Store and Chat remain in use. */
 async function speakVisualPhrase(
@@ -1172,6 +1146,7 @@ const conversationCountdownScenario: VisualCaptureScenario = {
   }),
   async seed(paths, theme) {
     await conversationEntryScenario.seed(paths, theme);
+    await seedLocalSpeech({ helperDirectory: paths.userData, userData: paths.userData });
     const model = join(paths.userData, "dictation", "model");
     await mkdir(model, { recursive: true });
     await writeFile(
@@ -1189,7 +1164,6 @@ const conversationCountdownScenario: VisualCaptureScenario = {
   async prepare(page, state, application) {
     if (!application) throw new Error("Conversation countdown requires Electron");
     await conversationEntryScenario.prepare(page, "default", application);
-    await configureVisualSpeech(page, application);
     await page
       .locator('[data-navigation-item][data-session-id="visual-conversation-entry"]')
       .click();
@@ -1200,21 +1174,19 @@ const conversationCountdownScenario: VisualCaptureScenario = {
 
 const speechOutputSettingsScenario: VisualCaptureScenario = {
   name: "speech-output-settings",
-  description:
-    "Actual Speech output Settings with ElevenLabs credentials or local pitch-preserving speed",
-  states: ["default", "faster", "configured", "local"],
-  // Slim builds have no speech engine, and Settings selects the local voice only with one.
+  description: "Actual Speech output Settings before the voice download, at normal or full speed",
+  states: ["default", "faster"],
+  // Slim builds have no speech engine, and Settings offers the download only with one.
   environment: (paths) => ({
     CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "native", "cake-dictation"),
   }),
   async seed(paths, theme) {
     await conversationEntryScenario.seed(paths, theme);
-    const native = join(paths.userData, "native");
-    await mkdir(native, { recursive: true });
-    await writeFile(join(native, "cake-speech"), "#!/bin/sh\n");
-    await chmod(join(native, "cake-speech"), 0o755);
-    for (const engine of ["phonon", "pocket-tts"])
-      await writeFile(join(native, `${engine}-manifest.json`), "{}");
+    await seedLocalSpeech({
+      helperDirectory: join(paths.userData, "native"),
+      userData: paths.userData,
+      installed: false,
+    });
   },
   async prepare(page, state, application) {
     await conversationEntryScenario.prepare(page, "default", application);
@@ -1228,29 +1200,13 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
       await page.waitForTimeout(500);
       await expect(page.locator("#speech-output-title")).toBeVisible({ timeout: 100 });
     }).toPass({ timeout: 20_000 });
-    const key = page.getByLabel("ElevenLabs API key", { exact: true });
-    await expect(key).toBeVisible();
-    await expect(key).toHaveAttribute("type", "password");
-    await expect(key).toHaveValue("");
-    await expect(page.getByText(/Will be encrypted/)).toBeVisible();
-    if (state === "configured") {
-      // Save a non-secret fixture locally; no voice refresh or provider request.
-      await key.fill("visual-fixture-key");
-      await page.getByRole("button", { name: "Save key", exact: true }).click();
-      await expect(key).toHaveValue("");
-      await expect(key).toHaveAttribute("placeholder", "••••••••••••••••");
-      await expect(page.getByRole("button", { name: "Save key", exact: true })).toBeDisabled();
-    }
+    await expect(page.getByText("Phonon, English, Everly voice")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Download Phonon/ })).toBeEnabled();
     const slider = page.getByRole("slider", { name: "Speaking speed" });
-    await expect(slider).toBeVisible();
-    if (state === "local") {
-      await page.getByLabel("Speech provider").selectOption("local");
-      await expect(page.getByText(/Phonon, English, Everly voice/)).toBeVisible();
-    }
-    if (state === "faster" || state === "local") {
+    if (state === "faster") {
       await slider.focus();
       await slider.press("End");
-      await expect(slider).toHaveValue(state === "local" ? "2" : "1.2");
+      await expect(slider).toHaveValue("2");
     }
     await slider.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -4996,7 +4952,6 @@ const cakeChatConversationScenario: VisualCaptureScenario = {
   async prepare(page, state, application) {
     if (!application) throw new Error("Cake Chat conversation requires Electron");
     await conversationEntryScenario.prepare(page, "default", application);
-    await configureVisualSpeech(page, application);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "Cake Chat",

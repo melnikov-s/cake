@@ -127,8 +127,6 @@ function fixture(
         consume({ encoding: "pcm_s16le", sampleRate: 24000, pcm: "AAA=" })),
   );
   const release = vi.fn(async () => {});
-  const setApiKey = vi.fn(async () => {}),
-    setVoice = vi.fn(async () => {});
   const setSpeed = vi.fn<Client["speechOutput"]["setSpeed"]>(async (speed) => {
     const settings = root.speechSettingsStore.settings;
     if (settings) root.speechSettingsStore.applySettings({ ...settings, speed });
@@ -151,24 +149,14 @@ function fixture(
       speechOutput: {
         synthesize,
         trace,
-        setApiKey,
-        setVoice,
         setSpeed,
-        listVoices: async () => [{ id: "voice", name: "Fixture voice" }],
       },
       sessionChats: { prompt, abort },
       workspaces: { postProcessDictation: options.postProcess ?? (async (text) => text) },
     },
   });
   const { root } = rootFixture;
-  root.speechSettingsStore.applySettings({
-    ...speechOutputSettings(),
-    keyConfigured: true,
-    voiceId: "voice",
-    modelId: "eleven_flash_v2_5",
-    speed: 1,
-    voices: [{ id: "voice", name: "Fixture voice" }],
-  });
+  root.speechSettingsStore.applySettings(speechOutputSettings());
   const session = root.sessionRegistry.load("one", "/project");
   root.navigationStore.selectProjectSession("one");
   root.projectWorkbenchStore.showLoadedSession("one");
@@ -218,8 +206,6 @@ function fixture(
     transcribe,
     synthesize,
     release,
-    setApiKey,
-    setVoice,
     setSpeed,
     user,
     spoken: () => synthesize.mock.calls.map(([request]) => request.text),
@@ -404,8 +390,8 @@ describe("Project Session conversation mode", () => {
     await f.user.click(screen.getByRole("button", { name: "Exit conversation mode" }));
     expect(screen.getByRole("button", { name: "Enter conversation mode" })).toBeDefined();
   });
-  it("missing model, key, voice or microphone permission shows an actionable error and leaves text chat usable", async () => {
-    for (const kind of ["model", "key", "voice", "permission"] as const) {
+  it("missing dictation model, voice or microphone permission shows an actionable error and leaves text chat usable", async () => {
+    for (const kind of ["model", "voice", "permission"] as const) {
       using f = fixture({
         prepare:
           kind === "model"
@@ -416,14 +402,8 @@ describe("Project Session conversation mode", () => {
         microphoneError:
           kind === "permission" ? new Error("Microphone permission denied") : undefined,
       });
-      if (kind === "key" || kind === "voice")
-        f.root.speechSettingsStore.applySettings({
-          ...speechOutputSettings(),
-          keyConfigured: kind !== "key",
-          modelId: "eleven_flash_v2_5",
-          speed: 1,
-          voices: [],
-        });
+      if (kind === "voice")
+        f.root.speechSettingsStore.applySettings(speechOutputSettings(localSpeechState()));
       await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
       const toast = await screen.findByRole("alert");
       expect(toast.textContent).toContain("Conversation mode unavailable");
@@ -437,18 +417,10 @@ describe("Project Session conversation mode", () => {
   });
   it("clicking a speech-error toast opens Speech output settings and dismisses the notification", async () => {
     using f = fixture();
-    act(() =>
-      f.root.speechSettingsStore.applySettings({
-        ...speechOutputSettings(),
-        keyConfigured: false,
-        modelId: "eleven_flash_v2_5",
-        speed: 1,
-        voices: [],
-      }),
-    );
+    act(() => f.root.speechSettingsStore.applySettings(speechOutputSettings(localSpeechState())));
     await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
     const message = await screen.findByText(
-      "Configure an ElevenLabs key and voice in Settings → Voice & Dictation.",
+      "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
     );
     await f.user.click(message);
     expect(f.root.appShellStore.surface).toBe("settings");
@@ -497,12 +469,10 @@ describe("Project Session conversation mode", () => {
       "false",
     );
     expect(screen.queryByRole("button", { name: "Enter conversation mode" })).toBeNull();
-    expect((screen.getByLabelText("Voice") as HTMLSelectElement).value).toBe("voice");
+    expect(screen.getByText("Phonon, English, Everly voice")).toBeDefined();
     await restored.user.click(screen.getByRole("switch", { name: "Enable speech" }));
     await restored.enter();
     expect(screen.getByRole("button", { name: "Mute input", pressed: true })).toBeDefined();
-    expect(restored.setApiKey).not.toHaveBeenCalled();
-    expect(restored.setVoice).not.toHaveBeenCalled();
   });
   it("shows preparation in the speech icon until capture is ready, then replaces it with the listening ear", async () => {
     const preparation = deferred<void>();
@@ -2147,8 +2117,7 @@ describe("Project Session conversation mode", () => {
     ).toBe(true);
   });
   it.each([
-    ["invalid PCM", "ElevenLabs returned invalid PCM audio. No automatic retry was made."],
-    ["network", "Could not connect to ElevenLabs."],
+    ["engine", "The local speech engine stopped. Re-enter voice mode to reload it."],
     ["playback", "Audio playback failed."],
   ])(
     "%s runtime errors appear as dismissible toasts and leave text chat usable",
@@ -2178,7 +2147,7 @@ describe("Project Session conversation mode", () => {
     await f.enter();
     f.publish([consumed(), assistant("Visible answer. ")]);
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "The speech provider returned no audio",
+      "The speech engine returned no audio",
     );
     expect(f.root.conversationModeStore.phase).toBe("error");
     expect(f.synthesize).toHaveBeenCalledTimes(1);
@@ -2220,71 +2189,46 @@ describe("Project Session conversation mode", () => {
     await f.user.click(screen.getByRole("button", { name: "Dismiss notification" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
-  it("enters and speaks with installed local output without an ElevenLabs key", async () => {
+  it("enters and speaks with the installed voice", async () => {
     using f = fixture();
-    act(() =>
-      f.root.speechSettingsStore.applySettings(
-        speechOutputSettings({
-          provider: "local",
-          modelId: "phonon-31m-en",
-          keyConfigured: false,
-          voiceId: "en_us_Everly",
-          voices: [{ id: "en_us_Everly", name: "Everly" }],
-          localModel: localSpeechState({ selected: true, installed: ["phonon"] }),
-        }),
-      ),
-    );
     await f.enter();
     f.publish([consumed(), assistant("Speaking locally. ")]);
     await waitFor(() => expect(f.synthesize).toHaveBeenCalledTimes(1));
     expect(f.synthesize.mock.calls[0]?.[0].text).toBe("Speaking locally.");
     expect(f.playback.enqueue).toHaveBeenCalledTimes(1);
-    expect(f.setApiKey).not.toHaveBeenCalled();
   });
   it("keeps voice mode available with the installed voice while its replacement downloads", async () => {
     using f = fixture();
     act(() =>
       f.root.speechSettingsStore.applySettings(
-        speechOutputSettings({
-          provider: "local",
-          localModel: localSpeechState({
-            selected: true,
-            installed: ["pocket-tts"],
-            installing: true,
-          }),
-        }),
+        speechOutputSettings(localSpeechState({ installed: ["pocket-tts"], installing: true })),
       ),
     );
     await f.enter();
     f.publish([consumed(), assistant("Still speaking. ")]);
     await waitFor(() => expect(f.synthesize).toHaveBeenCalledTimes(1));
   });
+  const download = "Download Phonon in Settings → Voice & Dictation before entering voice mode.";
   it.each([
-    { name: "not installed", installed: false, engineAvailable: true, installing: false },
-    { name: "engine missing", installed: true, engineAvailable: false, installing: false },
-    { name: "first download", installed: false, engineAvailable: true, installing: true },
-  ])("blocks unready local output ($name) even when the cloud key is configured", async (model) => {
+    { name: "not downloaded", state: {}, message: download },
+    { name: "first download", state: { installing: true }, message: download },
+    {
+      name: "engine missing",
+      state: { installed: ["phonon"], engineAvailable: false },
+      message: "Cake's bundled speech engine is missing. Reinstall or update Cake.",
+    },
+    {
+      name: "unsupported computer",
+      state: { engines: [] },
+      message: "Local speech requires Apple Silicon and macOS 14 or later.",
+    },
+  ] as const)("says why voice mode cannot speak ($name)", async ({ state, message }) => {
     using f = fixture();
     act(() =>
-      f.root.speechSettingsStore.applySettings(
-        speechOutputSettings({
-          provider: "local",
-          modelId: "phonon-31m-en",
-          keyConfigured: true,
-          voiceId: "en_us_Everly",
-          localModel: localSpeechState({
-            selected: true,
-            installed: model.installed ? ["phonon"] : [],
-            engineAvailable: model.engineAvailable,
-            installing: model.installing,
-          }),
-        }),
-      ),
+      f.root.speechSettingsStore.applySettings(speechOutputSettings(localSpeechState(state))),
     );
     await f.user.click(screen.getByRole("button", { name: "Enter conversation mode" }));
-    await screen.findByText(
-      "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
-    );
+    await screen.findByText(message);
     expect(f.synthesize).not.toHaveBeenCalled();
     expect(f.playback.start).not.toHaveBeenCalled();
     await f.user.type(screen.getByRole("combobox", { name: "Message" }), "Text still works");
@@ -2292,47 +2236,17 @@ describe("Project Session conversation mode", () => {
       false,
     );
   });
-  it.each(["elevenlabs", "local"] as const)(
-    "the %s speed slider commits through the service and reflects its authoritative projection",
-    async (provider) => {
-      using f = fixture();
-      if (provider === "local")
-        act(() =>
-          f.root.speechSettingsStore.applySettings(
-            speechOutputSettings({
-              provider,
-              modelId: "phonon-31m-en",
-              keyConfigured: false,
-              voiceId: "en_us_Everly",
-              localModel: localSpeechState({ selected: true, installed: ["phonon"] }),
-            }),
-          ),
-        );
-      render(<SettingsSpeechSection speech={f.root.speechSettingsStore} />);
-      const slider = screen.getByRole("slider", { name: "Speaking speed" });
-      expect(slider.getAttribute("min")).toBe("1");
-      expect(slider.getAttribute("max")).toBe(provider === "local" ? "2" : "1.2");
-      fireEvent.change(slider, { target: { value: "1.15" } });
-      expect(screen.getByText("1.15×")).toBeDefined();
-      fireEvent.pointerUp(slider);
-      await waitFor(() => expect(f.setSpeed).toHaveBeenCalledWith(1.15, expect.any(Object)));
-      expect((slider as HTMLInputElement).value).toBe("1.15");
-      expect(f.synthesize).not.toHaveBeenCalled();
-    },
-  );
-  it("speech settings save a masked transient key, clear its draft and select a voice without exposing stored credentials", async () => {
+  it("the speed slider commits through the service and reflects its authoritative projection", async () => {
     using f = fixture();
     render(<SettingsSpeechSection speech={f.root.speechSettingsStore} />);
-    const key = screen.getByLabelText("ElevenLabs API key");
-    expect(key.getAttribute("type")).toBe("password");
-    await f.user.type(key, "transient-key");
-    await f.user.click(screen.getByRole("button", { name: "Save key" }));
-    await waitFor(() => expect(f.root.speechSettingsStore.apiKeyDraft).toBe(""));
-    expect(f.setApiKey).toHaveBeenCalledWith("transient-key", expect.any(Object));
-    await f.user.click(screen.getByRole("button", { name: "Refresh voices" }));
-    await screen.findByText("Fixture voice");
-    await f.user.selectOptions(screen.getByLabelText("Voice"), "voice");
-    expect(f.setVoice).toHaveBeenCalledWith("voice", expect.any(Object));
+    const slider = screen.getByRole("slider", { name: "Speaking speed" });
+    expect(slider.getAttribute("min")).toBe("1");
+    expect(slider.getAttribute("max")).toBe("2");
+    fireEvent.change(slider, { target: { value: "1.15" } });
+    expect(screen.getByText("1.15×")).toBeDefined();
+    fireEvent.pointerUp(slider);
+    await waitFor(() => expect(f.setSpeed).toHaveBeenCalledWith(1.15, expect.any(Object)));
+    expect((slider as HTMLInputElement).value).toBe("1.15");
     expect(f.synthesize).not.toHaveBeenCalled();
   });
 });

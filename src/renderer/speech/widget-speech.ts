@@ -221,7 +221,7 @@ export function createWidgetSpeech(dependencies: WidgetSpeechDependencies): Widg
               await playback.enqueue(audio, signal);
             } else if (slot?.error !== undefined) throw slot.error;
             else if (slot?.done) {
-              if (!scheduled) throw new Error("The speech provider returned no audio.");
+              if (!scheduled) throw new Error("The speech engine returned no audio.");
               break;
             } else await nextChange();
           }

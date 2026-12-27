@@ -45,7 +45,6 @@ import { ApplicationState } from "../../../src/services/storage/ApplicationState
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import { modelPresetPromptsTestLayer } from "../helpers/modelPresetPrompts";
 import { unusedEndpointServices } from "./rpc-endpoint-test-backend";
-import { ElevenLabsSpeech } from "../../../src/services/speech/ElevenLabsSpeech";
 import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
 import { localSpeechState } from "../../helpers/speech-output";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
@@ -114,28 +113,9 @@ const makeBackend = Effect.fn("RpcEndpoint.test.makeBackend")(function* (
         LocalSpeech,
         LocalSpeech.of({
           observeState: () => Stream.make(localSpeechState()),
-          getState: () => Effect.succeed(localSpeechState()),
-          select: () => Effect.void,
           setSpeed: () => Effect.void,
           install: () => Effect.void,
           remove: () => Effect.void,
-          synthesize: () => Stream.empty,
-        }),
-      ),
-      Layer.succeed(
-        ElevenLabsSpeech,
-        ElevenLabsSpeech.of({
-          observeSettings: () =>
-            Stream.make({
-              keyConfigured: false,
-              modelId: "eleven_flash_v2_5",
-              speed: 1,
-              voices: [],
-            }),
-          setApiKey: () => Effect.void,
-          setVoice: () => Effect.void,
-          setSpeed: () => Effect.void,
-          listVoices: () => Effect.succeed([]),
           synthesize: () => Stream.empty,
         }),
       ),

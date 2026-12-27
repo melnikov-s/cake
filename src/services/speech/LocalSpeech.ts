@@ -6,15 +6,13 @@ import type {
   SpeechOutputRequest,
 } from "../../contracts/speech/speech-output-data";
 
-/** Native main owns installation, selection and one warm, serial inference process.
+/** Native main owns installation, speed and one warm, serial inference process.
  * Stream cancellation kills active inference; the next explicit request reloads the helper.
  */
 export class LocalSpeech extends Context.Service<
   LocalSpeech,
   {
     readonly observeState: () => Stream.Stream<LocalSpeechState>;
-    readonly getState: () => Effect.Effect<LocalSpeechState>;
-    readonly select: (selected: boolean) => Effect.Effect<void, SpeechOutputError>;
     readonly setSpeed: (speed: number) => Effect.Effect<void, SpeechOutputError>;
     /** Downloads this Mac's best model. An older installed one keeps speaking until it loads. */
     readonly install: () => Effect.Effect<void, SpeechOutputError>;

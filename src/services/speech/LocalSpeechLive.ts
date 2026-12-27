@@ -23,12 +23,10 @@ import {
 } from "./local-speech-model";
 import { LocalSpeechWorker } from "./local-speech-worker";
 
-// Selected-only persisted records predate provider-specific speed; they load at 1×.
+// Older files also hold `selected`: whether this voice or a cloud voice spoke. It is ignored now.
+// The oldest ones have no speed and load at 1×.
 const preferences = Schema.fromJsonString(
-  Schema.Struct({
-    selected: Schema.Boolean,
-    speed: Schema.optionalKey(SpeechOutputSpeed),
-  }),
+  Schema.Struct({ speed: Schema.optionalKey(SpeechOutputSpeed) }),
 );
 const failure = (error: unknown) =>
   new SpeechOutputError({
@@ -39,7 +37,7 @@ const failure = (error: unknown) =>
 
 /** Acquisition only inspects local data. No subprocess or download until an explicit operation.
  * Main owns warm inference for its Scope. `engines` are the ones this Mac can run, best first.
- * Changes to model files serialize, and so do inference and selection. A download therefore never
+ * Changes to model files serialize, and so do inference and speed changes. A download therefore never
  * holds up the voice that is already installed.
  */
 export const makeLocalSpeechLive = (
@@ -55,7 +53,6 @@ export const makeLocalSpeechLive = (
       const settingsPath = join(root, "pocket-tts", "settings.json");
       const state = yield* SubscriptionRef.make<LocalSpeechState>({
         engineAvailable: false,
-        selected: false,
         speed: 1,
         models: engines.map((engine) => ({
           engine,
@@ -131,7 +128,7 @@ export const makeLocalSpeechLive = (
                 }),
             ),
           );
-          yield* patch({ selected: saved.selected, speed: saved.speed ?? 1 });
+          yield* patch({ speed: saved.speed ?? 1 });
         }
       });
       yield* refresh().pipe(Effect.catch((error) => patch({ message: error.message })));
@@ -223,26 +220,13 @@ export const makeLocalSpeechLive = (
           if (worker?.engine !== engine) stop();
         }).pipe(lock.withPermit);
       }, modelLock.withPermit);
-      const savePreferences = Effect.fn("LocalSpeech.savePreferences")(function* (next: {
-        selected: boolean;
-        speed: number;
-      }) {
-        yield* native(async () => {
-          await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
-          await writeFile(`${settingsPath}.tmp`, JSON.stringify(next), { mode: 0o600 });
-          await rename(`${settingsPath}.tmp`, settingsPath);
-        }).pipe(Effect.andThen(patch(next)), Effect.uninterruptible);
-      });
-      const select = Effect.fn("LocalSpeech.select")(function* (selected: boolean) {
-        if (selected) yield* requireEngine();
-        const current = yield* SubscriptionRef.get(state);
-        yield* savePreferences({ selected, speed: current.speed });
-        if (!selected) stop();
-      }, lock.withPermit);
       const setSpeed = Effect.fn("LocalSpeech.setSpeed")(function* (speed: number) {
         yield* Schema.decodeUnknownEffect(SpeechOutputSpeed)(speed).pipe(Effect.mapError(failure));
-        const current = yield* SubscriptionRef.get(state);
-        yield* savePreferences({ selected: current.selected, speed });
+        yield* native(async () => {
+          await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
+          await writeFile(`${settingsPath}.tmp`, JSON.stringify({ speed }), { mode: 0o600 });
+          await rename(`${settingsPath}.tmp`, settingsPath);
+        }).pipe(Effect.andThen(patch({ speed })), Effect.uninterruptible);
       }, lock.withPermit);
       const remove = Effect.fn("LocalSpeech.remove")(
         function* (engine: LocalSpeechEngine) {
@@ -303,8 +287,6 @@ export const makeLocalSpeechLive = (
         );
       return LocalSpeech.of({
         observeState: () => SubscriptionRef.changes(state),
-        getState: () => SubscriptionRef.get(state),
-        select,
         setSpeed,
         install,
         remove,

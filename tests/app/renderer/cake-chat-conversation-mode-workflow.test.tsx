@@ -72,20 +72,13 @@ function cakeChatVoiceFixture(
         transcribe: async () => "What is running right now",
         detectSpeech: detectFixtureSpeech,
       },
-      speechOutput: { synthesize, listVoices: async () => [] },
+      speechOutput: { synthesize },
       sessionChats: { prompt, abort: async () => {} },
       cakeChats: { start, setComposing: async () => {} },
     },
   });
   const { root } = fixture;
-  root.speechSettingsStore.applySettings({
-    ...speechOutputSettings(),
-    keyConfigured: true,
-    voiceId: "voice",
-    modelId: "eleven_flash_v2_5",
-    speed: 1,
-    voices: [{ id: "voice", name: "Fixture voice" }],
-  });
+  root.speechSettingsStore.applySettings(speechOutputSettings());
   // The permanent Cake Chat is pending until its first message reaches the backend.
   if (options.materialized === false)
     root.cakeChatCollectionStore.pendingSessions.create(sessionId, "Cake Chat");

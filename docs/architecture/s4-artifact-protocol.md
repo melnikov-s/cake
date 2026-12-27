@@ -846,14 +846,14 @@ No save is promised for abrupt application termination before a pending debounce
 
 ### Read-aloud
 
-Inline and attached widget views can read text aloud with the user's configured
-speech output (the local voice or ElevenLabs). HTML uses `globalThis.cakeSpeech`; React
+Inline and attached widget views can read text aloud with Cake's
+[local voice](../development/local-speech-output.md). HTML uses `globalThis.cakeSpeech`; React
 uses `useSpeech()` from `@cake/artifact-sdk`. `speak(text, { from })`
 accepts text of any length and settles when reading ends, is stopped (resolve) or fails
-(reject with the provider's message, such as missing configuration). `pause()`,
+(reject with the engine's message, such as a voice that is not downloaded). `pause()`,
 `resume()` and `stop()` control it; `getSnapshot()`/`subscribe()` report
 `{ status, chunk, chunks, start, end, error }`. The renderer host splits text into
-sentence chunks of at most one provider request, synthesizes up to two chunks ahead,
+sentence chunks of at most one synthesis request, synthesizes up to two chunks ahead,
 and reports the audible chunk with its character offsets for highlighting. `from` restarts
 at a chunk; there is no time seek. Pause suspends the reader's own audio clock, separate
 from voice mode. One frame speaks at a time: another frame's `speak` or unmounting stops it.

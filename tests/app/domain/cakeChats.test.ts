@@ -810,7 +810,7 @@ describe("permanent Cake Chat", () => {
           "settings.update",
           "settings.pi.reload",
           "settings.window.update",
-          "settings.speech.set-voice",
+          "settings.speech.update",
         ])
           expect(commands).toContain(command);
         expect(options.runtime.cakeChatInstructions).toBeUndefined();

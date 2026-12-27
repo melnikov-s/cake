@@ -18,8 +18,12 @@ import {
   type SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
 import { Dictation } from "./Dictation";
-import type { SpeechKeyEncryption } from "../speech/SpeechOutputStorageLive";
-import { voiceProfiles, publicVoices, type VoiceProfile } from "./voice-profiles";
+import {
+  voiceProfiles,
+  publicVoices,
+  type VoiceProfile,
+  type VoiceProfileEncryption,
+} from "./voice-profiles";
 import {
   helperAvailable,
   installParakeet,
@@ -74,7 +78,7 @@ export const makeDictationLive = (
   root: string,
   supported: boolean,
   helperPath: string,
-  encryption: SpeechKeyEncryption,
+  encryption: VoiceProfileEncryption,
 ) =>
   Layer.effect(
     Dictation,

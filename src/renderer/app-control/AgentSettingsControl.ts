@@ -207,9 +207,6 @@ async function executeAgentSettings(
         case "enable":
           store.setEnabled(input.enabled);
           return speechView();
-        case "provider":
-          await store.selectProvider(input.provider);
-          break;
         case "speed":
           store.speedDraft = input.speed;
           await store.saveSpeed();
@@ -226,20 +223,6 @@ async function executeAgentSettings(
       }
       if (store.error) throw new Error(store.error);
       return speechView();
-    }
-    case "settings.speech.refresh-voices": {
-      desktop();
-      return client.speechOutput.listVoices(options);
-    }
-    case "settings.speech.set-voice": {
-      desktop();
-      const { voiceId } = invocation.arguments;
-      if (!settings.speech.voices.some((voice) => voice.id === voiceId))
-        throw new Error(
-          "Choose a voice ID from settings.speech.get, or refresh the voice list first.",
-        );
-      await client.speechOutput.setVoice(voiceId, options);
-      return { voiceId };
     }
     case "settings.dictation.vocabulary.list":
       dictation();

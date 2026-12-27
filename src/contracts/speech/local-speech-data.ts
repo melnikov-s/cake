@@ -21,12 +21,11 @@ export const localSpeechEngines = {
   { name: string; modelId: string; voice: { id: string; name: string } }
 >;
 
-/** Native desktop authority; model bytes and installation selection live in desktop-private storage.
+/** Native desktop authority; model bytes and speaking speed live in desktop-private storage.
  * Download progress and availability are process-lifetime facts, not renderer preferences.
  */
 export const LocalSpeechState = Schema.Struct({
   engineAvailable: Schema.Boolean,
-  selected: Schema.Boolean,
   speed: SpeechOutputSpeed,
   /** The engines this Mac can run, best first. The first installed one speaks; downloads get the
    * first. Empty where local speech is unsupported. */
@@ -47,6 +46,3 @@ export interface LocalSpeechState extends Schema.Schema.Type<typeof LocalSpeechS
 /** The engine that speaks now, if one is installed. */
 export const speakingEngine = (state: LocalSpeechState): LocalSpeechEngine | undefined =>
   state.models.find((model) => model.installed)?.engine;
-
-export const SpeechOutputProvider = Schema.Literals(["elevenlabs", "local"]);
-export type SpeechOutputProvider = Schema.Schema.Type<typeof SpeechOutputProvider>;

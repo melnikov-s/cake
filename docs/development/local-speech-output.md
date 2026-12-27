@@ -2,7 +2,7 @@
 
 Cake can speak on this Mac for [conversation mode](conversation-mode.md) and read-aloud
 widgets. It needs Apple Silicon and macOS 14 or later. Installed users need no Python,
-Swift, Xcode or API key.
+Swift or Xcode.
 
 | Engine     | Needs    | Voice           | Model                                                        |
 | ---------- | -------- | --------------- | ------------------------------------------------------------ |
@@ -15,9 +15,8 @@ one. There is no setting for the engine.
 
 ## Installation and privacy
 
-In **Settings → Voice & Dictation → Speech output**, select **Local voice (on this Mac)** and
-download the model. Agents use `settings.speech.get` and `settings.speech.update`. There is no
-automatic download or cloud fallback. The manifests pin exact files, revision, sizes and
+In **Settings → Voice & Dictation → Speech output**, download the model. Agents use `settings.speech.get` and `settings.speech.update`. There is no
+automatic download, and Cake has no other voice to fall back to. The manifests pin exact files, revision, sizes and
 SHA-256 digests.
 
 A download is staged and verified. Cake then starts the engine once on the model in its final
@@ -28,9 +27,9 @@ On macOS 15 and later, an installed Pocket TTS speaks until Phonon has been down
 started, also during the download. After that Settings offers to remove the Pocket TTS model.
 Cake never removes a model by itself. If Phonon is removed first, Pocket TTS speaks again.
 
-Managed models are under `<Electron userData>/speech-output/<engine>/model/`. The selection and
-speed are in `speech-output/pocket-tts/settings.json`, where they were before Phonon, and apply
-to both engines. `installation.sha256` is a hash of the manifest: any edit to
+Managed models are under `<Electron userData>/speech-output/<engine>/model/`. The speed
+is in `speech-output/pocket-tts/settings.json`, where it was before Phonon, and applies to both
+engines. Older files also have `selected`, from when there was a cloud voice; Cake ignores it. `installation.sha256` is a hash of the manifest: any edit to
 `pocket-tts-manifest.json` makes existing installations count as missing.
 
 Synthesis is offline after installation. Chat and optional utility cleanup still
@@ -77,7 +76,7 @@ CAKE_SPEECH_TEST_PHONON_MODEL=/path/to/phonon/model \
 
 Integration setup replaces `out/` with a slim build, so stage the helper outside `out/`.
 Native inference is opt-in with explicitly supplied pinned assets. These tests download
-nothing and use no microphone or billed provider.
+nothing and use no microphone.
 
 Two Electron tests use the same helper with muted output. `CAKE_TEST_POCKET_TTS_DIR` and
 `CAKE_TEST_PHONON_DIR` each name a directory that holds an installed `model`:

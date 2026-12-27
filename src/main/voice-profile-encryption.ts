@@ -1,11 +1,11 @@
 import type { SafeStorage } from "electron";
-import type { SpeechKeyEncryption } from "../services/speech/SpeechOutputStorageLive";
+import type { VoiceProfileEncryption } from "../services/dictation/voice-profiles";
 
 /** No keychain work at construction. Electron owns lazy async encryptor initialization.
  * Existing sync ciphertext is accepted by decryptStringAsync; the next explicit save
  * uses the current async key. Reading does not silently rewrite credential storage.
  */
-export const speechKeyEncryption = (
+export const voiceProfileEncryption = (
   storage: Pick<
     SafeStorage,
     | "isAsyncEncryptionAvailable"
@@ -14,7 +14,7 @@ export const speechKeyEncryption = (
     | "decryptStringAsync"
   >,
   platform: NodeJS.Platform = process.platform,
-): SpeechKeyEncryption => ({
+): VoiceProfileEncryption => ({
   available: async () =>
     (await storage.isAsyncEncryptionAvailable()) &&
     (platform !== "linux" || storage.getSelectedStorageBackend() !== "basic_text"),

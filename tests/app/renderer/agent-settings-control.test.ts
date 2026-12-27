@@ -1140,13 +1140,12 @@ describe("Agent Settings through the real application-control/Client/domain boun
 
   it("changes every speech output control through the originating desktop", async () => {
     const completed = async () => {};
-    const setProvider = vi.fn<Client["speechOutput"]["setProvider"]>(completed);
     const setSpeed = vi.fn<Client["speechOutput"]["setSpeed"]>(completed);
     const removeLocal = vi.fn<Client["speechOutput"]["removeLocal"]>(completed);
     const installLocal = vi.fn<Client["speechOutput"]["installLocal"]>(completed);
     const boundary = {
       desktopHost: { current: async () => ({ kind: "local" as const }) },
-      speechOutput: { setProvider, setSpeed, removeLocal, installLocal },
+      speechOutput: { setSpeed, removeLocal, installLocal },
     };
     const client = createTestClient(boundary);
     const connection = mount(
@@ -1163,21 +1162,14 @@ describe("Agent Settings through the real application-control/Client/domain boun
         name: "settings.speech.update",
         arguments: args,
       });
-    await expect(call({ action: "provider", provider: "local" })).rejects.toThrow("still loading");
-    store.applySettings(
-      speechOutputSettings({
-        provider: "local",
-        localModel: localSpeechState({ selected: true, installed: ["pocket-tts"] }),
-      }),
-    );
+    await expect(call({ action: "speed", speed: 1.5 })).rejects.toThrow("still loading");
+    store.applySettings(speechOutputSettings(localSpeechState({ installed: ["pocket-tts"] })));
     expect(await call({ action: "enable", enabled: false })).toMatchObject({
       value: {
         enabled: false,
         localModel: { models: [{ engine: "phonon" }, { installed: true }] },
       },
     });
-    await call({ action: "provider", provider: "elevenlabs" });
-    expect(setProvider).toHaveBeenCalledWith("elevenlabs", expect.any(Object));
     await call({ action: "speed", speed: 1.5 });
     expect(setSpeed).toHaveBeenCalledWith(1.5, expect.any(Object));
     await call({ action: "install" });
@@ -1206,10 +1198,6 @@ describe("Agent Settings through the real application-control/Client/domain boun
     const select = vi.fn<Client["desktopHost"]["select"]>(async () => true);
     const release = vi.fn<Client["dictation"]["release"]>(async () => {});
     const setModelPath = vi.fn<Client["dictation"]["setModelPath"]>(async () => {});
-    const setVoice = vi.fn<Client["speechOutput"]["setVoice"]>(async () => {});
-    const listVoices = vi.fn<Client["speechOutput"]["listVoices"]>(async () => [
-      { id: "voice", name: "Saved voice" },
-    ]);
     let completeSharing: (state: DesktopSharingState) => void = () => {};
     const sharingPending = new Promise<DesktopSharingState>((resolve) => {
       completeSharing = resolve;
@@ -1234,7 +1222,6 @@ describe("Agent Settings through the real application-control/Client/domain boun
           voices: [{ id: "me", name: "Private" }],
         })),
       },
-      speechOutput: { setVoice, listVoices },
     };
     const client = createTestClient(boundary);
     const connection = mount(
@@ -1321,28 +1308,11 @@ describe("Agent Settings through the real application-control/Client/domain boun
         "/validated-native-model",
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
-      origin.root.speechSettingsStore.applySettings({
-        ...speechOutputSettings(),
-        keyConfigured: true,
-        modelId: "eleven_flash_v2_5",
-        speed: 1.1,
-        voices: [{ id: "voice", name: "Saved voice" }],
-      });
+      origin.root.speechSettingsStore.applySettings(
+        speechOutputSettings(localSpeechState({ speed: 1.1 })),
+      );
       expect(await call("settings.speech.get")).toMatchObject({
-        value: { speed: 1.1, voices: [{ id: "voice", name: "Saved voice" }] },
-      });
-      expect(listVoices).not.toHaveBeenCalled();
-      await call("settings.speech.set-voice", { voiceId: "voice" });
-      expect(setVoice).toHaveBeenCalledWith(
-        "voice",
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      );
-      await expect(call("settings.speech.set-voice", { voiceId: "unknown" })).rejects.toThrow(
-        "Choose a voice ID",
-      );
-      expect(setVoice).toHaveBeenCalledTimes(1);
-      expect(await call("settings.speech.refresh-voices")).toMatchObject({
-        value: [{ id: "voice", name: "Saved voice" }],
+        value: { speed: 1.1, voice: { id: "en_us_Everly", name: "Everly" }, enabled: true },
       });
       await expect(
         otherWindow.root.applicationControlStore.invoke({

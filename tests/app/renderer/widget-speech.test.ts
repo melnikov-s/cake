@@ -159,18 +159,16 @@ describe("widget speech reader", () => {
     expect(states.at(-1)?.status).toBe("ended");
   });
 
-  it("surfaces provider errors such as unconfigured speech output", async () => {
+  it("surfaces speech errors such as a voice that is not downloaded", async () => {
     const { speech, playbacks } = harness(async () => {
-      throw new Error(
-        "Configure an ElevenLabs API key and select a voice in Speech output settings.",
-      );
+      throw new Error("Download Phonon in Settings → Speech output first.");
     });
     const { states, listener, settled } = listen();
     speech.speak("frame", { id: "1", text: "Hello." }, listener);
     await settled();
     expect(states.at(-1)).toMatchObject({
       status: "error",
-      error: "Configure an ElevenLabs API key and select a voice in Speech output settings.",
+      error: "Download Phonon in Settings → Speech output first.",
     });
     expect(playbacks[0]!.stop).toHaveBeenCalled();
   });

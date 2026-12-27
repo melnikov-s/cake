@@ -10,9 +10,7 @@ conversational LLM.
    [dictation requirements](dictation.md). Apple Silicon and macOS 14+ are required;
    models do not download automatically. Voice mode does not require the Dictation
    preference to be enabled.
-2. Under **Speech output**, select either the [local voice](local-speech-output.md)
-   and download its model, or **ElevenLabs**, supplying your own API key and selecting
-   a voice. Each provider retains its speed setting; there is no automatic fallback.
+2. Under **Speech output**, download the [local voice](local-speech-output.md).
 3. Enter conversation mode in an existing Project Session or in Cake Chat and wait for
    capture readiness. A brand-new Cake Chat offers voice after its first typed message.
 4. Speech updates the normal composer. A quiet pause after recognized speech arms
@@ -115,21 +113,14 @@ Microphone audio and Parakeet recognition stay local. Accepted text becomes norm
 input and follows the selected chat provider's policy. Utility cleanup may separately
 send the spoken insertion to the configured utility provider and incur costs.
 
-Local synthesis is offline after installation. ElevenLabs receives selected assistant
-prose, not microphone audio, reasoning, tool logs or the full transcript. Retention and
-quota depend on the account plan; free-tier access is not unlimited use or a commercial
-license. Cake does not silently switch providers or automatically retry billed synthesis.
-
-The ElevenLabs key is encrypted using Electron safeStorage in
-`<Electron userData>/speech-output/settings.json`; insecure/unavailable encryption rejects
-persistence. Remote-backend desktop sessions use the viewing desktop's speech services.
+Speech output runs on this Mac and is offline after installation. Remote-backend desktop sessions use the viewing desktop's speech services.
 Browser/headless clients do not offer native conversation mode.
 
 ## Troubleshooting and diagnostics
 
 Missing native engines in a slim build are expected: use a full build only when local
 native speech is needed. For microphone permission and model setup, see [dictation](dictation.md).
-After configuration, permission or provider failures, fix the cause and explicitly
+After configuration, permission or engine failures, fix the cause and explicitly
 re-enter voice mode. Normal text chat and accepted work remain available.
 
 Cake's desktop log has a `Voice mode` line for each start, end and microphone retry, and for each
@@ -150,13 +141,7 @@ and the Web Audio clock, not a recording. Missing stages are unknown. A duration
 cap or retracted barge-in is a suspicion, not a classified error. The trace clears on reload. Error details may additionally include unaccepted recognized
 text, so inspect them before sharing.
 
-For ElevenLabs synthesis failures, native main retains the latest private report at
-`<Electron userData>/speech-output/last-failure.json`. It includes timing, failure reason,
-validated provider request metadata and byte/chunk counts, but no key, voice ID, spoken
-text, response body or audio. Check its timestamp: cancellation or a later success does
-not replace an older failure. Report that file and the approximate failure time.
-
 Nonzero scheduled samples prove audio scheduling, not that the OS output device is audible.
 Check system volume and output selection. Diagnostics do not download models, synthesize
-preview audio or retry a provider. Physical microphone quality and paid-provider availability
+preview audio or retry the engine. Physical microphone quality and the sound of the voice
 require explicit live validation, not inference from deterministic tests.

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Page } from "@playwright/test";
 import { widgetSpeechScenario } from "../../scripts/visual-capture/scenarios";
+import { seedLocalSpeech } from "../fixtures/local-speech";
 import { openSettings } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -20,7 +21,10 @@ async function launch(seedSpeech?: string) {
     userData: join(root, "user-data"),
   };
   await widgetSpeechScenario.seed(paths, "light");
-  if (seedSpeech) {
+  const native = join(root, "native");
+  if (!seedSpeech)
+    await seedLocalSpeech({ helperDirectory: native, userData: paths.userData, installed: false });
+  else {
     const installation = join(paths.userData, "speech-output", "phonon");
     await mkdir(installation, { recursive: true });
     await cp(join(seedSpeech, "model"), join(installation, "model"), { recursive: true });
@@ -32,9 +36,10 @@ async function launch(seedSpeech?: string) {
       ...process.env,
       CAKE_ELECTRON_SMOKE: "1",
       // Cake looks for the speech helper beside the dictation helper.
-      ...(speechHelper
-        ? { CAKE_SMOKE_DICTATION_HELPER: join(dirname(speechHelper), "cake-dictation") }
-        : null),
+      CAKE_SMOKE_DICTATION_HELPER: join(
+        seedSpeech && speechHelper ? dirname(speechHelper) : native,
+        "cake-dictation",
+      ),
       CAKE_ELECTRON_USER_DATA: paths.userData,
       CAKE_HOME: paths.cakeHome,
       PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
@@ -50,10 +55,7 @@ async function launch(seedSpeech?: string) {
   if (seedSpeech) {
     await openSettings(page);
     await page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    const provider = page.getByLabel("Speech provider");
-    await provider.selectOption("local");
-    await expect(provider).toHaveValue("local");
-    await expect(page.getByText("Installed. Needs no API key.")).toBeVisible();
+    await expect(page.getByText("Installed. Runs on this Mac.")).toBeVisible();
     await page.getByRole("button", { name: "Back to chat", exact: true }).click();
   }
   return {
@@ -76,14 +78,14 @@ async function readers(page: Page) {
   return { artifact, plugin };
 }
 
-test("artifact widgets and attached widgets reach Cake speech and show its configuration error", async () => {
+test("artifact widgets and attached widgets reach Cake speech and say which voice to download", async () => {
   await using cake = await launch();
   const { artifact, plugin } = await readers(cake.page);
-  const configure = "Configure an ElevenLabs API key and select a voice in Speech output settings.";
+  const download = "Download Phonon in Settings → Speech output first.";
   await artifact.getByRole("button", { name: "Play" }).click();
-  await expect(artifact.locator("#status")).toHaveText(`error: ${configure}`);
+  await expect(artifact.locator("#status")).toHaveText(`error: ${download}`);
   await plugin.getByRole("button", { name: "Read step" }).click();
-  await expect(plugin.locator("output")).toHaveText(`error: ${configure}`);
+  await expect(plugin.locator("output")).toHaveText(`error: ${download}`);
 });
 
 test("reads aloud with pause, resume, stop and one speaker at a time", async () => {

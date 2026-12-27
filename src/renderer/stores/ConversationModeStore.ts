@@ -495,7 +495,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         throw new Error("Select an existing writable conversation to enter conversation mode.");
       const settings = this.props.settings();
       recordVoiceDiagnostic("enter", {
-        provider: settings?.provider,
         model: settings?.modelId,
         phase: this.phase,
         // The shared preference object also holds private dictation phrases,
@@ -505,17 +504,16 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           shortCommands: this.preferences.shortCommands,
         },
       });
-      if (settings?.provider === "local") {
-        const preferred = settings.localModel.models[0];
-        if (!preferred)
-          throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
-        if (!settings.localModel.engineAvailable || !speakingEngine(settings.localModel))
-          throw new Error(
-            `Download ${localSpeechEngines[preferred.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
-          );
-      } else if (!settings?.keyConfigured || !settings.voiceId) {
-        throw new Error("Configure an ElevenLabs key and voice in Settings → Voice & Dictation.");
-      }
+      if (!settings) throw new Error("Speech settings are still loading. Try again.");
+      const { models, engineAvailable } = settings.localModel;
+      const preferred = models[0];
+      if (!preferred) throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
+      if (!engineAvailable)
+        throw new Error("Cake's bundled speech engine is missing. Reinstall or update Cake.");
+      if (!speakingEngine(settings.localModel))
+        throw new Error(
+          `Download ${localSpeechEngines[preferred.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
+        );
       await this.props.suspendDictation();
       signal.throwIfAborted();
       await this.cleanup;
@@ -1415,7 +1413,6 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         expect("speech-engine", FIRST_AUDIO_LIMIT_MS);
         recordVoiceDiagnostic("synthesis-start", {
           turn: reply.trace.ordinal,
-          provider: this.props.settings()?.provider,
           characters: text.length,
           phrases: this.phrases.length,
         });
@@ -1468,7 +1465,7 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
           elapsedMillis: Math.round(performance.now() - started),
         });
         if (!chunks)
-          throw new Error("The speech provider returned no audio. Re-enter voice mode to retry.");
+          throw new Error("The speech engine returned no audio. Re-enter voice mode to retry.");
       }
     } catch (error) {
       if (!signal.aborted && revision === this.outputRevision)

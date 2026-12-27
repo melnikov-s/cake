@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Effect, Fiber, Queue, Schema, Stream } from "effect";
 import { LocalSpeechState } from "../../../src/contracts/speech/local-speech-data";
 import type { SpeechOutputAudio } from "../../../src/contracts/speech/speech-output-data";
+import * as speechOutput from "../../../src/domain/speech/speech-output";
 import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
 import { makeLocalSpeechLive } from "../../../src/services/speech/LocalSpeechLive";
 import { localSpeechInstalled } from "../../../src/services/speech/local-speech-model";
@@ -116,86 +117,136 @@ afterEach(async () => {
 const both = ["phonon", "pocket-tts"] as const;
 const layer = (engines: readonly (typeof both)[number][] = both) =>
   makeLocalSpeechLive(join(root, "speech"), engines, helper);
+const stateOf = (local: LocalSpeech["Service"]) =>
+  local.observeState().pipe(
+    Stream.take(1),
+    Stream.runCollect,
+    Effect.map((states) => {
+      const state = states[0];
+      if (!state) throw new Error("Local speech published no state");
+      return state;
+    }),
+  );
 const installed = (state: LocalSpeechState) =>
   state.models.filter((model) => model.installed).map((model) => model.engine);
 
 describe("native local speech Service", () => {
-  it.effect(
-    "is inert until explicit installation/inference, persists selection, and keeps a serial warm engine",
-    () =>
-      Effect.gen(function* () {
-        const local = yield* LocalSpeech;
-        expect(yield* local.getState()).toMatchObject({
-          engineAvailable: true,
-          models: [
-            { engine: "phonon", installed: false },
-            { engine: "pocket-tts", installed: false },
-          ],
-          selected: false,
-        });
-        const encoded = yield* Schema.encodeEffect(LocalSpeechState)(yield* local.getState()).pipe(
-          Effect.result,
-        );
-        expect(encoded._tag).toBe("Success");
-        expect(fixture.constructed).toEqual([]);
-        expect(fetch).not.toHaveBeenCalled();
-        yield* local.select(true);
-        expect(
-          JSON.parse(
-            yield* Effect.promise(() =>
-              readFile(join(root, "speech", "pocket-tts", "settings.json"), "utf8"),
-            ),
+  it.effect("is inert until explicit installation/inference and keeps a serial warm engine", () =>
+    Effect.gen(function* () {
+      const local = yield* LocalSpeech;
+      expect(yield* stateOf(local)).toMatchObject({
+        engineAvailable: true,
+        models: [
+          { engine: "phonon", installed: false },
+          { engine: "pocket-tts", installed: false },
+        ],
+      });
+      const encoded = yield* Schema.encodeEffect(LocalSpeechState)(yield* stateOf(local)).pipe(
+        Effect.result,
+      );
+      expect(encoded._tag).toBe("Success");
+      expect(fixture.constructed).toEqual([]);
+      expect(fetch).not.toHaveBeenCalled();
+      yield* local.install();
+      expect(installed(yield* stateOf(local))).toEqual(["phonon"]);
+      // The installation started the engine once, to be sure that it can speak here.
+      expect(fixture.closed).toEqual(["phonon"]);
+      yield* local.synthesize({ text: "First phrase." }).pipe(Stream.runDrain);
+      yield* local.setSpeed(2);
+      expect(
+        JSON.parse(
+          yield* Effect.promise(() =>
+            readFile(join(root, "speech", "pocket-tts", "settings.json"), "utf8"),
           ),
-        ).toEqual({ selected: true, speed: 1 });
-        yield* local.install();
-        expect(installed(yield* local.getState())).toEqual(["phonon"]);
-        // The installation started the engine once, to be sure that it can speak here.
-        expect(fixture.closed).toEqual(["phonon"]);
-        yield* local.synthesize({ text: "First phrase." }).pipe(Stream.runDrain);
-        yield* local.setSpeed(2);
-        yield* local.synthesize({ text: "Second phrase." }).pipe(Stream.runDrain);
-        expect(fixture.constructed).toEqual(["phonon", "phonon"]);
-        expect(fixture.requests).toEqual(["phonon: First phrase.", "phonon: Second phrase."]);
-        expect(fixture.speeds).toEqual([1, 2]);
-        for (const speed of [0.9, 2.01, NaN]) {
-          const invalid = yield* local.setSpeed(speed).pipe(Effect.result);
-          expect(invalid._tag).toBe("Failure");
-        }
-        expect(fixture.requests).toEqual(["phonon: First phrase.", "phonon: Second phrase."]);
-        yield* local.select(false);
-        expect(fixture.closed).toEqual(["phonon", "phonon"]);
-        yield* local.remove("phonon");
-        expect(yield* local.getState()).toMatchObject({ selected: false });
-        expect(installed(yield* local.getState())).toEqual([]);
-      }).pipe(Effect.provide(layer())),
+        ),
+      ).toEqual({ speed: 2 });
+      yield* local.synthesize({ text: "Second phrase." }).pipe(Stream.runDrain);
+      expect(fixture.constructed).toEqual(["phonon", "phonon"]);
+      expect(fixture.requests).toEqual(["phonon: First phrase.", "phonon: Second phrase."]);
+      expect(fixture.speeds).toEqual([1, 2]);
+      for (const speed of [0.9, 2.01, NaN]) {
+        const invalid = yield* local.setSpeed(speed).pipe(Effect.result);
+        expect(invalid._tag).toBe("Failure");
+      }
+      expect(fixture.requests).toEqual(["phonon: First phrase.", "phonon: Second phrase."]);
+      yield* local.remove("phonon");
+      expect(fixture.closed).toEqual(["phonon", "phonon"]);
+      expect(installed(yield* stateOf(local))).toEqual([]);
+    }).pipe(Effect.provide(layer())),
   );
 
-  it.effect(
-    "loads selected-only settings at 1× and persists local speed through selection, removal and reacquisition",
-    () =>
+  /** Files that a Cake with a choice of voices left behind. */
+  const oldSettings = Effect.fn("LocalSpeechTest.oldSettings")(function* (selection?: string) {
+    const directory = join(root, "speech");
+    const cloudSettings = join(directory, "settings.json");
+    const saved = JSON.stringify({
+      version: 1,
+      encryptedApiKey: "bm90LWEta2V5",
+      voiceId: "cloud-voice",
+      speed: 1.15,
+      voices: [{ id: "cloud-voice", name: "Cloud voice" }],
+    });
+    yield* Effect.promise(async () => {
+      await mkdir(join(directory, "pocket-tts"), { recursive: true });
+      await writeFile(cloudSettings, saved);
+      if (selection !== undefined)
+        await writeFile(join(directory, "pocket-tts", "settings.json"), selection);
+    });
+    return { saved, read: Effect.promise(() => readFile(cloudSettings, "utf8")) };
+  });
+  const settings = speechOutput.observeSettings().pipe(
+    Stream.take(1),
+    Stream.runCollect,
+    Effect.map((values) => values[0]),
+  );
+
+  it.effect.each([
+    { name: "never tried the local voice", selection: undefined, speed: 1 },
+    { name: "switched back", selection: '{"selected":false,"speed":1.5}', speed: 1.5 },
+    { name: "switched back before there was a speed", selection: '{"selected":false}', speed: 1 },
+  ])(
+    "loads settings with ElevenLabs selected ($name), and speaks with the local voice",
+    ({ selection, speed }) =>
       Effect.gen(function* () {
-        yield* Effect.promise(async () => {
-          await mkdir(join(root, "speech", "pocket-tts"), { recursive: true });
-          await writeFile(
-            join(root, "speech", "pocket-tts", "settings.json"),
-            JSON.stringify({ selected: true }),
-          );
-        });
+        const old = yield* oldSettings(selection);
         yield* Effect.gen(function* () {
           const local = yield* LocalSpeech;
-          expect(yield* local.getState()).toMatchObject({ selected: true, speed: 1 });
-          yield* local.setSpeed(1.75);
-          yield* local.select(false);
-          yield* local.remove("phonon");
-          expect(yield* local.getState()).toMatchObject({ selected: false, speed: 1.75 });
+          const loaded = yield* settings;
+          expect(loaded).toMatchObject({
+            modelId: "phonon-31m-en",
+            voice: { name: "Everly" },
+            speed,
+          });
+          expect(loaded?.localModel.message).toBeUndefined();
+          const missing = yield* speechOutput
+            .synthesize({ text: "Too early." })
+            .pipe(Stream.runDrain, Effect.result);
+          expect(missing).toMatchObject({
+            failure: { message: "Download Phonon in Settings → Speech output first." },
+          });
+          yield* local.install();
+          yield* speechOutput.synthesize({ text: "Local reply." }).pipe(Stream.runDrain);
+          expect(fixture.requests).toEqual(["phonon: Local reply."]);
+          expect(fixture.speeds).toEqual([speed]);
+          yield* speechOutput.setSpeed(1.75);
         }).pipe(Effect.provide(layer()));
-        yield* Effect.gen(function* () {
-          const local = yield* LocalSpeech;
-          expect(yield* local.getState()).toMatchObject({ selected: false, speed: 1.75 });
-          yield* local.select(true);
-          expect(yield* local.getState()).toMatchObject({ selected: true, speed: 1.75 });
-        }).pipe(Effect.provide(layer()));
+        expect(yield* settings.pipe(Effect.provide(layer()))).toMatchObject({ speed: 1.75 });
+        // The saved key belongs to the user. Cake leaves its file as it was.
+        expect(yield* old.read).toBe(old.saved);
       }),
+  );
+
+  it.effect("keeps the speed through removal and restart", () =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const local = yield* LocalSpeech;
+        yield* local.install();
+        yield* local.setSpeed(1.75);
+        yield* local.remove("phonon");
+        expect(yield* stateOf(local)).toMatchObject({ speed: 1.75 });
+      }).pipe(Effect.provide(layer()));
+      expect(yield* settings.pipe(Effect.provide(layer()))).toMatchObject({ speed: 1.75 });
+    }),
   );
 
   it.effect(
@@ -251,15 +302,15 @@ describe("native local speech Service", () => {
         const install = yield* local.install().pipe(Effect.forkScoped);
         yield* Queue.take(started);
         yield* Fiber.interrupt(install);
-        expect(yield* local.getState()).toMatchObject({ installing: false });
-        expect(installed(yield* local.getState())).toEqual([]);
+        expect(yield* stateOf(local)).toMatchObject({ installing: false });
+        expect(installed(yield* stateOf(local))).toEqual([]);
         expect(yield* Effect.promise(() => readdir(join(root, "speech", "phonon")))).toEqual([]);
         vi.stubGlobal(
           "fetch",
           vi.fn(async () => new Response(fixture.content)),
         );
         yield* local.install();
-        expect(installed(yield* local.getState())).toEqual(["phonon"]);
+        expect(installed(yield* stateOf(local))).toEqual(["phonon"]);
       }).pipe(Effect.provide(layer())),
   );
 
@@ -268,22 +319,23 @@ describe("native local speech Service", () => {
     () =>
       Effect.gen(function* () {
         const local = yield* LocalSpeech;
-        expect((yield* local.install().pipe(Effect.result))._tag).toBe("Failure");
+        const failure = {
+          failure: { message: "Local speech requires Apple Silicon and macOS 14 or later." },
+        };
+        expect(yield* local.install().pipe(Effect.result)).toMatchObject(failure);
         expect(
-          (yield* local.synthesize({ text: "No fallback." }).pipe(Stream.runDrain, Effect.result))
-            ._tag,
-        ).toBe("Failure");
+          yield* local.synthesize({ text: "No voice." }).pipe(Stream.runDrain, Effect.result),
+        ).toMatchObject(failure);
         expect(fixture.constructed).toEqual([]);
         expect(fetch).not.toHaveBeenCalled();
       }).pipe(Effect.provide(layer([]))),
   );
 
   const pocketOnly = Effect.fn("LocalSpeechTest.pocketOnly")(function* () {
-    // What a Cake without Phonon left behind: the model, the selection and the speed.
+    // What a Cake without Phonon left behind: the model and the speed.
     yield* Effect.gen(function* () {
       const local = yield* LocalSpeech;
       yield* local.install();
-      yield* local.select(true);
       yield* local.setSpeed(1.5);
     }).pipe(Effect.provide(layer(["pocket-tts"])));
     fixture.constructed = [];
@@ -296,7 +348,7 @@ describe("native local speech Service", () => {
       yield* Effect.gen(function* () {
         const local = yield* LocalSpeech;
         yield* local.synthesize({ text: "Hello." }).pipe(Stream.runDrain);
-        expect((yield* local.getState()).models).toMatchObject([
+        expect((yield* stateOf(local)).models).toMatchObject([
           { engine: "pocket-tts", installed: true },
         ]);
         expect(fixture.requests).toEqual(["pocket-tts: Hello."]);
@@ -310,8 +362,8 @@ describe("native local speech Service", () => {
       yield* Effect.gen(function* () {
         const local = yield* LocalSpeech;
         // Nothing is downloaded without the user's action.
-        expect(yield* local.getState()).toMatchObject({ selected: true, speed: 1.5 });
-        expect(installed(yield* local.getState())).toEqual(["pocket-tts"]);
+        expect(yield* stateOf(local)).toMatchObject({ speed: 1.5 });
+        expect(installed(yield* stateOf(local))).toEqual(["pocket-tts"]);
         expect(fetch).toHaveBeenCalledTimes(2);
         yield* local.synthesize({ text: "Before." }).pipe(Stream.runDrain);
 
@@ -326,9 +378,9 @@ describe("native local speech Service", () => {
         };
         const install = yield* local.install().pipe(Effect.forkScoped);
         yield* Queue.take(starting);
-        expect(yield* local.getState()).toMatchObject({ installing: true });
+        expect(yield* stateOf(local)).toMatchObject({ installing: true });
         yield* local.synthesize({ text: "Meanwhile." }).pipe(Stream.runDrain);
-        expect(installed(yield* local.getState())).toEqual(["pocket-tts"]);
+        expect(installed(yield* stateOf(local))).toEqual(["pocket-tts"]);
         fixture.start = undefined;
         loaded();
         yield* Fiber.join(install);
@@ -343,11 +395,11 @@ describe("native local speech Service", () => {
         ]);
         expect(fixture.speeds).toEqual([1.5, 1.5, 1.5]);
         // The old model stays until the user removes it.
-        expect(installed(yield* local.getState())).toEqual(["phonon", "pocket-tts"]);
+        expect(installed(yield* stateOf(local))).toEqual(["phonon", "pocket-tts"]);
         yield* local.remove("pocket-tts");
         yield* local.synthesize({ text: "Alone." }).pipe(Stream.runDrain);
         expect(fixture.requests.at(-1)).toBe("phonon: Alone.");
-        expect(yield* local.getState()).toMatchObject({ selected: true, speed: 1.5 });
+        expect(yield* stateOf(local)).toMatchObject({ speed: 1.5 });
       }).pipe(Effect.provide(layer()));
     }),
   );
@@ -365,7 +417,7 @@ describe("native local speech Service", () => {
             vi.fn(async () => new Response("damaged weights\n")),
           );
           expect((yield* local.install().pipe(Effect.result))._tag).toBe("Failure");
-          expect(yield* local.getState()).toMatchObject({
+          expect(yield* stateOf(local)).toMatchObject({
             installing: false,
             message: "Phonon checksum did not match: model.mil. Please retry.",
           });
@@ -373,7 +425,7 @@ describe("native local speech Service", () => {
           fixture.start = (engine) =>
             engine === "phonon" ? Promise.reject(new Error("private path")) : Promise.resolve();
           expect((yield* local.install().pipe(Effect.result))._tag).toBe("Failure");
-          expect((yield* local.getState()).message).toBe(
+          expect((yield* stateOf(local)).message).toBe(
             "Phonon was downloaded but could not start on this Mac. Try the download again.",
           );
           yield* local.synthesize({ text: "Still here." }).pipe(Stream.runDrain);

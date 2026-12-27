@@ -24,14 +24,7 @@ function fixture({
     settings.localModel.models.map((model) =>
       model.engine === engine ? { ...model, installed: value } : model,
     );
-  let authority = speechOutputSettings({
-    keyConfigured: true,
-    voiceId: "cloud-voice",
-    speed: 1.1,
-    voices: [{ id: "cloud-voice", name: "Saved cloud voice" }],
-    localModel: localSpeechState({ engines, installed }),
-  });
-  let cloud = authority;
+  let authority = speechOutputSettings(localSpeechState({ engines, installed }));
   let download: { signal: AbortSignal; finish: () => void } | undefined;
   const cancelled = vi.fn();
   const publish = (next: SpeechOutputSettings) => {
@@ -70,30 +63,9 @@ function fixture({
       },
     });
   });
-  const setProvider = vi.fn(async (provider: "elevenlabs" | "local") => {
-    const localModel = { ...authority.localModel, selected: provider === "local" };
-    publish(
-      provider === "local"
-        ? {
-            ...authority,
-            provider,
-            modelId: "phonon-31m-en",
-            voiceId: "en_us_Everly",
-            speed: localModel.speed,
-            voices: [{ id: "en_us_Everly", name: "Everly" }],
-            localModel,
-          }
-        : { ...cloud, localModel },
-    );
-  });
-  const setSpeed = vi.fn(async (speed: number) => {
-    if (authority.provider === "local")
-      publish({ ...authority, speed, localModel: { ...authority.localModel, speed } });
-    else {
-      cloud = { ...cloud, speed };
-      publish({ ...authority, speed });
-    }
-  });
+  const setSpeed = vi.fn(async (speed: number) =>
+    publish({ ...authority, speed, localModel: { ...authority.localModel, speed } }),
+  );
   const removeLocal = vi.fn(async (engine: LocalSpeechEngine) =>
     publish({
       ...authority,
@@ -101,7 +73,7 @@ function fixture({
     }),
   );
   const rootFixture = createRendererStoreFixture({
-    client: { speechOutput: { setProvider, setSpeed, installLocal, removeLocal } },
+    client: { speechOutput: { setSpeed, installLocal, removeLocal } },
   });
   const { root } = rootFixture;
   root.speechSettingsStore.applySettings(authority);
@@ -110,7 +82,6 @@ function fixture({
   return {
     root,
     user,
-    setProvider,
     setSpeed,
     installLocal,
     removeLocal,
@@ -127,58 +98,39 @@ function fixture({
 }
 
 describe("local speech settings", () => {
-  it("selects one local model, downloads it with progress, removes it, and preserves cloud preferences", async () => {
+  it("downloads the voice with progress and removes it, without a choice of provider", async () => {
     using f = fixture();
     expect(f.installLocal).not.toHaveBeenCalled();
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
-    const download = await screen.findByRole("button", { name: "Download Phonon (134 MB)" });
-    expect(screen.getByText(/Needs no API key/)).toBeDefined();
-    expect((screen.getByRole("slider", { name: "Speaking speed" }) as HTMLInputElement).value).toBe(
-      "1",
-    );
-    await f.user.click(download);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByText("Phonon, English, Everly voice")).toBeDefined();
+    await f.user.click(screen.getByRole("button", { name: "Download Phonon (134 MB)" }));
     await screen.findByText("Downloading Phonon… 50.0 / 134 MB");
     expect(f.installLocal).toHaveBeenCalledTimes(1);
     await act(async () => f.finishDownload());
-    await screen.findByText(/^Installed\./);
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "elevenlabs");
-    await screen.findByText("Saved cloud voice");
-    expect((screen.getByLabelText("Voice") as HTMLSelectElement).value).toBe("cloud-voice");
-    expect(screen.getByText("1.10×")).toBeDefined();
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
+    await screen.findByText("Installed. Runs on this Mac.");
     await f.user.click(await screen.findByRole("button", { name: "Remove Phonon" }));
     await screen.findByRole("button", { name: "Download Phonon (134 MB)" });
     expect(f.removeLocal).toHaveBeenCalledTimes(1);
   });
 
-  it("remembers distinct provider speeds and clears an uncommitted draft on provider changes", async () => {
+  it("saves the speed and keeps an uncommitted draft through download progress", async () => {
     using f = fixture();
-    const provider = screen.getByLabelText("Speech provider");
     const slider = screen.getByRole("slider", { name: "Speaking speed" }) as HTMLInputElement;
-    expect(slider.max).toBe("1.2");
-    await f.user.selectOptions(provider, "local");
+    expect(slider.value).toBe("1");
     expect(slider.max).toBe("2");
     fireEvent.change(slider, { target: { value: "1.75" } });
     fireEvent.pointerUp(slider);
     await waitFor(() => expect(f.setSpeed).toHaveBeenCalledWith(1.75, expect.any(Object)));
-    await f.user.selectOptions(provider, "elevenlabs");
-    expect(slider.value).toBe("1.1");
-    expect(slider.max).toBe("1.2");
-    fireEvent.change(slider, { target: { value: "1.2" } });
-    fireEvent.pointerUp(slider);
-    await waitFor(() => expect(f.setSpeed).toHaveBeenCalledWith(1.2, expect.any(Object)));
-    await f.user.selectOptions(provider, "local");
     expect(slider.value).toBe("1.75");
     fireEvent.change(slider, { target: { value: "2" } });
-    await f.user.selectOptions(provider, "elevenlabs");
-    expect(slider.value).toBe("1.2");
-    await f.user.selectOptions(provider, "local");
-    expect(slider.value).toBe("1.75");
+    await f.user.click(screen.getByRole("button", { name: /Download Phonon/ }));
+    await screen.findByText("Downloading Phonon… 50.0 / 134 MB");
+    expect(slider.value).toBe("2");
+    expect(f.setSpeed).toHaveBeenCalledTimes(1);
   });
 
   it("cancels an explicit download, retains no installed state, and allows a clean retry", async () => {
     using f = fixture();
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
     await f.user.click(await screen.findByRole("button", { name: /Download Phonon/ }));
     await f.user.click(await screen.findByRole("button", { name: "Cancel download" }));
     await screen.findByRole("button", { name: /Download Phonon/ });
@@ -189,20 +141,18 @@ describe("local speech settings", () => {
     expect(f.installLocal).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps cloud speech usable on platforms that cannot run local speech", async () => {
-    using f = fixture({ engines: [] });
+  it("says plainly when this computer cannot run the voices", () => {
+    using _ = fixture({ engines: [] });
     expect(
-      (screen.getByRole("option", { name: "Local voice (on this Mac)" }) as HTMLOptionElement)
-        .disabled,
-    ).toBe(true);
-    expect(screen.getByText(/Local output requires Apple Silicon/)).toBeDefined();
-    expect(screen.getByLabelText("ElevenLabs API key")).toBeDefined();
-    expect(f.setProvider).not.toHaveBeenCalled();
+      screen.getByText(
+        "This computer cannot speak. Cake's voices need Apple Silicon and macOS 14 or later.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
   });
 
   it("disposal cancels a pending model download", async () => {
     const f = fixture();
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
     await f.user.click(await screen.findByRole("button", { name: /Download Phonon/ }));
     f[Symbol.dispose]();
     await waitFor(() => expect(f.cancelled).toHaveBeenCalledTimes(1));
@@ -210,8 +160,7 @@ describe("local speech settings", () => {
 
   it("moves from an installed Pocket TTS to Phonon and offers to remove the old model", async () => {
     using f = fixture({ installed: ["pocket-tts"] });
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
-    await screen.findByText("Cake's new local voice. Pocket TTS speaks until you download it.");
+    await screen.findByText("Cake's new voice. Pocket TTS speaks until you download it.");
     const old = { name: "Remove Pocket TTS (370 MB)" };
     expect(screen.getByRole("button", old)).toHaveProperty("disabled", false);
     await f.user.click(screen.getByRole("button", { name: "Download Phonon (134 MB)" }));
@@ -228,14 +177,12 @@ describe("local speech settings", () => {
 
   it("offers only Pocket TTS on macOS 14", async () => {
     using f = fixture({ engines: ["pocket-tts"] });
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
     await screen.findByRole("button", { name: "Download Pocket TTS (370 MB)" });
     expect(screen.queryByText(/Phonon/)).toBeNull();
   });
 
   it("says that a complete download is starting for the first time", async () => {
     using f = fixture();
-    await f.user.selectOptions(screen.getByLabelText("Speech provider"), "local");
     const settings = f.root.speechSettingsStore.settings;
     if (!settings) throw new Error("Missing settings");
     act(() =>

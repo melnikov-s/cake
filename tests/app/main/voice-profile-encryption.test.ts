@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { speechKeyEncryption } from "../../../src/main/speech-key-encryption";
+import { voiceProfileEncryption } from "../../../src/main/voice-profile-encryption";
 
 const native = () => ({
   isAsyncEncryptionAvailable: vi.fn(async () => true),
@@ -11,7 +11,7 @@ const native = () => ({
 describe("async desktop speech encryption", () => {
   it("is inert until demand, awaits availability, and rejects Linux basic_text", async () => {
     const storage = native();
-    const encryption = speechKeyEncryption(storage, "linux");
+    const encryption = voiceProfileEncryption(storage, "linux");
     expect(storage.isAsyncEncryptionAvailable).not.toHaveBeenCalled();
     expect(storage.encryptStringAsync).not.toHaveBeenCalled();
     expect(storage.decryptStringAsync).not.toHaveBeenCalled();
@@ -21,13 +21,13 @@ describe("async desktop speech encryption", () => {
     storage.isAsyncEncryptionAvailable.mockResolvedValue(true);
     expect(await encryption.available()).toBe(true);
     const basic = { ...storage, getSelectedStorageBackend: () => "basic_text" as const };
-    expect(await speechKeyEncryption(basic, "linux").available()).toBe(false);
-    expect(await speechKeyEncryption(basic, "darwin").available()).toBe(true);
+    expect(await voiceProfileEncryption(basic, "linux").available()).toBe(false);
+    expect(await voiceProfileEncryption(basic, "darwin").available()).toBe(true);
   });
 
   it("passes existing ciphertext unchanged and extracts plaintext, not the async result object", async () => {
     const storage = native();
-    const encryption = speechKeyEncryption(storage, "darwin");
+    const encryption = voiceProfileEncryption(storage, "darwin");
     const legacy = Uint8Array.from([118, 49, 48, 1, 255]);
     expect(await encryption.decrypt(legacy)).toBe("private-fixture");
     expect(storage.decryptStringAsync).toHaveBeenCalledWith(Buffer.from(legacy));

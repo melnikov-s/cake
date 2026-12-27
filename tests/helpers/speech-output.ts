@@ -14,7 +14,6 @@ export const localSpeechState = ({
   installed?: readonly LocalSpeechEngine[];
 } = {}): LocalSpeechState => ({
   engineAvailable: true,
-  selected: false,
   speed: 1,
   models: engines.map((engine) => ({
     engine,
@@ -26,14 +25,12 @@ export const localSpeechState = ({
   ...overrides,
 });
 
+/** What Cake reports when Phonon is the voice. It is installed, unless `localModel` says otherwise. */
 export const speechOutputSettings = (
-  overrides: Partial<SpeechOutputSettings> = {},
+  localModel = localSpeechState({ installed: ["phonon"] }),
 ): SpeechOutputSettings => ({
-  provider: "elevenlabs",
-  keyConfigured: false,
-  modelId: "eleven_flash_v2_5",
-  speed: 1,
-  voices: [],
-  localModel: localSpeechState({ selected: overrides.provider === "local" }),
-  ...overrides,
+  modelId: "phonon-31m-en",
+  voice: { id: "en_us_Everly", name: "Everly" },
+  speed: localModel.speed,
+  localModel,
 });

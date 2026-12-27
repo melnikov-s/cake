@@ -1,20 +1,12 @@
-import { chmod, cp, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
-import phononManifest from "../../src/services/speech/phonon-manifest.json" with { type: "json" };
-import pocketManifest from "../../src/services/speech/pocket-tts-manifest.json" with { type: "json" };
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
-import {
-  emitInvalidSpeechPcm,
-  emitSpeechPcm,
-  installSpeechHttpFixture,
-  speechHttpRequests,
-} from "./main-harness";
+import { seedLocalSpeech } from "../fixtures/local-speech";
 import { windowState } from "../fixtures/window-state";
 import { openSession, openSettings } from "./fixtures/workspace-navigation";
 import { defaultCakePrompts } from "../../src/contracts/application/cake-prompt-defaults";
@@ -30,7 +22,7 @@ async function launch({
   recognitionTexts = [],
   secondSession = false,
   foreground = false,
-  localInstalled = false,
+  voiceInstalled = true,
   nativeSpeech,
   postProcessedText,
   holdFirstRecognition = false,
@@ -41,7 +33,7 @@ async function launch({
   recognitionTexts?: string[];
   secondSession?: boolean;
   foreground?: boolean;
-  localInstalled?: boolean;
+  voiceInstalled?: boolean;
   /** The real speech helper, and an installed Pocket TTS `model` to start with. */
   nativeSpeech?: { helper: string; pocketTts: string };
   postProcessedText?: string;
@@ -170,47 +162,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `,
   );
   await chmod(helper, 0o755);
-  // Fake only the external native inference/model assets, keeping real installation
-  // inspection, provider selection, RPC, Store, Chat, capture and playback.
-  const speechHelper = join(directory, "cake-speech");
-  const localRequests = join(directory, "local-requests.jsonl");
-  await writeFile(localRequests, "");
-  await writeFile(
-    speechHelper,
-    `#!${process.execPath}
-const readline = require('node:readline');
-const fs = require('node:fs');
-process.stdout.write(JSON.stringify({ ready: true }) + '\\n');
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  const request = JSON.parse(line);
-  fs.appendFileSync(${JSON.stringify(localRequests)}, JSON.stringify(request) + '\\n');
-  process.stdout.write(JSON.stringify({ pcm: Buffer.alloc(4800).toString('base64') }) + '\\n');
-  process.stdout.write(JSON.stringify({ done: true }) + '\\n');
-});
-`,
-  );
-  await chmod(speechHelper, 0o755);
-  await writeFile(join(directory, "phonon-manifest.json"), JSON.stringify(phononManifest));
-  await writeFile(join(directory, "pocket-tts-manifest.json"), JSON.stringify(pocketManifest));
+  const speech = await seedLocalSpeech({
+    helperDirectory: directory,
+    userData,
+    installed: voiceInstalled && !nativeSpeech,
+  });
   if (nativeSpeech) {
-    await cp(nativeSpeech.helper, speechHelper);
+    await cp(nativeSpeech.helper, speech.helper);
     await cp(nativeSpeech.pocketTts, join(userData, "speech-output", "pocket-tts", "model"), {
       recursive: true,
     });
-  }
-  if (localInstalled) {
-    const localModel = join(userData, "speech-output", "phonon", "model");
-    for (const file of phononManifest.files) {
-      const path = join(localModel, phononManifest.modelDirectory, file.path);
-      await mkdir(dirname(path), { recursive: true });
-      const handle = await open(path, "w");
-      await handle.truncate(file.bytes);
-      await handle.close();
-    }
-    await writeFile(
-      join(localModel, "installation.sha256"),
-      createHash("sha256").update(JSON.stringify(phononManifest)).digest("hex"),
-    );
   }
   // Silence keeps the real worklet/capture path active without artificially barging into output.
   const wav = Buffer.alloc(44 + 16000 * 2 * 2);
@@ -326,7 +287,6 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       ),
     )
     .toBe(true);
-  await installSpeechHttpFixture(application);
   await page.evaluate(() => {
     const tracks: MediaStreamTrack[] = [];
     const contexts: AudioContext[] = [];
@@ -367,18 +327,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       const section = page.getByRole("button", { name: /Voice & Dictation/ });
       if (!(await section.isVisible())) await openSettings(page);
       await section.click({ timeout: 1000 });
-      await expect(page.getByLabel("ElevenLabs API key")).toBeVisible({ timeout: 1000 });
+      await expect(page.getByLabel("Text processing", { exact: true })).toBeVisible({
+        timeout: 1000,
+      });
     }).toPass({ timeout: 10_000 });
-    const key = page.getByLabel("ElevenLabs API key");
-    await key.fill("fixture-private-key");
-    await page.getByRole("button", { name: "Save key", exact: true }).click();
-    await expect(key).toHaveValue("");
-    await page.getByRole("button", { name: "Refresh voices" }).click();
-    await expect(
-      page.getByLabel("Voice", { exact: true }).locator("option", { hasText: "Fixture voice" }),
-    ).toHaveCount(1);
-    await page.getByLabel("Voice", { exact: true }).selectOption("fixture-voice");
-    await expect(page.getByLabel("Voice", { exact: true })).toHaveValue("fixture-voice");
     await page.getByLabel("Text processing", { exact: true }).selectOption(processingMode);
     if (processingMode === "utility") {
       // Short fixture transcripts clean up only below the minimum-length gate (94aea93e).
@@ -398,7 +350,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     utilityRequests,
     configure,
     userData,
-    localRequests,
+    speech,
     modelStarts,
     recognitionRequests,
     detectionRequests,
@@ -851,10 +803,8 @@ test("conversation controls enter, mute and exit with real capture and streaming
     await expect.poll(() => f.responses.length).toBe(1);
     f.sendText("A streaming spoken sentence. ");
     await expect(f.page.getByText("A streaming spoken sentence.", { exact: true })).toBeVisible();
-    await expect
-      .poll(() => speechHttpRequests(f.application))
-      .toEqual(["A streaming spoken sentence."]);
-    await emitSpeechPcm(f.application);
+    await expect.poll(() => f.speech.phrases()).toEqual(["A streaming spoken sentence."]);
+    await f.speech.speak();
     await expect
       .poll(() =>
         f.page.evaluate(
@@ -882,7 +832,7 @@ test("conversation controls enter, mute and exit with real capture and streaming
     await expect(f.page.getByRole("tooltip")).toHaveText("Input muted — unmute input");
     await mutedEar.click();
     await expect(ear).toHaveAttribute("aria-pressed", "true");
-    await emitSpeechPcm(f.application, true);
+    await f.speech.speak(true);
     f.sendText("", true);
     await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
     await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
@@ -964,8 +914,8 @@ test("a fast reply reuses the ready output context and produces copyable voice d
     await f.page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => f.responses.length).toBe(1);
     f.sendText("A fast spoken answer.", true);
-    await expect.poll(() => speechHttpRequests(f.application)).toEqual(["A fast spoken answer."]);
-    await emitSpeechPcm(f.application, true);
+    await expect.poll(() => f.speech.phrases()).toEqual(["A fast spoken answer."]);
+    await f.speech.speak(true);
     await expect
       .poll(() =>
         f.page.evaluate(() => {
@@ -996,7 +946,6 @@ test("a fast reply reuses the ready output context and produces copyable voice d
       expect(report).toContain('"playback-chunk"');
       expect(report).toContain('"first-audio"');
       expect(report).not.toContain("A fast spoken answer");
-      expect(report).not.toContain("fixture-private-key");
       expect(report).not.toContain('"pcm"');
     });
   } finally {
@@ -1027,7 +976,7 @@ test("suspended output reports an error with copyable diagnostics instead of sil
       expect(details).toContain('"playback-start"');
       expect(details).toContain('"state": "suspended"');
     });
-    expect(await speechHttpRequests(f.application)).toEqual([]);
+    expect(await f.speech.phrases()).toEqual([]);
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
     await composer.focus();
     await composer.pressSequentially("Text still works");
@@ -1257,56 +1206,25 @@ test("dictation stays enabled through voice mode and immediately works after swi
   }
 });
 
-test("local speech provider uses native selection, persists, and speaks without an ElevenLabs key", async () => {
-  const f = await launch({ localInstalled: true });
+test("the installed voice needs no setup and speaks at the saved speed", async () => {
+  const f = await launch();
+  const saved = join(f.userData, "speech-output", "pocket-tts", "settings.json");
   try {
-    await f.configure();
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    await f.page.getByRole("button", { name: "Remove key" }).click();
-    await expect(f.page.getByText(/Will be encrypted/)).toBeVisible();
-    const provider = f.page.getByLabel("Speech provider");
-    await provider.focus();
-    await provider.selectOption("local");
-    await expect(provider).toHaveValue("local");
+    await expect(f.page.getByText("Installed. Runs on this Mac.")).toBeVisible();
     const slider = f.page.getByRole("slider", { name: "Speaking speed" });
+    await expect(slider).toHaveValue("1");
+    await expect(slider).toHaveAttribute("max", "2");
     await slider.focus();
     await slider.press("End");
     await expect(slider).toHaveValue("2");
     await expect(f.page.getByText("2.00×", { exact: true })).toBeVisible();
-    await expect(slider).toHaveAttribute("max", "2");
     await expect
-      .poll(async () => {
-        const saved = JSON.parse(
-          await readFile(join(f.userData, "speech-output", "pocket-tts", "settings.json"), "utf8"),
-        );
-        return saved.speed;
-      })
-      .toBe(2);
-    await provider.selectOption("elevenlabs");
-    await expect(slider).toHaveValue("1");
-    await expect(slider).toHaveAttribute("max", "1.2");
-    await slider.focus();
-    await slider.press("End");
-    await expect(slider).toHaveValue("1.2");
-    await expect
-      .poll(
-        async () =>
-          JSON.parse(await readFile(join(f.userData, "speech-output", "settings.json"), "utf8"))
-            .speed,
-      )
-      .toBe(1.2);
-    await provider.selectOption("local");
-    await expect(slider).toHaveValue("2");
-    await expect(f.page.getByText("Installed. Needs no API key.")).toBeVisible();
-    await expect
-      .poll(async () =>
-        JSON.parse(
-          await readFile(join(f.userData, "speech-output", "pocket-tts", "settings.json"), "utf8"),
-        ),
-      )
-      .toEqual({ selected: true, speed: 2 });
+      .poll(() => readFile(saved, "utf8").then(JSON.parse, () => undefined))
+      .toEqual({ speed: 2 });
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
+    await openSession(f.page, "Fixture history");
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
     await expect(f.page.getByRole("button", { name: "Mute input" })).toBeVisible();
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
@@ -1326,8 +1244,9 @@ test("local speech provider uses native selection, persists, and speaks without 
     f.sendText(reply, true);
     await expect(f.page.getByText(reply, { exact: true })).toBeVisible();
     await expect
-      .poll(async () => (await readFile(f.localRequests, "utf8")).trim())
-      .toBe(JSON.stringify({ text: reply, voice: "en_us_Everly", speed: 2 }));
+      .poll(() => f.speech.received())
+      .toEqual([{ text: reply, voice: "en_us_Everly", speed: 2 }]);
+    await f.speech.speak(true);
     await expect
       .poll(() =>
         f.page.evaluate(
@@ -1340,7 +1259,6 @@ test("local speech provider uses native selection, persists, and speaks without 
         ),
       )
       .toBeGreaterThan(0);
-    expect(await speechHttpRequests(f.application)).toEqual([]);
     await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
   } finally {
     await f.close();
@@ -1410,7 +1328,6 @@ test("moves from an installed Pocket TTS to Phonon and answers with it in voice 
       for (const contents of webContents.getAllWebContents()) contents.setAudioMuted(true);
     });
     await settings();
-    await f.page.getByLabel("Speech provider").selectOption("local");
     const download = f.page.getByRole("button", { name: "Download Phonon (134 MB)" });
     await expect(download).toBeEnabled();
     await screenshot("1-pocket-tts-installed");
@@ -1429,7 +1346,6 @@ test("moves from an installed Pocket TTS to Phonon and answers with it in voice 
     await voiceMode();
     await answer("phonon-short", "Found it.");
     await answer("phonon-long", "Two of the three checks passed. The last one is still running.");
-    expect(await speechHttpRequests(f.application)).toEqual([]);
     await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
 
     await settings();
@@ -1446,13 +1362,12 @@ test("moves from an installed Pocket TTS to Phonon and answers with it in voice 
   }
 });
 
-test("uninstalled local output offers one download button and never falls back to configured cloud speech", async () => {
-  const f = await launch();
+test("a voice that is not downloaded offers one download button and explains why voice mode cannot start", async () => {
+  const f = await launch({ voiceInstalled: false });
   try {
     await f.configure();
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    await f.page.getByLabel("Speech provider").selectOption("local");
     await expect(f.page.getByRole("button", { name: "Download Phonon (134 MB)" })).toBeEnabled();
     await f.page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
@@ -1461,43 +1376,13 @@ test("uninstalled local output offers one download button and never falls back t
         "Download Phonon in Settings → Voice & Dictation before entering voice mode.",
       ),
     ).toBeVisible();
-    expect(await speechHttpRequests(f.application)).toEqual([]);
+    expect(await f.speech.phrases()).toEqual([]);
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
     await composer.click();
     await composer.pressSequentially("Text still works");
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Text still works");
     await expect(f.page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-  } finally {
-    await f.close();
-  }
-});
-
-test("settings slider saves a faster speed alongside the persisted voice list", async () => {
-  const f = await launch();
-  try {
-    await f.configure();
-    await openSettings(f.page);
-    await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    const slider = f.page.getByRole("slider", { name: "Speaking speed" });
-    await slider.focus();
-    await slider.press("End");
-    await expect(slider).toHaveValue("1.2");
-    await expect(f.page.getByText("1.20×", { exact: true })).toBeVisible();
-    await expect(slider).toBeEnabled();
-    // Service tests cover reacquisition from this file without provider requests.
-    // Electron verifies native keyboard input and the real atomic persistence boundary.
-    await expect
-      .poll(async () => {
-        const saved = JSON.parse(
-          await readFile(join(f.userData, "speech-output", "settings.json"), "utf8"),
-        );
-        return { speed: saved.speed, voices: saved.voices };
-      })
-      .toEqual({ speed: 1.2, voices: [{ id: "fixture-voice", name: "Fixture voice" }] });
-    await expect(
-      f.page.getByLabel("Voice", { exact: true }).locator("option", { hasText: "Fixture voice" }),
-    ).toHaveCount(1);
   } finally {
     await f.close();
   }
@@ -1518,8 +1403,8 @@ test("quieter follow-up speech with syllable gaps is accepted after a spoken rep
     ]);
     await expect.poll(() => f.responses.length).toBe(1);
     f.sendText("First answer. ");
-    await expect.poll(() => speechHttpRequests(f.application)).toEqual(["First answer."]);
-    await emitSpeechPcm(f.application, true);
+    await expect.poll(() => f.speech.phrases()).toEqual(["First answer."]);
+    await f.speech.speak(true);
     f.sendText("", true);
     await expect
       .poll(() =>
@@ -1579,8 +1464,8 @@ for (const betweenSentences of [false, true]) {
       await expect.poll(() => f.responses.length).toBe(1);
       if (betweenSentences) {
         f.sendText("First sentence. ");
-        await expect.poll(() => speechHttpRequests(f.application)).toEqual(["First sentence."]);
-        await emitSpeechPcm(f.application, true);
+        await expect.poll(() => f.speech.phrases()).toEqual(["First sentence."]);
+        await f.speech.speak(true);
         await expect
           .poll(() => diagnostics.some((event) => event.includes('"event":"output-complete"')))
           .toBe(true);
@@ -1594,13 +1479,13 @@ for (const betweenSentences of [false, true]) {
       await expect(composer).toHaveValue("");
       f.sendText("The answer must still be spoken. ", true);
       await expect
-        .poll(() => speechHttpRequests(f.application))
+        .poll(() => f.speech.phrases())
         .toEqual(
           betweenSentences
             ? ["First sentence.", "The answer must still be spoken."]
             : ["The answer must still be spoken."],
         );
-      await emitSpeechPcm(f.application, true);
+      await f.speech.speak(true);
       await expect
         .poll(() =>
           f.page.evaluate(() => {
@@ -1637,20 +1522,18 @@ for (const { text, frames } of [
       await f.page.getByRole("button", { name: "Send", exact: true }).click();
       await expect.poll(() => f.responses.length).toBe(1);
       f.sendText("First answer. ");
-      await expect.poll(() => speechHttpRequests(f.application)).toEqual(["First answer."]);
-      await emitSpeechPcm(f.application);
+      await expect.poll(() => f.speech.phrases()).toEqual(["First answer."]);
+      await f.speech.speak();
       await f.frames([
         [0.1, 8],
         [0, 30],
       ]);
       // The first provider stream is still open: a rejected snippet must not cancel it.
       f.sendText("Still speaking. ");
-      await emitSpeechPcm(f.application, true);
-      await expect
-        .poll(() => speechHttpRequests(f.application))
-        .toEqual(["First answer.", "Still speaking."]);
+      await f.speech.speak(true);
+      await expect.poll(() => f.speech.phrases()).toEqual(["First answer.", "Still speaking."]);
       await expect(f.page.getByRole("list", { name: "Queued prompts" })).toHaveCount(0);
-      await emitSpeechPcm(f.application);
+      await f.speech.speak();
       await expect
         .poll(() =>
           f.page.evaluate(
@@ -1705,8 +1588,8 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
     await f.page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => f.responses.length).toBe(1);
     f.sendText("First answer. ");
-    await expect.poll(() => speechHttpRequests(f.application)).toEqual(["First answer."]);
-    await emitSpeechPcm(f.application);
+    await expect.poll(() => f.speech.phrases()).toEqual(["First answer."]);
+    await f.speech.speak();
     // Drive barge-in through the real microphone port/VAD, not a Store method.
     await f.frames([[0.1, 8]]);
     await expect
@@ -1736,10 +1619,10 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
     await expect.poll(() => f.responses.length).toBe(2);
     f.sendText("Next answer starts here. ");
     await expect
-      .poll(() => speechHttpRequests(f.application))
+      .poll(() => f.speech.phrases())
       .toEqual(["First answer.", "Next answer starts here."]);
     await expect(f.page.getByText("Next answer starts here.", { exact: true })).toBeVisible();
-    await emitSpeechPcm(f.application, true);
+    await f.speech.speak(true);
     f.sendText("", true);
     await f.page.getByRole("button", { name: "Exit conversation mode" }).click();
   } finally {
@@ -1747,7 +1630,7 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
   }
 });
 
-test("invalid provider PCM reaches a dismissible toast through native RPC and leaves the composer usable", async () => {
+test("invalid PCM from the engine reaches a dismissible toast through native RPC and leaves the composer usable", async () => {
   const f = await launch();
   try {
     await f.configure();
@@ -1761,16 +1644,16 @@ test("invalid provider PCM reaches a dismissible toast through native RPC and le
     await f.page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => f.responses.length).toBe(1);
     f.sendText("A visible answer. ");
-    await expect.poll(() => speechHttpRequests(f.application)).toEqual(["A visible answer."]);
-    await emitInvalidSpeechPcm(f.application);
+    await expect.poll(() => f.speech.phrases()).toEqual(["A visible answer."]);
+    await f.speech.speakInvalid();
     const toast = f.page.getByRole("alert").filter({ hasText: "Conversation mode unavailable" });
     await expect(toast).toContainText(
-      "ElevenLabs returned invalid PCM audio. No automatic retry was made.",
+      "The local speech engine stopped. Re-enter voice mode to reload it.",
     );
     await expect(
       f.page
         .locator(".workbench-composer")
-        .getByText("ElevenLabs returned invalid PCM audio. No automatic retry was made.", {
+        .getByText("The local speech engine stopped. Re-enter voice mode to reload it.", {
           exact: true,
         }),
     ).toHaveCount(0);
@@ -1793,7 +1676,7 @@ test("invalid provider PCM reaches a dismissible toast through native RPC and le
     await expect(composer).toHaveValue("Continue in text");
     await expect(f.page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expect(f.page.getByText("A visible answer.", { exact: true })).toBeVisible();
-    expect(await speechHttpRequests(f.application)).toEqual(["A visible answer."]);
+    expect(await f.speech.phrases()).toEqual(["A visible answer."]);
   } finally {
     await f.close();
   }
@@ -1823,19 +1706,19 @@ test("typed composer retains focus, actual input value and enabled submission ac
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Typed draft survives and typing works");
     await expect(f.page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-    expect(await speechHttpRequests(f.application)).toEqual([]);
+    expect(await f.speech.phrases()).toEqual([]);
   } finally {
     await f.close();
   }
 });
 
 test("speech error toast opens settings and speech can be hidden and re-enabled without affecting text input", async () => {
-  const f = await launch();
+  const f = await launch({ voiceInstalled: false });
   try {
     await f.page.getByRole("button", { name: "Enter conversation mode" }).click();
     const toast = f.page.getByRole("alert").filter({ hasText: "Conversation mode unavailable" });
     await expect(toast).toBeVisible();
-    await toast.getByText("Configure an ElevenLabs key and voice", { exact: false }).click();
+    await toast.getByText("Download Phonon in Settings", { exact: false }).click();
     await expect(f.page.getByRole("region", { name: "Speech output", exact: true })).toBeVisible();
     await expect(toast).toHaveCount(0);
     const enabled = f.page.getByRole("switch", { name: "Enable speech", exact: true });
@@ -1858,42 +1741,7 @@ test("speech error toast opens settings and speech can be hidden and re-enabled 
     await openSession(f.page, "Fixture history");
     await expect(f.page.getByRole("button", { name: "Enter conversation mode" })).toBeVisible();
     await expect(composer).toHaveValue("Text chat still works");
-    expect(await speechHttpRequests(f.application)).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
-
-test("speech settings accept a masked key and voice selection through native input and select controls", async () => {
-  const f = await launch();
-  try {
-    await f.configure();
-    await openSettings(f.page);
-    await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    const key = f.page.getByLabel("ElevenLabs API key");
-    await expect(key).toHaveAttribute("type", "password");
-    await expect(key).toHaveValue("");
-    await expect(key).toHaveAttribute("placeholder", "••••••••••••••••");
-    await expect(f.page.getByRole("button", { name: "Save key", exact: true })).toBeDisabled();
-    await expect(f.page.getByText(/Saved and encrypted/)).toBeVisible();
-    await expect(f.page.getByLabel("Voice", { exact: true })).toHaveValue("fixture-voice");
-    await f.page.reload();
-    // Reload starts in global Cake Chat (40566199); reopen Settings explicitly.
-    await openSettings(f.page);
-    await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    await expect(key).toHaveAttribute("placeholder", "••••••••••••••••");
-    await key.focus();
-    await key.pressSequentially("replacement-fixture-key");
-    await expect(key).toBeFocused();
-    await expect(key).toHaveValue("replacement-fixture-key");
-    await expect(f.page.getByRole("button", { name: "Save key", exact: true })).toBeEnabled();
-    await f.page.getByRole("button", { name: "Save key", exact: true }).click();
-    await expect(key).toHaveValue("");
-    await expect(key).toHaveAttribute("placeholder", "••••••••••••••••");
-    expect(await speechHttpRequests(f.application)).toEqual([]);
-    await f.page.getByRole("button", { name: "Remove key" }).click();
-    await expect(f.page.getByText(/Will be encrypted/)).toBeVisible();
-    await expect(key).not.toHaveAttribute("placeholder", "••••••••••••••••");
+    expect(await f.speech.phrases()).toEqual([]);
   } finally {
     await f.close();
   }

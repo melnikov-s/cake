@@ -83,14 +83,7 @@ async function workflow(events: ClientEvents["Service"], initialDraft = "") {
     },
   });
   const { root } = fixture;
-  root.speechSettingsStore.applySettings({
-    ...speechOutputSettings(),
-    keyConfigured: true,
-    voiceId: "voice",
-    modelId: "eleven_flash_v2_5",
-    speed: 1,
-    voices: [],
-  });
+  root.speechSettingsStore.applySettings(speechOutputSettings());
   const session = root.sessionRegistry.load("one", "/project");
   session.conversationSessionStore.composerStore.draftStore.setText(initialDraft);
   root.navigationStore.selectProjectSession("one");

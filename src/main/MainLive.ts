@@ -3,10 +3,7 @@ import { dirname, join } from "node:path";
 import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
 import { supportedLocalSpeech } from "../services/speech/local-speech-model";
 import { safeStorage, type App } from "electron";
-import { ElevenLabsSpeechLive } from "../services/speech/ElevenLabsSpeechLive";
-import { makeSpeechOutputDiagnosticsLive } from "../services/speech/SpeechOutputDiagnosticsLive";
-import { makeSpeechOutputStorageLive } from "../services/speech/SpeechOutputStorageLive";
-import { speechKeyEncryption } from "./speech-key-encryption";
+import { voiceProfileEncryption } from "./voice-profile-encryption";
 import { BootstrapLive } from "./BootstrapLive";
 import { Effect, Layer, Option } from "effect";
 import type { CakePaths } from "../config/CakePaths";
@@ -58,7 +55,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
       process.arch === "arm64" &&
       Number.parseInt(release(), 10) >= 23,
     options.dictationHelperPath,
-    speechKeyEncryption(safeStorage),
+    voiceProfileEncryption(safeStorage),
   );
   // One home directory for backend services and window endpoints alike.
   const backendOptions = {
@@ -88,16 +85,6 @@ export const makeMainLive = (options: MainLiveOptions) => {
         join(options.userData, "speech-output"),
         supportedLocalSpeech(process.platform, process.arch, release()),
         join(dirname(options.dictationHelperPath), "cake-speech"),
-      ),
-      ElevenLabsSpeechLive.pipe(
-        Layer.provide(makeSpeechOutputDiagnosticsLive(join(options.userData, "speech-output"))),
-        Layer.provide(
-          makeSpeechOutputStorageLive(
-            join(options.userData, "speech-output"),
-            speechKeyEncryption(safeStorage),
-          ),
-        ),
-        Layer.provide(BootstrapLive),
       ),
       makeWindowStateStorageLive(options.userData).pipe(Layer.provide(foundation)),
       Layer.mergeAll(BrowserLive, RenderedWidgetCaptureLive, NativeAttachmentsLive).pipe(

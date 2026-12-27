@@ -1,41 +1,17 @@
 import { Schema } from "effect";
-import { LocalSpeechState, SpeechOutputProvider } from "./local-speech-data";
-import { ElevenLabsSpeechSpeed, SpeechOutputSpeed } from "./speech-output-speed";
+import { LocalSpeechState } from "./local-speech-data";
+import { SpeechOutputSpeed } from "./speech-output-speed";
 
-const voiceId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
-
-export const SpeechOutputVoice = Schema.Struct({
-  id: voiceId,
-  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+/** What speaks now, or will after a download. This computer has no voice without a `modelId`. */
+export const SpeechOutputSettings = Schema.Struct({
+  modelId: Schema.optionalKey(Schema.Literals(["phonon-31m-en", "pocket-tts-coreml"])),
+  voice: Schema.optionalKey(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  speed: SpeechOutputSpeed,
+  localModel: LocalSpeechState,
 });
-export interface SpeechOutputVoice extends Schema.Schema.Type<typeof SpeechOutputVoice> {}
-
-/** Main-owned, secret-free settings projection. The API key never comes back over RPC. */
-export const ElevenLabsSpeechSettings = Schema.Struct({
-  keyConfigured: Schema.Boolean,
-  voiceId: Schema.optionalKey(voiceId),
-  modelId: Schema.Literal("eleven_flash_v2_5"),
-  speed: ElevenLabsSpeechSpeed,
-  voices: Schema.Array(SpeechOutputVoice).check(Schema.isMaxLength(1_000)),
-});
-export interface ElevenLabsSpeechSettings extends Schema.Schema.Type<
-  typeof ElevenLabsSpeechSettings
-> {}
-
-/** One coherent native settings projection: selected provider and actual local installation state.
- * Existing ElevenLabs credentials/voice preferences are preserved when selecting local output.
- */
-export const SpeechOutputSettings = ElevenLabsSpeechSettings.pipe(
-  Schema.fieldsAssign({
-    provider: SpeechOutputProvider,
-    modelId: Schema.Literals(["eleven_flash_v2_5", "phonon-31m-en", "pocket-tts-coreml"]),
-    speed: SpeechOutputSpeed,
-    localModel: LocalSpeechState,
-  }),
-);
 export interface SpeechOutputSettings extends Schema.Schema.Type<typeof SpeechOutputSettings> {}
 
-/** One bounded plain-language phrase. No provider override, credentials, or microphone audio. */
+/** One bounded plain-language phrase. No voice override or microphone audio. */
 export const SpeechOutputRequest = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2_000)),
 });
@@ -58,16 +34,7 @@ export interface SpeechOutputAudio extends Schema.Schema.Type<typeof SpeechOutpu
 export class SpeechOutputError extends Schema.TaggedError<SpeechOutputError>()(
   "SpeechOutputError",
   {
-    kind: Schema.Literals([
-      "not-configured",
-      "authentication",
-      "quota",
-      "rate-limit",
-      "network",
-      "provider",
-      "invalid-audio",
-      "storage",
-    ]),
+    kind: Schema.Literals(["not-configured", "provider", "storage"]),
     message: Schema.String,
   },
 ) {}

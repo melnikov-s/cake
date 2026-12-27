@@ -8,7 +8,15 @@ import {
   VoiceSelection,
   type DictationVoiceList,
 } from "../../contracts/dictation/dictation-data";
-import type { SpeechKeyEncryption } from "../speech/SpeechOutputStorageLive";
+
+/** Outside-world encryption adapter supplied by desktop main using Electron safeStorage.
+ * available() is false for unavailable encryption or an insecure basic_text backend.
+ */
+export interface VoiceProfileEncryption {
+  available(): Promise<boolean>;
+  encrypt(plaintext: string): Promise<Uint8Array>;
+  decrypt(ciphertext: Uint8Array): Promise<string>;
+}
 
 export const VoiceEmbedding = Schema.Array(Schema.Finite).check(
   Schema.isMinLength(256),
@@ -44,7 +52,7 @@ export const publicVoices = ({ voices, selection }: VoiceLibrary): DictationVoic
 });
 
 /** Serialized by DictationLive with inference. No plaintext file, fallback key or raw audio. */
-export function voiceProfiles(root: string, encryption: SpeechKeyEncryption) {
+export function voiceProfiles(root: string, encryption: VoiceProfileEncryption) {
   const path = join(root, "voices.enc");
   const unavailable = () =>
     new DictationError({

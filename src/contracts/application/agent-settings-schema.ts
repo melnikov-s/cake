@@ -37,8 +37,8 @@ import { DesktopSharingInput, DesktopSharingState } from "../desktop/desktop-sha
 import { DesktopHostSelection } from "../desktop/desktop-host-data";
 import { NativeMcpConfigEdit } from "../pi/mcp-config-validation";
 import { TurnId } from "../conversations/conversation-data";
-import { LocalSpeechEngine, SpeechOutputProvider } from "../speech/local-speech-data";
-import { SpeechOutputSettings, SpeechOutputVoice } from "../speech/speech-output-data";
+import { LocalSpeechEngine } from "../speech/local-speech-data";
+import { SpeechOutputSettings } from "../speech/speech-output-data";
 import { SpeechOutputSpeed } from "../speech/speech-output-speed";
 import { AgentListInput } from "../agent/agent-list-data";
 import {
@@ -523,42 +523,27 @@ export const agentSettingsOperations = [
   setting(
     "settings.speech.get",
     empty,
-    "Read desktop speech settings, provider, local installation state and selected provider's voice list; never credentials. No provider requests.",
+    "Read desktop speech settings: speech on or off, speaking speed, voice and its installation state.",
     {},
     speechView,
     [
-      "localModel.models lists the local engines this Mac can run, best first: phonon (macOS 15 or later), then pocket-tts. The first installed one speaks, and modelId and voiceId name it.",
+      "localModel.models lists the local engines this Mac can run, best first: phonon (macOS 15 or later), then pocket-tts. The first installed one speaks, and modelId and voice name it, or the one to download. Without any, this computer cannot speak.",
     ],
   ),
   setting(
     "settings.speech.update",
     Schema.Union([
       Schema.Struct({ action: Schema.Literal("enable"), enabled: Schema.Boolean }),
-      Schema.Struct({ action: Schema.Literal("provider"), provider: SpeechOutputProvider }),
       Schema.Struct({ action: Schema.Literal("speed"), speed: SpeechOutputSpeed }),
       Schema.Struct({ action: Schema.Literals(["install", "cancel-install"]) }),
       Schema.Struct({ action: Schema.Literal("remove"), engine: LocalSpeechEngine }),
     ]),
-    "Change the originating desktop's speech output with the same controls as Settings → Voice & Dictation: speech on or off, provider, speaking speed, and the local voice's model.",
-    { action: "provider", provider: "local" },
+    "Change the originating desktop's speech output with the same controls as Settings → Voice & Dictation: speech on or off, speaking speed, and the voice's model.",
+    { action: "speed", speed: 1.2 },
     speechView,
     [
-      "Speed is 1 to 2 for the local voice and 1 to 1.2 for ElevenLabs. install downloads the first engine in localModel.models (134 MB for phonon) and returns when it can speak; an older installed engine speaks until then. remove deletes one engine's model from this Mac: do it only when the user asks. Without another installed engine, local speech stops until the next install.",
+      "Speed is 1 to 2. install downloads the first engine in localModel.models (134 MB for phonon) and returns when it can speak; an older installed engine speaks until then. remove deletes one engine's model from this Mac: do it only when the user asks. Without another installed engine, Cake cannot speak until the next install.",
     ],
-  ),
-  setting(
-    "settings.speech.refresh-voices",
-    empty,
-    "Refresh and persist ElevenLabs voices when selected, or return the built-in local voice without HTTP. No generated audio.",
-    {},
-    Schema.Array(SpeechOutputVoice),
-  ),
-  setting(
-    "settings.speech.set-voice",
-    Schema.Struct({ voiceId: SpeechOutputVoice.fields.id }),
-    "Change the desktop's default speaking voice to an ID from settings.speech.get. Applies to subsequent synthesis, not audio already playing.",
-    { voiceId: "voice-from-list" },
-    Schema.Struct({ voiceId: SpeechOutputVoice.fields.id }),
   ),
   setting(
     "settings.dictation.vocabulary.list",
