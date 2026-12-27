@@ -59,7 +59,6 @@ const ScheduleMessageForm = observer(function ScheduleMessageForm({
         <fieldset disabled={store.saving} className="mt-4 grid min-w-0 gap-3">
           <Textarea
             autoFocus
-            dictation
             aria-label="Message"
             rows={3}
             placeholder={draft.presetId ? "Message, or empty to only change the model" : "Message"}

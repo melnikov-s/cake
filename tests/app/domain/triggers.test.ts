@@ -30,7 +30,10 @@ import { PiModels } from "../../../src/services/pi/PiModels";
 import { PlanLimits } from "../../../src/services/plan-limits/PlanLimits";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { AutomationStorage } from "../../../src/services/storage/AutomationStorage";
-import type { RuntimeRecoveryInput } from "../../../src/services/storage/RuntimeRecoveryStorage";
+import {
+  RuntimeRecoveryStorage,
+  type RuntimeRecoveryInput,
+} from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
 import { CheckRunner, type CheckResult } from "../../../src/services/triggers/CheckRunner";
 import type { PlanUsage } from "../../../src/contracts/models/plan-usage";
@@ -129,6 +132,8 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
   const chats = new Map<string, FakeChat>();
   const sessions = new Map<string, Summary>();
   const receipts = new Map<string, number>();
+  /** Sessions whose program ended with Cake while their background work ran. */
+  const interrupted = new Set<string>();
   const checks = {
     runs: 0,
     running: 0,
@@ -237,6 +242,23 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     Layer.mock(PiModels, {
       list: () => Effect.succeed([{ provider: codexPlan.id, authenticated: true }] as never),
     }),
+    Layer.mock(RuntimeRecoveryStorage, {
+      get: (sessionId) =>
+        Effect.sync(() =>
+          interrupted.has(sessionId)
+            ? {
+                sessionId,
+                workingDirectory: "/project",
+                sessionDirectory: "/sessions",
+                profile: "ProjectSession" as const,
+                transcriptPersisted: true,
+                inputs: [],
+                state: "complete" as const,
+                background: "running" as const,
+              }
+            : undefined,
+        ),
+    }),
     Layer.mock(PlanUsages, { read: () => Effect.sync(() => usage) }),
     Layer.succeed(CheckRunner, {
       run: () =>
@@ -280,6 +302,7 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     received,
     switched,
     sessions,
+    interrupted,
     checks,
     refusals,
     chatAt,
@@ -615,6 +638,21 @@ describe("a session", () => {
           expect(f.received).toHaveLength(3);
           // Only the session that can end again is still worth waiting for.
           expect(f.waiting().map(({ text }) => text)).toEqual(["ended"]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("counts as failed when Cake quit during its background work", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      f.interrupted.add(worker);
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.end(worker, "complete");
+          yield* f.schedule({ condition: finished() });
+          yield* TestClock.adjust("10 seconds");
+          expect(f.causes()).toMatchObject([{ _tag: "SessionFinished", end: "failed" }]);
         }),
       );
     }),

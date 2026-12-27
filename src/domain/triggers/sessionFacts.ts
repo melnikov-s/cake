@@ -49,7 +49,11 @@ export const sessionFact = Effect.fn("Triggers.sessionFact")(function* (sessionI
   // It has no conversation to find until its first message is saved.
   if (summary._tag === "None") return own.length || saved ? unfinished : gone;
   const { resolved, running, recoveryIssue } = summary.value;
-  const outcome = summary.value.latestTurnOutcome ?? (saved && savedTurnOutcome(saved));
+  // Cake ended while its background work ran. Recovery says so only once it opens the session.
+  const lostWork = !own.length && saved?.background === "running";
+  const outcome = lostWork
+    ? "failed"
+    : (summary.value.latestTurnOutcome ?? (saved && savedTurnOutcome(saved)));
   const endedAt = summary.value.lastCompletedAt ?? saved?.lastCompletedAt;
   if (resolved)
     return {

@@ -126,6 +126,7 @@ export const TriggerConditionFields = observer(function TriggerConditionFields({
             <div className="grid gap-1">
               <Textarea
                 aria-label="Script"
+                dictation={false}
                 font="mono"
                 rows={4}
                 spellCheck={false}
@@ -138,6 +139,7 @@ export const TriggerConditionFields = observer(function TriggerConditionFields({
           <FieldRow label="Folder">
             <Input
               aria-label="Folder"
+              dictation={false}
               className="font-mono"
               placeholder="/path/to/folder"
               value={condition.directory}
