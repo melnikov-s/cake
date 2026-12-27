@@ -8,6 +8,9 @@ import { familyBootstrapContext } from "../../contracts/conversations/family-boo
 import { messageReference, sessionLink } from "../../contracts/conversations/message-reference";
 import { withoutPassiveNotices } from "../../contracts/conversations/internal-input";
 import type { SessionFamilyDocument } from "../../contracts/session-families/session-family-document";
+import { linkedSubjectTarget } from "../../contracts/project-sessions/session-subject";
+import { ChatMemoryError } from "../../contracts/cake-chats/chat-memory";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { subagentLink } from "../../contracts/subagents/subagent-reference";
 import type { DialogueEntry, SessionDialogue } from "../../services/integrations/dialogue";
@@ -155,6 +158,22 @@ export const sessionFiling = Effect.fn("SessionMemory.filing")(function* (
   const state = yield* (yield* SessionFamilyStorage).state();
   const { child, parentSessionId, sideChatId } = ancestry(state, sessionId);
   const visibility = sideChatId ? { sideChatId } : {};
+  // Focus and Continue are bound before their first input, including handoff successors.
+  // Never reinterpret an invalid binding as an ordinary standalone session.
+  const relationship = state.sessionPurposes?.find((row) => row.sessionId === sessionId);
+  if (relationship?.subject) {
+    const target = linkedSubjectTarget(state, sessionId, chatId);
+    if (
+      !target ||
+      projectChatSessionId(relationship.projectPath) !== chatId ||
+      (target._tag === "Todo" && !(yield* todoTarget(chatId, target.id)))
+    )
+      return yield* new ChatMemoryError({
+        operation: "filing",
+        message: "Session subject unavailable in this project",
+      });
+    return { ...visibility, subject: target };
+  }
   const todo =
     (yield* ofSession(sessionId)) ??
     (child && parentSessionId && sessionPurpose(state, parentSessionId) === "delegated"

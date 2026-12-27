@@ -1,4 +1,5 @@
 import { Schema, Struct } from "effect";
+import { SessionSubject } from "../project-sessions/session-subject";
 import { SessionReport } from "../cake-chats/session-report";
 import { SessionPurpose } from "../project-sessions/session-purpose";
 import { MessageReference } from "../conversations/message-reference";
@@ -224,6 +225,10 @@ export const SessionParent = Schema.Struct({
 export interface SessionParent extends Schema.Schema.Type<typeof SessionParent> {}
 
 export const SessionRelationship = Schema.Struct({
+  subject: Schema.optionalKey(SessionSubject),
+  focusExited: Schema.optionalKey(Schema.Literal(true)),
+  /** Pi has no binding record. Don't admit a second owner before its first transcript appears. */
+  subjectIntegration: Schema.optionalKey(BoundedId),
   sessionId: BoundedId,
   projectPath: BoundedPath,
   purpose: SessionPurpose,
