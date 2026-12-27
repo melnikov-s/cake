@@ -13,6 +13,7 @@ it.concurrent.each([
   ["artifacts", "shows what its agent presents, on Pi and Claude, also after a restart"],
   ["spoken", "saves what the agent says while it works, and files its answers to reports"],
   ["agents", "remembers what its agent and its workers said to each other, on Pi and Claude"],
+  ["answers", "answers sessions in the thread of their question, also after a restart"],
   ["fresh subagents", "answers from a subagent's report, and remembers both, on Pi and Claude"],
   ["memory recall", "has a cheap model look in memory, now or in the background"],
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],

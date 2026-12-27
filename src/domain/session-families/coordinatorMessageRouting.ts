@@ -96,6 +96,18 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
             targetId,
           )
         : undefined;
+    // An answer to another session's question goes to that session, not to the requester.
+    if (
+      !pending &&
+      command === "sessions.reply" &&
+      (yield* storage.pendingResponseRequest(
+        sessionId,
+        executingIds,
+        input.threadId,
+        input.replyToMessageId,
+      ))
+    )
+      return undefined;
     if (
       !pending &&
       command === "sessions.reply" &&

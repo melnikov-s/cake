@@ -29,6 +29,7 @@ export class SessionCoordination extends Context.Service<
       source: string,
       target: string,
       maxMessages?: number,
+      threadId?: string,
     ) => Effect.Effect<CoordinationThread, SessionCoordinationStorageError>;
     /** All durable matches, including conflicting associations in another thread. */
     readonly receipts: (
@@ -116,9 +117,14 @@ export class SessionCoordination extends Context.Service<
       return SessionCoordination.of({
         checkStorage: () => (loaded._tag === "Failure" ? Effect.fail(loaded.failure) : Effect.void),
         withAdmission: (effect) => admission.withPermits(1)(effect),
-        create: Effect.fn("SessionCoordination.create")(function* (source, target, maxMessages) {
+        create: Effect.fn("SessionCoordination.create")(function* (
+          source,
+          target,
+          maxMessages,
+          threadId = crypto.randomUUID(),
+        ) {
           const thread: CoordinationThread = {
-            threadId: crypto.randomUUID(),
+            threadId,
             participants: [source, target],
             messages: [],
             state: "open",

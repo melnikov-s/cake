@@ -29,6 +29,7 @@ import {
 } from "../../contracts/conversations/cross-session-coordination";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import type { FamilyTurn } from "../../contracts/session-families/session-family-document";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import * as metadata from "../project-sessions/projectSessionMetadata";
 import * as sessionReferences from "../project-sessions/sessionReferences";
@@ -156,6 +157,77 @@ const threadView = Effect.fn("AgentControl.threadView")(function* (thread: Coord
   };
 });
 
+/** A session without a runtime executes nothing. */
+const executingTurnIds = Effect.fn("AgentControl.executingTurnIds")(function* (sessionId: string) {
+  return yield* (yield* CakeSessionRuntimes).acquireSession(sessionId).pipe(
+    Effect.flatMap((handle) => handle.currentTurnIds()),
+    Effect.catch((error) =>
+      error.operation === "acquireSession" ? Effect.succeed([]) : Effect.fail(error),
+    ),
+  );
+});
+
+/** The unanswered request that a message from its recipient answers. */
+const owedRequest = Effect.fn("AgentControl.owedRequest")(function* (
+  sessionId: string,
+  { threadId, replyToMessageId }: { threadId?: string; replyToMessageId?: string },
+) {
+  const families = yield* SessionFamilyStorage;
+  if (!threadId && !replyToMessageId)
+    return yield* families.pendingResponseRequest(sessionId, yield* executingTurnIds(sessionId));
+  return (yield* families.state()).turns.findLast(
+    (turn) =>
+      turn.sessionId === sessionId &&
+      !turn.reported &&
+      (replyToMessageId
+        ? turn.requestMessageId === replyToMessageId
+        : // A session's first message has one ID for both, so agents also pass message IDs here.
+          turn.threadId === threadId || turn.requestMessageId === threadId),
+  );
+});
+
+/**
+ * The thread of a request, with the request in it. Only messages sent from this module are stored
+ * in threads. Session creation, delegated sessions and families journal just the owed answer.
+ */
+const threadOfRequest = Effect.fn("AgentControl.threadOfRequest")(function* (
+  request: FamilyTurn,
+  maxMessages: number | undefined,
+) {
+  const coordination = yield* SessionCoordination;
+  const { senderSessionId, sessionId: targetSessionId, requestMessageId: messageId } = request;
+  const stored = yield* coordination.get(request.threadId);
+  const usable =
+    stored?.state === "open" &&
+    stored.participants.includes(senderSessionId) &&
+    stored.participants.includes(targetSessionId);
+  // Another owner can have used this thread ID before: a session's first ID outlives its owner.
+  const thread = usable
+    ? stored
+    : yield* coordination.create(
+        senderSessionId,
+        targetSessionId,
+        maxMessages,
+        stored ? undefined : request.threadId,
+      );
+  if (!thread.messages.some((message) => message.messageId === messageId))
+    yield* coordination.record(thread, {
+      messageId,
+      senderSessionId,
+      targetSessionId,
+      turnId: request.turnId,
+      delivery: "prompt",
+      status: "accepted",
+    });
+  return thread;
+});
+
+const lostThread =
+  "Cake has no such thread for this session. Its message was already answered or withdrawn, or asked for no response. To write anyway, use sessions.send with the recipient's sessionId, without threadId and replyToMessageId; that starts a new thread.";
+
+const closedThread =
+  "That session thread is closed. To write anyway, use sessions.send with the recipient's sessionId, without threadId; that starts a new thread.";
+
 export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
   invocation: Extract<
     BackendAgentInvocation,
@@ -179,17 +251,16 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
           })
       : "";
   const fail = (error: string) => toJsonValue({ ok: false, command, error });
-  let thread =
-    invocation.name === "sessions.send"
-      ? input.threadId
-        ? yield* coordination.get(input.threadId)
-        : undefined
-      : yield* coordination.find(caller.sessionId, input.threadId);
-  if (thread && !thread.participants.includes(caller.sessionId))
-    return fail("The calling session is not in that thread.");
-  if (input.threadId && !thread) return fail("Cake could not find that session thread.");
+  const given = input.threadId ? yield* coordination.get(input.threadId) : undefined;
+  const participates = given?.participants.includes(caller.sessionId) ?? false;
   if (invocation.name === "sessions.thread" || invocation.name === "sessions.close-thread") {
-    if (!thread) return fail("There is no matching session thread.");
+    const thread = yield* coordination.find(caller.sessionId, input.threadId);
+    if (!thread)
+      return fail(
+        given
+          ? "The calling session is not in that thread."
+          : "Cake has no such thread for this session. Use sessions.read with the other session's ID to see its messages.",
+      );
     if (invocation.name === "sessions.close-thread") yield* coordination.close(thread);
     const view = yield* threadView(thread);
     return toJsonValue({
@@ -199,15 +270,37 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
       ...(invocation.name === "sessions.close-thread" ? { status: "closed" } : null),
     });
   }
-  if (thread?.state === "closed") return fail("That session thread is closed.");
   const args = invocation.arguments;
-  let targetSessionId: string;
+  if (participates && given?.state === "closed") return fail(closedThread);
+  const sendTarget =
+    invocation.name === "sessions.send"
+      ? yield* sessionReferences.messageTarget(invocation.arguments.sessionId, caller.sessionId)
+      : undefined;
+  const request =
+    sendTarget === undefined || args.threadId || args.replyToMessageId
+      ? yield* owedRequest(caller.sessionId, args)
+      : undefined;
+  let thread: CoordinationThread | undefined;
   let replyToMessageId = args.replyToMessageId;
-  if (invocation.name === "sessions.send") {
-    targetSessionId = yield* sessionReferences.messageTarget(
-      invocation.arguments.sessionId,
-      caller.sessionId,
+  if (
+    request &&
+    (sendTarget === undefined || sendTarget === request.senderSessionId) &&
+    (!participates || given?.threadId === request.threadId)
+  ) {
+    thread = yield* threadOfRequest(
+      request,
+      invocation.name === "sessions.send" ? invocation.arguments.maxMessages : undefined,
     );
+    if (sendTarget === undefined) replyToMessageId = request.requestMessageId;
+  } else if (given && !participates) return fail("The calling session is not in that thread.");
+  else if (args.threadId && !given) return fail(lostThread);
+  else
+    thread =
+      sendTarget === undefined ? yield* coordination.find(caller.sessionId, args.threadId) : given;
+  if (thread?.state === "closed") return fail(closedThread);
+  let targetSessionId: string;
+  if (invocation.name === "sessions.send" && sendTarget !== undefined) {
+    targetSessionId = sendTarget;
     if (
       thread &&
       invocation.arguments.maxMessages !== undefined &&
@@ -223,7 +316,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
         invocation.arguments.maxMessages,
       );
   } else {
-    if (!thread) return fail("There is no matching session thread.");
+    if (!thread) return fail(lostThread);
     const target = thread.participants.find((id) => id !== caller.sessionId);
     if (!target) return fail("The thread has no reply target.");
     targetSessionId = target;
@@ -329,19 +422,20 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
   };
   yield* coordination.record(thread, message);
   // Durable session replies must satisfy the same exact request journal as other session
-  // replies. A separate coordination thread alone does not settle that obligation.
-  if (delivery !== "fyi" && replyToMessageId && !expectsResponse) {
-    const families = yield* SessionFamilyStorage;
-    const sender = yield* sessions.acquireSession(caller.sessionId);
-    const executing = yield* sender.currentTurnIds();
-    yield* families.prepareResponse(
+  // replies. A separate coordination thread alone does not settle that obligation. An answer
+  // that also asks for a result is still the answer: the turn's last words must not follow it.
+  const answered =
+    delivery !== "fyi" && replyToMessageId
+      ? yield* owedRequest(caller.sessionId, { replyToMessageId })
+      : undefined;
+  if (answered)
+    yield* (yield* SessionFamilyStorage).prepareResponse(
       caller.sessionId,
       targetSessionId,
-      replyToMessageId,
+      answered.requestMessageId,
       messageId,
-      executing,
+      yield* executingTurnIds(caller.sessionId),
     );
-  }
   const inputRefs =
     invocation.name === "sessions.send" ? (invocation.arguments.inputRefs ?? []) : [];
   const turnId = yield* sessionChats
@@ -367,8 +461,7 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
       ),
     );
   message.turnId = turnId;
-  if (delivery !== "fyi" && replyToMessageId && !expectsResponse)
-    yield* (yield* SessionFamilyStorage).confirmResponse(messageId);
+  if (answered) yield* (yield* SessionFamilyStorage).confirmResponse(messageId);
   if (thread.maxMessages !== undefined && sequence >= thread.maxMessages)
     yield* coordination.close(thread);
   const queued =

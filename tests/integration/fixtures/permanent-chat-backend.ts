@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -44,6 +44,7 @@ import { prepareAgentCommand } from "../../../src/domain/project-sessions/projec
 import { read as readSession } from "../../../src/domain/conversations/sessionTranscripts";
 import { savedRow } from "../../../src/domain/cake-chats/chatTranscript";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
+import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import { convertTopic } from "../../../src/domain/projects/projectChatTopic";
@@ -115,7 +116,7 @@ interface Request {
  * What the model answers, oldest first. `hold` keeps the reply open. Workers use the same model,
  * so while one can be busy, `to` names the message that a reply is for.
  */
-const script: { reply: string; tokens?: number; hold?: true; to?: string }[] = [];
+const script: { reply: string | (() => string); tokens?: number; hold?: true; to?: string }[] = [];
 const withUsage = (reply: string, tokens: number) =>
   reply.replace(
     "data: [DONE]",
@@ -135,10 +136,12 @@ const server = await startFixtureModelServer({
   assistant: () => {
     for (const { event, pid } of fake.log())
       if (event === "start" && isRunning(pid)) claudeBesidePi.push(pid);
-    const asked = lastUser(request());
+    const asked = lastUser(request()).replace(/\s*<cake-turn [^>]*>\s*$/, "");
     const at = script.findIndex(({ to }) => to === undefined || asked.endsWith(to));
     const [next = { reply: fixtureTextReply(unscripted) }] = at < 0 ? [] : script.splice(at, 1);
-    return next.hold ? undefined : withUsage(next.reply, next.tokens ?? 5_000);
+    if (next.hold) return undefined;
+    const reply = typeof next.reply === "string" ? next.reply : next.reply();
+    return withUsage(reply, next.tokens ?? 5_000);
   },
 });
 const request = (index = -1): Request => {
@@ -3491,6 +3494,262 @@ const switchesByHand = Effect.gen(function* () {
   step("asks for a command");
 });
 
+/** The requests that a session still has to answer, with the IDs that their messages gave it. */
+const owedBy = (sessionId: string) => {
+  const { data } = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        data: Schema.Struct({
+          turns: Schema.Array(
+            Schema.Struct({
+              sessionId: Schema.String,
+              senderSessionId: Schema.String,
+              threadId: Schema.String,
+              requestMessageId: Schema.String,
+              reported: Schema.Boolean,
+            }),
+          ),
+        }),
+      }),
+    ),
+  )(readFileSync(join(paths.state, "session-families.json"), "utf8"));
+  return data.turns.filter((turn) => turn.sessionId === sessionId && !turn.reported);
+};
+type Owed = ReturnType<typeof owedBy>[number];
+/** Answers a question with one Cake call, and then ends the turn with words for the user. */
+const answerWith = (
+  sessionId: string,
+  to: string | undefined,
+  invocation: (owed: Owed) => { command: string; input: JsonObject },
+) => {
+  const at = to === undefined ? null : { to };
+  script.push({
+    ...at,
+    reply: () => {
+      const owed = owedBy(sessionId).at(-1);
+      assert.ok(owed, `Nothing to answer: ${to}`);
+      return fixtureCakeCall(crypto.randomUUID(), invocation(owed));
+    },
+  });
+  script.push({ ...at, reply: fixtureTextReply(forTheUser) });
+};
+const forTheUser = "For you: I answered the question, and the to-do list is up to date.";
+const answersOf = Effect.fn("Test.answersOf")(function* (sessionId: string) {
+  const { parts } = yield* (yield* openRecipient(sessionId)).snapshot();
+  return parts.flatMap((part) =>
+    part.kind === "text" && part.role === "user" && part.crossSession?.replyToMessageId
+      ? [{ text: part.text, ...part.crossSession }]
+      : [],
+  );
+});
+/** The one message that reached the asker, and nothing else is on its way. */
+const assertAnswered = Effect.fn("Test.assertAnswered")(function* (
+  asker: string,
+  answerer: string,
+  text: string,
+  asked: () => Owed | undefined,
+) {
+  const [answer, ...others] = yield* until(`the answer "${text}"`, answersOf(asker), (answers) =>
+    answers.some((item) => item.text === text),
+  ).pipe(
+    Effect.map((answers) =>
+      answers.filter((item) => item.replyToMessageId === asked()?.requestMessageId),
+    ),
+    Effect.tapError(() =>
+      Effect.sync(() =>
+        console.error(
+          "Last tool results:",
+          server.assistantRequests
+            .slice(-4)
+            .map((body) => textOf(JSON.parse(body).messages.at(-1)?.content).slice(0, 600)),
+        ),
+      ),
+    ),
+  );
+  assert.deepEqual([answer?.text, answer?.sender.sessionId, others.length], [text, answerer, 0]);
+  assert.equal(answer?.threadId, asked()?.threadId);
+  yield* idleSession(answerer);
+  assert.deepEqual(
+    owedBy(answerer).filter(
+      ({ requestMessageId }) => requestMessageId === asked()?.requestMessageId,
+    ),
+    [],
+  );
+  assert.ok(!JSON.stringify(yield* answersOf(asker)).includes(forTheUser));
+});
+const idleSession = Effect.fn("Test.idleSession")(function* (sessionId: string) {
+  const handle = yield* openRecipient(sessionId);
+  yield* until(`${sessionId} is idle`, handle.currentTurnIds(), (ids) => ids.length === 0);
+});
+const tell = Effect.fn("Test.tell")(function* (sessionId: string, text: string) {
+  if (sessionId !== chatId) yield* prepareAgentCommand({ sessionId });
+  yield* sessionChats.deliver(
+    { sessionId, text, attachments: [], renderUserMessageAsMarkdown: false },
+    "prompt",
+    "human",
+  );
+});
+const askThrough = Effect.fn("Test.askThrough")(function* (
+  asker: string,
+  question: string,
+  to?: string,
+) {
+  const order = `Ask this now: "${question}"`;
+  script.push({
+    to: order,
+    reply: fixtureCakeCall(crypto.randomUUID(), {
+      command: "sessions.send",
+      input: { ...(to ? { sessionId: to } : null), text: question, resultDelivery: "reply" },
+    }),
+  });
+  script.push({ to: order, reply: fixtureTextReply("I asked, and wait for the answer.") });
+  yield* tell(asker, order);
+});
+let askingWorker = "";
+let heldQuestion: Owed | undefined;
+/** Sessions answer each other's questions with the IDs that the questions gave them. */
+const answersInThread = Effect.gen(function* () {
+  yield* acquireAvailable(chatId);
+  script.push({
+    to: "Start a worker",
+    reply: fixtureCakeCall("create", {
+      command: "sessions.create",
+      input: {
+        workspacePath: project,
+        name: "Asking worker",
+        initialPrompt: "Wait for orders.",
+        resultDelivery: "ignore",
+      },
+    }),
+  });
+  yield* tell(chatId, "Start a worker");
+  yield* idle;
+  const worker = (yield* (yield* SessionFamilyStorage).state()).spawnedSessions[0]?.sessionId;
+  assert.ok(worker);
+  askingWorker = worker;
+  yield* idleSession(worker);
+
+  let asked: Owed | undefined;
+  const byIds = (owed: Owed) => {
+    asked = owed;
+    return { threadId: owed.threadId, replyToMessageId: owed.requestMessageId };
+  };
+  answerWith(chatId, "Which button?", (owed) => ({
+    command: "sessions.send",
+    input: { sessionId: worker, text: "The second button.", ...byIds(owed) },
+  }));
+  yield* askThrough(worker, "Which button?");
+  yield* assertAnswered(worker, chatId, "The second button.", () => asked);
+  step("the chat answers with sessions.send");
+
+  answerWith(chatId, "Which field?", (owed) => ({
+    command: "sessions.reply",
+    input: { text: "The first field.", resultDelivery: "ignore", ...byIds(owed) },
+  }));
+  yield* askThrough(worker, "Which field?");
+  yield* assertAnswered(worker, chatId, "The first field.", () => asked);
+  step("the chat answers a second question with sessions.reply");
+
+  // A session's first message has one ID for both, so an agent can take this one for the thread.
+  answerWith(chatId, "Which page?", (owed) => ({
+    command: "sessions.reply",
+    input: { text: "The last page.", ...byIds(owed), threadId: owed.requestMessageId },
+  }));
+  yield* askThrough(worker, "Which page?");
+  yield* assertAnswered(worker, chatId, "The last page.", () => asked);
+  step("the message ID also finds the thread");
+
+  // A Project Session answers the one that created it.
+  const order = "Start a helper";
+  script.push({
+    to: order,
+    reply: fixtureCakeCall("helper", {
+      command: "session.create",
+      input: { name: "Helper", initialPrompt: "Which color is free?", resultDelivery: "reply" },
+    }),
+  });
+  let helper = "";
+  script.push({
+    to: "Which color is free?",
+    reply: () => {
+      const [owed] = JSON.parse(
+        readFileSync(join(paths.state, "session-families.json"), "utf8"),
+      ).data.turns.filter((turn: Owed) => turn.senderSessionId === worker);
+      helper = owed.sessionId;
+      return fixtureCakeCall("color", {
+        command: "sessions.reply",
+        input: { text: "Green is free.", ...byIds(owed) },
+      });
+    },
+  });
+  script.push({ to: "Which color is free?", reply: fixtureTextReply(forTheUser) });
+  yield* tell(worker, order);
+  yield* until(
+    "the helper",
+    Effect.sync(() => helper),
+    Boolean,
+  );
+  yield* assertAnswered(worker, helper, "Green is free.", () => asked);
+  step("a new session answers the session that created it");
+
+  // The worker belongs to the chat, but this question is not the chat's.
+  answerWith(worker, "Which shade?", (owed) => ({
+    command: "sessions.reply",
+    input: { text: "The dark shade.", ...byIds(owed) },
+  }));
+  yield* askThrough(helper, "Which shade?", worker);
+  yield* assertAnswered(helper, worker, "The dark shade.", () => asked);
+  step("a delegated session answers another session");
+
+  // Pi shows its agent no IDs. The chat last wrote to the worker, and now the helper asks.
+  answerWith(chatId, "Which icon?", (owed) => {
+    byIds(owed);
+    return { command: "sessions.reply", input: { text: "The round icon." } };
+  });
+  yield* askThrough(helper, "Which icon?", chatId);
+  yield* assertAnswered(helper, chatId, "The round icon.", () => asked);
+  step("an answer without IDs goes to the question of the running turn");
+
+  const lost = { threadId: crypto.randomUUID(), text: "Too late." };
+  for (const [command, input] of [
+    ["sessions.reply", lost],
+    ["sessions.send", { ...lost, sessionId: worker }],
+  ] as const) {
+    const refused = yield* agentControl.invoke(command, input, {
+      kind: "cake-chat",
+      sessionId: chatId,
+      title: "Project Chat",
+    });
+    assert.match(JSON.stringify(refused), /"ok":false.*sessions\.send.*without threadId/);
+  }
+  step("a lost thread says what to do");
+
+  script.push({ hold: true, reply: "", to: "Which font?" });
+  yield* askThrough(worker, "Which font?");
+  yield* until(
+    "the held question",
+    Effect.sync(() => lastUser(request())),
+    (text) => /Which font\?(?!")/.test(text),
+  );
+  yield* idleSession(worker);
+  heldQuestion = owedBy(chatId).at(-1);
+  const compacted = yield* agentControl.invoke(
+    "sessions.compact",
+    { sessionId: worker },
+    { kind: "cake-chat", sessionId: chatId, title: "Project Chat" },
+  );
+  assert.match(JSON.stringify(compacted), /"ok":true/);
+  answerWith(chatId, undefined, (owed) => ({
+    command: "sessions.reply",
+    input: { text: "The old font.", ...byIds(owed) },
+  }));
+});
+/** The restarted chat owes the same answer to the compacted session, in the same thread. */
+const answersAfterRestart = Effect.gen(function* () {
+  yield* assertAnswered(askingWorker, chatId, "The old font.", () => heldQuestion);
+  step("the chat answers after a restart");
+});
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -3507,6 +3766,7 @@ type Needs = Effect.Services<
   | typeof resumed
   | typeof spoken
   | typeof betweenAgents
+  | typeof answersInThread
   | typeof claudeLimit
   | typeof planRunsOut
   | typeof chatGptRunsOut
@@ -3654,6 +3914,10 @@ try {
     await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "agents") {
     await backend(betweenAgents);
+  } else if (process.env.CAKE_TEST_PART === "answers") {
+    await backend(answersInThread);
+    server.release();
+    await backend(answersAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "fresh subagents") {
     await backend(freshSubagents);
   } else if (process.env.CAKE_TEST_PART === "memory recall") {
