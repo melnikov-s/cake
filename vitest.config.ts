@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
+import { vitestCache } from "./scripts/vitest-cache.ts";
 import QuietReporter from "./scripts/vitest-quiet-reporter.ts";
 import { unitTestProjects } from "./scripts/vitest-unit-projects.ts";
 
@@ -46,7 +47,10 @@ export default defineConfig({
       "@": resolve(import.meta.dirname, "src/renderer"),
     },
   },
+  // Watch mode must not follow the cache that its own runs write.
+  server: { watch: { ignored: ["**/.vitest-cache/**"] } },
   test: {
+    ...vitestCache(import.meta.dirname),
     // Three test runs may share a Mac with 10 cores and 16 GB. Under that load two workers
     // finish first; three or more slow every run down. CI runners have fewer cores.
     maxWorkers: process.env.CI ? 1 : 2,

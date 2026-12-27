@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
+import { vitestCache } from "./scripts/vitest-cache.ts";
 import QuietReporter from "./scripts/vitest-quiet-reporter.ts";
 
 export default defineConfig({
@@ -11,6 +12,7 @@ export default defineConfig({
     },
   },
   test: {
+    ...vitestCache(import.meta.dirname),
     include: ["tests/integration/**/*.test.{ts,tsx}"],
     globalSetup: ["./tests/integration/global-setup.ts"],
     setupFiles: ["./tests/setup.ts"],

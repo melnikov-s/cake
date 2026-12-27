@@ -277,6 +277,8 @@ to debug a failure.
 Default `pnpm test` runs fast in-process tests, including React workflow integration tests. Files share a
 worker and its loaded modules; `tests/setup.ts` resets timers, globals, environment variables and the page
 between them. Files that mock modules or fake `Worker` get their own (`scripts/vitest-unit-projects.ts`).
+Vitest keeps compiled modules in `.vitest-cache` of each checkout; `scripts/vitest-cache.ts` limits its size,
+so it needs no cleanup.
 Tests that drive real external services (git, Vite/esbuild bundling, the Pi runtime) live in
 `tests/integration` and run with `pnpm test:integration`. `pnpm test:affected` runs the
 affected ones that need no build; run the others when the change calls for it. Its global setup builds

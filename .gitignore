@@ -6,6 +6,7 @@ dist/
 out/
 *.tsbuildinfo
 coverage/
+.vitest-cache/
 playwright-report/
 test-results/
 .workflow-electron-test-*/
