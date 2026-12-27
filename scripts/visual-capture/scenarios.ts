@@ -59,6 +59,7 @@ import {
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
 import { createTopicHeadingsScenario } from "./topic-headings.ts";
+import { createScrollNavigatorStatesScenario } from "./scroll-navigator-states.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
   encodeCrossSessionMessage,
@@ -10847,6 +10848,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   cakeChatArtifactScenario,
   contextOutlineScenario,
   createTopicHeadingsScenario(assistantMarkdownCode.seed, openSeededProjectChat),
+  createScrollNavigatorStatesScenario(assistantMarkdownCode, openSeededProjectChat),
   queuedPromptsScenario,
   queuedAttentionScenario,
   queuedAgentPromptsScenario,

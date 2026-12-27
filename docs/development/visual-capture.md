@@ -51,6 +51,7 @@ Pi original, and `attachment` opens authorized vault text without adding it to a
 and `missing` states follow them.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
 scripted turns. It shows the open topics (`default`), linked originals (`opened`), and closed topics (`resolved`).
+`scroll-navigator-states` shows a seen, a working, an unseen and the current Scroll Navigator mark after a restart.
 `topic-headings` replays a reply that left out its topic label: the named heading (`default`), its Scroll Navigator
 stop (`navigator`), the placeholder while the reply is still running (`replying`), and a closed topic (`closed`).
 

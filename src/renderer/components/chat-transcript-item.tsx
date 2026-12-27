@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
+import { SeenMessages } from "./seen-messages";
 import { TaskSectionRail } from "./task-section-rail";
 import { LoadingState } from "@/components/ui/loading-state";
 import type { UiPart } from "../../contracts/conversations/session-contract";
@@ -50,8 +51,10 @@ export const ChatTranscriptItem = memo(
     loadingStartedAt,
     taskSection,
   }: ChatTranscriptItemProps) {
+    const row = useRef<HTMLDivElement>(null);
     return (
       <div
+        ref={row}
         data-slot="transcript-item"
         data-transcript-item-index={index}
         data-transcript-item-key={itemKey}
@@ -83,6 +86,7 @@ export const ChatTranscriptItem = memo(
             }
           />
         )}
+        {(!taskSection || taskSection.expanded) && <SeenMessages item={item} row={row} />}
         <div
           hidden={taskSection && !taskSection.expanded}
           className="col-start-1 row-start-2 min-w-0"

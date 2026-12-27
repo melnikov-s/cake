@@ -11,8 +11,9 @@ export function createProjectChatScrollNavigator(messages: readonly ChatSectionM
   });
   const stopIndex = new Map(stops.map((stop, i) => [stop.anchor, i]));
   const positions = new Map(messages.map((message, index) => [message.id, index]));
-  const marks = stops.map(({ anchor, cursor, section }) => ({
+  const marks = stops.map(({ anchor, cursor, section }, i) => ({
     anchor,
+    newest: messages[(stops[i + 1]?.index ?? messages.length) - 1]!.id,
     ...(cursor === undefined ? null : { cursor }),
     todoId: section.todoId,
     title: section.title ?? section.fallbackTitle ?? "",

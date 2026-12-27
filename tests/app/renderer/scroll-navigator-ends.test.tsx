@@ -12,7 +12,7 @@ it.each([
   [40, "More conversation above."],
 ])("follows what is really scrolled away above (%i pixels)", (scrollTop, start) => {
   using fixture = createRendererStoreFixture({});
-  const { todos } = fixture.root.cakeChatCollectionStore.registry.load(
+  const { todos, projectChatScrollNavigator } = fixture.root.cakeChatCollectionStore.registry.load(
     `project-chat:${"a".repeat(64)}`,
   );
   const scroller = document.createElement("div");
@@ -33,9 +33,10 @@ it.each([
     <ScrollNavigator
       indexed={[]}
       indexedCount={0}
-      local={[{ anchor: "m1", todoId: undefined, title: "Topic" }]}
+      local={[{ anchor: "m1", newest: "m1", todoId: undefined, title: "Topic" }]}
       activeRows={[{ rowIndex: 0, index: 0 }]}
       todos={todos}
+      navigator={projectChatScrollNavigator}
       listRef={{ current: list }}
       scroller={scroller}
       lastItemKey="m1"

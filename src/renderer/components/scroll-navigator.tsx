@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { observer } from "r-state-tree/react";
 import { useTodoReferences } from "./use-todo-references";
 import { scrollNavigatorPageStart } from "../lib/scroll-navigator-page";
+import type { ProjectChatScrollNavigatorStore } from "../stores/ProjectChatScrollNavigatorStore";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { ChevronDownIcon } from "./ui/icons";
 import { cn } from "../lib/utils";
@@ -10,6 +11,8 @@ import { cn } from "../lib/utils";
 export interface ScrollNavigatorMark {
   anchor: string;
   cursor?: string;
+  /** The last message of the section, which says whether the section was seen. */
+  newest: string | undefined;
   todoId: string | undefined;
   title: string;
 }
@@ -127,6 +130,7 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   local,
   activeRows,
   todos,
+  navigator,
   listRef,
   scroller,
   lastItemKey,
@@ -141,6 +145,7 @@ export const ScrollNavigator = observer(function ScrollNavigator({
   local: readonly ScrollNavigatorMark[];
   activeRows: readonly { rowIndex: number; index: number }[];
   todos: ProjectTodosStore;
+  navigator: Pick<ProjectChatScrollNavigatorStore, "unseenIds">;
   listRef: RefObject<LegendListRef | null>;
   scroller: HTMLElement | null;
   lastItemKey: string;
@@ -229,10 +234,16 @@ export const ScrollNavigator = observer(function ScrollNavigator({
     focusBrowse.current = false;
     stops.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [start]);
-  const visible = Array.from({ length: Math.max(0, Math.min(capacity, count - start)) }, (_, i) => {
-    const index = start + i;
-    return (index < indexedCount ? indexed[index] : local[index - indexedCount])!;
-  });
+  const markAt = (index: number) =>
+    (index < indexedCount ? indexed[index] : local[index - indexedCount])!;
+  const visible = Array.from({ length: Math.max(0, Math.min(capacity, count - start)) }, (_, i) =>
+    markAt(start + i),
+  );
+  const isNewestOfTodo = (index: number, todoId: string) => {
+    for (let later = index + 1; later < count; later++)
+      if (markAt(later).todoId === todoId) return false;
+    return true;
+  };
   useTodoReferences(
     todos,
     visible.flatMap((mark) => mark.todoId ?? []),
@@ -295,7 +306,11 @@ export const ScrollNavigator = observer(function ScrollNavigator({
           const todo = mark.todoId ? todos.transcriptTodos.get(mark.todoId) : undefined;
           const label = todo?.title ?? mark.title;
           const isCurrent = start + index === current;
-          const needsAttention = Boolean(todo?.needsAttention);
+          const working =
+            todo !== undefined &&
+            todos.itemActivitySummary(todo).running > 0 &&
+            isNewestOfTodo(start + index, todo.id);
+          const unseen = mark.newest !== undefined && navigator.unseenIds.has(mark.newest);
           return (
             <button
               key={mark.anchor}
@@ -304,6 +319,11 @@ export const ScrollNavigator = observer(function ScrollNavigator({
               data-scroll-navigator-mark={mark.todoId ? "todo" : "topic"}
               data-scroll-navigator-index={start + index}
               aria-current={isCurrent ? "location" : undefined}
+              aria-description={
+                [working && "Working", unseen && "New messages"].filter(Boolean).join(". ") ||
+                "Seen"
+              }
+              data-state={working ? "working" : unseen ? "unseen" : "seen"}
               className={`${button} group pointer-events-auto hover:z-10`}
               onClick={() => {
                 if (mark.cursor || keyboardBrowsing)
@@ -317,10 +337,16 @@ export const ScrollNavigator = observer(function ScrollNavigator({
                 className={cn(
                   "rounded-full transition-[width,height,background-color,opacity] duration-150 ease-out motion-reduce:transition-none",
                   isCurrent
-                    ? "h-[2.5px] w-4 bg-foreground opacity-100"
-                    : needsAttention
-                      ? "h-[1.5px] w-2.5 bg-attention opacity-85 group-hover:w-4 group-hover:opacity-100 group-focus-visible:w-4 group-focus-visible:opacity-100"
-                      : "h-[1.5px] w-2 bg-muted-foreground/45 group-hover:w-4 group-hover:bg-foreground/80 group-focus-visible:w-4 group-focus-visible:bg-foreground/80",
+                    ? "h-[2.5px] w-4 opacity-100"
+                    : "h-[1.5px] w-2 group-hover:w-4 group-focus-visible:w-4",
+                  // The same color and pulse as a running status dot.
+                  working
+                    ? "bg-accent motion-safe:animate-pulse"
+                    : isCurrent
+                      ? "bg-foreground"
+                      : unseen
+                        ? "bg-success"
+                        : "bg-muted-foreground/45 group-hover:bg-foreground/80 group-focus-visible:bg-foreground/80",
                 )}
               />
               <span

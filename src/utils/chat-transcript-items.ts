@@ -65,6 +65,12 @@ export function transcriptAnchorId(item: TranscriptItem) {
 export const messageAnchorId = (item: TranscriptItem) =>
   (item.kind === "text" ? item.entryId : undefined) ?? transcriptAnchorId(item);
 
+/** The saved messages a row shows. */
+export const messageEntryIds = (item: TranscriptItem) =>
+  transcriptItemParts(item).flatMap((part) =>
+    part.kind === "text" && part.entryId !== undefined ? [part.entryId] : [],
+  );
+
 export function isTranscriptHumanTurn(
   item: TranscriptItem,
 ): item is Extract<TranscriptItem, { kind: "text" }> & { role: "user" } {

@@ -131,9 +131,13 @@ multi-conversation split. Reuse these layouts rather than imposing a second shel
 The global drop-down Cake Chat and Quake terminal retain their separate behavior.
 
 Only permanent Project Chat has a right-gutter Scroll Navigator. Each stop jumps to one
-contiguous Topic or To-do; returning to a task adds another stop. Quiet monochrome hairlines
-keep the gutter calm (with a subtle attention tint for open attention items); hover and keyboard
-focus reveal its title to the left of the scrubber. The reading position keeps the
+contiguous Topic or To-do; returning to a task adds another stop. Marks are thin hairlines: gray
+once seen, and green (`success`, as the unread session dot) while the section's newest message has
+arrived but not been on screen. The newest mark of a to-do with a running session has the running
+dot's `accent` color and pulse, which wins over green; reduced motion keeps only the color. Needs
+attention has no color here. The current mark is longer and brighter. Each mark also describes its
+state in words. Seen messages are remembered per device with the window state. Hover and keyboard
+focus reveal a mark's title to the left of the scrubber. The reading position keeps the
 current heading pinned across replies and background reports. A Topic is open or
 closed. Its heading closes and reopens it with the same quiet hover action as a
 to-do's, and a closed one says "Closed" beside its title. Make to-do explicitly links

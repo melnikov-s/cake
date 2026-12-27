@@ -11,6 +11,7 @@ import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { describeError } from "../lib/error-details";
 import { MarkdownLink } from "./ai-elements/markdown";
 import { ChatTranscriptItem } from "./chat-transcript-item";
+import { SeenMessagesContext } from "./seen-messages";
 import { ChatTranscriptFooter, footerNoticeKey } from "./chat-transcript-footer";
 import type { TranscriptBottomNavigation } from "./chat-transcript";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
@@ -298,7 +299,11 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
                     source
                   )}
                 </header>
-                {draw(rows, sourceBehavior, id)}
+                <SeenMessagesContext
+                  value={visible && !remote ? store.projectChatScrollNavigator : undefined}
+                >
+                  {draw(rows, sourceBehavior, id)}
+                </SeenMessagesContext>
               </section>
             );
           })}

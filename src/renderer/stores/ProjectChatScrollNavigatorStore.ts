@@ -1,4 +1,5 @@
-import { batch, Store } from "r-state-tree";
+import { batch, computed, snapshot, Store, untracked } from "r-state-tree";
+import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import type { ChatSectionMessage } from "../../contracts/cake-chats/chat-sections";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { Conversation } from "../models/Conversation";
@@ -12,6 +13,11 @@ interface HistoryWindow {
   readonly cursor?: string;
   readonly newerCursor?: string;
 }
+
+/** Enough to find the place again when the newest ones were edited away or never indexed. */
+const KNOWN_LIMIT = 50;
+/** Older ones count as seen, so the saved window state stays small. */
+const UNSEEN_LIMIT = 500;
 
 type Edge = "earlier" | "newer";
 const entryIds = (parts: readonly UiPart[]) =>
@@ -54,6 +60,10 @@ export class ProjectChatScrollNavigatorStore extends Store<{
   edgeErrors: Partial<Record<Edge, string>> = {};
   /** Why the index is missing or old. It stays until the index loads. */
   indexError: string | undefined;
+  /** The newest messages this device has accounted for. Empty until the chat first loads. */
+  @snapshot private known: readonly string[] = [];
+  /** Messages that arrived and have not been on screen, oldest first. */
+  @snapshot private unseen: readonly string[] = [];
   private indexErrorDismissed = false;
   private readers = 0;
   private indexRequest: AbortController | undefined;
@@ -72,6 +82,12 @@ export class ProjectChatScrollNavigatorStore extends Store<{
         ] as const,
       () => this.refreshIndex(),
     );
+    this.effect(() => {
+      const { sessionId, transcriptCurrent, historyCursor } = props.model;
+      const { newestLoaded, messages } = this;
+      if (isProjectChatSessionId(sessionId) && transcriptCurrent && (newestLoaded || messages))
+        untracked(() => this.noteArrivals(messages, historyCursor !== undefined));
+    });
     this.effect(() => () => {
       this.indexRequest?.abort();
       this.windowRequest?.abort();
@@ -80,6 +96,52 @@ export class ProjectChatScrollNavigatorStore extends Store<{
 
   private get connected() {
     return HostConnectionContext.consume(this)?.connected !== false;
+  }
+
+  /** Streaming changes the loaded messages constantly, but rarely which one is newest. */
+  @computed
+  private get newestLoaded() {
+    const part = this.props.model.uiParts.findLast(
+      (item) => item.kind === "text" && item.entryId !== undefined,
+    );
+    return part?.kind === "text" ? part.entryId : undefined;
+  }
+
+  @computed
+  get unseenIds(): ReadonlySet<string> {
+    return new Set(this.unseen);
+  }
+
+  /** These messages are on screen. */
+  see(ids: readonly string[]) {
+    if (ids.some((id) => this.unseenIds.has(id)))
+      this.unseen = this.unseen.filter((id) => !ids.includes(id));
+  }
+
+  /** Whatever follows the newest known message arrived since. */
+  private noteArrivals(messages: readonly ChatSectionMessage[] | undefined, hasEarlier: boolean) {
+    const { known } = this;
+    let ids = [...entryIds(this.props.model.uiParts)];
+    const isKnown = (id: string) => known.includes(id);
+    if (hasEarlier && !ids.some(isKnown) && (known.length || !ids.length)) {
+      // More arrived than is loaded. The index has the rest once it reaches the loaded messages.
+      const indexed = new Set(messages?.map(({ id }) => id));
+      if (ids.length && !ids.some((id) => indexed.has(id))) return;
+      ids = [...indexed, ...ids.filter((id) => !indexed.has(id))];
+    }
+    if (!ids.length) return;
+    const last = ids.findLastIndex(isKnown);
+    if (last < 0) {
+      // The first time here, or nothing left to compare with: take all of it as seen.
+      this.known = ids.slice(-KNOWN_LIMIT);
+      return;
+    }
+    const arrived = ids.slice(last + 1);
+    if (!arrived.length) return;
+    batch(() => {
+      this.known = [...known, ...arrived].slice(-KNOWN_LIMIT);
+      this.unseen = [...this.unseen, ...arrived].slice(-UNSEEN_LIMIT);
+    });
   }
 
   get notice() {

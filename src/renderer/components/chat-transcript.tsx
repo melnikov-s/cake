@@ -45,6 +45,7 @@ import {
 import {
   isTranscriptHumanTurn,
   messageAnchorId,
+  messageEntryIds,
   transcriptAnchorId,
   transcriptItemParts,
   sameTranscriptItem,
@@ -63,6 +64,7 @@ import {
   transcriptTaskSections,
   transcriptTopicSections,
 } from "../lib/transcript-task-sections";
+import { SeenMessagesContext } from "./seen-messages";
 import { ScrollNavigator, type ScrollNavigatorMark } from "./scroll-navigator";
 import { copyModelReferences } from "../lib/selected-text";
 import { revealTranscriptSelection } from "../lib/transcript-selection-reveal";
@@ -530,12 +532,19 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         : navigatorIndex.marks.length
       : 0;
     indexedCount = historicalSections ? navigatorIndex!.marks.length : prefix;
+    const newestBySection = new Map<number, string>();
+    allItems.forEach((item, index) => {
+      const newest = messageEntryIds(item).at(-1);
+      const section = sections[index];
+      if (newest && section) newestBySection.set(section.startIndex, newest);
+    });
     for (const rowIndex of stickyIndices) {
       const { kind, section, item, index } = rows[rowIndex]!;
       if (kind !== "task-heading" || !section) continue;
       const anchor = messageAnchorId(item);
       const title = section.title ?? section.fallbackTitle;
       if (!anchor || !title) continue;
+      const newest = newestBySection.get(visibleIndices[index]!);
       const historicalOwner = historicalSections?.owners.get(visibleIndices[index]!);
       if (historicalOwner !== undefined) {
         if (navigatorIndex?.marks[historicalOwner]?.anchor === anchor)
@@ -555,11 +564,14 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
           : !isTranscriptHumanTurn(item) && (item.kind !== "context" || !item.taskTodoId))
       ) {
         activeNavigatorRows.push({ rowIndex, index: prefix - 1 });
+        // The loaded rows know its newest message before the index does.
+        indexedCount = prefix - 1;
+        localMarks.push({ ...prior, newest: newest ?? prior.newest });
         continue;
       }
       headingByAnchor.set(anchor, rowIndex);
       activeNavigatorRows.push({ rowIndex, index: indexedCount + localMarks.length });
-      localMarks.push({ anchor, title, todoId: section.todoId });
+      localMarks.push({ anchor, newest, title, todoId: section.todoId });
     }
   }
   useLayoutEffect(() => {
@@ -1005,23 +1017,25 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     }
     return (
       <FullscreenTranscriptContext value={fullscreenTranscript}>
-        <ChatTranscriptItem
-          itemKey={key}
-          item={item}
-          index={index}
-          arriving={isArriving(key)}
-          errorFollowsUser={errorNoticeFollowsUser(items, index)}
-          selected={index === selectedItemIndex}
-          // In All messages even the newest attributed answer needs an explicit
-          // reply action: an ordinary send there has no selected task.
-          behavior={
-            item.id === latestMessageId && (focused || item.kind !== "text" || !item.taskTodoId)
-              ? latestMessageBehavior
-              : transcriptBehavior
-          }
-          loadingStartedAt={loadingStartedAt}
-          taskSection={rowOwnsTodo(visibleIndices[index]!) ? section : undefined}
-        />
+        <SeenMessagesContext value={transcriptVisible && !covered ? navigatorStore : undefined}>
+          <ChatTranscriptItem
+            itemKey={key}
+            item={item}
+            index={index}
+            arriving={isArriving(key)}
+            errorFollowsUser={errorNoticeFollowsUser(items, index)}
+            selected={index === selectedItemIndex}
+            // In All messages even the newest attributed answer needs an explicit
+            // reply action: an ordinary send there has no selected task.
+            behavior={
+              item.id === latestMessageId && (focused || item.kind !== "text" || !item.taskTodoId)
+                ? latestMessageBehavior
+                : transcriptBehavior
+            }
+            loadingStartedAt={loadingStartedAt}
+            taskSection={rowOwnsTodo(visibleIndices[index]!) ? section : undefined}
+          />
+        </SeenMessagesContext>
       </FullscreenTranscriptContext>
     );
   };
@@ -1116,13 +1130,14 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
               <SectionIndexNotice navigator={navigatorStore} />
             </div>
           )}
-          {indexedCount + localMarks.length > 0 && behavior.todos && (
+          {indexedCount + localMarks.length > 0 && behavior.todos && navigatorStore && (
             <ScrollNavigator
               indexed={navigatorIndex?.marks ?? []}
               indexedCount={indexedCount}
               local={localMarks}
               activeRows={activeNavigatorRows}
               todos={behavior.todos}
+              navigator={navigatorStore}
               listRef={listRef}
               scroller={scroller}
               lastItemKey={itemKeys.at(-1)!}
