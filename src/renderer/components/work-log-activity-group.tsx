@@ -73,6 +73,72 @@ function WorkLogList<Item extends { id: string }>({
   );
 }
 
+const thinkingTitle = "Thinking…";
+const undisclosedTitle = "Reasoning details not exposed";
+
+/**
+ * The title a log on screen just changed from, until its transition ends. Mounting a row,
+ * or reusing it for another log (history paging renumbers groups), is not a change.
+ */
+function useTitleChange(logId: string | undefined, title: string, live: boolean) {
+  const [shown, setShown] = useState<{
+    logId: string | undefined;
+    title: string;
+    previous?: string;
+  }>({ logId, title });
+  if (shown.logId !== logId || shown.title !== title)
+    setShown({
+      logId,
+      title,
+      previous: live && shown.logId === logId ? shown.title : undefined,
+    });
+  return { previous: shown.previous, settle: () => setShown({ logId, title }) };
+}
+
+/** The previous title fades out in place, out of layout, while the new one arrives. */
+function WorkLogTitle({
+  title,
+  previous,
+  onSettled,
+  className,
+}: {
+  title: string;
+  previous: string | undefined;
+  onSettled(): void;
+  className?: string;
+}) {
+  return (
+    <span className={cn("relative", className)}>
+      <span
+        key={title}
+        className={cn("block truncate", previous && "motion-safe:animate-arrive")}
+        onAnimationEnd={onSettled}
+      >
+        {title}
+      </span>
+      {/* The long title would run across the grey text that takes its place. */}
+      {previous && previous !== undisclosedTitle && (
+        <span
+          key={`previous-${previous}`}
+          aria-hidden="true"
+          className={cn(
+            "absolute top-0 left-0 hidden whitespace-nowrap motion-safe:block motion-safe:animate-fade-out",
+            previous === thinkingTitle && "text-muted-foreground",
+          )}
+        >
+          {previous}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Runs the pulse on the document clock, so a dot that remounts with its row does not restart. */
+function syncPulse(dot: HTMLSpanElement | null) {
+  if (!dot || !("getAnimations" in dot)) return;
+  for (const animation of dot.getAnimations()) animation.startTime = 0;
+}
+
 export const ActivityGroup = observer(function ActivityGroup({
   groupId,
   parts,
@@ -158,12 +224,18 @@ export const ActivityGroup = observer(function ActivityGroup({
     reasoningIsStreaming ||
     toolParts.some((part) => part.state === "running") ||
     waitingForNextPart;
-  const label =
+  const activityLabel =
     changeSummary.editCount > 0
       ? `${changeSummary.editCount} ${changeSummary.editCount === 1 ? "edit" : "edits"}, +${changeSummary.additions} −${changeSummary.deletions}`
-      : tools === 0
-        ? "Reasoning"
-        : `${tools} tool ${tools === 1 ? "call" : "calls"}`;
+      : tools > 0
+        ? `${tools} tool ${tools === 1 ? "call" : "calls"}`
+        : undefined;
+  const reasoningOnly = !compacted && activityLabel === undefined;
+  const label = reasoningOnly
+    ? undefined
+    : compacted
+      ? (activityLabel ?? "Reasoning")
+      : `${reasoningHasContent ? "Reasoning, " : ""}${activityLabel}`;
   const activityCountLabel =
     tools === 0
       ? "Reasoning"
@@ -174,13 +246,29 @@ export const ActivityGroup = observer(function ActivityGroup({
       ? toolDisplayTitle(latestPart, false, behavior.workspacePath)
       : latestPart?.kind === "reasoning"
         ? latestPart.status === "streaming"
-          ? "Thinking…"
-          : "Reasoning"
+          ? thinkingTitle
+          : reasoningOnly
+            ? undefined
+            : "Reasoning"
         : undefined
     : undefined;
+  const collapsedAction = open ? undefined : latestAction;
   const firstPartId = parts[0]?.id;
   const lastPartId = parts.at(-1)?.id;
   const live = behavior.store.liveWorkPossible;
+  const hasDetails = tools > 0 || reasoningHasContent;
+  const title = hasDetails
+    ? compacted
+      ? "Compacted work log"
+      : reasoningOnly
+        ? "Reasoning"
+        : "Work log"
+    : compacted
+      ? "Compacted work log. Reasoning is not available."
+      : reasoningIsStreaming
+        ? thinkingTitle
+        : undisclosedTitle;
+  const titleChange = useTitleChange(firstPartId, title, live);
   const renderWorkLogItem = (item: (typeof workLogItems)[number], omitToolDiff = false) => (
     <div className={cn("min-w-0", isArriving(item.id) && "motion-safe:animate-arrive")}>
       {item.kind === "subagent-work-log" ? (
@@ -204,7 +292,7 @@ export const ActivityGroup = observer(function ActivityGroup({
       )}
     </div>
   );
-  if (tools === 0 && !reasoningHasContent)
+  if (!hasDetails)
     return (
       <div
         data-slot="activity-group"
@@ -216,14 +304,13 @@ export const ActivityGroup = observer(function ActivityGroup({
         )}
         role="status"
       >
-        <StatusDot status={activityIsRunning ? "running" : "complete"} />
-        <span className="min-w-0 truncate">
-          {compacted
-            ? "Compacted work log. Reasoning is not available."
-            : reasoningIsStreaming
-              ? "Thinking…"
-              : "Reasoning details not exposed"}
-        </span>
+        <StatusDot ref={syncPulse} status={activityIsRunning ? "running" : "complete"} />
+        <WorkLogTitle
+          title={title}
+          previous={titleChange.previous}
+          onSettled={titleChange.settle}
+          className="min-w-0"
+        />
         {firstPartId && lastPartId && (
           <WorkLogRunTimer store={behavior.store} startPartId={firstPartId} partId={lastPartId} />
         )}
@@ -247,17 +334,33 @@ export const ActivityGroup = observer(function ActivityGroup({
           behavior.store.workLogPresentation.setGroupOpen(groupId, !open);
         }}
       >
-        <StatusDot status={activityIsRunning ? "running" : "complete"} />
-        <span className="shrink-0">{compacted ? "Compacted work log" : "Work log"}</span>
-        <small className="ml-1 min-w-0 truncate font-normal text-muted-foreground">
-          {label}
-          {!open && latestAction ? (
-            // Fade for a new action, not for each chunk of its streamed arguments.
-            <span key={latestPart?.id} className="ml-2 motion-safe:animate-fade-in">
-              {latestAction}
-            </span>
-          ) : null}
-        </small>
+        <StatusDot ref={syncPulse} status={activityIsRunning ? "running" : "complete"} />
+        <WorkLogTitle
+          title={title}
+          previous={titleChange.previous}
+          onSettled={titleChange.settle}
+          className="shrink-0"
+        />
+        {(label || collapsedAction) && (
+          <small
+            key={title}
+            className={cn(
+              "ml-1 min-w-0 truncate font-normal text-muted-foreground",
+              titleChange.previous && "motion-safe:animate-arrive",
+            )}
+          >
+            {label}
+            {collapsedAction && (
+              // Fade for a new action, not for each chunk of its streamed arguments.
+              <span
+                key={latestPart?.id}
+                className={cn("motion-safe:animate-fade-in", label && "ml-2")}
+              >
+                {collapsedAction}
+              </span>
+            )}
+          </small>
+        )}
         <ChevronIcon
           className={cn(
             "ml-0.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",

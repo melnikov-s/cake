@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import { type HTMLAttributes } from "react";
+import { type ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 /** Shared dot-to-label spacing for compact status rows. */
@@ -40,7 +40,7 @@ const statusDotVariants = cva("inline-block shrink-0 rounded-full", {
 });
 
 export interface StatusDotProps
-  extends HTMLAttributes<HTMLSpanElement>, VariantProps<typeof statusDotVariants> {}
+  extends ComponentProps<"span">, VariantProps<typeof statusDotVariants> {}
 
 export function StatusDot({ status, size, halo, className, ...props }: StatusDotProps) {
   return (

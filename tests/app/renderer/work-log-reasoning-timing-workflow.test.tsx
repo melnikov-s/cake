@@ -40,7 +40,7 @@ function saved(message: AssistantMessage) {
 
 async function revealReasoning(thinking: string, fixture: ReturnType<typeof renderWorkLog>) {
   if (thinking) {
-    const summary = screen.getByText("Work log", { exact: true }).closest("summary");
+    const summary = screen.getByText("Reasoning", { exact: true }).closest("summary");
     if (!summary) throw new Error("Missing work log disclosure");
     await fixture.user.click(summary);
   }

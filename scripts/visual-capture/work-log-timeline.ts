@@ -11,13 +11,15 @@ import type { VisualCaptureScenario } from "./scenarios";
 
 const prompt = "1. this should have been removed! Uh";
 const reply = `That's the **“Ask the companion...”** input. The previous change removed the face icon but explicitly retained Companion shortcuts.`;
+const followUp = "Can the shortcuts stay without it?";
 const command = String.raw`cd /Users/user/dev/cake && git status -sb | head -3; git grep -in 'message companion\|ask the companion' -- src/renderer`;
 const assistant = { ...nestedAssistant, model: "claude-sonnet-4-6" };
 
 export const workLogTimelineScenario: VisualCaptureScenario = {
   name: "work-log-timeline",
-  description: "Borderless work log in chat with a long command and Reasoning",
-  states: ["default", "expanded"],
+  description:
+    "Borderless work log in chat with a long command and Reasoning, and a log with only reasoning",
+  states: ["default", "expanded", "titles"],
   async seed({ cakeHome, project, userData }, theme) {
     const sessionId = "work-log-timeline";
     const timestamp = new Date(0).toISOString();
@@ -93,6 +95,16 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
         { type: "text", text: reply },
       ],
     });
+    append("follow-up", { role: "user", content: followUp, timestamp: 4 });
+    append("follow-up-reply", {
+      ...assistant,
+      stopReason: "stop",
+      timestamp: 5,
+      content: [
+        { type: "thinking", thinking: "The shortcuts and the input are separate settings." },
+        { type: "text", text: "Yes. The shortcuts do not depend on the input." },
+      ],
+    });
     await writeFile(
       join(directory, `1970-01-01T00-00-00-000Z_${sessionId}.jsonl`),
       [{ type: "session", version: 3, id: sessionId, timestamp, cwd: project }, ...entries]
@@ -104,7 +116,16 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
     await openSession(page, prompt);
     const workspaceToggle = page.getByRole("button", { name: "Close Workspace", exact: true });
     if (await workspaceToggle.isVisible()) await workspaceToggle.click();
-    const log = page.locator('[data-slot="activity-group"]');
+    const log = page.locator('[data-slot="activity-group"]').first();
+    if (state === "titles") {
+      await expect(log.locator(":scope > summary")).toHaveText("Work logReasoning, 4 tool calls");
+      await expect(
+        page.locator('[data-slot="activity-group"]').nth(1).locator(":scope > summary"),
+      ).toHaveText("Reasoning");
+      await page.waitForFunction(() => document.fonts.status === "loaded");
+      await page.mouse.move(10, 10);
+      return;
+    }
     await log.locator(":scope > summary").click();
     await expect(log.getByRole("button", { name: "Reasoning", exact: true })).toBeVisible();
     if (state === "expanded") {
@@ -125,6 +146,8 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
     }
   },
   region(page, state) {
-    return page.locator(state === "expanded" ? '[data-slot="activity-group"]' : ".transcript");
+    return state === "expanded"
+      ? page.locator('[data-slot="activity-group"]').first()
+      : page.locator(".transcript");
   },
 };

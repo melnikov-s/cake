@@ -97,8 +97,8 @@ describe("Shared Chat surface workflows", () => {
     await fixture.user.click(screen.getByRole("button", { name: "Conversation options" }));
     await fixture.user.click(screen.getByRole("button", { name: "Diff view mode" }));
     await fixture.user.click(screen.getByRole("button", { name: "Compact work logs" }));
-    const groups = screen.getAllByText("Work log", { exact: true }).map((label) => {
-      const details = label.closest("details");
+    const groups = ["Reasoning", "Work log"].map((title) => {
+      const details = screen.getByText(title, { exact: true }).closest("details");
       if (!details) throw new Error("Missing work log disclosure");
       return details;
     });

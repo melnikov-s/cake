@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
@@ -10,8 +10,8 @@ import {
   renderWorkLog,
 } from "./work-log-presentation-workflow-fixture";
 
-function workLog() {
-  const summary = screen.getByText("Work log", { exact: true }).closest("summary");
+function workLog(title = "Work log") {
+  const summary = screen.getByText(title, { exact: true }).closest("summary");
   const group = summary?.closest("details");
   if (!summary || !group) throw new Error("Missing work log disclosure");
   return { summary, group };
@@ -552,7 +552,7 @@ describe("Work-log presentation workflow", () => {
       [{ id: "live-reasoning", kind: "reasoning", text: "Inspecting", status: "streaming" }],
       { streaming: true },
     );
-    await fixture.user.click(workLog().summary);
+    await fixture.user.click(workLog("Reasoning").summary);
     expect(screen.getByRole("button", { name: "Thinking…" })).toBeDefined();
     fixture.publish([
       {
@@ -562,9 +562,71 @@ describe("Work-log presentation workflow", () => {
         status: "complete",
       },
     ]);
-    expect(workLog().group.open).toBe(true);
+    expect(screen.getByRole("button", { name: "Reasoning" }).closest("details")?.open).toBe(true);
     const reasoning = screen.getByRole("button", { name: "Reasoning" });
     await fixture.user.click(reasoning);
     expect(await screen.findByText("Inspected")).toBeDefined();
+  });
+
+  const reasoning = (text: string, status: "streaming" | "complete" = "complete"): UiPart => ({
+    id: "reasoning",
+    kind: "reasoning",
+    text,
+    status,
+  });
+  const summaryText = (group: Element) => {
+    const summary = group.querySelector("summary")!.cloneNode(true) as Element;
+    // What a screen reader gets: the outgoing title is decoration.
+    for (const hidden of summary.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return summary.textContent;
+  };
+  const outgoingTitle = (group: Element) =>
+    group.querySelector('summary span[aria-hidden="true"]:not(:empty)')?.textContent;
+
+  it("titles a log by its reasoning until it holds something else, then counts both", () => {
+    using reasoningOnly = renderWorkLog([reasoning("Inspecting")]);
+    expect(summaryText(workLog("Reasoning").group)).toBe("Reasoning");
+    reasoningOnly[Symbol.dispose]();
+    for (const [parts, text] of [
+      [[reasoning("Inspecting"), readFile("a")], "Work logReasoning, 1 tool call"],
+      [[reasoning("Inspecting"), addedFile(), removedFile()], "Work logReasoning, 2 edits, +3 −4"],
+      [[reasoning(""), readFile("a")], "Work log1 tool call"],
+      [[readFile("a"), readFile("b")], "Work log2 tool calls"],
+    ] as const) {
+      using fixture = renderWorkLog([...parts]);
+      expect(summaryText(workLog().group)).toBe(text);
+      expect(outgoingTitle(fixture.container)).toBeUndefined();
+    }
+  });
+
+  it("turns the title of a live log on screen into the next one and keeps the log open", async () => {
+    using fixture = renderWorkLog([reasoning("", "streaming")], { streaming: true });
+    fixture.publish([reasoning("Inspecting", "streaming")], true);
+    const { summary, group } = workLog("Reasoning");
+    expect(summaryText(group)).toBe("ReasoningThinking…");
+    expect(outgoingTitle(group)).toBe("Thinking…");
+    fireEvent.animationEnd(within(summary).getByText("Reasoning"));
+    expect(outgoingTitle(group)).toBeUndefined();
+
+    await fixture.user.click(summary);
+    fixture.publish([reasoning("Inspecting"), readFile("a", "running")], true);
+    expect(workLog().group).toBe(group);
+    expect(group.open).toBe(true);
+    expect(summaryText(group)).toBe("Work logReasoning, 1 tool call");
+    expect(outgoingTitle(group)).toBe("Reasoning");
+    // The transition outlives later updates of the same log.
+    fixture.publish([reasoning("Inspecting"), readFile("a"), readFile("b", "running")], true);
+    expect(outgoingTitle(group)).toBe("Reasoning");
+    fireEvent.animationEnd(within(summary).getByText("Work log"));
+    expect(outgoingTitle(group)).toBeUndefined();
+  });
+
+  it("shows the final title at once when the row takes another log or the chat is not live", () => {
+    using fixture = renderWorkLog([reasoning("Inspecting")], { streaming: true });
+    fixture.publish([readFile("older"), { ...reasoning("Inspecting"), id: "newer" }], true);
+    expect(outgoingTitle(workLog().group)).toBeUndefined();
+    fixture.publish([reasoning("Inspecting")]);
+    fixture.publish([reasoning("Inspecting"), readFile("a")]);
+    expect(outgoingTitle(workLog().group)).toBeUndefined();
   });
 });

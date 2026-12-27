@@ -750,6 +750,8 @@ button.work-log-step-trigger:enabled:hover {
 @theme {
   --animate-arrive: arrive 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   --animate-fade-in: fade-in 180ms ease-out backwards;
+  /* Quicker than an entrance, so text replaced in place never overlaps its successor for long. */
+  --animate-fade-out: fade-out 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   --animate-dialog-enter: dialog-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   --animate-toast-enter: toast-enter 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
@@ -763,6 +765,12 @@ button.work-log-step-trigger:enabled:hover {
 
 @keyframes fade-in {
   from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
     opacity: 0;
   }
 }

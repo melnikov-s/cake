@@ -184,7 +184,7 @@ test("previews a GitHub webhook without running, then opens the signed delivery 
     await expect(page.getByText(report, { exact: true })).toBeVisible();
     await expect(page.getByRole("img", { name: "Not an active image" })).toHaveCount(0);
     const workLog = page.locator('[data-slot="activity-group"]');
-    await workLog.getByText("Work log", { exact: true }).click();
+    await workLog.getByText("Reasoning", { exact: true }).click();
     await workLog.getByRole("button", { name: "Reasoning", exact: true }).click();
     await expect(page.getByText(reasoning, { exact: true })).toBeVisible();
     await expect(page.getByRole("img", { name: "Not a reasoning image" })).toHaveCount(0);
