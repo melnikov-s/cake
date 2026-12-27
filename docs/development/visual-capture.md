@@ -62,6 +62,9 @@ and `--capture window` for a tooltip that extends past it.
 an iPhone keyboard; it is not a real keyboard. Set `CAKE_VISUAL_PHONE_AUDIT=1` to print controls that are too
 small to tap, cut off, or a page that scrolls sideways.
 
+`browser-phone-dictation` shows dictation in the browser app at phone size: the button, recording, transcribing and
+every problem. The page records and compresses a synthetic microphone; the Mac's answers are scripted.
+
 Useful deterministic controls include:
 
 - `--theme light|dark`

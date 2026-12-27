@@ -1,5 +1,6 @@
 import { applySnapshot, updateStore, type StoreSnapshot } from "r-state-tree";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import type { OpusRecorder } from "../../../src/renderer/dictation/opus-recorder";
 import type { Microphone } from "../../../src/renderer/dictation/microphone";
 import type { SpeechPlayback } from "../../../src/renderer/speech/playback";
 import type { ProjectRecord } from "../../../src/contracts/application/application-data";
@@ -19,6 +20,9 @@ export interface RendererStoreFixtureOptions {
   readonly desktopConnection?: DesktopConnectionStore;
   readonly connection?: ConnectionStore;
   readonly microphone?: Microphone;
+  /** The Store tree of the browser app instead of a desktop window. */
+  readonly browserHost?: boolean;
+  readonly opusRecorder?: OpusRecorder;
   readonly speechPlayback?: SpeechPlayback;
 }
 
@@ -82,9 +86,14 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     models,
     options.desktopConnection,
     options.connection,
+    options.browserHost,
   );
 
-  updateStore(root, { microphone: options.microphone, speechPlayback: options.speechPlayback });
+  updateStore(root, {
+    microphone: options.microphone,
+    opusRecorder: options.opusRecorder,
+    speechPlayback: options.speechPlayback,
+  });
   return {
     client,
     models,

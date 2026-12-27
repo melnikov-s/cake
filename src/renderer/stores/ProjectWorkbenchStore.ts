@@ -238,13 +238,14 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     );
   }
 
-  submitProblem(sessionId: string): SubmitProblem | undefined {
+  /** `unselected`: the message was sent here before the person opened another session. */
+  submitProblem(sessionId: string, unselected = false): SubmitProblem | undefined {
     if (this.integrationUnavailable(sessionId))
       return {
         message: "This session's integration is unavailable.",
         shown: this.readOnlyIntegration(sessionId) !== undefined,
       };
-    if (!this.isActiveSession(sessionId))
+    if (!unselected && !this.isActiveSession(sessionId))
       // Using this pane selects it, so the message would only flash.
       return { message: "Select this session to send.", shown: true };
     if (this.sessionRegistry.isForkPreview(sessionId))

@@ -17,6 +17,7 @@ import { RendererConnection } from "../../../src/ipc/protocol/RendererConnection
 import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
 import { openNetworkListener } from "../../../src/server/NetworkListener";
 import { makeGoogleRemoteAccess } from "../../../src/services/remote-access/GoogleRemoteAccess";
+import type { Dictation } from "../../../src/services/dictation/Dictation";
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
 import { httpsProxy } from "./https-proxy";
 import type { PhoneNetwork } from "./phone-network";
@@ -98,6 +99,10 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
     readonly network?: PhoneNetwork;
     readonly engine?: "chromium" | "webkit";
     readonly earlierAnswer?: (turn: number) => string;
+    /** What the desktop app adds to the backend. */
+    readonly dictation?: Layer.Layer<Dictation>;
+    /** A WAV file that Chromium plays as the microphone, once from each start. */
+    readonly microphone?: string;
   } = {},
 ) {
   const home = yield* acquire(
@@ -198,7 +203,11 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
   );
   const options = { paths, homeDirectory: home };
   const start = Effect.fnUntraced(function* () {
-    const context = yield* Layer.build(makeBackendLive(options, () => Layer.empty));
+    const context = yield* Layer.build(
+      setup.dictation
+        ? makeBackendLive(options, () => setup.dictation!)
+        : makeBackendLive(options, () => Layer.empty),
+    );
     const listener = yield* openNetworkListener(
       {
         port: 0,
@@ -234,7 +243,17 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
         ? webkit.launch()
         : chromium.launch({
             channel: "chromium-headless-shell",
-            args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+            args: [
+              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+              ...(setup.microphone
+                ? [
+                    // Allows the microphone. Headless Chromium has no other way to ask.
+                    "--use-fake-ui-for-media-stream",
+                    "--use-fake-device-for-media-stream",
+                    `--use-file-for-fake-audio-capture=${setup.microphone}%noloop`,
+                  ]
+                : []),
+            ],
           }),
     (value) => value.close(),
   );

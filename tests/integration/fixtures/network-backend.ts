@@ -41,6 +41,8 @@ import { ProjectSessionRuntimeHost } from "../../../src/services/pi/ProjectSessi
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { makeWorkspaceFilesLive } from "../../../src/services/filesystem/WorkspaceFilesLive";
+import type { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
+import { makeRecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
 import { makeAttachmentUploadsLive } from "../../../src/services/filesystem/AttachmentUploadsLive";
 import { makeTaskInputStorageLive } from "../../../src/services/storage/TaskInputStorageLive";
 import { tmpdir } from "node:os";
@@ -106,6 +108,8 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
   vscode?: Partial<VsCodeServer["Service"]>;
   terminal?: Partial<Terminal["Service"]>;
   artifacts?: Layer.Layer<ArtifactStorage>;
+  /** Without one, this backend has no speech engine and says so. */
+  recordedDictation?: Layer.Layer<RecordedDictation>;
 }) {
   const projectPath = options?.projectPath ?? "/project";
   const savedDraftDirectory = join(tmpdir(), `cake-test-saved-drafts-${randomUUID()}`);
@@ -352,6 +356,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       join(tmpdir(), `cake-test-uploads-${randomUUID()}`),
       join(tmpdir(), `cake-test-accepted-${randomUUID()}`),
     ).pipe(Layer.provide(clients)),
+    options?.recordedDictation ?? makeRecordedDictationLive(),
     worktrees,
     Layer.mock(Git, {}),
     Layer.succeed(ProjectConfiguration, { agentDirectory: "/agent" }),

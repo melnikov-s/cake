@@ -377,6 +377,20 @@ export class ParakeetWorker {
     if (!("text" in reply)) throw new Error("Invalid native transcription response");
     return reply;
   }
+  /** One recording from the browser app. The helper decodes its packets in memory. */
+  async transcribeOpus(
+    audio: { readonly utteranceId: string; readonly opus: string; readonly final: boolean },
+    vocabulary: readonly VocabularyEntry[],
+  ) {
+    if (this.failure) throw this.failure;
+    const response = this.response(30_000);
+    this.process.stdin.write(
+      `${JSON.stringify({ operation: "transcribe", pcm: "", ...audio, vocabulary })}\n`,
+    );
+    const reply = await response;
+    if (!("text" in reply)) throw new Error("Invalid native transcription response");
+    return reply.text;
+  }
   async endRound(speakerRoundId: string) {
     if (this.failure) throw this.failure;
     const response = this.response(30_000);

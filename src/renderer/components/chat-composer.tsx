@@ -15,6 +15,7 @@ export const ChatComposer = observer(function ChatComposer({
   header,
   toolbarLeading,
   toolbarActions,
+  toolbarOverride,
   toolbarSeparated = false,
   inline = false,
   leadingAccessory,
@@ -28,6 +29,8 @@ export const ChatComposer = observer(function ChatComposer({
   header?: ReactNode;
   toolbarLeading?: ReactNode;
   toolbarActions: ReactNode;
+  /** Takes the place of all controls for a while, such as a recording. */
+  toolbarOverride?: ReactNode;
   toolbarSeparated?: boolean;
   /** Compact voice/input/submit row; normal chat keeps its configuration toolbar. */
   inline?: boolean;
@@ -95,7 +98,8 @@ export const ChatComposer = observer(function ChatComposer({
                 inline && "flex-none p-0",
               )}
             >
-              {!inline && (
+              {toolbarOverride}
+              {!toolbarOverride && !inline && (
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 phone:flex-1 phone:flex-nowrap">
                   {dictationNode}
                   {toolbarLeading}
@@ -103,14 +107,16 @@ export const ChatComposer = observer(function ChatComposer({
                   {configuration && <ChatConfigurationSelector configuration={configuration} />}
                 </div>
               )}
-              <div
-                className={cn(
-                  "flex shrink-0 items-center gap-1",
-                  !inline && "ml-auto min-w-0 max-w-full flex-wrap justify-end",
-                )}
-              >
-                {toolbarActions}
-              </div>
+              {!toolbarOverride && (
+                <div
+                  className={cn(
+                    "flex shrink-0 items-center gap-1",
+                    !inline && "ml-auto min-w-0 max-w-full flex-wrap justify-end",
+                  )}
+                >
+                  {toolbarActions}
+                </div>
+              )}
             </ComposerToolbar>
           </Composer>
         </DictationIndicatorContext.Provider>

@@ -3,6 +3,7 @@ import { unusedAutomationEndpointCapabilities } from "../helpers/automationEndpo
 import { ClientConnectionsLive } from "../../../src/services/clients/ClientConnections";
 import { DesktopHost } from "../../../src/services/electron/DesktopHost";
 import { DesktopSharing } from "../../../src/services/electron/DesktopSharing";
+import { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
 import { Dictation } from "../../../src/services/dictation/Dictation";
 import { Effect, Layer } from "effect";
 import { ClientReports } from "../../../src/services/diagnostics/ClientReports";
@@ -70,6 +71,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(DesktopHost, { current: () => ({ kind: "local" }) }),
   Layer.mock(DesktopSharing, { keepsProcessAlive: () => false, handoff: () => undefined }),
   Layer.mock(Dictation, {}),
+  Layer.mock(RecordedDictation, {}),
   Layer.mock(AgentAvailability, {}),
   Layer.mock(ActivityHistory, { record: () => {} }),
   Layer.mock(DiskWrites, {}),

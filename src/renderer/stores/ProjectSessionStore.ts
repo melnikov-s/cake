@@ -561,7 +561,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       sessionId: this.sessionId,
       model: this.model,
       operations: this.props.operations,
-      submitProblem: () => this.navigation.submitProblem(this.sessionId),
+      submitProblem: (unselected) => this.navigation.submitProblem(this.sessionId, unselected),
       sideChatTabs: {
         entries: () =>
           this.sideChatThreads

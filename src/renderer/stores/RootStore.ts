@@ -10,6 +10,8 @@ import {
   CAKE_CHAT_SESSION_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { opusRecorder, type OpusRecorder } from "../dictation/opus-recorder";
+import { RecordedDictationStore } from "./RecordedDictationStore";
 import { DictationStore } from "./DictationStore";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
 import { ScreenCaptureAttachmentStore } from "./ScreenCaptureAttachmentStore";
@@ -124,6 +126,7 @@ export class RootStore extends Store<{
   browserHost: boolean;
   browserHistory?: BrowserHistoryControls;
   microphone?: Microphone;
+  opusRecorder?: OpusRecorder;
   speechPlayback?: SpeechPlayback;
 }> {
   // Typed Context.consume(), not dynamic symbol lookup, owns each provider's value contract.
@@ -1199,6 +1202,18 @@ export class RootStore extends Store<{
       suspendDictation: async () => this.dictationStore.pauseCapture("voice-mode"),
       canReleaseRecognition: () => !this.dictationStore.enabled,
       claimCapture: () => this.dictationStore.claimCapture(),
+    });
+  }
+
+  /** Only the browser app records for its Mac. A desktop window has its own dictation. */
+  @child
+  get recordedDictationStore(): RecordedDictationStore | undefined {
+    if (!this.props.browserHost) return undefined;
+    return createStore(RecordedDictationStore, {
+      client: this.client.recordedDictation,
+      connection: this.props.connection,
+      recorder: this.props.opusRecorder ?? opusRecorder,
+      toasts: this.toastStore,
     });
   }
 

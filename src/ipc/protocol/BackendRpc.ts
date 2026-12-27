@@ -9,6 +9,7 @@ import { BackendConnectionRpc } from "./BackendConnectionRpc";
 import { TerminalRpc } from "./TerminalRpc";
 import { ManagedWorktreeRpc } from "./ManagedWorktreeRpc";
 import { DiscussionRpc } from "./DiscussionRpc";
+import { RecordedDictationRpc } from "./RecordedDictationRpc";
 import { SubagentRpc } from "./SubagentRpc";
 import { ApplicationRpc } from "./ApplicationRpc";
 import { ArtifactRpc } from "./ArtifactRpc";
@@ -65,4 +66,5 @@ export const BackendRpc = ApplicationRpc.merge(
   SessionChatRpc,
   SignedInBrowsersRpc,
   WorkspaceRpc,
+  RecordedDictationRpc,
 ).middleware(RendererConnectionMiddleware);

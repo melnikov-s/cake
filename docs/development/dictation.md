@@ -7,6 +7,9 @@ themselves use `dictation="click"`: they listen after a click, not when they are
 automatically, and stop when focus leaves them. VS Code, terminals, browser pages, widgets
 and OS-wide typing are not covered. It requires Apple Silicon and macOS 14+.
 
+This page describes dictation in the desktop app. The web app records on the phone and
+works differently: see [Dictation in the web app](#dictation-in-the-web-app).
+
 ## Setup and use
 
 1. Open **Settings → Voice & Dictation** and download Parakeet, or select an existing
@@ -199,7 +202,8 @@ a toolchain on the user's machine.
 
 ## Text processing
 
-**Settings → Voice & Dictation → Text processing** applies to dictation and voice mode:
+**Settings → Voice & Dictation → Text processing** applies to dictation outside chat, to
+voice mode and to capture notes:
 
 - **Recognition (default):** use Parakeet's local, revisable recognition directly,
   including its punctuation and capitalization. No provider or second text model.
@@ -213,21 +217,99 @@ The default preserves meaning, uncertainty, negations and technical identifiers 
 cleaning punctuation, filler, stutters and nearby spoken corrections. A model prompt
 cannot guarantee semantic fidelity; review important instructions before submission.
 
-In the chat composer, utility mode shows local recognition as you speak. A short pause
-offers **Clean up dictation** beside the insertion without finalizing recognition or
-calling a model. Later speech can still revise punctuation across the pause, just as
-in Recognition mode. Spoken-send and discard rules keep their own utterance boundaries.
-The button replaces only the dictated text, and a failed request can be retried.
-Enter, Send and the voice submit command finalize recognition before sending. Cake
-tries utility cleanup if the final dictated span meets the character minimum; otherwise
-it sends local recognition without a utility request. Explicit composer requests still
-work below the minimum.
-Other dictation fields and standalone voice mode retain their automatic cleanup policy.
+The chat composer always inserts text as recognized, in the desktop app and in the web app.
+Chat prompts have their own setting, **Post-process prompts on send**, which covers the whole
+prompt. Other dictation fields and standalone voice mode clean up automatically.
 Recognition itself can still revise recent text in either mode.
 
 Tune shared speech detection in **Speech input** settings; capture changes take effect
 on refocus or voice-mode re-entry. For microphone noise, output and diagnostic guidance,
 see [conversation mode](conversation-mode.md#troubleshooting-and-diagnostics).
+
+## Dictation in the web app
+
+The iOS keyboard covers half of the screen while it dictates. In the web app a person reads the
+chat while talking: the phone records without a keyboard, and the Mac transcribes.
+
+Only the microphone button in the chat composer starts a recording. Focusing the field never
+does. While it runs, a bar takes the place of the composer's controls: cancel, the level of the
+microphone, the recorded time, **Add text to message** and **Transcribe and send**. Nothing
+opens the keyboard except a tap on the text. There is no live transcript.
+
+The recording belongs to the field it started in. Another chat shows a red microphone that leads
+back. Its text goes after the existing draft, and attachments stay. If no speech was heard,
+nothing is sent. If the chat is gone, the text appears in a notice with a Copy button.
+
+### Path of the audio
+
+1. [`opus-recorder.ts`](../../src/renderer/dictation/opus-recorder.ts) opens the microphone in the
+   tap, reads 16 kHz mono through the dictation worklet and compresses it with WebCodecs
+   `AudioEncoder` to Opus: 20 kbit/s in packets of 20 ms.
+2. [`RecordedDictationStore`](../../src/renderer/stores/RecordedDictationStore.ts) keeps every
+   packet in memory until the recording ends, and uploads about two seconds at a time with
+   `recordedDictation.append`. Each part names its position, so repeating it is safe.
+3. [`RecordedDictationLive`](../../src/services/dictation/RecordedDictationLive.ts) collects the
+   packets in memory and recognizes them as they arrive, so finishing only reads the rest.
+4. The native helper decodes Opus in memory with `AVAudioConverter`. No audio is written to disk
+   on either side.
+
+`recordedDictation.finish` returns the text of everything that was uploaded. It keeps working when
+the connection is lost, and answers the same when it is asked again. If Cake restarted in between,
+it asks for the audio again.
+
+The phone has its own helper process. Desktop dictation keeps one utterance per process and
+kills it to stop, so sharing it would mix or cancel text. The phone never reads or changes
+`captureOwner`, mute or the enabled preference, and works with desktop dictation off. The second
+process takes about 50 MB of memory. It closes after five minutes without use.
+
+The custom vocabulary applies. **Allowed voices** does not. The speech-detection tuning and
+discard filters of a desktop window do not reach the phone.
+
+`RecordingTarget` is all the recorder knows about a field: an ID, how to insert text, how to send,
+and a signal for when the field is gone. A field other than a chat supplies its own.
+
+### Problems
+
+| What happens                                                                                     | What Cake does                                                    |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| The Mac has no model, no speech engine or no Apple silicon, or Cake runs without the desktop app | A tap on the microphone says so. Nothing is recorded.             |
+| The browser cannot record: plain HTTP, or iOS before 26                                          | The same                                                          |
+| The microphone is refused or missing                                                             | Says so                                                           |
+| The model still loads                                                                            | Recording starts at once and the Mac catches up                   |
+| The connection is lost                                                                           | Recording goes on in memory and uploads afterwards                |
+| A call, a locked screen or another app takes the microphone                                      | Pauses, keeps the audio and offers Resume, Add and Send           |
+| The engine fails                                                                                 | Starts over once from the audio on the Mac, then offers Try again |
+| The message cannot be sent                                                                       | The text stays in the message box                                 |
+| The page is reloaded or iOS removes it from memory                                               | The recording is lost. The chat says so afterwards.               |
+
+A recording ends at 20 minutes. The Mac takes at most ten seconds per request and eight recordings
+at once, and forgets one after 15 minutes without a request. Only signed-in clients reach
+`recordedDictation.*`. The `dictation.*` operations, which install models and change voices, stay
+on the desktop connection.
+
+When a recording ends, Cake logs `Phone dictation` with its outcome, length, bytes, requests,
+reconnects, interruptions, failures and the time from the tap to the text. `Phone dictation engine
+ready` has the load time. Neither contains audio, text or the chat.
+
+### What iOS provides
+
+- `AudioEncoder` exists since [Safari 26.0](https://developer.apple.com/documentation/safari-release-notes/safari-26-release-notes).
+  Cake asks for iOS 26 instead of supporting a second way to record for older versions.
+- The microphone needs a tap and HTTPS. A page that is recording may start an `AudioContext`
+  without another tap, so the microphone opens first. iOS can ask for permission again.
+- The Screen Wake Lock keeps the phone from locking while it records. In Home Screen apps it works
+  from iOS 18.4 ([WebKit bug 254545](https://bugs.webkit.org/show_bug.cgi?id=254545)).
+- A muted track, an ended track or three seconds without samples count as an interruption.
+
+### Tests
+
+`tests/integration/phone-dictation.test.ts` drives the built web app (`pnpm build:browser`) at phone
+size with a sound file as the microphone, real compression and a lost connection. A scripted
+helper counts the packets. With the two variables from
+[Opt-in native verification](#opt-in-native-verification) it also runs 30-second and 3-minute
+recordings through the real helper and model while desktop dictation transcribes, and prints the
+bytes per minute and the time from Send to the text. `pnpm visual:capture browser-phone-dictation`
+shows every state.
 
 ## Opt-in native verification
 

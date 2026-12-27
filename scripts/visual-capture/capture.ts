@@ -12,6 +12,11 @@ import {
 } from "./browser-scenarios.ts";
 import { captureHomeScreen, homeScreenViewport, simulateHomeScreen } from "./home-screen.ts";
 import type { VisualCaptureOptions } from "./arguments.ts";
+import {
+  installPhoneDictation,
+  phoneDictationScenario,
+  preparePhoneDictation,
+} from "./phone-dictation.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
 import { browserPlanUsageScenario, planUsageEnvironment, seedPlanUsage } from "./plan-usage.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
@@ -76,7 +81,11 @@ export async function captureVisual(
 
   try {
     if (browserScenario) {
-      if (browserScenario.name === phoneScreensScenario.name) await seedPhoneScreens(paths);
+      if (
+        browserScenario.name === phoneScreensScenario.name ||
+        browserScenario.name === phoneDictationScenario.name
+      )
+        await seedPhoneScreens(paths);
       else if (browserScenario.name === browserSidebarSessionGroupsScenario.name)
         await seedLongSessionGroups(paths, options.theme);
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
@@ -304,8 +313,13 @@ async function captureBrowserPage(
       });
       const page = await context.newPage();
       if (options.homeScreen) await simulateHomeScreen(page, options);
+      const dictation =
+        scenario === phoneDictationScenario.name
+          ? await installPhoneDictation(page, options.state)
+          : undefined;
       await page.goto(origin);
-      await prepareBrowserVisual(page, scenario, options.state);
+      if (dictation) await preparePhoneDictation(page, options.state, dictation);
+      else await prepareBrowserVisual(page, scenario, options.state);
       return options.homeScreen
         ? await captureHomeScreen(page, options)
         : await page.screenshot({ animations: "disabled", type: "png", scale: "css" });

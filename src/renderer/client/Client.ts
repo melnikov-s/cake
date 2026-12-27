@@ -755,6 +755,7 @@ export interface Client {
   /** Holds messages until Cake confirms them. Absent in a window on Cake's own computer. */
   readonly outbox?: MessageOutboxStore | undefined;
   readonly dictation: CommandGroup<CakeIpcClientService["dictation"]>;
+  readonly recordedDictation: CommandGroup<CakeIpcClientService["recordedDictation"]>;
   readonly speechOutput: SpeechOutputCommands;
   readonly desktopHost: CommandGroup<CakeIpcClientService["desktopHost"]>;
   readonly backendConnection: CommandGroup<CakeIpcClientService["backendConnection"]>;

@@ -25,6 +25,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PhoneActionsButton } from "@/components/ui/phone-actions-button";
 import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-controls";
+import { RecordingBar, RecordingButton, RecordingNotice } from "./recorded-dictation";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
@@ -36,6 +37,7 @@ import { WidgetItemAttachment } from "./widget-item-attachment";
 import { ContentTransition } from "@/components/ui/content-transition";
 import { TooltipBubble, useTooltip } from "@/components/ui/tooltip";
 import { messageSelectionKeyAction, recentStepKeyAction } from "../lib/message-selection-keys";
+import { chatRecordingTarget } from "../dictation/recording-target";
 import { RootStore } from "../stores/RootStore";
 import type { ChatStore } from "../stores/ChatStore";
 
@@ -226,6 +228,7 @@ export const Chat = observer(function Chat({
     !(isCakeChatSessionId(store.id) && transcriptBehavior?.todos?.focusedItems.length);
   const composerConfiguration = store.composerConfiguration;
   const activatingDraft = store.isDraftSession && !store.editingMessage;
+  const recordedDictation = activatingDraft ? undefined : root?.recordedDictationStore;
   useComposerEnterContinuation(
     store,
     composerVisible && !activatingDraft && composerFocusEnabled,
@@ -389,6 +392,11 @@ export const Chat = observer(function Chat({
             )
           }
           toolbarSeparated={false}
+          toolbarOverride={
+            recordedDictation?.targetId === store.id && (
+              <RecordingBar dictation={recordedDictation} />
+            )
+          }
           leadingAccessory={composerLeadingAccessory?.content}
           leadingAccessoryVisible={composerLeadingAccessory?.visible}
           toolbarLeading={
@@ -424,6 +432,22 @@ export const Chat = observer(function Chat({
                     onOpen={(x, y) => composerMenuRef.current?.(x, y)}
                   />
                 )}
+              {recordedDictation && (
+                <RecordingButton
+                  dictation={recordedDictation}
+                  targetId={store.id}
+                  target={() => chatRecordingTarget(store)}
+                  onOpenRecording={(id) =>
+                    void root?.navigationStore.openSessionLink(id).catch((error: unknown) =>
+                      root.toastStore.show({
+                        tone: "error",
+                        title: "Could not open the chat",
+                        message: error instanceof Error ? error.message : String(error),
+                      }),
+                    )
+                  }
+                />
+              )}
               <ChatSubmitAction store={store} />
             </>
           }
@@ -453,6 +477,9 @@ export const Chat = observer(function Chat({
             </div>
           )}
           {!activatingDraft && <SubmitProblemNotice store={store} />}
+          {recordedDictation && (
+            <RecordingNotice dictation={recordedDictation} targetId={store.id} />
+          )}
           {!activatingDraft && composerContent}
           {(composerAnnotations.length > 0 ||
             composerAttachments.some((attachment) => attachment.kind !== "annotation")) && (

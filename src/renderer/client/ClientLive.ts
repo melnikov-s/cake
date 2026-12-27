@@ -516,6 +516,7 @@ export function makeClient(
         ),
     },
     dictation: commands("dictation"),
+    recordedDictation: commands("recordedDictation"),
     desktopHost: commands("desktopHost"),
     backendConnection: commands("backendConnection"),
     desktopSharing: commands("desktopSharing"),

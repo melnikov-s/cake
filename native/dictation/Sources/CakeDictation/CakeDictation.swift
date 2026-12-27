@@ -34,6 +34,7 @@ private final class Recognition {
   private var newSamples = 0
   private var decodeDue = false
   private var utteranceId: String?
+  private var opus: OpusDecoder?
   private var settings = SpeechRecognitionSettings.standard
   private var gate = SpeechGate()
   private var pendingSamples: [Float] = []
@@ -143,6 +144,7 @@ private final class Recognition {
 
   private func resetSpan() {
     utteranceId = nil
+    opus = nil
     transcript = RollingTranscript()
     gate = SpeechGate(settings: settings)
     newSamples = 0
@@ -188,8 +190,14 @@ private final class Recognition {
     }
   }
 
+  private func samples(_ request: AudioRequest) throws -> [Float] {
+    guard let encoded = request.opus else { return try request.samples() }
+    let decoder = try opus ?? OpusDecoder()
+    opus = decoder
+    return try decoder.decode(OpusPackets.parse(encoded))
+  }
+
   func transcribe(_ request: AudioRequest) async throws -> (text: String, speakerPassedSpeech: Bool?) {
-    let samples = try request.samples()
     let requestedSettings = request.settings ?? .standard
     if speakerRoundId != request.speakerRoundId {
       speakerRoundId = request.speakerRoundId
@@ -205,6 +213,7 @@ private final class Recognition {
     } else if requestedSettings != settings {
       throw ProtocolError.invalidRequest
     }
+    let samples = try samples(request)
     var speakerPassedSpeech: Bool?
     if request.speakerRoundId != nil {
       guard let filter = speaker, let references else { throw ProtocolError.invalidRequest }

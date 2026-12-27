@@ -92,7 +92,7 @@ export interface ConversationSessionStoreProps {
   model: Conversation;
   operations: SessionOperationCoordinatorStore;
   /** Kind-specific reason that this conversation cannot send. */
-  submitProblem?(): SubmitProblem | undefined;
+  submitProblem?(unselected?: boolean): SubmitProblem | undefined;
   /** Creates the kind-specific runtime profile for a not-yet-materialized session. */
   startSession?(input: ComposerDeliveryInput): Promise<boolean>;
   /** Restores and assembles an existing runtime before a shared conversation command. */
@@ -169,7 +169,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
 
   /** The only thing besides an empty composer that stops a send. */
   get submitProblem(): SubmitProblem | undefined {
-    const problem = this.props.submitProblem?.();
+    return this.findSubmitProblem();
+  }
+
+  private findSubmitProblem(unselected = false): SubmitProblem | undefined {
+    const problem = this.props.submitProblem?.(unselected);
     if (problem) return problem;
     const configuration = this.configurationStore;
     if (configuration.needsModelSelection)
@@ -196,7 +200,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   get canSubmit() {
-    return !this.submitProblem && this.composerStore.draftStore.hasContent;
+    return this.maySubmit();
+  }
+
+  private maySubmit(unselected = false) {
+    return !this.findSubmitProblem(unselected) && this.composerStore.draftStore.hasContent;
   }
 
   @child
@@ -244,7 +252,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       supportsToolPrune: () => this.configurationStore.supportsToolPrune,
       canonicalParts: () => this.model.uiParts,
       isTurnSettled: (turnId) => this.model.settledTurns.some((turn) => turn.turnId === turnId),
-      canSubmit: () => this.canSubmit,
+      canSubmit: (unselected) => this.maySubmit(unselected),
       isStreaming: () => this.streaming,
       hasQueuedOrActiveInput: () =>
         this.streaming ||
@@ -360,7 +368,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       placeholder: capabilities.placeholder,
       selectedTodoId: capabilities.selectedTodoId,
       inputLabel: capabilities.inputLabel,
-      canSubmit: () => this.canSubmit,
+      canSubmit: (_draft, unselected) => this.maySubmit(unselected),
       submitProblem: () => this.submitProblem,
       submit: (_draft, options) =>
         this.composerStore.submit(
@@ -370,6 +378,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           options?.resumeQueue,
           options?.postProcessPrompt,
           options?.selectedTodoId,
+          options?.unselected,
         ),
       userMessagePresentation: {
         setMarkdown: (entryId, renderAsMarkdown) =>

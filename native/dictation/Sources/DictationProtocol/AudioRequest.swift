@@ -8,8 +8,12 @@ public enum ProtocolError: Error, LocalizedError {
 }
 
 public struct AudioRequest: Decodable, Sendable {
+  /// Ten seconds, for PCM and Opus alike.
+  public static let maximumSamples = 160_000
   public let utteranceId: String
   public let pcm: String
+  /// A phone recording's packets, instead of PCM. See OpusPackets.
+  public let opus: String?
   public let final: Bool
   public let settings: SpeechRecognitionSettings?
   public let vocabulary: [VocabularyEntry]?
@@ -24,7 +28,9 @@ public struct AudioRequest: Decodable, Sendable {
     let request = try JSONDecoder().decode(AudioRequest.self, from: Data(line.utf8))
     try validateID(request.utteranceId)
     if let roundID = request.speakerRoundId { try validateID(roundID) }
-    guard request.pcm.utf8.count <= 854_000 else { throw ProtocolError.invalidRequest }
+    guard request.pcm.utf8.count <= 854_000, request.opus == nil || request.pcm.isEmpty else {
+      throw ProtocolError.invalidRequest
+    }
     try request.settings?.validate()
     guard (request.vocabulary?.count ?? 0) <= 100 else { throw ProtocolError.invalidRequest }
     for entry in request.vocabulary ?? [] { try entry.validate() }
@@ -35,7 +41,7 @@ public struct AudioRequest: Decodable, Sendable {
 
   public static func decodeSamples(_ pcm: String) throws -> [Float] {
     guard pcm.utf8.count <= 854_000,
-      let data = Data(base64Encoded: pcm), data.count % 4 == 0, data.count <= 640_000
+      let data = Data(base64Encoded: pcm), data.count % 4 == 0, data.count <= maximumSamples * 4
     else { throw ProtocolError.invalidRequest }
     return try data.withUnsafeBytes { bytes in
       try stride(from: 0, to: bytes.count, by: 4).map { offset in

@@ -55,6 +55,12 @@ const selectionError = () =>
     message: "Record or select voices in Voice & Dictation settings, then retry dictation.",
   });
 
+const missingModel = () =>
+  new DictationError({
+    code: "configuration",
+    message: "Install Parakeet in Settings → Voice & Dictation first.",
+  });
+
 const failure = (error: unknown) =>
   error instanceof DictationError
     ? error
@@ -228,11 +234,7 @@ export const makeDictationLive = (
             // A healthy warm worker needs neither another executable filesystem probe nor
             // another vocabulary preparation command on every focus/capture generation.
             yield* requireSupported();
-            if (!current.modelPath || !current.engineAvailable)
-              return yield* new DictationError({
-                code: "configuration",
-                message: "Install Parakeet in Settings → Voice & Dictation first.",
-              });
+            if (!current.modelPath || !current.engineAvailable) return yield* missingModel();
             yield* patch({ status: "loading", message: "Preparing dictation…" });
             const loadStarted = Date.now();
             yield* Effect.logInfo("Dictation model load started");
@@ -341,6 +343,17 @@ export const makeDictationLive = (
           );
         }),
         observeState: () => SubscriptionRef.changes(state),
+        engine: Effect.fn("Dictation.engine")(function* () {
+          yield* requireSupported();
+          const { modelPath, vocabularyInstalled } = yield* SubscriptionRef.get(state);
+          if (!modelPath) return yield* missingModel();
+          return {
+            helperPath,
+            modelPath,
+            vocabularyPath: join(root, "ctc"),
+            vocabulary: vocabularyInstalled && vocabulary ? vocabulary.entries : [],
+          };
+        }),
         claim: (owner) =>
           SubscriptionRef.modify(state, (previous) => {
             const claim = previous.captureClaim + 1;

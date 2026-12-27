@@ -1,0 +1,310 @@
+import { expect, it } from "@effect/vitest";
+import { Effect, Fiber, Layer, Logger, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { framePackets, unframePackets } from "../../../src/contracts/dictation/opus-packets";
+import {
+  MAX_RECORDED_PACKETS,
+  type RecordedDictationError,
+  type RecordingReport,
+} from "../../../src/contracts/dictation/recorded-dictation";
+import {
+  DictationError,
+  type DictationState,
+} from "../../../src/contracts/dictation/dictation-data";
+import { BackendRpc } from "../../../src/ipc/protocol/BackendRpc";
+import { Dictation } from "../../../src/services/dictation/Dictation";
+import { RecordedDictation } from "../../../src/services/dictation/RecordedDictation";
+import { makeRecordedDictationLive } from "../../../src/services/dictation/RecordedDictationLive";
+import { installedDictationState } from "../../helpers/dictation";
+
+const FIRST = "11111111-1111-4111-8111-111111111111";
+const SECOND = "22222222-2222-4222-8222-222222222222";
+const packets = (from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => new Uint8Array([(from + index) % 256, 7]));
+const encoded = (from: number, count: number) =>
+  Buffer.from(framePackets(packets(from, count))).toString("base64");
+const report: RecordingReport = {
+  outcome: "sent",
+  recordedMs: 2_000,
+  sentBytes: 5_000,
+  requests: 3,
+  reconnects: 0,
+  interruptions: 0,
+  failures: 0,
+  textAfterMs: 120,
+};
+
+/** A speech process that answers with how many packets of the current utterance it heard. */
+function fakeEngine() {
+  const engine = {
+    started: 0,
+    closed: 0,
+    /** Rejects the next recognitions. */
+    failures: 0,
+    ready: Promise.resolve(),
+    utterances: [] as { id: string; heard: number[]; final: boolean }[],
+    create: () => {
+      engine.started += 1;
+      let dead = false;
+      return {
+        prepare: async () => {
+          await engine.ready;
+          if (dead) throw new Error("The speech engine is gone");
+        },
+        prepareVocabulary: async () => {},
+        transcribeOpus: async (audio: { utteranceId: string; opus: string; final: boolean }) => {
+          if (engine.failures > 0) {
+            engine.failures -= 1;
+            dead = true;
+            throw new Error("The speech engine stopped");
+          }
+          let utterance = engine.utterances.at(-1);
+          if (utterance?.id !== audio.utteranceId) {
+            utterance = { id: audio.utteranceId, heard: [], final: false };
+            engine.utterances.push(utterance);
+          }
+          for (const packet of unframePackets(Buffer.from(audio.opus, "base64"))!)
+            utterance.heard.push(packet[0]!);
+          utterance.final = audio.final;
+          return `heard ${utterance.heard.length}`;
+        },
+        close: () => {
+          engine.closed += 1;
+        },
+      };
+    },
+  };
+  return engine;
+}
+
+const layer = (
+  engine: ReturnType<typeof fakeEngine>,
+  dictation: Partial<Dictation["Service"]> = {},
+) =>
+  makeRecordedDictationLive(engine.create).pipe(
+    Layer.provide(
+      // Nothing but these two: a phone must never claim, mute, prepare or release desktop dictation.
+      Layer.mock(Dictation, {
+        observeState: () => Stream.succeed(installedDictationState),
+        engine: () =>
+          Effect.succeed({
+            helperPath: "/helper",
+            modelPath: "/model",
+            vocabularyPath: "/vocabulary",
+            vocabulary: [],
+          }),
+        ...dictation,
+      }),
+    ),
+  );
+const settle = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+const availabilityOf = (state: Partial<DictationState>) =>
+  Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    return yield* service.observeAvailability().pipe(Stream.runHead);
+  }).pipe(
+    Effect.provide(
+      layer(fakeEngine(), {
+        observeState: () => Stream.succeed({ ...installedDictationState, ...state }),
+      }),
+    ),
+  );
+
+it.effect("recognizes while the recording grows, so finishing only reads the rest", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    expect(yield* service.append({ id: FIRST, offset: 0, packets: "" })).toMatchObject({
+      received: 0,
+    });
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 100) });
+    yield* settle;
+    expect(engine.utterances.map(({ heard }) => heard.length)).toEqual([100]);
+    // The same part again, with new packets behind it: a repeated request adds only the new ones.
+    expect(yield* service.append({ id: FIRST, offset: 50, packets: encoded(50, 80) })).toEqual({
+      received: 130,
+      engineReady: true,
+    });
+    const finish = service.finish({ id: FIRST, packets: 130 });
+    expect(yield* finish).toEqual({ text: "heard 130" });
+    // An answer that got lost on the way is asked for again.
+    expect(yield* finish).toEqual({ text: "heard 130" });
+    expect(engine.utterances).toHaveLength(1);
+    expect(engine.utterances[0]).toMatchObject({
+      final: true,
+      heard: Array.from({ length: 130 }, (_, index) => index),
+    });
+    expect(engine.started).toBe(1);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("collects audio while the model loads and catches up afterwards", () => {
+  const engine = fakeEngine();
+  const loaded = Promise.withResolvers<void>();
+  engine.ready = loaded.promise;
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    for (let part = 0; part < 7; part++)
+      expect(
+        yield* service.append({ id: FIRST, offset: part * 100, packets: encoded(part * 100, 100) }),
+      ).toEqual({ received: (part + 1) * 100, engineReady: false });
+    const finishing = yield* Effect.forkChild(service.finish({ id: FIRST, packets: 700 }));
+    yield* settle;
+    expect(engine.utterances).toEqual([]);
+    loaded.resolve();
+    expect(yield* Fiber.join(finishing)).toEqual({ text: "heard 700" });
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect(
+  "starts over from the kept audio when the engine fails, and reports a second failure",
+  () => {
+    const engine = fakeEngine();
+    return Effect.gen(function* () {
+      const service = yield* RecordedDictation;
+      yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 100) });
+      yield* settle;
+      engine.failures = 1;
+      yield* service.append({ id: FIRST, offset: 100, packets: encoded(100, 50) });
+      yield* settle;
+      expect(yield* service.finish({ id: FIRST, packets: 150 })).toEqual({ text: "heard 150" });
+      expect(engine.started).toBe(2);
+
+      yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 20) });
+      yield* settle;
+      engine.failures = 2;
+      const failure = yield* service.finish({ id: SECOND, packets: 20 }).pipe(Effect.flip);
+      expect(failure).toMatchObject({ code: "engine", message: "The speech engine stopped" });
+      // Trying again works with the audio that is still here.
+      expect(yield* service.finish({ id: SECOND, packets: 20 })).toEqual({ text: "heard 20" });
+    }).pipe(Effect.provide(layer(engine)));
+  },
+);
+
+it.effect("asks for audio it does not have, and refuses what is not a recording", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    expect(
+      yield* service.append({ id: FIRST, offset: 300, packets: encoded(0, 10) }),
+    ).toMatchObject({ received: 0 });
+    const code = (effect: Effect.Effect<unknown, RecordedDictationError>) =>
+      effect.pipe(
+        Effect.flip,
+        Effect.map((error) => error.code),
+      );
+    expect(yield* code(service.finish({ id: FIRST, packets: 310 }))).toBe("incomplete");
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 10) });
+    expect(yield* code(service.finish({ id: FIRST, packets: 11 }))).toBe("incomplete");
+    for (const invalid of [
+      { offset: 0, packets: Buffer.from([0, 9, 1]).toString("base64") },
+      { offset: 0, packets: encoded(0, 501) },
+      { offset: MAX_RECORDED_PACKETS - 1, packets: encoded(0, 2) },
+    ])
+      expect(yield* code(service.append({ id: FIRST, ...invalid }))).toBe("invalid");
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("finishes after the page that asked is gone, and keeps two recordings apart", () => {
+  const engine = fakeEngine();
+  const loaded = Promise.withResolvers<void>();
+  engine.ready = loaded.promise;
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 40) });
+    yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 60) });
+    const asking = yield* Effect.forkChild(service.finish({ id: FIRST, packets: 40 }));
+    yield* settle;
+    yield* Fiber.interrupt(asking);
+    loaded.resolve();
+    expect(yield* service.finish({ id: SECOND, packets: 60 })).toEqual({ text: "heard 60" });
+    expect(yield* service.finish({ id: FIRST, packets: 40 })).toEqual({ text: "heard 40" });
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect(
+  "forgets audio on close and after a while, frees the engine, and logs only metadata",
+  () => {
+    const engine = fakeEngine();
+    const lines: string[] = [];
+    const logger = Logger.make(({ message }) => void lines.push(JSON.stringify(message)));
+    return Effect.gen(function* () {
+      const service = yield* RecordedDictation;
+      yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 100) });
+      yield* service.finish({ id: FIRST, packets: 100 });
+      yield* service.close({ id: FIRST, report });
+      expect(
+        yield* service.append({ id: FIRST, offset: 100, packets: encoded(0, 1) }),
+      ).toMatchObject({
+        received: 0,
+      });
+      yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 100) });
+      yield* settle;
+      yield* TestClock.adjust("16 minutes");
+      yield* settle;
+      expect(yield* service.finish({ id: SECOND, packets: 100 }).pipe(Effect.flip)).toMatchObject({
+        code: "incomplete",
+      });
+      expect(engine.closed).toBe(1);
+
+      const log = lines.join("\n");
+      expect(log).toContain('"outcome":"sent"');
+      expect(log).toContain('"textAfterMs":120');
+      expect(log).toContain("Phone dictation abandoned");
+      expect(log).not.toContain("heard");
+      expect(log).not.toContain(encoded(0, 100).slice(0, 40));
+    }).pipe(Effect.provide(layer(engine)), Effect.provide(Logger.layer([logger])));
+  },
+);
+
+it.effect("says why this Mac cannot transcribe", () =>
+  Effect.gen(function* () {
+    expect(yield* availabilityOf({})).toMatchObject({ value: {} });
+    const problem = (state: Partial<DictationState>) =>
+      availabilityOf(state).pipe(
+        Effect.map((found) => (found._tag === "Some" ? found.value.problem : undefined)),
+      );
+    expect(yield* problem({ modelPath: undefined })).toMatch(/no speech model/);
+    expect(yield* problem({ engineAvailable: false })).toMatch(/no speech engine/);
+    expect(yield* problem({ supported: false })).toMatch(/Apple silicon/);
+    // A server without the desktop app has no dictation at all.
+    const service = yield* RecordedDictation;
+    expect(yield* service.observeAvailability().pipe(Stream.runHead)).toMatchObject({
+      value: { problem: expect.stringMatching(/Open the Cake app on a Mac/) },
+    });
+  }).pipe(Effect.provide(makeRecordedDictationLive(fakeEngine().create))),
+);
+
+it("opens only recordings to web clients, no other dictation operation", () => {
+  // `BackendRpc` is what the network endpoint serves to signed-in clients.
+  expect([...BackendRpc.requests.keys()].filter((tag) => /dictation/i.test(tag)).sort()).toEqual([
+    "recordedDictation.append",
+    "recordedDictation.close",
+    "recordedDictation.finish",
+    "recordedDictation.observeAvailability",
+    // Text cleanup, which web clients could already use.
+    "workspaces.post-process-dictation",
+    "workspaces.set-dictation-cleanup-minimum-characters",
+  ]);
+});
+
+it.effect("tells the page when the model disappeared after the recording began", () =>
+  Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 10) });
+    yield* settle;
+    expect(yield* service.finish({ id: FIRST, packets: 10 }).pipe(Effect.flip)).toMatchObject({
+      code: "engine",
+      message: "No local speech model",
+    });
+  }).pipe(
+    Effect.provide(
+      layer(fakeEngine(), {
+        engine: () =>
+          Effect.fail(
+            new DictationError({ code: "configuration", message: "No local speech model" }),
+          ),
+      }),
+    ),
+  ),
+);

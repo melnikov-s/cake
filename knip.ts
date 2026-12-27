@@ -22,6 +22,8 @@ export default {
     "tests/integration/fixtures/restart-backend.ts",
     "tests/integration/fixtures/claude-backend.ts",
     "tests/integration/fixtures/permanent-chat-backend.ts",
+    // Run as the native speech helper by the phone dictation test.
+    "tests/integration/fixtures/speech-helper.mjs",
     // Installed by path by the scripted integration tests.
     "tests/fixtures/catalog-integration.ts",
     // Run as the `claude` and `agy` programs by the built-in integration tests.

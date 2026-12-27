@@ -3,6 +3,7 @@ import { automationHandlers } from "./AutomationHandlers";
 import { inlineWidgetHandlers } from "./InlineWidgetHandlers";
 import { widgetCaptureResponseHandlers } from "./WidgetCaptureHandlers";
 import { browserResponseHandlers } from "./BrowserResponseHandlers";
+import { recordedDictationHandlers } from "./RecordedDictationHandlers";
 import { subagentHandlers } from "./SubagentHandlers";
 import { discussionHandlers } from "./DiscussionHandlers";
 import { managedWorktreeHandlers } from "./ManagedWorktreeHandlers";
@@ -87,6 +88,7 @@ export const makeBackendRpcHandlersLive = (
     ...sessionChatHandlers,
     ...signedInBrowsersHandlers,
     ...workspaceHandlers,
+    ...recordedDictationHandlers,
   });
   return Layer.mergeAll(
     handlers.pipe(Layer.provide(WidgetPolls.layer)),

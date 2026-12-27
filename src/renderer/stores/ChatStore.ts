@@ -136,7 +136,7 @@ export interface ChatStoreProps {
   composerDraft?(): ComposerDraftStore;
   draft?(): string;
   setDraft?(value: string): void;
-  canSubmit(draft: string): boolean;
+  canSubmit(draft: string, unselected?: boolean): boolean;
   submitProblem?(): SubmitProblem | undefined;
   selectedTodoId?(): string | undefined;
   submit(
@@ -149,6 +149,7 @@ export interface ChatStoreProps {
       resumeQueue?: boolean;
       postProcessPrompt?: boolean;
       selectedTodoId?: string | null;
+      unselected?: boolean;
     },
   ): Promise<boolean | void | { turnId: string }>;
   sendQueuedToSideChat?(id: string): Promise<void>;
@@ -939,6 +940,8 @@ export class ChatStore extends Store<ChatStoreProps> {
       composer?: "enter" | "other" | "voice";
       /** Only supplied by the composer's actual keyboard Enter-submit path. */
       composerEnter?: AbortSignal;
+      /** The person sent this here and may have opened another chat since. */
+      unselected?: boolean;
     },
   ) {
     // A cleared in-flight draft or an unread image is not an intentional empty
@@ -1004,7 +1007,7 @@ export class ChatStore extends Store<ChatStoreProps> {
           if (this.composerIsEmpty(value)) return false;
         }
       }
-      if (!this.props.canSubmit(value)) {
+      if (!this.props.canSubmit(value, options?.unselected)) {
         if (this.enterContinuation?.generation === options?.enterContinuation)
           this.cancelEnterContinuation();
         return false;
@@ -1041,6 +1044,7 @@ export class ChatStore extends Store<ChatStoreProps> {
         renderUserMessageAsMarkdown:
           options?.renderUserMessageAsMarkdown ?? shouldRenderMarkdown(value),
         ...(options?.steer ? { steer: true } : null),
+        ...(options?.unselected ? { unselected: true } : null),
         onSubmitted: revealSubmission,
         ...(selectedTodoId === undefined ? null : { selectedTodoId }),
         postProcessPrompt: Boolean(

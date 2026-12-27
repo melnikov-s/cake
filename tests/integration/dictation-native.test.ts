@@ -5,6 +5,11 @@ import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { voiceProfiles } from "../../src/services/dictation/voice-profiles";
 import vadManifest from "../../native/dictation/vad-manifest.json";
+import { framePackets } from "../../src/contracts/dictation/opus-packets";
+import {
+  RECORDED_BITS_PER_SECOND,
+  RECORDED_SAMPLE_RATE,
+} from "../../src/contracts/dictation/recorded-dictation";
 import type { VocabularyEntry } from "../../src/contracts/dictation/vocabulary";
 import { describe, expect, test } from "vitest";
 import { ParakeetWorker, validateModel } from "../../src/services/dictation/local-parakeet";
@@ -32,6 +37,42 @@ async function convertSpeech(source: string, wavPath: string) {
     offset += 8 + size + (size % 2);
   }
   throw new Error("Converted WAV is missing PCM audio");
+}
+/** Speech as the browser app sends it, compressed by the encoder of macOS. */
+async function opusSpeech(root: string, name: string, text: string) {
+  const aiff = join(root, `${name}.aiff`),
+    path = join(root, `${name}.caf`);
+  await run("/usr/bin/say", ["-v", "Samantha", "-o", aiff, text]);
+  await run("/usr/bin/afconvert", [
+    ...["-f", "caff", "-d", `opus@${RECORDED_SAMPLE_RATE}`, "-c", "1"],
+    ...["-b", String(RECORDED_BITS_PER_SECOND), aiff, path],
+  ]);
+  const caf = await readFile(path);
+  const chunks = new Map<string, Buffer>();
+  for (let offset = 8; offset + 12 <= caf.length;) {
+    const size = Number(caf.readBigInt64BE(offset + 4));
+    chunks.set(
+      caf.toString("ascii", offset, offset + 4),
+      caf.subarray(offset + 12).subarray(0, size),
+    );
+    offset += 12 + size;
+  }
+  const table = chunks.get("pakt")!;
+  const audio = chunks.get("data")!.subarray(4);
+  const packets: Uint8Array[] = [];
+  let entry = 24;
+  let start = 0;
+  while (packets.length < Number(table.readBigInt64BE(0))) {
+    let size = 0;
+    let byte: number;
+    do {
+      byte = table[entry++]!;
+      size = (size << 7) | (byte & 0x7f);
+    } while (byte & 0x80);
+    packets.push(audio.subarray(start, start + size));
+    start += size;
+  }
+  return packets;
 }
 function recordedSpeech(root: string, source: string, id: string) {
   const [speaker, chapter] = id.split("-");
@@ -129,6 +170,29 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       await stream(f.worker, "unfiltered", pcm);
       const text = await f.transcribe({ utteranceId: "unfiltered", pcm: "", final: true });
       expect(text).toMatch(/review the new design/i);
+    }, 90_000);
+
+    test("transcribes the compressed packets of the browser app, one recording after another", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const [first, second] = await Promise.all([
+        opusSpeech(f.root, "opus-first", "Please move the export button to the top of the page."),
+        opusSpeech(f.root, "opus-second", "Then rename the settings screen."),
+      ]);
+      const recognize = async (utteranceId: string, packets: readonly Uint8Array[]) => {
+        const send = (batch: readonly Uint8Array[], final: boolean) =>
+          f.worker.transcribeOpus(
+            { utteranceId, opus: Buffer.from(framePackets(batch)).toString("base64"), final },
+            [],
+          );
+        for (let sent = 0; sent < packets.length; sent += 100)
+          await send(packets.slice(sent, sent + 100), false);
+        return send([], true);
+      };
+      expect(await recognize("opus-first", first)).toMatch(/export button to the top of the page/i);
+      const text = await recognize("opus-second", second);
+      expect(text).toMatch(/rename the settings screen/i);
+      expect(text).not.toMatch(/export/i);
     }, 90_000);
 
     test.skipIf(!librispeech)(

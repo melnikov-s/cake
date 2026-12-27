@@ -1,5 +1,6 @@
 import type {
   VocabularyChange,
+  VocabularyEntry,
   VocabularyListInput,
   VocabularyPage,
 } from "../../contracts/dictation/vocabulary";
@@ -14,11 +15,21 @@ import type {
   SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
 
+/** What another speech process needs to recognize speech like Dictation does. */
+export interface SpeechEngine {
+  readonly helperPath: string;
+  readonly modelPath: string;
+  readonly vocabularyPath: string;
+  readonly vocabulary: readonly VocabularyEntry[];
+}
+
 /** Main-owned installation and one warm local inference process. Audio is ephemeral. */
 export class Dictation extends Context.Service<
   Dictation,
   {
     readonly observeState: () => Stream.Stream<DictationState>;
+    /** Fails when this Mac cannot recognize speech. Starts nothing. */
+    readonly engine: () => Effect.Effect<SpeechEngine, DictationError>;
     readonly listVocabulary: (
       input: typeof VocabularyListInput.Type,
     ) => Effect.Effect<typeof VocabularyPage.Type, DictationError>;

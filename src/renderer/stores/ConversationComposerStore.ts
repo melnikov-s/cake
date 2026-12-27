@@ -29,7 +29,7 @@ export interface ConversationComposerStoreProps extends Pick<
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
   isTurnSettled(turnId: string): boolean;
-  canSubmit(): boolean;
+  canSubmit(unselected?: boolean): boolean;
   isStreaming(): boolean;
   hasQueuedOrActiveInput(): boolean;
   queuePaused(): boolean;
@@ -143,8 +143,9 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     resumeQueue?: boolean,
     postProcessPrompt = false,
     selectedTodoId?: string | null,
+    unselected?: boolean,
   ) {
-    if (!this.props.canSubmit()) return;
+    if (!this.props.canSubmit(unselected)) return;
     this.clearError();
     const text = this.draftStore.text.trim();
     const attachments = this.draftStore.submissionAttachments;

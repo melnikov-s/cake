@@ -35,6 +35,38 @@ private func rejectsMalformedOrUnboundedAudio() throws {
   try rejects { _ = try AudioRequest.decode("{\"utteranceId\":\"\",\"pcm\":\"\",\"final\":false}") }
 }
 
+/// One 20 ms mono frame: SILK wideband (9), hybrid (13) and CELT (31) all say so.
+private func opusPacket(_ configuration: UInt8, size: Int = 50) -> Data {
+  Data([configuration << 3]) + Data(repeating: 7, count: size - 1)
+}
+private func framed(_ packets: [Data]) -> String {
+  packets.reduce(into: Data()) {
+    $0.append(contentsOf: [UInt8($1.count >> 8), UInt8($1.count & 0xff)])
+    $0.append($1)
+  }.base64EncodedString()
+}
+
+private func opusPacketsAreBoundedAndMeasured() throws {
+  let packets = [opusPacket(9), opusPacket(13, size: 300), opusPacket(31, size: 1)]
+  try check(OpusPackets.parse(framed(packets)) == packets, "Packets round trip")
+  try check(OpusPackets.parse("").isEmpty, "A final request may carry no packets")
+  try check(OpusPackets.maximumPackets == 500, "Ten seconds of packets")
+  for invalid in [
+    framed([opusPacket(8)]), framed([opusPacket(10)]), framed([opusPacket(12)]),
+    framed([Data([9 << 3 | 0b100, 1])]), framed([Data([9 << 3 | 0b01, 1])]),
+    framed([opusPacket(9, size: 1276)]), framed([Data()]),
+    Data([0, 9, 72]).base64EncodedString(), Data([0]).base64EncodedString(), "not-base64",
+    framed([Data](repeating: opusPacket(9), count: 501)),
+  ] { try rejects { _ = try OpusPackets.parse(invalid) } }
+  let request = try AudioRequest.decode(
+    "{\"utteranceId\":\"x\",\"pcm\":\"\",\"opus\":\"\(framed(packets))\",\"final\":true}")
+  try check(request.opus == framed(packets), "Opus requests decode")
+  try rejects {
+    _ = try AudioRequest.decode(
+      "{\"utteranceId\":\"x\",\"pcm\":\"AAAAAA==\",\"opus\":\"\",\"final\":true}")
+  }
+}
+
 private func gateIgnoresNoiseBeforeAndAfterSpeech() throws {
   var gate = SpeechGate()
   let noise = [Float](repeating: 0.5, count: 4096)
@@ -268,6 +300,7 @@ struct ProtocolTests {
   static func main() throws {
     try decodesMonoFloat32Audio()
     try rejectsMalformedOrUnboundedAudio()
+    try opusPacketsAreBoundedAndMeasured()
     try rollingTranscriptTests()
     try vocabularyTests()
     try gateIgnoresNoiseBeforeAndAfterSpeech()

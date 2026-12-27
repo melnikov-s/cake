@@ -32,6 +32,7 @@ import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
 import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
 import { observeSavedDrafts } from "./observers/saved-drafts";
+import { observeRecordedDictation } from "./observers/recorded-dictation";
 import { observeTerminalEvents } from "./observers/terminal-events";
 import { storeSnapshotSchema } from "./persistence/StoreSnapshot";
 import { extractSavedDrafts } from "../contracts/project-sessions/saved-draft-extraction";
@@ -215,6 +216,9 @@ const stopExpectingRestart = effect(() =>
 const stopApplicationEvents = observeApplicationEvents(runtime, rootStore, "browser");
 const stopArtifactEvents = observeArtifactEvents(runtime, rootStore);
 const stopTerminalEvents = observeTerminalEvents(runtime, rootStore);
+const stopRecordedDictation = rootStore.recordedDictationStore
+  ? observeRecordedDictation(runtime, rootStore.recordedDictationStore)
+  : () => {};
 const stopSavedDrafts = observeSavedDrafts(
   runtime,
   (records) => rootStore.sessionRegistry.pendingSessions.applySavedDraftSnapshot(records),
@@ -307,6 +311,7 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopArtifactEvents();
     stopTerminalEvents();
     stopSavedDrafts();
+    stopRecordedDictation();
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     root.unmount();
     history[Symbol.dispose]();

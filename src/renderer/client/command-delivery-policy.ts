@@ -187,6 +187,10 @@ const deliveries = {
   "projectWorkflow.mutate": "action",
   "projectWorkflow.mutateGlobal": "action",
   "projectWorkflow.setSessionLabels": "action",
+  // The recorder repeats these itself, and counts how often.
+  "recordedDictation.append": "routine",
+  "recordedDictation.close": "routine",
+  "recordedDictation.finish": "routine",
   "savedDrafts.activate": "action",
   "savedDrafts.create": "action",
   "savedDrafts.list": "read",

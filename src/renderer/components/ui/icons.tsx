@@ -512,6 +512,12 @@ export const ArtifactIcon = ({ size = 15 }: { size?: number }) => (
     <path d="M14 3.5V8h4M10 12h5M10 15h5" />
   </Icon>
 );
+export const MicrophoneIcon = () => (
+  <Icon>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+  </Icon>
+);
 export const SendIcon = () => (
   <Icon>
     <path d="m5 12 7-7 7 7M12 19V5" />
