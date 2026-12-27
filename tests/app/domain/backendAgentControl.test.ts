@@ -116,6 +116,10 @@ import {
   SessionArchiveStorageError,
   type ProjectSessionArchiveMetadata,
 } from "../../../src/services/storage/SessionArchiveStorage";
+import {
+  SessionBindingStorage,
+  makeSessionBindingStorageLive,
+} from "../../../src/services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
@@ -2683,6 +2687,70 @@ it.effect.each([
       ).toMatchObject({ _tag: "AgentControlError" });
       expect(f.runtimeCreates).toHaveLength(before);
     }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "FYIs fence thread and notice persistence against handoff, without waking a recipient",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const bindings = Context.get(
+        yield* Layer.build(makeSessionBindingStorageLive(root)),
+        SessionBindingStorage,
+      );
+      const families = Context.get(f.context, SessionFamilyStorage);
+      const coordination = Context.get(f.context, SessionCoordination);
+      const send = agentControl
+        .invoke(
+          "sessions.send",
+          { sessionId: target, text: "Context only", delivery: "fyi" },
+          caller,
+        )
+        .pipe(Effect.provide(Context.add(f.context, SessionBindingStorage, bindings)));
+      // A handoff already holding admission must leave neither a receipt nor a notice.
+      expect(
+        (yield* bindings.withAdmission(target, "handoff", Effect.flip(send))).message,
+      ).toContain("busy");
+      yield* bindings.bindUnique({
+        sessionId: third,
+        integration: "pi",
+        nativeRef: third,
+        handoffFrom: target,
+        workingDirectory: location.workingDirectory,
+        sessionDirectory: location.sessionDirectory,
+        createdAt: 1,
+      });
+      expect((yield* Effect.flip(send)).message).toContain("handed off");
+      expect(yield* coordination.find(source)).toBeUndefined();
+      expect((yield* families.state()).passiveNotices ?? []).toEqual([]);
+      expect(yield* Queue.size(f.prompts)).toBe(0);
+      // Conversely, handoff cannot begin between the check and the durable FYI write.
+      const context = Context.add(f.context, SessionBindingStorage, bindings).pipe(
+        Context.add(SessionFamilyStorage, {
+          ...families,
+          deferPassiveNotice: (notice) =>
+            Effect.gen(function* () {
+              const attempt = yield* Effect.result(
+                bindings.withAdmission(third, "handoff", Effect.void),
+              );
+              expect(attempt).toMatchObject({
+                _tag: "Failure",
+                failure: { message: expect.stringContaining("busy") },
+              });
+              return yield* families.deferPassiveNotice(notice);
+            }),
+        }),
+      );
+      expect(
+        yield* agentControl
+          .invoke("sessions.send", { sessionId: third, text: "Current", delivery: "fyi" }, caller)
+          .pipe(Effect.provide(context)),
+      ).toMatchObject({ ok: true, status: "deferred" });
+      expect((yield* families.state()).passiveNotices).toMatchObject([
+        { recipientSessionId: third, text: "Current" },
+      ]);
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)), Effect.scoped),
 );
 
 it.effect("passive file-backed sends retain their snapshot and remain passive", () =>

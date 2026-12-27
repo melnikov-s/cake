@@ -8,6 +8,7 @@ import {
 import { acquireBySessionId } from "../discussion-sessions/discussionSessions";
 import {
   isCakeChatSessionId,
+  isPermanentChatId,
   isProjectChatSessionId,
   isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -28,6 +29,7 @@ import {
   type CoordinationMessage,
 } from "../../contracts/conversations/cross-session-coordination";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { FamilyTurn } from "../../contracts/session-families/session-family-document";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
@@ -280,27 +282,56 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
     sendTarget === undefined || args.threadId || args.replyToMessageId
       ? yield* owedRequest(caller.sessionId, args)
       : undefined;
-  let thread: CoordinationThread | undefined;
-  let replyToMessageId = args.replyToMessageId;
-  if (
+  const owed =
     request &&
     (sendTarget === undefined || sendTarget === request.senderSessionId) &&
     (!participates || given?.threadId === request.threadId)
-  ) {
+      ? request
+      : undefined;
+  if (!owed && given && !participates) return fail("The calling session is not in that thread.");
+  if (!owed && args.threadId && !given) return fail(lostThread);
+  const existing =
+    !owed && sendTarget === undefined
+      ? yield* coordination.find(caller.sessionId, args.threadId)
+      : given;
+  const recipient =
+    sendTarget ??
+    owed?.senderSessionId ??
+    existing?.participants.find((id) => id !== caller.sessionId);
+  if (!recipient) return fail(existing ? "The thread has no reply target." : lostThread);
+  const send = sendMessage(invocation, caller, text, recipient, existing, owed);
+  // A passive delivery never opens a runtime. Reserve the recipient before writing
+  // even the thread receipt and keep it through persistence of the notice.
+  if (args.delivery === "fyi" && !isPermanentChatId(recipient)) {
+    const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+    if (Option.isSome(bindings))
+      return yield* bindings.value.withAdmission(recipient, "write", send);
+  }
+  return yield* send;
+});
+
+const sendMessage = Effect.fn("AgentSessionMessaging.sendMessage")(function* (
+  invocation: Extract<BackendAgentInvocation, { name: "sessions.send" | "sessions.reply" }>,
+  caller: AgentControlCaller,
+  text: string,
+  targetSessionId: string,
+  existing: CoordinationThread | undefined,
+  request: FamilyTurn | undefined,
+) {
+  const coordination = yield* SessionCoordination;
+  const { name: command, arguments: args } = invocation;
+  const fail = (error: string) => toJsonValue({ ok: false, command, error });
+  let thread = existing;
+  let replyToMessageId = args.replyToMessageId;
+  if (request) {
     thread = yield* threadOfRequest(
       request,
       invocation.name === "sessions.send" ? invocation.arguments.maxMessages : undefined,
     );
-    if (sendTarget === undefined) replyToMessageId = request.requestMessageId;
-  } else if (given && !participates) return fail("The calling session is not in that thread.");
-  else if (args.threadId && !given) return fail(lostThread);
-  else
-    thread =
-      sendTarget === undefined ? yield* coordination.find(caller.sessionId, args.threadId) : given;
+    if (invocation.name === "sessions.reply") replyToMessageId = request.requestMessageId;
+  }
   if (thread?.state === "closed") return fail(closedThread);
-  let targetSessionId: string;
-  if (invocation.name === "sessions.send" && sendTarget !== undefined) {
-    targetSessionId = sendTarget;
+  if (invocation.name === "sessions.send") {
     if (
       thread &&
       invocation.arguments.maxMessages !== undefined &&
@@ -317,14 +348,12 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
       );
   } else {
     if (!thread) return fail(lostThread);
-    const target = thread.participants.find((id) => id !== caller.sessionId);
-    if (!target) return fail("The thread has no reply target.");
-    targetSessionId = target;
     const inbound = [...thread.messages]
       .reverse()
       .filter(
         (message) =>
-          message.senderSessionId === target && message.targetSessionId === caller.sessionId,
+          message.senderSessionId === targetSessionId &&
+          message.targetSessionId === caller.sessionId,
       );
     if (replyToMessageId && !inbound.some((message) => message.messageId === replyToMessageId))
       return fail("The reply target is not an inbound thread message.");
