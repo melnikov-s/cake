@@ -64,7 +64,7 @@ import { CheckRunner } from "../services/triggers/CheckRunner";
 import * as triggerWorker from "../domain/triggers/triggerWorker";
 import { PlanLimits } from "../services/plan-limits/PlanLimits";
 import { makePlanLimitStorageLive } from "../services/storage/PlanLimitStorage";
-import { codexReport } from "../contracts/triggers/plan-limits";
+import { codexReport, codexTurnReport } from "../contracts/triggers/plan-limits";
 import { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";
 import { makeMessageBoardStorageLive } from "../services/storage/MessageBoardStorageLive";
 import { makeArtifactStorageLive } from "../services/storage/ArtifactStorageLive";
@@ -249,6 +249,11 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
           onProviderAnswer: (answer) => {
             const said = codexReport(answer, Date.now());
             if (said) report(said);
+          },
+          onTurnResult: (turnId, result) => {
+            const refused = codexTurnReport(turnId, result, Date.now());
+            if (refused) report(refused);
+            setup.onTurnResult?.(turnId, result);
           },
         }),
       );

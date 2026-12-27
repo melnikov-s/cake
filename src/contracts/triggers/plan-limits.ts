@@ -28,6 +28,8 @@ export const PlanOutage = Schema.Struct({
   limits: Schema.Array(UsedUpLimit),
   refusedAt: timestamp,
   answeredAt: Schema.optionalKey(timestamp),
+  /** The latest turns that the limit ended, whatever other chats got meanwhile. */
+  refusedTurnIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export interface PlanOutage extends Schema.Schema.Type<typeof PlanOutage> {}
 
@@ -40,7 +42,9 @@ export type PlanReport =
       readonly scope?: string;
       readonly resetsAt?: string;
     }
-  | { readonly planId: string; readonly refused: false; readonly modelId?: string };
+  | { readonly planId: string; readonly refused: false; readonly modelId?: string }
+  /** This turn ended without a reply because of the refusal that was reported before. */
+  | { readonly planId: string; readonly refusedTurnId: string };
 
 export type PlanAvailability =
   | { readonly out: false }
@@ -60,6 +64,7 @@ const sameReset = 5 * 60_000;
 /** Replies that were under way before a refusal can still end well after it. */
 const lateAnswer = 60_000;
 const scopes = ["opus", "sonnet", "haiku"];
+const keptTurns = 200;
 
 const iso = (at: number) => new Date(at).toISOString();
 const covers = ({ scope }: UsedUpLimit, modelId: string | undefined) =>
@@ -100,6 +105,13 @@ export function applyPlanReport(
   now: number,
   newId: () => string,
 ): PlanOutage | undefined {
+  if ("refusedTurnId" in report)
+    return (
+      outage && {
+        ...outage,
+        refusedTurnIds: [...(outage.refusedTurnIds ?? []), report.refusedTurnId].slice(-keptTurns),
+      }
+    );
   if (!report.refused) {
     if (!outage) return undefined;
     const limits = outage.limits.filter(
@@ -149,14 +161,13 @@ export function applyPlanReport(
     hitAt: same ? outage.hitAt : iso(now),
     limits: [...(same ? outage.limits.filter(({ id }) => id !== limitId) : []), limit],
     refusedAt: iso(now),
+    ...(outage?.refusedTurnIds ? { refusedTurnIds: outage.refusedTurnIds } : null),
   };
 }
 
-/** Whether a message that was sent then got a refusal instead of an answer. */
-export const refusedSince = (outage: PlanOutage | undefined, since: string) =>
-  outage !== undefined &&
-  Date.parse(outage.refusedAt) >= Date.parse(since) &&
-  (outage.answeredAt === undefined || Date.parse(outage.answeredAt) < Date.parse(outage.refusedAt));
+/** Whether a turn got a refusal instead of an answer. */
+export const turnRefused = (outage: PlanOutage | undefined, turnId: string) =>
+  outage?.refusedTurnIds?.includes(turnId) === true;
 
 export const codexPlan = { id: "openai-codex", name: "ChatGPT" };
 
@@ -201,3 +212,13 @@ export function codexReport(
   if (answer.stopReason === "aborted") return undefined;
   return { planId: codexPlan.id, refused: false, modelId: answer.model };
 }
+
+/** Whether a turn through Pi ended with ChatGPT's refusal, and not with a reply after a retry. */
+export const codexTurnReport = (
+  turnId: string,
+  result: { readonly stopReason: string; readonly errorMessage?: string },
+  now: number,
+): PlanReport | undefined =>
+  result.stopReason === "error" && codexRefusal(result.errorMessage ?? "", now)
+    ? { planId: codexPlan.id, refusedTurnId: turnId }
+    : undefined;

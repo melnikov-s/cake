@@ -1,11 +1,14 @@
 import { it } from "@effect/vitest";
-import { Context, Effect, Layer, Queue } from "effect";
+import { Clock, Context, Effect, Layer, Queue } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, expect, vi } from "vitest";
 import type { TriggerCondition } from "../../../src/contracts/triggers/trigger-data";
 import * as controls from "../../../src/domain/automations/automationControl";
 import * as definitions from "../../../src/domain/automations/automationDefinitions";
+import * as agentSessionMessaging from "../../../src/domain/application/agentSessionMessaging";
 import * as projectSessionMetadata from "../../../src/domain/project-sessions/projectSessionMetadata";
+import * as sessionReferences from "../../../src/domain/project-sessions/sessionReferences";
+import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import * as triggerWorker from "../../../src/domain/triggers/triggerWorker";
 import { commandDirectory } from "../../../src/domain/triggers/agentConditions";
 import type { CakeIntegration } from "../../../src/integration-sdk";
@@ -15,6 +18,7 @@ import {
 } from "../../../src/services/integrations/IntegrationRegistry";
 import { PlanLimits } from "../../../src/services/plan-limits/PlanLimits";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
+import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { CheckRunner, type CheckResult } from "../../../src/services/triggers/CheckRunner";
@@ -215,5 +219,125 @@ it.effect("lets only an agent with its own shell on this computer set a check", 
         condition: { _tag: "Check", directory: "/project" },
       });
     }).pipe(Effect.provide(Context.merge(f.context, storage)));
+  }),
+);
+
+/** Automations that wait for a chat, and what their runs may send. */
+const loopFixture = Effect.fn("AutomationTriggersTest.loopFixture")(function* () {
+  const f = yield* fixture();
+  const ended = new Map<string, number>();
+  vi.spyOn(projectSessionMetadata, "inspect").mockImplementation(() => Effect.succeed({}) as never);
+  vi.spyOn(projectSessionMetadata, "lookup").mockImplementation(
+    ({ sessionId }) =>
+      Effect.sync(() => {
+        const lastCompletedAt = ended.get(sessionId);
+        return {
+          resolved: false,
+          running: lastCompletedAt === undefined,
+          ...(lastCompletedAt === undefined
+            ? null
+            : { latestTurnOutcome: "complete", lastCompletedAt }),
+        };
+      }) as never,
+  );
+  vi.spyOn(sessionReferences, "messageTarget").mockImplementation((sessionId) =>
+    Effect.succeed(sessionId ?? "parent"),
+  );
+  const after = (sessionId: string): TriggerCondition => ({
+    _tag: "SessionFinished",
+    session: { sessionId, title: sessionId },
+  });
+  return {
+    ...f,
+    after,
+    automation: (sessionId: string) =>
+      definitions.create({ definition: waits(after(sessionId)), initialState: "active" }),
+    /** The chat ends, the automation runs, and the run starts a session that starts another. */
+    runAfter: Effect.fn("AutomationTriggersTest.runAfter")(function* (sessionId: string) {
+      yield* TestClock.adjust("5 seconds");
+      ended.set(sessionId, yield* Clock.currentTimeMillis);
+      yield* TestClock.adjust("10 seconds");
+      const run = yield* Queue.take(f.started);
+      const families = Context.get(f.context, SessionFamilyStorage);
+      const started = `started-by-${run.sessionId}`;
+      const helper = `helper-of-${run.sessionId}`;
+      yield* families.registerParent({ sessionId: started, parentSessionId: run.sessionId });
+      yield* families.registerParent({ sessionId: helper, parentSessionId: started });
+      yield* f.complete(run.sessionId);
+      return helper;
+    }),
+    /** Waits for a time far ahead, so only its admission counts. */
+    later: (createdBySessionId: string, targetSessionId: string) =>
+      scheduledMessages.schedule({
+        targetSessionId,
+        createdBySessionId,
+        text: "Go on",
+        sendAt: "2040-01-01T00:00:00.000Z",
+      }),
+    whenever: (sessionId: string, targetSessionId: string) =>
+      scheduledMessages.schedule({
+        targetSessionId,
+        text: "Go on",
+        condition: after(sessionId),
+        repeat: true,
+      }),
+  };
+});
+const setsOffItself = /started this work and waits for that chat/;
+
+it.effect("refuses that an automation's work messages the chat that sets it off", () =>
+  Effect.gen(function* () {
+    const f = yield* loopFixture();
+    yield* Effect.gen(function* () {
+      const { id } = yield* f.automation("watched");
+      const helper = yield* f.runAfter("watched");
+      const sent = yield* agentSessionMessaging.invoke(
+        { name: "sessions.send", arguments: { sessionId: "watched", text: "Go on" } } as never,
+        { kind: "project-session", sessionId: helper, title: "Helper" },
+      );
+      expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(setsOffItself) });
+      expect((yield* Effect.flip(f.later(helper, "watched"))).message).toMatch(setsOffItself);
+      expect(yield* scheduledMessages.list()).toEqual([]);
+      // Another chat, or someone else's message, starts no loop.
+      yield* f.later(helper, "other");
+      yield* f.later("someone", "watched");
+      yield* definitions.changeState(id, { _tag: "paused" });
+      yield* f.later(helper, "watched");
+    }).pipe(Effect.provide(f.context));
+  }),
+);
+
+it.effect("refuses a loop through an automation and a message, whichever comes first", () =>
+  Effect.gen(function* () {
+    const messageFirst = yield* loopFixture();
+    yield* Effect.gen(function* () {
+      const f = messageFirst;
+      yield* f.automation("watched");
+      yield* f.whenever("other", "watched");
+      const helper = yield* f.runAfter("watched");
+      expect((yield* Effect.flip(f.later(helper, "other"))).message).toMatch(setsOffItself);
+    }).pipe(Effect.provide(messageFirst.context));
+    const automationFirst = yield* loopFixture();
+    yield* Effect.gen(function* () {
+      const f = automationFirst;
+      yield* f.automation("watched");
+      yield* f.later(yield* f.runAfter("watched"), "other");
+      expect((yield* Effect.flip(f.whenever("other", "watched"))).message).toMatch(
+        /waking each other/,
+      );
+    }).pipe(Effect.provide(automationFirst.context));
+  }),
+);
+
+it.effect("refuses a loop through two automations", () =>
+  Effect.gen(function* () {
+    const f = yield* loopFixture();
+    yield* Effect.gen(function* () {
+      yield* f.automation("first");
+      yield* f.automation("second");
+      yield* f.later(yield* f.runAfter("first"), "second");
+      const helper = yield* f.runAfter("second");
+      expect((yield* Effect.flip(f.later(helper, "first"))).message).toMatch(setsOffItself);
+    }).pipe(Effect.provide(f.context));
   }),
 );

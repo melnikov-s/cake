@@ -734,6 +734,11 @@ export type IntegrationEvent =
       readonly message?: string;
       readonly result?: string;
       /**
+       * This input got no answer because a limit of the plan is used up, which `plan-limit` has
+       * just reported. Cake sends a scheduled message again after the reset, and only then.
+       */
+      readonly refusedByPlan?: true;
+      /**
        * Whether the agent read the input before it was aborted or failed. Report it for steering,
        * which can arrive too late. Used when Cake holds the queue, so without `session.queue`.
        *

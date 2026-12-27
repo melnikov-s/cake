@@ -250,6 +250,10 @@ export class ClaudeSession implements IntegrationSession {
   #signedOut = false;
   /** Claude Code said which limit refuses this turn. */
   #limitReported = false;
+  /** A limit of the plan was reported during this turn. */
+  #planOut = false;
+  /** Claude's latest reply is the refusal, so it did not go on after it. */
+  #refusedByPlan = false;
   #explained = false;
   #closed = false;
   readonly #closing = new AbortController();
@@ -830,8 +834,11 @@ export class ClaudeSession implements IntegrationSession {
           }
         if (message.error === "authentication_failed") this.#signedOut = true;
         // Without the event that names the limit, only the refusal itself is known.
-        if (message.error === "rate_limit" && !this.#limitReported)
+        if (message.error === "rate_limit" && !this.#limitReported) {
+          this.#planOut = true;
           this.#request.emit({ type: "plan-limit", reached: true, limitId: "usage" });
+        }
+        if (!message.parent_tool_use_id) this.#refusedByPlan = message.error === "rate_limit";
         if (message.error) {
           this.#explained = true;
           this.#refusal = message.uuid;
@@ -873,6 +880,7 @@ export class ClaudeSession implements IntegrationSession {
       case "rate_limit_event": {
         this.#limitReported = message.rate_limit_info.status === "rejected";
         const notice = planLimitNotice(message.rate_limit_info);
+        if (notice?.reached) this.#planOut = true;
         if (notice) this.#request.emit(notice);
         return;
       }
@@ -996,6 +1004,9 @@ export class ClaudeSession implements IntegrationSession {
     this.#leaving = false;
     this.#steered = false;
     this.#limitReported = false;
+    const refusedByPlan = this.#planOut && this.#refusedByPlan;
+    this.#planOut = false;
+    this.#refusedByPlan = false;
     const refusal = this.#refusal;
     this.#refusal = undefined;
     this.#count(live, message);
@@ -1039,7 +1050,7 @@ export class ClaudeSession implements IntegrationSession {
       const unread = [...this.#active.keys()].filter((uuid) => !finished.includes(uuid));
       ({ undelivered } = this.#putBack(unread));
     }
-    this.#fail("Claude couldn’t finish", reason, finished);
+    this.#fail("Claude couldn’t finish", reason, finished, refusedByPlan);
     this.#giveUp(undelivered, reason);
   }
 
@@ -1048,14 +1059,19 @@ export class ClaudeSession implements IntegrationSession {
     if (uuids.length) this.#settle(uuids, "failed", neverReadMessage("Claude", reason));
   }
 
-  #fail(title: string, reason: string, finished: readonly string[] = [...this.#active.keys()]) {
+  #fail(
+    title: string,
+    reason: string,
+    finished: readonly string[] = [...this.#active.keys()],
+    refusedByPlan = false,
+  ) {
     if (!this.#explained)
       this.#conversation.notice({ id: randomUUID(), tone: "error", title, detail: reason });
     this.#queue.onTurnFailed();
-    this.#settle(finished, "failed", reason);
+    this.#settle(finished, "failed", reason, refusedByPlan);
   }
 
-  #settle(finished: readonly string[], outcome: Outcome, text = "") {
+  #settle(finished: readonly string[], outcome: Outcome, text = "", refusedByPlan = false) {
     const turnIds = finished.flatMap((uuid) => this.#active.get(uuid)?.turnIds ?? []);
     const complete = outcome === "complete";
     const answer = this.#conversation.endTurn(turnIds, complete);
@@ -1070,6 +1086,7 @@ export class ClaudeSession implements IntegrationSession {
         turnId,
         outcome,
         ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
+        ...(refusedByPlan ? { refusedByPlan: true } : null),
       });
     if (!this.#active.size) void this.#queue.advance();
   }

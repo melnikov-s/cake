@@ -4,6 +4,7 @@ import { projectSessionPurposePrompt } from "../../src/domain/project-sessions/p
 import { projectInvestigationSystemPrompt } from "../../src/services/agent/subagent-system-prompt";
 import mutationPolicy from "../../src/services/agent/runtime/prompts/worker-mutations.md?raw";
 import investigationOnlyPolicy from "../../src/services/agent/runtime/prompts/worker-investigation-only.md?raw";
+import { codexTurnReport } from "../../src/contracts/triggers/plan-limits";
 import type { PiTurnResult } from "../../src/contracts/pi/turn-result-data";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import type { AttachmentReferenceControl } from "../../src/contracts/conversations/attachment-reference-control";
@@ -623,6 +624,30 @@ describe("CakeSessionRuntime characterization", () => {
     expect(entry?.id).toEqual(expect.any(String));
     expect(results).toEqual([
       expect.objectContaining({ text, entryId: entry?.id, respondsToSessionId: "creator" }),
+    ]);
+  });
+
+  it("tells which turn ChatGPT's limit ended", async () => {
+    const directory = await createTemporaryDirectory();
+    await registerFixtureProvider(directory, (index, response) => {
+      if (index === 1) return finishTextResponse(response, "Done");
+      const message =
+        index === 2
+          ? "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min."
+          : "Bad request";
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message } }));
+    });
+    const refused: unknown[] = [];
+    const runtime = await createFixtureRuntime(directory, [], {
+      onTurnResult: (turnId, result) => refused.push(codexTurnReport(turnId, result, Date.now())),
+    });
+    for (const turnId of ["answered", "refused", "broken"])
+      await runtime.prompt("Go on", "prompt", [], false, turnId);
+    expect(refused).toEqual([
+      undefined,
+      { planId: "openai-codex", refusedTurnId: "refused" },
+      undefined,
     ]);
   });
 

@@ -223,6 +223,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       return;
     }
     if (event.type === "settled" && event.outcome === "complete") onPlanReport?.(answeredReport());
+    if (event.type === "settled" && event.outcome === "failed" && event.refusedByPlan)
+      onPlanReport?.({ planId: integrationId, refusedTurnId: event.turnId });
     runningTurns.observe(event);
     currentRun.observe(event);
     noteWork();

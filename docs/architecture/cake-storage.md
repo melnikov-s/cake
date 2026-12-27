@@ -588,7 +588,8 @@ reason. A record without text only changes the chat's model. Triggers of automat
 the same condition and state, inside the automation's own files.
 
 `state/plan-limits.json` has one entry for each plan that ran out: the limits reached and
-their reset times, as the provider gave them. It has no usage history. A plan is back when
+their reset times, as the provider gave them, and the IDs of the last 200 turns that the limit
+ended, so that only a refused message goes out again. It has no usage history. A plan is back when
 all its limits have reset, or when it answers.
 
 A human Side Chat merge waits for both chats to finish their accepted work. After

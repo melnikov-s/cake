@@ -33,6 +33,7 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import * as metadata from "../project-sessions/projectSessionMetadata";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as projectSessions from "../project-sessions/projectSessionOperations";
+import { admitMessage } from "../automations/automationMessages";
 import * as sessionChats from "../conversations/sessionChats";
 import { toJsonValue } from "../../utils/to-json-value";
 
@@ -244,6 +245,11 @@ export const invoke = Effect.fn("AgentSessionMessaging.invoke")(function* (
   if (thread.maxMessages !== undefined && thread.messages.length >= thread.maxMessages) {
     yield* coordination.close(thread);
     return fail("That session thread reached its message limit.");
+  }
+  // A reply answers a chat that was already awake.
+  if (invocation.name === "sessions.send" && args.delivery !== "fyi") {
+    const admitted = yield* Effect.result(admitMessage(caller.sessionId, targetSessionId));
+    if (admitted._tag === "Failure") return fail(admitted.failure.message);
   }
   const sessions = yield* CakeSessionRuntimes;
   const passiveTarget =

@@ -50,6 +50,7 @@ import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveSto
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 import { makeIntegrationStorageLive } from "./integrationStorage";
 import { options } from "./piRuntimeFixture";
+import { planLimitsTestLayer } from "./triggerTestLayer";
 
 const platform = Layer.merge(NodeFileSystem.layer, NodePath.layer);
 export const sessionId = "10000000-0000-4000-8000-00000000000a";
@@ -83,6 +84,7 @@ const backend = (
     makeMessageBoardStorageLive(join(root, "artifacts")),
     makeArtifactProjectionLive(join(root, "cache")),
     makeWidgetBrowserOutputsLive(join(root, "artifacts", "browser-outputs")),
+    planLimitsTestLayer(),
     fakeSessionFamilyStorage(),
     fakeSessionArchiveStorage(),
     fakeApplicationState({ snapshot: defaultApplicationState }),

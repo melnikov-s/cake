@@ -143,6 +143,8 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
   let usage: PlanUsage = { status: "none" };
   /** What a plan answers to a message, if not its reply. */
   const refusals = new Map<string, { readonly resetsAt?: string }>();
+  /** Chats that take their time to answer, until `answer`. */
+  const slow = new Set<string>();
   let limits: PlanLimits["Service"] | undefined;
   const chatAt = (sessionId: string) => {
     const found = chats.get(sessionId) ?? { model: claude, streaming: false };
@@ -184,8 +186,11 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
           });
           receipts.set(input.turnId, now());
           const refusal = refusals.get(planId);
-          if (refusal) limits?.report({ planId, refused: true, limitId: "five_hour", ...refusal });
-          else limits?.report({ planId, refused: false });
+          if (refusal) {
+            limits?.report({ planId, refused: true, limitId: "five_hour", ...refusal });
+            limits?.report({ planId, refusedTurnId: input.turnId });
+          } else if (slow.has(sessionId)) state.streaming = true;
+          else limits?.report({ planId, refused: false, modelId: state.model.modelId });
           return input.turnId;
         }),
       publishSessionChanged: () => Effect.void,
@@ -305,6 +310,25 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     interrupted,
     checks,
     refusals,
+    slow,
+    /** A slow reply ends well. What the chat does next keeps it busy. */
+    answer: (sessionId: string, next: "idle" | "busy" = "idle") => {
+      const state = chatAt(sessionId);
+      state.streaming = next === "busy";
+      const planId = state.model.integration === "pi" ? state.model.provider : claudePlan.id;
+      limits?.report({ planId, refused: false, modelId: state.model.modelId });
+    },
+    /** Another turn than one of a scheduled message is refused. */
+    refuseTurn: (resetsAt: number, scope?: string) => {
+      limits?.report({
+        planId: claudePlan.id,
+        refused: true,
+        limitId: scope ? `seven_day_${scope}` : "five_hour",
+        ...(scope ? { scope } : null),
+        resetsAt: iso(resetsAt),
+      });
+      limits?.report({ planId: claudePlan.id, refusedTurnId: crypto.randomUUID() });
+    },
     chatAt,
     texts: () => received.map(({ text }) => parseScheduledMessage(text)?.text),
     causes: () => received.map(({ text }) => parseScheduledMessage(text)?.origin.cause),
@@ -556,6 +580,69 @@ describe("a plan limit", () => {
         }),
       );
     }),
+  );
+
+  it.effect.each([
+    ["when another chat reaches the limit meanwhile", "sonnet", undefined, "idle"],
+    ["when another chat is refused on another model", "sonnet", "opus", "idle"],
+    ["when the next message in the same chat is refused", "opus", undefined, "busy"],
+  ] as const)("sends an answered message once %s", ([, modelId, scope, next]) =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.chatAt(chat).model = { ...claude, modelId };
+          f.slow.add(chat);
+          yield* f.schedule({ sendAt: iso(minute) });
+          yield* TestClock.adjust("70 seconds");
+          expect(f.received).toHaveLength(1);
+          expect(f.waiting()).toEqual([]);
+          expect(f.saved.messages).toHaveLength(1);
+          if (next === "busy") {
+            f.answer(chat, "busy");
+            yield* TestClock.adjust("5 seconds");
+            f.refuseTurn(5 * hour);
+            f.chatAt(chat).streaming = false;
+          } else {
+            f.refuseTurn(5 * hour, scope);
+            yield* TestClock.adjust("20 seconds");
+            f.answer(chat);
+          }
+          yield* TestClock.adjust("6 hours");
+          expect(f.received).toHaveLength(1);
+          expect(f.saved.messages).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect(
+    "sends a refused message again after a restart, although another chat got an answer since",
+    () =>
+      Effect.gen(function* () {
+        const saved = disk();
+        const first = yield* fixture(saved);
+        yield* first.launch(
+          Effect.gen(function* () {
+            first.refusals.set(claudePlan.id, { resetsAt: iso(2 * hour) });
+            yield* first.schedule({ condition: finished() });
+            first.end(worker, "complete");
+            yield* TestClock.adjust("5 seconds");
+            expect(first.received).toHaveLength(1);
+            first.answer(projectChatSessionId("/project"));
+          }),
+        );
+        const second = yield* fixture(saved);
+        yield* second.launch(
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 hour");
+            expect(second.received).toEqual([]);
+            yield* TestClock.adjust("2 hours");
+            expect(second.texts()).toEqual(["Go on"]);
+            expect(saved.messages).toEqual([]);
+          }),
+        );
+      }),
   );
 
   it.effect("sends a timed message on the model it names", () =>

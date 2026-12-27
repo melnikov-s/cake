@@ -18,6 +18,7 @@ import {
   readOriginal,
 } from "../../../../src/services/integrations/history-sources";
 import * as sidecar from "../../../../src/services/pi/runtime/sidecar-runtime";
+import { PlanLimits } from "../../../../src/services/plan-limits/PlanLimits";
 import { ProjectSessionConfiguration } from "../../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { RuntimeRecoveryStorage } from "../../../../src/services/storage/RuntimeRecoveryStorage";
 import { SessionBindingStorage } from "../../../../src/services/storage/SessionBindingStorage";
@@ -654,6 +655,38 @@ it.live("tells the answers of queued follow-ups apart, also when read back", () 
       Effect.gen(function* () {
         const { parts } = yield* (yield* openSession).handle.snapshot();
         expect(before(parts)).toEqual(answers);
+      }),
+    );
+  }),
+);
+
+it.live("tells which turn the plan's limit ended, and not one that failed for another reason", () =>
+  Effect.gen(function* () {
+    const { cake, fake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const limits = yield* PlanLimits;
+        const refused = () => limits.outage("cake.claude")?.refusedTurnIds;
+        const session = yield* openSession;
+        const settled = yield* session.send("Keep working");
+        yield* runningTool(session);
+        const resetsAt = Math.floor(Date.now() / 1_000) + 3_600;
+        fake.set({ planLimit: { resetsAt } });
+        const next = yield* session.handle.followUp("And the callers?");
+        yield* session.handle.steer("Use the other file");
+        // It was running when the limit was reached, and got its reply.
+        expect((yield* Fiber.join(settled)).outcome).toBe("complete");
+        yield* until(Effect.sync(refused), (ids) => ids !== undefined);
+        expect(refused()).toEqual([next]);
+        yield* until(session.handle.currentTurnIds(), (ids) => ids.length === 0);
+        fake.set({ planLimit: { silent: true } });
+        const again = yield* session.handle.prompt("Once more");
+        yield* until(Effect.sync(refused), (ids) => ids?.length === 2);
+        expect(refused()).toEqual([next, again]);
+        yield* until(session.handle.currentTurnIds(), (ids) => ids.length === 0);
+        fake.set({});
+        expect((yield* session.ask("Lose the sign-in")).outcome).toBe("failed");
+        expect(refused()).toEqual([next, again]);
       }),
     );
   }),

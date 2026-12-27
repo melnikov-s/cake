@@ -3,7 +3,8 @@ import {
   applyPlanReport,
   codexReport,
   planAvailability,
-  refusedSince,
+  codexTurnReport,
+  turnRefused,
   type PlanOutage,
   type PlanReport,
 } from "../../../src/contracts/triggers/plan-limits";
@@ -98,13 +99,26 @@ it("keeps a limit on one model away from the others", () => {
   ).toMatchObject({ out: true });
 });
 
-it("knows whether a message was refused", () => {
-  const outage = after([minute, refusal("five_hour", hour)]);
-  expect(refusedSince(outage, at(0))).toBe(true);
-  expect(refusedSince(outage, at(2 * minute))).toBe(false);
-  expect(
-    refusedSince(after([minute, refusal("five_hour", hour)], [2 * hour, answer()]), at(0)),
-  ).toBe(false);
+it("remembers which turns were refused, also past the next limit", () => {
+  const ended = (refusedTurnId: string): PlanReport => ({ planId: "cake.claude", refusedTurnId });
+  expect(after([0, ended("early")])).toBeUndefined();
+  const outage = after(
+    [minute, refusal("five_hour", hour)],
+    [minute, ended("a")],
+    [2 * hour, answer()],
+    [3 * hour, refusal("five_hour", 5 * hour)],
+  );
+  expect(turnRefused(outage, "a")).toBe(true);
+  expect(turnRefused(outage, "b")).toBe(false);
+});
+
+it("tells a refused ChatGPT turn from one that another error ended or a retry saved", () => {
+  const errorMessage = "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.";
+  const ended = (stopReason: string, message: string) =>
+    codexTurnReport("a", { stopReason, errorMessage: message }, start);
+  expect(ended("error", errorMessage)).toEqual({ planId: "openai-codex", refusedTurnId: "a" });
+  expect(ended("error", "Connection lost")).toBeUndefined();
+  expect(ended("stop", errorMessage)).toBeUndefined();
 });
 
 it("reads ChatGPT's limit from Pi's error, and nothing from other errors", () => {

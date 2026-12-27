@@ -186,6 +186,8 @@ export const AutomationRun = Schema.Struct({
   sessionDirectory: boundedPath,
   reportOnly: Schema.optionalKey(Schema.Literal(true)),
   startedAt: timestamp,
+  /** Chats that got a message from this run, or from sessions that it started. */
+  woke: Schema.optionalKey(Schema.Array(boundedId)),
   status: Schema.TaggedUnion({
     running: {},
     completed: { finishedAt: timestamp },

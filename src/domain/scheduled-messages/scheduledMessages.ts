@@ -17,12 +17,14 @@ import {
 } from "../../services/integrations/CakeSessionRuntimes";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
-import { planIdOf, refusedSince } from "../../contracts/triggers/plan-limits";
+import { planIdOf, turnRefused } from "../../contracts/triggers/plan-limits";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { PlanLimits } from "../../services/plan-limits/PlanLimits";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
 import { initialState } from "../triggers/conditions";
-import { wakesItself } from "../triggers/loops";
+import { wakeLinks, wakesItself } from "../triggers/loops";
+import { admitMessage } from "../automations/automationMessages";
+import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type { PlanHold } from "../../contracts/triggers/trigger-data";
 import { lookForLimit, planHold, plans, reportingPlan } from "../triggers/plans";
 import { gatherSessionFacts, watchedSessions } from "../triggers/sessionFacts";
@@ -206,10 +208,13 @@ export const schedule = Effect.fn("ScheduledMessages.schedule")(function* (
       : { repeatUntil: input.repeatUntil }),
   };
   const messages = yield* ScheduledMessages;
-  if (wakesItself(message, messages.snapshot().messages))
+  const automations = Option.getOrUndefined(yield* Effect.serviceOption(AutomationRecords));
+  if (wakesItself(message, wakeLinks(messages.snapshot().messages, automations?.snapshot())))
     return yield* refuse(
       "Together with another repeating trigger, this would keep these chats waking each other",
     );
+  if (text && input.createdBySessionId !== undefined)
+    yield* admitMessage(input.createdBySessionId, input.targetSessionId).pipe(asError("schedule"));
   yield* messages
     .transact((current) => Effect.succeed([...current, message]))
     .pipe(asError("schedule"));
@@ -385,11 +390,12 @@ const acknowledgeDelivery = Effect.fn("ScheduledMessages.acknowledgeDelivery")(f
   });
 });
 
+/** Its own turn. The plan can refuse other chats, or the next message here, while this is answered. */
 const wasRefused = Effect.fn("ScheduledMessages.wasRefused")(function* ({
   attempt,
 }: ScheduledMessage) {
   return (
-    attempt !== undefined && refusedSince((yield* PlanLimits).outage(attempt.planId), attempt.at)
+    attempt !== undefined && turnRefused((yield* PlanLimits).outage(attempt.planId), attempt.turnId)
   );
 });
 
@@ -548,7 +554,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     });
   const planId = yield* reportingPlan(routed.model ?? currentModel(snapshot));
   if (planId !== undefined) {
-    message = { ...message, attempt: { at: now, planId } };
+    message = { ...message, attempt: { turnId: occurrenceId, planId } };
     const attempted = message;
     yield* updateMessage(message.id, () => attempted);
   }

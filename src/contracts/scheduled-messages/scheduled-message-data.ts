@@ -51,7 +51,7 @@ export const ScheduledMessage = Schema.Struct({
    * reply is over, because the plan can refuse it, and then it goes out again. */
   attempt: Schema.optionalKey(
     Schema.Struct({
-      at: isoTimestamp,
+      turnId: boundedId,
       planId: boundedId,
       /** The chat has it, so it waits for nothing and no list shows it. */
       read: Schema.optionalKey(Schema.Literal(true)),
