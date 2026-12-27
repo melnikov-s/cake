@@ -1,3 +1,4 @@
+import { isShortId } from "../../../contracts/project-sessions/session-reference";
 import { Schema } from "effect";
 import type { RuntimeOperationApi } from "../../../contracts/agent/cake-operation-api";
 import type {
@@ -30,7 +31,7 @@ export function sessionOperationControls(
 > {
   const resolveTarget = (reference: string, signal: AbortSignal) => {
     if (options.sessionReferences) return options.sessionReferences.resolve(reference, signal);
-    if (/^s:/i.test(reference))
+    if (isShortId(reference))
       return Promise.reject(
         new Error("Session reference resolution is unavailable in this runtime"),
       );

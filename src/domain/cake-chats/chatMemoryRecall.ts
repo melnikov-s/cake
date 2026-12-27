@@ -28,6 +28,7 @@ import {
 } from "../../contracts/cake-chats/chat-memory-operations";
 import { chatDate, type ChatClock } from "../../contracts/cake-chats/chat-memory-prompt";
 import { messageReference } from "../../contracts/conversations/message-reference";
+import { resolveShortId } from "../../contracts/project-sessions/session-reference";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { MEMORY_SQL_ROWS } from "../../services/storage/chatMemorySql";
@@ -300,6 +301,24 @@ export const search = Effect.fn("ChatMemory.search")(function* (
   };
 });
 
+/** A value that something is compared with, but not text that a search or function looks for. */
+const comparedShortIds = /(?<=(?:=|<>)\s*|\bin\s*\((?:\s*'[^']*'\s*,)*\s*)'([0-9a-f]{8})'/gi;
+
+/** A query can name a to-do by the short ID that results show. */
+const fullSubjectIds = Effect.fnUntraced(function* (sql: string, subjectIds: readonly string[]) {
+  const full = new Map<string, string>();
+  for (const [, reference = ""] of sql.matchAll(comparedShortIds)) {
+    const known = subjectIds.filter((id) => id.endsWith(reference.toLowerCase()));
+    if (!known.length) continue;
+    const found = resolveShortId(reference, known, "to-do");
+    if (!found.ok) return yield* fail("query", found.error);
+    full.set(reference, found.id);
+  }
+  return sql.replace(comparedShortIds, (literal, reference: string) =>
+    full.has(reference) ? `'${full.get(reference)}'` : literal,
+  );
+});
+
 /** Runs an agent's own SELECT over the messages that `search` could find for it. */
 export const query = Effect.fn("ChatMemory.query")(function* (
   context: RecallContext,
@@ -310,7 +329,7 @@ export const query = Effect.fn("ChatMemory.query")(function* (
   const { timeZone } = context;
   const views = yield* subjectViews(yield* memory.subjectIds(scope), scope);
   const { columns, rows, cut, stopped } = yield* memory.query(scope, {
-    sql,
+    sql: yield* fullSubjectIds(sql, [...views.keys()]),
     maxChars,
     timeZone,
     exceptTurnIds: yield* executingTurns(context),

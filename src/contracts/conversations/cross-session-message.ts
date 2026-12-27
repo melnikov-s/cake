@@ -85,14 +85,11 @@ export function encodeCrossSessionMessage(text: string, metadata: CrossSessionMe
 }
 
 /** Provider-context projection only; persisted routing metadata stays canonical. */
-export function projectCrossSessionMessageForAgent(
-  content: string,
-  knownSessionIds: readonly string[],
-): string {
+export function projectCrossSessionMessageForAgent(content: string): string {
   const parsed = parseCrossSessionMessage(content);
   if (!parsed) return content;
   const { sender, resultDelivery, sequence, maxMessages } = parsed.metadata;
-  const ref = sessionReference(sender.sessionId, knownSessionIds);
+  const ref = sessionReference(sender.sessionId);
   const description = describeCrossSessionMessage(parsed.text, parsed.metadata);
   const role = description.outcome ?? description.relation;
   const budget = maxMessages ? " " + sequence + "/" + maxMessages : "";

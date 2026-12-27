@@ -14,7 +14,6 @@ import { Tool } from "../../../src/renderer/components/ai-elements/tool";
 import { godotDiagram } from "../../fixtures/godot-diagram";
 import { installDiagramMeasurement } from "./diagram-browser-fixture";
 import type { Client } from "../../../src/renderer/client/Client";
-import { sessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import {
   codeBodies,
   highlighted,
@@ -147,8 +146,8 @@ describe("Markdown rendering integration", () => {
     const openTodo = vi.fn();
     using fixture = renderMarkdown(
       [
-        `See [a to-do](cake://todo/${todoId}).`,
-        "Also [an **unknown** type](cake://task/9), [a short ID](cake://todo/ed7e3267), [`code`](cake:oops) and [a [nested] label](cake://task/9).",
+        `See [a to-do](cake://todo/${todoId}) or [its short link](cake://todo/dd8f790c).`,
+        "Also [an **unknown** type](cake://task/9), [a cut ID](cake://todo/ed7e), [`code`](cake:oops) and [a [nested] label](cake://task/9).",
         "![A picture](cake://nowhere/1)",
       ].join("\n\n"),
       { actions: { openTodo } },
@@ -157,10 +156,12 @@ describe("Markdown rendering integration", () => {
     expect(link.getAttribute("href")).toBe(`cake://todo/${todoId}`);
     await fixture.user.click(link);
     expect(openTodo).toHaveBeenCalledExactlyOnceWith(todoId);
-    expect(screen.getAllByRole("link")).toHaveLength(1);
+    await fixture.user.click(screen.getByRole("link", { name: "its short link" }));
+    expect(openTodo).toHaveBeenLastCalledWith("dd8f790c");
+    expect(screen.getAllByRole("link")).toHaveLength(2);
     expect(fixture.container.querySelector("img, [title^='Blocked']")).toBeNull();
     expect(fixture.container.textContent).toContain(
-      "Also an unknown type, a short ID, code and a [nested] label.",
+      "Also an unknown type, a cut ID, code and a [nested] label.",
     );
     expect(fixture.container.textContent).toContain("A picture");
     expect(fixture.container.textContent).not.toMatch(/blocked/i);
@@ -448,13 +449,21 @@ describe("Markdown rendering integration", () => {
   );
 
   it.each(["f80c961e"])(
-    "canonicalizes the existing short target %s without changing reference parsing",
+    "opens the session that the backend finds for the short target %s",
     async (reference) => {
       const sessionId = "01957936-0000-7000-8000-0001f80c961e";
       const open = vi.fn<Client["projectSessions"]["open"]>(async () => undefined);
       using fixture = renderMarkdown(`[${reference}](cake://session/${reference})`, {
         sessionLinkTarget: sessionId,
-        client: { projectSessions: { open } },
+        client: {
+          projectSessions: { open },
+          sessionChats: {
+            fullLink: async ({ href }) => {
+              expect(href).toBe(`cake://session/${reference}`);
+              return `cake://session/${sessionId}`;
+            },
+          },
+        },
       });
       const link = screen.getByRole("link", { name: "f80c961e" });
       expect(link.getAttribute("href")).toBe(`cake://session/${sessionId}`);
@@ -468,7 +477,7 @@ describe("Markdown rendering integration", () => {
     },
   );
 
-  it("shows stable labels for colliding suffixes while retaining exact message targets and authored titles", async () => {
+  it("shortens an ID that labels its own link while retaining exact message targets and authored titles", async () => {
     const sessionId = "01957936-0000-7000-8000-0001f80c961e";
     const otherId = "01957936-0000-7000-8000-0002f80c961e";
     const openSession = vi.fn();
@@ -476,9 +485,7 @@ describe("Markdown rendering integration", () => {
       `[1f80c961e](cake://session/${sessionId}?message=entry-42), [Review worker](cake://session/${otherId})`,
       { actions: { sessionIds: () => [sessionId, otherId], openSession } },
     );
-    const label = sessionReference(sessionId, [sessionId, otherId]);
-    expect(label).toMatch(/^s[0-9a-z]{7}$/);
-    const link = screen.getByRole("link", { name: label });
+    const link = screen.getByRole("link", { name: "f80c961e" });
     expect(link.getAttribute("href")).toBe(`cake://session/${sessionId}?message=entry-42`);
     await fixture.user.click(link);
     expect(openSession).toHaveBeenCalledWith(sessionId, "entry-42");

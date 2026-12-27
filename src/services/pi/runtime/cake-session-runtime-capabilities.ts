@@ -19,7 +19,7 @@ import {
 import type { CakeOperationHost } from "../../../contracts/agent/cake-operation-context";
 import type { JsonObject, JsonValue } from "../../../contracts/serialization/json-contract";
 import { createMessageBoardExtension } from "./message-board-extension";
-import { createSessionReferenceExtension } from "./session-reference-extension";
+import { sessionReferenceExtension } from "./session-reference-extension";
 import { createCakeArtifactExtension } from "./artifact-extension";
 import {
   CakeOperationRegistry,
@@ -41,15 +41,16 @@ import { createCakeSystemPromptExtension } from "./cake-system-prompt-extension"
 import { formatUnknown } from "./tool-projection";
 import { toolFailureMessage } from "./tool-error-text";
 import { projectCakeOperationRuntime } from "./cake-operation-context";
+import type { SessionReferenceControl } from "../../../contracts/agent/cake-operation-options";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
 
 export function createCakeToolDefinition(
   definitions: readonly CakeOperationDefinition[],
   onRegistry?: (registry: CakeOperationRegistry) => void,
-  projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+  references?: SessionReferenceControl,
   chatAddress?: string,
 ): ToolDefinition {
-  const registry = new CakeOperationRegistry(definitions, projectResult);
+  const registry = new CakeOperationRegistry(definitions, references);
   onRegistry?.(registry);
   return {
     name: "cake",
@@ -91,7 +92,7 @@ export function createCakeToolDefinition(
 function createCakeGatewayExtension(
   definitions: (pi: CakeOperationHost) => CakeOperationDefinition[],
   onRegistry?: (registry: CakeOperationRegistry) => void,
-  projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+  references?: SessionReferenceControl,
   chatAddress?: string,
 ): InlineExtension {
   return (pi) => {
@@ -101,7 +102,7 @@ function createCakeGatewayExtension(
         pi.on(event, (input) => handler({ systemPrompt: input.systemPrompt })),
     };
     pi.registerTool(
-      createCakeToolDefinition(definitions(host), onRegistry, projectResult, chatAddress),
+      createCakeToolDefinition(definitions(host), onRegistry, references, chatAddress),
     );
   };
 }
@@ -254,7 +255,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
       }) ??
       [],
     captureOperationRegistry,
-    options.sessionReferences?.project,
+    options.sessionReferences,
     chatSource?.address,
   );
   const skillsOverride =
@@ -309,18 +310,11 @@ export async function createCakeSessionRuntimeCapabilities(input: {
                       options.sessionRelationshipPrompt,
                       options.personalInstructions,
                     ),
-                    ...(options.sessionReferences
-                      ? [createSessionReferenceExtension(options.sessionReferences)]
-                      : []),
+                    ...(options.sessionReferences ? [sessionReferenceExtension] : []),
                     gateway,
                     createCakeArtifactExtension({ persistArtifact, compileArtifactBrowser }),
                     ...(options.messageBoardControl
-                      ? [
-                          createMessageBoardExtension(
-                            options.messageBoardControl,
-                            options.sessionReferences,
-                          ),
-                        ]
+                      ? [createMessageBoardExtension(options.messageBoardControl)]
                       : []),
                     ...(options.reviewContextPath
                       ? [

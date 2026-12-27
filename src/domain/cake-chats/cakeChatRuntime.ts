@@ -1,3 +1,4 @@
+import { sessionReference, shortId } from "../../contracts/project-sessions/session-reference";
 import { requestsCheck } from "../../contracts/triggers/agent-triggers";
 import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
@@ -31,7 +32,7 @@ import * as sessionTranscripts from "../conversations/sessionTranscripts";
 import { messageNavigationTarget } from "../../contracts/conversations/message-reference";
 import { makeAttachmentReferenceControl } from "../conversations/attachmentReferences";
 import * as projectSessionCreation from "../project-sessions/projectSessionCreation";
-import { reuseRecent } from "../../utils/reuse-recent";
+import * as agentIds from "../project-sessions/agentIds";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import { projectChatSessionId } from "./cakeChatLocations";
 import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
@@ -281,7 +282,7 @@ export type CakeChatRuntimeServices =
   | Effect.Services<ReturnType<typeof projectSessionCreation.createPrompted>>
   | TaskInputStorage
   | ProjectAccess
-  | Effect.Services<ReturnType<typeof sessionReferences.catalog>>
+  | Effect.Services<ReturnType<typeof agentIds.expand>>
   | Effect.Services<ReturnType<typeof projects.addForAgent>>
   | Effect.Services<ReturnType<typeof projects.renameForAgent>>
   | Effect.Services<ReturnType<typeof worktreeMerges.resolveSessionWorktree>>
@@ -345,15 +346,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       ),
       { signal },
     );
-  // Every model request whose context holds a cross-session message shortens its references
-  // against all known sessions. Share one discovery per minute; the full ID always resolves.
-  const sessionReferenceIds = reuseRecent(60_000, () =>
-    run(
-      sessionReferences
-        .catalog()
-        .pipe(Effect.map((roster) => roster.map((entry) => entry.sessionId))),
-    ),
-  );
   const agentControl = makeSubagentControl({
     runEffect: (effect, signal) => run(effect, { signal }),
   });
@@ -658,7 +650,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             return [
               "## Project Chat scope",
               `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
-              `Your messaging address is ${target.sessionId}. Your history and memory belong only to this project; global Cake Chat is a separate conversation at cake-chat.`,
+              `Your messaging address is ${sessionReference(target.sessionId)}. Your history and memory belong only to this project; global Cake Chat is a separate conversation at cake-chat.`,
               "Stay in this project; ask before forwarding elsewhere. Delegate with this root as projectPath/workspacePath.",
               "VS Code/Terminal use this root. Keep discussion primary.",
               "Chats have separate memories; share focused requests/refs, not whole histories or repeated relays.",
@@ -671,7 +663,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   `On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use ${prompt?.fixed ? "Open to-dos" : "the open preview"} below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.`,
                   ...(prompt?.fixed
                     ? []
-                    : [picked ? `Current pick: ${picked.id}.` : "Current pick: none."]),
+                    : [picked ? `Current pick: ${shortId(picked.id)}.` : "Current pick: none."]),
                 ].join("\n"),
               prompt?.fixed
                 ? projectTodoGuidance("Project Chat").join("\n")
@@ -693,9 +685,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           reference === "parent" && sideChatSessionId
             ? Promise.resolve(target.sessionId)
             : run(sessionReferences.resolve(reference, target.sessionId), { signal }),
-        project: (value, signal, command) =>
-          run(sessionReferences.project(value, command, sessionReferenceIds), { signal }),
-        ids: () => sessionReferenceIds(),
+        expandIds: (command, input, signal) => run(agentIds.expand(command, input), { signal }),
       },
       snapshotPromptFiles: (text, promptFiles, signal) =>
         run(

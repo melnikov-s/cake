@@ -5,6 +5,13 @@ import { withCakeOperationDeadline } from "./cake-operation-deadline";
 import { agentResultView } from "../../../contracts/agent/agent-result-view";
 import { discoveryResultText } from "../../../contracts/agent/discovery-result-text";
 import {
+  schemaWithShortIds,
+  shortenIds,
+  shortIdGuidance,
+  shortIdsIn,
+} from "../../../contracts/agent/agent-ids";
+import type { SessionReferenceControl } from "../../../contracts/agent/cake-operation-options";
+import {
   MAX_CAKE_OPERATION_IMAGE_BYTES,
   cakeToolEnvelopeSchema,
   type CakeOperationInvocation,
@@ -228,11 +235,8 @@ export class CakeOperationRegistry {
 
   constructor(
     definitions: readonly CakeOperationDefinition[],
-    private readonly projectResult?: (
-      value: JsonValue,
-      signal: AbortSignal,
-      command: string,
-    ) => Promise<JsonValue>,
+    /** Without it no command could find what a short ID names, so results keep full IDs. */
+    private readonly references?: Pick<SessionReferenceControl, "expandIds">,
   ) {
     for (const definition of definitions) {
       if (this.operations.has(definition.command))
@@ -260,10 +264,14 @@ export class CakeOperationRegistry {
   operationHelp(command: string) {
     const operation = this.operations.get(command);
     if (!operation || operation.available?.() === false) return undefined;
+    const input = this.references
+      ? schemaWithShortIds(command, inputJson(operation))
+      : { schema: inputJson(operation), accepts: false };
     return [
       `${operation.command} — ${operation.summary}`,
       ...(operation.guidance ?? []).map((line) => `Guidance: ${line}`),
-      `Input schema:\n${JSON.stringify(inputJson(operation))}`,
+      `Input schema:\n${JSON.stringify(input.schema)}`,
+      ...(input.accepts ? [shortIdGuidance] : []),
       ...aliasHelp(operation),
       `Result: ${operation.result}`,
       ...operation.examples.slice(0, 1).map((example) => formatExample(operation.command, example)),
@@ -350,6 +358,24 @@ export class CakeOperationRegistry {
     }
   }
 
+  /** Aliases and unknown fields are handled first so a wrong guess names the expected field.
+   * Short IDs come next, so that schemas, permission checks and commands see only full ones. */
+  private async decodeInput(
+    operation: CakeOperationDefinition,
+    raw: JsonObject,
+    signal: AbortSignal,
+  ) {
+    const schema = inputJson(operation);
+    const { command } = operation;
+    const normalized = normalizeCakeOperationInput(command, raw, schema);
+    const expanded =
+      this.references && shortIdsIn(command, normalized).length
+        ? await this.references.expandIds(command, normalized, signal)
+        : normalized;
+    signal.throwIfAborted();
+    return decodeOperationInput(operation, schema, expanded);
+  }
+
   private async dispatch(
     command: string,
     rawInput: JsonObject,
@@ -372,7 +398,7 @@ export class CakeOperationRegistry {
     // This boundary excludes model generation, SDK admission/environment acquisition and
     // result settlement/delivery. Do not present these spans as end-to-end tool timing.
     const startedAt = performance.now();
-    type Phase = "input" | "execute" | "validate" | "project" | "format";
+    type Phase = "input" | "execute" | "validate" | "format";
     let phase: Phase = "input";
     let phaseStartedAt = startedAt;
     let completed = false;
@@ -384,7 +410,7 @@ export class CakeOperationRegistry {
       phase = next;
     };
     try {
-      const input = decodeOperationInput(operation, rawInput);
+      const input = await this.decodeInput(operation, rawInput, context.signal);
       // The caller may not be allowed to run commands, and this session's agent did not ask.
       if (context.withoutRow && requestsCheck(rawInput))
         throw new Error("Only the session's own agent can set a custom check.");
@@ -404,26 +430,13 @@ export class CakeOperationRegistry {
             ? executionResult.metadata
             : executionResult,
       );
-      enter("project");
-      const presented =
-        this.projectResult && !operation.canonicalSessionIds
-          ? await this.projectResult(result, context.signal, command)
-          : result;
-      context.signal.throwIfAborted();
       enter("format");
-      // Typed results retain their canonical contract. Text is always the agent projection.
-      const structured =
-        operation.outputSchema && !Schema.is(operation.outputSchema)(presented)
-          ? result
-          : presented;
+      // Only what the agent reads is shortened. Programs and the interface get full IDs.
+      const shorten = (value: JsonValue) => (this.references ? shortenIds(command, value) : value);
+      const presented = shorten(result);
       const images = richResult ? decodeImages(executionResult.images) : [];
-      const serialized = JSON.stringify(structured);
-      const byteLength = new TextEncoder().encode(serialized).byteLength;
-      const canonicalByteLength = new TextEncoder().encode(JSON.stringify(result)).byteLength;
-      if (
-        operation.outputSchema &&
-        Math.max(byteLength, canonicalByteLength) > MAX_CAKE_OPERATION_RESULT_BYTES
-      )
+      const byteLength = new TextEncoder().encode(JSON.stringify(result)).byteLength;
+      if (operation.outputSchema && byteLength > MAX_CAKE_OPERATION_RESULT_BYTES)
         throw new Error(
           `Structured Cake operation ${command} exceeds the ${MAX_CAKE_OPERATION_RESULT_BYTES}-byte result limit`,
         );
@@ -434,18 +447,19 @@ export class CakeOperationRegistry {
               byteLength,
               preview: formatCakeResult(presented),
             }
-          : structured;
+          : result;
       const programmaticResult: JsonValue =
-        canonicalByteLength > MAX_CAKE_OPERATION_RESULT_BYTES
+        byteLength > MAX_CAKE_OPERATION_RESULT_BYTES
           ? {
               truncated: true,
-              byteLength: canonicalByteLength,
+              byteLength,
               guidance:
                 "Narrow the query or use pagination or an exact-item read for complete data.",
             }
           : result;
       const text = formatCakeResult(
-        agentResultView(command, presented, rawInput),
+        // It compares IDs with each other, so it needs the full ones.
+        shorten(agentResultView(command, result, rawInput)),
         operation.truncateResultText === false ? MAX_CAKE_OPERATION_RESULT_BYTES : undefined,
         discoveryResultText(command, presented),
       );
@@ -482,10 +496,11 @@ export class CakeOperationRegistry {
   }
 }
 
-/** Aliases and unknown fields are handled first so a wrong guess names the expected field. */
-function decodeOperationInput(operation: CakeOperationDefinition, raw: JsonObject) {
-  const schema = inputJson(operation);
-  const normalized = normalizeCakeOperationInput(operation.command, raw, schema);
+function decodeOperationInput(
+  operation: CakeOperationDefinition,
+  schema: JsonObject,
+  normalized: JsonObject,
+) {
   try {
     return Schema.decodeUnknownSync(operation.inputSchema, { onExcessProperty: "error" })(
       normalized,

@@ -266,7 +266,7 @@ export function createIntegrationTools(input: {
       !(options.globalControl && !options.chatMemory && command === "todos.create"),
   );
   if (!definitions.length && !options.fork) return { tools, interruptCalls, closeQuestions };
-  const registry = new CakeOperationRegistry(definitions, options.sessionReferences?.project);
+  const registry = new CakeOperationRegistry(definitions, options.sessionReferences);
   const invoke = async (
     value: Options,
     callId: string | undefined,

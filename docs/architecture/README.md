@@ -34,8 +34,8 @@ distinguished from established policy.
 
 ## Agent session targeting
 
-[Session references](./session-references.md) defines suffix-based agent identities,
-canonical routing, collision handling, and typed output projection boundaries.
+[Short IDs for agents](./session-references.md) defines the last-8-character IDs that agents read
+and write, how Cake finds the item, and which IDs stay full.
 
 ## VS Code tools
 

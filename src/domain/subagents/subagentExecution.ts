@@ -1,3 +1,4 @@
+import { shortId } from "../../contracts/project-sessions/session-reference";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
@@ -375,7 +376,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             parent.submit({
               turnId: crypto.randomUUID(),
               delivery: "follow-up",
-              text: `Message from subagent ${handleId} (${prepared.input.task.slice(0, 500)}):\n\n${text}\n\nReply through this subagent's handle if a response is needed.`,
+              text: `Message from subagent ${shortId(handleId)} (${prepared.input.task.slice(0, 500)}):\n\n${text}\n\nReply through this subagent's handle if a response is needed.`,
               attachments: [],
               markdown: true,
               internal: {

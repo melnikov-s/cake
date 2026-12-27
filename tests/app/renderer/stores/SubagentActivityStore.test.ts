@@ -287,6 +287,25 @@ describe("SubagentActivityStore bounded work", () => {
     expect(store.chatStore(key)?.props.userMessagePresentation).toBeUndefined();
   });
 
+  it("shows one worker for a transcript that names it by its short ID", () => {
+    const { transcript, store } = setup();
+    transcript.parts = transcript.parts.map((part) =>
+      part.kind === "tool" && part.output
+        ? {
+            ...part,
+            output: part.output.replace(/"handleId":"[^"]*([^"]{8})"/, '"handleId":"$1"'),
+          }
+        : part,
+    );
+    expect(store.runs.map((run) => run.key)).toEqual(
+      Array.from({ length: WORKERS }, (_, index) => handleIdAt(index)),
+    );
+    const start = transcript.parts.find((part) => part.id === "spawn-7");
+    if (start?.kind !== "tool") throw new Error("Expected the call that started a worker");
+    expect(start.output).toContain('"00000007"');
+    expect(store.runsForTool(start)).toEqual([store.run(handleIdAt(7))]);
+  });
+
   it("shows the unmapped-worker explanation for the current loading state", () => {
     const { catalog, transcript, store } = setup();
     // Drop live activity for worker 5 so only its parent report remains.

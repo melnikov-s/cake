@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import * as sessionChats from "../../domain/conversations/sessionChats";
+import * as agentIds from "../../domain/project-sessions/agentIds";
 import * as messageDelivery from "../../domain/conversations/messageDelivery";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
 import { SessionChatRpc } from "../protocol/SessionChatRpc";
@@ -60,6 +61,12 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.sendQueuedMessageNow": ({ partId, confirmSharedRun, ...target }) =>
     sessionChats.sendQueuedMessageNow(target, partId, confirmSharedRun),
   "sessionChats.queueCommand": sessionChats.queueCommand,
+  "sessionChats.fullLink": ({ href }) =>
+    agentIds
+      .fullLink(href)
+      .pipe(
+        Effect.mapError(({ message }) => new SessionChatError({ operation: "openLink", message })),
+      ),
   "sessionChats.inspect": sessionChats.inspect,
   "sessionChats.readAttachment": sessionChats.readAttachment,
   "sessionChats.compact": ({ instructions, ...target }) =>

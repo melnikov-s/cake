@@ -3,8 +3,9 @@ import { expect, it } from "vitest";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
 it("retains structured canonical data for code independently of compact agent presentation", async () => {
+  const sessionId = "01957936-0000-7000-8000-0001f80c961e";
   const data = {
-    sessions: [{ sessionId: "full-canonical-session-id", title: "A session" }],
+    sessions: [{ sessionId, title: "A session" }],
     total: 1,
   };
   const registry = new CakeOperationRegistry(
@@ -19,7 +20,7 @@ it("retains structured canonical data for code independently of compact agent pr
         execute: async () => data,
       },
     ],
-    async () => ({ sessions: [{ sessionId: "short", title: "A session" }], total: 1 }),
+    { expandIds: async (_command, input) => input },
   );
   const result = await registry.invoke(
     { command: "sessions.fixture" },
@@ -28,7 +29,7 @@ it("retains structured canonical data for code independently of compact agent pr
   // This operation has no output-schema opt-in; code must still receive data, not agent text.
   expect(result.json).toEqual(data);
   expect(result.structuredContent).toEqual({ command: "sessions.fixture", result: data });
-  expect(result.text).toContain("short");
-  expect(result.text).not.toContain("full-canonical-session-id");
+  expect(result.text).toContain("f80c961e");
+  expect(result.text).not.toContain(sessionId);
   expect(JSON.parse(JSON.stringify(result.json))).toEqual(data);
 });

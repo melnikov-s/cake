@@ -36,7 +36,6 @@ import {
 } from "../../src/services/pi/runtime/message-board-extension";
 import { sessionReference } from "../../src/contracts/project-sessions/session-reference";
 import type { MessageBoardControl } from "../../src/contracts/artifacts/message-board-control";
-import type { SessionReferenceControl } from "../../src/contracts/agent/cake-operation-options";
 import {
   boardDescription,
   type BoardEntry,
@@ -68,7 +67,6 @@ function gate() {
 }
 const harness = async (
   input: {
-    references?: SessionReferenceControl;
     tools?: number;
     readBody?: boolean;
     nestedRead?: boolean;
@@ -222,7 +220,7 @@ const harness = async (
     noContextFiles: true,
     extensionFactories: [
       ...(input.before ? [input.before] : []),
-      createMessageBoardExtension(control, input.references),
+      createMessageBoardExtension(control),
       ...(input.after ? [input.after] : []),
     ],
   });
@@ -374,16 +372,10 @@ const persistedSessionFile = (manager: SessionManager) => {
 };
 
 describe("message-board intake in real Pi", () => {
-  it("shortens reminder identities collision-safely while preserving selective intake receipts", async () => {
+  it("shortens reminder identities while preserving selective intake receipts", async () => {
     const author = "00000000-0000-4000-8000-000012345678";
-    const recipient = "00000000-0000-4000-8000-000112345678";
-    const fixture = await harness({
-      references: {
-        ids: async () => [author, recipient],
-        resolve: async (reference) => reference,
-        project: async (value) => value,
-      },
-    });
+    const recipient = "00000000-0000-4000-8000-000187654321";
+    const fixture = await harness();
     try {
       fixture.entries.push(
         { ...entry(1), authorSessionId: author, audience: [recipient], topic: "output" },
@@ -398,8 +390,8 @@ describe("message-board intake in real Pi", () => {
       await fixture.control.recordIntake("family-board-test", [1], "readAt");
       await fixture.session.prompt("Continue work");
       const request = JSON.stringify(fixture.requests[0]);
-      expect(request).toContain(sessionReference(author, [author, recipient]));
-      expect(request).toContain(sessionReference(recipient, [author, recipient]));
+      expect(request).toContain(sessionReference(author));
+      expect(request).toContain(sessionReference(recipient));
       expect(request).toContain("Topic output");
       expect(request).toContain("Supersedes #1");
       expect(request).not.toContain(author);

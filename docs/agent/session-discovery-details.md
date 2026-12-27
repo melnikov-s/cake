@@ -18,7 +18,7 @@ Missing old task labels use a worktree label or explicitly unknown task name; do
 
 ## Context/cache fields
 
-Compact sessions rows include id/status/lifecycle/outcome/tokens/cache/age/ttl and title; every row includes its canonical project path. Workflow rows also include project path. Returned identities are canonical; use them without enumerating directories to expand suffixes.
+Compact sessions rows include id/status/lifecycle/outcome/tokens/cache/age/ttl and title; every row includes its canonical project path. Workflow rows also include project path. Use the returned short IDs directly; never look for the full ones first.
 tokens (K/M) estimates active model-visible context, including summaries but not originals hidden behind them, never lifetime history/billing.
 age is recorded model activity, not mtime. cache is warm, expired? (estimated window elapsed) or ?; ttl is estimated remaining time when creation-token evidence exists, negative after expiry, ? when unknown.
 No field proves cache hit/miss; only a prefix may be reusable. Size/activity may lag. Never wake a session to ask size.

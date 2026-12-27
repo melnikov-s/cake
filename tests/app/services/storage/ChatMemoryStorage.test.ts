@@ -123,6 +123,7 @@ describe("ChatMemoryStorage", () => {
         expect(yield* memory.sources({ chatId })).toMatchObject([
           { sessionId: "s1", integration: "cake.claude" },
         ]);
+        expect(yield* memory.sourceIds()).toEqual(["s1"]);
         expect(yield* memory.currentSubject({ chatId })).toMatchObject({
           id: "topic-one",
           title: "Topic one",

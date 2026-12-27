@@ -55,6 +55,7 @@ import {
   type JsonObject,
   type JsonValue,
 } from "../../../src/contracts/serialization/json-contract";
+import type { SessionReferenceControl } from "../../../src/contracts/agent/cake-operation-options";
 import type { SessionContextMetadata } from "../../../src/contracts/conversations/session-context-metadata";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
@@ -1438,17 +1439,15 @@ it.effect("artifact tool pruning rejects malformed, ambiguous and session-relati
     const f = yield* fixture();
     const collision = "11111111-1111-4111-8111-000000000022";
     f.sessionsByDirectory.set("/project", [source, target, third, collision]);
-    for (const sessionId of [
-      "parent",
-      "Same title",
-      "00000022",
-      "00000000-0000-4000-8000-00000000ffff",
-    ]) {
+    for (const sessionId of ["parent", "Same title", "00000000-0000-4000-8000-00000000ffff"]) {
       expect(yield* f.artifact("sessions.tool-prune", { sessionId })).toMatchObject({
         ok: false,
         results: [{ status: "invalid" }],
       });
     }
+    expect(
+      yield* f.artifact("sessions.tool-prune", { sessionId: "00000022" }).pipe(Effect.flip),
+    ).toMatchObject({ message: expect.stringContaining(`${target}, ${collision}`) });
     const invalidInputs: JsonValue[] = [
       {},
       { sessionId: "" },
@@ -1465,6 +1464,10 @@ it.effect("artifact tool pruning rejects malformed, ambiguous and session-relati
     expect(f.toolPrunings).toEqual([]);
     expect(f.runtimeCreates).toEqual([source]);
     expect(f.restored()).toBe(0);
+    // A suffix that only the target has works like its full ID.
+    expect(
+      yield* f.artifact("sessions.tool-prune", { sessionId: "8000000000000022" }),
+    ).toMatchObject({ results: [{ sessionId: target, status: "compacted" }] });
   }),
 );
 
@@ -3293,7 +3296,7 @@ it.effect("tool pruning shares project authorization and skips busy targets with
 
 const batchRegistry = Effect.fn("BackendAgentControlTest.batchRegistry")(function* (
   f: Effect.Success<ReturnType<typeof fixture>>,
-  projectResult?: (value: JsonValue, signal: AbortSignal) => Promise<JsonValue>,
+  references?: Pick<SessionReferenceControl, "expandIds">,
 ) {
   const control = yield* cakeControl(f);
   const registry = new CakeOperationRegistry(
@@ -3303,7 +3306,7 @@ const batchRegistry = Effect.fn("BackendAgentControlTest.batchRegistry")(functio
       thinkingLevel: "off",
       fastMode: false,
     })),
-    projectResult,
+    references,
   );
   return (command: string, input: JsonObject) =>
     Effect.promise(() =>
@@ -3312,7 +3315,7 @@ const batchRegistry = Effect.fn("BackendAgentControlTest.batchRegistry")(functio
 });
 
 it.effect(
-  "stored report reads bypass unrelated admission/delivery locks and global identity projection",
+  "stored report reads bypass unrelated admission/delivery locks and global identity lookups",
   () =>
     Effect.gen(function* () {
       const f = yield* fixture(true);
@@ -3341,17 +3344,19 @@ it.effect(
         )
         .pipe(Effect.forkScoped);
       yield* Deferred.await(locked);
-      let projections = 0;
-      const invoke = yield* batchRegistry(f, async () => {
-        projections++;
-        throw new Error("Must not discover unrelated checkouts to read a stored report");
+      let lookups = 0;
+      const invoke = yield* batchRegistry(f, {
+        expandIds: async () => {
+          lookups++;
+          throw new Error("Must not discover unrelated checkouts to read a stored report");
+        },
       });
       const before = { ...f.listReads, ids: [...f.listReads.ids] };
       const result = yield* invoke("sessions.reports.read", { id: "retained-report", limit: 5 });
       expect(result.details).toMatchObject({
         result: { text: "Exact", nextOffset: 5, source: { sessionId: target } },
       });
-      expect(projections).toBe(0);
+      expect(lookups).toBe(0);
       expect(f.listReads).toEqual(before);
       expect(f.runtimeCreates).toEqual([source]);
       expect((yield* storage.state()).deferredReferences).toHaveLength(1);
@@ -3529,10 +3534,12 @@ it.effect(
       expect(listing).toMatchObject({
         projects: [{ path: "/project", projectChatId: projectChat }],
       });
-      let projections = 0;
-      const invoke = yield* batchRegistry(f, async () => {
-        projections++;
-        throw new Error("A send receipt must not scan unrelated sessions");
+      let lookups = 0;
+      const invoke = yield* batchRegistry(f, {
+        expandIds: async () => {
+          lookups++;
+          throw new Error("A send receipt must not scan unrelated sessions");
+        },
       });
       const beforeIds = [...f.listReads.ids];
       // The recipient's model boundary will remain suspended until explicitly released.
@@ -3576,7 +3583,7 @@ it.effect(
       expect(yield* Queue.size(f.prompts)).toBe(0);
       expect(f.runtimeCreates.filter((id) => id === projectChat)).toHaveLength(1);
       expect(f.listReads.ids).toEqual(beforeIds);
-      expect(projections).toBe(0);
+      expect(lookups).toBe(0);
       expect(
         yield* f
           .direct(

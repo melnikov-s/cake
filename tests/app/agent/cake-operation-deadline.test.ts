@@ -155,17 +155,16 @@ describe("Cake operation hard deadline", () => {
   });
 
   it.each(["resolve", "reject"] as const)(
-    "consumes late %s without projection, updates, replay or a changed outcome",
+    "consumes late %s without updates, replay or a changed outcome",
     async (settle) => {
       const pending = Promise.withResolvers<null>();
       const updates = vi.fn();
-      const project = vi.fn(async () => null);
       let update: (() => void) | undefined;
       const execute = vi.fn<CakeOperationDefinition["execute"]>((_input, execution) => {
         update = () => execution.onUpdate?.("late update");
         return pending.promise;
       });
-      const registry = new CakeOperationRegistry([operation(execute)], project);
+      const registry = new CakeOperationRegistry([operation(execute)]);
       const result = outcome(registry.invoke({ command }, { ...context(), onUpdate: updates }));
       await vi.advanceTimersByTimeAsync(CAKE_OPERATION_DEADLINE_MS);
       const timeout = await result;
@@ -174,7 +173,6 @@ describe("Cake operation hard deadline", () => {
       else pending.reject(new Error("late failure"));
       await vi.advanceTimersByTimeAsync(0);
       expect(await result).toBe(timeout);
-      expect(project).not.toHaveBeenCalled();
       expect(updates).not.toHaveBeenCalled();
       expect(execute).toHaveBeenCalledTimes(1);
     },
@@ -198,15 +196,21 @@ describe("Cake operation hard deadline", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it("bounds result projection with the same budget as execution", async () => {
-    let projectionSignal: AbortSignal | undefined;
-    const registry = new CakeOperationRegistry([operation(async () => null)], (_value, signal) => {
-      projectionSignal = signal;
-      return new Promise<never>(() => undefined);
+  it("bounds the lookup of a short ID with the same budget as execution", async () => {
+    let lookupSignal: AbortSignal | undefined;
+    const execute = vi.fn<CakeOperationDefinition["execute"]>(async () => null);
+    const registry = new CakeOperationRegistry([operation(execute)], {
+      expandIds: (_command, _input, signal) => {
+        lookupSignal = signal;
+        return new Promise<never>(() => undefined);
+      },
     });
-    const result = outcome(registry.invoke({ command }, context()));
+    const result = outcome(
+      registry.invoke({ command, input: { sessionId: "f80c961e" } }, context()),
+    );
     await vi.advanceTimersByTimeAsync(CAKE_OPERATION_DEADLINE_MS);
-    expect(projectionSignal?.aborted).toBe(true);
+    expect(lookupSignal?.aborted).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
     expect(await result).toMatchObject({ kind: "failure", error: { name: "TimeoutError" } });
   });
 

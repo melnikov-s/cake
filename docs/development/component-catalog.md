@@ -260,9 +260,8 @@ The caption’s chevron collapses/expands pixels with native keyboard activation
 Vaulted pixels come from the conversation's renderer-only `TranscriptAttachmentImagesStore`:
 a sent image hands its pixels to the saved reference, older ones load for display only.
 
-[`SessionIdLink`](../../src/renderer/components/ui/session-id-link.tsx) displays a bare,
-collision-aware session suffix while retaining the canonical UUID in its link and
-destination tooltip. Use it for identity metadata where the session context is clear.
+[`SessionIdLink`](../../src/renderer/components/ui/session-id-link.tsx) displays the last
+8 characters of a session ID and keeps the full ID in its link and tooltip. Use it for identity metadata where the session context is clear.
 
 [`Message`](../../src/renderer/components/ai-elements/message.tsx) owns the shared
 message frame, hover/focus action row below the content, and top-right fullscreen

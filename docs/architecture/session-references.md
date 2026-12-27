@@ -1,76 +1,81 @@
-# Agent-facing session references
+# Short IDs for agents
 
-Session identity remains the canonical UUID in Pi history, Cake storage, family
-membership, scheduling, coordination metadata, and internal APIs. A short reference
-is an agent-boundary projection, not another stored identity or a name alias.
+Agents read the last 8 characters of an ID instead of the full 36. That covers the IDs of
+sessions, Project Chats, to-dos and subagents, also inside `cake://` links. Agents and links can
+use either form wherever Cake takes one of these IDs.
 
-## Syntax and resolution
+Only what agents read and write is short. Stored data, internal APIs, JSON for programs, and the
+IDs that Claude Code and Pi get stay full. Cake keeps no list of short IDs: a short ID is cut from
+the full one, and Cake finds the item whose ID ends with it.
 
-Agents may target a session with its canonical identity or a bare hexadecimal suffix:
-8–32 trailing characters for UUIDs (hyphens removed), or 8–64 for Project Chat hashes.
-Global Cake Chat uses the distinct `cake-chat` label. Matching
-is case-insensitive for suffix hex. General operation results retain canonical
-identities. Where an authoritative roster is already available, the default emitted
-suffix is eight characters; collisions extend it one character at a time until
-unique in that roster. UUIDv7 prefixes are intentionally not used because nearby creations share
-them. Titles are readable labels, never routing identities.
+## Which IDs are short
 
-For example, in a roster with no suffix collision,
-`01957936-0000-7000-8000-000112345678` projects to `12345678`.
-If another session ends in `000212345678`, the references become
-`112345678` and `212345678`. The eight-character reference is then ambiguous
-and must fail, not route to whichever session was listed first.
+`shortId` in `src/contracts/project-sessions/session-reference.ts` cuts the ID. For example,
+`01957936-0000-7000-8000-000112345678` becomes `12345678`. It takes the end because UUIDv7 IDs
+begin with a timestamp, so sessions created at about the same time begin the same.
 
-Resolution uses current catalog facts, not a persisted reference registry. Exact
-catalog identities pass through unchanged. Unknown, malformed, or ambiguous
-references fail before the targeted operation acquires or routes to a recipient.
-References can become ambiguous after another session is created; rediscover the
-roster, use a longer suffix, or supply the full UUID. Authorization and family
-scope checks still run on the resolved canonical identity.
+- An ID that is not a UUID or a Project Chat hash, such as that of an attached or Antigravity
+  session, is shown in full. Global Cake Chat is `cake-chat`.
+- Memory message IDs such as `m812`, topics, artifacts, Pi entry IDs, message and thread IDs, and
+  `nativeId` are not covered and stay as they are.
+- Text that a person or agent wrote is never changed.
 
-## Boundaries and projection
+Output never checks for duplicates. That check would have to list every session for each result.
+Two items can therefore show the same short ID, which the lookup reports.
 
-Project Session runtime controls resolve references before family messaging,
-renderer application controls, pending queues, and child worktree operations.
-Global coordinator controls resolve before task-input authorization. The renderer's
-shared targeted-control gate also resolves against its canonical live catalog;
-multi-target lifecycle operations validate every target before making a mutation.
+## Looking up a short ID
 
-General Cake operation results retain canonical session identities in text and
-structured data, except for global Cake Chat's fixed `cake-chat` label. Cosmetic
-projection performs no global catalog or archive discovery: a cheap read must not
-scan every Project and Worktree merely to abbreviate its result. This also keeps
-references unambiguous against identities outside the result without caching a
-potentially stale global roster.
+A short ID is 8 or more characters from the end of the ID, without hyphens, in any case. The
+lookup covers every item that an agent can have read about, including resolved and attached
+sessions, done to-dos and released subagents.
 
-Operations that already own an authoritative roster, such as Workboards, may
-project session identity fields using that roster. Projection never rewrites user
-text, paths, family IDs, message IDs, or thread IDs. Human titles remain readable.
-Structured outputs project identity fields only when the resulting value still
-satisfies the operation's declared output schema. No typed output contract is
-silently weakened.
+- One match: the command gets the full ID.
+- No match, or several: the command fails before it does anything. For several, the error lists
+  the full IDs to choose from. In a batch, one such ID stops the whole batch.
 
-Cross-session envelopes and generated notice headers are shortened in disposable
-provider context. Persisted envelopes and
-renderer provenance retain canonical routing metadata. This does not create a
-second transcript or modify Pi originals.
+A full ID needs no lookup. The command checks it as before. Permission checks also run on the full
+ID, after the lookup. Older transcripts contain references of `s` and 7 characters, which Cake
+once gave to IDs with the same ending. They still work.
 
-## Human-facing presentation
+A lookup among 3,000 sessions in 500 worktrees takes about 50 ms. A command reads the list of
+sessions at most once, however many short IDs it has.
 
-Session-ID links display collision-aware bare trailing suffixes. Markdown identity-only link labels
-(including inline-code labels) use this presentation; authored titles stay intact.
-Known short link targets resolve against the live roster before rendering so the
-link destination and tooltip retain the canonical Pi UUID. Unresolved or ambiguous
-short targets keep the existing navigation error behavior, never a guessed identity.
-Workboard author, audience and receipt metadata and missing-title fallbacks in the
-artifact's Linked sessions section use the same bare-suffix links.
-Storage and internal routing retain canonical identities; only agent/display references shorten them.
+## Where it happens
+
+`agentIdKind` in `src/contracts/agent/agent-ids.ts` is the one table of fields that hold these IDs.
+It serves both directions, so a field that results shorten is also a field whose short form
+commands accept. `tests/app/agent/agent-ids.test.ts` fails if a command takes an ID in a field that
+is in neither the table nor the test's list of other IDs.
+
+- **Command input:** `CakeOperationRegistry` replaces short IDs before it decodes the input, using
+  `expand` in `src/domain/project-sessions/agentIds.ts`. Schemas, permission checks and commands
+  therefore see only full IDs.
+- **Command results:** the registry shortens the value that it turns into text. `structuredContent`,
+  `details` and results for programs keep full IDs. For Claude, the interface reads the same text
+  as the agent, so `subagent-runs.ts` and `subagent-work-log.ts` accept both forms.
+- **Commands from widgets:** `artifactCommands.ts` uses the same `expand`. Results stay full.
+- **`memory.query`:** the columns `id`, `subject_id`, `ref` and `agent_link` are shortened. A short
+  ID that the query compares with `=`, `<>` or `IN` is replaced by the full one.
+- **Prompts and notices:** text that Cake writes for agents uses `sessionReference`, `shortId` and
+  `shortenLink`. The header of a message between sessions is stored with full IDs and shortened
+  when an agent reads it.
+- **Links that people click:** the interface asks the backend for the full link
+  (`sessionChats.fullLink`), also if the window knows one match, because another item can end the
+  same way. The saved association of a to-do gets the full link too.
+
+To add a command that takes one of these IDs, name the field like the existing ones, such as
+`sessionId`, `todoId` or `handleId`. For another name, add it to `agentIdKind`.
+
+## In the interface
+
+A session link that shows its own ID as a label shows the last 8 characters. Labels that someone
+wrote stay. The link's address has the full ID if the window knows it.
 
 ## Exact message references
 
 An exact message reference is also its user-openable link:
-`cake://session/<canonical-session-id>?message=<Pi-entry-id>`. It preserves Pi's
-entry ID, not a renderer part ID, a cross-session delivery ID, or a summarized
+`cake://session/<session-id>?message=<Pi-entry-id>`, with the short or the full session ID.
+It preserves Pi's entry ID, not a renderer part ID, a cross-session delivery ID, or a summarized
 replacement. Forward this opaque string unchanged through `messageRefs`; resolving
 or forwarding it does not require reading its body. No reference registry or
 second transcript is persisted.
@@ -170,30 +175,3 @@ The contract and link codec live in
 `src/services/pi/runtime/message-references.ts`; domain controls and operation
 help live in `src/domain/conversations/messageReferences.ts` and
 `cake-message-operations.ts`.
-
-## Reusable helpers
-
-`src/contracts/project-sessions/session-reference.ts` is the pure shared boundary:
-
-- `sessionReference(sessionId, knownSessionIds)` emits a collision-aware reference.
-- `resolveSessionReference(reference, knownSessionIds)` returns
-  `{ ok: true, sessionId }` or `{ ok: false, error }`.
-- `projectSessionReferences(value, knownSessionIds?)` projects JSON session identity
-  fields, including board audiences and receipt authors, without mutating its input.
-  Without a roster it retains canonical IDs, except for Cake Chat's fixed label.
-
-`src/domain/project-sessions/sessionReferences.ts` supplies live catalog operations
-and scoped helpers. `SessionReferenceEntry` contains `sessionId` and optional
-`title`. `resolveIn(reference, roster)` returns a canonical ID or a typed
-`ProjectSessionError`; `projectIn(value, roster)` projects JSON; `labelIn(id, roster)`
-adds a readable title. `catalog()` and short-reference `resolve(reference)` use
-registered Project roots, Managed Worktrees, retained family membership and archived
-sessions. Canonical resolution bypasses that discovery;
-`project(value)` is storage-free and preserves canonical IDs except for Cake Chat's
-fixed label.
-
-Workboards use their already-authorized family roster with the scoped helpers;
-reminders can use the same roster and labels. Scope selection remains with the
-owning domain operation. The `SessionReferenceControl` callback contract exposes
-`resolve(reference, signal)`, `project(value, signal)`, and `ids(signal)` to runtime
-adapters without allowing Services to import domain implementation modules.

@@ -14,6 +14,7 @@ import {
 import { SessionChatError } from "../../contracts/conversations/conversation-data";
 import { listOriginals, readOriginal } from "../../services/integrations/history-sources";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
+import * as agentIds from "../project-sessions/agentIds";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import {
   isCakeChatSessionId,
@@ -80,7 +81,8 @@ export const list = Effect.fn("MessageReferences.list")(
 /** No search or current-context fallback: the source entry must still exist. */
 export const read = Effect.fn("MessageReferences.read")(
   function* (input: MessageReadInput) {
-    const decoded = yield* Schema.decodeUnknownEffect(MessageReadInput)(input);
+    const requested = yield* Schema.decodeUnknownEffect(MessageReadInput)(input);
+    const decoded = { ...requested, ref: yield* agentIds.fullLink(requested.ref) };
     const worker = parseSubagentLink(decoded.ref);
     if (worker?.messageId) return yield* readSubagentOriginal(decoded);
     const target = messageNavigationTarget(decoded.ref);

@@ -5,16 +5,14 @@ import {
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { DiscussionSessionEnvironment } from "../../services/discussion-sessions/DiscussionSessionEnvironment";
-import {
-  projectSessionReferences,
-  resolveSessionReference,
-  sessionReference,
-} from "../../contracts/project-sessions/session-reference";
+import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
-import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { AutomationRecords } from "../../services/automations/AutomationRecords";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   familyMember,
@@ -50,21 +48,11 @@ export const resolveIn = Effect.fn("SessionReferences.resolveIn")(function* (
   return result.sessionId;
 });
 
-export function projectIn(value: JsonValue, roster: readonly SessionReferenceEntry[]): JsonValue {
-  return projectSessionReferences(
-    value,
-    roster.map((entry) => entry.sessionId),
-  );
-}
-
-export function labelIn(sessionId: string, roster: readonly SessionReferenceEntry[]): string {
-  const ref = sessionReference(
-    sessionId,
-    roster.map((entry) => entry.sessionId),
-  );
-  const title = roster.find((entry) => entry.sessionId === sessionId)?.title;
-  return title ? `${ref} (${title})` : ref;
-}
+const catalogError = (cause: unknown) =>
+  new ProjectSessionError({
+    operation: "sessionReferenceCatalog",
+    message: cause instanceof Error ? cause.message : String(cause),
+  });
 
 /** Identity-only roster, not a sidebar catalog. Never open transcripts just to resolve a suffix.
  * The history service merges integration bindings with legacy identities; archived project
@@ -135,22 +123,34 @@ export const discover = Effect.fn("SessionReferences.discover")(
         };
       }),
     ),
-  (effect, _projectPath?: string) =>
-    effect.pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProjectSessionError({
-            operation: "sessionReferenceCatalog",
-            message: cause instanceof Error ? cause.message : String(cause),
-          }),
-      ),
-    ),
+  (effect, _projectPath?: string) => effect.pipe(Effect.mapError(catalogError)),
 );
 
-/** Identity-only consumers discard request-local routing evidence, never transcript content. */
+/**
+ * Every session whose ID an agent can have read, also those that no list shows: attached and
+ * automation sessions, native Side Chats and the sessions behind permanent chats.
+ */
 export const catalog = Effect.fn("SessionReferences.catalog")(function* () {
-  return (yield* discover()).roster;
-});
+  const { roster, familyState } = yield* discover();
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const automations = yield* Effect.serviceOption(AutomationRecords);
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  const unlisted = [
+    ...(familyState.sessionParents ?? []).map((item) => item.sessionId),
+    ...familyState.spawnedSessions.map((item) => item.sessionId),
+    ...(Option.isSome(bindings)
+      ? (yield* bindings.value.list()).map((item) => item.sessionId)
+      : []),
+    ...(Option.isSome(automations)
+      ? automations.value.snapshot().runs.map((run) => run.sessionId)
+      : []),
+    // Without its database a permanent chat cannot run, but other sessions can still be found.
+    ...(Option.isSome(memory)
+      ? yield* memory.value.sourceIds().pipe(Effect.orElseSucceed((): readonly string[] => []))
+      : []),
+  ];
+  return [...roster, ...unlisted.map((sessionId): SessionReferenceEntry => ({ sessionId }))];
+}, Effect.mapError(catalogError));
 
 /** Resolve recorded provenance, never infer an owner from the working directory. */
 const parentTarget = Effect.fn("SessionReferences.parentTarget")(function* (
@@ -244,20 +244,4 @@ export const resolve = Effect.fn("SessionReferences.resolve")(function* (
   const canonical = resolveSessionReference(reference, []);
   if (canonical.ok) return canonical.sessionId;
   return yield* resolveIn(reference, yield* catalog());
-});
-
-/** Only coordination results use the runtime's existing identity roster.
- * Keep other operations independent of discovery, and all tool JSON canonical. */
-export const project = Effect.fn("SessionReferences.project")(function* (
-  value: JsonValue,
-  command?: string,
-  ids?: () => Promise<readonly string[]>,
-) {
-  const roster =
-    ids &&
-    command &&
-    /^(boards\.|sessions\.(create-child|list-family|send-batch|reply)$)/.test(command)
-      ? yield* Effect.tryPromise(() => ids()).pipe(Effect.catch(() => Effect.succeed(undefined)))
-      : undefined;
-  return projectSessionReferences(value, roster);
 });

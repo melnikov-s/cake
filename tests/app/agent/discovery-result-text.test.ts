@@ -7,7 +7,6 @@ import {
   messageReference,
   attachmentLink,
 } from "../../../src/contracts/conversations/message-reference";
-import { projectSessionReferences } from "../../../src/contracts/project-sessions/session-reference";
 import type { JsonValue, JsonObject } from "../../../src/contracts/serialization/json-contract";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
@@ -154,7 +153,7 @@ describe("compact discovery presentation", () => {
           execute: async () => familyResult,
         },
       ],
-      async (value) => projectSessionReferences(value, [root, child]),
+      { expandIds: async (_command, input) => input },
     );
     const result = await available.invoke({ command: "sessions.list-family" }, context);
     expect(result.text).toBe(

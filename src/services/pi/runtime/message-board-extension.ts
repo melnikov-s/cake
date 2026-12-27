@@ -11,7 +11,6 @@ import {
   BoardDescription,
   BoardReadResult,
 } from "../../../contracts/artifacts/message-board";
-import type { SessionReferenceControl } from "../../../contracts/agent/cake-operation-options";
 import { sessionReference } from "../../../contracts/project-sessions/session-reference";
 import type {
   BoardNoticeEntry,
@@ -73,7 +72,7 @@ const textOf = (content: string | readonly { type: string; text?: string }[]) =>
 
 /** Context-only delivery, never steering or a follow-up. Pi owns persistence and execution. */
 export const createMessageBoardExtension =
-  (control: MessageBoardControl, references?: SessionReferenceControl): InlineExtension =>
+  (control: MessageBoardControl): InlineExtension =>
   (pi) => {
     // Persisted descriptions that have not yet reached a request suppress duplicate staging.
     // Reconstructed from Pi's effective context, not abandoned branches or a second history.
@@ -168,14 +167,11 @@ export const createMessageBoardExtension =
         (entry) => !staged.has(`${page.boardId}:${entry.sequence}`),
       );
       if (!pending.length) return;
-      const knownIds = references ? await references.ids(new AbortController().signal) : [];
       const candidates = pending.map((entry): BoardDescription => ({
         ...entry,
-        authorSessionId: sessionReference(entry.authorSessionId, knownIds),
+        authorSessionId: sessionReference(entry.authorSessionId),
         audience:
-          entry.audience === "workgroup"
-            ? "workgroup"
-            : entry.audience.map((id) => sessionReference(id, knownIds)),
+          entry.audience === "workgroup" ? "workgroup" : entry.audience.map(sessionReference),
       }));
       const { entries, content } = digest(page.boardId, candidates, page.hasMore);
       if (!entries.length) return;

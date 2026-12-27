@@ -2,8 +2,8 @@
 
 ## Route directly
 
-projects.list/info returns canonical projectChatId; use it directly for sends/open, even before first visit. A known address needs no source grep, hashing, AGENTS/history inspection or discovery round trip.
-Canonical IDs or discovered unique hex suffixes route; titles do not. Unknown/ambiguous refs fail. Suffixes are at least eight trailing hex characters (UUID hyphens removed); rediscover/extend rather than guess.
+projects.list/info returns projectChatId; use it directly for sends/open, even before first visit. A known address needs no source grep, hashing, AGENTS/history inspection or discovery round trip.
+Results show the last 8 characters of session, to-do and subagent IDs, also in cake:// links. Commands and links take that short form or the full ID; titles do not route. If a short ID matches no item or several, the command fails before doing anything; for several, the error lists the full IDs to choose from. IDs in other formats are shown in full.
 Navigation needs user permission. Send/open receipts do not prove execution or visible pixels; opening does not drain passive FYIs. Offer [title](cake://session/<id>) with the ID from the result when navigation is unavailable.
 
 ## List selectively

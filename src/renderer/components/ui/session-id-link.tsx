@@ -1,6 +1,6 @@
 import { observer } from "r-state-tree/react";
 import { sessionLink } from "../../../contracts/conversations/message-reference";
-import { sessionDisplayId } from "../../lib/session-display-id";
+import { sessionReference } from "../../../contracts/project-sessions/session-reference";
 import { useMarkdownLinkActions } from "../ai-elements/markdown";
 import { Link } from "./link";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
@@ -9,16 +9,13 @@ import { SessionPurposeIndicator } from "./session-purpose-indicator";
  * the session's title when it is known. */
 export const SessionIdLink = observer(function SessionIdLink({
   sessionId,
-  knownSessionIds,
   named = false,
 }: {
   sessionId: string;
   named?: boolean;
-  knownSessionIds?: readonly string[];
 }) {
   const actions = useMarkdownLinkActions();
   const purpose = actions?.sessionPurpose?.(sessionId);
-  const ids = [...(actions?.sessionIds?.() ?? []), ...(knownSessionIds ?? [])];
   return (
     <Link
       // A name in a line of facts reads as text; an ID stands out as a link.
@@ -34,7 +31,7 @@ export const SessionIdLink = observer(function SessionIdLink({
       }
     >
       {purpose && !named && <SessionPurposeIndicator purpose={purpose} className="mr-1" />}
-      {(named && actions?.sessionTitle?.(sessionId)?.trim()) || sessionDisplayId(sessionId, ids)}
+      {(named && actions?.sessionTitle?.(sessionId)?.trim()) || sessionReference(sessionId)}
     </Link>
   );
 });

@@ -223,7 +223,8 @@ export interface MemoryFindings extends Schema.Schema.Type<typeof MemoryFindings
 
 /** Dates are text in the user's time zone, because an agent reads them. */
 export const MemorySubject = Schema.Struct({
-  id: ChatSubjectId,
+  /** A to-do's or a topic's. Agents read that of a to-do in its short form. */
+  id: Schema.String,
   kind: Schema.Literals(["todo", "topic"]),
   title: Schema.String,
   state: Schema.optionalKey(Schema.Literals(["open", "done"])),

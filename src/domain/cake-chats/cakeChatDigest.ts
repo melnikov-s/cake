@@ -31,19 +31,13 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
         (item.coordinatorSessionId ?? CAKE_CHAT_SESSION_ID) === snapshot.sessionId,
     )
     .slice(0, 20);
-  const knownIds = [
-    ...new Set([
-      ...items.map((item) => item.sessionId),
-      ...state.spawnedSessions.map((spawn) => spawn.sessionId),
-    ]),
-  ];
   const reminder = formatSessionDigestReminder({
     lines: items.map((item) => {
       const completion = state.completionInbox?.find((entry) => entry.id === item.id);
       // Release can precede a quiet batch. Keep the report, not a stale review request.
       const released = completion?.kind === "agent-review" && completion.closed;
       return {
-        reference: sessionReference(item.sessionId, knownIds),
+        reference: sessionReference(item.sessionId),
         sessionId: item.sessionId,
         title: item.title,
         status: item.status,

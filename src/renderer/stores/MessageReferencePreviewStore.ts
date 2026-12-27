@@ -11,6 +11,7 @@ import {
   cakeChatSideChatParentId,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { isShortLink } from "../../contracts/agent/agent-ids";
 import { ClientContext } from "./context/ClientContext";
 
 /** A transient exact-source preview, never added to the Conversation or a window snapshot. */
@@ -44,9 +45,32 @@ export class MessageReferencePreviewStore extends Store<{
     if (this.expanded && !this.page && !this.loading) void this.load();
   }
 
-  load() {
-    const target = messageNavigationTarget(this.props.reference!);
+  async load() {
+    const revision = ++this.revision;
+    this.loading = true;
+    this.error = undefined;
+    try {
+      const reference = await this.fullLink(this.props.reference!, this.signal);
+      if (revision !== this.revision || this.signal.aborted) return false;
+      this.reference = reference;
+    } catch (error) {
+      if (revision === this.revision && !this.signal.aborted) {
+        this.error = error instanceof Error ? error.message : String(error);
+        this.loading = false;
+      }
+      return false;
+    }
+    const target = messageNavigationTarget(this.reference);
     return this.open(target.sessionId, target.messageId);
+  }
+
+  /** What the link names, with full IDs. The reader answers with those. */
+  private reference: string | undefined;
+
+  private async fullLink(href: string, signal: AbortSignal) {
+    return isShortLink(href)
+      ? ClientContext.consume(this)!.sessionChats.fullLink({ href }, { signal })
+      : href;
   }
 
   page: MessageReadResult | undefined;
@@ -56,15 +80,14 @@ export class MessageReferencePreviewStore extends Store<{
   private revision = 0;
 
   private async readPage(sessionId: string, entryId: string, offset: number) {
-    const publicRef = parseSubagentLink(this.props.reference ?? "")?.messageId
-      ? this.props.reference
-      : undefined;
+    const reference = this.reference ?? this.props.reference;
+    const publicRef = parseSubagentLink(reference ?? "")?.messageId ? reference : undefined;
     const client = ClientContext.consume(this)!;
     const value = this.props.sharedTodo
       ? await client.projectTodos.focusSource(
           {
             ...this.props.sharedTodo,
-            ref: this.props.reference ?? messageReference(sessionId, entryId),
+            ref: reference ?? messageReference(sessionId, entryId),
             offset,
           },
           { signal: this.signal },
@@ -112,7 +135,7 @@ export class MessageReferencePreviewStore extends Store<{
 
   loadAttachmentImage = async (reference: string, signal: AbortSignal) => {
     if (this.props.sharedTodo) throw new Error("Open the original to view its attachments");
-    const target = parseSessionLink(reference);
+    const target = parseSessionLink(await this.fullLink(reference, signal));
     const sessionId = this.page?.message.sessionId;
     if (!sessionId || target?.sessionId !== sessionId || !target.attachmentId)
       throw new Error("Image attachment must belong to the original session");

@@ -433,6 +433,25 @@ export const lookup = Effect.fn("ProjectTodos.lookup")(function* (
   return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
 });
 
+/** Open and done to-dos of every list whose ID ends with these 8 characters. */
+export const todoIdsEndingWith = Effect.fn("ProjectTodos.idsEndingWith")(function* (
+  suffix: string,
+) {
+  const { snapshot, todoArchive } = yield* ApplicationState;
+  const ids: string[] = [];
+  for (const { scope, todos } of todoLists(snapshot())) {
+    if (!todos) continue;
+    for (const { id } of todos.items) if (id.endsWith(suffix)) ids.push(id);
+    if (todoArchive && todos.archiveRevision)
+      ids.push(
+        ...(yield* todoArchive
+          .idsEndingWith({ scope, revision: todos.archiveRevision }, suffix)
+          .pipe(mapError)),
+      );
+  }
+  return ids;
+});
+
 export const related = Effect.fn("ProjectTodos.related")(function* (
   scope: string,
   keys: readonly string[],

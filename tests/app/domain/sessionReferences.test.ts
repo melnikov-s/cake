@@ -2,18 +2,14 @@ import { it } from "@effect/vitest";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import {
-  CAKE_CHAT_REFERENCE,
-  CAKE_CHAT_SESSION_ID,
-} from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import {
   catalog,
   discover,
-  project,
   resolve,
   resolveIn,
 } from "../../../src/domain/project-sessions/sessionReferences";
+import { expand } from "../../../src/domain/project-sessions/agentIds";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
@@ -134,7 +130,7 @@ it.effect(
   "cheap operation results do not repeatedly discover global archives or directories",
   () => {
     const f = fixture();
-    // The inactive session is not in this result, but collides with active's short suffix.
+    // The inactive session has the same last characters. Looking for it here would cost a scan.
     const value = {
       todo: {
         id: "task",
@@ -154,7 +150,10 @@ it.effect(
           execute,
         },
       ],
-      (value) => Effect.runPromise(project(value).pipe(Effect.provide(f.layer))),
+      {
+        expandIds: (command, input) =>
+          Effect.runPromise(expand(command, input).pipe(Effect.provide(f.layer))),
+      },
     );
     return Effect.gen(function* () {
       for (let index = 0; index < 20; index++) {
@@ -165,7 +164,8 @@ it.effect(
           ),
         );
         expect(result.details).toMatchObject({ result: value });
-        expect(result.text).toContain(active);
+        expect(result.text).toContain("12345678");
+        expect(result.text).not.toContain(active);
       }
       expect(execute).toHaveBeenCalledTimes(20);
       expect(f.resolvedProjects).not.toHaveBeenCalled();
@@ -174,7 +174,7 @@ it.effect(
   },
 );
 
-it.effect("resolves and projects identities without title catalogs or runtime acquisition", () => {
+it.effect("resolves identities without title catalogs or runtime acquisition", () => {
   const f = fixture();
   return Effect.gen(function* () {
     const entries = yield* catalog();
@@ -196,11 +196,6 @@ it.effect("resolves and projects identities without title catalogs or runtime ac
     expect(yield* resolve("112345678")).toBe(active);
     expect(yield* resolve("87654321")).toBe(retired);
     expect(yield* resolve("deadbeef")).toBe(resolvedInPlace);
-    expect(yield* project({ sessionId: active, childSessionId: inactive, text: active })).toEqual({
-      sessionId: active,
-      childSessionId: inactive,
-      text: active,
-    });
     expect(yield* Effect.flip(resolve("12345678"))).toMatchObject({
       message: expect.stringContaining("Ambiguous"),
     });
@@ -279,43 +274,6 @@ it.effect("canonicalUuidResolutionDoesNotEnumerateRoster", () => {
   }).pipe(Effect.provide(f.layer));
 });
 
-it.effect("general projection retains round-trippable identities even when discovery fails", () => {
-  const f = fixture();
-  f.fail();
-  const sessionIds = [
-    active,
-    inactive, // Collides with active's eight-character suffix.
-    retired,
-    resolvedInPlace,
-    parent,
-    projectChatSessionId("/project"),
-    CAKE_CHAT_SESSION_ID,
-  ];
-  return Effect.gen(function* () {
-    const value = {
-      sessionIds,
-      parentSessionId: parent,
-      audience: [active, CAKE_CHAT_SESSION_ID],
-      text: CAKE_CHAT_SESSION_ID,
-      messageId: active,
-    };
-    const projected = yield* project(value);
-    expect(projected).toEqual({
-      ...value,
-      sessionIds: [...sessionIds.slice(0, -1), CAKE_CHAT_REFERENCE],
-      audience: [active, CAKE_CHAT_REFERENCE],
-    });
-    expect(value.sessionIds.at(-1)).toBe(CAKE_CHAT_SESSION_ID);
-    const output = Schema.decodeUnknownSync(
-      Schema.Struct({ sessionIds: Schema.Array(Schema.String) }),
-    )(projected);
-    for (const [index, reference] of output.sessionIds.entries())
-      expect(yield* resolve(reference)).toBe(sessionIds[index]);
-    expect(f.resolvedProjects).not.toHaveBeenCalled();
-    expect(f.sessionIds).not.toHaveBeenCalled();
-  }).pipe(Effect.provide(f.layer));
-});
-
 it.effect("suffixFromAuthorizedRosterResolvesWithoutEnumeration", () => {
   const f = fixture();
   f.fail();
@@ -341,37 +299,5 @@ it.effect("suffixAmbiguityStillRejected", () => {
       message: expect.stringContaining("Ambiguous"),
     });
     expect(f.sessionIds).toHaveBeenCalledTimes(2);
-  }).pipe(Effect.provide(f.layer));
-});
-
-it.effect("app.state retains canonical pane identities without any global roster I/O", () => {
-  const f = fixture();
-  f.fail();
-  return Effect.gen(function* () {
-    const value = {
-      ok: true,
-      command: "app.state",
-      state: {
-        selection: { kind: "project-session", sessionId: active },
-        focusedConversation: { workspace: "project-sessions", sessionId: active },
-        workspaceView: {
-          kind: "browser",
-          sessionId: active,
-          status: "ready",
-          url: "https://example.com/",
-        },
-      },
-    };
-    expect(yield* project(value)).toEqual(value);
-    expect(f.sessionIds).not.toHaveBeenCalled();
-  }).pipe(Effect.provide(f.layer));
-});
-
-it.effect("does not scan the roster for results containing no session identities", () => {
-  const f = fixture();
-  return Effect.gen(function* () {
-    const value = { text: active, messageId: active };
-    expect(yield* project(value)).toEqual(value);
-    expect(f.sessionIds).not.toHaveBeenCalled();
   }).pipe(Effect.provide(f.layer));
 });

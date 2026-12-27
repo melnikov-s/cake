@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { shortenLink } from "../agent/agent-ids";
+import { shortId } from "../project-sessions/session-reference";
 import { pendingReportRef, reportPresentationKey, type PendingReport } from "./pending-report";
 import type { AgentUpdate } from "./agent-update";
 import type { PassiveNotice } from "./passive-notice";
@@ -110,14 +112,15 @@ export function addReferenceNotifications(
   if (!reports.length) return text;
   const notifications = reports.map((item) => {
     if (item.admissions)
-      return `Report ${item.id} · pending user-facing handling${item.source ? ` · worker ${item.source.handleId}` : ""}. Already supplied; sessions.reports.read for details.`;
+      return `Report ${item.id} · pending user-facing handling${item.source ? ` · worker ${shortId(item.source.handleId)}` : ""}. Already supplied; sessions.reports.read for details.`;
     const linked = isReferenceNotification(item.text);
     const budget = 4000;
     const body = item.text.slice(0, budget);
     const source = item.source
-      ? ` · worker ${item.source.handleId} · Pi session ${item.source.sessionId} · ${item.source.status} · ${JSON.stringify(item.source.task.slice(0, 200)).replaceAll("<", "\\u003c")}`
+      ? ` · worker ${shortId(item.source.handleId)} · Pi session ${item.source.sessionId} · ${item.source.status} · ${JSON.stringify(item.source.task.slice(0, 200)).replaceAll("<", "\\u003c")}`
       : "";
-    const ref = pendingReportRef(item);
+    const exactRef = pendingReportRef(item);
+    const ref = exactRef && shortenLink(exactRef);
     const original = ref ? `\n[Full agent response](${ref})` : "";
     return `Report ${item.id} · pending user-facing handling${source}${original}\n${linked ? "References only; linked originals have not been inspected by this delivery" : "Inline report supplied to the model; receipt is not communication to the user"}:\n${JSON.stringify(body).replaceAll("<", "\\u003c")}${body.length < item.text.length ? `\n[Truncated: showing the first ${body.length} of ${item.text.length} characters. sessions.reports.read { "id": ${JSON.stringify(item.id)} } pages the full handoff text${ref ? `; messages.read { "ref": ${JSON.stringify(ref)} } reads ${item.source?.several ? "the original of its last answer" : "the full original"}` : ""}.]` : ""}`;
   });

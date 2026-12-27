@@ -96,7 +96,6 @@ export function createCakeChatWorktreeOperations(
       ],
       inputSchema: Schema.Struct({ sessionId: sessionIdSchema }),
       outputSchema: WorktreeMergeAndResolveReport,
-      canonicalSessionIds: true,
       examples: [{ input: { sessionId: "1a2b3c4d" } }],
       result:
         "Structured landing and lifecycle receipt with outcome, landed, resolved, operationId, sessionId, workingDirectory, phase, landedCommit, resolutionError, resolvedSessionIds, cleanupFailures and nextStep.",

@@ -22,6 +22,7 @@ import { ClientContext } from "./context/ClientContext";
 import { ChatStore } from "./ChatStore";
 import { queuedPrompts } from "../lib/queued-prompts";
 import { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
+import { knownIds } from "../../contracts/project-sessions/session-reference";
 import { SubagentHandleId } from "../../contracts/subagents/subagent-data";
 import type { SideChatModel } from "./SideChatStore";
 
@@ -99,7 +100,10 @@ export class SubagentActivityStore extends Store<{
   get runs(): SubagentRun[] {
     const { model } = this.props;
     const runs = new Map<string, SubagentRun>();
+    const fullHandle = knownIds(model.metadata.map((activity) => activity.handleId));
     for (const run of this.historicalRuns) {
+      // The catalog has this worker, whose ID the transcript may show in its short form.
+      if (run.handleId && fullHandle(run.handleId) !== run.handleId) continue;
       // Parent reports establish navigation/labels, never a substitute transcript.
       runs.set(run.key, run.handleId && !run.failurePhase ? unmappedRun(run, model) : run);
     }
@@ -142,6 +146,11 @@ export class SubagentActivityStore extends Store<{
   @computed
   private get runsByKey(): ReadonlyMap<string, SubagentRun> {
     return new Map(this.runs.map((run) => [run.key, run]));
+  }
+
+  @computed
+  private get fullHandle() {
+    return knownIds(this.runs.flatMap((run) => run.handleId ?? []));
   }
 
   @computed
@@ -240,7 +249,7 @@ export class SubagentActivityStore extends Store<{
     if (toolOperationName(part) === "subagents.parallel")
       return this.runs.filter((run) => run.anchorPartId === anchorPartId);
     const handleId = subagentHandleFromTool(part) ?? subagentHandleFromTool(startPart);
-    const run = handleId ? this.run(handleId) : undefined;
+    const run = handleId ? this.run(this.fullHandle(handleId)) : undefined;
     return run ? [run] : this.runs.filter((candidate) => candidate.anchorPartId === anchorPartId);
   }
 

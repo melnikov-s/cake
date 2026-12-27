@@ -17,7 +17,10 @@ import {
   isProjectChatSessionId,
   isCakeChatSideChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { resolveSessionLinkReference } from "../../contracts/project-sessions/session-reference";
+import { isShortLink } from "../../contracts/agent/agent-ids";
+import { parseCakeLink, todoLink } from "../../contracts/conversations/cake-link";
+import { sessionLink } from "../../contracts/conversations/message-reference";
+import { subagentLink } from "../../contracts/subagents/subagent-reference";
 import {
   decodeArtifactLineageId,
   decodeArtifactRevisionNumber,
@@ -28,6 +31,7 @@ import type { ArtifactMenuStore } from "./ArtifactMenuStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import type { NewSessionStore } from "./NewSessionStore";
 import { ProjectSessionNavigationContext } from "./context/ProjectSessionNavigationContext";
+import { ClientContext } from "./context/ClientContext";
 import { SessionPresentationContext } from "./context/SessionPresentationContext";
 import { CommandPaneContext } from "./context/CommandPaneContext";
 import { SessionContinuationContext } from "./context/SessionContinuationContext";
@@ -325,21 +329,22 @@ export class NavigationStore extends Store<{
 
   private sessionLinkRevision = 0;
 
-  /** Opens either kind of Cake Session addressed by a Markdown session link.
-   * Short references resolve against the same roster as agent session targeting. */
+  /** Where a link leads. Only the backend knows every item, so it looks up short IDs, also those
+   * that this window could match: another item may end the same way. */
+  private async linkTarget(href: string) {
+    const full = isShortLink(href)
+      ? await ClientContext.consume(this)!.sessionChats.fullLink({ href }, { signal: this.signal })
+      : href;
+    return parseCakeLink(full);
+  }
+
+  /** Opens either kind of Cake Session addressed by a Markdown session link. */
   async openSessionLink(reference: string, messageId?: string, attachmentId?: string) {
     const revision = ++this.sessionLinkRevision;
-    const resolved = resolveSessionLinkReference(reference, [
-      ...this.props.catalog.sessions.map((session) => session.sessionId),
-      ...this.props.cakeChat().summaries.map((session) => session.sessionId),
-      ...this.props.discussionNavigation().sessionIds,
-      ...this.props
-        .automationSessions()
-        .catalog.unresolvedSessions.map((session) => session.sessionId),
-      ...this.props.automationSessions().identities.map((identity) => identity.sessionId),
-    ]);
-    if (!resolved.ok) throw new Error(resolved.error);
-    const { sessionId } = resolved;
+    const linked = await this.linkTarget(sessionLink(reference));
+    // The user went elsewhere during the lookup.
+    if (this.signal.aborted || this.sessionLinkRevision !== revision) return;
+    const sessionId = linked?.type === "session" ? linked.sessionId : reference;
     const discussions = this.props.discussionNavigation();
     const discussionTarget = discussions.targetForSession(sessionId);
     if (discussionTarget && !attachmentId) {
@@ -462,14 +467,14 @@ export class NavigationStore extends Store<{
   }
 
   /** Inspect the public worker in its parent; never navigate to its private Pi session. */
-  async openSubagentLink(parentReference: string, handleId: string, messageId?: string) {
-    const resolved = resolveSessionLinkReference(parentReference, [
-      ...this.props.catalog.sessions.map((session) => session.sessionId),
-      ...this.props.cakeChat().summaries.map((session) => session.sessionId),
-      ...this.props.discussionNavigation().sessionIds,
-    ]);
-    if (!resolved.ok) throw new Error(resolved.error);
-    const parentSessionId = resolved.sessionId;
+  async openSubagentLink(parentReference: string, handleReference: string, messageId?: string) {
+    const revision = ++this.sessionLinkRevision;
+    const linked = await this.linkTarget(subagentLink(parentReference, handleReference));
+    if (this.signal.aborted || this.sessionLinkRevision !== revision) return;
+    const { parentSessionId, handleId } =
+      linked?.type === "subagent"
+        ? linked
+        : { parentSessionId: parentReference, handleId: handleReference };
     const discussions = this.props.discussionNavigation();
     if (discussions.sessionIds.includes(parentSessionId)) {
       this.messageReferencePreview.close();
@@ -650,8 +655,10 @@ export class NavigationStore extends Store<{
   }
 
   /** A to-do link names no list. It opens where a click on that to-do's row would. */
-  async openTodoLink(todoId: string) {
+  async openTodoLink(reference: string) {
     const revision = ++this.sessionLinkRevision;
+    const linked = await this.linkTarget(todoLink(reference));
+    const todoId = linked?.type === "todo" ? linked.todoId : reference;
     const home = this.props.cakeChat().registry.load(CAKE_CHAT_SESSION_ID);
     const found = await home.todos.find(todoId);
     // The user went elsewhere during the lookup.

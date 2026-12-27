@@ -1,4 +1,5 @@
 import { Option, Schema } from "effect";
+import { isShortId } from "../project-sessions/session-reference";
 
 /** Public worker identity. A private Pi session ID is never a navigation target. */
 export const SubagentReference = Schema.Struct({
@@ -13,6 +14,15 @@ export const SubagentReference = Schema.Struct({
   ),
 });
 export interface SubagentReference extends Schema.Schema.Type<typeof SubagentReference> {}
+
+/** What a link says. Its IDs can be short, so look them up before you compare or store them. */
+const SubagentLink = Schema.Struct({
+  ...SubagentReference.fields,
+  handleId: Schema.Union([
+    SubagentReference.fields.handleId,
+    Schema.String.check(Schema.makeFilter(isShortId)),
+  ]),
+});
 
 export function subagentLink(
   parentSessionId: string,
@@ -39,7 +49,7 @@ export function parseSubagentLink(reference: string): SubagentReference | undefi
     if (url.searchParams.getAll("message").length > 1) return;
     const segments = url.pathname.slice(1).split("/");
     if (segments.length !== 2) return;
-    const parsed = Schema.decodeUnknownOption(SubagentReference)({
+    const parsed = Schema.decodeUnknownOption(SubagentLink)({
       parentSessionId: decodeURIComponent(segments[0]!),
       handleId: decodeURIComponent(segments[1]!),
       ...(url.searchParams.has("message") ? { messageId: url.searchParams.get("message") } : null),

@@ -205,6 +205,7 @@ const deliveries = {
   "sessionChats.compact": "action",
   "sessionChats.editMessage": "message",
   "sessionChats.followUp": "message",
+  "sessionChats.fullLink": "read",
   "sessionChats.history": "read",
   "sessionChats.inspect": "read",
   "sessionChats.listQueuedMessages": "read",

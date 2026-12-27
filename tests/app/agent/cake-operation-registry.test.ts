@@ -122,12 +122,10 @@ describe("Cake operation registry", () => {
     }
   });
 
-  it("measures execution and projection separately until result availability without leaking content", async () => {
+  it("measures execution until result availability without leaking content", async () => {
     let now = 0;
     const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const projecting = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
     const operations = new CakeOperationRegistry(
       registry(
         vi.fn(async () => {
@@ -135,21 +133,12 @@ describe("Cake operation registry", () => {
           return { status: "PRIVATE_RESULT" };
         }),
       ).definitions(),
-      async (value) => {
-        projecting.resolve();
-        await release.promise;
-        now += 300;
-        return value;
-      },
     );
     try {
       const result = operations.invoke(
         { command: "context.compact", input: { instructions: "PRIVATE_INPUT" } },
         context(),
       );
-      await projecting.promise;
-      expect(warning).not.toHaveBeenCalled();
-      release.resolve();
       expect((await result).structuredContent).toMatchObject({
         result: { status: "PRIVATE_RESULT" },
       });
@@ -158,13 +147,12 @@ describe("Cake operation registry", () => {
         call: expect.stringMatching(/^[0-9a-f]{16}$/),
         completed: true,
         phase: "format",
-        phasesMs: { input: 0, execute: 1_200, validate: 0, project: 300, format: 0 },
-        totalMs: 1_500,
+        phasesMs: { input: 0, execute: 1_200, validate: 0, format: 0 },
+        totalMs: 1_200,
       });
       expect(JSON.stringify(warning.mock.calls)).not.toContain("PRIVATE");
       expect(JSON.stringify(warning.mock.calls)).not.toContain("call-1");
     } finally {
-      release.resolve();
       clock.mockRestore();
       warning.mockRestore();
     }

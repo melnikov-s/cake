@@ -31,8 +31,7 @@ function duration(ms: number) {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
-/** Compact text keeps canonical routing IDs: a follow-up must not rediscover the global
- * identity universe just to expand a display suffix. Exact facts stay in sessions.info. */
+/** Compact text. Exact facts stay in sessions.info. */
 export function sessionRoster(
   rows: readonly RosterRow[],
   page: { readonly total: number; readonly nextOffset: number | null },

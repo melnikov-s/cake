@@ -25,7 +25,6 @@ export const createSessionReadOperations = (
     ],
     inputSchema: SessionRead,
     outputSchema: SessionReadResult,
-    canonicalSessionIds: true,
     truncateResultText: false,
     examples: [
       { input: { sessionId: "target-session-id", last: 10 } },

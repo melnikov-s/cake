@@ -6,6 +6,11 @@ import { StoreProvider } from "r-state-tree/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import {
+  parseSessionLink,
+  sessionLink,
+} from "../../../src/contracts/conversations/message-reference";
+import { resolveSessionLinkReference } from "../../../src/contracts/project-sessions/session-reference";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { App } from "../../../src/renderer/components/app";
@@ -48,12 +53,14 @@ function renderNavigation(
   navigationSessions = sessions,
   lookup?: Client["projectSessions"]["lookup"],
   projectChats = false,
+  fullLink?: Client["sessionChats"]["fullLink"],
 ) {
   const fixture = createRendererStoreFixture({
     projects,
     sessions: navigationSessions,
     client: {
       projectSessions: { open, ...(lookup ? { lookup } : null) },
+      ...(fullLink ? { sessionChats: { fullLink } } : null),
       cakeChats: { open: async () => undefined },
       electron: { chooseProject: async () => "/beta" },
       workspaces: {
@@ -328,7 +335,7 @@ describe("Project navigation workflow", () => {
       expect(open).toHaveBeenCalledTimes(1);
     },
   );
-  it("opens short-reference session links through the catalog and rejects unknown or ambiguous references", async () => {
+  it("opens the session that the backend finds for a short link, and nothing if it finds none or several", async () => {
     const left = sessionSummary({
       sessionId: "01957936-0000-7000-8000-000112345678",
       title: "Left",
@@ -340,7 +347,15 @@ describe("Project navigation workflow", () => {
       projectPath: "/gamma",
     });
     const open = vi.fn<Client["projectSessions"]["open"]>(async () => undefined);
-    using fixture = renderNavigation(open, [...sessions, left, right]);
+    const lookup = vi.fn<Client["sessionChats"]["fullLink"]>(async ({ href }) => {
+      const found = resolveSessionLinkReference(parseSessionLink(href)!.sessionId, [
+        left.sessionId,
+        right.sessionId,
+      ]);
+      if (!found.ok) throw new Error(found.error);
+      return sessionLink(found.sessionId);
+    });
+    using fixture = renderNavigation(open, [...sessions, left, right], undefined, false, lookup);
     await fixture.hydrate(left.sessionId);
     await fixture.hydrate(right.sessionId);
     for (const reference of ["12345678"])
@@ -359,10 +374,12 @@ describe("Project navigation workflow", () => {
       await fixture.root.navigationStore.openSessionLink("212345678");
     });
     expect(fixture.root.projectWorkbenchStore.activeSessionId).toBe(right.sessionId);
+    lookup.mockClear();
     await act(async () => {
       await fixture.root.navigationStore.openSessionLink(left.sessionId);
     });
     expect(fixture.root.projectWorkbenchStore.activeSessionId).toBe(left.sessionId);
+    expect(lookup).not.toHaveBeenCalled();
   });
   it("cycles working sessions across projects in both directions, wraps, and skips sessions as they finish", async () => {
     const navigationSessions = [

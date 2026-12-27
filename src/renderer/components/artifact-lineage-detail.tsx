@@ -346,10 +346,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
                           : isProjectChatSessionId(link.target.sessionId)
                             ? "Project Chat"
                             : (sessions.find(link.target.sessionId)?.title ?? (
-                                <SessionIdLink
-                                  sessionId={link.target.sessionId}
-                                  knownSessionIds={sessions.authoritativeSessionIds}
-                                />
+                                <SessionIdLink sessionId={link.target.sessionId} />
                               ))}
                     </strong>
                     <span className="shrink-0 text-xs text-muted-foreground">

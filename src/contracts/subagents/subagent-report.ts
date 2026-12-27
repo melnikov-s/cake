@@ -2,6 +2,7 @@ import { Option, Schema } from "effect";
 import { uiPartSchema } from "../conversations/session-contract";
 import { jsonValueSchema, type JsonValue } from "../serialization/json-contract";
 import { SubagentResult } from "./subagent-data";
+import { shortenLink } from "../agent/agent-ids";
 import { subagentLink } from "./subagent-reference";
 
 /** Exact final assistant text only; child tool output is never a parent report. Absent if the
@@ -120,7 +121,7 @@ export function withAnswerRefs<A extends Pick<SubagentResult, "parts" | "earlier
 /** Truncation is never silent: it names what was shown, the total, and where the rest lives. */
 function truncationNotice(shown: number, total: number, ref?: string): string {
   return ref
-    ? `[Truncated: showing the first ${shown} of ${total} characters. Read the full text with messages.read { "ref": "${ref}" }; pass nextOffset as offset for each next page.]`
+    ? `[Truncated: showing the first ${shown} of ${total} characters. Read the full text with messages.read { "ref": "${shortenLink(ref)}" }; pass nextOffset as offset for each next page.]`
     : `[Truncated: showing the first ${shown} of ${total} characters. No retrievable original was recorded for the rest.]`;
 }
 
@@ -134,7 +135,7 @@ export function boundedReportText(text: string, limit: number, ref?: string): st
 /** One answer in the parent's model context, with the link to its full text. */
 function inlineReport(text: string, ref?: string): string {
   const limit = ref ? SUBAGENT_REPORT_INLINE_LIMIT : SUBAGENT_REPORT_UNREFERENCED_LIMIT;
-  return `${boundedReportText(text, limit, ref)}${ref ? `\n\n[Full agent response](${ref})` : ""}`;
+  return `${boundedReportText(text, limit, ref)}${ref ? `\n\n[Full agent response](${shortenLink(ref)})` : ""}`;
 }
 
 /** Formats the parent-facing report without copying verbose child tool activity into model context.

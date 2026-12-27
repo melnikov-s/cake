@@ -15,6 +15,7 @@ import { invoke } from "../../src/domain/application/agentControl";
 import { createMessageBoardOperations } from "../../src/domain/artifacts/cake-message-board-operations";
 import * as boards from "../../src/domain/artifacts/messageBoards";
 import * as metadata from "../../src/domain/project-sessions/projectSessionMetadata";
+import * as agentIds from "../../src/domain/project-sessions/agentIds";
 import * as references from "../../src/domain/project-sessions/sessionReferences";
 import { createProjectTodoOperations } from "../../src/domain/projects/project-todo-operations";
 import * as todoControls from "../../src/domain/projects/projectTodoAssociations";
@@ -406,19 +407,10 @@ try {
           recordIntake: refuse,
         }),
       ],
-      (value, _signal, command) =>
-        timedPromise("projectResult", () =>
-          runtime.runPromise(
-            // Each sample discovers again, like the first append of each minute in Cake.
-            references.project(value, command, () =>
-              runtime.runPromise(
-                references
-                  .catalog()
-                  .pipe(Effect.map((roster) => roster.map((entry) => entry.sessionId))),
-              ),
-            ),
-          ),
-        ),
+      {
+        expandIds: (command, input) =>
+          timedPromise("expandIds", () => runtime.runPromise(agentIds.expand(command, input))),
+      },
     );
     const call = async (command: string, input: object, toolCallId: string) =>
       (

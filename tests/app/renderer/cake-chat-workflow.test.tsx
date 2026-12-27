@@ -17,6 +17,7 @@ import type { Client } from "../../../src/renderer/client/Client";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { researchOrigin, researchMarkdown } from "../../fixtures/subagent-report";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { historicalSubagentRuns } from "../../../src/utils/subagent-runs";
 
 const Surface = observer(function Surface({ root }: { root: RootStore }) {
@@ -256,6 +257,16 @@ it("shows a rejected start's actual error without creating a worker chat, and ke
   const released = historicalSubagentRuns([start, result, closed])[0]!;
   expect(released.status).toBe("complete");
   expect(released.released).toBe(true);
+  // The calls and their text show the last 8 characters. Cake's report has the full ID.
+  const shortHandle = shortId(researchOrigin.handleId);
+  expect(shortHandle).toHaveLength(8);
+  expect(
+    historicalSubagentRuns([
+      { ...start, output: JSON.stringify({ handleId: shortHandle, status: "queued" }) },
+      result,
+      { ...closed, input: JSON.stringify({ handleId: shortHandle }) },
+    ]),
+  ).toEqual([released]);
   act(() => {
     fixture.root.cakeChatCollectionStore.pendingSessions.markMaterialized(CAKE_CHAT_SESSION_ID);
     applyConversationSnapshot(chat.model, {

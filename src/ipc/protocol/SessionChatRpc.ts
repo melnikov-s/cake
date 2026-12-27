@@ -159,6 +159,12 @@ export const SessionChatRpc = RpcGroup.make(
     success: AttachmentDisplayContent,
     error: SessionChatError,
   }),
+  /** A Cake link that has short IDs, with full ones. Only the backend knows every session. */
+  Rpc.make("sessionChats.fullLink", {
+    payload: { href: Schema.String.check(Schema.isMaxLength(4_096)) },
+    success: Schema.String,
+    error: SessionChatError,
+  }),
   Rpc.make("sessionChats.inspect", {
     payload: { ...SessionChatTarget.fields, ...SessionInspectionQuery.fields },
     success: jsonValueSchema,

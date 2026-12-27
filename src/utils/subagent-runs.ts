@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import { ResolvedAgentModel as resolvedAgentModelSchema } from "../contracts/subagents/subagent-data";
+import { isShortId, knownIds } from "../contracts/project-sessions/session-reference";
 import { toolOperationName } from "./cake-tool";
 import {
   sessionUsageSchema,
@@ -8,8 +9,13 @@ import {
 } from "../contracts/conversations/session-contract";
 
 const statusSchema = Schema.Literals(["queued", "running", "complete", "error", "aborted"]);
+/** In a tool call or its text the ID can be short. Cake's own reports have the full one. */
+export const SubagentHandle = Schema.Union([
+  Schema.String.check(Schema.isUUID()),
+  Schema.String.check(Schema.makeFilter(isShortId)),
+]);
 const runPayloadFields = {
-  handleId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+  handleId: Schema.optionalKey(SubagentHandle),
   task: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(statusSchema),
   resolvedModel: Schema.optionalKey(resolvedAgentModelSchema),
@@ -80,12 +86,14 @@ function settledStatus(payloadStatus: RunPayload["status"], partState: ToolPart[
 
 function runFromPayload(
   value: RunPayload,
+  fullHandle: (handleId: string) => string,
   anchorPartId: string,
   partState: ToolPart["state"],
   fallback?: RunPayload,
   index = 0,
 ): SubagentRun {
-  const handleId = value.handleId ?? fallback?.handleId;
+  const named = value.handleId ?? fallback?.handleId;
+  const handleId = named === undefined ? undefined : fullHandle(named);
   return {
     key: handleId ?? `${anchorPartId}:${index}`,
     anchorPartId,
@@ -108,6 +116,18 @@ function runFromPayload(
 export function historicalSubagentRuns(parts: readonly UiPart[]) {
   const runs = new Map<string, SubagentRun>();
   const startByHandle = new Map<string, { part: ToolPart; request?: Payload; output?: Payload }>();
+  const calls = new Map<UiPart, { request?: Payload; output?: Payload }>();
+  const handles: string[] = [];
+  for (const part of parts) {
+    if (part.kind === "text" && part.subagentReport) handles.push(part.subagentReport.handleId);
+    if (part.kind !== "tool" || !toolOperationName(part)?.startsWith("subagents.")) continue;
+    const call = { request: payload(part.input), output: payload(part.output) };
+    calls.set(part, call);
+    for (const value of [call.request, call.output])
+      for (const run of [value, value?.latest, ...(value?.results ?? [])])
+        if (run?.handleId) handles.push(run.handleId);
+  }
+  const fullHandle = knownIds(handles);
 
   for (const part of parts) {
     if (part.kind === "text" && part.subagentReport) {
@@ -120,21 +140,18 @@ export function historicalSubagentRuns(parts: readonly UiPart[]) {
     }
     if (part.kind !== "tool") continue;
     const operation = toolOperationName(part);
+    const { request, output } = calls.get(part) ?? {};
     if (operation === "subagents.run") {
-      const request = payload(part.input);
-      const output = payload(part.output);
       const source = output ?? request;
       if (!source) continue;
-      const run = runFromPayload(source, part.id, part.state, request);
+      const run = runFromPayload(source, fullHandle, part.id, part.state, request);
       runs.set(run.key, run);
       continue;
     }
     if (operation === "subagents.start") {
-      const request = payload(part.input);
-      const output = payload(part.output);
       const source = output ?? request;
       if (!source) continue;
-      const run = runFromPayload(source, part.id, part.state, request);
+      const run = runFromPayload(source, fullHandle, part.id, part.state, request);
       if (
         run.handleId &&
         part.state === "success" &&
@@ -156,30 +173,40 @@ export function historicalSubagentRuns(parts: readonly UiPart[]) {
       continue;
     }
     if (operation === "subagents.wait" || operation === "subagents.completion") {
-      const input = payload(part.input);
-      const output = payload(part.output);
-      const handleId = output?.handleId ?? input?.handleId;
-      if (!handleId || !output) continue;
+      const named = output?.handleId ?? request?.handleId;
+      if (!named || !output) continue;
+      const handleId = fullHandle(named);
       const start = startByHandle.get(handleId);
       const fallback = start?.request ?? start?.output;
-      const run = runFromPayload(output, start?.part.id ?? part.id, part.state, fallback);
+      const run = runFromPayload(
+        output,
+        fullHandle,
+        start?.part.id ?? part.id,
+        part.state,
+        fallback,
+      );
       runs.set(run.key, run);
       continue;
     }
     if (operation === "subagents.close") {
-      const handleId = payload(part.input)?.handleId;
-      const run = handleId ? runs.get(handleId) : undefined;
+      const handleId = request?.handleId;
+      const run = handleId ? runs.get(fullHandle(handleId)) : undefined;
       if (run && part.state === "success") run.released = true;
       continue;
     }
     if (operation === "subagents.parallel") {
-      const request = payload(part.input);
-      const output = payload(part.output);
       const results = output?.results ?? (output?.latest ? [output.latest] : []);
       const requestedTasks = request?.tasks ?? [];
       const sources = results.length > 0 ? results : requestedTasks;
       sources.forEach((source, index) => {
-        const run = runFromPayload(source, part.id, part.state, requestedTasks[index], index);
+        const run = runFromPayload(
+          source,
+          fullHandle,
+          part.id,
+          part.state,
+          requestedTasks[index],
+          index,
+        );
         runs.set(run.key, run);
       });
     }

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { build } from "esbuild";
 
-// Bounded, provider-free reference resolution/projection workload. No live Cake data is touched.
+// Bounded, provider-free workload that looks up short session IDs. No live Cake data is touched.
 // The baseline overrides only the roster domain module, keeping the adapter/dependencies identical.
 // Usage: pnpm measure:session-references [--baseline-ref REV] [--history 0|32|128] [--profile]
 const root = fileURLToPath(new URL("../", import.meta.url));

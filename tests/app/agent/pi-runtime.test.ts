@@ -198,8 +198,7 @@ describe("Pi 1.0.0 foundation contract", () => {
             resolved.push(reference);
             return "prematurely-resolved";
           },
-          project: async (value) => value,
-          ids: async () => [],
+          expandIds: async (_command, input) => input,
         },
         currentSessionControl: {
           resolved: () => false,

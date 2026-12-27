@@ -1,25 +1,23 @@
-import { Schema } from "effect";
-import { jsonObjectSchema, type JsonValue } from "../serialization/json-contract";
 import {
   CAKE_CHAT_REFERENCE,
   CAKE_CHAT_SESSION_ID,
   isCakeChatSideChatId,
+  isProjectChatSessionId,
 } from "../cake-chats/cake-chat-identity";
 
 export const sessionParentGuidance =
   'sessionId: "parent" resolves recorded provenance at admission: Side Chat → originating conversation; family child → immediate parent; independent task → recorded creator. Permanent chats and legacy sessions without provenance require an explicit target. sessions.send omission means parent; other operations retain their own defaults and permission checks.';
 
 export const sessionTargetDescription =
-  "Project Session ID or suffix, native Side Chat ID, cake-chat, project-chat:<hash>, or parent (the caller's recorded parent).";
+  "Project Session ID or its last 8 characters, native Side Chat ID, cake-chat, project-chat:<hash>, or parent (the caller's recorded parent).";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const shortReference = /^([0-9a-f]{8,64})$/i;
-const hex = (id: string) => id.replaceAll("-", "").toLowerCase();
-const referenceHex = (id: string) =>
-  uuid.test(id) ? hex(id) : /^project-chat:([0-9a-f]{64})$/i.exec(id)?.[1]?.toLowerCase();
+const projectChat = /^project-chat:([0-9a-f]{64})$/i;
+const suffixPattern = /^[0-9a-f]{8,64}$/i;
+const hexOf = (id: string) =>
+  uuid.test(id) ? id.replaceAll("-", "").toLowerCase() : projectChat.exec(id)?.[1]?.toLowerCase();
 
-// A disjoint namespace keeps existing long suffixes valid. Resolve against
-// the authorized roster even if the original suffix collision later disappears.
+// Cake no longer shows these. Old transcripts and to-dos have them, so they still resolve.
 const alternatePattern = /^s[0-9a-z]{7}$/;
 export function alternateReference(id: string) {
   let hash = 2166136261;
@@ -27,26 +25,66 @@ export function alternateReference(id: string) {
   return "s" + (hash >>> 0).toString(36).padStart(7, "0");
 }
 
-/** Agent-facing identity only. UUIDv7 prefixes are not sufficiently distinctive. */
-export function sessionReference(sessionId: string, knownSessionIds: readonly string[]): string {
-  if (sessionId === CAKE_CHAT_SESSION_ID) return CAKE_CHAT_REFERENCE;
-  const value = referenceHex(sessionId);
-  if (!value) return sessionId;
-  const suffix = value.slice(-8);
-  const others = knownSessionIds.filter((id) => id !== sessionId && id !== CAKE_CHAT_SESSION_ID);
-  if (!others.some((id) => id === suffix || referenceHex(id)?.endsWith(suffix))) return suffix;
-  const alternate = alternateReference(sessionId);
-  return others.some((id) => id === alternate || alternateReference(id) === alternate)
-    ? sessionId
-    : alternate;
+/** Whether only a lookup can tell which item this names. A full ID never needs one. */
+export const isShortId = (reference: string) =>
+  suffixPattern.test(reference) || alternatePattern.test(reference);
+
+/**
+ * How agents read the ID of a session, Project Chat, to-do or subagent: its last 8 characters.
+ * UUIDv7 IDs begin with a timestamp, so their first characters are often the same. An ID in
+ * another format stays as it is. Nothing checks for duplicates here; `resolveShortId` does.
+ */
+export const shortId = (id: string) => hexOf(id)?.slice(-8) ?? id;
+
+/** `shortId`, with the name that agents know global Cake Chat by. */
+export const sessionReference = (sessionId: string) =>
+  sessionId === CAKE_CHAT_SESSION_ID ? CAKE_CHAT_REFERENCE : shortId(sessionId);
+
+/**
+ * For a transcript, which can name one item by its short ID in one place and by its full ID in
+ * another. Gives the full ID if exactly one of these has it, and otherwise the ID as it is.
+ */
+export function knownIds(ids: Iterable<string>) {
+  const full = new Map<string, string | undefined>();
+  for (const id of new Set(ids)) {
+    const short = shortId(id);
+    if (short !== id) full.set(short, full.has(short) ? undefined : id);
+  }
+  return (id: string) => full.get(id) ?? id;
+}
+
+export type ShortIdResolution =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly error: string };
+
+/** Finds the one item that a short ID names. With none or several it fails and never picks one. */
+export function resolveShortId(
+  reference: string,
+  ids: Iterable<string>,
+  noun: string,
+): ShortIdResolution {
+  const suffix = suffixPattern.test(reference) ? reference.toLowerCase() : undefined;
+  const matches = new Set<string>();
+  for (const id of ids) {
+    if (id === reference) return { ok: true, id };
+    if (suffix ? hexOf(id)?.endsWith(suffix) : hexOf(id) && alternateReference(id) === reference)
+      matches.add(id);
+  }
+  const [match] = matches;
+  if (match === undefined) return { ok: false, error: `Unknown ${noun} reference: ${reference}` };
+  if (matches.size === 1) return { ok: true, id: match };
+  const listed = [...matches].slice(0, 20).join(", ");
+  return {
+    ok: false,
+    error: `Ambiguous ${noun} reference: ${reference} matches ${matches.size} IDs. Use the full ID: ${listed}`,
+  };
 }
 
 export type SessionReferenceResolution =
   | { readonly ok: true; readonly sessionId: string }
   | { readonly ok: false; readonly error: string };
 
-/** Canonical UUID/Project Chat addresses route to authoritative existence checks even if discovery is stale.
- * Short references never select the first match or search outside the discovered roster. */
+/** Full IDs go to the operation's own lookup, even if the roster does not have them. */
 export function resolveSessionReference(
   reference: string,
   knownSessionIds: readonly string[],
@@ -57,65 +95,24 @@ export function resolveSessionReference(
     knownSessionIds.includes(reference) ||
     uuid.test(reference) ||
     isCakeChatSideChatId(reference) ||
-    /^project-chat:[0-9a-f]{64}$/.test(reference)
+    isProjectChatSessionId(reference)
   )
     return { ok: true, sessionId: reference };
-  const suffix = shortReference.exec(reference)?.[1]?.toLowerCase();
-  const alternate = alternatePattern.test(reference);
-  if (!alternate && !suffix) return { ok: false, error: `Unknown session reference: ${reference}` };
-  const matches = [...new Set(knownSessionIds)].filter(
-    (id) =>
-      id !== CAKE_CHAT_SESSION_ID &&
-      (suffix
-        ? referenceHex(id)?.endsWith(suffix)
-        : referenceHex(id) && alternateReference(id) === reference),
+  if (!isShortId(reference)) return { ok: false, error: `Unknown session reference: ${reference}` };
+  const found = resolveShortId(
+    reference,
+    knownSessionIds.filter((id) => id !== CAKE_CHAT_SESSION_ID),
+    "session",
   );
-  const [match] = matches;
-  if (matches.length === 1 && match !== undefined) return { ok: true, sessionId: match };
-  return {
-    ok: false,
-    error:
-      matches.length === 0
-        ? `Unknown session reference: ${reference}`
-        : `Ambiguous session reference: ${reference}; use a longer suffix or the canonical session ID`,
-  };
+  return found.ok ? { ok: true, sessionId: found.id } : found;
 }
 
-/** Deep links accept emitted bare suffixes.
- * Any other target is passed through unchanged for the caller's authoritative lookup. */
+/** Deep links accept short IDs. The caller looks up any other target itself. */
 export function resolveSessionLinkReference(
   reference: string,
   knownSessionIds: readonly string[],
 ): SessionReferenceResolution {
-  if (knownSessionIds.includes(reference)) return { ok: true, sessionId: reference };
-  if (shortReference.test(reference) || alternatePattern.test(reference))
-    return resolveSessionReference(reference, knownSessionIds);
-  return { ok: true, sessionId: reference };
-}
-
-const identityKey = (key: string) =>
-  /SessionIds?$/.test(key) || key === "sessionId" || key === "sessionIds";
-const audienceKey = (key: string) => key === "audience";
-
-/** Project only identity fields, never user text, paths, family IDs, or message/thread IDs.
- * Without an authoritative roster, retain canonical IDs rather than guessing unique suffixes.
- * Cake Chat's fixed label needs no roster and always round-trips to its permanent identity.
- */
-export function projectSessionReferences(
-  value: JsonValue,
-  knownSessionIds?: readonly string[],
-): JsonValue {
-  const visit = (item: JsonValue, key = ""): JsonValue => {
-    if (Schema.is(Schema.String)(item)) {
-      if (!identityKey(key) && !audienceKey(key)) return item;
-      if (item === CAKE_CHAT_SESSION_ID) return CAKE_CHAT_REFERENCE;
-      return knownSessionIds ? sessionReference(item, knownSessionIds) : item;
-    }
-    if (Array.isArray(item)) return item.map((child) => visit(child, key));
-    if (!Schema.is(jsonObjectSchema)(item)) return item;
-    return Object.fromEntries(
-      Object.entries(item).map(([name, child]) => [name, visit(child, name)]),
-    );
-  };
-  return visit(value);
+  return isShortId(reference)
+    ? resolveSessionReference(reference, knownSessionIds)
+    : { ok: true, sessionId: reference };
 }

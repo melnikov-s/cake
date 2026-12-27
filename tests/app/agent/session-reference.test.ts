@@ -1,28 +1,29 @@
 import { Effect, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
-  projectSessionReferences,
+  alternateReference,
+  isShortId,
+  knownIds,
   resolveSessionLinkReference,
   resolveSessionReference,
+  resolveShortId,
   sessionReference,
+  shortId,
 } from "../../../src/contracts/project-sessions/session-reference";
 import {
   CAKE_CHAT_REFERENCE,
   CAKE_CHAT_SESSION_ID,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
-import { sessionLink } from "../../../src/contracts/conversations/message-reference";
 import {
   encodeCrossSessionMessage,
   parseCrossSessionMessage,
   projectCrossSessionMessageForAgent,
 } from "../../../src/contracts/conversations/cross-session-message";
-import {
-  labelIn,
-  projectIn,
-  resolveIn,
-} from "../../../src/domain/project-sessions/sessionReferences";
+import { resolveIn } from "../../../src/domain/project-sessions/sessionReferences";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { createSessionSendBatchOperation } from "../../../src/domain/conversations/cake-session-batch-send-operation";
+import { shortIdsIn, withFullIds } from "../../../src/contracts/agent/agent-ids";
+import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
 import { SessionSendBatchResult } from "../../../src/contracts/conversations/session-send-batch";
 
 const a = "01957936-0000-7000-8000-000112345678";
@@ -32,34 +33,62 @@ const ids = [a, b, c];
 const roster = ids.map((sessionId, index) => ({ sessionId, title: `Worker ${index}` }));
 const context = { signal: new AbortController().signal, toolCallId: "call", runtime: {} };
 
+const references = {
+  expandIds: async (command: string, input: JsonObject) =>
+    withFullIds(
+      command,
+      input,
+      await Promise.all(
+        shortIdsIn(command, input).map(async (use) => ({
+          ...use,
+          full: await Effect.runPromise(resolveIn(use.value, roster)),
+        })),
+      ),
+    ),
+};
+
 describe("session references", () => {
-  it("emits eight trailing hex characters, not shared UUIDv7 prefixes", () => {
-    expect(sessionReference(a, [a, c])).toBe("12345678");
-    expect(sessionReference(c, ids)).toBe("87654321");
+  it("shows the last eight characters, also when another ID has the same ones", () => {
+    expect(sessionReference(a)).toBe("12345678");
+    expect(sessionReference(b)).toBe("12345678");
+    expect(sessionReference(c)).toBe("87654321");
+    expect(shortId(a.toUpperCase())).toBe("12345678");
   });
 
-  it("uses stable eight-character collision alternatives and accepts legacy suffixes", () => {
-    const first = sessionReference(a, [...ids, a]);
-    const second = sessionReference(b, ids);
-    expect(first).toMatch(/^s[0-9a-z]{7}$/);
-    expect(first).toBe(sessionReference(a, [b, a]));
-    expect(second).not.toBe(first);
-    expect(resolveSessionReference(first, [a])).toEqual({ ok: true, sessionId: a });
-    expect(resolveSessionLinkReference(second, ids)).toEqual({ ok: true, sessionId: b });
-    expect(resolveSessionReference("112345678", ids)).toEqual({ ok: true, sessionId: a });
-    expect(resolveSessionReference("12345678", [a, a])).toEqual({ ok: true, sessionId: a });
+  it("shows an ID in another format in full", () => {
+    for (const id of ["draft-1", "cake-chat-side-1", "session_01AbCdEfGh", "", "12345678"])
+      expect(shortId(id)).toBe(id);
   });
 
-  it("resolves even a collision across all but the first UUID digit", () => {
-    const left = "01957936-0000-7000-8000-000112345678";
-    const right = "11957936-0000-7000-8000-000112345678";
-    const ref = sessionReference(left, [left, right]);
-    expect(ref).toHaveLength(8);
-    expect(resolveSessionReference(left.replaceAll("-", ""), [left, right])).toEqual({
-      ok: true,
-      sessionId: left,
+  it("finds one item by a short ID, a longer suffix or its full ID", () => {
+    for (const reference of ["87654321", "0187654321", c.replaceAll("-", ""), c])
+      expect(resolveShortId(reference, ids, "to-do")).toEqual({ ok: true, id: c });
+    expect(resolveShortId("12345678", [a, a], "to-do")).toEqual({ ok: true, id: a });
+  });
+
+  it("lists the full IDs to choose from instead of picking one", () => {
+    expect(resolveShortId("12345678", ids, "to-do")).toEqual({
+      ok: false,
+      error: `Ambiguous to-do reference: 12345678 matches 2 IDs. Use the full ID: ${a}, ${b}`,
     });
-    expect(resolveSessionReference(ref, [left, right])).toEqual({ ok: true, sessionId: left });
+    expect(resolveShortId("ffffffff", ids, "to-do")).toEqual({
+      ok: false,
+      error: "Unknown to-do reference: ffffffff",
+    });
+  });
+
+  it("still finds the labels that Cake used to give IDs with the same suffix", () => {
+    const label = alternateReference(a);
+    expect(isShortId(label)).toBe(true);
+    expect(resolveSessionReference(label, ids)).toEqual({ ok: true, sessionId: a });
+  });
+
+  it("matches the short and the full ID of one item in a transcript", () => {
+    const full = knownIds([a, b, c]);
+    expect(full("87654321")).toBe(c);
+    expect(full(c)).toBe(c);
+    expect(full("12345678")).toBe("12345678");
+    expect(full("ffffffff")).toBe("ffffffff");
   });
 
   it("resolves deep-link short references and bare suffixes, passing other targets through", () => {
@@ -70,8 +99,7 @@ describe("session references", () => {
     expect(resolveSessionLinkReference("alpha", ids)).toEqual({ ok: true, sessionId: "alpha" });
     expect(resolveSessionLinkReference("12345678", ids)).toEqual({
       ok: false,
-      error:
-        "Ambiguous session reference: 12345678; use a longer suffix or the canonical session ID",
+      error: `Ambiguous session reference: 12345678 matches 2 IDs. Use the full ID: ${a}, ${b}`,
     });
     expect(resolveSessionLinkReference("ffffffff", ids)).toEqual({
       ok: false,
@@ -79,31 +107,17 @@ describe("session references", () => {
     });
   });
 
-  it("shortens Project Chat hashes and disambiguates across projects and UUID sessions", () => {
+  it("shortens Project Chat IDs and tells them apart from sessions with the same suffix", () => {
     const chat = "project-chat:" + "a".repeat(56) + "12345678";
-    const other = "project-chat:" + "b".repeat(56) + "12345678";
-    const known = [...ids, chat, other];
-    const ref = sessionReference(chat, known);
-    expect(ref).toHaveLength(8);
-    expect(resolveSessionReference(ref, known)).toEqual({ ok: true, sessionId: chat });
-    expect(resolveSessionReference("12345678", known).ok).toBe(false);
-    expect(resolveSessionReference(sessionReference(a, known), known)).toEqual({
-      ok: true,
-      sessionId: a,
-    });
+    expect(sessionReference(chat)).toBe("12345678");
+    expect(resolveSessionReference("12345678", [chat, c])).toEqual({ ok: true, sessionId: chat });
+    expect(resolveSessionReference("12345678", [chat, a]).ok).toBe(false);
   });
 
   it("recognizes canonical Project Chat addresses without a global roster", () => {
     const chat = "project-chat:" + "a".repeat(64);
     expect(resolveSessionReference(chat, [])).toEqual({ ok: true, sessionId: chat });
     expect(resolveSessionReference("project-chat:bad", []).ok).toBe(false);
-  });
-
-  it("never projects the full-UUID deepLink field to a short reference", () => {
-    expect(projectSessionReferences({ sessionId: a, deepLink: sessionLink(a) }, ids)).toEqual({
-      sessionId: sessionReference(a, ids),
-      deepLink: `cake://session/${a}`,
-    });
   });
 
   it("fails unknown and ambiguous references rather than selecting a recipient", () => {
@@ -131,7 +145,6 @@ describe("session references", () => {
       ok: true,
       sessionId: uppercaseId,
     });
-    expect(sessionReference("draft-1", ids)).toBe("draft-1");
     expect(resolveSessionReference("draft-1", ["draft-1"])).toEqual({
       ok: true,
       sessionId: "draft-1",
@@ -139,12 +152,7 @@ describe("session references", () => {
   });
 
   it("uses Cake Chat's distinct label and resolves project-owned suffixes independently", () => {
-    expect(sessionReference(CAKE_CHAT_SESSION_ID, [...ids, CAKE_CHAT_SESSION_ID])).toBe(
-      CAKE_CHAT_REFERENCE,
-    );
-    expect(projectSessionReferences({ sender: { sessionId: CAKE_CHAT_SESSION_ID } }, ids)).toEqual({
-      sender: { sessionId: "cake-chat" },
-    });
+    expect(sessionReference(CAKE_CHAT_SESSION_ID)).toBe(CAKE_CHAT_REFERENCE);
     expect(resolveSessionReference("cake-chat", ids)).toEqual({
       ok: true,
       sessionId: CAKE_CHAT_SESSION_ID,
@@ -162,44 +170,8 @@ describe("session references", () => {
         expectsResponse: true,
         sender: { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat", kind: "cake-chat" },
       }),
-      ids,
     );
     expect(projected).toBe("[Agent cake-chat · request · reply]\nPlease review.");
-  });
-
-  it("projects rosters, family identities, board audiences and receipts, not unrelated IDs or text", () => {
-    const value = {
-      sessionId: a,
-      rootSessionId: b,
-      familyChildSessionIds: [c],
-      audience: [a],
-      authorSessionId: b,
-      familyId: a,
-      messageId: a,
-      threadId: a,
-      title: "Worker",
-      text: a,
-      path: `/sessions/${a}.jsonl`,
-    };
-    expect(projectSessionReferences(value, ids)).toEqual({
-      ...value,
-      sessionId: sessionReference(a, ids),
-      rootSessionId: sessionReference(b, ids),
-      familyChildSessionIds: ["87654321"],
-      audience: [sessionReference(a, ids)],
-      authorSessionId: sessionReference(b, ids),
-    });
-    expect(value.sessionId).toBe(a);
-  });
-
-  it("offers scoped domain helpers for boards and reminders with readable labels", async () => {
-    await expect(Effect.runPromise(resolveIn("112345678", roster))).resolves.toBe(a);
-    await expect(Effect.runPromise(resolveIn("12345678", roster))).rejects.toThrow("Ambiguous");
-    expect(projectIn({ audience: [b], sessionId: a }, roster)).toEqual({
-      audience: [sessionReference(b, ids)],
-      sessionId: sessionReference(a, ids),
-    });
-    expect(labelIn(a, roster)).toBe(`${sessionReference(a, ids)} (Worker 0)`);
   });
 
   it("projects message envelopes and generated notice headers only in agent context", () => {
@@ -212,15 +184,13 @@ describe("session references", () => {
       generatedNotice: true,
       sender: { sessionId: a, title: "Authentication review", kind: "project-session" },
     });
-    const projected = projectCrossSessionMessageForAgent(content, ids);
-    expect(projected).toContain(`Agent ${sessionReference(a, ids)} · notice · ignore`);
-    expect(projected).toContain(`Session ${sessionReference(a, ids)} stopped without replying.`);
+    const projected = projectCrossSessionMessageForAgent(content);
+    expect(projected).toContain(`Agent ${sessionReference(a)} · notice · ignore`);
+    expect(projected).toContain(`Session ${sessionReference(a)} stopped without replying.`);
     expect(projected).not.toContain(a);
     expect(projected).not.toContain("threadId");
     expect(parseCrossSessionMessage(content)?.metadata.sender.sessionId).toBe(a);
-    expect(projectCrossSessionMessageForAgent("Ordinary user text", ids)).toBe(
-      "Ordinary user text",
-    );
+    expect(projectCrossSessionMessageForAgent("Ordinary user text")).toBe("Ordinary user text");
   });
 
   it("emits short IDs in roster text and valid typed results", async () => {
@@ -240,11 +210,11 @@ describe("session references", () => {
           execute: async () => ({ sessions: roster }),
         },
       ],
-      async (value) => projectSessionReferences(value, ids),
+      references,
     );
     expect(registry.topicHelp("sessions")).toContain("sessions.list");
     const result = await registry.invoke({ command: "sessions.list" }, context);
-    expect(result.text).toContain(sessionReference(a, ids));
+    expect(result.text).toContain(sessionReference(a));
     expect(result.text).toContain("Worker 0");
     expect(result.structuredContent).toEqual({
       command: "sessions.list",
@@ -252,12 +222,10 @@ describe("session references", () => {
     });
   });
 
-  it("keeps typed batch receipts valid and routes resolved targets with canonical IDs", async () => {
-    const routed: string[] = [];
+  it("gives a batch full IDs, and sends nothing if one short ID names no session", async () => {
+    const routed: unknown[] = [];
     const operation = createSessionSendBatchOperation(async (input) => {
-      const reference = Schema.decodeUnknownSync(Schema.String)(input.sessionId);
-      const canonical = await Effect.runPromise(resolveIn(reference, roster));
-      routed.push(canonical);
+      routed.push(input.sessionId);
       return {
         ok: true,
         command: "sessions.send",
@@ -266,30 +234,51 @@ describe("session references", () => {
         status: "accepted",
       };
     });
-    const registry = new CakeOperationRegistry([operation], async (value) =>
-      projectSessionReferences(value, ids),
-    );
-    const result = await registry.invoke(
-      {
-        command: "sessions.send-batch",
-        input: {
-          sessionIds: [a, "212345678", "ffffffff"],
-          text: "Review",
-          resultDelivery: "ignore",
+    const registry = new CakeOperationRegistry([operation], references);
+    const send = (sessionIds: string[]) =>
+      registry.invoke(
+        {
+          command: "sessions.send-batch",
+          input: { sessionIds, text: "Review", resultDelivery: "ignore" },
         },
-      },
-      context,
-    );
+        context,
+      );
+    await expect(send([a, "ffffffff"])).rejects.toThrow("Unknown session reference: ffffffff");
+    expect(routed).toEqual([]);
+    const result = await send([a, "87654321"]);
     const output = Schema.decodeUnknownSync(
       Schema.Struct({ command: Schema.String, result: SessionSendBatchResult }),
     )(result.structuredContent).result;
-    expect(routed).toEqual([a, b]);
-    expect(output.status).toBe("partial");
-    expect(output.outcomes.map((outcome) => outcome.sessionId)).toEqual([
-      a,
-      "212345678",
-      "ffffffff",
-    ]);
+    expect(routed).toEqual([a, c]);
+    expect(output.outcomes.map((outcome) => outcome.sessionId)).toEqual([a, c]);
+  });
+
+  it("leaves out a native ID that repeats the session ID, which only full IDs show", async () => {
+    const registry = new CakeOperationRegistry(
+      [
+        {
+          command: "sessions.info",
+          topic: "sessions",
+          summary: "Facts",
+          inputSchema: Schema.Struct({ sessionId: Schema.String }),
+          examples: [{ input: { sessionId: a } }],
+          result: "Session",
+          execute: async ({ sessionId }) => ({
+            ok: true,
+            session: { sessionId: String(sessionId), nativeId: String(sessionId) },
+          }),
+        },
+      ],
+      references,
+    );
+    const result = await registry.invoke(
+      { command: "sessions.info", input: { sessionId: "87654321" } },
+      context,
+    );
+    expect(result.text).toBe('{"session":{"sessionId":"87654321"}}');
+    expect(result.structuredContent).toMatchObject({
+      result: { session: { sessionId: c, nativeId: c } },
+    });
   });
 
   it("preserves canonical typed fields when their schema requires UUIDs while shortening text", async () => {
@@ -308,7 +297,7 @@ describe("session references", () => {
           execute: async () => ({ sessionId: id }),
         },
       ],
-      async (value) => projectSessionReferences(value, [id]),
+      references,
     );
     const result = await registry.invoke({ command: "session.info" }, context);
     expect(result.text).toContain("12345678");

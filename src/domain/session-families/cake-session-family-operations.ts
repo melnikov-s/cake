@@ -105,7 +105,6 @@ export function createSessionFamilyOperations(
     },
     {
       command: "sessions.reports.read",
-      canonicalSessionIds: true,
       requires: "invokeAppControl",
       topic: "sessions",
       summary: "Read pending report slice",
@@ -228,7 +227,6 @@ export function createSessionFamilyOperations(
     },
     {
       command: "sessions.send",
-      canonicalSessionIds: true,
       requires: "invokeAppControl",
       topic: "sessions",
       summary: "Message target; omission reaches recorded parent",

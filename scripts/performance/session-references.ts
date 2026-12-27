@@ -122,8 +122,8 @@ try {
         ),
     }),
   );
-  const resolve = () => references.resolve(ids[0]!).pipe(Effect.provide(layer));
-  const project = () => references.project({ sessionId: ids[0]! }).pipe(Effect.provide(layer));
+  // The last 8 characters, as agents write them. A full ID needs no lookup.
+  const resolve = () => references.resolve(ids[0]!.slice(-8)).pipe(Effect.provide(layer));
   // Warm imports, schemas and file cache outside the measured interval, equally in both builds.
   await Effect.runPromise(resolve());
   const profilePath = process.argv[3];
@@ -140,17 +140,12 @@ try {
     const cpu = process.cpuUsage();
     const start = performance.now();
     for (let round = 0; round < 3; round++)
-      await Promise.all(
-        Array.from({ length: concurrency }, async () => {
-          await Effect.runPromise(resolve());
-          await Effect.runPromise(project());
-        }),
-      );
+      await Promise.all(Array.from({ length: concurrency }, () => Effect.runPromise(resolve())));
     const elapsedMs = performance.now() - start;
     const used = process.cpuUsage(cpu);
     results.push({
       concurrency,
-      operations: concurrency * 6,
+      operations: concurrency * 3,
       elapsedMs: Math.round(elapsedMs * 100) / 100,
       cpuMs: Math.round((used.user + used.system) / 10) / 100,
       transcriptOpens,

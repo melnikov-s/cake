@@ -15,7 +15,7 @@ const block =
   /^<system-reminder>\nCake session updates[^\n]*\n[\s\S]*?\n<\/system-reminder>(?:\n\n|$)/;
 
 export interface SessionDigestLine {
-  /** Short `s:` reference or full ID used for routing follow-up operations. */
+  /** The ID as an agent reads it and can use it. */
   readonly reference: string;
   readonly sessionId: string;
   readonly title: string;

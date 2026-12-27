@@ -28,18 +28,7 @@ export const MessageBoardArtifact = observer(function MessageBoardArtifact({
     (element: HTMLElement | null) => setScroller(closestScroller(element)),
     [],
   );
-  const knownSessionIds = [
-    ...new Set(
-      store.entries.flatMap((entry) => [
-        entry.authorSessionId,
-        ...(entry.audience === "workgroup" ? [] : entry.audience),
-        ...(store.receipts[entry.sequence]?.receipts.map((receipt) => receipt.sessionId) ?? []),
-      ]),
-    ),
-  ];
-  const session = (sessionId: string) => (
-    <SessionIdLink named sessionId={sessionId} knownSessionIds={knownSessionIds} />
-  );
+  const session = (sessionId: string) => <SessionIdLink named sessionId={sessionId} />;
   return (
     <section ref={attach} className="min-w-0" aria-label="Workboard">
       {store.error && !store.readingMore && (

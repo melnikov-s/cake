@@ -32,13 +32,16 @@ describe("combineSubagentWorkLogParts", () => {
   // Start/repeated-wait count and settlement are covered through the real Chat
   // in transcript-rendering-workflow. Retain receipt merging and distinct-handle
   // addressing: virtualized inner rows are not honestly inspectable in jsdom.
-  it("merges automatic completion into its background start", () => {
+  it.each([
+    ["full", (handleId: string) => handleId],
+    ["short", (handleId: string) => handleId.slice(-8)],
+  ])("merges automatic completion into its background start by its %s ID", (_form, shown) => {
     const handleId = crypto.randomUUID();
     const start = tool(
       "start",
       "subagents.start",
       { task: "Inspect the renderer" },
-      { handleId, status: "running" },
+      { handleId: shown(handleId), status: "running" },
     );
     const completion = tool(
       "completion",

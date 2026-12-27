@@ -11,7 +11,7 @@ Tool calls, reasoning and other agents' reports are not among them. A cut messag
 ## Outcomes and lifetime
 
 Results preserve input order: compacted = Pi completed/persisted; unchanged = already compacted/too small; busy/invalid/unauthorized/unavailable/failed explain non-completion.
-Batch continues after failures; aliases canonicalize/deduplicate and duplicateOf points to the first zero-based result. Inspect every outcome.
+Batch continues after failures, but a short ID that matches no session or several stops it before it starts; aliases canonicalize/deduplicate and duplicateOf points to the first zero-based result. Inspect every outcome.
 Busy targets are not aborted or queued. Resolved history can work if its checkout exists; retired or missing worktrees are unavailable, never restored implicitly.
 Started compaction retains runtime ownership until Pi settles even after caller disconnect. No durable request replay/automatic retry. New history can be compacted on another explicit request.
 sessions.queue-command is a separate window-scoped queued workflow, unavailable in permanent chats; admission is not compaction completion.

@@ -1035,6 +1035,7 @@ it.effect("isolates the live working set from history and restores only the inde
               reads.push("session");
               return archive.bySession(...args);
             },
+            idsEndingWith: archive.idsEndingWith,
             byTargets: (...args) => {
               reads.push("targets");
               return archive.byTargets(...args);

@@ -40,8 +40,10 @@ import {
   nonPathHref,
   parseSourceLocation,
 } from "../../../utils/source-location";
-import { resolveSessionLinkReference } from "../../../contracts/project-sessions/session-reference";
-import { sessionDisplayId } from "../../lib/session-display-id";
+import {
+  resolveSessionLinkReference,
+  sessionReference,
+} from "../../../contracts/project-sessions/session-reference";
 import { Link, type LinkProps } from "../ui/link";
 import { MarkdownTable } from "../ui/markdown-table";
 import { ModelReferenceChip, modelReferenceChipClassName } from "../ui/model-reference-chip";
@@ -423,9 +425,7 @@ function linkAnchor(
       if (typeof label === "string") {
         if (/^session$/i.test(label.trim())) return title ?? label;
         const target = resolveSessionLinkReference(label, [...ids, sessionId]);
-        return target.ok && target.sessionId === sessionId
-          ? sessionDisplayId(sessionId, ids)
-          : label;
+        return target.ok && target.sessionId === sessionId ? sessionReference(sessionId) : label;
       }
       if (
         isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(label) &&
@@ -456,10 +456,11 @@ function linkAnchor(
         className={conversationClass}
         onClick={(event) => {
           event.preventDefault();
+          // As written: this window may not know of another session with the same short ID.
           if (session.attachmentId)
-            actions?.openSession(sessionId, undefined, session.attachmentId);
-          else if (session.messageId) actions?.openSession(sessionId, session.messageId);
-          else actions?.openSession(sessionId);
+            actions?.openSession(session.sessionId, undefined, session.attachmentId);
+          else if (session.messageId) actions?.openSession(session.sessionId, session.messageId);
+          else actions?.openSession(session.sessionId);
         }}
       >
         {purpose ? (

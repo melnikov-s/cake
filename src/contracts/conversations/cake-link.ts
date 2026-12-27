@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { ArtifactStableRef } from "../artifacts/artifact-lineage";
+import { isShortId } from "../project-sessions/session-reference";
 import { parseSubagentLink, type SubagentReference } from "../subagents/subagent-reference";
 import { parseSessionLink } from "./message-reference";
 
@@ -17,8 +18,8 @@ export const todoLink = (todoId: string) => `cake://todo/${todoId}`;
 
 const isTodoId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 function parseTodoLink(href: string) {
-  const todoId = /^cake:\/\/todo\/([a-f0-9-]{36})$/i.exec(href)?.[1]?.toLowerCase();
-  return todoId && isTodoId(todoId) ? { todoId } : undefined;
+  const todoId = /^cake:\/\/todo\/([a-z0-9-]{8,64})$/i.exec(href)?.[1]?.toLowerCase();
+  return todoId && (isTodoId(todoId) || isShortId(todoId)) ? { todoId } : undefined;
 }
 
 function parseArtifactLink(href: string) {
@@ -34,7 +35,10 @@ function parseArtifactLink(href: string) {
 
 export const isCakeHref = (href: string) => /^cake:/i.test(href);
 
-/** Every kind of `cake://` link that opens something. Anything else is not a destination. */
+/**
+ * Every kind of `cake://` link that opens something. Anything else is not a destination.
+ * The IDs in it can be short, so look them up before you compare or store them.
+ */
 export function parseCakeLink(href: string): CakeLink | undefined {
   const session = parseSessionLink(href);
   if (session) return { type: "session", ...session };

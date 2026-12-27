@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import type { MemorySearchResult } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
 import * as todos from "../../../src/domain/projects/projectTodos";
-import type { ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
+import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
 import {
   answer,
   ask,
@@ -318,6 +318,61 @@ describe("searching precisely", () => {
         const { subjects } = yield* recall.search(from(chat), { query: "build" });
         const repeats = matchesOf(subjects).map(({ repeats = 0 }) => repeats);
         expect(repeats.toSorted()).toEqual([0, 2]);
+      }),
+    ),
+  );
+});
+
+describe("querying with the short ID of a to-do", () => {
+  /** What reaches the database, which only newer Node versions can query. */
+  const sentFor = Effect.fnUntraced(function* (sql: string) {
+    const memory = yield* ChatMemoryStorage;
+    let sent = "";
+    yield* recall.query(from(chat), { sql }).pipe(
+      Effect.provideService(ChatMemoryStorage, {
+        ...memory,
+        query: (_scope, request) => {
+          sent = request.sql;
+          return Effect.succeed({ columns: [], rows: [], cut: false });
+        },
+      }),
+    );
+    return sent;
+  });
+
+  it.effect("compares with the full ID, and leaves text and unknown IDs alone", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const todo = yield* todos.create(project, { title: "Fix toolbar", description: "" });
+        yield* ask(chat, "t1", 1, { subject: { _tag: "Todo", id: todo.id, chatId: chat.chatId } });
+        const short = todo.id.slice(-8);
+        for (const [written, sent] of [
+          [`subject_id = '${short}'`, `subject_id = '${todo.id}'`],
+          [`subject_id in ('topic-a', '${short}')`, `subject_id in ('topic-a', '${todo.id}')`],
+          [`subject_id <> '${todo.id}'`, `subject_id <> '${todo.id}'`],
+          [`text like '${short}'`, `text like '${short}'`],
+          ["subject_id = 'ffffffff'", "subject_id = 'ffffffff'"],
+        ])
+          expect(yield* sentFor(`select id from messages where ${written}`)).toBe(
+            `select id from messages where ${sent}`,
+          );
+      }),
+    ),
+  );
+
+  it.effect("fails if the short ID could mean two to-dos", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const ids = [
+          "5c9e3267-19ed-4e44-8a9b-3c44dd8f790c",
+          "6d0f4378-2afe-4f55-9bac-4d55dd8f790c",
+        ];
+        for (const [index, id] of ids.entries())
+          yield* ask(chat, `t${index}`, index + 1, {
+            subject: { _tag: "Todo", id, chatId: chat.chatId },
+          });
+        const message = yield* failure(sentFor("select 1 where subject_id = 'dd8f790c'"));
+        for (const id of ids) expect(message).toContain(id);
       }),
     ),
   );

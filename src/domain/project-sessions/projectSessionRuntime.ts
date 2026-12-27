@@ -32,7 +32,7 @@ import type { saveLinkedImages } from "../worktrees/linkedImages";
 import * as projectSessionLocations from "./projectSessionLocations";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as projectChatInstructions from "../projects/projectChatInstructions";
-import { reuseRecent } from "../../utils/reuse-recent";
+import * as agentIds from "./agentIds";
 import * as sessionReferences from "./sessionReferences";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
 import * as worktreeMerges from "../worktrees/worktreeMerges";
@@ -241,15 +241,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     ? Context.add(reportContext, CakeChatConfiguration, chatConfiguration.value)
     : reportContext;
   const run = makePiCallbackExecutor(configuredContext);
-  // Every model request whose context holds a cross-session message shortens its references
-  // against all known sessions. Share one discovery per minute; the full ID always resolves.
-  const sessionReferenceIds = reuseRecent(60_000, () =>
-    run(
-      sessionReferences
-        .catalog()
-        .pipe(Effect.map((roster) => roster.map((entry) => entry.sessionId))),
-    ),
-  );
   const agentControl = makeSubagentControl({
     runEffect: (effect, signal) => run(effect, { signal }),
   });
@@ -379,9 +370,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           reference === "parent" && sideChatSessionId
             ? Promise.resolve(sessionId)
             : run(sessionReferences.resolve(reference, sessionId), { signal }),
-        project: (value, signal, command) =>
-          run(sessionReferences.project(value, command, sessionReferenceIds), { signal }),
-        ids: () => sessionReferenceIds(),
+        expandIds: (command, input, signal) => run(agentIds.expand(command, input), { signal }),
       },
       agentControl: agentControl(getRuntimeOptions, location.workingDirectory),
       projectChatInstructions: {

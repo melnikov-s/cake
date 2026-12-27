@@ -23,6 +23,7 @@ import {
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { findLocation, lookup } from "../project-sessions/projectSessionMetadata";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import * as agentIds from "../project-sessions/agentIds";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as messageReferences from "../conversations/messageReferences";
 import * as todos from "./projectTodos";
@@ -48,7 +49,11 @@ const validate = Effect.fn("ProjectTodos.validateAssociations")(function* (
 ) {
   const global = isCakeChatTodoScope(scope);
   const result: ProjectTodoAssociation[] = [];
-  for (const link of links) {
+  for (const requested of links) {
+    const link =
+      requested.kind === "source"
+        ? { ...requested, ref: yield* agentIds.fullLink(requested.ref).pipe(asError) }
+        : requested;
     const worker =
       link.kind === "subagent"
         ? link

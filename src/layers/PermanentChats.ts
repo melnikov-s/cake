@@ -306,12 +306,12 @@ export const PermanentChatsLive = Layer.effect(
           definitions.filter(
             ({ command }) => (integration ?? "pi") === "pi" || !nativeOnly.has(command),
           ),
-          runtime.sessionReferences?.project,
+          runtime.sessionReferences,
         );
       // Cake's MCP server has every operation, not only those offered to the chat's agent.
       const fullControl = new CakeOperationRegistry(
         operations(bridge, { fullControl: true }),
-        runtime.sessionReferences?.project,
+        runtime.sessionReferences,
       );
       if (options.onRelease)
         yield* Effect.addFinalizer(() => options.onRelease?.pipe(Effect.ignore) ?? Effect.void);

@@ -27,6 +27,7 @@ import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
 import * as metadata from "../project-sessions/projectSessionMetadata";
 import * as projectSessions from "../project-sessions/projectSessionOperations";
+import * as agentIds from "../project-sessions/agentIds";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as sessionCompaction from "../project-sessions/sessionCompaction";
 import { SessionToolPruneInput } from "../../contracts/project-sessions/session-compaction";
@@ -220,7 +221,7 @@ export const invoke: (
   ArtifactCommandError,
   agentControl.AgentControlServices | Scope.Scope
 > = Effect.fn("ArtifactCommands.invoke")(
-  function* (command: string, input: JsonValue, context: ArtifactCommandContext) {
+  function* (command: string, request: JsonValue, context: ArtifactCommandContext) {
     yield* Schema.decodeUnknownEffect(ArtifactLineageId)(context.artifactId);
     yield* Effect.try({
       try: () => assertWidgetCommand(command),
@@ -230,6 +231,10 @@ export const invoke: (
           message: cause instanceof Error ? cause.message : String(cause),
         }),
     });
+    // A widget has the IDs that its author read in results.
+    const input = Schema.is(jsonObjectSchema)(request)
+      ? yield* agentIds.expand(command, request)
+      : request;
     if (command === "artifacts.replace" || command === "artifacts.restore") {
       const target = yield* Schema.decodeUnknownEffect(
         Schema.Struct({ lineageId: ArtifactLineageId }),

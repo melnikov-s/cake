@@ -1,6 +1,8 @@
 import { Option, Schema } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { toolOperationName } from "../../utils/cake-tool";
+import { knownIds } from "../../contracts/project-sessions/session-reference";
+import { SubagentHandle } from "../../utils/subagent-runs";
 
 type ToolPart = Extract<UiPart, { kind: "tool" }>;
 
@@ -16,7 +18,7 @@ interface SubagentWorkLogItem {
 export type WorkLogItem = UiPart | SubagentWorkLogItem;
 
 const handleProjectionSchema = Schema.Struct({
-  handleId: Schema.String.check(Schema.isUUID()),
+  handleId: SubagentHandle,
 });
 const gatewayInputSchema = Schema.Struct({ input: Schema.Unknown });
 
@@ -38,6 +40,13 @@ function subagentHandle(part: ToolPart) {
   return handleId(part.output) ?? handleId(part.input);
 }
 
+const workLogOperations = new Set([
+  "subagents.run",
+  "subagents.start",
+  "subagents.wait",
+  "subagents.completion",
+]);
+
 /**
  * Projects every foreground run or background start and its later completion or
  * wait for a stable handle as one work-log item. Background items remain at the
@@ -46,27 +55,29 @@ function subagentHandle(part: ToolPart) {
 export function combineSubagentWorkLogParts(parts: UiPart[]): WorkLogItem[] {
   const items: WorkLogItem[] = [];
   const itemByHandle = new Map<string, number>();
+  const handles = new Map(
+    parts.flatMap((part) => {
+      const handle =
+        part.kind === "tool" && workLogOperations.has(toolOperationName(part) ?? "")
+          ? subagentHandle(part)
+          : undefined;
+      return handle ? [[part, handle] as const] : [];
+    }),
+  );
+  const fullHandle = knownIds(handles.values());
 
   for (const part of parts) {
     if (part.kind !== "tool") {
       items.push(part);
       continue;
     }
+    const named = handles.get(part);
+    if (!named) {
+      items.push(part);
+      continue;
+    }
+    const handle = fullHandle(named);
     const operation = toolOperationName(part);
-    if (
-      operation !== "subagents.run" &&
-      operation !== "subagents.start" &&
-      operation !== "subagents.wait" &&
-      operation !== "subagents.completion"
-    ) {
-      items.push(part);
-      continue;
-    }
-    const handle = subagentHandle(part);
-    if (!handle) {
-      items.push(part);
-      continue;
-    }
     const existingIndex = itemByHandle.get(handle);
     const existing = existingIndex === undefined ? undefined : items[existingIndex];
     if (existingIndex !== undefined && existing?.kind === "subagent-work-log") {

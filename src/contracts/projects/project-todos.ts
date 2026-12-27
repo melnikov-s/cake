@@ -1,6 +1,8 @@
 import { DateTime, Option, Schema } from "effect";
 import { completionPrefix, isRoutineMergeReview } from "../worktrees/completion-review";
 import { SubagentReference, parseSubagentLink } from "../subagents/subagent-reference";
+import { shortenIds } from "../agent/agent-ids";
+import { toJsonValue } from "../../utils/to-json-value";
 import { AgentListInput } from "../agent/agent-list-data";
 import { MessageReference, parseSessionLink } from "../conversations/message-reference";
 import { parseSourceLocation } from "../../utils/source-location";
@@ -596,7 +598,9 @@ export function projectTodoCompletionSummary(item: ProjectTodo): string {
 }
 
 const applicationData = (value: ProjectTodoContextData) =>
-  JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  JSON.stringify(shortenIds("todos.list", toJsonValue(value)))
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e");
 
 export function projectTodoGuidance(chat: TodoChat): readonly string[] {
   return [

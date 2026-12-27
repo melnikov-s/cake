@@ -118,6 +118,8 @@ export class ChatMemoryStorage extends Context.Service<
     /** Oldest first. The last one is current. */
     readonly sources: (scope: ChatScope) => Result<readonly ChatSource[]>;
     readonly source: (sessionId: string) => Result<ChatSource | undefined>;
+    /** The session behind every chat and side chat, now and before. */
+    readonly sourceIds: () => Result<readonly string[]>;
     /**
      * Saves messages in one step. Saving a key again only adds what was still unknown, so a
      * retry neither duplicates a message nor undoes a later move to another subject. The session
@@ -734,6 +736,8 @@ function makeOperations(db: DatabaseSync) {
       all(`SELECT ${sourceColumns} FROM sources WHERE session_id = ?`, sessionId).map((row) =>
         decodeSource(row),
       )[0],
+    sourceIds: () =>
+      all("SELECT session_id FROM sources").map(({ session_id }) => String(session_id)),
     save: (messages: readonly ChatMessageSave[]) => transaction(() => saveMessages(messages)),
     saveAgentMessages: (messages: readonly AgentMessageSave[]) =>
       transaction(() => {
@@ -1283,6 +1287,7 @@ export const makeChatMemoryStorageLive = (
         startSource: effect("startSource"),
         sources: effect("sources"),
         source: effect("source"),
+        sourceIds: effect("sourceIds"),
         sourceSetup: effect("sourceSetup"),
         saveGuidance: effect("saveGuidance"),
         saveContinues: effect("saveContinues"),

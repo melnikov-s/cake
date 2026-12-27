@@ -1,3 +1,4 @@
+import { shortId } from "../../contracts/project-sessions/session-reference";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { describeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import type { QueuedPrompt } from "../stores/ChatStore";
@@ -10,7 +11,7 @@ export function queuedPromptText(entry: Pick<QueuedPrompt, "text" | "source">): 
   const { sender } = entry.source;
   const title =
     sender.title === `Session ${sender.sessionId}`
-      ? `Session ${sender.sessionId.slice(0, 8)}`
+      ? `Session ${shortId(sender.sessionId)}`
       : sender.title;
   const body = described.body.replace(/\s+/g, " ").trim();
   return `${title} — ${described.outcome}${body ? `: ${body}` : ""}`;

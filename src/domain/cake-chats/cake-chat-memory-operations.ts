@@ -1,3 +1,4 @@
+import { shortId } from "../../contracts/project-sessions/session-reference";
 import { Option, Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import {
@@ -59,7 +60,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: MemorySetSubject,
     outputSchema: MemorySubject,
-    canonicalSessionIds: true,
     examples: [{ input: { newTopic: "Toolbar icon spacing" } }, { input: { todoId } }],
     result: "The subject the message is filed under now.",
     execute: (input, { signal }) =>
@@ -72,7 +72,6 @@ export const createChatMemoryOperations = (
     guidance: ["A to-do is renamed with todos.update."],
     inputSchema: MemoryRenameTopic,
     outputSchema: MemorySubject,
-    canonicalSessionIds: true,
     examples: [{ input: { topicId, title: "Toolbar icon spacing" } }],
     result: "The renamed topic.",
     execute: (input, { signal }) =>
@@ -88,7 +87,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: PromoteTopic,
     outputSchema: PromoteTopicResult,
-    canonicalSessionIds: true,
     examples: [{ input: { title: "Restore keyboard focus after closing Workspace" } }],
     result: "The to-do's ID and the number of messages that moved.",
     execute: (input, { signal }) =>
@@ -110,7 +108,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: MemorySearch,
     outputSchema: MemorySearchResult,
-    canonicalSessionIds: true,
     truncateResultText: false,
     examples: [
       { input: { query: '"toolbar spacing" -mobile', roles: ["user"], from: "2026-01-05" } },
@@ -136,7 +133,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: MemoryQuery,
     outputSchema: MemoryQueryResult,
-    canonicalSessionIds: true,
     truncateResultText: false,
     examples: [
       {
@@ -171,7 +167,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: MemoryRecall,
     outputSchema: MemoryRecallOutcome,
-    canonicalSessionIds: true,
     truncateResultText: false,
     examples: [
       {
@@ -207,7 +202,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: MemoryDiscussed,
     outputSchema: MemoryDiscussedResult,
-    canonicalSessionIds: true,
     truncateResultText: false,
     examples: [{ input: { on: "yesterday" } }, { input: { from: "2026-01-05", to: "today" } }],
     result: "Subjects, last discussed first, with the number of messages in the period.",
@@ -229,7 +223,6 @@ export const createChatMemoryOperations = (
     ],
     inputSchema: MemoryRead,
     outputSchema: MemoryReadResult,
-    canonicalSessionIds: true,
     truncateResultText: false,
     examples: [{ input: { subjectId: topicId } }, { input: { messageId: "m812" } }],
     result: "The subject and its messages. before is absent at the beginning.",
@@ -302,7 +295,7 @@ export const withRememberedMessages = (
   });
 
 const whichTodo = ({ id, title, state }: Pick<ProjectTodo, "id" | "title" | "state">) =>
-  `Nothing was started: say which to-do this session is for. Repeat the call with todoId: "${id}" for the current one, ${JSON.stringify(title)}${state === "done" ? " (done, would reopen)" : ""}, with the todoId of another one, or with newTodo: true for new work.`;
+  `Nothing was started: say which to-do this session is for. Repeat the call with todoId: "${shortId(id)}" for the current one, ${JSON.stringify(title)}${state === "done" ? " (done, would reopen)" : ""}, with the todoId of another one, or with newTodo: true for new work.`;
 
 /** Creating or starting work on a to-do for a message files the message there too. */
 export const withFiledWork = (

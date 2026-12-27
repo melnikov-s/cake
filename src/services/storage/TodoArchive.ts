@@ -25,6 +25,11 @@ export interface TodoArchive {
     scope: ArchiveScope,
     sessionId: string,
   ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
+  /** The IDs that end with these 8 characters. */
+  readonly idsEndingWith: (
+    scope: ArchiveScope,
+    suffix: string,
+  ) => Effect.Effect<readonly string[], ApplicationDecodeError>;
   readonly byTargets: (
     scope: ArchiveScope,
     keys: readonly string[],
@@ -105,7 +110,7 @@ function itemOf(row: Record<string, SQLOutputValue>) {
 // Canonical IDs, older 8..64-digit suffixes and collision aliases can be on either
 // side of a lookup. The domain rechecks the bounded bucket with resolveSessionReference.
 function sessionKeys(id: string) {
-  const ref = sessionReference(id, []);
+  const ref = sessionReference(id);
   const suffix = /^[0-9a-f]{8,64}$/i.test(ref) ? ref.slice(-8).toLowerCase() : ref;
   return [`owner:${suffix}`, `owner:${alternateReference(id)}`];
 }
@@ -259,6 +264,14 @@ export function makeTodoArchive(
     ),
     bySession: Effect.fn("TodoArchive.bySession")((scope: ArchiveScope, id: string) =>
       linked(scope, sessionKeys(id), -1),
+    ),
+    idsEndingWith: Effect.fn("TodoArchive.idsEndingWith")((scope: ArchiveScope, suffix: string) =>
+      read<readonly string[]>(scope, [], (db, list, generation) =>
+        db
+          .prepare(`SELECT i.id FROM items i WHERE substr(i.id, -8) = ? AND ${visible}`)
+          .all(suffix, list, generation, generation)
+          .map(({ id }) => String(id)),
+      ),
     ),
     byTargets: Effect.fn("TodoArchive.byTargets")(
       (scope: ArchiveScope, keys: readonly string[], limit: number) =>

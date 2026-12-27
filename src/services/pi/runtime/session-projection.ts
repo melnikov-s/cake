@@ -1,3 +1,4 @@
+import { shortId } from "../../../contracts/project-sessions/session-reference";
 import { antigravityParts, interruptedAntigravityParts } from "./antigravity-transcript";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Option, Schema } from "effect";
@@ -172,7 +173,8 @@ export function projectSessionEntries(
             part.kind === "tool" &&
             part.command === "subagents.start" &&
             (part.input.includes(completion.value.handleId) ||
-              part.output?.includes(completion.value.handleId) === true),
+              part.output?.includes(completion.value.handleId) === true ||
+              part.output?.includes(JSON.stringify(shortId(completion.value.handleId))) === true),
         )
       : undefined;
     if (start) {
