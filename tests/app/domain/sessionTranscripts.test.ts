@@ -2,8 +2,11 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Layer } from "effect";
+import { execFileSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { vi } from "vitest";
+import historyGuide from "../../../docs/agent/session-history.md?raw";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import type { SessionRead } from "../../../src/contracts/conversations/session-read";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
@@ -24,6 +27,7 @@ import {
 import { makeCakeSessionRuntimesLive } from "../../../src/services/pi/CakeSessionRuntimes";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/session-discovery";
+import { appendToolPrunedBranch } from "../../../src/services/pi/runtime/session-tool-prune";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
@@ -342,6 +346,98 @@ describe("reading a Project Session", () => {
         expect(
           yield* sessionOrigin({ sessionId, workingDirectory: project, sessionDirectory }),
         ).toEqual({ integration: "pi", nativeId: sessionId, transcriptFile: file });
+      }),
+    ),
+  );
+
+  it.effect("finds what the guide's commands promise in a Pi session's transcript", () =>
+    onComputer(({ sessionDirectory }) =>
+      Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["Date"] })),
+          () => Effect.sync(() => vi.useRealTimers()),
+        );
+        const manager = SessionManager.create(
+          project,
+          cakeWorkspaceSessionDirectory(project, sessionDirectory),
+        );
+        const at = (time: string) => vi.setSystemTime(`2026-12-26T${time}:00.000Z`);
+        const says = (content: PiContent) =>
+          manager.appendMessage({
+            role: "assistant",
+            content,
+            api: "openai-responses",
+            provider: "openai",
+            model: "gpt",
+            usage,
+            stopReason: "stop",
+            timestamp: 2,
+          });
+        const uses = (name: string) => {
+          const call = says([{ type: "toolCall", id: `call-${name}`, name, arguments: {} }]);
+          const result = manager.appendMessage({
+            role: "toolResult",
+            toolCallId: `call-${name}`,
+            toolName: name,
+            content: [{ type: "text", text: "bash is only named here" }],
+            isError: false,
+            timestamp: 3,
+          });
+          return [call, result];
+        };
+        at("08:59");
+        const first = manager.appendMessage({ role: "user", content: "Use bash", timestamp: 1 });
+        at("09:00");
+        const bash = uses("bash");
+        at("09:59");
+        const read = uses("read");
+        at("10:00");
+        const answered = says([{ type: "text", text: "Done" }]);
+        const abandonedQuestion = manager.appendMessage({
+          role: "user",
+          content: "Try the first way",
+          timestamp: 4,
+        });
+        const abandonedAnswer = says([{ type: "text", text: "The first way fails" }]);
+        // The user edits that question, then prunes the tools of the new branch.
+        manager.branch(answered);
+        const edited = manager.appendMessage({
+          role: "user",
+          content: "Try the second way",
+          timestamp: 5,
+        });
+        const compaction = manager.appendCompaction("The second way", first, 10_000);
+        const last = says([{ type: "text", text: "The second way works" }]);
+
+        const sessionId = manager.getSessionId();
+        const search = Effect.fnUntraced(function* () {
+          const file = manager.getSessionFile();
+          expect(
+            yield* sessionOrigin({ sessionId, workingDirectory: project, sessionDirectory }),
+          ).toMatchObject({ transcriptFile: file });
+          return [...historyGuide.matchAll(/```bash\n(.+)\n```/g)].map(([, command]) =>
+            execFileSync("bash", ["-c", command!], {
+              encoding: "utf8",
+              env: { ...process.env, f: file },
+            })
+              .split("\n")
+              .filter(Boolean)
+              .map((line): string => JSON.parse(line).id),
+          );
+        });
+        const abandoned = [abandonedQuestion, abandonedAnswer];
+        expect(yield* search()).toEqual([
+          bash,
+          [first, abandonedQuestion, edited],
+          [...bash, ...read],
+          abandoned,
+          [compaction],
+        ]);
+        appendToolPrunedBranch(manager, last);
+        const current = new Set(manager.getBranch().map(({ id }) => id));
+        const pruned = manager.getEntries().flatMap(({ id }) => (current.has(id) ? [] : [id]));
+        expect(pruned).toEqual(expect.arrayContaining([...bash, ...read, ...abandoned]));
+        expect((yield* search())[3]).toEqual(pruned);
       }),
     ),
   );

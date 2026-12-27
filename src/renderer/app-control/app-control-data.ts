@@ -428,14 +428,7 @@ type AppControlSuccess =
   | { ok: true; command: "sessions.close-thread"; thread: CoordinationThreadView; status: "closed" }
   | {
       ok: true;
-      command:
-        | "sessions.cake"
-        | "sessions.history"
-        | "sessions.compactions"
-        | "sessions.tree"
-        | "sessions.context"
-        | "sessions.usage"
-        | "sessions.commands";
+      command: "sessions.cake" | "sessions.context" | "sessions.usage" | "sessions.commands";
       target: SessionTarget;
       result: JsonValue;
     }

@@ -19,7 +19,7 @@ sessions.queue-command is a separate window-scoped queued workflow, unavailable 
 ## Tool prune (no model call)
 
 sessions.tool-prune is deterministic: no model call or summary. The UI command is /toolprune; an optional first instruction starts a normal turn after pruning. Queued /toolprune takes no arguments. It replays human input and assistant text through the latest completed assistant response on the current branch.
-Tool calls/results, reasoning, injected reminders and coordination are omitted from the continuation. Session identity and original inspectable tree/history remain intact (sessions.history/tree/compactions).
+Tool calls/results, reasoning, injected reminders and coordination are omitted from the continuation. Session identity and original inspectable tree/history remain intact; [search the transcript](session-history.md#searching-a-pi-transcript) for the earlier tool activity.
 compacted means persistence, Pi navigation and snapshot publication completed, not queue intake. Missing completed responses/navigation errors fail.
 Same scope/checkout/busy rules apply. Repeated explicit calls create another branch; no automatic retry/compaction.
 Claude sessions continue in a new native Claude session holding only the active dialogue; the original stays unchanged and its ID is shown at the prune. Coordination messages stay too. Nothing to remove = unchanged. Agents and shell commands that Claude left running count as busy.

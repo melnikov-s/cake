@@ -889,14 +889,7 @@ export const invoke: (
                 : yield* handle.inspectSession({
                     ...invocation.arguments,
                     kind: yield* Schema.decodeUnknownEffect(
-                      Schema.Literals([
-                        "history",
-                        "compactions",
-                        "tree",
-                        "context",
-                        "usage",
-                        "commands",
-                      ]),
+                      Schema.Literals(["context", "usage", "commands"]),
                     )(invocation.name.slice("sessions.".length)),
                   });
             return toJsonValue({
@@ -957,14 +950,7 @@ export const invoke: (
                 : yield* handle.inspectSession({
                     ...invocation.arguments,
                     kind: yield* Schema.decodeUnknownEffect(
-                      Schema.Literals([
-                        "history",
-                        "compactions",
-                        "tree",
-                        "context",
-                        "usage",
-                        "commands",
-                      ]),
+                      Schema.Literals(["context", "usage", "commands"]),
                     )(invocation.name.slice("sessions.".length)),
                   });
             return toJsonValue({ ok: true, command, target, result });
@@ -1053,7 +1039,7 @@ export const invoke: (
           const kind = invocation.name.slice("sessions.".length);
           // The decoder above owns the query vocabulary, not arbitrary agent strings.
           const query = yield* Schema.decodeUnknownEffect(
-            Schema.Literals(["history", "compactions", "tree", "context", "usage", "commands"]),
+            Schema.Literals(["context", "usage", "commands"]),
           )(kind);
           yield* projectSessions.acquireTarget(
             known.location ?? (yield* metadata.findLocation({ sessionId })),

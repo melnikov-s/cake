@@ -77,7 +77,6 @@ import type {
   SessionInspectionQuery,
   QueuedSessionCommandReceipt,
 } from "../../../contracts/conversations/session-query-data";
-import { inspectSessionHistory } from "./session-inspection";
 import { projectContextInspection, projectMemoryDetail } from "./project-context-inspection";
 import { runtimeSystemTools } from "./system-context-projection";
 import { listMessageReferences, readMessageReference } from "./message-references";
@@ -996,16 +995,7 @@ export async function createCakeSessionRuntime(
         );
       if (query.kind === "messages-list")
         return Schema.decodeUnknownSync(jsonValueSchema)(
-          listMessageReferences(session.sessionManager, {
-            ...query,
-            roles: query.roles?.filter(
-              (role): role is "user" | "assistant" | "toolResult" | "bashExecution" =>
-                role === "user" ||
-                role === "assistant" ||
-                role === "toolResult" ||
-                role === "bashExecution",
-            ),
-          }),
+          listMessageReferences(session.sessionManager, query),
         );
       if (query.kind === "messages-read")
         return Schema.decodeUnknownSync(jsonValueSchema)(
@@ -1017,37 +1007,20 @@ export async function createCakeSessionRuntime(
       if (query.kind === "usage") return api.usage();
       if (query.kind === "pending")
         return Schema.decodeUnknownSync(jsonValueSchema)(await turnController.pendingMessages());
-      if (query.kind === "commands")
-        return Schema.decodeUnknownSync(jsonValueSchema)({
-          commands: (options.reportOnly
-            ? []
-            : [...builtinSlashCommands, ...resources.commandCatalog()]
-          ).map((command) => ({
-            name: command.name,
-            description: command.description,
-            source: command.source,
-            queueable:
-              command.name === "compact" ||
-              command.name === "toolprune" ||
-              command.source !== "builtin",
-          })),
-        });
-      return inspectSessionHistory(
-        session.sessionManager,
-        query.kind === "compactions"
-          ? {
-              ...query,
-              branch: query.branch ?? (query.leafId ? "active" : "all"),
-              types: ["compaction", "tool-prune"],
-            }
-          : query.kind === "tree"
-            ? {
-                ...query,
-                branch: query.branch ?? (query.leafId ? "active" : "all"),
-                maxChars: query.maxChars ?? 200,
-              }
-            : query,
-      );
+      return Schema.decodeUnknownSync(jsonValueSchema)({
+        commands: (options.reportOnly
+          ? []
+          : [...builtinSlashCommands, ...resources.commandCatalog()]
+        ).map((command) => ({
+          name: command.name,
+          description: command.description,
+          source: command.source,
+          queueable:
+            command.name === "compact" ||
+            command.name === "toolprune" ||
+            command.source !== "builtin",
+        })),
+      });
     },
     assertModelAvailable,
     executingTurnIds: turnController.executingTurnIds,

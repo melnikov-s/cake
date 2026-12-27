@@ -28,10 +28,7 @@ import { CakeModelSelection } from "../../contracts/model-presets/cake-model-sel
 import { jsonObjectSchema, type JsonObject } from "../../contracts/serialization/json-contract";
 
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
-import {
-  SessionHistoryQuery,
-  QueuedSessionCommand,
-} from "../../contracts/conversations/session-query-data";
+import { QueuedSessionCommand } from "../../contracts/conversations/session-query-data";
 
 import {
   SessionPurposeOutput,
@@ -153,40 +150,22 @@ export function createConversationOperations(
       result: "The parent-scoped Cake operation's result or protocol.",
       execute: invokeAppControl("sessions.cake"),
     },
-    ...(["history", "compactions", "tree", "context", "usage", "commands"] as const).map(
-      (kind): CakeOperationDefinition => ({
-        command: `sessions.${kind}`,
-        requires: "invokeAppControl",
-        topic: "sessions",
-        summary:
-          kind === "history"
-            ? "Read or search authoritative session history with combined text, type, role, tool, time and branch filters."
-            : kind === "compactions"
-              ? "Inspect model compactions and tool prunes across all branches; active identifies current-branch entries."
-              : kind === "tree"
-                ? "Inspect paginated session-tree entries and branch relationships."
-                : kind === "commands"
-                  ? "List available slash commands and their queueability."
-                  : `Inspect the target session's ${kind}.`,
-        guidance: [
-          "Supply the target Project Session ID.",
-          "History defaults to the active branch; compactions and tree default to all branches. leafId selects an exact branch; it cannot be combined with branch: all.",
-          "Filters combine with AND before pagination. Entries are chronological; nextOffset continues the result. truncated indicates clipped evidence.",
-        ],
-        inputSchema:
-          kind === "history" || kind === "compactions" || kind === "tree"
-            ? Schema.Struct({
-                sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-                ...SessionHistoryQuery.fields,
-              })
-            : Schema.Struct({
-                sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-              }),
-        examples: [{ input: { sessionId: "target-session-id" } }],
-        result: "A bounded authoritative session query result.",
-        execute: invokeAppControl(`sessions.${kind}`),
+    ...(["context", "usage", "commands"] as const).map((kind): CakeOperationDefinition => ({
+      command: `sessions.${kind}`,
+      requires: "invokeAppControl",
+      topic: "sessions",
+      summary:
+        kind === "commands"
+          ? "List available slash commands and their queueability."
+          : `Inspect the target session's ${kind}.`,
+      guidance: ["Supply the target Project Session ID."],
+      inputSchema: Schema.Struct({
+        sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
       }),
-    ),
+      examples: [{ input: { sessionId: "target-session-id" } }],
+      result: "A bounded authoritative session query result.",
+      execute: invokeAppControl(`sessions.${kind}`),
+    })),
     {
       command: "sessions.queue-command",
       requires: "invokeAppControl",

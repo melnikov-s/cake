@@ -150,7 +150,7 @@ describe("widget applicability and authority", () => {
   it("allows data tools, not attachment or permission management, including capability installation", () => {
     for (const command of [
       "sessions.list",
-      "sessions.history",
+      "sessions.read",
       "widgets.attachments",
       "settings.widgets.list",
       "settings.labels.update",

@@ -133,51 +133,11 @@ const definitions = [
     },
   },
   {
-    command: "sessions.history",
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "Search/read session history",
-      guidance: [
-        "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
-        "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
-      ],
-    },
-  },
-  {
-    command: "sessions.compactions",
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "Inspect compaction metadata",
-      guidance: [
-        "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
-        "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
-      ],
-    },
-  },
-  {
-    command: "sessions.tree",
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "Inspect history branches",
-      guidance: [
-        "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
-        "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
-      ],
-    },
-  },
-  {
     command: "sessions.context",
     scope: "global",
     discovery: {
       topic: "sessions",
       summary: "Inspect target context usage",
-      guidance: [
-        "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
-        "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
-      ],
     },
   },
   {
@@ -186,10 +146,6 @@ const definitions = [
     discovery: {
       topic: "sessions",
       summary: "Read target usage/cost",
-      guidance: [
-        "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
-        "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
-      ],
     },
   },
   {
@@ -198,10 +154,6 @@ const definitions = [
     discovery: {
       topic: "sessions",
       summary: "List queueable commands",
-      guidance: [
-        "History defaults to the active branch; compactions and tree default to all branches. Use leafId for a particular branch, or branch: all for the full tree.",
-        "Filters are combined with AND; entries are chronological. offset/limit paginate matched entries; truncated indicates clipped evidence.",
-      ],
     },
   },
   {

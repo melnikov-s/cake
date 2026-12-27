@@ -18,6 +18,40 @@ Only permanent chats can read the sessions behind permanent chats. Another side 
 
 To search or count, use Bash on `transcriptFile` from `sessions.info`. It is absent if there is no local file. The integration decides the format, and one file can hold only part of a chat: after a tool prune a Claude session goes on in a new file without the earlier tool activity. `transcriptFile` is the new file, while `sessions.read` still shows the earlier activity if Claude Code kept the old one.
 
+### Searching a Pi transcript
+
+A Pi transcript has one JSON entry per line, with `type`, `id`, `parentId` and a UTC `timestamp`. These commands take its path in `$f` and print whole entries. Append `| cut -c1-500` for a first look, or `| grep -i` with the text you need.
+
+Calls of one tool and their results. Commands that the user ran with `!` have the role `bashExecution` instead:
+
+```bash
+jq -c 'select(.message.toolName == "bash" or any(.message.content[]?; .type? == "toolCall" and .name == "bash"))' "$f"
+```
+
+Messages of one role: `user`, `assistant`, `toolResult` or `bashExecution`:
+
+```bash
+jq -c 'select(.message.role == "user")' "$f"
+```
+
+Entries from a period:
+
+```bash
+jq -c 'select(.timestamp >= "2026-12-26T09:00" and .timestamp < "2026-12-26T10:00")' "$f"
+```
+
+Abandoned branches. After the user edits an earlier message, or after a tool prune, the previous entries stay in the file. The current branch runs from the last entry through each `parentId`; this prints all others:
+
+```bash
+jq -sc 'map(select(.type != "session")) as $all | INDEX($all[]; .id) as $byId | INDEX($all[-1].id | recurse($byId[.].parentId; . != null); .) as $current | $all[] | select($current[.id] | not)' "$f"
+```
+
+Compactions, with their summary and `tokensBefore`:
+
+```bash
+jq -c 'select(.type == "compaction")' "$f"
+```
+
 ## Memory and archive
 
 In a permanent chat, find past dialogue with `memory.search` or `memory.discussed`, then read the subject with `memory.read` to check for corrections. `sessions.read` with its ref shows the tool calls behind a message. For known exact refs use `messages.read`.

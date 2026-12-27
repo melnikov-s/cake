@@ -2593,14 +2593,14 @@ it.effect("executes settings, label lifecycle, and authoritative inspection with
     expect(yield* f.callText("sessions.list")).toBe(
       "3 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000022 idle active - ? ? ? ? user | /project | Same title\n00000000-0000-4000-8000-000000000011 idle active - ? ? ? ? user | /project | Source\n00000000-0000-4000-8000-000000000033 idle active - ? ? ? ? user | /project | Same title",
     );
-    for (const command of ["history", "compactions", "tree", "context", "usage", "commands"])
+    for (const command of ["context", "usage", "commands"])
       expect(yield* f.call(`sessions.${command}`, { sessionId: "00000022" })).toMatchObject({
         ok: true,
         target: { sessionId: target },
         result: { total: 0 },
       });
     expect(f.queries).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: "history", sessionId: target })]),
+      expect.arrayContaining([expect.objectContaining({ kind: "context", sessionId: target })]),
     );
     expect(f.requestCalls).toEqual([]);
   }),
@@ -5487,7 +5487,7 @@ it.effect(
         });
       }
       expect(f.inspections).toEqual([target, third, source]);
-      expect(yield* call("sessions.history", { sessionId: target })).toMatchObject({
+      expect(yield* call("sessions.context", { sessionId: target })).toMatchObject({
         ok: false,
         error: expect.stringContaining("task inputs"),
       });

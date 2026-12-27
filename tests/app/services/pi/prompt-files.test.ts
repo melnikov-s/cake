@@ -11,7 +11,6 @@ import {
   promptText,
   parseContextAttachmentBlocks,
 } from "../../../../src/services/pi/runtime/user-message-transport";
-import { inspectSessionHistory } from "../../../../src/services/pi/runtime/session-inspection";
 import { readMessageReference } from "../../../../src/services/pi/runtime/message-references";
 import {
   encodeCrossSessionMessage,
@@ -113,11 +112,6 @@ describe("file-backed prompts", () => {
         const restarted = SessionManager.open(file);
         expect(readMessageReference(restarted, { entryId, maxChars: 20_000 }).text).toBe(
           parsed.text,
-        );
-        expect(inspectSessionHistory(restarted, { query: "café", maxChars: 20_000 })).toMatchObject(
-          {
-            entries: [expect.objectContaining({ entryId, text: content, truncated: false })],
-          },
         );
         const projected = projectSessionEntries(restarted.getBranch());
         expect(projected).toContainEqual(

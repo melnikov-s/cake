@@ -2297,7 +2297,7 @@ describe("automatic spawned-session reporting", () => {
   }
 
   it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
-    "inspects permanent chat history at its own address: %s",
+    "inspects a permanent chat at its own address: %s",
     (sessionId) =>
       Effect.gen(function* () {
         const f = yield* fixture();
@@ -2306,13 +2306,13 @@ describe("automatic spawned-session reporting", () => {
             const options = yield* assembleCoordinator(sessionId);
             const result = yield* Effect.promise(() =>
               options.runtime.globalControl!.invoke(
-                { name: "sessions.history", arguments: { sessionId } },
+                { name: "sessions.context", arguments: { sessionId } },
                 new AbortController().signal,
               ),
             );
             assert.deepEqual(
               Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Json }))(result).result,
-              { kind: "history", sessionId },
+              { kind: "context", sessionId },
             );
           }),
         );

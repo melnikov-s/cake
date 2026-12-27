@@ -1,5 +1,7 @@
 import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import { Schema } from "effect";
+import { QueuedSessionCommand } from "../../../../src/contracts/conversations/session-query-data";
 import { createCakeSessionRuntimeTurnController } from "../../../../src/services/pi/runtime/cake-session-runtime-turn-controller";
 
 function deferred() {
@@ -64,6 +66,13 @@ function fixture(
 }
 
 describe("queued session commands", () => {
+  it.each(["compact", "/compact\nsecond command"])(
+    "rejects %j, not one slash command",
+    (command) => {
+      expect(() => Schema.decodeUnknownSync(QueuedSessionCommand)({ command })).toThrow();
+    },
+  );
+
   it("orders commands with messages, supports reordering, and waits for command completion before the next message", async () => {
     const started = deferred();
     const release = deferred();

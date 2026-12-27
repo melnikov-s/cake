@@ -149,7 +149,7 @@ describe("Project Session operation capabilities", () => {
       "sessions.open",
       "sessions.review",
       "sessions.attach",
-      "sessions.history",
+      "sessions.context",
       "sessions.cancel-queued",
       "sessions.send-batch",
       "sessions.schedule",
