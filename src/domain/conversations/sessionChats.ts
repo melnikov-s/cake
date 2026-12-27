@@ -611,13 +611,19 @@ export const chatSubjects = ({
 /** What was said about a subject. A side chat also sees its own messages. */
 export const subjectMessages = ({
   sessionId,
-  subjectId,
+  subjectId: requested,
+  linkedSessionId,
   before,
-}: SessionChatTarget & { readonly subjectId: string; readonly before?: string }) =>
+}: SessionChatTarget & {
+  readonly subjectId: string;
+  readonly linkedSessionId?: string;
+  readonly before?: string;
+}) =>
   readMemory("subjectMessages", sessionId, ({ chatId, sideChatId }) =>
     Effect.gen(function* () {
+      let subjectId = requested;
       const project = !sideChatId && isProjectChatSessionId(chatId);
-      let sources: ReadonlySet<string> | undefined;
+      let sources: Effect.Success<ReturnType<typeof projectSources>> | undefined;
       if (project) {
         const path = yield* todoScopeOf(chatId);
         if (!path)
@@ -626,19 +632,24 @@ export const subjectMessages = ({
             message: "Project unavailable",
           });
         sources = yield* projectSources(path);
-        yield* authorizedSubject(path, { chatId, subjectId }, sources);
+        // Focus isn't in the catalog. A still-open view can page with the
+        // pre-conversion ID; follow only its own project-bound relationship.
+        const link = linkedSessionId ? sources.get(linkedSessionId) : undefined;
+        if (link?.chatId === chatId) subjectId = link.subjectId;
+        yield* authorizedSubject(path, { chatId, subjectId }, sources.keys());
       }
       const query = {
         chatId,
         subjectId,
         limit: 30,
         ...(sideChatId ? { sideChatId } : null),
-        ...(before ? { before } : null),
+        ...(before && subjectId === requested ? { before } : null),
       };
       const page = yield* (yield* ChatMemoryStorage).subjectMessages(query);
       return sources
         ? {
             ...page,
+            ...(subjectId !== requested ? { redirectedSubjectId: subjectId } : null),
             messages: page.messages.filter((message) =>
               inSubject({ chatId, subjectId }, message, sources),
             ),

@@ -202,9 +202,29 @@ export const promoteTopic = Effect.fn("ChatMemory.promoteTopic")(function* (
   const [topic] = yield* memory.subjects([id]);
   if (topic?.chatId !== scope.chatId)
     return yield* fail(`Topic ${id} does not belong to this chat`);
+  const move = (target: ChatSubjectTarget, createdId?: string) =>
+    memory.moveTopic(id, target).pipe(
+      Effect.mapError((error) =>
+        createdId
+          ? fail(
+              `To-do ${createdId} was created, but the topic was not moved: ${error.message}. Retry with this todoId.`,
+            )
+          : error,
+      ),
+      Effect.andThen(
+        projectTodos
+          .recoverTopicMoves()
+          .pipe(
+            Effect.mapError((error) =>
+              fail("Topic moved; session link update pending: " + error.message),
+            ),
+          ),
+      ),
+      Effect.uninterruptible,
+    );
   if (todoId) {
     const target = yield* requireTodo(scope.chatId, todoId);
-    yield* memory.moveTopic(id, target);
+    yield* move(target);
     return { todoId, messages: topic.messageCount };
   }
   const list = yield* todoScopeOf(scope.chatId);
@@ -212,15 +232,7 @@ export const promoteTopic = Effect.fn("ChatMemory.promoteTopic")(function* (
   const created = yield* projectTodos
     .create(list, { title, description: "" })
     .pipe(Effect.mapError((error) => fail(error.message)));
-  yield* memory
-    .moveTopic(id, { _tag: "Todo", id: created.id, chatId: scope.chatId })
-    .pipe(
-      Effect.mapError((error) =>
-        fail(
-          `To-do ${created.id} was created, but the topic was not moved: ${error.message}. Retry with this todoId.`,
-        ),
-      ),
-    );
+  yield* move({ _tag: "Todo", id: created.id, chatId: scope.chatId }, created.id);
   return { todoId: created.id, messages: topic.messageCount };
 });
 

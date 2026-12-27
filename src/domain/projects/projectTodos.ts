@@ -1055,6 +1055,34 @@ function enqueue(value: ProjectTodos, entry: ProjectTodoUserChange): ProjectTodo
   };
 }
 
+/** SQLite owns the move; update all bound sessions together, then acknowledge.
+ * Replaying a committed move is harmless if the family write already succeeded. */
+export const recoverTopicMoves = Effect.fn("ProjectTodos.recoverTopicMoves")(function* () {
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  const families = yield* Effect.serviceOption(SessionFamilyStorage);
+  if (Option.isNone(memory) || Option.isNone(families)) return;
+  const catalogs = yield* Effect.serviceOption(SessionCatalogChanges);
+  for (const { chatId, topicId, todoId } of yield* memory.value
+    .pendingTopicMoves()
+    .pipe(mapError)) {
+    const changed = yield* families.value
+      .convertSubject(chatId, topicId, todoId, (path) => projectChatSessionId(path) === chatId)
+      .pipe(mapError);
+    if (Option.isSome(catalogs))
+      for (const item of changed) {
+        if (item.subject?.mode === "continue")
+          yield* catalogs.value.publish({
+            _tag: "ProjectSessionChanged",
+            sessionId: item.sessionId,
+            projectPath: item.projectPath,
+            workingDirectory: item.projectPath,
+            resolved: false,
+          });
+      }
+    yield* memory.value.acknowledgeTopicMove(topicId).pipe(mapError);
+  }
+});
+
 type PendingTodoDeletion = NonNullable<ApplicationStateValue["pendingTodoDeletions"]>[number];
 
 /** application.json is the commit record. Confirm its rename is durable before
@@ -1062,6 +1090,7 @@ type PendingTodoDeletion = NonNullable<ApplicationStateValue["pendingTodoDeletio
  * can be retried before any history import or background worker starts. */
 export const recoverTodoDeletions = Effect.fn("ProjectTodos.recoverTodoDeletions")(function* () {
   const application = yield* ApplicationState;
+  yield* recoverTopicMoves();
   if (!application.snapshot().pendingTodoDeletions?.length) return;
   const catalogs = yield* Effect.serviceOption(SessionCatalogChanges);
   const families = yield* Effect.serviceOption(SessionFamilyStorage);

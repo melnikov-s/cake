@@ -274,6 +274,36 @@ it("continues a project topic as a named, restorable My Session without starting
   expect(f.root.projectSessionObservationTargets.map((t) => t.sessionId)).toContain(id);
 });
 
+it("restarts open Focus history at the converted to-do instead of mixing pages", async () => {
+  using f = fixture(chats[1]);
+  f.subjectMessages.mockResolvedValue({
+    messages: [message("Before", { chatId: chats[1]! })],
+    before: "earlier",
+  });
+  await openSubject("Focus");
+  expect(await screen.findByText("Before")).toBeTruthy();
+  f.subjectMessages.mockResolvedValueOnce({
+    redirectedSubjectId: todoId,
+    messages: [message("Converted", { chatId: chats[1]!, subjectId: todoId })],
+    before: "more",
+  });
+  const session = f.root.projectWorkbenchStore.activeSession!;
+  await act(async () => {
+    await session.subjectHistory!.olderMessages(topicId);
+  });
+  expect(f.subjectMessages.mock.lastCall?.[0]).toMatchObject({
+    linkedSessionId: session.sessionId,
+    subjectId: topicId,
+    before: "earlier",
+  });
+  expect(screen.queryByText("Before")).toBeNull();
+  expect(screen.getByText("Converted")).toBeTruthy();
+  await act(async () => {
+    await session.subjectHistory!.olderMessages(topicId);
+  });
+  expect(f.subjectMessages.mock.lastCall?.[0]).toMatchObject({ subjectId: todoId, before: "more" });
+});
+
 it("promotes an unsent Focus in place without exposing private or duplicate dialogue", async () => {
   using f = fixture(chats[1]);
   f.subjectMessages.mockImplementation(async () => ({

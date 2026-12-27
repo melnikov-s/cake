@@ -92,6 +92,7 @@ export const SessionChatRpc = RpcGroup.make(
     payload: {
       ...SessionChatTarget.fields,
       subjectId: ChatSubjectId,
+      linkedSessionId: Schema.optionalKey(SessionChatTarget.fields.sessionId),
       before: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
     },
     success: ChatMessagePage,

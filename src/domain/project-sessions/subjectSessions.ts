@@ -57,7 +57,7 @@ export const authorizedSubject = Effect.fn("SubjectSessions.authorizedSubject")(
 export const inSubject = (
   { chatId, subjectId }: Pick<SessionSubject, "chatId" | "subjectId">,
   message: ChatMessage,
-  projectSources: ReadonlySet<string>,
+  projectSources: ReadonlyMap<string, SessionSubject | undefined>,
 ) =>
   !message.sideChatId &&
   ((message.chatId === message.sourceSessionId && projectSources.has(message.sourceSessionId)) ||
@@ -69,10 +69,10 @@ export const projectSources = Effect.fn("SubjectSessions.projectSources")(functi
   projectPath: string,
 ) {
   const state = yield* (yield* SessionFamilyStorage).state();
-  return new Set(
+  return new Map(
     state.sessionPurposes
       ?.filter((item) => item.projectPath === projectPath)
-      .map((item) => item.sessionId),
+      .map((item) => [item.sessionId, item.subject] as const),
   );
 });
 

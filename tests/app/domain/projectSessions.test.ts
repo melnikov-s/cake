@@ -585,6 +585,7 @@ const makeLayer = (
       releaseAgentReview: () => Effect.succeed(false),
       registerParent: () => Effect.void,
       handoffOwnership: () => Effect.void,
+      convertSubject: () => Effect.die("Unexpected topic conversion"),
       transitionSubject: () => Effect.void,
       registerPurpose: (record) =>
         Effect.sync(() => {

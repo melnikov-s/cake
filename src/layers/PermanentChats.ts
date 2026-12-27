@@ -51,6 +51,8 @@ import {
   coordinatorSystemPrompt,
   PROJECT_VOICE_INSTRUCTIONS,
 } from "../services/agent/runtime/coordinator-system-prompt";
+import { SessionFamilyStorage } from "../services/storage/SessionFamilyStorage";
+import { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../services/storage/ChatMemoryStorage";
 import { loadPresetContext } from "../services/storage/load-preset-context";
@@ -220,6 +222,8 @@ export const PermanentChatsLive = Layer.effect(
     const recovery = yield* RuntimeRecoveryStorage;
     const bindings = yield* SessionBindingStorage;
     const application = yield* ApplicationState;
+    const families = yield* SessionFamilyStorage;
+    const catalogs = yield* SessionCatalogChanges;
     const imports = yield* DurableChatImports;
     const models = yield* PiModels;
     const resources = yield* PiAgentResources;
@@ -236,6 +240,8 @@ export const PermanentChatsLive = Layer.effect(
         Effect.provideService(CakeSessionRuntimes, sessions),
         Effect.provideService(ChatMemoryStorage, memory),
         Effect.provideService(ApplicationState, application),
+        Effect.provideService(SessionFamilyStorage, families),
+        Effect.provideService(SessionCatalogChanges, catalogs),
       );
     /** Nothing may open or read a chat before its old dialogue is there. */
     const imported = ({ chatId }: ChatScope) =>

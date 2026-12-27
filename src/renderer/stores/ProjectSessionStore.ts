@@ -166,6 +166,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       createStore(ChatSubjectsStore, {
         key: subject.subjectId,
         sessionId: subject.chatId,
+        linkedSessionId: this.sessionId,
         isPending: () => false,
       })
     );

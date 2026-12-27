@@ -127,6 +127,8 @@ export interface ChatMessageSave extends Omit<ChatMessage, "id" | "subjectId"> {
 
 /** Newest messages first between pages, oldest first inside a page. */
 export const ChatMessagePage = Schema.Struct({
+  /** An open linked visit was moved since it loaded. Restart paging at the new subject. */
+  redirectedSubjectId: Schema.optionalKey(ChatSubjectId),
   messages: Schema.Array(ChatMessage),
   /** Pass as `before` to read older messages. */
   before: Schema.optionalKey(Schema.String),

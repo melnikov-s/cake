@@ -125,7 +125,12 @@ export const SubjectHistory = observer(function SubjectHistory({
   }, [store, subjectId]);
   return (
     <section className="mx-auto w-full max-w-3xl space-y-3 py-4" aria-label="Subject history">
-      <SubjectMessages store={store} subjectId={subjectId} exclude={exclude} scroller={scroller} />
+      <SubjectMessages
+        store={store}
+        subjectId={store.redirectedSubjectId ?? subjectId}
+        exclude={exclude}
+        scroller={scroller}
+      />
       {!store.readingMore && store.loading && <LoadingSpinner label="Loading messages" />}
       {!store.readingMore && store.error && (
         <Callout variant="error" role="alert">

@@ -6,7 +6,12 @@ import { ClientContext } from "./context/ClientContext";
 const pageSize = 50;
 
 /** Reads the subjects of a permanent chat and their dialogue while its context is open. */
-export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): boolean }> {
+export class ChatSubjectsStore extends Store<{
+  sessionId: string;
+  linkedSessionId?: string;
+  isPending(): boolean;
+}> {
+  redirectedSubjectId: string | undefined;
   subjects: readonly ChatSubjectView[] = [];
   more = false;
   selected: ChatSubjectView | undefined;
@@ -64,11 +69,20 @@ export class ChatSubjectsStore extends Store<{ sessionId: string; isPending(): b
     this.readingMore = before !== undefined;
     return this.load(async (signal) => {
       const page = await ClientContext.consume(this)!.sessionChats.subjectMessages(
-        { sessionId: this.props.sessionId, subjectId, ...(before ? { before } : null) },
+        {
+          sessionId: this.props.sessionId,
+          subjectId: this.redirectedSubjectId ?? subjectId,
+          ...(this.props.linkedSessionId ? { linkedSessionId: this.props.linkedSessionId } : null),
+          ...(before ? { before } : null),
+        },
         { signal },
       );
       return () => {
-        this.messages = before ? [...page.messages, ...this.messages] : page.messages;
+        if (page.redirectedSubjectId) this.redirectedSubjectId = page.redirectedSubjectId;
+        this.messages =
+          before && !page.redirectedSubjectId
+            ? [...page.messages, ...this.messages]
+            : page.messages;
         this.before = page.before;
       };
     });

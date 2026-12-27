@@ -155,6 +155,12 @@ export class SessionFamilyStorage extends Context.Service<
     readonly registerPurpose: (
       relationship: SessionRelationship,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    readonly convertSubject: (
+      chatId: string,
+      topicId: string,
+      todoId: string,
+      ownsChat: (path: string) => boolean,
+    ) => Effect.Effect<readonly SessionRelationship[], SessionFamilyStorageError>;
     readonly transitionSubject: (
       sessionId: string,
       change:
@@ -2334,6 +2340,26 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         releaseAgentReview,
         handoffOwnership,
         registerPurpose,
+        convertSubject: (chatId, topicId, todoId, ownsChat) =>
+          lock.withPermits(1)(
+            Effect.gen(function* () {
+              const document = yield* loadUnlocked();
+              const changed: SessionRelationship[] = [];
+              const sessionPurposes = document.sessionPurposes?.map((item) => {
+                if (
+                  item.subject?.chatId !== chatId ||
+                  item.subject.subjectId !== topicId ||
+                  !ownsChat(item.projectPath)
+                )
+                  return item;
+                changed.push(item);
+                return { ...item, subject: { ...item.subject, subjectId: todoId } };
+              });
+              if (sessionPurposes && changed.length)
+                yield* saveUnlocked({ ...document, sessionPurposes });
+              return changed;
+            }),
+          ),
         transitionSubject: (sessionId, change) =>
           update((document) => {
             const sessionPurposes = document.sessionPurposes?.map((item) => {

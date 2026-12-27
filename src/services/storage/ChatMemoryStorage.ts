@@ -11,6 +11,7 @@ import {
   projectFilter,
 } from "./projectMemory";
 export type { SessionCapture, SessionHealth } from "./projectMemory";
+import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
@@ -204,6 +205,10 @@ export class ChatMemoryStorage extends Context.Service<
       turnIds: readonly string[],
       subject: ChatSubjectTarget,
     ) => Result<ChatSubject>;
+    readonly pendingTopicMoves: () => Result<
+      readonly { chatId: string; topicId: string; todoId: string }[]
+    >;
+    readonly acknowledgeTopicMove: (topicId: string) => Result<void>;
     /** Moves every message of a topic, for example when it becomes a to-do. */
     readonly moveTopic: (topicId: string, subject: ChatSubjectTarget) => Result<ChatSubject>;
     readonly renameTopic: (topicId: string, title: string) => Result<void>;
@@ -331,7 +336,10 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 5;
+const version = 6;
+const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
+  topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
+) STRICT;`;
 /** Version 3 added what the user opened, whose text in the session is only a prompt. */
 const openedTodoSchema = "ALTER TABLE turn_subjects ADD COLUMN opened_todo TEXT;";
 /** Version 2 added these. Nothing that version 1 saved changes. */
@@ -425,7 +433,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -981,11 +989,30 @@ function makeOperations(db: DatabaseSync) {
         dropEmptyTopics();
         return requireSubject(id, scope.sideChatId);
       }),
+    pendingTopicMoves: () =>
+      all("SELECT topic,chat,todo FROM pending_topic_moves").map((row) => ({
+        chatId: String(row.chat),
+        topicId: String(row.topic),
+        todoId: String(row.todo),
+      })),
+    acknowledgeTopicMove(topicId: string) {
+      db.prepare("DELETE FROM pending_topic_moves WHERE topic=?").run(topicId);
+    },
     moveTopic: (topicId: string, target: ChatSubjectTarget) =>
       transaction(() => {
         if (!isChatTopicId(topicId)) throw new Error("Only a topic can be moved");
         const topic = requireSubject(topicId);
         const id = resolveTarget(topic.chatId, target);
+        // Commit the instruction with the move, before the old topic disappears.
+        if (target._tag === "Todo" && isProjectChatSessionId(topic.chatId)) {
+          if (target.chatId !== topic.chatId || id !== target.id)
+            throw new Error("To-do outside this project or retired");
+          db.prepare("INSERT INTO pending_topic_moves VALUES(?,?,?)").run(
+            topicId,
+            topic.chatId,
+            id,
+          );
+        }
         if (id !== topicId) project.moveLinks(topicId, id);
         for (const table of ["messages", "agent_messages", "turn_subjects"])
           db.prepare(`UPDATE ${table} SET subject_id = ? WHERE subject_id = ?`).run(id, topicId);
@@ -1486,6 +1513,8 @@ export const makeChatMemoryStorageLive = (
         subagentReports: effect("subagentReports"),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
+        pendingTopicMoves: effect("pendingTopicMoves"),
+        acknowledgeTopicMove: effect("acknowledgeTopicMove"),
         // The topic is gone afterwards, so its chats are read first.
         moveTopic: (topicId, subject) =>
           Effect.flatMap(topicChats(topicId), (chatIds) =>
