@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, constants, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Option, Schema } from "effect";
 
@@ -12,6 +12,8 @@ import { Option, Schema } from "effect";
 export const minimumVersion = "1.5.1";
 const promptSteeringRelease = [1, 5, 0] as const;
 const eagerMcpRelease = [1, 5, 26] as const;
+/** The first with `agy usage --json`. */
+const usageRelease = "1.5.22";
 
 /** A reason Antigravity cannot run, written for the user. */
 export class AntigravityUnavailable extends Error {}
@@ -76,8 +78,10 @@ export function antigravityEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
 }
 
 const homeDirectory = (env: NodeJS.ProcessEnv) => env.HOME ?? homedir();
+const defaultGeminiDirectory = (env: NodeJS.ProcessEnv) =>
+  join(homeDirectory(env), ".gemini").normalize("NFC");
 const geminiDirectory = (env: NodeJS.ProcessEnv) =>
-  (env.GEMINI_HOME ?? join(homeDirectory(env), ".gemini")).normalize("NFC");
+  env.GEMINI_HOME?.normalize("NFC") ?? defaultGeminiDirectory(env);
 export const appDataDirectory = (env: NodeJS.ProcessEnv) =>
   join(geminiDirectory(env), "antigravity-cli");
 
@@ -167,6 +171,38 @@ export async function findAntigravity(env: NodeJS.ProcessEnv): Promise<{
   if (isOlder(version, minimumVersion)) throw outdated(version);
   return { path, version };
 }
+
+/**
+ * What `agy usage --json` prints. It makes no model call. `undefined` with a `GEMINI_HOME` of the
+ * user's own: the command ignores it (checked with 1.6.4), so this could be another account.
+ */
+export async function readUsage(
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  if (resolve(geminiDirectory(env)) !== resolve(defaultGeminiDirectory(env))) return undefined;
+  const { path, version } = await findAntigravity(env);
+  if (isOlder(version, usageRelease))
+    throw new AntigravityUnavailable(
+      `Plan usage needs Antigravity CLI ${usageRelease} or later. Run agy update in Terminal, then try again.`,
+    );
+  const { stdout } = await run(path, ["usage", "--json"], {
+    cwd: homeDirectory(env),
+    env: antigravityEnvironment(env),
+    timeout: 45_000,
+    signal,
+  }).catch(() => {
+    signal?.throwIfAborted();
+    // The program's own error can name the account.
+    throw usageUnavailable();
+  });
+  return stdout;
+}
+
+export const usageUnavailable = () =>
+  new AntigravityUnavailable(
+    "Antigravity didn’t report plan usage. Run agy usage in Terminal to see why.",
+  );
 
 const AccountEmailFile = Schema.fromJsonString(
   Schema.Struct({

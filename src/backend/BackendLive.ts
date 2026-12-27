@@ -45,6 +45,7 @@ import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { PermanentChatsLive } from "../layers/PermanentChats";
 import { IntegrationRegistryLive, IntegrationSessionsLive } from "../layers/IntegrationSessions";
 import type { BuiltinIntegration } from "../services/integrations/builtin/builtinIntegrations";
+import { PlanUsages } from "../services/integrations/PlanUsages";
 import { IntegrationPluginsLive } from "../services/integrations/plugins/IntegrationPlugins";
 import {
   makeSessionBindingStorageLive,
@@ -247,6 +248,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   const PiLive = Layer.mergeAll(
     ModelsLive,
     RegistryLive,
+    PlanUsages.layer.pipe(Layer.provide(RegistryLive)),
     PluginsLive,
     PermanentChatsLive.pipe(
       Layer.provide(

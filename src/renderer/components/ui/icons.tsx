@@ -417,6 +417,12 @@ export const ContextIcon = () => (
     <path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5" />
   </Icon>
 );
+export const GaugeIcon = ({ size = 16 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M5.6 19a9 9 0 1 1 12.8 0M12 13l4-4" />
+    <circle cx="12" cy="13" r="1" />
+  </Icon>
+);
 export const ContextRingIcon = ({
   percent,
   strokeClassName = "stroke-accent",

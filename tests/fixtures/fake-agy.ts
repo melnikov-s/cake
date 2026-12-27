@@ -29,6 +29,8 @@ export interface FakeAgyState {
   readonly onCancel?: "hangs" | "reads";
   /** Keeps no transcript, so that nobody can tell what it read. */
   readonly noTranscript?: boolean;
+  /** What `agy usage --json` prints. Without it, the command fails. */
+  readonly usage?: unknown;
 }
 
 const logFile = process.env.FAKE_AGY_LOG ?? "";
@@ -74,6 +76,15 @@ record({
   disableAutoUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null,
   browser: process.env.BROWSER ?? null,
 });
+
+if (args[0] === "usage") {
+  if (state.usage === undefined) {
+    process.stderr.write("Error: not signed in as ada@example.com\n");
+    process.exit(1);
+  }
+  process.stdout.write(`${JSON.stringify(state.usage)}\n`);
+  process.exit(0);
+}
 
 const models = [
   {

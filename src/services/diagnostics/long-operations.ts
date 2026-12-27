@@ -15,6 +15,8 @@ export const longOperations: ReadonlySet<string> = new Set([
   "workspaces.generate-project-icon",
   "workspaces.post-process-dictation",
   "workspaces.post-process-prompt",
+  // Another program, which starts and asks its provider.
+  "planUsage.read",
   // A person.
   "desktopHost.select",
   "electron.choose-project",

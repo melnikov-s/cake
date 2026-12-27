@@ -14,6 +14,7 @@ import {
   CakeIcon,
   ClockIcon,
   FolderPlusIcon,
+  GaugeIcon,
   LightningIcon,
   PlusIcon,
   SearchIcon,
@@ -469,6 +470,14 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
               onClick={() => root.activityHistoryStore.open()}
             >
               <ClockIcon />
+            </IconButton>
+            <IconButton
+              tooltip="Plan usage"
+              label="Plan usage"
+              className={railRow.utility}
+              onClick={() => root.planUsageStore.open()}
+            >
+              <GaugeIcon size={18} />
             </IconButton>
             <IconButton
               tooltip="Settings"

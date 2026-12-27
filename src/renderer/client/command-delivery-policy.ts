@@ -152,6 +152,8 @@ const deliveries = {
   "piSettings.reload": "action",
   "piSettings.setExtensionEnabled": "action",
   "piSettings.update": "action",
+  "planUsage.list": "read",
+  "planUsage.read": "read",
   "projectSessions.attach": "action",
   "projectSessions.callCakeOperation": "action",
   "projectSessions.dispatchExtensionCompanionAction": "action",

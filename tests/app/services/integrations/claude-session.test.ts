@@ -1027,6 +1027,7 @@ it.live("suggests Claude's commands, runs them, and keeps history from before a 
           ["compact", "extension"],
           // Claude's own wins over Cake's.
           ["model", "extension"],
+          ["usage", "extension"],
           ["review", "skill"],
         ]);
         expect(String(yield* Effect.flip(session.handle.prompt("/clear")))).toContain(

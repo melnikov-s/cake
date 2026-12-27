@@ -54,6 +54,7 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
       fork: ({ nativeRef }, _workingDirectory, { messageId, title }) =>
         program.fork(nativeRef, messageId, title, dataDir),
     },
+    planUsage: (request) => program.planUsage(request?.signal),
     // Claude Code creates the conversation when the first message arrives.
     create: async ({ sessionId }) => (isUuid(sessionId) ? sessionId : randomUUID()),
     async open(request) {

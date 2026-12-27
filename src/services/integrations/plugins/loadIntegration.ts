@@ -23,6 +23,7 @@ const contract = Schema.Struct({
   initialize: optionalMethod,
   dispose: optionalMethod,
   workspace: optionalMethod,
+  planUsage: optionalMethod,
   models: Schema.optionalKey(
     Schema.Struct({
       catalog: method,

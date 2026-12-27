@@ -13,6 +13,7 @@ import {
 import { captureHomeScreen, homeScreenViewport, simulateHomeScreen } from "./home-screen.ts";
 import type { VisualCaptureOptions } from "./arguments.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
+import { browserPlanUsageScenario, seedPlanUsage } from "./plan-usage.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
 import { findVisualCaptureScenario } from "./scenarios.ts";
 
@@ -73,6 +74,7 @@ export async function captureVisual(
     if (browserScenario) {
       if (browserScenario.name === phoneScreensScenario.name) await seedPhoneScreens(paths);
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
+      if (browserScenario.name === browserPlanUsageScenario.name) await seedPlanUsage(paths);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);
       await mkdir(dirname(outputPath), { recursive: true });
       await writeFile(outputPath, png);

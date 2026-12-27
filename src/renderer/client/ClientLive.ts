@@ -533,6 +533,7 @@ export function makeClient(
     windowState: commands("windowState"),
     integrationPlugins: commands("integrationPlugins"),
     nonChatModels: commands("nonChatModels"),
+    planUsage: commands("planUsage"),
     models: {
       ...commands("models"),
       coordinatorList: (options) =>

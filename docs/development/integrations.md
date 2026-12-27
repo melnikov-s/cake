@@ -144,7 +144,9 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 - Once Claude Code deletes the original of a pruned session, Cake shows only the messages from before the prune, without their tool activity. A copy (fork) from after a prune also starts with only those messages.
 - Cost is Claude Code's estimate, not a bill.
 - The prompt cache countdown uses the lifetime Anthropic reports with each reply: 1 hour on a plan, or 5 minutes when Claude Code chooses that. After a restart it doesn't know that the model was changed without a new message.
-- Fast mode, plan mode, importing past sessions and plan limits are not supported.
+- Fast mode, plan mode and importing past sessions are not supported.
+
+**Plan usage.** Claude Code answers `/usage` by itself: its reply has no turn, no tokens and no cost. Cake starts a short, unsaved session for it, as it does for the model list, and reads only the reply's structured `usage_report`. The SDK marks that field experimental. If it is missing or has changed, usage is unavailable; Cake never reads the text instead. It sends nothing if `/usage` isn't Claude Code's own command, because a skill by that name would go to a model. See [Plan usage](#plan-usage).
 
 **Where it lives:** `src/services/integrations/builtin/claude/`.
 
@@ -157,6 +159,7 @@ The transcript format is Claude Code's own and undocumented. After a new Claude 
 | `context.ts`                              | Lists what Claude has in its context, with sizes, for the Context dialog                                          |
 | `native.ts`, `history.ts`                 | Read transcript files without starting anything                                                                   |
 | `prune.ts`                                | Writes the dialogue of a session to a new one without tool activity                                               |
+| `plan-usage.ts`                           | Turns the report of `/usage` into limits                                                                          |
 | `input.ts`, `instructions.ts`, `tools.ts` | What Claude receives: messages, the system prompt and Cake's tools                                                |
 | `store.ts`                                | Saves usage and an instructions fingerprint in the private directory, never conversation text                     |
 
@@ -207,6 +210,8 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 - If the transcript is missing, damaged, or lacks a message that Antigravity visibly answered, Cake can't tell what was read. It keeps the message waiting and says so in the conversation, so the user can remove it. It never drops it.
 - An unread message from another session fails, and its sender is told.
 
+**Plan usage.** Cake runs `agy usage --json`, which makes no model call and needs 1.5.22 or later. It reports the share left, and Cake shows the share used. The command ignores a custom `GEMINI_HOME` (checked with 1.6.4: with an empty one it still answered for the account in `~/.gemini`). Cake shows nothing for such a setup, because the numbers could be another account's. `/usage` over ACP has no documented format, so Cake doesn't use it. See [Plan usage](#plan-usage).
+
 **Where it lives:** `src/services/integrations/builtin/antigravity/`.
 
 | File                                      | What it does                                                                                                                |
@@ -218,9 +223,30 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 | `conversation.ts`, `edit-diff.ts`         | Turns ACP updates and saved transcripts into Cake rows with pre-edit unified diffs                                          |
 | `native.ts`, `history.ts`, `outcome.ts`   | Read `transcript_full.jsonl` / `transcript.jsonl` offline and inspect SQLite turn outcomes                                  |
 | `input.ts`, `instructions.ts`, `tools.ts` | Encodes messages/attachments, builds instructions, serves Cake HTTP MCP and interview cards                                 |
+| `plan-usage.ts`                           | Turns the answer of `agy usage --json` into limits                                                                          |
 | `store.ts`, `snapshot.ts`                 | Saves usage, turn receipts and instructions fingerprint in the private directory                                            |
 
 **Testing it.** Never run the real `agy` in a test. `installFakeAgy` in `tests/helpers/fakeAgy.ts` installs `tests/fixtures/fake-agy.ts`, which speaks `agy acp` JSON-RPC 2.0 over stdio and writes real-looking `transcript_full.jsonl` files and SQLite trajectory databases. It names itself with `CAKE_ANTIGRAVITY_EXECUTABLE`, and `tests/setup.ts` and the Electron setup point that variable at `/nowhere/agy`, so a test that forgets the fake can never reach the real program or logged-in account.
+
+## Plan usage
+
+**Plan usage** in the left toolbar shows how much of each limit is used and when it resets. It opens the same view on desktop, in the browser app and on a phone.
+
+**Only official channels.** People have been banned for reading usage through unofficial ones. Cake never reads or passes on a sign-in token for this, and calls no usage endpoint itself. It asks the provider's own program:
+
+| Provider    | Source                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude      | `/usage` in the user's Claude Code                                                                                                   |
+| Antigravity | `agy usage --json`                                                                                                                   |
+| Codex       | None. It runs through Pi, so Cake only [links to OpenAI's page](https://developers.openai.com/siwc/ui-ux-guidelines) while signed in |
+
+- **Cake reads when the user opens the view or refreshes it**, never in the background. For two minutes every window gets the same answer, also when it was a failure. The view says how old it is.
+- **Each provider answers on its own.** A slow one doesn't hold up another, a chat or a session. After 90 seconds Cake gives up and stops the program.
+- **Nothing is guessed.** A failed read replaces the old numbers with the reason. An integration that is off, Claude with an API key and a plan without limits show nothing.
+
+An integration takes part by supplying `planUsage()`. It returns the limits, `undefined` when no plan applies, or throws a short reason. `PlanUsages` in `src/services/integrations/PlanUsages.ts` keeps the recent answers.
+
+To check the real numbers, use `scripts/guarded-claude` in an isolated Cake, once. Compare with `/usage` in Claude Code and `agy usage`.
 
 ## Install a trusted integration
 

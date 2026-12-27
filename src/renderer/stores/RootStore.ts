@@ -98,6 +98,7 @@ import { resolveDraftUpdate } from "../../utils/resolve-draft-update";
 import type { RootProjection } from "../models/RootProjection";
 import { formatHotkey } from "../lib/hotkeys";
 import { UiHintModeStore } from "./UiHintModeStore";
+import { PlanUsageStore } from "./PlanUsageStore";
 import { ArtifactLibraryStore } from "./ArtifactLibraryStore";
 import { ArtifactMenuStore } from "./ArtifactMenuStore";
 import { ArtifactReferencePreviewStore } from "./ArtifactReferencePreviewStore";
@@ -146,6 +147,11 @@ export class RootStore extends Store<{
   @child
   get activityHistoryStore(): ActivityHistoryStore {
     return createStore(ActivityHistoryStore, { client: this.client.application });
+  }
+
+  @child
+  get planUsageStore(): PlanUsageStore {
+    return createStore(PlanUsageStore, { client: this.client.planUsage });
   }
 
   @child

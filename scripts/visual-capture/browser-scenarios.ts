@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
+import { browserPlanUsageScenario, preparePlanUsage } from "./plan-usage.ts";
 import { seedArtifact } from "./scenarios.ts";
 
 interface BrowserPaths {
@@ -55,6 +56,7 @@ export const browserVisualScenarios = [
     states: ["default"],
   },
   phoneScreensScenario,
+  browserPlanUsageScenario,
   {
     name: "browser-vscode",
     description:
@@ -265,6 +267,10 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (scenario === "browser-shared-chat" && state === "session-menu") {
     await prepareSessionMenu(page);
+    return;
+  }
+  if (scenario === browserPlanUsageScenario.name) {
+    await preparePlanUsage(page, state);
     return;
   }
   await openSession(page, sessionId);

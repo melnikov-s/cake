@@ -85,6 +85,7 @@ import type {
   ConversationSnapshot,
 } from "../../../src/contracts/conversations/session-contract";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
@@ -394,6 +395,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
       },
     }),
     Layer.mock(IntegrationPlugins, {}),
+    Layer.mock(PlanUsages, {}),
     fakePiModels(options?.modelService ?? { list: () => Effect.succeed(options?.models ?? []) }),
     Layer.mock(PiSettings, {
       load: () => Effect.succeed(projectPiSettings(SettingsManager.inMemory())),

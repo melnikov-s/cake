@@ -34,6 +34,7 @@ import {
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
 import { mainScreenScenarios } from "./main-screens";
+import { planUsageScenario } from "./plan-usage";
 import { sessionChangesScenario } from "./session-changes";
 import { semanticReviewHeaderScenario } from "./semantic-review-header";
 import { createSessionChangesToolbarScenario } from "./session-changes-toolbar";
@@ -10655,6 +10656,7 @@ async function openSeededProjectChat(page: Page) {
 
 export const visualCaptureScenarios: VisualCaptureScenario[] = [
   ...mainScreenScenarios,
+  planUsageScenario,
   stackedAttentionPrototype,
   userMessageContentOrderScenario,
   projectSetupScenario,

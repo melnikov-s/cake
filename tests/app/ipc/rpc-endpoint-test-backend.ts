@@ -37,6 +37,7 @@ import { McpSettings } from "../../../src/services/pi/McpSettings";
 import { LocalMcpServer } from "../../../src/services/local-mcp/LocalMcpServer";
 import { LocalMcpSettings } from "../../../src/services/storage/LocalMcpSettings";
 import { PiSettings } from "../../../src/services/pi/PiSettings";
+import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
@@ -77,6 +78,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   fakeRendererRequestCoordinator(),
   Layer.mock(ArtifactStorage, {}),
   Layer.mock(IntegrationPlugins, {}),
+  Layer.mock(PlanUsages, {}),
   Layer.mock(IntegrationRegistry, {}),
   Layer.mock(SessionBindingStorage, {}),
   Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),

@@ -762,6 +762,7 @@ export interface Client {
   readonly windowState: CommandGroup<CakeIpcClientService["windowState"]>;
   readonly integrationPlugins: CommandGroup<CakeIpcClientService["integrationPlugins"]>;
   readonly nonChatModels: CommandGroup<CakeIpcClientService["nonChatModels"]>;
+  readonly planUsage: CommandGroup<CakeIpcClientService["planUsage"]>;
   readonly models: {
     readonly coordinatorList: (
       options?: ClientCommandOptions,

@@ -3,6 +3,8 @@ import { Schema } from "effect";
 import type { CakeIntegration } from "../../../../integration-sdk";
 import { AntigravityCli } from "./antigravity";
 import { antigravityHistory, isPendingRef, loadConversation, pendingPrefix } from "./history";
+import { planLimits } from "./plan-usage";
+import { readUsage } from "./program";
 import { AntigravitySession } from "./session";
 
 export const antigravityId = "cake.antigravity";
@@ -42,6 +44,10 @@ export default function antigravity(env: NodeJS.ProcessEnv = process.env): CakeI
       inherit: async (parent) => parent,
     },
     history: antigravityHistory(env, () => dataDir),
+    async planUsage(request) {
+      const output = await readUsage(env, request?.signal);
+      return output === undefined ? undefined : planLimits(output);
+    },
     // Antigravity assigns its own session ID on session/new when the first message arrives.
     create: async ({ sessionId }) =>
       `${pendingPrefix}${isUuid(sessionId) ? sessionId : randomUUID()}`,

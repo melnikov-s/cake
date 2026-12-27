@@ -4,6 +4,8 @@ import {
   listIntegrationModels,
   modelDirectory,
 } from "../../domain/model-preferences/integration-models";
+import { planUsageSources } from "../../domain/model-preferences/plan-usage";
+import { PlanUsages } from "../../services/integrations/PlanUsages";
 import { PiModels } from "../../services/pi/PiModels";
 import { ModelRpc } from "../protocol/ModelRpc";
 import { updateNonChatModelPreference } from "../../domain/model-preferences/non-chat-model-preferences";
@@ -14,6 +16,8 @@ export const modelHandlers = ModelRpc.of({
   "models.list": () => modelDirectory(),
   "models.coordinatorList": () => modelDirectory("pi"),
   "models.refresh": () => Effect.asVoid(listIntegrationModels(undefined, true)),
+  "planUsage.list": () => planUsageSources(),
+  "planUsage.read": (request) => Effect.flatMap(PlanUsages, (usages) => usages.read(request)),
   "modelPresets.list": () => modelPresets.list(),
   "modelPresets.readPrompt": ({ id }) => modelPresets.readPrompt(id),
   "modelPresets.create": (input) => modelPresets.create(input),

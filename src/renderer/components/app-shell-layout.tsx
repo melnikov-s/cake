@@ -7,6 +7,7 @@ import { QuakeTerminal } from "@/components/quake-terminal";
 import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { ActivityHistoryDialog } from "./activity-history-dialog";
+import { PlanUsageDialog } from "./plan-usage-dialog";
 import { ProjectRail } from "./project-rail";
 import { usePhoneLayout } from "../lib/phone-layout";
 import { IconButton } from "./ui/icon-button";
@@ -139,6 +140,7 @@ export const AppShellLayout = observer(function AppShellLayout({
         />
         {!applicationView && <ProjectRail autoHide={autoHideRail} />}
         <ActivityHistoryDialog />
+        <PlanUsageDialog />
         <div ref={measureRef} aria-hidden="true" className="col-start-2 col-end-5 row-start-1" />
         {conversationPaneVisible && (
           <div

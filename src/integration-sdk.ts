@@ -940,6 +940,17 @@ export interface IntegrationHistory {
     turnId: string,
   ): Promise<InputReceipt | undefined>;
 }
+/** One limit of the user's subscription plan. */
+export interface PlanLimit {
+  /** The period it covers, such as "5 hours" or "Week". */
+  readonly name: string;
+  /** What it covers, when that is not everything, such as a model. */
+  readonly scope?: string;
+  /** How much is used, from 0 to 100. */
+  readonly usedPercent: number;
+  /** ISO 8601. Leave it out while the provider names no reset. */
+  readonly resetsAt?: string;
+}
 export interface CakeIntegration extends IntegrationDescriptor {
   /** Creation is explicit; omitted means the integration accepts Cake's new ID as nativeRef. */
   create?(request: {
@@ -961,5 +972,13 @@ export interface CakeIntegration extends IntegrationDescriptor {
   readonly history?: IntegrationHistory;
   /** An alternate (remote) workspace service. Implies `capabilities.remoteWorkspace`. */
   workspace?(workingDirectory: string): Promise<IntegrationWorkspace>;
+  /**
+   * How much of the user's plan is used, from the provider's official interface only. Cake asks
+   * when the user looks, never in the background. Answer `undefined` when no plan applies, such
+   * as with an API key. Throw a short, plain reason when it can't be read; never guess.
+   */
+  planUsage?(request?: {
+    readonly signal?: AbortSignal;
+  }): Promise<readonly PlanLimit[] | undefined>;
   dispose?(): Promise<void>;
 }

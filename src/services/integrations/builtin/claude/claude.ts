@@ -14,10 +14,13 @@ import type {
   IntegrationOption,
   IntegrationUsage,
   ModelSelection,
+  PlanLimit,
 } from "../../../../integration-sdk";
 import { readTranscript } from "./native";
+import { planLimits, usageUnavailable } from "./plan-usage";
 import {
   accountLabel,
+  billedToPlan,
   claudeEnvironment,
   ClaudeUnavailable,
   findClaude,
@@ -32,6 +35,7 @@ const defaultModel = "default";
 const checkedFor = 5 * 60_000;
 const startupTimeout = 60_000;
 const countTimeout = 60_000;
+const usageTimeout = 30_000;
 /** How long the MCP servers of a session that is only looked at get to connect. */
 const serversTimeout = 5_000;
 /** A company can manage MCP servers here. Claude Code then refuses to ignore other servers. */
@@ -213,28 +217,79 @@ export class ClaudeCode {
     }
   }
 
-  /** Starts Claude Code just long enough to read its report. Sends no message. */
-  async #ask(
-    workingDirectory: string | undefined,
-    selection: ModelSelection | undefined,
-  ): Promise<Report> {
+  /** Starts Claude Code just long enough to ask it something. Saves nothing. */
+  async #briefly<A>(
+    options: Omit<ClaudeOptions, "settings" | "settingsDelivery">,
+    ask: (running: Awaited<ReturnType<ClaudeCode["start"]>>) => Promise<A>,
+    prompt = silence,
+  ): Promise<A> {
     const done = new AbortController();
     const managed = await access(managedServers).then(
       () => true,
       () => false,
     );
-    const { query, report } = await this.start(silence(done.signal), {
-      cwd: workingDirectory ?? homeDirectory(this.env),
-      ...claudeSelection(selection),
+    const running = await this.start(prompt(done.signal), {
+      cwd: homeDirectory(this.env),
+      ...options,
       persistSession: false,
       // The user's hooks are for real sessions. A company's own policy can overrule this.
       managedSettings: { disableAllHooks: true },
       ...(managed ? null : { strictMcpConfig: true }),
     });
-    const used = await inUse(query);
-    done.abort();
-    query.close();
-    return { ...report, inUse: used };
+    try {
+      return await ask(running);
+    } finally {
+      done.abort();
+      running.query.close();
+    }
+  }
+
+  /** Sends no message. */
+  #ask(
+    workingDirectory: string | undefined,
+    selection: ModelSelection | undefined,
+  ): Promise<Report> {
+    return this.#briefly(
+      { ...(workingDirectory ? { cwd: workingDirectory } : null), ...claudeSelection(selection) },
+      async ({ query, report }) => ({ ...report, inUse: await inUse(query) }),
+    );
+  }
+
+  /**
+   * The limits of the user's plan, or `undefined` when they pay another way. Claude Code answers
+   * `/usage` by itself, without a model. Only the structured report counts, never the text.
+   */
+  planUsage(signal?: AbortSignal): Promise<readonly PlanLimit[] | undefined> {
+    const send = Promise.withResolvers<void>();
+    return this.#briefly(
+      {},
+      async ({ query, report }) => {
+        signal?.throwIfAborted();
+        if (!billedToPlan(report.account)) return undefined;
+        // Anything else by this name, such as a skill of the user's, would go to a model.
+        if (!report.commands.some(({ name, builtin }) => name === "usage" && builtin))
+          throw usageUnavailable();
+        const close = () => query.close();
+        signal?.addEventListener("abort", close, { once: true });
+        try {
+          send.resolve();
+          const usage = await within(usageTimeout, usageReport(query));
+          signal?.throwIfAborted();
+          return planLimits(usage);
+        } finally {
+          signal?.removeEventListener("abort", close);
+        }
+      },
+      async function* (ended) {
+        await send.promise;
+        yield {
+          type: "user",
+          message: { role: "user", content: "/usage" },
+          parent_tool_use_id: null,
+        };
+        yield* silence(ended);
+      },
+    );
   }
 
   /**
@@ -394,6 +449,14 @@ const effortOption = (choices: readonly string[]): IntegrationOption => ({
   type: "select",
   choices,
 });
+
+async function usageReport(running: Query) {
+  for await (const message of running) {
+    if (message.type === "assistant" && message.usage_report) return message.usage_report;
+    if (message.type === "result") return undefined;
+  }
+  return undefined;
+}
 
 /** A prompt that never comes. Claude Code starts, reports, and waits. */
 const silence = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({

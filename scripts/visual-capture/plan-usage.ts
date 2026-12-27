@@ -1,0 +1,110 @@
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page } from "@playwright/test";
+import type { PlanLimit } from "../../src/integration-sdk";
+import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
+import { seedAutomationVisualFixture } from "../../tests/fixtures/automations";
+import type { VisualCaptureScenario } from "./scenarios";
+
+const states = ["default", "unavailable"];
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+/** Offline agents that answer like the built-in ones. Claude's second answer is a failure. */
+const agents = (): { id: string; name: string; limits: PlanLimit[]; failure?: string }[] => [
+  {
+    id: "visual-claude",
+    name: "Claude",
+    limits: [
+      { name: "Session", usedPercent: 42, resetsAt: inHours(3) },
+      { name: "Week", usedPercent: 68, resetsAt: inHours(80) },
+      { name: "Week", scope: "Fable", usedPercent: 12, resetsAt: inHours(80) },
+    ],
+    failure: "Claude didn’t report plan usage. Run /usage in Claude Code to see why.",
+  },
+  {
+    id: "visual-antigravity",
+    name: "Antigravity",
+    limits: [
+      { name: "Week", scope: "Gemini Models", usedPercent: 25, resetsAt: inHours(120) },
+      { name: "5 hours", scope: "Gemini Models", usedPercent: 91, resetsAt: inHours(1) },
+      { name: "Week", scope: "Claude and GPT models", usedPercent: 0 },
+      { name: "5 hours", scope: "Claude and GPT models", usedPercent: 0 },
+    ],
+  },
+];
+
+export async function seedPlanUsage({ cakeHome }: { cakeHome: string }) {
+  const state = join(cakeHome, "state");
+  for (const directory of [
+    join(state, "integrations"),
+    join(state, "integration-approvals"),
+    join(cakeHome, "pi"),
+  ])
+    await mkdir(directory, { recursive: true });
+  for (const { id, name, limits, failure } of agents()) {
+    const source = `let asked = 0;
+export default {
+  id: ${JSON.stringify(id)},
+  name: ${JSON.stringify(name)},
+  async open() { throw new Error("Offline visual fixture"); },
+  async planUsage() {
+    asked += 1;
+    ${failure ? `if (asked > 1) throw new Error(${JSON.stringify(failure)});` : ""}
+    return ${JSON.stringify(limits)};
+  },
+};
+`;
+    await writeFile(join(state, "integrations", `${id}.ts`), source);
+    await writeFile(
+      join(state, "integration-approvals", `${id}.json`),
+      JSON.stringify({
+        version: 1,
+        path: `/Users/you/agents/${id}.ts`,
+        fingerprint: createHash("sha256").update(source).digest("hex"),
+      }),
+    );
+  }
+  // Signed in to Codex, as far as the model list can tell. Nothing uses this.
+  await writeFile(
+    join(cakeHome, "pi", "auth.json"),
+    JSON.stringify({
+      "openai-codex": { type: "oauth", access: "fixture", refresh: "fixture", expires: 4e12 },
+    }),
+  );
+}
+
+export async function preparePlanUsage(page: Page, state: string) {
+  const rail = await browserRail(page);
+  await rail.getByRole("button", { name: "Plan usage", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Plan usage", exact: true });
+  await expect(dialog.getByText("42% used")).toBeVisible();
+  await expect(dialog.getByText("91% used")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Manage usage" })).toBeVisible();
+  if (state === "unavailable") {
+    await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(dialog.getByText("Usage unavailable")).toBeVisible();
+    await expect(dialog.getByText(/^Updated/)).toBeVisible();
+  }
+  await page.mouse.move(1, 1);
+  await page.waitForFunction(() => document.fonts.status === "loaded");
+}
+
+export const planUsageScenario: VisualCaptureScenario = {
+  name: "plan-usage",
+  description: "Plan usage of two offline integrations and the link for Codex",
+  states,
+  async seed(paths, theme) {
+    const close = await seedAutomationVisualFixture(paths, theme);
+    await seedPlanUsage(paths);
+    return close;
+  },
+  prepare: preparePlanUsage,
+  region: (page) => page.locator("body"),
+};
+
+export const browserPlanUsageScenario = {
+  name: "browser-plan-usage",
+  description: "The same view in the browser app, on desktop and phone",
+  states,
+};

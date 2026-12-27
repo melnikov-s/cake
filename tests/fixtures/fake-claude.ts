@@ -64,6 +64,12 @@ export interface FakeClaudeState {
   onInterrupt?: "reads" | "reads-listed" | "hangs" | "refuses";
   /** Say nothing about when it reads a message, like an older version. */
   silentAboutReading?: boolean;
+  /** What `/usage` attaches to its reply. Nothing without it, like a version that doesn't know. */
+  usageReport?: Json;
+  /** How long `/usage` takes, in milliseconds. */
+  usageAfter?: number;
+  /** A skill of the user's has taken the name `/usage`. */
+  ownUsageSkill?: boolean;
 }
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Fields = Record<string, any>;
@@ -235,6 +241,7 @@ const everyCommand: {
   { name: "clear", description: "Start over", argumentHint: "", builtin: true },
   { name: "model", description: "Set the AI model", argumentHint: "<model>", builtin: true },
   { name: "agents", description: "(removed)", argumentHint: "", builtin: true },
+  { name: "usage", description: "Show usage", argumentHint: "", builtin: !state.ownUsageSkill },
   {
     name: "schedule",
     description: "Schedule a cloud agent",
@@ -1101,6 +1108,26 @@ function read_(message: Fields) {
 }
 async function run(message: Fields) {
   queueOperation("dequeue");
+  // Claude Code answers this itself: no model, no cost and nothing saved.
+  if (plain(message.message.content) === "/usage" && !state.ownUsageSkill) {
+    await pause(state.usageAfter);
+    send({
+      type: "assistant",
+      uuid: randomUUID(),
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      message: {
+        id: randomUUID(),
+        type: "message",
+        role: "assistant",
+        model: "<synthetic>",
+        content: [{ type: "text", text: "Current session: 15% used" }],
+      },
+      ...(state.usageReport === undefined ? null : { usage_report: state.usageReport }),
+    });
+    endTurn({ num_turns: 0, duration_api_ms: 0, total_cost_usd: 0, modelUsage: {} });
+    return;
+  }
   // Only the transcript gets it. The model reads it with the next message.
   if (message.shouldQuery === false) {
     lifecycle(message.uuid, "started");
