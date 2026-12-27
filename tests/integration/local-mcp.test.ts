@@ -189,7 +189,7 @@ it("exposes the existing Cake Chat registry unchanged through one authenticated 
                   text: "Continue",
                 }),
               ),
-            ).toContain("sessions.send");
+            ).toContain('"status":"accepted"');
             expect(
               content(
                 await call(c.client, "sessions.cake", {
