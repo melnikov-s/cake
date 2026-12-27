@@ -210,7 +210,7 @@ export function makeProjectMemory(
             if (delivered.missing)
               db.prepare("UPDATE agent_messages SET text=?,missing=NULL WHERE id=?").run(
                 text,
-                delivered.id,
+                Number(delivered.id),
               );
             for (const id of links)
               db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(
@@ -402,7 +402,7 @@ export function alreadyCaptured(db: DatabaseSync, message: AgentMessageSave) {
   if (direction === "received" && erased(db, "report", project, ref)) return true;
   const known = db
     .prepare(
-      `SELECT 1 FROM agent_messages m WHERE m.side_chat_id IS ? AND m.direction=? AND ((m.chat_id<>? AND m.key=? AND m.agent=?) OR (m.direction='received' AND m.ref=? AND instr(m.ref,'?message=')>0 AND (m.chat_id<>? OR m.key<>?))) AND ${projectFilter}`,
+      `SELECT 1 FROM agent_messages m WHERE m.side_chat_id IS ? AND m.direction=? AND ((m.chat_id<>? AND m.key=? AND m.agent=?) OR (m.direction='received' AND m.ref=? AND instr(m.ref,'?message=')>0 AND (m.chat_id<>? OR (m.key<>? AND m.missing IS NOT 'withheld')))) AND ${projectFilter}`,
     )
     .get(sideChatId ?? null, direction, chatId, key, agent, ref, chatId, key, project, project);
   if (known) return true;
@@ -441,7 +441,7 @@ export function aliasDelivered(
   if (!original) return;
   if (message.missing)
     db.prepare("UPDATE agent_messages SET text=?,missing=NULL WHERE id=?").run(
-      original.text,
+      String(original.text),
       agentId,
     );
   const id = Number(original.id);
@@ -453,13 +453,16 @@ export function aliasDelivered(
   db.prepare("INSERT INTO dialogue_aliases VALUES(?,?,?,?,?)").run(
     id,
     agentId,
-    original.created_at,
-    original.turn_id,
-    original.interim,
+    Number(original.created_at),
+    original.turn_id ?? null,
+    original.interim ?? null,
   );
   const record = "a" + agentId;
   db.prepare("UPDATE record_links SET record=? WHERE record=?").run(record, "m" + id);
   if (original.subject_id !== subjectId)
-    db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(record, original.subject_id);
+    db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(
+      record,
+      String(original.subject_id),
+    );
   db.prepare("DELETE FROM messages WHERE id=?").run(id);
 }

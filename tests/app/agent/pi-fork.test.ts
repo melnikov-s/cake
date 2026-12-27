@@ -177,7 +177,9 @@ it("remembers only new speech in a live Pi fork and its relocated fork, even aft
   const child = await open({
     cwd,
     sessionId: branch.sessionId,
-    onDialogue: (batch) => live.push(...batch.entries),
+    onDialogue: async (batch) => {
+      live.push(...batch.entries);
+    },
   });
   await child.prompt(question, "prompt", []);
   expect(live.map((entry) => entry.text)).toEqual([question, "Acknowledged."]);
@@ -196,7 +198,9 @@ it("remembers only new speech in a live Pi fork and its relocated fork, even aft
   const grandchild = await open({
     cwd: destination,
     sessionId: nested.sessionId,
-    onDialogue: (batch) => next.push(...batch.entries),
+    onDialogue: async (batch) => {
+      next.push(...batch.entries);
+    },
   });
   await grandchild.prompt(question, "prompt", []);
   expect(next.map((entry) => entry.text)).toEqual([question, "Acknowledged."]);
