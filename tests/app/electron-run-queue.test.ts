@@ -707,7 +707,8 @@ it("refuses a foreground launch that the user has not allowed", async () => {
 
 it("starts the Electron binary directly only where the guard still applies", () => {
   const direct = globSync(["tests/{electron,integration}/**/*.ts", "scripts/**/*.{ts,mjs}"]).filter(
-    (path) => /^import \w+ from "electron";$/m.test(readFileSync(path, "utf8")),
+    // `pnpm start` takes the binary of the build it starts: `createRequire(path)("electron")`.
+    (path) => /^import \w+ from "electron";$|\)\("electron"\)/m.test(readFileSync(path, "utf8")),
   );
   expect(direct.sort()).toEqual([
     "scripts/queued-electron.mjs",
