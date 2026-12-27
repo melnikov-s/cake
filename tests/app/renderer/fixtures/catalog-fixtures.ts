@@ -31,7 +31,6 @@ export interface SessionSummaryFixture {
   readonly familyDepth?: number;
   readonly cakeChatLaunch?: ProjectSessionSummary["cakeChatLaunch"];
   readonly pending: boolean;
-  readonly draft: boolean;
 }
 
 export function projectRecord(
@@ -90,6 +89,5 @@ export function sessionSummary(
     ...(input.familyDepth === undefined ? null : { familyDepth: input.familyDepth }),
     ...(input.cakeChatLaunch === undefined ? null : { cakeChatLaunch: input.cakeChatLaunch }),
     pending: input.pending ?? false,
-    draft: input.draft ?? false,
   };
 }
