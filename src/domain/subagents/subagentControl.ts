@@ -1,5 +1,6 @@
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import * as subagents from "./subagents";
+import { startLookup } from "./memoryLookups";
 import * as subagentInputs from "./subagentInputs";
 import * as subagentLifetime from "./subagentLifetime";
 import type { SubagentParentRuntime } from "./subagentTaskPreparation";
@@ -130,6 +131,8 @@ export const makeSubagentControl =
         runEffect(subagents.start(input, parent(parentSessionId), anchorPartId), signal).then(
           (value) => Schema.decodeUnknownSync(jsonValueSchema)(value),
         ),
+      lookUp: (lookup, model, parentSessionId, signal, anchorPartId) =>
+        runEffect(startLookup(lookup, model, parent(parentSessionId), anchorPartId), signal),
       parallel: (input, parentSessionId, signal, onUpdate, anchorPartId) =>
         runEffect(
           subagents.parallel(

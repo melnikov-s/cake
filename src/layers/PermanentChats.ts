@@ -12,7 +12,7 @@ import type { PiModelCatalogError, PiModelResolutionError } from "../contracts/p
 import { composePresetPrompt } from "../contracts/model-presets/preset-context";
 import { chatSourceLocation } from "../domain/cake-chats/cakeChatLocations";
 import { baselineSubjects } from "../domain/cake-chats/chatMemory";
-import { makeChatMemoryControl } from "../domain/cake-chats/chatMemoryControl";
+import { answerLookup, makeChatMemoryControl } from "../domain/cake-chats/chatMemoryControl";
 import {
   refusedChatCommand,
   refusedChatCommandMessage,
@@ -199,7 +199,7 @@ const unusableModel = (error: PiModelResolutionError | PiModelCatalogError) => {
     UnsupportedThinkingLevelError: "does not support the chosen thinking level",
     UnsupportedFastModeError: "has no fast mode",
   };
-  return new Error(`the utility model ${error.provider}/${error.modelId} ${reasons[error._tag]}`);
+  return new Error(`the model ${error.provider}/${error.modelId} ${reasons[error._tag]}`);
 };
 
 const refuse = (command: string) =>
@@ -255,22 +255,30 @@ export const PermanentChatsLive = Layer.effect(
       yield* imported(scope);
       const context = yield* Effect.context<never>();
       let running: Effect.Success<ReturnType<typeof permanentChat.open>> | undefined;
+      const { agentControl } = requested.runtime;
+      const memoryOptions: Parameters<typeof makeChatMemoryControl>[0] = {
+        scope,
+        runAgent: async (task) => {
+          await Effect.runPromiseWith(context)(
+            models.resolve(task.selection).pipe(Effect.mapError(unusableModel)),
+            { signal: task.signal },
+          );
+          return temporaryAgentRunner(requested.runtime)(task);
+        },
+        ...(agentControl
+          ? {
+              startLookup: (lookup, model, signal, toolCallId) =>
+                agentControl.lookUp(lookup, model, address, signal, `tool-${toolCallId}`),
+            }
+          : null),
+        executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
+        run: (effect, { signal }) => runInOperationWith(context)(provided(effect), { signal }),
+      };
       const runtime: CakeSessionRuntimeAcquireOptions["runtime"] = {
         ...requested.runtime,
         chatMemory: {
           voiceTurn: () => running?.voice() === true,
-          ...makeChatMemoryControl({
-            scope,
-            runAgent: async (task) => {
-              await Effect.runPromiseWith(context)(
-                models.resolve(task.selection).pipe(Effect.mapError(unusableModel)),
-                { signal: task.signal },
-              );
-              return temporaryAgentRunner(runtime)(task);
-            },
-            executingTurnIds: () => Effect.sync(() => running?.executing() ?? []),
-            run: (effect, { signal }) => runInOperationWith(context)(provided(effect), { signal }),
-          }),
+          ...makeChatMemoryControl(memoryOptions),
         },
       };
       const options: CakeSessionRuntimeAcquireOptions = { ...requested, runtime };
@@ -435,6 +443,11 @@ export const PermanentChatsLive = Layer.effect(
             Effect.map(({ json }) => toJsonValue(json)),
           ),
         callCakeTool: (command, input) => invoke(fullControl, command, input),
+        lookUp: (lookup, model) =>
+          Effect.tryPromise({
+            try: (signal) => answerLookup(memoryOptions, lookup, model, signal),
+            catch: chatError("lookUp"),
+          }),
         compact: () => refuse("compact"),
         compactIfIdle: () => refuse("compact"),
         toolPrune: () => refuse("toolprune"),

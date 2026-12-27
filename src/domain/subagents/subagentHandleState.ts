@@ -2,11 +2,38 @@ import { Effect, Ref, Schema, Struct, SubscriptionRef } from "effect";
 import { SubagentError, SubagentHandleId } from "../../contracts/subagents/subagent-data";
 import {
   SubagentCoordinator,
+  insertHandle,
   updateHandle,
+  workerResolutionFenced,
   type SubagentHandleState,
 } from "../../services/subagents/SubagentCoordinator";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import type { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
+
+export const MAX_HANDLES_PER_PARENT = 8;
+
+/** Registers a new handle, unless its parent has too many or is being resolved. */
+export const claimHandle = Effect.fn("Subagents.claimHandle")(function* (
+  handle: SubagentHandleState,
+) {
+  const coordinator = yield* SubagentCoordinator;
+  const inserted = yield* SubscriptionRef.modify(coordinator.state, (state) => {
+    const owned = [...state.handles.values()].filter(
+      (item) => item.parentSessionId === handle.parentSessionId,
+    ).length;
+    if (workerResolutionFenced(state, handle.parentSessionId)) return ["resolving", state] as const;
+    if (owned >= MAX_HANDLES_PER_PARENT) return ["capacity", state] as const;
+    return ["inserted", insertHandle(state, handle)] as const;
+  });
+  if (inserted !== "inserted")
+    return yield* new SubagentError({
+      operation: "start",
+      message:
+        inserted === "resolving"
+          ? "Cannot start a worker while its parent is resolving."
+          : `An agent may own at most ${MAX_HANDLES_PER_PARENT} subagent handles.`,
+    });
+});
 
 /** Adds an accepted input to the run in progress. */
 export const withInput = (
@@ -128,6 +155,18 @@ export const requireHandle = Effect.fn("Subagents.requireHandle")(function* (
   }
   return handle;
 });
+
+/** A lookup has no session to talk to, and its answer arrives by itself. */
+export const refuseLookup = ({ recovery }: SubagentHandleState, operation: string) =>
+  recovery.lookup
+    ? Effect.fail(
+        new SubagentError({
+          operation,
+          message:
+            "This is a memory lookup. Its answer arrives as its own message, and it takes no messages. Use memory.recall for another question, or subagents.abort to stop it.",
+        }),
+      )
+    : Effect.void;
 
 export const requireHandleById = Effect.fn("Subagents.requireHandleById")(function* (
   handleId: SubagentHandleId,

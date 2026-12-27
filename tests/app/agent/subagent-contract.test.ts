@@ -27,6 +27,7 @@ describe("subagent contract", () => {
         wait: vi.fn(async () => ({ status: "complete" })),
         abort: vi.fn(async () => ({ status: "aborted" })),
         close: vi.fn(async () => ({ status: "closed" })),
+        lookUp: async () => ({ status: "started" as const, handleId: "lookup" }),
       };
       const registry = new CakeOperationRegistry(
         createAgentControlOperations(
@@ -102,6 +103,7 @@ describe("subagent contract", () => {
         wait: vi.fn(async () => ({ status: "complete" })),
         abort: vi.fn(async () => ({ status: "aborted" })),
         close: vi.fn(async () => ({ status: "closed" })),
+        lookUp: async () => ({ status: "started" as const, handleId: "lookup" }),
       };
       const registry = new CakeOperationRegistry(
         createAgentControlOperations(
@@ -294,6 +296,7 @@ describe("subagent contract", () => {
       wait: vi.fn(async () => ({ status: "complete" })),
       abort: vi.fn(async () => ({ status: "aborted" })),
       close: vi.fn(async () => ({ status: "closed" })),
+      lookUp: async () => ({ status: "started" as const, handleId: "lookup" }),
     };
     const preset = {
       id: "00000000-0000-4000-8000-000000000001",

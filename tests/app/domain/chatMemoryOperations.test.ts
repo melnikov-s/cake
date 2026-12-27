@@ -247,10 +247,12 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
           messages: [{ text: "toolbar history" }],
         });
         yield* setUtilityModel({ provider: "p", modelId: "m", thinkingLevel: "off" });
-        expect(yield* invoke("memory.ask", { question: "Did we discuss icons?" })).toMatchObject({
-          answer: "Yes.",
-          quotes: [],
-        });
+        expect(yield* invoke("memory.recall", { question: "Did we discuss icons?" })).toMatchObject(
+          {
+            answer: "Yes.",
+            quotes: [],
+          },
+        );
         expect(
           yield* invoke("memory.rename-topic", { topicId: "topic-old", title: "History" }),
         ).toMatchObject({ title: "History" });

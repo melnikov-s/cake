@@ -39,7 +39,6 @@ import {
 import {
   SubagentCoordinator,
   workerResolutionFenced,
-  insertHandle,
   removeHandle,
   updateHandle,
   type SubagentHandleState,
@@ -50,7 +49,6 @@ import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentati
 import type { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { asSubagentError as asError } from "./subagent-error-message";
 import {
-  MAX_HANDLES_PER_PARENT,
   type PreparedTask,
   delegatedMessage,
   forwardInputs,
@@ -59,7 +57,7 @@ import {
   withMessageReferences,
   workerCakeTools,
 } from "./subagentTaskPreparation";
-import { checkpoint, mutateHandle, requireHandleById } from "./subagentHandleState";
+import { checkpoint, claimHandle, mutateHandle, requireHandleById } from "./subagentHandleState";
 import {
   jsonValue,
   projectParts,
@@ -643,23 +641,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       completionDisposition:
         restored?.completionDisposition ?? (notifyOnCompletion ? "pending" : "waited"),
     };
-    const inserted = yield* SubscriptionRef.modify(coordinator.state, (state) => {
-      const owned = [...state.handles.values()].filter(
-        (item) => item.parentSessionId === prepared.parent.parentSessionId,
-      ).length;
-      if (workerResolutionFenced(state, handle.parentSessionId))
-        return ["resolving", state] as const;
-      if (owned >= MAX_HANDLES_PER_PARENT) return ["capacity", state] as const;
-      return ["inserted", insertHandle(state, handle)] as const;
-    });
-    if (inserted !== "inserted")
-      return yield* new SubagentError({
-        operation: "start",
-        message:
-          inserted === "resolving"
-            ? "Cannot start a worker while its parent is resolving."
-            : `An agent may own at most ${MAX_HANDLES_PER_PARENT} subagent handles.`,
-      });
+    yield* claimHandle(handle);
     if (!lazy) yield* checkpoint(handleId);
     // Named once at admission; restored handles keep their saved title (or preview fallback).
     if (!restored) yield* Queue.offer(coordinator.titleRequests, handleId);

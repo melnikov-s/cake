@@ -220,7 +220,7 @@ const evidence = new Set([
   "memory.read",
   "memory.search",
   "memory.query",
-  "memory.ask",
+  "memory.recall",
   "memory.discussed",
   "sessions.read",
 ]);

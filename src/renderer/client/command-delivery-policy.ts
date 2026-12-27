@@ -285,6 +285,7 @@ const deliveries = {
   "workspaces.set-session-unread": "routine",
   "workspaces.set-todo-list-layout": "action",
   "workspaces.set-utility-model": "action",
+  "workspaces.set-memory-recall-model": "action",
 } satisfies Record<BackendOperation, Delivery>;
 
 const deliveryByOperation = new Map<string, Delivery>(Object.entries(deliveries));

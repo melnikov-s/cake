@@ -7,8 +7,10 @@ import type {
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
 
-/** Owns optimistic, queued persistence of the configured utility model. */
-export class UtilityModelSettingsStore extends Store {
+/** Owns optimistic, queued persistence of one model for small tasks. */
+export class UtilityModelSettingsStore extends Store<{
+  readonly setting: "utilityModel" | "memoryRecallModel";
+}> {
   get workspaces() {
     return ClientContext.consume(this)!.workspaces;
   }
@@ -25,8 +27,8 @@ export class UtilityModelSettingsStore extends Store {
   applyApplicationState(revision: number, state: ApplicationState) {
     if (revision <= this.applicationRevision) return;
     this.applicationRevision = revision;
-    this.persistedModel = state.utilityModel;
-    if (!this.saving) this.model = state.utilityModel;
+    this.persistedModel = state[this.props.setting];
+    if (!this.saving) this.model = this.persistedModel;
   }
 
   select(value: string, thinkingLevel?: ThinkingLevel) {
@@ -58,7 +60,10 @@ export class UtilityModelSettingsStore extends Store {
       .catch(() => undefined)
       .then(async () => {
         const baseRevision = this.applicationRevision;
-        await this.workspaces.setUtilityModel(model, { signal: this.signal });
+        const options = { signal: this.signal };
+        await (this.props.setting === "utilityModel"
+          ? this.workspaces.setUtilityModel(model, options)
+          : this.workspaces.setMemoryRecallModel(model, options));
         return baseRevision;
       })
       .then((baseRevision) => {

@@ -1,8 +1,8 @@
 import { Option, Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import {
-  MemoryAsk,
-  MemoryAskResult,
+  MemoryRecall,
+  MemoryRecallOutcome,
   MemoryDiscussed,
   MemoryDiscussedResult,
   MemoryQuery,
@@ -157,19 +157,20 @@ export const createChatMemoryOperations = (
       control.query(Schema.decodeUnknownSync(MemoryQuery)(input), signal),
   },
   {
-    command: "memory.ask",
+    command: "memory.recall",
     topic: "memory",
-    summary: "Have a temporary agent answer a broad question from past messages",
+    summary: "Think back: have a cheap model recall what past messages say",
     guidance: [
-      "For questions that take several searches, such as “what did we decide about voice, and why?”. You get only the answer, not what was read to find it. For one fact or a known subject, use memory.search or memory.read: that is faster.",
-      "The agent knows nothing about this conversation. Ask a complete question, and say in context what you know already and why it matters.",
+      "Use it to think, whenever something from the past might matter: what was decided and why, what was tried before, what the user prefers. It takes no formal question and no request by the user. A cheap model searches and reads, and you get only what it found. To open a message or subject you know, use memory.read.",
+      "By default the call waits. Wait if your next words depend on the answer. Pass background: true if you or the user can go on without it: the answer or the failure then arrives as its own message and starts a turn.",
+      "The agent knows nothing about this conversation. Say completely what to recall, and in context what you know already and why it matters.",
       "It sees the same messages as you do and can only read them. Cake has checked that each quote is in the message it links to. The conclusions are those of a small model, which can miss that a decision changed later. Before you say what holds now, run one memory.search with from set to the day of its latest quote. Do not repeat its other searches.",
       projects,
       days,
       evidence,
     ],
-    inputSchema: MemoryAsk,
-    outputSchema: MemoryAskResult,
+    inputSchema: MemoryRecall,
+    outputSchema: MemoryRecallOutcome,
     canonicalSessionIds: true,
     truncateResultText: false,
     examples: [
@@ -179,11 +180,21 @@ export const createChatMemoryOperations = (
           context: "The user wants to change it again. I know that it is 8 px now.",
         },
       },
+      {
+        description: "While the user goes on",
+        input: {
+          question: "Which names did we reject for the release, and why?",
+          background: true,
+        },
+      },
     ],
     result:
-      "A short answer, what changed, what is unsure, and quotes with who said it, when and the link.",
-    limitations: ["Takes up to 2 minutes, and needs the utility model from Settings."],
-    execute: (input, { signal }) => control.ask(Schema.decodeUnknownSync(MemoryAsk)(input), signal),
+      "A short answer, what changed, what is unsure, and quotes with who said it, when and the link. With background, a handle.",
+    limitations: [
+      "Takes up to 2 minutes, and needs the memory recall model or the utility model from Settings.",
+    ],
+    execute: (input, { signal, toolCallId }) =>
+      control.recall(Schema.decodeUnknownSync(MemoryRecall)(input), signal, toolCallId),
   },
   {
     command: "memory.discussed",
@@ -232,7 +243,7 @@ export const chatMemoryCommands = [
   "memory.rename-topic",
   "memory.search",
   "memory.query",
-  "memory.ask",
+  "memory.recall",
   "memory.discussed",
   "memory.read",
 ] as const;

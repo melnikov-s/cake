@@ -443,7 +443,8 @@ export const failHandle = Effect.fn("Subagents.failHandle")(function* (
     error: boundedError(aborted ? "Subagent aborted" : message),
   };
   if (handle.projectPath) Object.assign(result, { projectPath: handle.projectPath });
-  if (!aborted && !handle.runtimeHandle) Object.assign(result, { failurePhase: "start" });
+  if (!aborted && !handle.runtimeHandle && !handle.recovery.lookup)
+    Object.assign(result, { failurePhase: "start" });
   // Turns that finished before the failure keep their answers.
   const earlierAnswers = yield* readEarlierAnswers(handle.recovery, result.status, {
     parts: handle.parts.flatMap((part) => Option.toArray(decodePart(part))),

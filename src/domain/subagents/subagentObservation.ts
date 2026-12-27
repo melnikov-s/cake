@@ -12,6 +12,7 @@ import {
 } from "../../services/subagents/SubagentCoordinator";
 import type { SubagentHistory } from "../../services/storage/SubagentStorage";
 import { jsonValue, boundedError } from "./subagentCompletion";
+import { questionPart } from "./memoryLookups";
 
 const historyMetadata = (record: SubagentHistory): SubagentMetadata => ({
   parentSessionId: record.parentSessionId,
@@ -48,6 +49,20 @@ const liveMetadata = (handle: SubagentHandleState): SubagentMetadata => ({
 });
 
 const historyActivity = Effect.fn("Subagents.historyActivity")(function* (record: SubagentHistory) {
+  if (record.fromMemory)
+    return {
+      ...historyMetadata(record),
+      revision: 0,
+      parts: [
+        questionPart(record.task),
+        jsonValue({
+          id: "lookup-answer",
+          kind: "notice",
+          tone: "info",
+          title: "The answer is in the chat that asked",
+        }),
+      ],
+    };
   const sessions = yield* CakeSessionRuntimes;
   const preview = yield* sessions
     .inspect(

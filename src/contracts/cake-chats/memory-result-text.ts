@@ -1,8 +1,11 @@
 import { Schema } from "effect";
 import { row } from "../agent/text-table";
+import { sessionLink } from "../conversations/message-reference";
 import type { JsonValue } from "../serialization/json-contract";
 import {
-  MemoryAskResult,
+  MemoryRecallOutcome,
+  type MemoryRecallResult,
+  type MemoryRecallStarted,
   MemoryQueryResult,
   MemoryReadResult,
   MemorySearchResult,
@@ -108,7 +111,7 @@ function queryText({ searched, timeZone, columns, rows, notice }: MemoryQueryRes
   ].join("\n");
 }
 
-function askText(result: MemoryAskResult) {
+function recallText(result: MemoryRecallResult) {
   const { searched, timeZone, answer, changed, unsure, quotes, rejected, lookups, seconds } =
     result;
   return [
@@ -137,14 +140,40 @@ function askText(result: MemoryAskResult) {
   ].join("\n");
 }
 
+const startedText = ({ handleId }: MemoryRecallStarted) =>
+  `Started. The answer arrives as its own message, also if the lookup fails. Do not wait or ask again. To stop it: subagents.abort {"handleId":"${handleId}"}`;
+
+const quotedBlock = (text: string) => text.replace(/^/gm, "> ");
+
+/** The same answer as Markdown, for the message that brings it to the chat and for memory. */
+export function memoryAnswerText(result: MemoryRecallResult) {
+  const { searched, timeZone, answer, changed, unsure, quotes, rejected } = result;
+  return [
+    answer,
+    ...(changed ? [`**What changed:** ${changed}`] : []),
+    ...(unsure ? [`**Not found or unsure:** ${unsure}`] : []),
+    `From past messages of ${JSON.stringify(searched)}, times in ${timeZone}. ${quotes.length ? "Exact quotes:" : "No quotes support this answer."}`,
+    ...quotes.map(({ subject, quote, ref, sessionId, ...message }) => {
+      const source = ref ?? (sessionId === undefined ? undefined : sessionLink(sessionId));
+      return [
+        `${senderLine(message)}, under ${JSON.stringify(subject)}${source ? ` ([source](${source}))` : ""}:`,
+        quotedBlock(quote),
+      ].join("\n\n");
+    }),
+    ...(rejected ? [`${rejected} quotes were left out, because they were not found.`] : []),
+  ].join("\n\n");
+}
+
 export function memoryResultText(command: string, value: JsonValue): string | undefined {
   switch (command) {
     case "memory.search":
       return searchText(Schema.decodeUnknownSync(MemorySearchResult)(value));
     case "memory.read":
       return readText(Schema.decodeUnknownSync(MemoryReadResult)(value));
-    case "memory.ask":
-      return askText(Schema.decodeUnknownSync(MemoryAskResult)(value));
+    case "memory.recall": {
+      const outcome = Schema.decodeUnknownSync(MemoryRecallOutcome)(value);
+      return "handleId" in outcome ? startedText(outcome) : recallText(outcome);
+    }
     case "memory.query":
       return queryText(Schema.decodeUnknownSync(MemoryQueryResult)(value));
     default:

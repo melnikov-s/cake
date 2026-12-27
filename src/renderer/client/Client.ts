@@ -340,6 +340,10 @@ interface WorkspaceCommands {
     model: UtilityModel | undefined,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
+  setMemoryRecallModel(
+    model: UtilityModel | undefined,
+    options?: ClientCommandOptions,
+  ): Promise<ApplicationState>;
   setDictationCleanupMinimumCharacters(
     minimumCharacters: number,
     options?: ClientCommandOptions,

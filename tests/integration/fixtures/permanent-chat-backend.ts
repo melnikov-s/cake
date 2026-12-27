@@ -32,7 +32,11 @@ import * as agentControl from "../../../src/domain/application/agentControl";
 import { discoveryResultText } from "../../../src/contracts/agent/discovery-result-text";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
 import * as discussionSessions from "../../../src/domain/discussion-sessions/discussionSessions";
-import { updateCakeChatInstructions } from "../../../src/domain/application/application";
+import {
+  setMemoryRecallModel,
+  setUtilityModel,
+  updateCakeChatInstructions,
+} from "../../../src/domain/application/application";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
 import { findLocation } from "../../../src/domain/project-sessions/projectSessionMetadata";
@@ -65,6 +69,7 @@ import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamil
 import {
   fixtureCakeCall,
   fixtureTextReply,
+  fixtureToolCall,
   startFixtureModelServer,
 } from "../../electron/fixtures/fixture-model";
 import { assistant, durableModel, user, writeDurableChat } from "../../helpers/durableChatDatabase";
@@ -1416,6 +1421,213 @@ const freshSubagents = Effect.gen(function* () {
     yield* idle;
     step(`fresh subagent on ${name}`);
   }
+});
+
+const recallContext = {
+  scope,
+  executingTurnIds: () => Effect.succeed([]),
+  timeZone: "America/New_York",
+};
+/** What the chat and the agents it asked said to each other, as memory has it. */
+const exchanged = Effect.gen(function* () {
+  const memory = yield* ChatMemoryStorage;
+  const subjects = new Set((yield* saved).map(({ subjectId }) => subjectId));
+  const read = yield* Effect.forEach(subjects, (subjectId) =>
+    memory.subjectRecords({ subjectId, limit: 100 }),
+  );
+  return read.flatMap(({ records }) =>
+    records.flatMap(({ _tag, message }) => (_tag === "Agent" ? [message.text] : [])),
+  );
+});
+const findings = (answer: string, quotes: object[] = []) => ({
+  answer,
+  changed: "",
+  unsure: "",
+  quotes,
+});
+const interruptedQuestion = "Why were the icons made smaller?";
+const askMemory = Effect.fn("Test.askMemory")(function* (
+  configuration: typeof first,
+  text: string,
+  input: { question: string; background?: true },
+) {
+  const invocation = { command: "memory.recall", input };
+  if (configuration === first)
+    script.push({ to: text, reply: fixtureCakeCall(crypto.randomUUID(), invocation) });
+  yield* sessionChats.deliver(
+    {
+      sessionId: chatId,
+      text: configuration === first ? text : `Call ${JSON.stringify(invocation)}`,
+      attachments: [],
+      renderUserMessageAsMarkdown: false,
+    },
+    "prompt",
+    "human",
+  );
+});
+
+/** The chat has a cheap model look in memory, and waits for the answer or goes on without it. */
+const recallsMemory = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const { provider, modelId, thinkingLevel } = second;
+  yield* setUtilityModel({ provider, modelId, thinkingLevel });
+  yield* chat.applyConfiguration(choose(first));
+  yield* send(chat, "Icons should be 16 px, because 24 px looked crowded.");
+  const quotes = [{ messageId: "m1", quote: "Icons should be 16 px" }];
+
+  for (const [name, configuration] of [
+    ["Pi", first],
+    ["Claude", claude],
+  ] as const) {
+    yield* chat.applyConfiguration(choose(configuration));
+    const before = (yield* exchanged).length;
+    const said = Effect.map(exchanged, (all) => all.slice(before));
+
+    // It waits, and the utility model answers.
+    const waited = `How large are icons on ${name}?`;
+    script.push(
+      { to: waited, reply: fixtureToolCall("look", "memory_search", { query: "icons" }) },
+      {
+        to: waited,
+        reply: fixtureToolCall("say", "answer", findings(`16 px on ${name}.`, quotes)),
+      },
+    );
+    let asked = server.assistantRequests.length;
+    yield* askMemory(configuration, "Remember the icons.", { question: waited });
+    const [question, answer] = yield* until(
+      `the waited answer on ${name}`,
+      said,
+      (all) => all.length === 2,
+    );
+    yield* idle;
+    assert.equal(question, waited);
+    assert.match(answer ?? "", new RegExp(`16 px on ${name}\\.[\\s\\S]*Icons should be 16 px`));
+    const searches = () =>
+      server.assistantRequests
+        .slice(asked)
+        .map((_, index) => request(asked + index))
+        .filter((each) => /Question:\n/.test(lastUser(each)));
+    assert.deepEqual(
+      searches().map((each) => each.model),
+      [second.modelId, second.modelId],
+    );
+    step(`waits for memory on ${name}`);
+
+    // The user goes on while the chosen model still looks.
+    yield* setMemoryRecallModel({
+      provider: "openai-codex",
+      modelId: chatGpt.modelId,
+      thinkingLevel,
+    });
+    const later = `Why are icons small on ${name}?`;
+    script.push({ to: later, reply: "", hold: true });
+    asked = server.assistantRequests.length;
+    yield* askMemory(configuration, "Find out why.", { question: later, background: true });
+    const lookup = yield* Effect.promise(() => server.nextTurn());
+    yield* idle;
+    assert.deepEqual(
+      searches().map((each) => each.model),
+      [chatGpt.modelId],
+    );
+    const meanwhile = `Something else on ${name}`;
+    yield* send(chat, meanwhile);
+    assert.deepEqual((yield* said).slice(2), [later]);
+    lookup.call("answer", findings(`Crowded on ${name}.`, quotes)).end();
+    yield* until(`the later answer on ${name}`, said, (all) => all.length === 4);
+    yield* idle;
+    assert.match((yield* said)[3] ?? "", new RegExp(`Crowded on ${name}\\.`));
+    // It is a message of its own, after the user's, and the agent answered it.
+    const rows = (yield* wholeTranscript(chat)).map((part) => JSON.stringify(part));
+    const arrived = rows.findLastIndex((row) => row.includes(`Crowded on ${name}.`));
+    assert.ok(arrived > rows.findLastIndex((row) => row.includes(meanwhile)));
+    if (configuration === first) assert.match(lastUser(request()), /Crowded on Pi\./);
+    step(`goes on without memory on ${name}`);
+
+    // The chat hears of a failure too.
+    const failing = `Who chose the icons on ${name}?`;
+    script.push({ to: failing, reply: fixtureTextReply("I cannot say.") });
+    yield* askMemory(configuration, "Who was it?", { question: failing, background: true });
+    yield* until(`the failure on ${name}`, said, (all) => all.length === 6);
+    yield* idle;
+    assert.equal((yield* said)[4], failing);
+    assert.match((yield* said)[5] ?? "", /ended without an answer/);
+    step(`hears that memory failed on ${name}`);
+
+    // Both can be found by their words. The searches are nowhere.
+    for (const query of [`"${later}"`, `"Crowded on ${name}"`]) {
+      const { subjects } = yield* recall.search(recallContext, { query });
+      assert.ok(
+        subjects.some(({ matches }) => matches.some(({ role }) => role === "agent")),
+        query,
+      );
+    }
+    assert.doesNotMatch((yield* exchanged).join(), /memory_search/);
+    yield* setMemoryRecallModel(undefined);
+  }
+
+  yield* chat.applyConfiguration(choose(first));
+
+  // A lookup is stopped like a subagent, and its model with it.
+  const stopped = "Which icons were rejected?";
+  const earlier = (yield* exchanged).length;
+  script.push({ to: stopped, reply: "", hold: true });
+  yield* askMemory(first, "Look for more.", { question: stopped, background: true });
+  yield* Effect.promise(() => server.nextTurn());
+  yield* idle;
+  const told = server.assistantRequests
+    .map((_, index) => textOf(request(index).messages.at(-1)?.content))
+    .findLast((text) => text.startsWith("Started. The answer arrives"));
+  const handleId = /"handleId":"([^"]+)"/.exec(told ?? "")?.[1];
+  assert.ok(handleId, "No lookup was started");
+  script.push({
+    to: "Never mind.",
+    reply: fixtureCakeCall("stop", { command: "subagents.abort", input: { handleId } }),
+  });
+  yield* send(chat, "Never mind.");
+  yield* until("the chat hears that the lookup stopped", wholeTranscript(chat), (parts) =>
+    words(parts).some((text) => text.includes("aborted") && text.includes(stopped)),
+  );
+  yield* idle;
+  assert.deepEqual((yield* exchanged).slice(earlier), [stopped, "Subagent aborted"]);
+  assert.ok(server.events.some((event) => event.startsWith("aborted assistant")));
+  step("stops a lookup");
+
+  script.push({ to: interruptedQuestion, reply: "", hold: true });
+  yield* askMemory(first, "One more.", { question: interruptedQuestion, background: true });
+  yield* Effect.promise(() => server.nextTurn());
+  yield* idle;
+  script.push({
+    to: interruptedQuestion,
+    reply: fixtureToolCall("say", "answer", findings("Found after the restart.", quotes)),
+  });
+});
+
+const recallsAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const answers = Effect.map(exchanged, (all) =>
+    all.filter((text) => text.includes("Found after the restart.")),
+  );
+  yield* until("the answer after a restart", answers, (all) => all.length > 0);
+  yield* idle;
+  assert.equal((yield* answers).length, 1, JSON.stringify(yield* exchanged));
+  assert.equal((yield* exchanged).filter((text) => text === interruptedQuestion).length, 1);
+  const rows = words(yield* wholeTranscript(chat)).filter((text) =>
+    text.includes("Found after the restart."),
+  );
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  step("answers from memory after a restart");
+});
+const recallsNothingTwice = Effect.gen(function* () {
+  yield* acquireAvailable(chatId);
+  const asked = server.assistantRequests.length;
+  yield* idle;
+  yield* Effect.sleep("300 millis");
+  assert.equal(server.assistantRequests.length, asked);
+  assert.equal(
+    (yield* exchanged).filter((text) => text.includes("Found after the restart.")).length,
+    1,
+  );
+  step("does not look up again what was delivered");
 });
 
 // Longer than any run of digits in a random ID or a timestamp, so finding it means an offset was saved.
@@ -3303,6 +3515,7 @@ type Needs = Effect.Services<
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
   | ReturnType<typeof receivesReports>
+  | typeof recallsMemory
   | typeof forkedWork
   | typeof presentsArtifacts
   | ReturnType<typeof importedChat>
@@ -3443,6 +3656,11 @@ try {
     await backend(betweenAgents);
   } else if (process.env.CAKE_TEST_PART === "fresh subagents") {
     await backend(freshSubagents);
+  } else if (process.env.CAKE_TEST_PART === "memory recall") {
+    await backend(recallsMemory);
+    server.release();
+    await backend(recallsAfterRestart);
+    await backend(recallsNothingTwice);
   } else if (process.env.CAKE_TEST_PART === "claude-limit") {
     await backend(claudeLimit);
     await backend(claudeLimitRestarted);

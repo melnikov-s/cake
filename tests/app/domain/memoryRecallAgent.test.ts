@@ -1,10 +1,11 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import type { AgentMessageSave } from "../../../src/contracts/cake-chats/chat-memory";
 import type {
   ChatMemoryControl,
-  MemoryAsk,
+  MemoryLookup,
+  MemoryRecall,
   MemoryFindings,
 } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import type {
@@ -12,9 +13,9 @@ import type {
   TemporaryAgentTask,
 } from "../../../src/contracts/pi/temporary-agent";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
-import { setUtilityModel } from "../../../src/domain/application/application";
+import { setMemoryRecallModel, setUtilityModel } from "../../../src/domain/application/application";
 import { makeChatMemoryControl } from "../../../src/domain/cake-chats/chatMemoryControl";
-import { verbatim } from "../../../src/domain/cake-chats/memoryAsk";
+import { verbatim } from "../../../src/domain/cake-chats/memoryRecallAgent";
 import type { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
 import {
@@ -56,8 +57,9 @@ const found = (findings: Partial<MemoryFindings> = {}): JsonObject => ({
 const askAs = Effect.fnUntraced(function* (
   scope: ChatScope,
   runAgent: RunTemporaryAgent,
-  input: Partial<MemoryAsk> = {},
+  input: Partial<MemoryRecall> = {},
   signal = never,
+  startLookup?: Parameters<typeof makeChatMemoryControl>[0]["startLookup"],
 ) {
   const services = yield* Effect.context<ApplicationState | ChatMemoryStorage>();
   const control: ChatMemoryControl = makeChatMemoryControl({
@@ -65,13 +67,22 @@ const askAs = Effect.fnUntraced(function* (
     executingTurnIds: () => Effect.succeed(["now"]),
     timeZone: () => "America/New_York",
     runAgent,
+    ...(startLookup ? { startLookup } : null),
     run: Effect.runPromiseWith(services),
   });
   return yield* Effect.tryPromise({
-    try: () => control.ask({ question: "How large are icons?", ...input }, signal),
+    try: () => control.recall({ question: "How large are icons?", ...input }, signal, "call"),
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 });
+/** The answer to a question that the chat waited for. */
+const answerAs = (...input: Parameters<typeof askAs>) =>
+  askAs(...input).pipe(
+    Effect.map((outcome) => {
+      assert("answer" in outcome);
+      return outcome;
+    }),
+  );
 const refusal = (...input: Parameters<typeof askAs>) =>
   askAs(...input).pipe(
     Effect.flip,
@@ -94,12 +105,12 @@ const withMemory = <A, E>(use: Effect.Effect<A, E, ApplicationState | ChatMemory
     }),
   );
 
-describe("asking a question about past dialogue", () => {
+describe("recalling past dialogue", () => {
   it.effect("returns the answer with checked quotes, oldest first", () =>
     withMemory(
       Effect.gen(function* () {
         const tasks: TemporaryAgentTask[] = [];
-        const result = yield* askAs(
+        const result = yield* answerAs(
           chat,
           searcher(async (call, task) => {
             tasks.push(task);
@@ -162,7 +173,7 @@ describe("asking a question about past dialogue", () => {
           { messageId: "m4", quote: "How large are icons?" },
         ];
         const replies: string[] = [];
-        const result = yield* askAs(
+        const result = yield* answerAs(
           chat,
           searcher(async (call) => {
             for (let attempt = 0; attempt < 3; attempt++)
@@ -250,7 +261,7 @@ const look = async (call: Call) => {
 describe("what the searcher can see", () => {
   const lookAs = Effect.fnUntraced(function* (scope: ChatScope, project?: string) {
     let seen = "";
-    const result = yield* askAs(
+    const result = yield* answerAs(
       scope,
       searcher(async (call) => {
         seen = await look(call);
@@ -292,7 +303,7 @@ describe("limits of a question", () => {
     withMemory(
       Effect.gen(function* () {
         const texts: string[] = [];
-        const result = yield* askAs(
+        const result = yield* answerAs(
           chat,
           searcher(async (call) => {
             for (let lookup = 0; lookup < 18; lookup++)
@@ -367,7 +378,65 @@ describe("a question that cannot be answered", () => {
         yield* setUtilityModel(undefined);
         expect(
           yield* refusal(chat, () => Promise.reject(new Error("Started without a model"))),
-        ).toContain("No utility model is set");
+        ).toContain("No memory recall or utility model is set");
+      }),
+    ),
+  );
+});
+
+describe("the model that looks things up", () => {
+  const model = { provider: "p", modelId: "recall", thinkingLevel: "low" } as const;
+  it.effect("is the utility model until the user chooses one", () =>
+    withMemory(
+      Effect.gen(function* () {
+        const used: string[] = [];
+        const look = searcher(async (call, task) => {
+          used.push(task.selection.modelId);
+          await call("answer", found());
+        });
+        yield* askAs(chat, look);
+        yield* setMemoryRecallModel(model);
+        yield* askAs(chat, look);
+        yield* setMemoryRecallModel(undefined);
+        yield* askAs(chat, look);
+        expect(used).toEqual(["small", "recall", "small"]);
+      }),
+    ),
+  );
+
+  it.effect("gets a background question at once, with the turns that asked it", () =>
+    withMemory(
+      Effect.gen(function* () {
+        const started: { lookup: MemoryLookup; modelId: string; toolCallId: string }[] = [];
+        const start = async (
+          lookup: MemoryLookup,
+          { modelId }: { readonly modelId: string },
+          _signal: AbortSignal,
+          toolCallId: string,
+        ) => {
+          started.push({ lookup, modelId, toolCallId });
+          return { status: "started", handleId: "handle" } as const;
+        };
+        const idle: RunTemporaryAgent = () => Promise.reject(new Error("Searched before it began"));
+        const input = { background: true, context: "Toolbar" };
+        expect(yield* askAs(chat, idle, input, never, start)).toEqual({
+          status: "started",
+          handleId: "handle",
+        });
+        expect(started).toEqual([
+          {
+            lookup: {
+              question: { question: "How large are icons?", context: "Toolbar" },
+              turnIds: ["now"],
+            },
+            modelId: "small",
+            toolCallId: "call",
+          },
+        ]);
+        // Without a model the call fails now, not later.
+        yield* setUtilityModel(undefined);
+        expect(yield* refusal(chat, idle, input, never, start)).toContain("model is set");
+        expect(started).toHaveLength(1);
       }),
     ),
   );

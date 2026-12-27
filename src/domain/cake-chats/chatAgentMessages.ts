@@ -1,6 +1,10 @@
 import { Clock, Effect, Option, Schema } from "effect";
 import type { AgentMessageSave } from "../../contracts/cake-chats/chat-memory";
-import type { SentWork } from "../../contracts/cake-chats/chat-memory-operations";
+import {
+  MemoryRecallResult,
+  type SentWork,
+} from "../../contracts/cake-chats/chat-memory-operations";
+import { memoryAnswerText } from "../../contracts/cake-chats/memory-result-text";
 import {
   describeCrossSessionMessage,
   parseCrossSessionMessage,
@@ -186,9 +190,11 @@ function delivered(address: string, work: SentWork): readonly Communication[] {
   if (isText(handleId))
     return [
       message(
-        command === "subagents.start" || command === "sessions.fork" ? handleId : toolCallId,
+        command === "subagents.start" || command === "sessions.fork" || command === "memory.recall"
+          ? handleId
+          : toolCallId,
         subagentLink(address, handleId),
-        command === "subagents.start"
+        command === "subagents.start" || command === "memory.recall"
           ? subagentTaskTitle(text)
           : isText(input.name)
             ? input.name
@@ -207,6 +213,25 @@ function delivered(address: string, work: SentWork): readonly Communication[] {
     : [];
 }
 
+const decodeAnswer = Schema.decodeUnknownOption(MemoryRecallResult);
+/** The question and the answer of a lookup the chat waited for. Its agent had no session, so both
+ * link to the chat that has the call. */
+function waitedLookup(address: string, work: SentWork) {
+  const { command, input, toolCallId, assistantEntryId } = work;
+  const answer =
+    command === "memory.recall" ? Option.getOrUndefined(decodeAnswer(work.result)) : undefined;
+  if (!answer || !isText(input.question)) return undefined;
+  const source = {
+    agent: sessionLink(address),
+    agentTitle: subagentTaskTitle(input.question),
+    ref: assistantEntryId ? messageReference(address, assistantEntryId) : sessionLink(address),
+  };
+  return {
+    question: { ...source, key: `sent:${toolCallId}`, text: input.question },
+    answer: { ...source, key: `answer:${toolCallId}`, text: memoryAnswerText(answer) },
+  };
+}
+
 /** The operations that speak to another agent, with the input that holds the words. */
 const sentText = new Map([
   ["sessions.create", "initialPrompt"],
@@ -217,6 +242,7 @@ const sentText = new Map([
   ["subagents.start", "task"],
   ["subagents.prompt", "text"],
   ["subagents.follow-up", "text"],
+  ["memory.recall", "question"],
 ]);
 export const sentTextField = (command: string) => sentText.get(command);
 
@@ -303,16 +329,15 @@ export const rememberSent = Effect.fn("ChatMemory.rememberSent")(function* (
   work: SentWork,
 ) {
   const { scope } = context;
-  const messages = sentMessages(scope.sideChatId ?? scope.chatId, work);
+  const address = scope.sideChatId ?? scope.chatId;
+  const lookup = waitedLookup(address, work);
+  const messages = lookup ? [lookup.question] : sentMessages(address, work);
   if (!messages.length) return;
   const source = (yield* (yield* ChatMemoryStorage).sources(scope)).at(-1);
   if (!source) return;
   const turnId = yield* answeredTurn(context);
-  yield* save(
-    scope,
-    "sent",
-    { ...(turnId ? { turnId } : null), sourceSessionId: source.sessionId },
-    messages,
-    yield* Clock.currentTimeMillis,
-  );
+  const carried = { ...(turnId ? { turnId } : null), sourceSessionId: source.sessionId };
+  const now = yield* Clock.currentTimeMillis;
+  yield* save(scope, "sent", carried, messages, now);
+  if (lookup) yield* save(scope, "received", carried, [lookup.answer], now);
 }, logged);

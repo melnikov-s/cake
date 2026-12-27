@@ -42,10 +42,11 @@ function deferred<Value>() {
 async function renderSettings(
   setUtilityModel: Client["workspaces"]["setUtilityModel"],
   initial: UtilityModel | undefined = saved,
+  setMemoryRecallModel?: Client["workspaces"]["setMemoryRecallModel"],
 ) {
   const fixture = createRendererStoreFixture({
     client: {
-      workspaces: { setUtilityModel },
+      workspaces: { setUtilityModel, ...(setMemoryRecallModel ? { setMemoryRecallModel } : null) },
       models: { list: async () => models, refresh: async () => undefined },
     },
   });
@@ -65,11 +66,11 @@ async function renderSettings(
     },
   };
 }
-function selection() {
-  return screen.getByRole("button", { name: "Utility model" });
+function selection(label = "Utility model") {
+  return screen.getByRole("button", { name: label });
 }
-async function choose(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(selection());
+async function choose(user: ReturnType<typeof userEvent.setup>, name: string, label?: string) {
+  await user.click(selection(label));
   const change = screen.queryByRole("button", { name: "Change model" });
   if (change) await user.click(change);
   await user.click(screen.getByRole("button", { name: new RegExp(name) }));
@@ -157,6 +158,32 @@ describe("Utility model settings workflow", () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(selection().textContent).toContain("No utility model");
     expect(screen.queryByText("Utility model save failed")).toBeNull();
+  });
+
+  it("chooses the memory recall model apart from the utility model, which it otherwise follows", async () => {
+    const recall = "Memory recall model";
+    const utility = vi.fn<Client["workspaces"]["setUtilityModel"]>();
+    const save = vi.fn<Client["workspaces"]["setMemoryRecallModel"]>(async (model) => ({
+      ...applicationState(saved),
+      memoryRecallModel: model,
+    }));
+    using fixture = await renderSettings(utility, saved, save);
+    expect(selection(recall).textContent).toContain("Same as utility model");
+    await choose(fixture.user, "Careful", recall);
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(
+        { provider: "openai", modelId: "careful", thinkingLevel: "off" },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
+    expect(selection(recall).textContent).toContain("Careful");
+    expect(selection().textContent).toContain("Quick");
+    await fixture.user.click(selection(recall));
+    await fixture.user.click(screen.getByRole("button", { name: "Clear selection" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]?.[0]).toBeUndefined();
+    expect(selection(recall).textContent).toContain("Same as utility model");
+    expect(utility).not.toHaveBeenCalled();
   });
 
   it("aborts the pending service request when the settings owner is disposed", async () => {

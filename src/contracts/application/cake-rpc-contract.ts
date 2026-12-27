@@ -764,6 +764,9 @@ export const cakeRpcPayloadSchemas = {
   "set-utility-model": Schema.Struct({
     model: Schema.optional(utilityModelSchema),
   }),
+  "set-memory-recall-model": Schema.Struct({
+    model: Schema.optional(utilityModelSchema),
+  }),
   "set-dictation-cleanup-minimum-characters": Schema.Struct({
     minimumCharacters: DictationCleanupMinimumCharacters,
   }),
@@ -1044,6 +1047,7 @@ export const cakeRpcSuccessSchemas = {
   "set-resource-alerts": cakeRpcResultSchemas["application-state-updated"],
   "generate-session-title": cakeRpcResultSchemas["session-title-generated"],
   "set-utility-model": cakeRpcResultSchemas["application-state-updated"],
+  "set-memory-recall-model": cakeRpcResultSchemas["application-state-updated"],
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],
   "set-left-toolbar-preferences": cakeRpcResultSchemas["application-state-updated"],
   "change-browser-preferences": cakeRpcResultSchemas["application-state-updated"],

@@ -214,6 +214,7 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
             ...(error === undefined ? null : { error }),
             ...(failurePhase === undefined ? null : { failurePhase }),
             ...(drafts.size ? { withdrawnInputs: [...drafts.values()] } : null),
+            ...(record.lookup ? { fromMemory: true as const } : null),
           });
           yield* (yield* CakeSessionRuntimes).forgetRecovery(record.privateSessionId);
           yield* coordinator.storage.remove(record.handleId);

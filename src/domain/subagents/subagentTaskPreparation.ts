@@ -35,10 +35,10 @@ import {
 import { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
+import { MAX_HANDLES_PER_PARENT } from "./subagentHandleState";
 import { subagentErrorMessage } from "./subagent-error-message";
 import { asSubagentError as asError } from "./subagent-error-message";
 
-export const MAX_HANDLES_PER_PARENT = 8;
 const MAX_PRIVATE_RUNTIMES_PER_WORKING_DIRECTORY = 32;
 
 const SUBAGENT_TOOLS = ["read", "bash", "edit", "write", "message_parent"] as const;

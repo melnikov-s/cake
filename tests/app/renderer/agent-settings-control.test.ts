@@ -836,6 +836,15 @@ describe("Agent Settings through the real application-control/Client/domain boun
       expect(h.saved().utilityModel?.modelId).toBe("utility");
       await h.call("settings.update", { key: "models.utility", value: null });
       expect(h.saved().utilityModel).toBeUndefined();
+      const recallModel = { provider: "fixture", modelId: "utility", thinkingLevel: "low" };
+      await h.call("settings.update", { key: "models.memoryRecall", value: recallModel });
+      expect(h.saved().memoryRecallModel).toEqual(recallModel);
+      expect(h.saved().utilityModel).toBeUndefined();
+      expect(value(await h.call("settings.get", { key: "models.memoryRecall" }))).toMatchObject({
+        value: recallModel,
+      });
+      await h.call("settings.update", { key: "models.memoryRecall", value: null });
+      expect(h.saved().memoryRecallModel).toBeUndefined();
       await h.call("settings.update", {
         key: "instructions.global",
         value: "  Personal fixture instructions  ",

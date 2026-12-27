@@ -289,6 +289,8 @@ const RendererApplicationFields = {
   unreadSessionIds: SessionIds,
   fastModeSessionIds: SessionIds,
   utilityModel: Schema.optionalKey(UtilityModel),
+  /** Answers memory.recall. Absent means the utility model. */
+  memoryRecallModel: Schema.optionalKey(UtilityModel),
   nonChatModelPreferences: Schema.optionalKey(NonChatModelPreferences),
   leftToolbar: Schema.optionalKey(LeftToolbarPreferences),
   todoListLayout: Schema.optionalKey(TodoListLayout),

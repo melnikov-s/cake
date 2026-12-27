@@ -1,4 +1,4 @@
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Schema, Struct } from "effect";
 import {} from "../../contracts/model-presets/cake-model-selection";
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
@@ -507,6 +507,17 @@ export const setUtilityModel = Effect.fn("Application.setUtilityModel")(function
       ? withoutUtilityModel
       : { ...withoutUtilityModel, utilityModel: model };
   });
+});
+
+export const setMemoryRecallModel = Effect.fn("Application.setMemoryRecallModel")(function* (
+  model: UtilityModel | undefined,
+) {
+  if (isRetiredModel(model))
+    return yield* new ApplicationPolicyError({ message: retiredModelMessage });
+  return yield* update((current) => ({
+    ...Struct.omit(current, ["memoryRecallModel"]),
+    ...(model ? { memoryRecallModel: model } : null),
+  }));
 });
 
 export const setVscodeServerPath = Effect.fn("Application.setVscodeServerPath")(function* (

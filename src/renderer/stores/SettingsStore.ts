@@ -160,7 +160,10 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     return createStore(NonChatModelSettingsStore);
   }
   @child get utilityModel(): UtilityModelSettingsStore {
-    return createStore(UtilityModelSettingsStore);
+    return createStore(UtilityModelSettingsStore, { setting: "utilityModel" });
+  }
+  @child get memoryRecallModel(): UtilityModelSettingsStore {
+    return createStore(UtilityModelSettingsStore, { setting: "memoryRecallModel" });
   }
   @child get hotkeys(): HotkeySettingsStore {
     return createStore(HotkeySettingsStore);
@@ -240,6 +243,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
       ...(this.providers.error ? [this.providers.error] : []),
       ...settingsSectionError(this.nonChatModels.errorSection, this.nonChatModels),
       ...settingsSectionError("models", this.utilityModel),
+      ...settingsSectionError("models", this.memoryRecallModel),
       ...settingsSectionError("models", this.modelPresets),
       ...settingsSectionError(this.cakePrompts.errorSection, this.cakePrompts),
       ...settingsSectionError("prompts", {
@@ -348,6 +352,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     this.keepAwake.applyApplicationState(state);
     this.resourceUse.applyApplicationState(state);
     this.utilityModel.applyApplicationState(revision, state);
+    this.memoryRecallModel.applyApplicationState(revision, state);
     this.nonChatModels.applyApplicationState(revision, state);
     this.modelPresets.applyApplicationState(revision, state);
     this.cakePrompts.applyApplicationState(revision, state);

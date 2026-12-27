@@ -14,6 +14,7 @@ it.concurrent.each([
   ["spoken", "saves what the agent says while it works, and files its answers to reports"],
   ["agents", "remembers what its agent and its workers said to each other, on Pi and Claude"],
   ["fresh subagents", "answers from a subagent's report, and remembers both, on Pi and Claude"],
+  ["memory recall", "has a cheap model look in memory, now or in the background"],
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
   ["plan-limit", "goes on with GPT at Claude's plan limit, and back after the reset"],
   ["chatgpt-limit", "repeats what ChatGPT refused, and says what it gave up on, once"],

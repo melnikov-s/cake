@@ -1,5 +1,6 @@
 import { PresetContext } from "../../contracts/model-presets/preset-context";
 import { Context, Effect, Layer, Path, Schema } from "effect";
+import { MemoryLookup } from "../../contracts/cake-chats/chat-memory-operations";
 import { ParentContinuation } from "../../contracts/conversations/parent-continuation";
 import { PendingReport } from "../../contracts/conversations/pending-report";
 import {
@@ -48,6 +49,9 @@ export const SubagentRecord = Schema.Struct({
   /** Every accepted input that `completionId` reports on, settled or not. The answers themselves
    * are read from the transcript. Absent in older records. */
   runInputIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** A question to the parent chat's memory. It has no session, so `privateSessionId` names none,
+   * and an answer that was not delivered is looked up again. */
+  lookup: Schema.optionalKey(MemoryLookup),
 });
 export interface SubagentRecord extends Schema.Schema.Type<typeof SubagentRecord> {}
 
@@ -72,6 +76,8 @@ export const SubagentHistory = Schema.Struct({
   /** Parked at parent Resolve; never used as worker admission or delivery. */
   withdrawnInputs: Schema.optionalKey(Schema.Array(RuntimeRecoveryInput)),
   retainedReport: Schema.optionalKey(PendingReport),
+  /** It answered from chat memory and had no session. */
+  fromMemory: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface SubagentHistory extends Schema.Schema.Type<typeof SubagentHistory> {}
 

@@ -32,6 +32,7 @@ import { asSubagentError as asError } from "./subagent-error-message";
 import {
   checkpoint,
   mutateHandle,
+  refuseLookup,
   requireHandle,
   withInput,
   withoutInput,
@@ -95,6 +96,7 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
   userInput?: { turnId: string; markdown: boolean },
 ) {
   const owner = yield* requireHandle(parentSessionId, rawHandleId);
+  yield* refuseLookup(owner, delivery);
   const normalized = text.trim();
   if (!normalized)
     return yield* new SubagentError({ operation: delivery, message: "Prompt text is required" });

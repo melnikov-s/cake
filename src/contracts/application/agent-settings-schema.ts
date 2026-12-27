@@ -118,6 +118,8 @@ const modelsView = Schema.Struct({
   defaultPresetId: Schema.NullOr(id),
   temporaryDefaults: Schema.Array(TemporaryModelDefault),
   utilityModel: Schema.NullOr(UtilityModel),
+  /** Null means the utility model. */
+  memoryRecallModel: Schema.NullOr(UtilityModel),
   nonChatPreferences: NonChatModelPreferences,
 });
 const speechView = Schema.Struct({ ...SpeechOutputSettings.fields, enabled: Schema.Boolean });
@@ -324,7 +326,7 @@ export const agentSettingsOperations = [
   setting(
     "settings.models.get",
     empty,
-    "Inspect model presets/default, utility model, and backend image/classifier preferences.",
+    "Inspect model presets/default, utility and memory recall models, and backend image/classifier preferences.",
     {},
     modelsView,
   ),

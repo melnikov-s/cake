@@ -27,7 +27,9 @@ import type {
   ConversationSnapshot,
   PiSessionSummary,
   ThinkingLevel,
+  UtilityModel,
 } from "../../contracts/conversations/session-contract";
+import type { MemoryLookup } from "../../contracts/cake-chats/chat-memory-operations";
 import type {
   NativePendingMessages,
   CakeSessionRuntimeOptions,
@@ -355,6 +357,11 @@ export interface CakeSessionHandle {
     result: Schema.Schema.Type<typeof Schema.Json>,
     completionId?: string,
   ) => Effect.Effect<void, SessionRuntimeError>;
+  /** Answers a question from a permanent chat's memory, as Markdown. Only such a chat has it. */
+  readonly lookUp?: (
+    lookup: MemoryLookup,
+    model: UtilityModel,
+  ) => Effect.Effect<string, SessionRuntimeError>;
   readonly reload: () => Effect.Effect<void, SessionRuntimeError>;
   readonly publishSessionChanged: () => Effect.Effect<void, SessionRuntimeError>;
   readonly callCakeOperation: (

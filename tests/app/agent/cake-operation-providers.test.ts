@@ -333,6 +333,7 @@ describe("Backend-owned Cake operation composition", () => {
         wait: unused,
         abort: unused,
         close: unused,
+        lookUp: async () => ({ status: "started", handleId: "lookup" }),
       },
       allowedCakeOperations: ["subagents.start"],
     });

@@ -39,6 +39,8 @@ export const workspaceHandlers = WorkspaceRpc.of({
     withConnection((connectionId) => projects.generateSessionTitle(connectionId, request)),
   "workspaces.set-utility-model": ({ model }) =>
     settingsResult("setUtilityModel", application.setUtilityModel(model)),
+  "workspaces.set-memory-recall-model": ({ model }) =>
+    settingsResult("setMemoryRecallModel", application.setMemoryRecallModel(model)),
   "workspaces.set-dictation-cleanup-minimum-characters": ({ minimumCharacters }) =>
     settingsResult(
       "setDictationCleanupMinimumCharacters",

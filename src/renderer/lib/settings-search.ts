@@ -41,6 +41,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
           { label: "Current chat model configuration", targetId: "pi-settings-title" },
           { label: "Model presets", targetId: "model-presets-title", keywords: "fast mode" },
           { label: "Utility model", targetId: "utility-model-title", keywords: "background tasks" },
+          {
+            label: "Memory recall model",
+            targetId: "memory-recall-model-title",
+            keywords: "look up past conversations history search",
+          },
         ],
       },
       {

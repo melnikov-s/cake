@@ -22,7 +22,6 @@ import { CopyErrorDetailsButton } from "./copy-error-details-button";
 import { NavItem } from "./ui/nav-item";
 import { Select } from "./ui/select";
 import { ChatConfigurationSelector } from "./chat-configuration-selector";
-import { ModelPicker } from "./model-picker";
 import { ModelPresetSettings } from "./model-preset-settings";
 import { RefreshModelsButton } from "./refresh-models-button";
 import { SettingsLinesField } from "./settings/settings-lines-field";
@@ -61,6 +60,7 @@ import { SettingsKeepAwakeSection } from "./settings-keep-awake-section";
 import { SettingsNativeToolsSection } from "./settings-native-tools-section";
 import { SettingsAgentNavigationSection } from "./settings-agent-navigation-section";
 import { SettingsSignOut } from "./settings-sign-out";
+import { SettingsUtilityModelSection } from "./settings-utility-model-section";
 
 export const SettingsPage = observer(function SettingsPage({
   settings,
@@ -76,7 +76,6 @@ export const SettingsPage = observer(function SettingsPage({
   const pi = settings.piSettings;
   const authNotice = settings.authNotice;
   const providers = settings.providers;
-  const utility = settings.utilityModel;
   const appearance = settings.appearance;
   const activePage = settings.activePage;
   const hasCustom = providers.catalog.integrations.hasCustom;
@@ -96,8 +95,6 @@ export const SettingsPage = observer(function SettingsPage({
   const error = settings.errorForPage(activePage);
   const globalError = settings.globalError;
   const failedPages = new Set(settings.sectionErrors.map((failure) => failure.section));
-  const providerGroups = providers.catalog.modelsByProvider;
-  const utilityModel = utility.model;
   const piSettingsStatus = providers.loadingSettings
     ? "Loading Pi’s settings…"
     : "Pi’s settings are unavailable.";
@@ -361,46 +358,26 @@ export const SettingsPage = observer(function SettingsPage({
 
               <ModelPresetSettings settings={settings.modelPresets} />
 
-              <SettingsSection titleId="utility-model-title" title="Utility model">
-                <SettingsGroup>
-                  <SettingsRow
-                    label="Model & effort"
-                    description={
-                      hasCustom
-                        ? "Uses Pi for background tasks such as naming sessions."
-                        : "Runs lightweight background tasks such as naming sessions."
-                    }
-                    control="fit"
-                  >
-                    <ModelPicker
-                      ariaLabel="Utility model"
-                      placeholder="No utility model"
-                      allowClear
-                      showFastMode={false}
-                      groups={() => providerGroups}
-                      onOpen={() => void providers.catalog.revalidate()}
-                      currentModelName={
-                        providerGroups
-                          .find((group) => group.id === utilityModel?.provider)
-                          ?.models.find((model) => model.id === utilityModel?.modelId)?.name
-                      }
-                      value={
-                        utilityModel
-                          ? {
-                              provider: utilityModel.provider,
-                              modelId: utilityModel.modelId,
-                              thinkingLevel: utilityModel.thinkingLevel,
-                            }
-                          : undefined
-                      }
-                      onClear={() => void utility.clear()}
-                      onSelect={({ provider, modelId, thinkingLevel }) => {
-                        void utility.select(`${provider}/${modelId}`, thinkingLevel);
-                      }}
-                    />
-                  </SettingsRow>
-                </SettingsGroup>
-              </SettingsSection>
+              <SettingsUtilityModelSection
+                titleId="utility-model-title"
+                title="Utility model"
+                description={
+                  hasCustom
+                    ? "Uses Pi for background tasks such as naming sessions."
+                    : "Runs lightweight background tasks such as naming sessions."
+                }
+                placeholder="No utility model"
+                store={settings.utilityModel}
+                catalog={providers.catalog}
+              />
+              <SettingsUtilityModelSection
+                titleId="memory-recall-model-title"
+                title="Memory recall model"
+                description="Looks things up in past conversations for Cake Chat and Project Chats."
+                placeholder="Same as utility model"
+                store={settings.memoryRecallModel}
+                catalog={providers.catalog}
+              />
             </div>
           )}
 

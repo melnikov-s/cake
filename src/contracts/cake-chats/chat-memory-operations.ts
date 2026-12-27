@@ -165,7 +165,7 @@ export const MemoryQueryResult = Schema.Struct({
 export interface MemoryQueryResult extends Schema.Schema.Type<typeof MemoryQueryResult> {}
 
 const MEMORY_QUOTE_CHARS = 600;
-export const MemoryAsk = Schema.Struct({
+const MemoryQuestion = Schema.Struct({
   question: Schema.NonEmptyString.check(Schema.isMaxLength(2_000)),
   context: Schema.optionalKey(
     Schema.String.check(Schema.isMaxLength(2_000)).annotate({
@@ -175,7 +175,23 @@ export const MemoryAsk = Schema.Struct({
   project,
   ...MemoryPeriod.fields,
 });
-export interface MemoryAsk extends Schema.Schema.Type<typeof MemoryAsk> {}
+interface MemoryQuestion extends Schema.Schema.Type<typeof MemoryQuestion> {}
+export const MemoryRecall = Schema.Struct({
+  ...MemoryQuestion.fields,
+  background: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "true returns at once, and the answer arrives later as its own message",
+    }),
+  ),
+});
+export interface MemoryRecall extends Schema.Schema.Type<typeof MemoryRecall> {}
+/** A question that is answered in the background, also after a restart of Cake. */
+export const MemoryLookup = Schema.Struct({
+  question: MemoryQuestion,
+  /** The turns that asked. Their messages are the question, not evidence. */
+  turnIds: Schema.Array(Schema.String),
+});
+export interface MemoryLookup extends Schema.Schema.Type<typeof MemoryLookup> {}
 
 const finding = (maximum: number, description: string) =>
   Schema.String.check(Schema.isMaxLength(maximum)).annotate({ description });
@@ -310,7 +326,7 @@ const quote = {
   ref: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
 };
-export const MemoryAskResult = Schema.Struct({
+export const MemoryRecallResult = Schema.Struct({
   searched: Schema.String,
   timeZone: Schema.String,
   answer: MemoryFindings.fields.answer,
@@ -328,7 +344,15 @@ export const MemoryAskResult = Schema.Struct({
   lookups: count,
   seconds: count,
 });
-export interface MemoryAskResult extends Schema.Schema.Type<typeof MemoryAskResult> {}
+export interface MemoryRecallResult extends Schema.Schema.Type<typeof MemoryRecallResult> {}
+export const MemoryRecallStarted = Schema.Struct({
+  status: Schema.Literal("started"),
+  /** Stops it with subagents.abort. */
+  handleId: Schema.String,
+});
+export interface MemoryRecallStarted extends Schema.Schema.Type<typeof MemoryRecallStarted> {}
+export const MemoryRecallOutcome = Schema.Union([MemoryRecallResult, MemoryRecallStarted]);
+export type MemoryRecallOutcome = typeof MemoryRecallOutcome.Type;
 
 export const MemoryDiscussedResult = Schema.Struct({
   searched: Schema.String,
@@ -390,7 +414,11 @@ export interface ChatMemoryControl {
   discussed(input: MemoryDiscussed, signal: AbortSignal): Promise<MemoryDiscussedResult>;
   read(input: MemoryRead, signal: AbortSignal): Promise<MemoryReadResult>;
   query(input: MemoryQuery, signal: AbortSignal): Promise<MemoryQueryResult>;
-  ask(input: MemoryAsk, signal: AbortSignal): Promise<MemoryAskResult>;
+  recall(
+    input: MemoryRecall,
+    signal: AbortSignal,
+    toolCallId: string,
+  ): Promise<MemoryRecallOutcome>;
   /** The to-do of the current message, if a new session could join it. */
   currentTodoFor(
     workspacePath: string,

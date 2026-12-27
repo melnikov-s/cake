@@ -355,6 +355,11 @@ describe("Cake RPC endpoint", () => {
           const cases = [
             { tag: "set-utility-model", payload: { model }, expected: { utilityModel: model } },
             {
+              tag: "set-memory-recall-model",
+              payload: { model },
+              expected: { memoryRecallModel: model },
+            },
+            {
               tag: "set-dictation-cleanup-minimum-characters",
               payload: { minimumCharacters: 0 },
               expected: { dictationCleanupMinimumCharacters: 0 },
@@ -425,7 +430,7 @@ describe("Cake RPC endpoint", () => {
               ],
             },
           });
-          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 9 });
+          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 10 });
         }),
     );
 
@@ -464,6 +469,7 @@ describe("Cake RPC endpoint", () => {
         const host = yield* openEndpoint(backend, 7, server);
         const cases = [
           { tag: "set-utility-model", operation: "setUtilityModel", payload: {} },
+          { tag: "set-memory-recall-model", operation: "setMemoryRecallModel", payload: {} },
           {
             tag: "set-dictation-cleanup-minimum-characters",
             operation: "setDictationCleanupMinimumCharacters",

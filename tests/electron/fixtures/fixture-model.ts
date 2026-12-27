@@ -98,8 +98,8 @@ export const fixtureTextReply = (text: string) =>
   fixtureChunk({}, "stop") +
   "data: [DONE]\n\n";
 
-/** A complete streamed Cake operation call. */
-export const fixtureCakeCall = (id: string, invocation: { command: string; input?: object }) =>
+/** A complete streamed tool call. */
+export const fixtureToolCall = (id: string, name: string, input: object) =>
   fixtureChunk({
     role: "assistant",
     tool_calls: [
@@ -107,12 +107,16 @@ export const fixtureCakeCall = (id: string, invocation: { command: string; input
         index: 0,
         id,
         type: "function",
-        function: { name: "cake", arguments: JSON.stringify(invocation) },
+        function: { name, arguments: JSON.stringify(input) },
       },
     ],
   }) +
   fixtureChunk({}, "tool_calls") +
   "data: [DONE]\n\n";
+
+/** A complete streamed Cake operation call. */
+export const fixtureCakeCall = (id: string, invocation: { command: string; input?: object }) =>
+  fixtureToolCall(id, "cake", invocation);
 
 /**
  * Cake utility-model requests (utilityWork.ts): to-do descriptions, titles, labels, session

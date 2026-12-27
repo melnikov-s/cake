@@ -8,7 +8,7 @@ import type { BrowserControl } from "../browser/browser-agent-control";
 import type { MessageOperationControl } from "../conversations/message-reference";
 import type { SessionReadControl } from "../conversations/session-read";
 import type { AttachmentReferenceControl } from "../conversations/attachment-reference-control";
-import type { ChatConfiguration } from "../conversations/session-contract";
+import type { ChatConfiguration, UtilityModel } from "../conversations/session-contract";
 import type { CrossSessionContextSnapshot } from "../conversations/cross-session-message";
 import type {
   PiPendingMessages,
@@ -27,7 +27,11 @@ import type { WorktreeLandingControl } from "../worktrees/worktree-agent-control
 import type { GlobalControlTool } from "./cake-operation-control";
 import type { ProjectTodoControl, ProjectTodoRecommendation } from "../projects/project-todos";
 import type { ProjectChatInstructionsControl } from "../projects/project-chat-instructions";
-import type { ChatMemoryControl } from "../cake-chats/chat-memory-operations";
+import type {
+  ChatMemoryControl,
+  MemoryLookup,
+  MemoryRecallStarted,
+} from "../cake-chats/chat-memory-operations";
 import type { CakeChatInstructionsControl } from "../cake-chats/cake-chat-instructions";
 import type { CakeChatProjectControl } from "../projects/agent-projects";
 
@@ -134,6 +138,14 @@ export interface AgentOperationControl {
     signal: AbortSignal,
     anchorPartId?: string,
   ): Promise<JsonValue>;
+  /** Has the parent chat's memory answer a question, and delivers the answer like a subagent's. */
+  lookUp(
+    lookup: MemoryLookup,
+    model: UtilityModel,
+    parentSessionId: string,
+    signal: AbortSignal,
+    anchorPartId?: string,
+  ): Promise<MemoryRecallStarted>;
   parallel(
     input: ParallelSubagentInput,
     parentSessionId: string,

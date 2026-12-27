@@ -255,11 +255,16 @@ result ends at 200 rows or `maxChars`, and says so. Cake kills the process after
 the call is cancelled; if Cake is gone, the process ends itself. Two queries run at once. A query
 needs Node 24.10 or later for the authorizer, and is refused on an older one.
 
-`memory.ask` (`memoryAsk.ts`) runs a temporary agent on the utility model from Settings:
+`memory.recall` (`memoryRecallAgent.ts`) runs a temporary agent on the memory recall
+model from Settings, or on the utility model if none is chosen:
 
 - `temporary-agent.ts` runs it in memory through `runIsolatedSession`, with only the tools and
-  instructions it is given. It creates no session, to-do or memory entry. The question and the
-  answer are saved where every tool call is, in the session of the chat that asked.
+  instructions it is given. It creates no session or to-do, and its searches are not saved. The
+  question and the answer are saved as messages between agents, like those of a subagent.
+- With `background: true` the lookup is a subagent handle (`memoryLookups.ts`) without a session, so
+  a subagent's delivery, stop and restart recovery apply. Its record holds the question and the turns
+  that asked it, but not the answer: an answer that was not delivered before a restart is looked up
+  again. The handle is released as soon as the chat has the answer.
 - Its tools are the four read operations above, on the `chatMemory` control of the chat that asks.
   So it sees what that chat can see.
 - After each search, Cake adds up to 5 matches that are newer than all those listed, because the best

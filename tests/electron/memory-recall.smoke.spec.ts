@@ -44,7 +44,7 @@ const finalAnswer = "You chose 16 px, because 24 px looked crowded.";
 
 test("answers a question from memory without a session, and shows it in the work log", async ({}, info) => {
   test.setTimeout(120_000);
-  const root = await mkdtemp(join(tmpdir(), "cake-memory-ask-e2e-"));
+  const root = await mkdtemp(join(tmpdir(), "cake-memory-recall-e2e-"));
   const cakeHome = join(root, "cake");
   const project = join(root, "project");
   const userData = join(root, "profile");
@@ -82,7 +82,7 @@ test("answers a question from memory without a session, and shows it in the work
     if (last?.role !== "tool")
       return reply({
         name: "cake",
-        arguments: { command: "memory.ask", input: { question } },
+        arguments: { command: "memory.recall", input: { question } },
       });
     received = result;
     return reply(finalAnswer);
@@ -200,13 +200,16 @@ test("answers a question from memory without a session, and shows it in the work
     expect(await sessions()).toEqual(before);
 
     await transcript.getByText("Work log", { exact: true }).last().click();
-    const call = transcript.getByText(/memory\.ask/).first();
+    const call = transcript.getByText(/memory\.recall/).first();
     await expect(call).toBeVisible();
     await call.click();
     await expect(transcript).toContainText("Icons are 16 px. 24 px looked crowded.");
     await mkdir(info.outputDir, { recursive: true });
     await page.mouse.move(5, 5);
-    await page.screenshot({ path: join(info.outputDir, "memory-ask.png"), animations: "disabled" });
+    await page.screenshot({
+      path: join(info.outputDir, "memory-recall.png"),
+      animations: "disabled",
+    });
   } finally {
     await app?.close();
     await new Promise<void>((done) => server.close(() => done()));

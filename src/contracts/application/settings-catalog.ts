@@ -356,6 +356,14 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     value: Schema.NullOr(UtilityModel),
   }),
   setting({
+    key: "models.memoryRecall",
+    category: "Models",
+    label: "Memory recall model",
+    description:
+      "Model that looks things up in past conversations for memory.recall; null uses the utility model.",
+    value: Schema.NullOr(UtilityModel),
+  }),
+  setting({
     key: "models.imagePreference",
     category: "Images",
     label: "Preferred image model",

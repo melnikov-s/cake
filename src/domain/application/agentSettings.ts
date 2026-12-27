@@ -63,6 +63,7 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
           defaultPresetId: state.defaultModelPresetId ?? null,
           temporaryDefaults: state.temporaryModelDefaults ?? [],
           utilityModel: state.utilityModel ?? null,
+          memoryRecallModel: state.memoryRecallModel ?? null,
           nonChatPreferences: state.nonChatModelPreferences ?? {},
         };
       }

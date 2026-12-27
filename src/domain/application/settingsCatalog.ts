@@ -130,6 +130,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return state.dictationCleanupMinimumCharacters;
     case "models.utility":
       return state.utilityModel ?? null;
+    case "models.memoryRecall":
+      return state.memoryRecallModel ?? null;
     case "models.imagePreference":
       return state.nonChatModelPreferences?.image ?? null;
     case "models.classifierPreference":
@@ -402,6 +404,11 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     case "models.utility": {
       const model = yield* typed(Schema.NullOr(UtilityModel), key, value);
       yield* application.setUtilityModel(model ?? undefined);
+      return;
+    }
+    case "models.memoryRecall": {
+      const model = yield* typed(Schema.NullOr(UtilityModel), key, value);
+      yield* application.setMemoryRecallModel(model ?? undefined);
       return;
     }
     case "models.imagePreference":

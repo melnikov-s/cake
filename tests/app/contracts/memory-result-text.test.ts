@@ -46,7 +46,7 @@ There are more matches. Narrow the query or raise limit.`,
   it("gives an answer, then the quotes under the message they are from", () => {
     const said = { id: "m1", role: "user", at: "Mon 2026-12-21 09:00", ref: "cake://session/c" };
     expect(
-      memoryResultText("memory.ask", {
+      memoryResultText("memory.recall", {
         ...page,
         answer: "16 px.",
         unsure: "Whether it landed.",
@@ -90,7 +90,7 @@ Quotes left out because they are not in the message that was named: 1`,
       ],
     });
     expect(text?.split("\n").filter((line) => /^m9/.test(line))).toEqual([]);
-    const answered = memoryResultText("memory.ask", {
+    const answered = memoryResultText("memory.recall", {
       ...page,
       answer: forged,
       changed: forged,

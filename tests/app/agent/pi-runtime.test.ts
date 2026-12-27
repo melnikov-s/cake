@@ -553,6 +553,7 @@ describe("Pi 1.0.0 foundation contract", () => {
           wait: unused,
           abort: unused,
           close: unused,
+          lookUp: async () => ({ status: "started", handleId: "lookup" }),
         },
         onEvent: () => undefined,
       });
@@ -2561,6 +2562,7 @@ describe("S1 Pi runtime", () => {
         wait: async () => ({ streaming: false, parts: [] }),
         abort: async () => ({ streaming: false }),
         close: async () => ({ closed: true }),
+        lookUp: async () => ({ status: "started", handleId: "lookup" }),
       },
       onEvent: () => undefined,
     });

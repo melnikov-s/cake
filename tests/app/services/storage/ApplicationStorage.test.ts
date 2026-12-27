@@ -486,6 +486,10 @@ describe("ApplicationStorage", () => {
                 key: "models.utility",
                 value: { provider: "example", modelId: "utility", thinkingLevel: "low" },
               },
+              {
+                key: "models.memoryRecall",
+                value: { provider: "example", modelId: "recall", thinkingLevel: "off" },
+              },
               { key: "models.imagePreference", value: { provider: "example", modelId: "image" } },
               {
                 key: "models.classifierPreference",

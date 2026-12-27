@@ -41,6 +41,7 @@ const operations = new CakeOperationRegistry([
       wait: unused,
       abort: unused,
       close: unused,
+      lookUp: async () => ({ status: "started", handleId: "lookup" }),
     },
     () => "cake-chat",
     () => configuration,

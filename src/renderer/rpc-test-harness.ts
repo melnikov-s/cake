@@ -93,6 +93,10 @@ function invokeSmokeCommand(
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-utility-model"])(payload).pipe(
         Effect.flatMap(client.workspaces["set-utility-model"]),
       );
+    case "set-memory-recall-model":
+      return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-memory-recall-model"])(
+        payload,
+      ).pipe(Effect.flatMap(client.workspaces["set-memory-recall-model"]));
     case "set-cake-prompts":
       return Schema.decodeUnknownEffect(cakeRpcPayloadSchemas["set-cake-prompts"])(payload).pipe(
         Effect.flatMap(client.workspaces["set-cake-prompts"]),
