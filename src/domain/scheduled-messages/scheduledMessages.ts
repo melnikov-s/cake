@@ -24,7 +24,7 @@ import { resolveIntegrationModel } from "../model-preferences/integration-models
 import { initialState } from "../triggers/conditions";
 import { wakesItself } from "../triggers/loops";
 import type { PlanHold } from "../../contracts/triggers/trigger-data";
-import { lookForLimit, planHold, plans } from "../triggers/plans";
+import { lookForLimit, planHold, plans, reportingPlan } from "../triggers/plans";
 import { gatherSessionFacts, watchedSessions } from "../triggers/sessionFacts";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
@@ -546,7 +546,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
       operation: "deliver",
       message: "Missing persisted occurrence identity",
     });
-  const planId = planIdOf(routed.model ?? currentModel(snapshot));
+  const planId = yield* reportingPlan(routed.model ?? currentModel(snapshot));
   if (planId !== undefined) {
     message = { ...message, attempt: { at: now, planId } };
     const attempted = message;

@@ -37,6 +37,16 @@ const planNamed = Effect.fn("Triggers.planNamed")(function* (id: string) {
   return { id, name: Option.isSome(integration) ? integration.value.name : id } satisfies Plan;
 });
 
+/** The plan that pays for a model, if Cake hears of its refusals. */
+export const reportingPlan = Effect.fn("Triggers.reportingPlan")(function* (
+  model: Parameters<typeof planIdOf>[0],
+) {
+  const planId = planIdOf(model);
+  if (planId === undefined || planId === codexPlan.id) return planId;
+  const integration = yield* (yield* IntegrationRegistry).get(planId).pipe(Effect.option);
+  return Option.isSome(integration) && integration.value.reportsPlanLimits ? planId : undefined;
+});
+
 /** Set while the plan that pays for a model is out. */
 export const planHold = Effect.fn("Triggers.planHold")(function* (model: {
   readonly integration?: string | undefined;
