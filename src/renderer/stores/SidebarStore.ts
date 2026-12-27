@@ -19,6 +19,8 @@ export interface SidebarStoreProps {
   attachSession?(projectPath: string): void;
   openReview(sessionId: string): Promise<void>;
   cakeChat(): CakeChatCollectionStore;
+  /** Whether another view names or offers sessions of every project. */
+  namesEverySession?(): boolean;
   selectedConversation?(): { kind: "project-session" | "cake-chat"; sessionId: string } | undefined;
 }
 
@@ -52,7 +54,9 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     return createStore(SidebarSessionListStore, {
       catalog: this.props.catalog,
       cakeChat: this.props.cakeChat,
-      searchCatalogDemand: () => this.sessionSearchStore.catalogDemand,
+      searchCatalogDemand: () =>
+        this.sessionSearchStore.catalogDemand ??
+        (this.props.namesEverySession?.() ? "active" : undefined),
       selectedConversation: this.props.selectedConversation,
     });
   }

@@ -7,7 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { MetaList } from "@/components/ui/meta-list";
 import { cn } from "@/lib/utils";
 import type { ScheduledMessageInteractionStore } from "../stores/ScheduledMessageInteractionStore";
-import { describeWaiting, type WaitingMessage } from "../lib/waiting-message";
+import { describeWaiting, sentence, type WaitingMessage } from "../lib/waiting-message";
 import { describeCheck, formatRepeatInterval, shortClock } from "../../utils/trigger-text";
 
 /**
@@ -115,55 +115,58 @@ const ScheduledRow = observer(function ScheduledRow({
   const check = message.trigger && describeCheck(message.trigger);
   return (
     <div
-      className="grid gap-0.5 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
+      className="flex items-start gap-1 rounded-md bg-muted/40 px-2 py-1.5 text-xs phone:items-center"
       role="listitem"
       title={describeWaiting(message, store.now)}
     >
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          variant="ghost"
-          className="h-auto min-w-0 flex-[1_1_160px] justify-start gap-x-2.5 gap-y-1 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent"
-          aria-label={`View scheduled message: ${name}`}
-          onClick={onOpen}
-        >
-          <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-            <ClockIcon />
-          </span>
-          <span className="flex min-w-0 flex-1 gap-1">
-            <span className="min-w-0 truncate">{text}</span>
-            {model && <span className="shrink-0"> {model}</span>}
-          </span>
-        </Button>
-        <div className="ml-auto flex min-w-0 items-center gap-2.5 text-muted-foreground">
-          {chat}
-          {(message.repeatEverySeconds !== undefined || message.trigger?.repeat) && (
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-              <RepeatIcon size={12} />
-              {message.repeatEverySeconds === undefined
-                ? "each time"
-                : `every ${formatRepeatInterval(message.repeatEverySeconds)}`}
-            </span>
-          )}
-          <time
-            role="timer"
-            className="min-w-16 text-right tabular-nums"
-            dateTime={message.pendingOccurrenceId ? undefined : message.sendAt}
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <div className="flex min-h-6 flex-wrap items-center gap-y-0.5">
+          <Button
+            variant="ghost"
+            className="h-auto min-w-0 flex-[1_1_160px] justify-start gap-x-2.5 gap-y-1 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent phone:min-h-6"
+            aria-label={`View scheduled message: ${name}`}
+            onClick={onOpen}
           >
-            {store.status(message)}
-          </time>
-          {store.canCancel && (
-            <IconButton
-              iconSize="inline"
-              tooltip="Cancel scheduled message"
-              ariaLabel={`Cancel scheduled message: ${name}`}
-              onClick={() => void store.cancel(message.id)}
+            <span className="shrink-0 text-muted-foreground" aria-hidden="true">
+              <ClockIcon />
+            </span>
+            <span className="flex min-w-0 flex-1 gap-1">
+              <span className="min-w-0 truncate">{text}</span>
+              {model && <span className="shrink-0"> {model}</span>}
+            </span>
+          </Button>
+          {/* The indent lines it up with the text when it wraps below. */}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 pl-6.5 text-muted-foreground">
+            {chat}
+            {(message.repeatEverySeconds !== undefined || message.trigger?.repeat) && (
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+                <RepeatIcon size={12} />
+                {message.repeatEverySeconds === undefined
+                  ? "each time"
+                  : `every ${formatRepeatInterval(message.repeatEverySeconds)}`}
+              </span>
+            )}
+            <time
+              role="timer"
+              className="tabular-nums"
+              dateTime={message.pendingOccurrenceId ? undefined : message.sendAt}
             >
-              <RemoveIcon />
-            </IconButton>
-          )}
+              {store.status(message)}
+            </time>
+          </div>
         </div>
+        {check && <CheckFacts check={check} className="pl-6.5 text-muted-foreground" />}
       </div>
-      {check && <CheckFacts check={check} className="pl-6 text-muted-foreground" />}
+      {store.canCancel && (
+        <IconButton
+          iconSize="inline"
+          tooltip="Cancel scheduled message"
+          ariaLabel={`Cancel scheduled message: ${name}`}
+          onClick={() => void store.cancel(message.id)}
+        >
+          <RemoveIcon />
+        </IconButton>
+      )}
     </div>
   );
 });
@@ -216,7 +219,11 @@ const ScheduledDetail = observer(function ScheduledDetail({
   return (
     <FullscreenSurface
       eyebrow="Scheduled message"
-      title={describeWaiting(message, store.now)}
+      title={
+        trigger && !message.deliveryError
+          ? sentence(store.status(message))
+          : describeWaiting(message, store.now)
+      }
       onClose={onClose}
     >
       <div className="grid gap-4">
@@ -230,11 +237,11 @@ const ScheduledDetail = observer(function ScheduledDetail({
             ))}
           </dl>
         )}
-        {check?.failure && <Literal label="Last failure">{check.failure}</Literal>}
-        <Literal label={text === undefined ? "Model change" : undefined}>
+        <Literal label={text === undefined ? "Model change" : check && "Message"}>
           {text ?? store.label(message).text}
         </Literal>
         {condition?._tag === "Check" && <Literal label="Script">{condition.script}</Literal>}
+        {check?.failure && <Literal label="Last failure">{check.failure}</Literal>}
       </div>
     </FullscreenSurface>
   );

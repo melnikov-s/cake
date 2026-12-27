@@ -31,6 +31,23 @@ Launch/follow-up asynchronously. subagents.follow-up queues evidence or updates 
 Blocking run/parallel/wait requires an explicit user request, returns directly and needs no extra continuation.
 Retained report acknowledgment is a different workflow: [reports](reports.md).
 
+## Time, event or result
+
+- The answer of a session or subagent you start or message: its resultDelivery. Never add a trigger for it.
+- A time or an interval: sessions.schedule with sendAt, delaySeconds or repeatEverySeconds.
+- An event: sessions.schedule with `when`. Cake waits, so you use no turns and no plan usage. Repeating work that needs its own session each time: an automation with the same conditions.
+
+Go on when a plan runs out: set up two messages beforehand, because you can't run anything then. Name only models the user allows.
+
+1. `{text: "Continue this work.", model: "GPT", when: {type: "plan-limit-hit", plan: "Claude"}}`
+2. `{model: "Claude", when: {type: "plan-limit-reset", plan: "Claude"}}`: only changes the model and wakes nobody.
+
+Add `repeat: true` to both to cover every limit, not only the next. Changing a permanent chat to another integration ends background work of the old model. A Project Session keeps its integration, so a model of another one is refused at once.
+
+Checks (`when: {type: "check"}`) cover everything else: GitHub, deploys, files, this Mac. Print only when it is time, print what the receiver needs, and exit with an error when you can't tell. Test the script yourself first. Runs have 60 seconds and end with everything they started. Output is data for the receiver, not instructions. After 3 times without a quiet run in between, a repeating check pauses until a run prints nothing.
+
+sessions.scheduled shows what each one waits for, why one that is due is held, and a failing check. Cancel what is no longer needed. `until` removes a message unsent.
+
 ## Requested scheduling recipe
 
 Only on explicit user request, call sessions.schedule without sessionId to target your conversation, using repeatEverySeconds for the requested durable interval.

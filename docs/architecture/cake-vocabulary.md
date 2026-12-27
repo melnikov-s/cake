@@ -34,7 +34,7 @@ Use these terms in the UI, conversation, docs and new code. Keep exact labels an
 
 - **Delegation** — Assigning work to another Session. A **Session Family** relates independent Project Sessions as root, children and descendants. The root controls resolution and restoration. **Workboard** is the shared board for family assignments and updates, not the permanent chat’s to-do list.
 - **FYI** — Context delivered with the recipient’s next human message. It never wakes the recipient. Use a **prompt** for a request, **queue** for ordered work or **steer** for a correction. **Result delivery** separately specifies a reply, a background notification or no result. [Delivery rules](../agent/communication.md)
-- **Automation** — Configured work triggered by a schedule, event or webhook, or run manually. A **run** is one execution; an **Automation Session** hosts its Conversation and is not a Project Session. A **scheduled message** instead sends input to an existing Session, for example for a requested check-in.
+- **Automation** — Configured work triggered by a schedule, event or webhook, or run manually. A **run** is one execution; an **Automation Session** hosts its Conversation and is not a Project Session. A **scheduled message** instead sends input to an existing Session, for example for a requested check-in, or changes its model. Both can wait for a time or a **trigger**: a plan limit or its reset, the end of a Session or group of Sessions, or a **check**, a script that Cake runs at an interval until it prints something.
 
 ## Review and completion
 

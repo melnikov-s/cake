@@ -23,7 +23,7 @@ Options that hold credentials are never listed. Only users set them, in a preset
 
 ## Plan usage
 
-`models.plan-usage {}`: for each subscription plan, the share used and reset time of every limit, when it was read, or why it is unavailable. Use it to plan long work or choose between plans the user allows; it is no permission to switch models. Answers are reused for two minutes, so don't poll. unavailable means unknown, not used up. Codex's numbers come from the Codex program's own sign-in, which can be another account than Pi's: say so when you rely on them.
+`models.plan-usage {}`: for each subscription plan, the share used and reset time of every limit, when it was read, or why it is unavailable. Use it to plan long work or choose between plans the user allows; it is no permission to switch models. Answers are reused for two minutes, so don't poll: to act when a plan runs out or is back, [set a trigger](delivery-details.md#time-event-or-result). unavailable means unknown, not used up. Codex's numbers come from the Codex program's own sign-in, which can be another account than Pi's: say so when you rely on them.
 
 ## Switch an existing session
 

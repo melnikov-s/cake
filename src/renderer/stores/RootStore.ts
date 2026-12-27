@@ -1124,6 +1124,9 @@ export class RootStore extends Store<{
       canAttachSession: () => this.projectSessionAttachStore.available(),
       attachSession: (projectPath) => void this.projectSessionAttachStore.show(projectPath),
       cakeChat: () => this.cakeChatCollectionStore,
+      namesEverySession: () =>
+        this.appShellStore.workspace === "automations" ||
+        this.workspaceSession?.conversationSessionStore.scheduleMessageStore.draft !== undefined,
       selectedConversation: () => {
         const selection = this.appShellStore.selection;
         if (selection.kind === "project-session") return selection;

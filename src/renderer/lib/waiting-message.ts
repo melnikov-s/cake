@@ -13,6 +13,8 @@ export type WaitingMessage = Pick<ScheduledMessage, Identity> & {
   readonly [Key in Exclude<keyof ScheduledMessage, Identity>]?: ScheduledMessage[Key] | undefined;
 };
 
+export const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
 /** What will happen, to be followed by when: "Continue this work" "on GPT". */
 export function waitingLabel(message: WaitingMessage, modelName: string | undefined) {
   if (message.text === undefined) {
@@ -47,9 +49,8 @@ export function describeWaiting(message: WaitingMessage, now: number) {
     return "Awaiting Pi consumption; the next interval starts after delivery";
   const { trigger } = message;
   if (trigger) {
-    const status = waitingStatus(message, now);
     const facts = [
-      `${status.charAt(0).toUpperCase()}${status.slice(1)}`,
+      sentence(waitingStatus(message, now)),
       trigger.repeat && "each time",
       trigger.until && `gives up ${shortClock(trigger.until)}`,
     ];

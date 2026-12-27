@@ -9,6 +9,7 @@ import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
 import type { AutomationSummary } from "../../../contracts/automations/automation-data";
 import { describeCheck, describeHold, describeWaitsFor } from "../../../utils/trigger-text";
+import { sentence } from "../../lib/waiting-message";
 import { CheckFacts, ScheduledRows } from "../scheduled-prompts";
 import { meaningfulSessionTitle, SESSION_NAME_UNAVAILABLE } from "../../lib/session-source-label";
 import { cn } from "../../lib/utils";
@@ -53,7 +54,7 @@ export const AutomationOverview = observer(function AutomationOverview() {
             else hub.setState(filter === "all" ? undefined : filter);
           }}
         />
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
             size="sm"
             className="w-40"
@@ -104,11 +105,20 @@ export const AutomationOverview = observer(function AutomationOverview() {
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px] text-left text-xs" aria-label="Automations">
+          <table
+            className="w-full min-w-[600px] text-left text-xs phone:min-w-0"
+            aria-label="Automations"
+          >
             <thead className="text-muted-foreground">
               <tr>
                 {["Automation", "Project", "Next run", "Status"].map((label) => (
-                  <th key={label} className="border-b border-border/65 py-2 pr-6 font-normal">
+                  <th
+                    key={label}
+                    className={cn(
+                      "border-b border-border/65 py-2 pr-6 font-normal phone:pr-3",
+                      label === "Project" && "phone:hidden",
+                    )}
+                  >
                     {label}
                   </th>
                 ))}
@@ -117,7 +127,7 @@ export const AutomationOverview = observer(function AutomationOverview() {
             <tbody>
               {hub.filtered.map((item) => (
                 <tr key={item.id} className={cn(rowClassName, rowHoverClassName)}>
-                  <td className="w-1/2 py-3 pr-6">
+                  <td className="w-1/2 py-3 pr-6 phone:pr-3">
                     <button
                       type="button"
                       className={rowActionClassName}
@@ -127,16 +137,17 @@ export const AutomationOverview = observer(function AutomationOverview() {
                     >
                       {item.name}
                     </button>
+                    <p className="hidden text-muted-foreground phone:block">
+                      {contextName(root, item)}
+                    </p>
                     {item.state._tag === "suspended" && (
                       <p className="mt-0.5 text-muted-foreground">{item.state.reason}</p>
                     )}
                   </td>
-                  <td className="pr-6 text-muted-foreground">
-                    {item.context._tag === "Global"
-                      ? "Global"
-                      : root.projectCatalogStore.nameForPath(item.context.projectPath)}
+                  <td className="pr-6 text-muted-foreground phone:hidden">
+                    {contextName(root, item)}
                   </td>
-                  <td className="pr-6 text-muted-foreground">
+                  <td className="py-3 pr-6 text-muted-foreground phone:pr-3">
                     {item.nextScheduledAt ? (
                       <ShortTime at={item.nextScheduledAt} />
                     ) : (
@@ -167,13 +178,18 @@ export const AutomationOverview = observer(function AutomationOverview() {
   );
 });
 
+function contextName(root: RootStore, { context }: AutomationSummary) {
+  return context._tag === "Global"
+    ? "Global"
+    : root.projectCatalogStore.nameForPath(context.projectPath);
+}
+
 function WaitsFor({ waitsFor }: { waitsFor: NonNullable<AutomationSummary["waitsFor"]> }) {
-  const text = describeWaitsFor(waitsFor);
   const condition = waitsFor._tag === "Condition" ? waitsFor : undefined;
   const check = condition && describeCheck(condition);
   return (
     <span className="grid max-w-xs">
-      <span>{`${text.charAt(0).toUpperCase()}${text.slice(1)}`}</span>
+      <span>{sentence(describeWaitsFor(waitsFor))}</span>
       {condition?.state.hold && <span>{describeHold(condition.state.hold)}</span>}
       {check && <CheckFacts check={check} />}
     </span>
@@ -198,16 +214,16 @@ const WaitingInChats = observer(function WaitingInChats() {
   const store = root.automationsStore.waiting;
   if (store.messages.length === 0) return null;
   return (
-    <section className="mt-8 grid gap-2" aria-label="Waiting in chats">
+    <section className="mt-8 grid grid-cols-1 gap-2" aria-label="Waiting in chats">
       <h2 className="text-xs font-medium">Waiting in chats</h2>
-      <div role="list" className="grid gap-1">
+      <div role="list" className="grid grid-cols-1 gap-1">
         <ScheduledRows
           store={store}
           chat={({ targetSessionId }) => (
             <Button
               variant="link"
               size="inline"
-              className="min-w-0 shrink truncate font-normal"
+              className="min-w-0 shrink truncate font-normal text-inherit"
               onClick={() => void root.navigationStore.openSession(targetSessionId)}
             >
               {chatName(root, targetSessionId)}

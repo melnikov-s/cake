@@ -1,4 +1,5 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { expect, type Page } from "@playwright/test";
@@ -15,10 +16,10 @@ export const messageTriggersScenario = {
   name: "browser-message-triggers",
   description:
     "Messages that wait for a time or an event in a chat, one opened, the dialog of /schedule, and the Automations page; one check fails",
-  states: ["default", "opened", "dialog", "automations", "automation"],
+  states: ["default", "check", "opened", "dialog", "automations", "automation"],
 } as const;
 
-const claude = { id: "claude", name: "Claude" };
+const claude = { id: "visual-claude", name: "Claude" };
 const outageId = "claude-session-limit";
 const uuid = (index: number) => `60000000-0000-4000-8000-00000000000${index}`;
 const presets = [
@@ -183,6 +184,25 @@ export async function seedMessageTriggers(paths: { cakeHome: string; project: st
     refusedAt: minutes(-30),
     limits: [{ id: "five_hour", resetsAt: minutes(125), refusedAt: minutes(-30), refusals: 0 }],
   };
+  // An offline agent on a plan with limits, so that the dialog has one to choose.
+  const source = `export default {
+  id: ${JSON.stringify(claude.id)},
+  name: ${JSON.stringify(claude.name)},
+  reportsPlanLimits: true,
+  async open() { throw new Error("Offline visual fixture"); },
+};
+`;
+  for (const name of ["integrations", "integration-approvals"])
+    await mkdir(join(state, name), { recursive: true });
+  await writeFile(join(state, "integrations", `${claude.id}.ts`), source);
+  await writeFile(
+    join(state, "integration-approvals", `${claude.id}.json`),
+    JSON.stringify({
+      version: 1,
+      path: `/Users/you/agents/${claude.id}.ts`,
+      fingerprint: createHash("sha256").update(source).digest("hex"),
+    }),
+  );
   const document = (data: unknown) => JSON.stringify({ version: 1, data });
   await Promise.all([
     writeFile(join(state, "application.json"), JSON.stringify(application)),
@@ -211,6 +231,8 @@ export async function prepareMessageTriggers(page: Page, state: string) {
       .click();
     const list = page.getByRole("group", { name: "Scheduled", exact: true });
     await expect(list.getByText(/^Failing: /)).toBeVisible();
+    // A small screen shows part of the list.
+    if (state === "check") await list.getByText(/^Failing: /).scrollIntoViewIfNeeded();
     if (state === "opened")
       await list.getByRole("button", { name: /^View scheduled message: Read the review/ }).click();
     if (state === "dialog") {
@@ -219,7 +241,9 @@ export async function prepareMessageTriggers(page: Page, state: string) {
       const dialog = page.getByRole("dialog", { name: "Schedule a message" });
       await dialog.getByRole("textbox", { name: "Message" }).fill("Continue this work.");
       await dialog.getByRole("combobox", { name: "When" }).selectOption("PlanLimitHit");
-      await expect(dialog.getByRole("option", { name: "Claude" }).first()).toBeAttached();
+      const plan = dialog.getByRole("combobox", { name: "Plan" });
+      await expect(plan.getByRole("option", { name: "Claude" })).toBeAttached();
+      await plan.selectOption({ label: "Claude" });
       await dialog.getByRole("combobox", { name: "Model" }).selectOption({ label: "GPT" });
     }
   }

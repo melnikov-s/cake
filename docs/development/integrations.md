@@ -251,6 +251,18 @@ An integration takes part by supplying `planUsage()`. It returns the limits, `un
 
 To check the real numbers, use `scripts/guarded-claude` in an isolated Cake, once. Compare with `/usage` in Claude Code and `agy usage`.
 
+### Plan limits
+
+Messages and automations can wait until a plan runs out or is back. Cake learns this from the user's own requests and never polls for it:
+
+- **Claude** sends `rate_limit_event` with an answer, and refuses with a `rate_limit` error.
+- **ChatGPT** through Pi refuses with a text that says in how many minutes to try again. It names no plan limit before that.
+- **A limit reached outside Cake** is unknown to it. Setting a trigger for a reset therefore reads plan usage once, as an agent could.
+
+The reset time comes with the limit. `PlanLimits` in `src/services/plan-limits/PlanLimits.ts` keeps it across restarts. Several limits can be used up at once, and the plan is back when all of them have reset. If the provider still refuses after that, Cake sends the due message again after 2, 5 and 15 minutes, and the list says so. After that it waits until the plan answers any request.
+
+An integration takes part by setting `reportsPlanLimits` and sending a `plan-limit` event from its session. Antigravity doesn't, so its plan can't be chosen.
+
 ### Codex
 
 Codex's models run through Pi, which has no official way to read their usage. OpenAI's own program does, with its own sign-in. The view shows Codex while Pi is signed in to it. `readCodexUsage` in `src/services/integrations/codex-usage.ts` does the read:

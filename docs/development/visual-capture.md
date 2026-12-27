@@ -34,6 +34,9 @@ lists: long titles, every state, failures and a second page. Use them to compare
 `plan-usage`, and `browser-plan-usage` for the browser app and phones, show the limits of two offline
 integrations and a fake Codex. `unavailable` refreshes them. One integration then fails, and Codex is signed out.
 
+`browser-message-triggers` shows what waits for a time or an event in a chat (`default`, `opened`, a failing
+`check`, the `dialog`) and on the Automations page (`automations`, `automation`).
+
 `model-picker` covers the default for new sessions in `default-menu`, `temporary-default` and
 `stacked-defaults`. Capture `default-menu` with `--capture window`, because the menu extends past the picker.
 `model-picker-settings` compares the dialog for a Pi model, a Claude Code model and a custom integration's

@@ -10,6 +10,7 @@ import {
   automationSession,
   automationSummary,
 } from "../fixtures/automation-fixtures";
+import { projectRecord } from "../fixtures/catalog-fixtures";
 import { observerClient, observerRuntime } from "./observer-test-runtime";
 
 describe("automation authoritative observations", () => {
@@ -113,7 +114,9 @@ describe("automation authoritative observations", () => {
   });
 
   it("follows what waits in every chat only while someone looks at it", async () => {
-    using fixture = createRendererStoreFixture();
+    using fixture = createRendererStoreFixture({
+      projects: [projectRecord({ path: "/project" })],
+    });
     const { root, models } = fixture;
     const updates = Effect.runSync(Queue.unbounded<ScheduledMessageUpdate>());
     const canceled = vi.fn();
@@ -154,6 +157,11 @@ describe("automation authoritative observations", () => {
       expect(observe).not.toHaveBeenCalled();
       root.navigationStore.showAutomations();
       expect(observe).toHaveBeenCalledExactlyOnceWith();
+      // Names the sessions that something waits in, also of a project nobody opened.
+      expect(root.sidebarStore.sessionListStore.projectSessionCatalogQueries).toContainEqual({
+        projectPath: "/project",
+        resolved: false,
+      });
       await publish({ _tag: "Snapshot", revision: 1, messages: [message] });
       await publish({
         _tag: "Event",

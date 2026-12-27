@@ -24,6 +24,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── todo-archive.sqlite         # ApplicationStorage; completed to-dos
 │   ├── delivered-messages.sqlite   # DeliveredMessages; IDs of messages Cake took in, no text
 │   ├── scheduled-messages.json
+│   ├── plan-limits.json           # PlanLimitStorage; limits reached, with their reset times
 │   ├── worktrees.json
 │   ├── session-metadata/
 │   ├── session-families.json
@@ -577,6 +578,18 @@ turn. A one-off intent is removed when Pi acknowledges consumption. A recurring
 intent keeps its ID and schedules its next occurrence one interval after consumption,
 until canceled or past its optional end time. Scheduled delivery is not user input:
 it never carries passive notices waiting for the user's next message.
+
+A scheduled message can wait for an event instead of a time: a plan's limit or its reset,
+the end of a session or of a named group, or a check script that prints something. The
+record then has a `trigger` with its condition and what it remembers: the ID of the last
+event, so that one event never counts twice, and the last run of a check. A due record
+keeps what set it off, the model to change to, and while a plan is out, the `hold` with the
+reason. A record without text only changes the chat's model. Triggers of automations use
+the same condition and state, inside the automation's own files.
+
+`state/plan-limits.json` has one entry for each plan that ran out: the limits reached and
+their reset times, as the provider gave them. It has no usage history. A plan is back when
+all its limits have reset, or when it answers.
 
 A human Side Chat merge waits for both chats to finish their accepted work. After
 importing the dialogue and before resolving the Side Chat, Cake atomically moves its

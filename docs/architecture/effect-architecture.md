@@ -1118,6 +1118,7 @@ src/
 │   ├── session-families/     # Session Family lifecycle and delivery policy
 │   ├── subagents/            # Subagent Session controls and operations
 │   ├── terminals/            # Working Directory terminal operations
+│   ├── triggers/             # What messages and automations wait for: conditions, plans, checks, worker
 │   ├── utility-work/         # Bounded utility-model operations and output policy
 │   └── worktrees/            # Managed Worktree cleanup, landing policy, and operations
 ├── layers/                   # Production composition adapters joining domains to callback APIs

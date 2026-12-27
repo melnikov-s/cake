@@ -2,6 +2,7 @@ import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { AutomationOccurrence } from "../../../contracts/automations/automation-data";
 import { describeCause } from "../../../utils/trigger-text";
+import { sentence } from "../../lib/waiting-message";
 import { RootStore } from "../../stores/RootStore";
 import { shortDateTime } from "../../lib/short-date-time";
 import { cn } from "../../lib/utils";
@@ -39,10 +40,8 @@ function sourceLabel({ source, occurredAt }: AutomationOccurrence) {
       return `GitHub, ${source.data.repository} #${source.data.pullRequest}`;
     case "Event":
       return eventKinds.find(({ value }) => value === source.event)?.label ?? source.event;
-    case "Condition": {
-      const cause = describeCause(source.cause);
-      return `${cause.charAt(0).toUpperCase()}${cause.slice(1)}`;
-    }
+    case "Condition":
+      return sentence(describeCause(source.cause));
   }
 }
 
