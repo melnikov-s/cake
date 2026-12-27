@@ -804,6 +804,29 @@ describe("Workspace session scopes", () => {
     expect(restored.ids("[data-session-id]")).toContain("child");
   });
 
+  it("shows a family that was collapsed in the old sidebar, and forgets that state", () => {
+    const sidebar: StoreSnapshot = {
+      state: { navigationMode: "activity" },
+      children: {
+        sessionListStore: {
+          state: {
+            collapsedFamilies: { "alpha-session": true },
+            expandedActiveGroups: { [alpha]: false },
+          },
+        },
+      },
+    };
+    const warn = vi.spyOn(console, "warn").mockReturnValue();
+    using fixture = renderSessions(alpha, 0, false, {
+      snapshot: { children: { sidebarStore: sidebar } },
+    });
+    warn.mockRestore();
+    expect(fixture.ids("[data-session-id]")).toEqual([alphaChat, "alpha-session", "child"]);
+    expect(JSON.stringify(toSnapshot(fixture.root))).not.toMatch(
+      /collapsedFamilies|expandedActiveGroups|navigationMode/,
+    );
+  });
+
   it("resolves the hovered My Sessions root in another project with the shared family guardrails", async () => {
     const resolve = vi.fn<Client["projectSessions"]["resolve"]>();
     using fixture = renderSessions(alpha, 0, true, { resolve });

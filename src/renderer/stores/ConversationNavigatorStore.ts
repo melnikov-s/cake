@@ -137,7 +137,7 @@ export class ConversationNavigatorStore extends Store<{
     return this.cachedTree(`${resolved}:${this.scopeKey(projectPath, mine)}`, () => {
       const model = this.props.projection;
       const list = this.props.sessionList;
-      const sessions = list.projectSessions(projectPath, resolved, true);
+      const sessions = list.projectSessions(projectPath, resolved);
       return buildConversationNavigationTree({
         projectPath,
         projectName: this.projectName(projectPath),
@@ -719,21 +719,6 @@ export class ConversationNavigatorStore extends Store<{
       projectPath,
       key,
     );
-  }
-
-  collapseAll(projectPath: string | undefined) {
-    for (const path of this.projectPaths) {
-      const tree = this.tree(path);
-      const key = this.homeRow(tree)?.node.key ?? this.projectHeadingKey(path);
-      if (this.isExpanded(projectPath, key)) this.toggleExpanded(projectPath, key);
-      for (const node of tree.byKey.values())
-        if (
-          node.relationship !== "home" &&
-          node.children.length &&
-          this.isExpanded(projectPath, node.key)
-        )
-          this.toggleExpanded(projectPath, node.key);
-    }
   }
 
   @computed

@@ -24,7 +24,7 @@ export interface SidebarStoreProps {
   selectedConversation?(): { kind: "project-session" | "cake-chat"; sessionId: string } | undefined;
 }
 
-/** Owns sidebar visibility, sizing, navigation mode, and Project focus presentation. */
+/** Owns sidebar visibility, sizing, and Project focus presentation. */
 export class SidebarStore extends Store<SidebarStoreProps> {
   get electron() {
     return ClientContext.consume(this)!.electron;
@@ -36,7 +36,6 @@ export class SidebarStore extends Store<SidebarStoreProps> {
 
   @snapshot hidden = false;
   @snapshot width = 292;
-  @snapshot navigationMode: "projects" | "activity" = "projects";
   now = Date.now();
 
   constructor(props: SidebarStore["props"]) {
@@ -160,14 +159,6 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     if (action === "sort-by-date") this.sessionListStore.setProjectSessionSort(path, "date");
     if (action === "sort-by-label") this.sessionListStore.setProjectSessionSort(path, "label");
     return action;
-  }
-
-  showProjects() {
-    this.navigationMode = "projects";
-  }
-
-  showActivity() {
-    this.navigationMode = "activity";
   }
 
   setSessionPurpose(sessionId: string, purpose: SessionPurpose) {

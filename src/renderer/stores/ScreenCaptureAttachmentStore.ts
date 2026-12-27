@@ -123,7 +123,7 @@ export class ScreenCaptureAttachmentStore extends Store<{
       projects: this.props.projects.orderedProjectPaths.map((path) => {
         // Preserve sidebar ordering, including collapsed descendants. Unsent pane
         // identities are valid destinations but intentionally not sidebar rows.
-        const listed = sidebar.sessionListStore.projectSessions(path, false, true);
+        const listed = sidebar.sessionListStore.projectSessions(path);
         const unsent = this.props.registry.targets
           .filter(
             (target) =>

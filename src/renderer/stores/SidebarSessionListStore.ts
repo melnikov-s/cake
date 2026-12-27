@@ -64,9 +64,6 @@ export class SidebarSessionListStore extends Store<{
   }
 
   @snapshot private readonly projectSessionSorts: Record<string, "date" | "label"> = observable({});
-  @snapshot private readonly expandedActiveGroups: Record<string, boolean> = observable({
-    "cake-chat": true,
-  });
   private readonly expandedArchives: Record<string, boolean> = observable({});
   /** Per-project disclosure, shared across Sessions entry points. */
   private readonly expandedSessionKindGroups: Record<string, boolean> = observable({});
@@ -74,8 +71,6 @@ export class SidebarSessionListStore extends Store<{
     new Map<string, ReadonlySignal<ActiveSessionFamilies>>(),
   );
   private readonly sessionLimits: Record<string, number> = observable({});
-  @snapshot private readonly collapsedFamilies: Record<string, boolean> = observable({});
-  resolvedLaneExpanded = false;
   private readonly orderedProjectGroups = observable(
     new Map<string, ReadonlySignal<ProjectSessionRoots>>(),
   );
@@ -85,10 +80,10 @@ export class SidebarSessionListStore extends Store<{
   constructor(props: SidebarSessionListStore["props"]) {
     super(props);
     // Reveal a newly selected session, whatever opened it (click, link, control).
-    // Tracks selection, Project and family structure, never collapse state, so collapsing
-    // the selected session's Project or parent afterwards still sticks.
+    // Tracks the selection and its group, never collapse state, so collapsing the group
+    // afterwards still sticks.
     this.reaction(
-      () => this.selectedSessionAncestorKey(),
+      () => this.selectedSessionGroupKey(),
       () => this.revealSelectedSession(),
     );
     this.reaction(
@@ -114,46 +109,9 @@ export class SidebarSessionListStore extends Store<{
     this.projectSessionSorts[path] = sort;
   }
 
-  @computed
-  get activeProjectSessionFamilies() {
-    const sessions = this.props.catalog.activeSessions.filter((session) =>
-      this.props.catalog.visibleInSessionList(session.sessionId),
-    );
-    const byId = new Map(sessions.map((session) => [session.sessionId, session]));
-    const roots = sessions.filter(
-      (session) =>
-        !session.familyParentSessionId ||
-        session.familyParentSessionId === session.sessionId ||
-        !byId.has(session.familyParentSessionId),
-    );
-    const flatten = (session: (typeof sessions)[number]): Array<(typeof sessions)[number]> => {
-      if (!session.familyChildSessionIds?.length || this.isFamilyCollapsed(session.sessionId))
-        return [session];
-      const children = session.familyChildSessionIds
-        .flatMap((id) => (byId.get(id) ? [byId.get(id)!] : []))
-        .sort((left, right) => (left.familyChildOrder ?? 0) - (right.familyChildOrder ?? 0));
-      return [session, ...children.flatMap(flatten)];
-    };
-    return roots.sort(compareSessionSummariesByCreation).map((root) => ({
-      rootSessionId: root.sessionId,
-      createdAt: root.createdAt,
-      sessions: flatten(root),
-    }));
-  }
-
-  get activeCakeChatSessions() {
-    return this.props
-      .cakeChat()
-      .summaries.filter(
-        (session) =>
-          !session.resolved && session.projectPath !== undefined && session.messageCount > 0,
-      )
-      .sort(compareSessionSummariesByCreation);
-  }
-
-  projectSessions(projectPath: string, resolved = false, includeCollapsed = false) {
+  projectSessions(projectPath: string, resolved = false) {
     const { byId, roots } = this.sortedProjectSessionRoots(projectPath, resolved);
-    return this.flattenProjectSessionRoots(byId, roots, includeCollapsed);
+    return this.flattenProjectSessionRoots(byId, roots);
   }
 
   visibleProjectSessions(projectPath: string, resolved = false) {
@@ -253,7 +211,7 @@ export class SidebarSessionListStore extends Store<{
       })),
       ...projectPaths.flatMap((path) => {
         const { byId, roots } = this.sortedProjectSessionRoots(path, false);
-        return this.flattenProjectSessionRoots(byId, roots, true).map((session) => ({
+        return this.flattenProjectSessionRoots(byId, roots).map((session) => ({
           kind: "project-session" as const,
           sessionId: session.sessionId,
           active: isActiveSessionActivity(this.metadata.sessionActivity(session.sessionId)),
@@ -287,32 +245,20 @@ export class SidebarSessionListStore extends Store<{
     return undefined;
   }
 
-  isFamilyCollapsed(parentSessionId: string) {
-    return this.collapsedFamilies[parentSessionId] === true;
-  }
-
-  toggleFamilyCollapsed(parentSessionId: string) {
-    this.collapsedFamilies[parentSessionId] = !this.isFamilyCollapsed(parentSessionId);
-  }
-
-  /** Expands the active Project group and each collapsed ancestor as manual expands would, so they persist. */
+  /** Expands the selected session's kind group as a manual expand would. */
   private revealSelectedSession() {
     const selected = this.props.selectedConversation?.();
     if (selected?.kind !== "project-session") return;
     const session = this.props.catalog.find(selected.sessionId);
-    if (session && !session.resolved) {
-      this.expandActiveGroup(session.projectPath);
+    if (session && !session.resolved)
       this.setSessionKindGroupExpanded(
         session.projectPath,
         this.sessionKindForDisplay(session.sessionId),
         true,
       );
-    }
-    for (const ancestorId of this.sidebarAncestorIds(selected.sessionId))
-      delete this.collapsedFamilies[ancestorId];
   }
 
-  private selectedSessionAncestorKey() {
+  private selectedSessionGroupKey() {
     const selected = this.props.selectedConversation?.();
     if (selected?.kind !== "project-session") return undefined;
     const session = this.props.catalog.find(selected.sessionId);
@@ -321,7 +267,6 @@ export class SidebarSessionListStore extends Store<{
       session?.projectPath,
       session?.resolved,
       this.sessionKindForDisplay(selected.sessionId),
-      ...this.sidebarAncestorIds(selected.sessionId),
     ].join("\n");
   }
 
@@ -446,28 +391,12 @@ export class SidebarSessionListStore extends Store<{
     return sessions.some(visit);
   }
 
-  isActiveGroupExpanded(groupKey: string) {
-    return this.expandedActiveGroups[groupKey] !== false;
-  }
-
-  expandActiveGroup(groupKey: string) {
-    this.expandedActiveGroups[groupKey] = true;
-  }
-
-  toggleActiveGroupExpanded(groupKey: string) {
-    this.expandedActiveGroups[groupKey] = !this.isActiveGroupExpanded(groupKey);
-  }
-
   isArchiveExpanded(projectPath: string) {
     return this.expandedArchives[projectPath] === true;
   }
 
   setArchiveExpanded(projectPath: string, expanded: boolean) {
     this.expandedArchives[projectPath] = expanded;
-  }
-
-  toggleResolvedLane() {
-    this.resolvedLaneExpanded = !this.resolvedLaneExpanded;
   }
 
   get projectSessionCatalogQueries(): ReadonlyArray<ProjectSessionCatalogQuery> {
@@ -501,14 +430,9 @@ export class SidebarSessionListStore extends Store<{
   private flattenProjectSessionRoots(
     byId: ReturnType<SidebarSessionListStore["sortedProjectSessionRoots"]>["byId"],
     roots: ReturnType<SidebarSessionListStore["sortedProjectSessionRoots"]>["roots"],
-    includeCollapsed = false,
   ) {
     const flatten = (session: (typeof roots)[number]): Array<(typeof roots)[number]> => {
-      if (
-        !session.familyChildSessionIds?.length ||
-        (!includeCollapsed && this.isFamilyCollapsed(session.sessionId))
-      )
-        return [session];
+      if (!session.familyChildSessionIds?.length) return [session];
       const children = session.familyChildSessionIds
         .flatMap((id) => (byId.get(id) ? [byId.get(id)!] : []))
         .sort((left, right) => (left.familyChildOrder ?? 0) - (right.familyChildOrder ?? 0));

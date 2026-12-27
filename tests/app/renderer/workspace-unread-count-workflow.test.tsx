@@ -245,7 +245,8 @@ describe("Workspace Sessions unread count", () => {
       fixture.models.sessionCatalog.find("elsewhere")!.running = true;
       fixture.models.cakeChatCatalog.find(CAKE_CHAT_SESSION_ID)!.unread = true;
       navigator.setQuery(navigatorProjectPath, "no match");
-      navigator.collapseAll(navigatorProjectPath);
+      for (const node of navigator.tree(navigatorProjectPath).byKey.values())
+        if (node.children.length) navigator.toggleExpanded(navigatorProjectPath, node.key);
     });
     expect(
       navigator

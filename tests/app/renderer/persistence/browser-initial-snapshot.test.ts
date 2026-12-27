@@ -23,7 +23,7 @@ describe("browser presentation snapshot boundary", () => {
           state: {},
           children: {
             sidebarStore: {
-              state: { hidden, width: 330, navigationMode: "activity" },
+              state: { hidden, width: 330 },
               children: {},
             },
             appShellStore: {
@@ -56,7 +56,7 @@ describe("browser presentation snapshot boundary", () => {
           children: {},
         });
         expect(phone?.children?.sidebarStore).toMatchObject({
-          state: { hidden: true, width: 330, navigationMode: "activity" },
+          state: { hidden: true, width: 330 },
         });
         const desktop = browserInitialSnapshot(saved, false);
         expect(desktop?.children?.sidebarStore).toEqual(saved?.children?.sidebarStore);

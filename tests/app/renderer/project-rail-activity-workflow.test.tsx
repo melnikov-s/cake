@@ -481,7 +481,6 @@ it("preserves top-level unread behind child-only running and ignores child unrea
     ],
   });
   fixture.models.projects.runningProjectPaths.push("/cake");
-  fixture.root.sidebarStore.sessionListStore.toggleFamilyCollapsed("owner");
   fixture.root.conversationNavigatorStore.setQuery("/cake", "no match");
   const load = vi.spyOn(fixture.root.sessionRegistry, "load");
   const discussionCatalogs = [...fixture.models.discussionCatalogs];
