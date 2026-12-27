@@ -83,7 +83,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
               variant="outline"
               size="sm"
               className="flex-1 basis-32"
-              disabled={!sessionId || !data.branchPointRevision}
+              disabled={!sessionId || !data.baseRevision}
               onClick={() => {
                 if (sessionId) void review.open(sessionId).catch(() => undefined);
               }}
@@ -99,13 +99,8 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
                 text="Files show the net edits that this branch adds. Commits show each one that has not landed. Uncommitted edits are not included."
               />
               <span className="flex-1" />
-              {!data.contributionUnavailableReason && <ChangeStats {...changeTotals(data.files)} />}
+              <ChangeStats {...changeTotals(data.files)} />
             </div>
-            {data.contributionUnavailableReason && (
-              <p className="px-4 pb-2 text-xs text-muted-foreground">
-                Contribution unavailable: {data.contributionUnavailableReason}
-              </p>
-            )}
             <div className="px-4 pb-1.5">
               <SegmentedControlGroup
                 size="sm"
@@ -114,11 +109,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
               >
                 {(
                   [
-                    [
-                      "files",
-                      "Files",
-                      data.contributionUnavailableReason ? undefined : data.files.length,
-                    ],
+                    ["files", "Files", data.files.length],
                     ["commits", "Commits", data.totalCommits],
                   ] as const
                 ).map(([view, label, count]) => (
@@ -127,15 +118,10 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
                     size="sm"
                     className="flex-1 gap-1"
                     active={store.committedView === view}
-                    disabled={count === undefined}
                     onClick={() => store.showCommitted(view)}
                   >
                     {label}
-                    {count !== undefined && (
-                      <span className="font-normal text-muted-foreground tabular-nums">
-                        {count}
-                      </span>
-                    )}
+                    <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
                   </SegmentedControlButton>
                 ))}
               </SegmentedControlGroup>
@@ -143,7 +129,7 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             {store.committedView === "files" ? (
               data.files.length ? (
                 data.files.map((file) => (
-                  <SessionChangeFile key={file.path} file={file} store={store} contribution />
+                  <SessionChangeFile key={file.path} file={file} store={store} committed />
                 ))
               ) : (
                 <p className="px-4 py-3 text-xs text-muted-foreground">No net committed changes</p>

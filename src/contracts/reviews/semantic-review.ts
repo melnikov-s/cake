@@ -10,20 +10,6 @@ export const BranchReviewRange = Schema.Struct({
 });
 export interface BranchReviewRange extends Schema.Schema.Type<typeof BranchReviewRange> {}
 
-export const SemanticReviewTarget = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("branch"),
-    workspacePath: Schema.NonEmptyString,
-    base: Schema.NonEmptyString,
-    tip: Schema.NonEmptyString,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("tree"),
-    workspacePath: Schema.NonEmptyString,
-    parentSessionId: Schema.NonEmptyString,
-  }),
-]);
-export type SemanticReviewTarget = typeof SemanticReviewTarget.Type;
 const symbol = Schema.Struct({
   name: Schema.String,
   kind: Schema.String,

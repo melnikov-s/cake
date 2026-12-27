@@ -1,4 +1,5 @@
 import { Cache, Duration, Effect, Exit, FileSystem, Path, Ref, Semaphore } from "effect";
+import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import { Git } from "../git/Git";
 
 const internalError = (message: string) => Effect.fail(new Error(message));
@@ -20,6 +21,15 @@ export const makeWorktreeRepository = Effect.fn("ManagedWorktrees.makeRepository
   const gitMutation = Effect.fn("ManagedWorktrees.gitMutation")(
     (cwd: string, ...args: ReadonlyArray<string>) => git(cwd, ...args).pipe(Effect.uninterruptible),
   );
+  /** A configured remove command may delete the branch. Until the record is closed, this ref keeps
+   * its commits, so an interrupted removal can be restored. */
+  const retiringSourceRef = (record: WorktreeRecord) => `refs/cake/retiring/${record.branch}`;
+  const keepRetiringSource = (record: WorktreeRecord, source: string) =>
+    gitMutation(record.projectPath, "update-ref", retiringSourceRef(record), source);
+  const releaseRetiringSource = (record: WorktreeRecord) =>
+    gitMutation(record.projectPath, "update-ref", "-d", retiringSourceRef(record)).pipe(
+      Effect.ignore,
+    );
   const gitOptional = Effect.fn("ManagedWorktrees.gitOptional")(
     (cwd: string, args: ReadonlyArray<string>) =>
       git(cwd, ...args).pipe(
@@ -124,6 +134,8 @@ export const makeWorktreeRepository = Effect.fn("ManagedWorktrees.makeRepository
     gitService,
     git,
     gitMutation,
+    keepRetiringSource,
+    releaseRetiringSource,
     gitOptional,
     exists,
     repositoryRoot,

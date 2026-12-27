@@ -75,7 +75,7 @@ describe("WorktreeStorage", () => {
     ),
   );
 
-  it.effect("round-trips contribution refs without inventing provenance for legacy records", () =>
+  it.effect("loads records with the contribution refs of older versions", () =>
     fixture((storagePath) =>
       Effect.gen(function* () {
         const storage = yield* WorktreeStorage;

@@ -26,7 +26,8 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
   width = 334;
   error: string | undefined;
   expandedCommits = observable(new Set<string>());
-  private chosenCommittedView: "files" | "commits" | undefined;
+  /** The same committed work by file or by commit. */
+  committedView: "files" | "commits" = "files";
   uncommittedExpanded = true;
   private request = 0;
   private dataPath: string | undefined;
@@ -96,14 +97,8 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
     else this.expandedCommits.add(hash);
   }
 
-  /** The same committed work by file or by commit. Without a net result, only commits remain. */
-  get committedView() {
-    if (this.data?.contributionUnavailableReason) return "commits";
-    return this.chosenCommittedView ?? "files";
-  }
-
   showCommitted(view: "files" | "commits") {
-    this.chosenCommittedView = view;
+    this.committedView = view;
   }
 
   toggleUncommitted() {
@@ -141,9 +136,9 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
     }
   }
 
-  async openFile(file: ChangedFile, contribution = false) {
+  async openFile(file: ChangedFile, committed = false) {
     const location = workingDirectoryEditorLocation(
-      contribution && this.data?.baseRevision
+      committed && this.data?.baseRevision
         ? {
             path: file.path,
             view: "changes",
@@ -154,7 +149,7 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
         : {
             path: file.path,
             view: "changes",
-            base: this.data?.branchPointRevision ?? this.data?.headRevision,
+            base: this.data?.baseRevision ?? this.data?.headRevision,
             side: file.workingTreeExists ? "after" : "before",
           },
     );

@@ -2,7 +2,7 @@ import type { ContributionStats } from "../../../contracts/worktrees/worktree-ch
 import { cn } from "@/lib/utils";
 import { ChangeStats } from "./change-stats";
 
-/** Shared committed contribution; historical commit counts and uncommitted edits stay separate. */
+/** Lines changed by a session's commits, without uncommitted edits. Nothing to show when both are zero. */
 export function ContributionStatsText({
   stats,
   className,
@@ -10,9 +10,7 @@ export function ContributionStatsText({
   stats?: ContributionStats;
   className?: string;
 }) {
-  if (!stats) return null;
-  const unavailable = stats.unavailableReason !== null;
-  if (!unavailable && stats.additions === 0 && stats.deletions === 0) return null;
+  if (!stats || (stats.additions === 0 && stats.deletions === 0)) return null;
   return (
     <span
       data-slot="contribution-stats"
@@ -21,25 +19,14 @@ export function ContributionStatsText({
         className,
       )}
       role="img"
-      aria-label={
-        unavailable
-          ? "Contribution unavailable"
-          : `Contribution: +${stats.additions} −${stats.deletions}`
-      }
-      title={
-        stats.unavailableReason ??
-        "This worktree's net committed contribution; uncommitted edits and binary line counts excluded"
-      }
+      aria-label={`Contribution: +${stats.additions} −${stats.deletions}`}
+      title="Lines changed by this worktree's commits, without uncommitted edits or binary files"
     >
-      {unavailable ? (
-        "Contribution unavailable"
-      ) : (
-        <ChangeStats
-          additions={stats.additions}
-          deletions={stats.deletions}
-          className="gap-1 font-sans"
-        />
-      )}
+      <ChangeStats
+        additions={stats.additions}
+        deletions={stats.deletions}
+        className="gap-1 font-sans"
+      />
     </span>
   );
 }

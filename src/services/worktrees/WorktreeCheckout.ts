@@ -9,7 +9,6 @@ import type {
 import { WorktreeCommands, type WorktreeCommandRequest } from "./WorktreeCommands";
 import { renderWorktreeCommand } from "./worktree-command-template";
 import type { WorktreeRepository } from "./WorktreeRepository";
-import { makeContributionRepository } from "./WorktreeContribution";
 
 /** Where one checkout lives and what it checks out, as substituted into lifecycle commands. */
 interface CheckoutFacts {
@@ -41,8 +40,15 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commands = yield* WorktreeCommands;
-  const { git, gitMutation, exists, withRepositoryLock, withWorktreeLock, revParseExists } =
-    repository;
+  const {
+    git,
+    gitMutation,
+    exists,
+    withRepositoryLock,
+    withWorktreeLock,
+    revParseExists,
+    releaseRetiringSource,
+  } = repository;
   const factsOf = (record: WorktreeRecord): CheckoutFacts => ({
     projectPath: record.projectPath,
     branch: record.branch,
@@ -217,26 +223,14 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
       plan.checkoutPath,
       plan.projectSubpath,
     );
-    const contributionRef = `refs/cake/contributions/${crypto.randomUUID()}`;
     return yield* Effect.gen(function* () {
-      // The contribution starts at the base commit, so it need not wait for the files.
-      const [located] = yield* Effect.all(
-        [
-          materializeCheckout(facts, plan.lifecycle, plan.projectSubpath),
-          makeContributionRepository(plan.projectPath, repository.gitService).initialize(
-            contributionRef,
-            plan.baseCommit,
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
+      const located = yield* materializeCheckout(facts, plan.lifecycle, plan.projectSubpath);
       const record: WorktreeRecord = {
         projectPath: plan.projectPath,
         worktreePath: located.worktreePath,
         branch: plan.branch,
         baseBranch: plan.baseBranch,
         baseCommit: plan.baseCommit,
-        contributionRef,
         state: "active",
         createdAt: DateTime.formatIso(yield* DateTime.now),
       };
@@ -250,18 +244,7 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
     }).pipe(
       Effect.onExit((exit) =>
         Exit.isFailure(exit)
-          ? rollbackCreation(root, facts, plan.projectSubpath, plan.lifecycle).pipe(
-              Effect.ensuring(
-                gitMutation(root, "update-ref", "-d", contributionRef).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning(
-                      "Cake could not remove a provisional contribution root",
-                      error,
-                    ),
-                  ),
-                ),
-              ),
-            )
+          ? rollbackCreation(root, facts, plan.projectSubpath, plan.lifecycle)
           : Effect.void,
       ),
     );
@@ -306,17 +289,6 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
           Effect.gen(function* () {
             if (yield* revParseExists(record.projectPath, `refs/heads/${record.branch}`))
               return false;
-            if (record.contributionRef) {
-              const contribution = makeContributionRepository(
-                record.projectPath,
-                repository.gitService,
-              );
-              yield* contribution.prepareImport(
-                record.contributionRef,
-                record.baseBranch,
-                record.landedSourceCommit,
-              );
-            }
             yield* gitMutation(
               record.projectPath,
               "branch",
@@ -324,16 +296,6 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
               record.branch,
               record.retiringSourceCommit ?? record.baseBranch,
             );
-            if (record.contributionRef) {
-              const contribution = makeContributionRepository(
-                record.projectPath,
-                repository.gitService,
-              );
-              yield* contribution.finishImport(
-                record.contributionRef,
-                `refs/heads/${record.branch}`,
-              );
-            }
             return true;
           }),
         );
@@ -389,14 +351,8 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
       } satisfies WorktreeRecord;
       Reflect.deleteProperty(restored, "retiringSourceCommit");
       if (recreatedSourceCommit) restored.landedSourceCommit = recreatedSourceCommit;
-      if (record.contributionRef)
-        yield* withRepositoryLock(
-          record.projectPath,
-          makeContributionRepository(record.projectPath, repository.gitService).clearRetirement(
-            record.contributionRef,
-          ),
-        );
       yield* updateRecord(record, () => restored);
+      if (record.retiringSourceCommit) yield* releaseRetiringSource(record);
       return restored;
     });
 

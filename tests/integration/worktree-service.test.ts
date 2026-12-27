@@ -1358,9 +1358,8 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       expect((await git(repo, "reflog", "show", "main")).stdout).toBe("");
       expect((await git(repo, "cherry", "main", record.branch)).stdout.trim()).toBe(`- ${source}`);
       await original.dispose();
-      // Reproduce the old catalog: landing classification but no source, target, or provenance.
+      // Reproduce the old catalog: landing classification but no source or target.
       const legacy = { ...record, state: "landed" };
-      delete legacy.contributionRef;
       await writeFile(storage, JSON.stringify({ schemaVersion: 1, records: [legacy] }));
       if (scenario === "newer") {
         await writeFile(join(record.worktreePath, "later.txt"), "unlanded\n");
@@ -1401,16 +1400,9 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       await expect(worktrees.cleanupResolved(record.worktreePath)).resolves.toBe(true);
       expect(existsSync(record.worktreePath)).toBe(false);
       const [retired] = await worktrees.records();
-      expect(retired).toMatchObject({
-        state: "resolved",
-        resolvedFrom: "landed",
-        contributionRef: expect.any(String),
-      });
+      expect(retired).toMatchObject({ state: "resolved", resolvedFrom: "landed" });
       expect(retired?.landedSourceCommit).toBeUndefined();
       expect((await git(repo, "rev-parse", record.branch)).stdout.trim()).toBe(source);
-      expect((await git(repo, "rev-parse", `${retired?.contributionRef}^2`)).stdout.trim()).toBe(
-        source,
-      );
       await expect(worktrees.cleanupResolved(record.worktreePath)).resolves.toBe(false);
       await worktrees.restoreResolved(record.worktreePath);
       expect((await git(record.worktreePath, "rev-parse", "HEAD")).stdout.trim()).toBe(source);

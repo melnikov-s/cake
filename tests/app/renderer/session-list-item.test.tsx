@@ -55,7 +55,7 @@ describe("session row metadata", () => {
           branch: "agent/task",
           baseBranch: "main",
           state: "active",
-          contributionStats: { unavailableReason: null, additions: 120, deletions: 35 },
+          contributionStats: { additions: 120, deletions: 35 },
         }}
         activity="running"
         onOpen={onOpen}
@@ -87,29 +87,11 @@ describe("session row metadata", () => {
           branch: "agent/task",
           baseBranch: "main",
           state: "active",
-          contributionStats: { unavailableReason: null, additions: 0, deletions: 0 },
+          contributionStats: { additions: 0, deletions: 0 },
         }}
       />,
     );
     expect(screen.queryByRole("img", { name: "Contribution: +0 −0" })).toBeNull();
-    rerender(
-      <SessionListItem
-        {...props}
-        managedWorktree={{
-          branch: "agent/task",
-          baseBranch: "main",
-          state: "active",
-          contributionStats: {
-            additions: null,
-            deletions: null,
-            unavailableReason: "History was rewritten",
-          },
-        }}
-      />,
-    );
-    expect(screen.getByRole("img", { name: "Contribution unavailable" }).title).toBe(
-      "History was rewritten",
-    );
   });
 
   it("removes the entire source without changing branch, stats or activity", () => {
@@ -120,7 +102,7 @@ describe("session row metadata", () => {
         branch: "agent/long-branch-for-narrow-pane",
         baseBranch: "main",
         state: "active",
-        contributionStats: { unavailableReason: null, additions: 120, deletions: 35 },
+        contributionStats: { additions: 120, deletions: 35 },
       },
     };
     const { container, rerender } = render(
@@ -143,7 +125,7 @@ describe("session row metadata", () => {
     expect(container.querySelector('[data-slot="session-description"]')).toBeNull();
   });
 
-  it.each([undefined, { unavailableReason: null, additions: 0, deletions: 0 }])(
+  it.each([undefined, { additions: 0, deletions: 0 }])(
     "hides absent and empty contribution stats (%j)",
     (contributionStats) => {
       const { container } = render(

@@ -69,6 +69,13 @@ export async function seedSessionChanges(
   await git(worktree, "rm", "removed.ts");
   await git(worktree, "add", "-A");
   await git(worktree, "commit", "-m", "Show commit history in the changes pane");
+  if (managed) {
+    // Agents rebase their own branch, so it no longer starts at the recorded base commit.
+    await writeFile(join(paths.project, "upstream.ts"), "export const upstream = true;\n");
+    await git(paths.project, "add", "-A");
+    await git(paths.project, "commit", "-m", "Advance main");
+    await git(worktree, "rebase", "main");
+  }
   await writeFile(
     join(worktree, "README.md"),
     "# Review pane\n\nSession branch review.\n\nReview staged edits separately.\n",

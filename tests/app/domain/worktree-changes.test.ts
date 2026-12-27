@@ -206,31 +206,7 @@ describe("Worktree Changes Git projection", () => {
       }),
   );
 
-  it.effect(
-    "keeps the recorded branch point across session commits, upstream imports and landing checkpoints",
-    () =>
-      Effect.gen(function* () {
-        for (const head of ["session-commit-1", "session-commit-3"]) {
-          for (const target of ["upstream-1", "upstream-5"]) {
-            const fixture = dependencies({
-              status: { ...status, record: { ...status.record, baseCommit: "creation-sha" } },
-              head,
-              target,
-              // A later upstream import can advance the merge-base, not the creation point.
-              fork: "imported-upstream",
-              total: 3,
-            });
-            const result = yield* inspect("/checkout", {}).pipe(Effect.provide(fixture.layer));
-            expect(result.branchPointRevision).toBe("creation-sha");
-            expect(result.headRevision).toBe(head);
-            expect(result.baseRevision).toBeNull(); // No contribution evidence in this fixture.
-            expect(result.totalCommits).toBe(3);
-          }
-        }
-      }),
-  );
-
-  it.effect("uses the inferred immutable fork point only for unmanaged checkouts", () =>
+  it.effect("compares an unmanaged checkout with its inferred fork point", () =>
     Effect.gen(function* () {
       const fixture = dependencies({
         head: "session-3",
@@ -238,11 +214,7 @@ describe("Worktree Changes Git projection", () => {
         fork: "inferred-fork",
       });
       const result = yield* inspect("/checkout", {}).pipe(Effect.provide(fixture.layer));
-      expect(result.branchPointRevision).toBe("inferred-fork");
-      expect(result.baseRevision).toBeNull();
-      const managed = dependencies({ status });
-      const legacy = yield* inspect("/checkout", {}).pipe(Effect.provide(managed.layer));
-      expect(legacy.branchPointRevision).toBeNull();
+      expect(result.baseRevision).toBe("inferred-fork");
     }),
   );
 
@@ -256,9 +228,7 @@ describe("Worktree Changes Git projection", () => {
         base: null,
         baseAlternatives: [],
         baseRevision: null,
-        branchPointRevision: null,
         headRevision: "tip",
-        contributionUnavailableReason: "This checkout has no recorded worktree creation baseline",
         files: [],
         commits: [],
         totalCommits: 0,

@@ -15,7 +15,7 @@ export const WorktreeRecord = Schema.Struct({
   baseBranch: bounded(1, 512),
   parentWorktreePath: Schema.optional(bounded(1, 4_096)),
   baseCommit: Schema.optional(bounded(1, 256)),
-  /** Git ref containing atomic, GC-rooted contribution provenance; independent of landing. */
+  /** Written by older versions. ManagedWorktrees deletes these refs once, then drops the key. */
   contributionRef: Schema.optionalKey(
     bounded(1, 512).check(Schema.isPattern(/^refs\/cake\/contributions\/[a-zA-Z0-9-]+$/)),
   ),
@@ -23,7 +23,9 @@ export const WorktreeRecord = Schema.Struct({
   landedSourceCommit: Schema.optionalKey(bounded(1, 256)),
   /** Target revision confirmed by the landing, not updated by source rebases. */
   landedTargetCommit: Schema.optionalKey(bounded(1, 256)),
-  /** Set only after retaining the exact source, before invoking checkout removal. */
+  /** Lines the last merge changed, shown until there is new work. */
+  landedStats: Schema.optionalKey(ContributionStats),
+  /** Set only after `retiringSourceRef` keeps the exact source, before invoking checkout removal. */
   retiringSourceCommit: Schema.optionalKey(bounded(1, 256)),
   // Adopt this replay base only after conflict resolution completes, never after rebase --abort.
   pendingLandedSourceCommit: Schema.optionalKey(bounded(1, 256)),

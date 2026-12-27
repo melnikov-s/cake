@@ -10,34 +10,22 @@ const maxBuffer = 4_000_000;
 export const makeGitLive = (runner?: GitRunner): Layer.Layer<Git> => {
   const runUnsafe: GitRunner =
     runner ??
-    (async (workingDirectory, arguments_, options) => {
-      const pending = execFileAsync("git", [...arguments_], {
+    (async (workingDirectory, arguments_) => {
+      const { stdout } = await execFileAsync("git", [...arguments_], {
         cwd: workingDirectory,
         maxBuffer,
-        env: options?.env ? { ...process.env, ...options.env } : undefined,
       });
-      // Git may exit before draining stdin. The resulting EPIPE has no other listener and
-      // would crash the process instead of failing this command.
-      let stdinError: unknown;
-      if (options?.stdin !== undefined)
-        pending.child.stdin
-          ?.on("error", (error) => {
-            stdinError = error;
-          })
-          .end(options.stdin);
-      const { stdout } = await pending;
-      if (stdinError !== undefined) throw stdinError;
       return stdout;
     });
 
   const service = Git.of({
-    run: Effect.fn("Git.run")((workingDirectory, arguments_, options) =>
+    run: Effect.fn("Git.run")((workingDirectory, arguments_) =>
       Effect.annotateCurrentSpan("git", arguments_[0]).pipe(
         Effect.andThen(
           Effect.tryPromise({
             try: () =>
               shutdownDiagnostics.promise("git.run", shutdownResource(workingDirectory), () =>
-                runUnsafe(workingDirectory, arguments_, options),
+                runUnsafe(workingDirectory, arguments_),
               ),
             catch: (cause) =>
               new GitError({

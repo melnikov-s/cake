@@ -208,12 +208,7 @@ export const SessionListItem = observer(function SessionListItem({
       : managedWorktree?.baseBranch !== "main" && managedWorktree?.baseBranch !== "master");
   const hasActivityTime = isActiveSessionActivity(activity) || Boolean(activityTime.trim());
   const contributionStats = session.draft ? undefined : managedWorktree?.contributionStats;
-  const hasStats = Boolean(
-    contributionStats &&
-    (contributionStats.unavailableReason ||
-      contributionStats.additions ||
-      contributionStats.deletions),
-  );
+  const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
   const titleSource =
     source?.kind === "project" && source.placement === "title" ? source : undefined;
   const hasDescription = Boolean(
@@ -382,11 +377,7 @@ export const SessionListItem = observer(function SessionListItem({
                     focusMode={focusMode}
                   />
                 )}
-                {hasStats && (
-                  <>
-                    <ContributionStatsText stats={contributionStats} />
-                  </>
-                )}
+                {hasStats && <ContributionStatsText stats={contributionStats} />}
                 {branch && (
                   <>
                     <span

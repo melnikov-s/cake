@@ -15,10 +15,8 @@ const changes: WorktreeChanges = {
   base: "main",
   baseAlternatives: [],
   totalCommits: 2,
-  baseRevision: "contribution-sha",
-  branchPointRevision: "fork-sha",
+  baseRevision: "fork-sha",
   headRevision: "head-sha",
-  contributionUnavailableReason: null,
   files: [],
   commits: [
     {
@@ -109,9 +107,7 @@ function renderChanges(
             commits: [],
             totalCommits: 0,
             baseRevision: "other-fork",
-            branchPointRevision: "other-fork",
             headRevision: "other-head",
-            contributionUnavailableReason: null,
             files: [],
             staged: [],
             unstaged: [],
@@ -345,30 +341,27 @@ describe("Session Changes review", () => {
     { path: "renamed-new.ts", deleted: false, workingTreeExists: true },
     { path: "renamed-old.ts", deleted: true, workingTreeExists: false },
     { path: "deleted.ts", deleted: true, workingTreeExists: false },
-  ])(
-    "opens current $path against the creation commit, not a commit row or contribution baseline",
-    async (file) => {
-      using fixture = renderChanges({
-        ...changes,
-        unstaged: [{ ...file, additions: 1, deletions: 1 }],
-      });
-      const pane = await openChanges(fixture);
-      await fixture.user.click(within(pane).getByRole("button", { name: new RegExp(file.path) }));
-      expect(fixture.reveal).toHaveBeenLastCalledWith(
-        editorWorkingDirectory,
-        {
-          kind: "working-directory",
-          path: file.path,
-          view: "changes",
-          base: "fork-sha",
-          side: file.workingTreeExists ? "after" : "before",
-        },
-        expect.anything(),
-      );
-    },
-  );
+  ])("opens current $path against the branch base, not a commit row", async (file) => {
+    using fixture = renderChanges({
+      ...changes,
+      unstaged: [{ ...file, additions: 1, deletions: 1 }],
+    });
+    const pane = await openChanges(fixture);
+    await fixture.user.click(within(pane).getByRole("button", { name: new RegExp(file.path) }));
+    expect(fixture.reveal).toHaveBeenLastCalledWith(
+      editorWorkingDirectory,
+      {
+        kind: "working-directory",
+        path: file.path,
+        view: "changes",
+        base: "fork-sha",
+        side: file.workingTreeExists ? "after" : "before",
+      },
+      expect.anything(),
+    );
+  });
 
-  it("uses the same creation base for files in later session commits", async () => {
+  it("uses the same base for files in later session commits", async () => {
     using fixture = renderChanges();
     const pane = await openChanges(fixture);
     await showCommits(fixture, pane);
@@ -474,7 +467,7 @@ describe("Session Changes review", () => {
     await waitFor(() => expect((picker as HTMLSelectElement).value).toBe("main"));
   });
 
-  it("shows net contribution totals separately from historical commit edits and opens the exact revision diff", async () => {
+  it("shows net totals separately from historical commit edits and opens the exact revision diff", async () => {
     using fixture = renderChanges({
       ...changes,
       files: [
@@ -492,35 +485,12 @@ describe("Session Changes review", () => {
         kind: "working-directory",
         path: "net.ts",
         view: "changes",
-        base: "contribution-sha",
+        base: "fork-sha",
         revision: "head-sha",
         side: "after",
       },
       expect.anything(),
     );
-  });
-
-  it("shows an unavailable reason without zero totals, retaining commit and uncommitted inspection", async () => {
-    using fixture = renderChanges({
-      ...changes,
-      baseRevision: null,
-      contributionUnavailableReason: "History was rewritten without a checkpoint",
-    });
-    const pane = await openChanges(fixture);
-    const contribution = within(pane).getByRole("region", { name: "Committed" });
-    expect(
-      within(contribution).getByText(/Contribution unavailable: History was rewritten/),
-    ).toBeDefined();
-    // Commits keep their own counts; only the net total is unknown.
-    expect(within(contribution).getByText("Committed").textContent).toBe("Committed");
-    expect(within(contribution).queryByText("No net committed changes")).toBeNull();
-    const files = within(contribution).getByRole<HTMLButtonElement>("button", { name: /^Files/ });
-    expect(files.disabled).toBe(true);
-    expect(within(pane).getByRole("button", { name: /Add review pane/ })).toBeDefined();
-    // Staged and unstaged deltas are separate views, not an additive net summary.
-    const uncommitted = within(pane).getByRole("button", { name: /Uncommitted/ });
-    expect(within(uncommitted).queryByText("+17")).toBeNull();
-    expect(within(pane).getByRole("region", { name: "Staged" })).toBeDefined();
   });
 
   it("explains a capped commit list", async () => {

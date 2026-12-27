@@ -59,12 +59,12 @@ it.effect(
             {
               ...record,
               defaultBranch: "trunk",
-              contributionStats: { additions: null, deletions: null, unavailableReason: "No refs" },
+              contributionStats: undefined,
             },
             {
               ...sibling,
               defaultBranch: "trunk",
-              contributionStats: { additions: null, deletions: null, unavailableReason: "No refs" },
+              contributionStats: undefined,
             },
           ],
         },
@@ -75,7 +75,7 @@ it.effect(
             worktree: {
               ...landed,
               defaultBranch: "trunk",
-              contributionStats: { additions: null, deletions: null, unavailableReason: "No refs" },
+              contributionStats: undefined,
             },
           },
         },
@@ -87,7 +87,7 @@ it.effect(
 );
 
 it.effect(
-  "refreshes stats through existing activity and lifecycle updates, reuses unchanged tips and clears unavailable stats",
+  "refreshes stats through existing activity and lifecycle updates, and clears stats of a missing branch",
   () =>
     Effect.gen(function* () {
       const record: WorktreeRecord = {
@@ -95,13 +95,10 @@ it.effect(
         worktreePath: "/worktree",
         branch: "agent/change",
         baseBranch: "main",
-        baseCommit: "base",
-        contributionRef: "refs/cake/contributions/test",
         createdAt: "",
       };
       let tip: string | undefined = "first";
-      let diffCalls = 0;
-      let targetLanded = false;
+      let additions = 110;
       const lifecycle = yield* Queue.unbounded<ManagedWorktreeCatalogUpdate>();
       const updates = yield* Queue.unbounded<ManagedWorktreeCatalogUpdate>();
       const changes = yield* SessionCatalogChanges;
@@ -136,44 +133,14 @@ it.effect(
                       ref === "refs/heads/agent/change"
                         ? tip
                         : ref === "refs/heads/main"
-                          ? targetLanded
-                            ? "target"
-                            : "base"
-                          : ref === "refs/cake/contributions/test"
-                            ? targetLanded
-                              ? "checkpoint-landed"
-                              : "checkpoint"
-                            : ref,
+                          ? "base"
+                          : ref,
                     );
                   }
-                  if (args[0] === "show")
-                    return Effect.succeed(
-                      JSON.stringify({
-                        version: 1,
-                        origin: "base",
-                        source: targetLanded ? tip : "base",
-                        baseline: "base",
-                      }),
-                    );
-                  if (args[0] === "merge-base")
-                    return Effect.fail(
-                      new GitError({
-                        operation: "ancestor",
-                        workingDirectory: cwd,
-                        message: "not ancestor",
-                      }),
-                    );
-                  if (args[0] === "rev-list")
-                    return Effect.succeed(
-                      args.includes(`^${tip}`)
-                        ? ""
-                        : tip === "first"
-                          ? "first base"
-                          : "next first\nfirst base",
-                    );
+                  if (args[0] === "merge-base") return Effect.succeed("base");
                   if (args[0] === "diff") {
-                    diffCalls++;
-                    return Effect.succeed("120\t35\tcode.ts\0");
+                    additions += 10;
+                    return Effect.succeed(`${additions}\t35\tcode.ts\0`);
                   }
                   return Effect.die(`Unexpected Git command: ${args.join(" ")}`);
                 },
@@ -187,7 +154,6 @@ it.effect(
       expect(initial._tag === "Snapshot" && initial.worktrees[0]?.contributionStats).toEqual({
         additions: 120,
         deletions: 35,
-        unavailableReason: null,
       });
       tip = "next";
       const activity = {
@@ -200,20 +166,14 @@ it.effect(
       yield* changes.publish(activity);
       const refreshed = yield* Queue.take(updates);
       expect(refreshed._tag === "Event" && refreshed.event.worktree.contributionStats).toEqual({
-        unavailableReason: null,
-        additions: 120,
+        additions: 130,
         deletions: 35,
       });
-      yield* changes.publish(activity);
-      yield* Queue.take(updates);
-      expect(diffCalls).toBe(2);
       // Activity in the landing target must refresh the unchanged source branch too.
-      targetLanded = true;
       yield* changes.publish({ ...activity, workingDirectory: "/project" });
       const landed = yield* Queue.take(updates);
       expect(landed._tag === "Event" && landed.event.worktree.contributionStats).toEqual({
-        unavailableReason: null,
-        additions: 120,
+        additions: 140,
         deletions: 35,
       });
       tip = undefined;
@@ -222,11 +182,7 @@ it.effect(
         event: { _tag: "Upserted", worktree: { ...record, state: "missing" } },
       });
       const missing = yield* Queue.take(updates);
-      expect(missing._tag === "Event" && missing.event.worktree.contributionStats).toEqual({
-        additions: null,
-        deletions: null,
-        unavailableReason: "Missing branch",
-      });
+      expect(missing._tag === "Event" && missing.event.worktree.contributionStats).toBeUndefined();
     }).pipe(Effect.provide(SessionCatalogChanges.layer)),
 );
 

@@ -2,12 +2,8 @@ import { Schema } from "effect";
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-/** Committed net contribution; null counts mean attribution is unavailable, never zero. */
-export const ContributionStats = Schema.Struct({
-  additions: Schema.NullOr(count),
-  deletions: Schema.NullOr(count),
-  unavailableReason: Schema.NullOr(Schema.String),
-});
+/** Lines that a branch's commits add and remove. */
+export const ContributionStats = Schema.Struct({ additions: count, deletions: count });
 export interface ContributionStats extends Schema.Schema.Type<typeof ContributionStats> {}
 
 /** Git numstat uses null counts for binary files. */
@@ -41,14 +37,11 @@ export const WorktreeChanges = Schema.Struct({
   /** Configured landing target for managed worktrees; inferred parent otherwise. */
   base: Schema.NullOr(Schema.String),
   baseAlternatives: Schema.Array(BaseAlternative),
-  /** Immutable counterfactual baseline -> actual HEAD, shared by files and aggregate counts. */
+  /** Where the branch left `base`, or left its last merge. */
   baseRevision: Schema.NullOr(Schema.String),
-  /** Recorded creation commit for working-tree review; inferred fork point for unmanaged checkouts. */
-  branchPointRevision: Schema.NullOr(Schema.String),
   headRevision: Schema.String,
-  contributionUnavailableReason: Schema.NullOr(Schema.String),
   files: Schema.Array(ChangedFile),
-  /** Unlanded per-commit historical edits, not the net contribution totals. */
+  /** Edits of each unlanded commit; `files` has the net result. */
   commits: Schema.Array(BranchCommit),
   totalCommits: count,
   staged: Schema.Array(ChangedFile),

@@ -7,13 +7,9 @@ import { parseNumstat } from "../../services/git/git-numstat";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { inferBase } from "./worktreeChangesBase";
-import { makeContributionRepository } from "../../services/worktrees/WorktreeContribution";
-import { outstandingRange } from "./worktreeOutstandingRange";
+import { outstandingRange } from "../../services/worktrees/worktree-branch-diff";
 
-/**
- * Contribution review plus separate unlanded commit history and uncommitted edits.
- * Parent inference alone is never treated as durable contribution evidence.
- */
+/** The branch's unlanded work by file and by commit, plus uncommitted edits. */
 export const inspect = Effect.fn("WorktreeChanges.inspect")(
   function* (workspacePath: string, options: { readonly base?: string | undefined }) {
     if (!(yield* (yield* ProjectAccess).isAllowed(workspacePath)))
@@ -49,23 +45,16 @@ export const inspect = Effect.fn("WorktreeChanges.inspect")(
       ? yield* outstandingRange(workspacePath, "HEAD", base, record?.landedSourceCommit)
       : null;
     const headRevision = range?.tip ?? (yield* run(["rev-parse", "HEAD"])).trim();
-    const contribution = record
-      ? yield* makeContributionRepository(workspacePath, git).inspectRetained(record, headRevision)
-      : {
-          baseline: null,
-          tip: headRevision,
-          unavailableReason: "This checkout has no recorded worktree creation baseline",
-        };
     const revisions = range ? [range.tip, `^${range.targetTip}`, `^${range.base}`] : [];
-    const filesOutput = contribution.baseline
+    const filesOutput = range
       ? yield* run([
           "diff",
           "--raw",
           "--numstat",
           "-z",
           "--no-renames",
-          contribution.baseline,
-          contribution.tip,
+          range.base,
+          range.tip,
           "--",
         ])
       : "";
@@ -164,10 +153,8 @@ export const inspect = Effect.fn("WorktreeChanges.inspect")(
         branch: name,
         distance,
       })),
-      baseRevision: contribution.baseline,
-      branchPointRevision: record ? (record.baseCommit ?? null) : (range?.base ?? null),
+      baseRevision: range?.base ?? null,
       headRevision,
-      contributionUnavailableReason: contribution.unavailableReason,
       files: withExistence(tracked.files),
       commits: commits.map((commit) => ({ ...commit, files: withExistence(commit.files) })),
       totalCommits,

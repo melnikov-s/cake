@@ -46,7 +46,7 @@ export const sessionChangesScenario = {
         })
         .click();
       await expect(
-        workspace.getByRole("img", { name: "Contribution: +4 −1", exact: true }),
+        workspace.getByRole("img", { name: "Contribution: +2 −2", exact: true }),
       ).toBeVisible();
       await expect(workspace.getByText("Worktree commit history", { exact: true })).toHaveCount(0);
       if (state === "grouped-global") {

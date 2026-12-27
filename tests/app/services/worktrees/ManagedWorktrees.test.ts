@@ -67,49 +67,13 @@ const makeCommandsLayer = (
     Effect.void,
 ) => Layer.succeed(WorktreeCommands, { run: (request) => Effect.asVoid(run(request)) });
 
-/** Native provenance plumbing only. Attribution itself is covered with real Git fixtures. */
-const contributionGit = () => {
-  const refs = new Map<string, string>();
-  const messages = new Map<string, string>();
-  let sequence = 0;
-  return (args: ReadonlyArray<string>): string | Error | undefined => {
-    if (args[0] === "rev-parse" && args.at(-1)?.endsWith("^{commit}")) {
-      const ref = args.at(-1)!.replace(/\^\{commit\}$/, "");
-      return ref.startsWith("refs/cake/contributions/")
-        ? (refs.get(ref) ?? new Error("Missing contribution ref"))
-        : messages.has(ref)
-          ? ref
-          : "head";
-    }
-    if (args[0] === "rev-parse" && args.at(-1)?.endsWith("^{tree}")) return "tree";
-    if (args[0] === "show" && args.includes("--format=%B"))
-      return messages.get(args.at(-1)!) ?? new Error("Missing checkpoint");
-    if (args.includes("commit-tree")) {
-      const revision = `snapshot-${++sequence}`;
-      messages.set(revision, args.at(-1)!);
-      return revision;
-    }
-    if (args[0] === "update-ref" && args[1]?.startsWith("refs/cake/contributions/")) {
-      refs.set(args[1], args[2]!);
-      return "";
-    }
-    if (args[0] === "merge-tree" && !args.includes("--name-only")) return "tree";
-    return undefined;
-  };
-};
-const makeLiveLayer = (initial: ReadonlyArray<WorktreeRecord>, runner: GitRunner) => {
-  const provenance = contributionGit();
-  return Layer.mergeAll(
+const makeLiveLayer = (initial: ReadonlyArray<WorktreeRecord>, runner: GitRunner) =>
+  Layer.mergeAll(
     makeStorageLayer(initial),
-    makeGitLive(async (cwd, args) => {
-      const response = provenance(args);
-      if (response instanceof Error) throw response;
-      return response ?? runner(cwd, args);
-    }),
+    makeGitLive(runner),
     BootstrapLive,
     makeCommandsLayer(),
   );
-};
 
 const makeLayer = (
   initial: ReadonlyArray<WorktreeRecord>,
@@ -132,7 +96,6 @@ const makeLayer = (
     ) => Effect.Effect<unknown, WorktreeCommandError>;
     /** Checkout path → branch, shared with fake configured commands. */
     readonly checkouts?: Map<string, string>;
-    readonly provenance?: ReturnType<typeof contributionGit>;
   },
 ) => {
   // A minimal stateful checkout table: `worktree add` creates the directory and `worktree list`
@@ -151,7 +114,6 @@ const makeLayer = (
       });
     }),
   );
-  const provenance = options?.provenance ?? contributionGit();
   const git = Layer.succeed(
     Git,
     Git.of({
@@ -159,19 +121,6 @@ const makeLayer = (
         const respond = <A, E>(effect: Effect.Effect<A, E>) =>
           (options?.onRun?.(workingDirectory, arguments_) ?? Effect.void).pipe(
             Effect.andThen(effect),
-          );
-        const contribution = provenance(arguments_);
-        if (contribution !== undefined)
-          return respond(
-            contribution instanceof Error
-              ? Effect.fail(
-                  new GitError({
-                    operation: "contribution",
-                    workingDirectory,
-                    message: contribution.message,
-                  }),
-                )
-              : Effect.succeed(contribution),
           );
         const overridden = options?.run?.(workingDirectory, arguments_);
         if (overridden) return respond(overridden);
@@ -848,7 +797,7 @@ describe("ManagedWorktrees Effect service", () => {
                     return Effect.succeed("");
                   if (
                     (args[0] === "worktree" && args[1] === "remove") ||
-                    (args[0] === "update-ref" && args[1] === "-d")
+                    (args[0] === "update-ref" && args[2]?.startsWith("refs/heads/"))
                   ) {
                     mutations.push(args[0]);
                     if (
@@ -880,7 +829,6 @@ describe("ManagedWorktrees Effect service", () => {
                 ? initial
                 : {
                     ...initial,
-                    contributionRef: expect.stringMatching(/^refs\/cake\/contributions\//),
                     ...(scenario === "branch-failure"
                       ? { state: "resolved", resolvedFrom: "landed" }
                       : { retiringSourceCommit: "head" }),
@@ -1272,12 +1220,10 @@ describe("ManagedWorktrees Effect service", () => {
             state: previousState,
           };
           const persisted = yield* Ref.make<ReadonlyArray<WorktreeRecord>>([initial]);
-          const provenance = contributionGit();
           const live = (records: ReadonlyArray<WorktreeRecord>) =>
             ManagedWorktreesLive.pipe(
               Layer.provide(
                 makeLayer(records, {
-                  provenance,
                   save: (next) => Ref.set(persisted, next),
                   run: (_cwd, args) =>
                     args[0] === "rev-list"
@@ -1308,9 +1254,6 @@ describe("ManagedWorktrees Effect service", () => {
                 ...initial,
                 state: "resolved",
                 resolvedFrom: previousState,
-                ...(previousState === "landed"
-                  ? { contributionRef: expect.stringMatching(/^refs\/cake\/contributions\//) }
-                  : {}),
               },
             ]);
             expect(yield* fileSystem.exists(worktreePath)).toBe(false);
@@ -1943,121 +1886,37 @@ describe("ManagedWorktrees Effect service", () => {
     ).pipe(Effect.provide(BootstrapLive)),
   );
 
-  /** Creates a worktree whose file checkout and contribution record wait for the test. */
-  const creationWithHeldGit = Effect.fnUntraced(function* (
-    hold: (step: "add" | "record") => Effect.Effect<void, GitError>,
-    onRun: (arguments_: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void,
-  ) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const temporary = yield* fileSystem.makeTempDirectoryScoped();
-    const repository = `${temporary}/repo`;
-    yield* fileSystem.makeDirectory(`${repository}/.git`, { recursive: true });
-    const calls: Array<string> = [];
-    const provenance = contributionGit();
-    const checkouts = new Map<string, string>();
-    const layer = ManagedWorktreesLive.pipe(
-      Layer.provide(
-        makeLayer([], {
-          commonDirectory: () => repository,
-          checkouts,
-          onRun: (_cwd, arguments_) =>
-            Effect.sync(() => calls.push(arguments_.slice(0, 2).join(" "))).pipe(
-              Effect.andThen(onRun(arguments_)),
-            ),
-          provenance: (arguments_) =>
-            arguments_[0] === "update-ref" && arguments_[1] !== "-d"
-              ? undefined
-              : provenance(arguments_),
-          run: (_cwd, arguments_) => {
-            const [command, action, target, branch] = arguments_;
-            if (command === "rev-parse" && action === "--show-toplevel")
-              return Effect.succeed(`${repository}\n`);
-            if (command === "update-ref" && action !== "-d")
-              return hold("record").pipe(Effect.map(() => provenance(arguments_) as string));
-            if (command === "worktree" && action === "add")
-              return hold("add").pipe(
-                Effect.map(() => {
-                  mkdirSync(target!, { recursive: true });
-                  checkouts.set(target!, branch!);
-                  return "";
-                }),
-              );
-            return undefined;
-          },
-        }),
-      ),
-    );
-    const result = yield* Effect.gen(function* () {
-      const created = yield* Effect.result(createCheckout(repository, undefined, "held"));
-      return { created, records: yield* (yield* ManagedWorktrees).records() };
-    }).pipe(Effect.provide(layer));
-    return { ...result, calls, checkouts };
-  });
-
-  it.effect("records the contribution while Git writes the checkout", () =>
-    Effect.gen(function* () {
-      const recorded = yield* Deferred.make<void>();
-      // The checkout ends only once the record exists, so doing them in turn would never finish.
-      const { created, records } = yield* creationWithHeldGit((step) =>
-        step === "record"
-          ? Deferred.succeed(recorded, undefined).pipe(Effect.asVoid)
-          : Deferred.await(recorded),
-      );
-      expect(created._tag).toBe("Success");
-      expect(records).toHaveLength(1);
-      expect(records[0]?.contributionRef).toMatch(/^refs\/cake\/contributions\//);
-    }).pipe(Effect.scoped, Effect.provide(BootstrapLive)),
-  );
-
-  it.effect("finishes the checkout before rolling back a contribution that was not recorded", () =>
-    Effect.gen(function* () {
-      const adding = yield* Deferred.make<void>();
-      const failed = yield* Deferred.make<void>();
-      const { created, records, calls, checkouts } = yield* creationWithHeldGit((step) =>
-        step === "record"
-          ? Deferred.await(adding).pipe(
-              Effect.andThen(Deferred.succeed(failed, undefined)),
-              Effect.andThen(
-                Effect.fail(
-                  new GitError({
-                    operation: "git update-ref",
-                    workingDirectory: "",
-                    message: "The ref is locked",
-                  }),
-                ),
-              ),
-            )
-          : Deferred.succeed(adding, undefined).pipe(
-              Effect.andThen(Deferred.await(failed)),
-              Effect.andThen(Effect.yieldNow),
-            ),
-      );
-      expect(created).toMatchObject({ _tag: "Failure", failure: { message: "The ref is locked" } });
-      expect(records).toEqual([]);
-      expect(checkouts.size).toBe(0);
-      expect(calls.indexOf("worktree remove")).toBeGreaterThan(calls.indexOf("worktree add"));
-      expect(calls).toContain("branch -D");
-      expect(calls).toContain("update-ref -d");
-    }).pipe(Effect.scoped, Effect.provide(BootstrapLive)),
-  );
-
   it.effect("plans the base, name and Project folder together", () =>
     Effect.gen(function* () {
       const starts = ["symbolic-ref -q", "worktree list", "rev-parse --show-prefix"];
       const seen = new Set<string>();
       const all = yield* Deferred.make<void>();
-      const { created } = yield* creationWithHeldGit(
-        () => Effect.void,
-        (arguments_) => {
-          const call = arguments_.slice(0, 2).join(" ");
-          if (!starts.includes(call)) return Effect.void;
-          seen.add(call);
-          return seen.size === starts.length
-            ? Deferred.succeed(all, undefined).pipe(Effect.asVoid)
-            : Deferred.await(all);
-        },
+      const temporary = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const repository = `${temporary}/repo`;
+      const layer = ManagedWorktreesLive.pipe(
+        Layer.provide(
+          makeLayer([], {
+            commonDirectory: () => repository,
+            onRun: (_cwd, arguments_) => {
+              const call = arguments_.slice(0, 2).join(" ");
+              if (!starts.includes(call)) return Effect.void;
+              seen.add(call);
+              return seen.size === starts.length
+                ? Deferred.succeed(all, undefined).pipe(Effect.asVoid)
+                : Deferred.await(all);
+            },
+            run: (_cwd, arguments_) =>
+              arguments_[0] === "rev-parse" && arguments_[1] === "--show-toplevel"
+                ? Effect.succeed(`${repository}\n`)
+                : undefined,
+          }),
+        ),
       );
-      expect(created._tag).toBe("Success");
+      yield* (yield* FileSystem.FileSystem).makeDirectory(`${repository}/.git`, {
+        recursive: true,
+      });
+      yield* createCheckout(repository, undefined, "held").pipe(Effect.provide(layer));
+      expect(seen.size).toBe(starts.length);
     }).pipe(Effect.scoped, Effect.provide(BootstrapLive)),
   );
 

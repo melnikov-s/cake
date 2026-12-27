@@ -1,5 +1,6 @@
 import { Effect, Ref } from "effect";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import { Git } from "../git/Git";
 import type {
   WorktreeLandOutcome,
   WorktreeLandRequest,
@@ -7,7 +8,7 @@ import type {
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type { ManagedWorktrees } from "./ManagedWorktrees";
 import type { WorktreeRepository } from "./WorktreeRepository";
-import { makeContributionRepository, retainContribution } from "./WorktreeContribution";
+import { outstandingStats } from "./worktree-branch-diff";
 
 interface SquashProposal {
   readonly message: string;
@@ -33,6 +34,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     landing?: {
       readonly source: string;
       readonly target: string;
+      readonly stats?: WorktreeRecord["landedStats"];
       readonly automaticReceipt?: WorktreeRecord["automaticLandingReceipt"];
     },
   ) => Effect.Effect<void, WorktreeStorageError>,
@@ -145,25 +147,15 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       .map((line) => line.trim())
       .filter(Boolean);
   });
+  const statsBeforeMerge = (record: WorktreeRecord, source: string) =>
+    outstandingStats(record, source).pipe(Effect.provideService(Git, repository.gitService));
   const rebaseOntoTarget = Effect.fn("ManagedWorktrees.rebaseOntoTarget")(function* (
     record: WorktreeRecord,
     target = record.baseBranch,
   ) {
-    let current =
+    const current =
       (yield* Ref.get(recordsRef)).find((entry) => entry.worktreePath === record.worktreePath) ??
       record;
-    current = yield* retainContribution(
-      current,
-      (next) => updateRecord(current, () => next),
-      repository.gitService,
-    );
-    const contribution = makeContributionRepository(current.projectPath, repository.gitService);
-    if (current.contributionRef)
-      yield* contribution.prepareImport(
-        current.contributionRef,
-        target,
-        current.landedSourceCommit,
-      );
     const targetHead = (yield* git(record.worktreePath, "rev-parse", target)).trim();
     const result = yield* Effect.result(
       gitMutation(
@@ -185,11 +177,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         }
         return next;
       });
-    if (result._tag === "Success") {
-      if (current.contributionRef)
-        yield* contribution.finishImport(current.contributionRef, `refs/heads/${current.branch}`);
-      return null;
-    }
+    if (result._tag === "Success") return null;
     if (resolving) return yield* unmergedFiles(record.worktreePath);
     return yield* internalError(
       `Cake could not replay the worktree commits onto the target branch: ${messageOf(result.failure)}`,
@@ -233,6 +221,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
   ) {
     const targetPath = record.parentWorktreePath ?? record.projectPath;
     const sourceCommit = (yield* git(record.worktreePath, "rev-parse", "HEAD")).trim();
+    const stats = yield* statsBeforeMerge(record, sourceCommit);
     return yield* Effect.gen(function* () {
       yield* gitMutation(targetPath, "merge", "--squash", sourceCommit)
         .pipe(Effect.andThen(gitMutation(targetPath, "commit", "-m", message)))
@@ -240,7 +229,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
           Effect.tapCause(() => gitMutation(targetPath, "reset", "--merge").pipe(Effect.ignore)),
         );
       const commit = (yield* git(targetPath, "rev-parse", "HEAD")).trim();
-      yield* closeRecord(record, "landed", { source: sourceCommit, target: commit });
+      yield* closeRecord(record, "landed", { source: sourceCommit, target: commit, stats });
       return commit;
     }).pipe(Effect.uninterruptible);
   });
@@ -397,11 +386,6 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         "The landing target has uncommitted changes. Commit or stash them first.",
       );
     record = yield* withLandingCheckpoint(record);
-    record = yield* retainContribution(
-      record,
-      (next) => updateRecord(record, () => next),
-      repository.gitService,
-    );
     const sourceCommit = (yield* git(record.worktreePath, "rev-parse", "HEAD")).trim();
     const expected = request.strategy === "preserve" ? request.expectedSourceCommit : undefined;
     if (expected && sourceCommit !== expected)
@@ -454,6 +438,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         return { outcome: "revalidation-required", commit: rebasedHead };
       }
       if (prepareOnly) return { outcome: "ready" };
+      const stats = yield* statsBeforeMerge(record, rebasedHead);
       const merge = yield* Effect.gen(function* () {
         // External Git writers are not bound by Cake's locks. Land and acknowledge
         // exactly the inspected source, never the mutable source or target ref.
@@ -464,6 +449,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
           yield* closeRecord(record, "landed", {
             source: rebasedHead,
             target: rebasedHead,
+            stats,
             automaticReceipt,
           });
         return result;

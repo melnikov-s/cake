@@ -21,7 +21,6 @@ import type { WorktreeCommands } from "./WorktreeCommands";
 import { makeWorktreeRepository } from "./WorktreeRepository";
 import { makeWorktreeCheckout } from "./WorktreeCheckout";
 import { makeWorktreeLanding } from "./WorktreeLanding";
-import { makeContributionRepository, retainContribution } from "./WorktreeContribution";
 import { makeWorktreeLandingQueue } from "./WorktreeLandingQueue";
 import { makeWorktreeRetirement, retainCheckout } from "./WorktreeRetirement";
 import { measureLanding } from "../diagnostics/responsiveness-diagnostics";
@@ -52,6 +51,8 @@ export const ManagedWorktreesLive: Layer.Layer<
     const {
       git,
       gitMutation,
+      keepRetiringSource,
+      releaseRetiringSource,
       gitOptional,
       exists,
       repositoryRoot,
@@ -118,6 +119,7 @@ export const ManagedWorktreesLive: Layer.Layer<
       landing?: {
         readonly source: string;
         readonly target: string;
+        readonly stats?: WorktreeRecord["landedStats"];
         readonly automaticReceipt?: WorktreeRecord["automaticLandingReceipt"];
       },
     ) {
@@ -133,6 +135,7 @@ export const ManagedWorktreesLive: Layer.Layer<
         if (landing) {
           closed.landedSourceCommit = landing.source;
           closed.landedTargetCommit = landing.target;
+          if (landing.stats) closed.landedStats = landing.stats;
         }
         Reflect.deleteProperty(closed, "retiringSourceCommit");
         Reflect.deleteProperty(closed, "pendingStrategy");
@@ -205,30 +208,6 @@ export const ManagedWorktreesLive: Layer.Layer<
     ) {
       yield* checkDependents(record);
       yield* landing.clearProposal(record);
-      if (yield* revParseExists(record.projectPath, `refs/heads/${record.branch}`))
-        record = yield* withRepositoryLock(
-          record.projectPath,
-          retainContribution(
-            record,
-            (next) => updateRecord(record, () => next),
-            repository.gitService,
-            {},
-          ),
-        );
-      else if (record.contributionRef)
-        yield* withRepositoryLock(
-          record.projectPath,
-          makeContributionRepository(record.projectPath, repository.gitService)
-            .clearRetirement(record.contributionRef)
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning(
-                  "Cake could not clear stale contribution retirement evidence",
-                  error,
-                ),
-              ),
-            ),
-        );
       const facts = factsOf(record);
       if (yield* exists(facts.checkoutPath)) yield* removeCheckout(facts, lifecycle, "discard");
       else if (!lifecycle.removeCommand)
@@ -242,6 +221,7 @@ export const ManagedWorktreesLive: Layer.Layer<
           )
             yield* gitMutation(record.projectPath, "branch", "-D", record.branch);
           yield* closeRecord(record, "discarded");
+          if (record.retiringSourceCommit) yield* releaseRetiringSource(record);
         }),
       );
       // Removed checkouts cannot retain reservations, including a paused squash landing.
@@ -386,6 +366,48 @@ export const ManagedWorktreesLive: Layer.Layer<
         rebasing,
       };
     });
+
+    // Older versions recorded contributions in private refs. Records name them until they are gone,
+    // so this runs once. An interrupted removal still needs its ref to restore the branch.
+    const staleRefs = initialRecords.filter((record) => record.contributionRef);
+    const neededRefs = new Set(
+      staleRefs.filter((record) => record.retiringSourceCommit).map((r) => r.contributionRef),
+    );
+    const removeContributionRefs = Effect.fn("ManagedWorktrees.removeContributionRefs")(function* (
+      projectPath: string,
+    ) {
+      const refs = yield* git(
+        projectPath,
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/cake/contributions",
+        "refs/cake/contribution-views",
+      );
+      for (const ref of refs.split("\n"))
+        if (ref && !neededRefs.has(ref)) yield* gitMutation(projectPath, "update-ref", "-d", ref);
+      yield* mutateRecords((current) =>
+        current.map((record) => {
+          if (record.projectPath !== projectPath || neededRefs.has(record.contributionRef))
+            return record;
+          const next = { ...record };
+          Reflect.deleteProperty(next, "contributionRef");
+          return next;
+        }),
+      );
+    });
+    yield* Effect.forEach(
+      new Set(staleRefs.map((record) => record.projectPath)),
+      (projectPath) =>
+        removeContributionRefs(projectPath).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Cake could not remove old contribution refs", {
+              projectPath,
+              message: messageOf(error),
+            }),
+          ),
+        ),
+      { discard: true },
+    ).pipe(Effect.forkIn(scope));
 
     const service = ManagedWorktrees.of({
       observeLandingQueue: landingQueue.observe,
@@ -779,13 +801,8 @@ export const ManagedWorktreesLive: Layer.Layer<
                       const inspected = yield* checkRetirement(record);
                       const source = inspected.source;
                       if (source) {
-                        const retained = yield* retainContribution(
-                          record,
-                          (next) => updateRecord(record, () => next),
-                          repository.gitService,
-                          { expectedSource: source },
-                        );
-                        yield* updateRecord(retained, (current) => ({
+                        yield* keepRetiringSource(record, source);
+                        yield* updateRecord(record, (current) => ({
                           ...current,
                           retiringSourceCommit: source,
                         }));
@@ -811,6 +828,7 @@ export const ManagedWorktreesLive: Layer.Layer<
                     yield* removeCheckout(factsOf(record), options.lifecycle, "resolve");
                   }
                   yield* closeRecord(record, "resolved");
+                  yield* releaseRetiringSource(record);
                   // Checkout retirement is committed. A failed branch CAS is not a
                   // failure to retire it and must never delete the newer branch.
                   const source = decision.source;

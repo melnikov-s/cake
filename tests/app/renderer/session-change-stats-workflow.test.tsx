@@ -31,7 +31,7 @@ it("shares live stats across session lists and distinct to-do session links, hid
     baseBranch: "main",
     state: "active",
     createdAt: "",
-    contributionStats: { unavailableReason: null, additions: 120, deletions: 35 },
+    contributionStats: { additions: 120, deletions: 35 },
   };
   applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
     _tag: "Snapshot",
@@ -41,13 +41,13 @@ it("shares live stats across session lists and distinct to-do session links, hid
         ...record,
         worktreePath: "/other",
         branch: "agent/other",
-        contributionStats: { unavailableReason: null, additions: 4, deletions: 2 },
+        contributionStats: { additions: 4, deletions: 2 },
       },
       {
         ...record,
         worktreePath: "/empty",
         branch: "agent/empty",
-        contributionStats: { unavailableReason: null, additions: 0, deletions: 0 },
+        contributionStats: { additions: 0, deletions: 0 },
       },
     ],
   });
@@ -107,7 +107,7 @@ it("shares live stats across session lists and distinct to-do session links, hid
         _tag: "Upserted",
         worktree: {
           ...record,
-          contributionStats: { unavailableReason: null, additions: 130, deletions: 36 },
+          contributionStats: { additions: 130, deletions: 36 },
         },
       },
     });

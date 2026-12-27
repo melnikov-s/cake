@@ -7,11 +7,11 @@ import type { SessionChangesStore } from "../stores/SessionChangesStore";
 export function SessionChangeFile({
   file,
   store,
-  contribution = false,
+  committed = false,
 }: {
   file: ChangedFile;
   store: SessionChangesStore;
-  contribution?: boolean;
+  committed?: boolean;
 }) {
   return (
     <Button
@@ -19,7 +19,7 @@ export function SessionChangeFile({
       size="sm"
       className="h-auto w-full justify-start gap-2 rounded-none px-4 py-1.5 text-xs font-normal text-foreground"
       title={`Open changes to ${file.path} in VS Code`}
-      onClick={() => void store.openFile(file, contribution)}
+      onClick={() => void store.openFile(file, committed)}
     >
       <span className="shrink-0 text-muted-foreground">
         <FileIcon />

@@ -12,7 +12,6 @@ export class ManagedWorktree extends Model {
   defaultBranch: string | undefined;
   contributionStats: ContributionStats | undefined;
   baseCommit: string | undefined;
-  contributionRef: string | undefined;
   parentWorktreePath: string | undefined;
   state: WorktreeRecord["state"];
   resolvedFrom: WorktreeRecord["resolvedFrom"];

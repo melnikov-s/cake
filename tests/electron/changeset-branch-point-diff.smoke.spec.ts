@@ -108,6 +108,7 @@ test("changeset clicks compare the branch point with dirty content, including ad
       .click();
     await page.getByRole("button", { name: "Review changes, 2 commits" }).click();
     const changes = page.getByRole("complementary", { name: "Changes" });
+    await changes.getByRole("button", { name: /^Commits/ }).click();
     await changes.getByRole("button", { name: /First session commit/ }).click();
     await changes
       .getByRole("button", { name: /app.ts/ })
